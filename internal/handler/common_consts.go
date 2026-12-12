@@ -23,6 +23,9 @@ const (
 	detailKey = "reason"
 	jsonSlug  = "slug"
 
+	// 应用详情/入口/重启等多处返回同一条 404 文案。
+	errAppNotFound = "app not found"
+
 	// 这两个常量原先定义在会议纪要的挂载文件里，但 settings / providers 也在用。
 	liveNoteTextKey       = "text"
 	relayProxySchemeHTTP  = "http"

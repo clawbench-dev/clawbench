@@ -72,8 +72,11 @@ func TestTransportMatchesEntryPoints(t *testing.T) {
 	}
 }
 
-// TestReservedCapabilitiesExposeNothing 确认"预留"是真的没有入口：没有通道、
-// 没有 SDK 方法。预留一半（比如悄悄留个 SDK 方法）比没有更糟，作者会照着写。
+// TestReservedCapabilitiesExposeNothing 确认"预留"是真的没有入口：任何通道都不开。
+// 预留一半（比如悄悄留个通道）比没有更糟，作者会照着写。
+//
+// SDK 那一半现在由 TestSDKDoesNotWrapCapabilities 统一钉住（SDK 不再封装任何
+// 能力，所以"预留能力有没有 SDK 方法"这个问题不再存在）。
 func TestReservedCapabilitiesExposeNothing(t *testing.T) {
 	for _, spec := range CapabilitySpecs() {
 		if !spec.Reserved {
@@ -82,25 +85,23 @@ func TestReservedCapabilitiesExposeNothing(t *testing.T) {
 		if spec.Invoke || spec.Backend || spec.Card || spec.Transport != TransportNone {
 			t.Fatalf("%q is Reserved but exposes a channel", spec.Name)
 		}
-		if len(spec.SDKMethods) > 0 {
-			t.Fatalf("%q is Reserved but claims SDK methods %v", spec.Name, spec.SDKMethods)
-		}
 	}
 }
 
-// TestNoSDKMethodForBackendlessCapability 确认 SDK 不给后端调不到的能力发糖。
+// TestCardReadIsNotBackendCallable 记下一条曾经踩过的坑。
 //
 // card.read 曾经同时"表里说 Backend=false"和"SDK 里有 ReadCard"，而那个方法
-// 打的 /api/apps/_cards 只有 GET——照着写的人只会拿到 405。能力表说了算：
-// 后端调不到的能力，SDK 里就不该有对应方法。
-func TestNoSDKMethodForBackendlessCapability(t *testing.T) {
-	for _, spec := range CapabilitySpecs() {
-		if spec.Backend {
-			continue
-		}
-		if len(spec.SDKMethods) > 0 {
-			t.Fatalf("%q is not callable from app backends but lists SDK methods %v", spec.Name, spec.SDKMethods)
-		}
+// 打的 /api/apps/_cards 只有 GET——照着写的人只会拿到 405。
+//
+// SDK 不再封装能力之后，"SDK 里有没有方法"这一面已经没有了，但**能力表这一面
+// 仍然要成立**：后端调不到的能力，不该标成 Backend。
+func TestCardReadIsNotBackendCallable(t *testing.T) {
+	spec, ok := LookupCapability(CapabilityCardRead)
+	if !ok {
+		t.Fatalf("%q missing from the table", CapabilityCardRead)
+	}
+	if spec.Backend {
+		t.Fatalf("%q must not be Backend: its endpoint /api/apps/_cards is GET-only and takes no token", CapabilityCardRead)
 	}
 }
 

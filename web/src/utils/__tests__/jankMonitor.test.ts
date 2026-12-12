@@ -5,6 +5,7 @@ import {
   endHeavyOp,
   installJankMonitor,
   jankMark,
+  recordSlowOp,
   _markCountForTest,
   _resetJankMonitorForTest,
 } from '../jankMonitor'
@@ -39,6 +40,50 @@ afterEach(() => {
   vi.unstubAllGlobals()
   // The hidden-page case replaces the getter; jsdom has no API to restore it.
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+})
+
+describe('slow-op tally', () => {
+  it('ignores a routine that is merely normal', () => {
+    recordSlowOp('markdown', 10, 'len=100')
+
+    expect(describeJank()).not.toContain('slow:')
+    expect(_markCountForTest()).toBe(0)
+  })
+
+  it('sums repeated calls so a stall made of many renders is attributable', () => {
+    recordSlowOp('markdown', 300, 'len=1000')
+    recordSlowOp('markdown', 120, 'len=2000')
+    recordSlowOp('streamFlush', 80, 'blocks=12')
+
+    const text = describeJank()
+    expect(text).toContain('slow: markdown 2×420ms, streamFlush 1×80ms')
+  })
+
+  it('orders the tally by total time, largest first', () => {
+    recordSlowOp('previewRender', 90, 'a.md')
+    recordSlowOp('markdown', 400, 'len=9000')
+
+    expect(describeJank()).toContain('slow: markdown 1×400ms, previewRender 1×90ms')
+  })
+
+  it('puts only the expensive calls in the ring buffer', () => {
+    recordSlowOp('markdown', 120)
+    recordSlowOp('markdown', 260)
+
+    // 120ms is tallied but not worth evicting a session-switch mark for.
+    expect(_markCountForTest()).toBe(1)
+    expect(describeJank()).toContain('markdown 260ms')
+  })
+
+  it('also tallies a wrapped heavy op', () => {
+    let t = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => t)
+    beginHeavyOp('previewRender', 'a.md')
+    t = 500
+    endHeavyOp('previewRender', 'len=20000')
+
+    expect(describeJank()).toContain('slow: previewRender 1×500ms')
+  })
 })
 
 describe('mark ring buffer', () => {
@@ -167,7 +212,7 @@ describe('long task observer', () => {
   class FakeObserver {
     static supportedEntryTypes = ['longtask']
     static instances: FakeObserver[] = []
-    callback: (list: { getEntries: () => Array<{ duration: number; name: string }> }) => void
+    callback: (list: { getEntries: () => Array<{ duration: number; name: string; startTime?: number }> }) => void
     constructor(cb: FakeObserver['callback']) {
       this.callback = cb
       FakeObserver.instances.push(this)
@@ -212,5 +257,27 @@ describe('long task observer', () => {
     FakeObserver.instances[0].callback(list)
 
     expect(appLogW).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports how long ago the task started (delivery can lag far behind)', () => {
+    installJankMonitor()
+    const startTime = performance.now() - 2500
+    FakeObserver.instances[0].callback({
+      getEntries: () => [{ duration: 2000, name: 'self', startTime }],
+    })
+
+    expect(lastLog()).toMatch(/started 2\d{3}ms ago/)
+  })
+
+  it('consumes the slow-op tally with the report it belongs to', () => {
+    recordSlowOp('markdown', 300)
+    installJankMonitor()
+    FakeObserver.instances[0].callback({
+      getEntries: () => [{ duration: 4200, name: 'self' }],
+    })
+
+    expect(lastLog()).toContain('slow: markdown 1×300ms')
+    // The next stall must not inherit this one's tally.
+    expect(describeJank()).not.toContain('slow:')
   })
 })

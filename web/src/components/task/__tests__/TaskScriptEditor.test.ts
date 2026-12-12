@@ -91,3 +91,19 @@ describe('TaskScriptEditor', () => {
     expect(wrapper.find('.cm-placeholder').text()).toContain('Exits 0 to run')
   })
 })
+
+describe('TaskScriptEditor line wrapping', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('wraps long lines only when asked', async () => {
+    const plain = mountEditor({ modelValue: 'x'.repeat(400) })
+    await sleep(80)
+    expect(plain.find('.cm-content').classes()).not.toContain('cm-lineWrapping')
+
+    const wrapped = mountEditor({ modelValue: 'x'.repeat(400), wrap: true })
+    await sleep(80)
+    expect(wrapped.find('.cm-content').classes()).toContain('cm-lineWrapping')
+  })
+})

@@ -44,152 +44,218 @@
       @change-repo="onChangeRepo"
     />
 
-    <!-- View: file list for selected commit (project mode only) -->
-    <div v-else-if="currentView === 'files'" class="drilldown-page">
-      <div class="drilldown-header">
-        <GitBreadcrumb
-          mode="project"
-          :current-view="currentView"
-          :selected-commit="selectedCommit"
-          @navigate="drillBack"
-        />
-        <span class="drilldown-count count-badge">{{ t('git.history.fileCount', { count: totalFileCount }) }}</span>
-        <RefreshButton
-          class="drilldown-refresh-btn"
-          :loading="filesLoading || filesRefreshing"
-          :disabled="filesLoading || filesRefreshing"
-          :title="t('git.history.refresh')"
-          @click.stop="onFilesRefresh"
-        />
-      </div>
-      <!-- Inside the scrolling body on purpose — see the same note in
-           GitHistoryDrawer: a long commit message must not squeeze the file
-           list out of an `overflow: hidden` page. -->
-      <div class="drilldown-body">
-        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
-        <div v-if="filesLoading" class="git-history-loading git-history-loading--skeleton">
-          <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
-        </div>
-        <div v-else-if="totalFileCount === 0" class="git-history-empty">
-          <EmptyState
-            :icon="FileText"
-            :title="t('git.history.noFileChanges')"
-            :desc="t('git.history.noFileChangesDesc')"
-            :fill="false"
-          />
-        </div>
-        <!-- Merge commit: grouped by parent branch -->
-        <div v-else-if="mergeGroups.length > 0" class="drilldown-list">
-          <div v-for="group in mergeGroups" :key="group.label" class="merge-group">
-            <div class="file-group-label">{{ t('git.history.mergedFrom', { label: group.label }) }} ({{ group.files.length }})</div>
-            <div
-              v-for="f in group.files"
-              :key="f.path + '-' + f.type"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, false) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
+    <!-- View: changed files + diff. In project mode these render side by side
+         when this panel is wide enough (see the container query in <style>);
+         narrow panels keep the original files → diff drill-down.
+
+         The outer wrapper owns the size container. The inner element must be a
+         DESCENDANT of the container to be matched by @container — an element
+         cannot query the container it establishes itself, so putting the
+         container on .git-history-detail made flex-direction:row never apply. -->
+    <div
+      v-else-if="currentView === 'files' || currentView === 'diff'"
+      class="git-history-detail-container"
+    >
+      <div
+        class="git-history-detail"
+        ref="detailRef"
+        :style="{ '--ghs-files-ratio': `${(splitRatio * 100).toFixed(2)}%` }"
+        :class="[
+          mode === 'project' ? 'is-project-mode' : 'is-file-mode',
+          currentView === 'diff' ? 'show-diff' : 'show-files',
+          // Nothing picked yet: keep the list full-width instead of showing an
+          // empty diff column on the right.
+          mode === 'project' && !selectedFilePath ? 'no-diff-selected' : '',
+        ]"
+      >
+        <!-- Left pane: changed files (project mode only) -->
+        <div v-if="mode === 'project'" class="ghs-files drilldown-page">
+          <div class="drilldown-header">
+            <GitBreadcrumb
+              mode="project"
+              :current-view="currentView"
+              :selected-commit="selectedCommit"
+              @navigate="drillBack"
+            />
+            <span class="drilldown-count count-badge">{{ t('git.history.fileCount', { count: totalFileCount }) }}</span>
+            <div class="ghs-view-toggle" role="group" :aria-label="t('git.history.fileViewMode')">
+              <button
+                type="button"
+                class="ghs-view-btn"
+                :class="{ active: isTreeView }"
+                :title="t('git.history.treeView')"
+                :aria-pressed="isTreeView"
+                @click.stop="setFileViewMode('tree')"
+              >
+                <Network :size="14" />
+              </button>
+              <button
+                type="button"
+                class="ghs-view-btn"
+                :class="{ active: !isTreeView }"
+                :title="t('git.history.listView')"
+                :aria-pressed="!isTreeView"
+                @click.stop="setFileViewMode('list')"
+              >
+                <List :size="14" />
+              </button>
+            </div>
+            <RefreshButton
+              class="drilldown-refresh-btn"
+              :loading="filesLoading || filesRefreshing"
+              :disabled="filesLoading || filesRefreshing"
+              :title="t('git.history.refresh')"
+              @click.stop="onFilesRefresh"
+            />
+          </div>
+          <!-- Inside the scrolling body on purpose — see the same note in
+               GitHistoryDrawer: a long commit message must not squeeze the file
+               list out of an `overflow: hidden` page. -->
+          <div class="drilldown-body">
+            <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+            <div v-if="filesLoading" class="git-history-loading git-history-loading--skeleton">
+              <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
+            </div>
+            <div v-else-if="totalFileCount === 0" class="git-history-empty">
+              <EmptyState
+                :icon="FileText"
+                :title="t('git.history.noFileChanges')"
+                :desc="t('git.history.noFileChangesDesc')"
+                :fill="false"
+              />
+            </div>
+            <!-- Merge commit: grouped by parent branch -->
+            <div v-else-if="mergeGroups.length > 0" class="drilldown-list">
+              <div v-for="group in mergeGroups" :key="group.label" class="merge-group">
+                <div class="file-group-label">{{ t('git.history.mergedFrom', { label: group.label }) }} ({{ group.files.length }})</div>
+                <GitFileTree
+                  v-if="isTreeView"
+                  :files="group.files"
+                  :file-type-label="fileTypeLabel"
+                  :badge-class="badgeClass"
+                  :selected-path="selectedFilePath || ''"
+                  @select="drillToFile"
+                />
+                <template v-else>
+                  <GitFileRow
+                    v-for="f in group.files"
+                    :key="f.path + '-' + f.type"
+                    :file="f"
+                    :file-type-label="fileTypeLabel"
+                    :badge-class="badgeClass"
+                    :selected-path="selectedFilePath || ''"
+                    @select="drillToFile"
+                  />
+                </template>
+              </div>
+            </div>
+            <!-- Regular commit or working tree: fold shared directories into a tree -->
+            <div v-else class="drilldown-list">
+              <template v-if="hasStaged">
+                <div class="file-group-label">{{ t('git.history.staged') }}</div>
+                <GitFileTree
+                  v-if="isTreeView"
+                  :files="stagedFiles"
+                  :file-type-label="fileTypeLabel"
+                  :badge-class="badgeClass"
+                  :selected-path="selectedFilePath || ''"
+                  @select="drillToFile"
+                />
+                <template v-else>
+                  <GitFileRow
+                    v-for="f in stagedFiles"
+                    :key="f.path + '-' + f.type + '-s'"
+                    :file="f"
+                    :file-type-label="fileTypeLabel"
+                    :badge-class="badgeClass"
+                    :selected-path="selectedFilePath || ''"
+                    @select="drillToFile"
+                  />
+                </template>
+              </template>
+              <template v-if="hasUnstaged">
+                <div v-if="hasStaged" class="file-group-label">{{ t('git.history.unstaged') }}</div>
+                <GitFileTree
+                  v-if="isTreeView"
+                  :files="unstagedFiles"
+                  :file-type-label="fileTypeLabel"
+                  :badge-class="badgeClass"
+                  :selected-path="selectedFilePath || ''"
+                  @select="drillToFile"
+                />
+                <template v-else>
+                  <GitFileRow
+                    v-for="f in unstagedFiles"
+                    :key="f.path + '-' + f.type"
+                    :file="f"
+                    :file-type-label="fileTypeLabel"
+                    :badge-class="badgeClass"
+                    :selected-path="selectedFilePath || ''"
+                    @select="drillToFile"
+                  />
+                </template>
+              </template>
             </div>
           </div>
         </div>
-        <!-- Regular commit or working tree -->
-        <div v-else class="drilldown-list">
-          <template v-if="hasStaged">
-            <div class="file-group-label">{{ t('git.history.staged') }}</div>
-            <div
-              v-for="f in stagedFiles"
-              :key="f.path + '-' + f.type + '-s'"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, f.staged) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
-            </div>
-          </template>
-          <template v-if="hasUnstaged">
-            <div v-if="hasStaged" class="file-group-label">{{ t('git.history.unstaged') }}</div>
-            <div
-              v-for="f in unstagedFiles"
-              :key="f.path + '-' + f.type"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, f.staged) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
-            </div>
-          </template>
-        </div>
-      </div>
-    </div>
 
-    <!-- View: diff (shared by both modes) -->
-    <div v-else-if="currentView === 'diff'" class="drilldown-page">
-      <div class="drilldown-header">
-        <GitBreadcrumb
-          :mode="mode"
-          :current-view="currentView"
-          :selected-commit="selectedCommit"
-          :selected-file-path="selectedFilePath"
-          @navigate="drillBack"
-          @open-file="onOpenFile"
+        <!-- Draggable divider between the list and the diff. Same component
+             (SplitDivider) the file manager / mail split uses, so the drag
+             feel, hit area and hover highlight are identical. Only mounted
+             when there is a right pane to resize; CSS hides it when narrow. -->
+        <SplitDivider
+          v-if="mode === 'project'"
+          class="ghs-divider"
+          orientation="horizontal"
+          :title="t('common.dragToResize')"
+          @dragmove="onSplitMove"
         />
-        <div v-if="mode === 'project' && diffNavTotal > 0" class="diff-nav">
-          <button
-            class="diff-nav-btn"
-            :disabled="diffNavIndex <= 0"
-            :title="t('git.history.prevFile')"
-            @click="diffNav.prev"
-          >
-            <ChevronUp :size="14" />
-          </button>
-          <span class="diff-nav-count">{{ diffNavIndex + 1 }}/{{ diffNavTotal }}</span>
-          <button
-            class="diff-nav-btn"
-            :disabled="diffNavIndex < 0 || diffNavIndex >= diffNavTotal - 1"
-            :title="t('git.history.nextFile')"
-            @click="diffNav.next"
-          >
-            <ChevronDown :size="14" />
-          </button>
+
+        <!-- Right pane: the selected file's diff -->
+        <div class="ghs-diff drilldown-page">
+          <div class="drilldown-header">
+            <GitBreadcrumb
+              :mode="mode"
+              :current-view="currentView"
+              :selected-commit="selectedCommit"
+              :selected-file-path="selectedFilePath"
+              @navigate="drillBack"
+              @open-file="onOpenFile"
+            />
+            <div v-if="mode === 'project' && diffNavTotal > 0" class="diff-nav">
+              <button
+                class="diff-nav-btn"
+                :disabled="diffNavIndex <= 0"
+                :title="t('git.history.prevFile')"
+                @click="diffNav.prev"
+              >
+                <ChevronUp :size="14" />
+              </button>
+              <span class="diff-nav-count">{{ diffNavIndex + 1 }}/{{ diffNavTotal }}</span>
+              <button
+                class="diff-nav-btn"
+                :disabled="diffNavIndex < 0 || diffNavIndex >= diffNavTotal - 1"
+                :title="t('git.history.nextFile')"
+                @click="diffNav.next"
+              >
+                <ChevronDown :size="14" />
+              </button>
+            </div>
+          </div>
+          <div class="drilldown-body">
+            <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" :show-commit-info="false" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+            <GitDiffView
+              :loading="diffState.loading"
+              :empty="diffState.empty"
+              :html="diffState.html"
+              :no-wrap="mode === 'project'"
+              :file-path="mode === 'project' ? toProjectPath(selectedFilePath) : file?.path"
+              :commit-sha="selectedSHA || ''"
+            />
+          </div>
         </div>
-      </div>
-      <div class="drilldown-body">
-        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
-        <GitDiffView
-          :loading="diffState.loading"
-          :empty="diffState.empty"
-          :html="diffState.html"
-          :no-wrap="mode === 'project'"
-          :file-path="mode === 'project' ? toProjectPath(selectedFilePath) : file?.path"
-          :commit-sha="selectedSHA || ''"
-        />
-      </div>
     </div>
+      </div>
 
     <!-- View: worktree & branch management -->
     <div v-else-if="currentView === 'manage'" class="drilldown-page">
@@ -202,8 +268,9 @@
 </template>
 
 <script setup>
-import { Plus, Minus, ChevronUp, ChevronDown, FileText } from 'lucide-vue-next'
-import FileIcon from '@/components/common/FileIcon.vue'
+import { ChevronUp, ChevronDown, FileText, List, Network } from 'lucide-vue-next'
+import GitFileTree from './GitFileTree.vue'
+import GitFileRow from './GitFileRow.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, computed, onMounted, watch } from 'vue'
@@ -214,6 +281,8 @@ import GitDiffView from './GitDiffView.vue'
 import GitBreadcrumb from './GitBreadcrumb.vue'
 import GitManageContent from './GitManageContent.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
+import { readAppliedUIScale } from '@/utils/uiScale'
 import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
@@ -223,6 +292,9 @@ import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { gitFetch, createSeqGuard } from '@/utils/gitApi'
 import { useToast } from '@/composables/useToast'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
+import {
+  readPanelState, writePanelState, layoutEpoch, DEFAULT_GIT_FILE_VIEW_MODE,
+} from '@/utils/panelState'
 const { t } = useI18n()
 
 const props = defineProps({
@@ -521,7 +593,7 @@ const {
   commitListRef,
   selectedCommit, isWorkingTree, mode, stagedFiles, unstagedFiles,
   hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
-  fileTypeLabel, fileSplit, badgeClass, resetListState,
+  fileTypeLabel, badgeClass, resetListState,
   loadProjectHistory, loadFileHistory, loadMoreCommits, onSearch, onRefresh,
   loadDiff, onFilesRefresh,
   reloadPreservingDrillDown,
@@ -570,6 +642,50 @@ const diffNav = useDiffNavigation({
 })
 const diffNavTotal = diffNav.total
 const diffNavIndex = diffNav.index
+
+// ─── Changed-file list view: tree vs flat ───────────────────────────────────
+// A device-level view preference (not layout-scoped), persisted via panelState.
+// Both modes render the shared GitFileRow so icon/badge/font spacing is identical;
+// the tree adds directory folding + indentation, the flat list shows the dir.
+const fileViewMode = ref(readPanelState('gitFileViewMode') || DEFAULT_GIT_FILE_VIEW_MODE)
+
+// ─── Split ratio: list | diff ──────────────────────────────────────────────
+// The divider between the panes is draggable (shared SplitDivider). The ratio
+// is persisted per device like the mail split, and clamped to each pane's
+// readable minimum (16rem list / 24rem diff, matching the CSS thresholds).
+const detailRef = ref(null)
+const GIT_SPLIT_MIN_LIST = 16
+const GIT_SPLIT_MIN_DIFF = 24
+function clampGitSplitRatio(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 0.38
+  return Math.min(Math.max(n, 0.2), 0.8)
+}
+const splitRatio = ref(clampGitSplitRatio(readPanelState('gitSplitRatio')))
+function onSplitMove(clientX) {
+  const el = detailRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const scale = readAppliedUIScale()
+  const minLeft = (GIT_SPLIT_MIN_LIST * scale) / rect.width
+  const minRight = (GIT_SPLIT_MIN_DIFF * scale) / rect.width
+  const ratio = Math.min(Math.max((clientX - rect.left) / rect.width, minLeft), 1 - minRight)
+  splitRatio.value = ratio
+  writePanelState('gitSplitRatio', ratio)
+}
+
+watch(layoutEpoch, () => {
+  fileViewMode.value = readPanelState('gitFileViewMode') || DEFAULT_GIT_FILE_VIEW_MODE
+})
+
+function setFileViewMode(mode) {
+  if (mode !== 'tree' && mode !== 'list') return
+  fileViewMode.value = mode
+  writePanelState('gitFileViewMode', mode)
+}
+
+const isTreeView = computed(() => fileViewMode.value === 'tree')
 
 // ─── Manage view (this host only) ───────────────────────────────────────────
 
@@ -775,6 +891,148 @@ onMounted(async () => {
    colour (.drilldown-count) and header icon buttons (.drilldown-refresh-btn)
    are declared GLOBALLY in web/css/components.css ("Git history panel chrome")
    because GitCommitList, GitHistoryDrawer and this component all render them. */
+
+/* ─── Detail: files + diff ─────────────────────────────────────────────
+   project mode renders two panes; file mode has no file list, so only the
+   diff pane exists. The container query decides whether the file list and
+   the diff sit side by side based on THIS PANEL's width — not the viewport:
+   in wide-screen layout the history dock is only ~40% of the window, so a
+   viewport media query would wrongly claim there is room for two columns. */
+/* The size container lives on the OUTER wrapper. An element cannot query the
+   container it establishes itself, so the inner .git-history-detail (and its
+   panes) must be descendants of the container for @container to match them. */
+.git-history-detail-container {
+  /* Minimum readable widths (design px) of each pane when they sit side by
+     side: the file tree needs room for name + status badge, the diff needs
+     room to read a line of code. The split threshold is their SUM plus a
+     deliberate slack (16 + 24 + 10 = 50rem): at the bare sum both columns sit
+     at their absolute floor and the pair reads cramped, so two columns only
+     appear when the panel is genuinely wide.
+     @container conditions cannot use var()/calc(), so the threshold is a
+     literal below; gitHistorySplit.css.test.ts guards the derivation. */
+  --ghs-files-min: 16rem;
+  --ghs-diff-min: 24rem;
+  --ghs-split-slack: 10rem;
+  container-type: inline-size;
+  container-name: git-history-detail;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.git-history-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ghs-files,
+.ghs-diff {
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Narrow / file mode: exactly one pane visible, the original drill-down. */
+.git-history-detail.show-files .ghs-diff,
+.git-history-detail.show-diff .ghs-files {
+  display: none;
+}
+
+/* Wide project mode: both panes visible, side by side. Each pane scrolls
+   independently; a hairline separator keeps the two columns legible.
+   The file list gets a modest SHARE of the panel (38%) but never less than
+   --ghs-files-min, and the diff takes the rest but never less than
+   --ghs-diff-min — so on a very wide panel the diff is not starved and on a
+   just-over-threshold panel neither column collapses below readable width. */
+/* The draggable divider only exists in the wide two-pane layout. */
+.ghs-divider {
+  display: none;
+}
+
+@container git-history-detail (min-width: 50rem) {
+  .git-history-detail.is-project-mode {
+    flex-direction: row;
+  }
+
+  .git-history-detail.is-project-mode .ghs-files,
+  .git-history-detail.is-project-mode .ghs-diff {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .git-history-detail.is-project-mode .ghs-files {
+    /* Draggable width (set from the shared SplitDivider drag), clamped in JS
+       to both panes' readable minimums. */
+    flex: 0 0 var(--ghs-files-ratio, 38%);
+    min-width: var(--ghs-files-min);
+  }
+
+  .git-history-detail.is-project-mode .ghs-diff {
+    flex: 1 1 var(--ghs-diff-min);
+    min-width: 0;
+  }
+
+  .git-history-detail.is-project-mode.show-files .ghs-diff,
+  .git-history-detail.is-project-mode.show-diff .ghs-files {
+    display: flex; /* override the narrow single-pane rule above */
+  }
+
+  /* The draggable line replaces the old static border. */
+  .git-history-detail.is-project-mode .ghs-divider {
+    display: block;
+  }
+
+  /* No file picked yet: the list owns the full width. An empty diff pane would
+     just be a blank right column above an empty area. */
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-diff,
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-divider {
+    display: none;
+  }
+
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-files {
+    flex: 1 1 auto;
+  }
+}
+
+/* Tree / flat view toggle in the file-list header. */
+.ghs-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(2 * var(--dp));
+  padding: calc(2 * var(--dp));
+  border-radius: var(--radius-sm, calc(6 * var(--dp)));
+  background: var(--bg-tertiary, #f0f0f0);
+  flex-shrink: 0;
+}
+
+.ghs-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+  transition: background var(--duration-base), color var(--duration-base);
+}
+
+.ghs-view-btn:hover {
+  color: var(--text-primary, #212529);
+}
+
+.ghs-view-btn.active {
+  background: var(--bg-primary, #fff);
+  color: var(--accent-color, #4a90d9);
+  box-shadow: 0 calc(1 * var(--dp)) calc(2 * var(--dp)) rgb(0 0 0 / 12%);
+}
 
 .diff-nav {
   display: flex;

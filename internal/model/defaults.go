@@ -152,8 +152,13 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- Upload ---
+	// 1 GB, not 100 MB: the chat composer turns oversized pasted text into an
+	// attachment (see PASTE_TO_ATTACH_CHARS in the web client), and a 100 MB
+	// ceiling would reject exactly the payloads that flow was built for.
+	// An existing config.yaml keeps whatever it already pins — this is only the
+	// value used when the key is absent.
 	if cfg.Upload.MaxSizeMB <= 0 {
-		cfg.Upload.MaxSizeMB = 100
+		cfg.Upload.MaxSizeMB = 1024
 	}
 	if cfg.Upload.MaxFiles <= 0 {
 		cfg.Upload.MaxFiles = 20
@@ -696,6 +701,9 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// leftover bot_token would silently re-enable a channel the user logged out
 	// of (or whose token the server has since expired).
 
+	// --- Webhook ---
+	NormalizeWebhook(&cfg.Webhook)
+
 	// --- Forge (GitHub / GitLab integration) ---
 	// 开关与通知默认值在 internal/plugin/config/forge.go（功能自己声明）。
 	// 这里只做加载期的 key 迁移：老配置里主机名的大小写/别名要收敛成规范
@@ -852,4 +860,61 @@ func normalizeForgeHostKeys(in map[string]string, label string) map[string]strin
 		return in
 	}
 	return out
+}
+
+// NormalizeWebhook fills in the Webhook channel's defaults. It runs both when
+// the config is loaded and right after a settings PATCH, because
+// applyConfigPatch does not re-run ApplyDefaults — without the second call a
+// freshly saved panel would keep zero values in memory until restart.
+//
+// Method and format are canonicalized in spelling but never silently corrected:
+// an unknown value is a configuration error the sender reports, not something
+// to guess at.
+func NormalizeWebhook(cfg *WebhookConfig) {
+	cfg.Method = strings.ToUpper(strings.TrimSpace(cfg.Method))
+	if cfg.Method == "" {
+		cfg.Method = "POST"
+	}
+	cfg.Format = strings.ToLower(strings.TrimSpace(cfg.Format))
+	if cfg.Format == "" {
+		cfg.Format = WebhookFormatJSON
+	}
+	cfg.URL = strings.TrimSpace(cfg.URL)
+	if strings.TrimSpace(cfg.Body) == "" {
+		cfg.Body = DefaultWebhookBody(cfg.Format)
+	}
+	if cfg.TimeoutSeconds <= 0 {
+		cfg.TimeoutSeconds = 10
+	}
+	if cfg.TimeoutSeconds > 60 {
+		cfg.TimeoutSeconds = 60
+	}
+	if cfg.RetryCount < 0 {
+		cfg.RetryCount = 0
+	}
+	if cfg.RetryCount > 3 {
+		cfg.RetryCount = 3
+	}
+}
+
+// Webhook body formats. They decide both the Content-Type and how a placeholder
+// value is escaped when it is substituted into the template.
+const (
+	WebhookFormatJSON = "json"
+	WebhookFormatForm = "form"
+	WebhookFormatText = "text"
+)
+
+// DefaultWebhookBody is the template used when the user has not written one.
+// It is the shape most self-hosted services accept, so the channel works as
+// soon as a URL is entered; the user edits it for anything else.
+func DefaultWebhookBody(format string) string {
+	switch format {
+	case WebhookFormatForm:
+		return "title={{title}}&body={{body}}"
+	case WebhookFormatText:
+		return "{{title}}\n\n{{body}}"
+	default:
+		return `{"title":"{{title}}","body":"{{body}}"}`
+	}
 }

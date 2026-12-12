@@ -51,7 +51,7 @@
           <div class="mail-row-actions">
             <button
               type="button"
-              class="mail-icon-btn"
+              class="icon-btn"
               :disabled="testingId !== null"
               :title="t('settings.items.mailTest')"
               :aria-label="t('settings.items.mailTest')"
@@ -65,7 +65,7 @@
             </button>
             <button
               type="button"
-              class="mail-icon-btn mail-icon-btn--danger"
+              class="icon-btn icon-btn--danger"
               :title="t('settings.items.mailDelete')"
               :aria-label="t('settings.items.mailDelete')"
               @click.stop="removeAccount(a)"
@@ -127,6 +127,7 @@ import { useMailAccounts } from '@/composables/useMailAccounts'
 import { refreshMailUnread } from '@/composables/useMailUnread'
 import { appLog } from '@/utils/appLog'
 import { mailErrorMessage, type MailAccount, type MailPreset } from '@/utils/mailTypes'
+import '@/assets/modal-footer-btn.css'
 
 const { t, locale } = useI18n()
 const { confirm } = useDialog()
@@ -370,31 +371,6 @@ async function removeAccount(a: MailAccount): Promise<void> {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-}
-.mail-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(32 * var(--dp));
-  height: calc(32 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-.mail-icon-btn:hover:not(:disabled) {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
-}
-.mail-icon-btn--danger:hover:not(:disabled) {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 12%, transparent);
-}
-.mail-icon-btn:disabled {
-  cursor: default;
-  opacity: var(--opacity-disabled);
 }
 .mail-spin {
   animation: mail-spin 1s linear infinite;

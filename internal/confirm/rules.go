@@ -1,0 +1,114 @@
+package confirm
+
+import (
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// Rule 描述一类「执行前必须让用户点一下」的危险动作。
+//
+// 判断只按 HTTP 方法与路径，不看请求体：弹不弹必须与「谁来调、调的是哪个
+// 工具」无关，否则换个调用方（网页、脚本、另一个工具）就绕过去了。
+type Rule struct {
+	// Method 是精确匹配的方法，或 "*" 表示任意方法。
+	Method string
+	// Path 是精确路径（"/api/tasks"），或尾部带 "/" 的子树前缀（"/api/tasks/"）。
+	// 子树前缀按路径段边界匹配："/api/tasks/" 不匹配 "/api/tasks"，
+	// 也不匹配 "/api/tasks-extra"。
+	Path string
+	// Title 是弹窗标题（人话动作名），如「删除任务」。
+	Title string
+	// Describe 可选：从请求里补充对象信息，返回给用户的结果追加在 Detail 后面，
+	// 例如「「每日备份」」。返回空串表示不补充。它只能读请求、不能有副作用。
+	Describe func(*http.Request) string
+}
+
+// dangerousRules 是危险动作清单，**唯一事实源**。
+//
+// 三类：删除、发邮件、改配置。新增类别的工具（如 delete_agent、delete_doc）
+// 都必须在这里加一条；只加工具不在这里登记，等于这个动作不弹窗就能执行。
+//
+// 与设计文档 docs/plans/2026-03-xx 的约定一致：建任务、改任务、归档邮件、
+// 切分支这类可逆动作不弹——弹多了人会麻，麻了就闭眼点。
+var dangerousRules = []Rule{
+	// —— 删除 ——
+	{Method: http.MethodDelete, Path: "/api/tasks/", Title: "删除任务"},
+	// 智能体没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
+	{Method: http.MethodDelete, Path: "/api/agents", Title: "删除智能体"},
+	// 文件删除接口是 POST（handler/file_ops.go 的 ServeFileDelete 强制 POST），
+	// 不是 DELETE——登记成 DELETE 这条规则从来没生效过。
+	{Method: http.MethodPost, Path: "/api/file/delete", Title: "删除文件"},
+	// 待办是托管应用，删除走应用代理路径；不加这条，delete_todo 就能不弹窗删掉。
+	{Method: http.MethodDelete, Path: "/api/apps/todo-app/api/todos/", Title: "删除待办"},
+
+	// —— 发邮件：往外部世界送东西，判断错收不回来 ——
+	{Method: http.MethodPost, Path: "/api/mail/send", Title: "发送邮件"},
+
+	// —— 改配置：PATCH /api/config 能同时改密码、TLS、端口、密钥 ——
+	//
+	// MCP 侧改服务列表现在只发 mcp.servers 一段，但同一条路由也能改别的，
+	// 所以这里拦的是整个配置写入；详情会列出具体改的是哪一段（见 detail.go）。
+	{Method: http.MethodPatch, Path: "/api/config", Title: "修改配置"},
+
+	// 内置工具开关与项目技能来源走自己的端点，不在 /api/config 上；不登记
+	// 就等于这些写入不弹窗。全局技能来源仍走 PATCH /api/config，已被上面拦住。
+	{Method: http.MethodPut, Path: "/api/mcp/tools", Title: "修改内置工具开关", Describe: describeMCPToolSwitches},
+	{Method: http.MethodPut, Path: "/api/skills/project-dirs", Title: "修改项目技能目录", Describe: describeProjectSkillDirs},
+	{Method: http.MethodPut, Path: "/api/skills/project-repos", Title: "修改项目技能仓库", Describe: describeProjectSkillRepos},
+
+	// 智能体的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
+	// 机器交给模型去配置。创建智能体不在内（那是显式动作，参数在界面上
+	// 一目了然）；只拦「改已有智能体的配置」。
+	{Method: http.MethodPatch, Path: "/api/agents", Title: "修改智能体配置"},
+	{Method: http.MethodPatch, Path: "/api/agents/", Title: "修改智能体配置"},
+}
+
+// Match 判断 method + path 是否命中危险动作清单。
+//
+// 返回命中的规则；未命中返回 false。
+func Match(method, reqPath string) (Rule, bool) {
+	// 路径统一走 path.Clean，避免 "/api/tasks//1"、"/api/tasks/./1" 这类
+	// 等价写法绕过前缀判断；末尾斜杠单独保留（http.ServeMux 自己也会清理）。
+	cleaned := path.Clean(reqPath)
+	if reqPath != "/" && strings.HasSuffix(reqPath, "/") {
+		cleaned += "/"
+	}
+	for _, rule := range dangerousRules {
+		if rule.Method != "*" && !strings.EqualFold(rule.Method, method) {
+			continue
+		}
+		if rule.Path == "" {
+			continue
+		}
+		if strings.HasSuffix(rule.Path, "/") {
+			// 子树：必须在前缀下面，且前缀本身不算（"/api/tasks/" ≠ "/api/tasks"）。
+			if strings.HasPrefix(cleaned, rule.Path) && cleaned != rule.Path {
+				return rule, true
+			}
+			continue
+		}
+		if cleaned == rule.Path {
+			return rule, true
+		}
+	}
+	return Rule{}, false
+}
+
+// Rules 返回清单副本，供测试与文档核对。
+func Rules() []Rule {
+	out := make([]Rule, len(dangerousRules))
+	copy(out, dangerousRules)
+	return out
+}
+
+// shortID 把路径里最后一段取出来当对象提示；不是数字 id 时返回空串。
+func shortID(reqPath string) string {
+	parts := strings.Split(strings.Trim(reqPath, "/"), "/")
+	last := parts[len(parts)-1]
+	if _, err := strconv.ParseInt(last, 10, 64); err != nil {
+		return ""
+	}
+	return last
+}

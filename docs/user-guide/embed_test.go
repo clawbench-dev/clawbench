@@ -272,3 +272,33 @@ func TestSafeVersion_NoPathEscape(t *testing.T) {
 		assert.NotEqual(t, "..", got)
 	}
 }
+
+// TestLocate_ReturnsExtractedDir covers the read-only lookup used by the MCP
+// subprocess: it must find the copy the main server extracted and must not
+// create anything itself.
+func TestLocate_ReturnsExtractedDir(t *testing.T) {
+	dir := t.TempDir()
+	want, err := Extract(dir, "v1.2.3")
+	require.NoError(t, err)
+	t.Cleanup(func() { SetDir("") })
+
+	got, err := Locate(dir, "v1.2.3")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
+
+// TestLocate_MissingDirFails pins the precondition: when the main server has
+// not extracted the manual yet, the subprocess gets a clear error instead of a
+// path that does not exist.
+func TestLocate_MissingDirFails(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Locate(dir, "v9.9.9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "不存在")
+}
+
+// TestLocate_EmptyDataDir guards the same contract as Extract.
+func TestLocate_EmptyDataDir(t *testing.T) {
+	_, err := Locate("", "v1")
+	require.Error(t, err)
+}

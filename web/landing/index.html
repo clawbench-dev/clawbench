@@ -589,6 +589,12 @@
           </button>
         </div>
 
+        <!-- 手机访客进来就默认选中「分开装」，整合包那块他们根本看不到。
+             不说一句，从别处听说「整合包」的人会在这里到处找它。仅手机显示。 -->
+        <p class="mode-phone-note" id="modePhoneNote" hidden>
+          <span data-i18n="mode.phoneNote">整合包是桌面版，手机装不了，所以这里直接给你分开装这条路。</span>
+        </p>
+
         <!-- 选中后紧贴在选项下方的一句承接：把「你选的这个」和「下面出现
              的步骤」直接连起来，不用靠用户自己意会。 -->
         <p class="mode-bridge" id="modeBridge" hidden>
@@ -774,10 +780,24 @@ docker run -d --restart unless-stopped -p 20000:20000 -v clawbench-data:/data gh
               <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-desktop-linux-arm64" data-mirror="1">ARM64</a>
             </div>
           </div>
+
+          <!-- 手机客户端：瘦客户端，和三张桌面客户端同一套形状——它同样只
+               负责连接。整合包那边没有它：整合包自带服务端，手机装不了。 -->
+          <div class="dl-card" data-os="android">
+            <div class="dl-card-head">
+              <svg class="dl-icon" width="20" height="20" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>
+              <span class="dl-name">Android</span>
+              <span class="dl-meta">.apk</span>
+            </div>
+            <div class="dl-links">
+              <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-android" data-ext="apk" data-mirror="1">arm64</a>
+            </div>
+            <p class="dl-card-note" data-i18n="dl.androidNote">手机 App 要连一台已经装好服务端的机器，填上地址和密码就能用。</p>
+          </div>
         </div>
 
-        <!-- 整合包：三个桌面系统各一份。手机（Android）装不了桌面壳，看到的是
-             一张说明「整合包是桌面版」的灰卡，并可以直接切到分开装。 -->
+        <!-- 整合包：三个桌面系统各一份。手机不在这一块——整合包是桌面版，
+             手机那份在上一块「分开装」的客户端里。 -->
         <div class="dl-grid" data-mode-panel="integrated">
           <div class="dl-card dl-card-accent" data-os="win">
             <div class="dl-card-head">
@@ -789,10 +809,6 @@ docker run -d --restart unless-stopped -p 20000:20000 -v clawbench-data:/data gh
               <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-desktop-windows-x64-local" data-mirror="1">x64</a>
             </div>
             <p class="dl-card-note" data-i18n="dl.integratedNote">客户端自带服务端，装完就能用，不用另外部署。</p>
-            <p class="dl-card-warn" data-i18n="dl.integratedDesktopOnly" hidden>整合包是桌面版，手机请改用分开装。</p>
-            <button class="dl-card-altswap" type="button" data-switch-to="split" data-i18n="dl.switchToSplit" hidden>
-              手机或平板？改成客户端与服务端分开装
-            </button>
           </div>
           <div class="dl-card dl-card-accent" data-os="mac">
             <div class="dl-card-head">
@@ -815,26 +831,6 @@ docker run -d --restart unless-stopped -p 20000:20000 -v clawbench-data:/data gh
             <div class="dl-links">
               <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-desktop-linux-x64-local" data-mirror="1">x64</a>
               <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-desktop-linux-arm64-local" data-mirror="1">ARM64</a>
-            </div>
-          </div>
-        </div>
-
-        <!-- 手机客户端：两种桌面装法都不覆盖 Android，单独放在折叠区 -->
-        <div class="dl-more">
-          <button class="dl-more-btn" type="button" id="dlMore" aria-expanded="false" aria-controls="dlMoreBody">
-            <span data-i18n="dl.moreAndroid">手机（Android）</span>
-            <svg class="dl-more-caret" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
-          </button>
-          <div class="dl-grid" id="dlMoreBody" hidden>
-            <div class="dl-card" data-os="android">
-              <div class="dl-card-head">
-                <svg class="dl-icon" width="20" height="20" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>
-                <span class="dl-name">Android</span>
-                <span class="dl-meta">.apk</span>
-              </div>
-              <div class="dl-links">
-                <a class="dl-chip" href="https://github.com/clawbench-dev/clawbench/releases/latest" data-asset="clawbench-android" data-ext="apk" data-mirror="1">arm64</a>
-              </div>
             </div>
           </div>
         </div>

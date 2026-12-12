@@ -148,10 +148,23 @@
     cursor: not-allowed;
 }
 
-/* Sticky "this toggle is on" state. Same colour pair as :hover so an enabled
-   filter reads as the accent without inventing a second highlight. */
-.drilldown-refresh-btn.is-on {
+/* Sticky "this toggle is on" state, for a standalone header button (no
+   ActionBar). Inside a bar this is overridden below — the bar's own recipe is
+   the one true "toggled on" colour. */
+.drilldown-refresh-btn.is-on,
+.drilldown-refresh-btn.active {
     background: var(--bg-tertiary);
+    color: var(--accent-color);
+}
+
+/* A toggle inside an ActionBar has to light up with the bar. The shared recipe
+   (`.ab button.active`, further down) only matches the class name `active`, so a
+   toggle that carried its own `.is-on` stayed indistinguishable from its
+   neighbours in both states. `:hover` is spelled out because the rule above
+   would otherwise keep the `--bg-tertiary` box under the accent tint. */
+.ab .drilldown-refresh-btn.active,
+.ab .drilldown-refresh-btn.active:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
     color: var(--accent-color);
 }
 
@@ -183,6 +196,14 @@
    Used by: FileManager.vue, ProjectDialog.vue
    ========================================================================== */
 
+/* Ceiling + own scrollbar.
+   The row count is caller-dependent and can far outrun a phone screen: the file
+   manager's menu on a selected FOLDER is 18+ rows (~730px at the default row
+   height), while both hosts' clamping (FileManagerContent.clampCtxMenu,
+   SessionList.clampContextMenu) only ever MOVES a menu — it reads offsetHeight
+   and pushes `y` down, so an over-tall menu has its top pinned to the edge
+   margin and its bottom off-screen, unreachable and unscrollable. Capping here
+   turns that into a scroll instead. */
 .context-menu {
     position: fixed;
     z-index: var(--z-context-menu);
@@ -193,6 +214,9 @@
     min-width: calc(140 * var(--dp));
     padding: var(--space-2) 0;
     display: none;
+    max-height: calc(100vh - 16 * var(--dp));
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .context-menu.visible {
@@ -1075,6 +1099,114 @@
 
 .settings-item__slider-reset:active {
   color: var(--accent-color);
+}
+
+/* Per-row icon button (a list row's test / delete / gear). One shape for all
+   of them: 30dp square — the same control height as the `.fbtn` pill, so a
+   row's icon buttons sit level with its pills — transparent until hovered.
+   Mail, model providers and dock plugins each carried their own copy at
+   32 / 32 / 26dp: three sizes for the same control.
+   `border: none` is load-bearing: some of these are <a> as well as <button>,
+   and a bare <button> keeps the UA border (see `.forge-icon-btn`). */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(30 * var(--dp));
+  height: calc(30 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+}
+
+@media (hover: hover) {
+  .icon-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.icon-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* Keyboard-only ring: these are icon-only, so without it tabbing through a
+   list gives no indication of which row action is focused. */
+.icon-btn:focus-visible {
+  outline: calc(2 * var(--dp)) solid var(--accent-color);
+  outline-offset: calc(1 * var(--dp));
+}
+
+/* Destructive row action: only the hover tint turns red — the resting state
+   stays muted, otherwise a list of rows reads as a wall of red. */
+@media (hover: hover) {
+  .icon-btn--danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-red) 12%, transparent);
+    color: var(--color-red);
+  }
+}
+
+/* Segmented control (pick one of two or three). A joined group of buttons at
+   the shared 30dp control height, active = solid accent. Three settings pages
+   had grown their own copy (enterprise LDAP/OIDC, provider protocol, wallpaper
+   source) with three different active treatments — this is the one shape.
+   `--fill` shares the row evenly and ellipsises long labels (the provider
+   protocol picker has the longest ones).
+   `line-height` carries the vertical centring so `text-overflow` still works;
+   a flex button would silently drop the ellipsis. */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.seg-btn {
+  display: block;
+  height: calc(30 * var(--dp));
+  padding: 0 var(--space-6);
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--font-size-md);
+  line-height: calc(30 * var(--dp));
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+}
+
+.seg-btn + .seg-btn {
+  border-left: 1px solid var(--border-color);
+}
+
+.seg-btn.active {
+  background: var(--accent-color);
+  color: #fff;
+}
+
+.seg-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
+.seg--fill {
+  display: flex;
+}
+
+.seg--fill .seg-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ==========================================================================

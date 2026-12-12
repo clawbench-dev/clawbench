@@ -16,10 +16,12 @@ import (
 
 // newUserCall 装配一次"登录态代发"（/api/apps/<id>/invoke）。
 //
-// 身份是当前登录用户：项目来自用户选的项目，与令牌无关。带后台应用不能走
-// 这条路——它的身份在令牌里，代发会把它拿到本不该有的能力。
+// 身份是当前登录用户：项目来自用户选的项目，与令牌无关。**带不带后台都能走**：
+// 页面一律由平台发出（`ServeAppUI`），所以两种应用的页面在这里没有区别。带后台
+// 应用的**后端**不能走这条路——它的身份在令牌里，代发会把它拿到本不该有的能力，
+// 下面那一步专门挡它。
 func newUserCall(w http.ResponseWriter, r *http.Request, rawCapability string, payload json.RawMessage) (*appCall, bool) {
-	// rawCapability 为空时只确认"这是哪个纯前端应用"，能力留给调用方解析后再校验。
+	// rawCapability 为空时只确认"这是哪个应用"，能力留给调用方解析后再校验。
 	if !requireAppHost(w) {
 		return nil, false
 	}
@@ -36,13 +38,7 @@ func newUserCall(w http.ResponseWriter, r *http.Request, rawCapability string, p
 	}
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "app not found"})
-		return nil, false
-	}
-	if m.Kind != apphost.KindFrontend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			strReqError: "only frontend apps use invoke; hosted apps call the API directly",
-		})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return nil, false
 	}
 	spec := apphost.CapabilitySpec{}
@@ -51,10 +47,17 @@ func newUserCall(w http.ResponseWriter, r *http.Request, rawCapability string, p
 		spec, ok = capabilityName(rawCapability)
 		if !ok || !spec.Invoke {
 			writeJSON(w, http.StatusForbidden, map[string]string{
-				strReqError: "capability " + rawCapability + " is not available to frontend apps",
+				strReqError: "capability " + rawCapability + " is not available to app pages",
 			})
 			return nil, false
 		}
+	}
+	// 带后台的应用有自己的目录：页面经代发调 file.read 这类能力时，路径要相对
+	// 应用目录解析。与 newAppCallFor 同一套取值，否则同一个能力经两条入口会
+	// 得到不同的路径基准。
+	ws := ""
+	if m.Kind == apphost.KindHosted {
+		ws, _ = appHost.Supervisor.Workspace(m.ID)
 	}
 	return &appCall{
 		AppID:       id,
@@ -62,6 +65,7 @@ func newUserCall(w http.ResponseWriter, r *http.Request, rawCapability string, p
 		Capability:  spec,
 		Kind:        appCallerUser,
 		ProjectPath: projectOf(r),
+		Workspace:   ws,
 		Payload:     payload,
 		Query:       r.URL.Query(),
 		Response:    w,

@@ -33,21 +33,21 @@
 
       <div class="project-detail__actions">
         <button
-          class="fbtn project-detail__btn"
+          class="fbtn"
           data-action="project-rename"
           @click="renameOpen = true"
         >
           {{ t('settings.items.projectRename') }}
         </button>
         <button
-          class="fbtn project-detail__btn project-detail__btn--primary"
+          class="fbtn fbtn-primary"
           :disabled="isCurrent"
           @click="switchToProject"
         >
           {{ isCurrent ? t('settings.items.projectSwitchCurrent') : t('settings.items.projectSwitchTo') }}
         </button>
         <button
-          class="fbtn project-detail__btn project-detail__btn--danger"
+          class="fbtn fbtn-danger"
           :disabled="isCurrent"
           @click="deleteProject"
         >
@@ -79,6 +79,7 @@ import { useFileEditor } from '@/composables/useFileEditor'
 import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format'
 import { baseName, dirName, normalizeSlashes } from '@/utils/path'
+import '@/assets/modal-footer-btn.css'
 
 const TAG = 'ProjectDetailSetting'
 
@@ -330,26 +331,8 @@ watch(() => props.projectId, load)
 
 .project-detail__actions {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: var(--space-4);
 }
 
-.project-detail__btn {
-  width: 100%;
-}
-
-.project-detail__btn--primary {
-  background: var(--accent-color);
-  color: #fff;
-}
-
-.project-detail__btn--danger {
-  background: var(--color-red);
-  color: #fff;
-}
-
-.project-detail__btn:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
 </style>

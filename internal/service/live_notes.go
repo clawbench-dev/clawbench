@@ -518,6 +518,12 @@ func CloseOpenLiveNoteScreenShare(token string, atMS int64) error {
 
 // GetLiveNote returns the minutes row for a share.
 func GetLiveNote(token string) (LiveNote, bool, error) {
+	if !store.ReadDBReady() {
+		// The live plugin's teardown runs in a WebSocket goroutine; without this
+		// guard a missing DB is a nil-pointer panic there instead of an error the
+		// caller can log and move on from.
+		return LiveNote{}, false, store.ErrDBNotReady
+	}
 	var n LiveNote
 	err := store.ReadDB().QueryRow(
 		`SELECT token, title, status, minutes, error, file_path, dir_name, revised,

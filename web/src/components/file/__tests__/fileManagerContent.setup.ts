@@ -400,7 +400,7 @@ vi.mock('@/utils/fileManager', () => ({
 }))
 
 vi.mock('@/components/file/DirBreadcrumb.vue', () => ({
-  default: { template: '<div class="dir-breadcrumb-stub" />' },
+  default: { props: ['path'], template: '<div class="dir-breadcrumb-stub" :data-path="path" />' },
 }))
 
 vi.mock('@/components/file/JumpDirDialog.vue', () => ({
@@ -519,6 +519,16 @@ export const i18n = createI18n({
         hideHiddenFiles: '隐藏隐藏文件',
         viewList: '列表',
         viewGrid: '网格',
+        viewTree: '树状视图',
+        viewSwitchTo: '切换到{view}',
+        toggleValues: { tree: '树状视图', grid: '图标视图', list: '列表视图' },
+        treeExpandAll: '展开全部目录',
+        treeCollapseAll: '折叠全部目录',
+        treeExpanding: '正在展开全部目录…',
+        treeCounting: '正在统计文件数量…',
+        treeTooLarge: '文件太多（超过 {limit} 项），不能全部展开',
+        treeLoadError: '目录树加载失败',
+        treeTruncated: '文件过多，仅显示部分内容',
         previewModeOn: '开启预览模式',
         previewModeOff: '关闭预览模式',
         emptyDir: '空目录',

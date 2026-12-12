@@ -290,6 +290,8 @@ import ChatSkeleton from './ChatSkeleton.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import UserMsgIndexDrawer from './UserMsgIndexDrawer.vue'
 import { GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
+import { listNeedsRebuild } from '@/utils/chatListIdentity.ts'
+import { jankMark } from '@/utils/jankMonitor.ts'
 import TableRowModal from '@/components/common/TableRowModal.vue'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview.ts'
@@ -507,28 +509,43 @@ const remainingCount = computed(() => {
 /**
  * DOM reconciliation key for the message list container.
  *
- * Combines session identity with a structural snapshot of message IDs so
- * that Vue unmounts and rebuilds the entire message list whenever the
- * authoritative DB replaces the array (loadHistory / rebuildFromDb drops
- * transient bubbles).  Without this, a transient message whose id changes
- * from string (pending-xxx) to numeric (DB id) can leave a stale DOM node
- * behind because Vue's diff sees a key change on a sibling but may not
- * correctly prune the old element in certain WebView/GPU compositor states.
+ * The container is rebuilt from scratch only when the array was REPLACED
+ * (loadHistory / rebuildFromDb drops a transient bubble, or an optimistic
+ * `pending-xxx` bubble takes its DB id). That rebuild exists for a real defect:
+ * without it, Vue's keyed patch can leave a stale DOM node behind in some
+ * WebView/compositor states, rendering a duplicate bubble that survives a
+ * refresh.
  *
- * - First segment: session id (switches force full rebuild on session change).
- * - Second segment: count of messages (catches shrink/grow).
- * - Third segment: first + last message id (catches array replacement with
- *   same count, e.g. loadHistory adopting all transient messages).
+ * It deliberately does NOT change on an append. Keying on the message count and
+ * the last id meant every new message also rebuilt the whole list — 1–1.5s of
+ * blocked main thread on Android, landing exactly when the AI reply finished.
+ * An append keeps every previous id at its index, so listNeedsRebuild returns
+ * false and Vue patches it incrementally.
  *
- * The key is intentionally cheap (string concat) and only changes on structural
- * events, so streaming text updates (same array, same ids) do NOT re-mount.
+ * - First segment: session id (switches force a full rebuild).
+ * - Second segment: a counter bumped by listNeedsRebuild on shrink / id
+ *   replacement — never on append.
+ *
+ * Streaming text updates (same array, same ids) do NOT re-mount either way.
  */
-const listKey = computed(() => {
-  const msgs = props.messages || []
-  const first = msgs[0]?.id ?? ''
-  const last = msgs[msgs.length - 1]?.id ?? ''
-  return `${props.currentSessionId || 'no-session'}|${msgs.length}|${first}|${last}`
-})
+const listRebuildSeq = ref(0)
+let prevMessageIds = []
+
+watch(
+  () => (props.messages || []).map((m) => m.id),
+  (ids) => {
+    if (listNeedsRebuild(prevMessageIds, ids)) {
+      listRebuildSeq.value++
+      // Recorded so a stall that lands in the rebuild names it, instead of
+      // looking like an unexplained freeze right after a session switch.
+      jankMark('listRebuild', `msgs=${ids.length}`)
+    }
+    prevMessageIds = ids
+  },
+  { immediate: true },
+)
+
+const listKey = computed(() => `${props.currentSessionId || 'no-session'}|${listRebuildSeq.value}`)
 
 // Re-observe the content-growth target when listKey rebuilds the DOM
 // (.chat-messages-list is recreated). The watcher fires pre-flush; the new

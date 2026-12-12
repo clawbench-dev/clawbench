@@ -11,7 +11,6 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
-	"clawbench/internal/summarize"
 )
 
 // BtwQuestionsDDL (internal/dbschema) creates the table holding "/btw" side questions.
@@ -45,7 +44,7 @@ type BtwQuestion struct {
 	CreatedAt       string `json:"createdAt"`
 }
 
-// btwContextBudgetChars bounds the session history handed to the summary model
+// btwContextBudgetChars bounds the session history handed to the built-in agent
 // for a "/btw" question.
 //
 // "/btw" reuses the fork-context compressor (L0 structural trimming + L1
@@ -65,10 +64,16 @@ const btwContextBudgetChars = 120000
 // Anthropic's max_tokens is a required field so "unlimited" is not expressible.
 const btwMaxTokens = 8192
 
-// BtwSystemPrompt is the system prompt for the "/btw" side question. The model
-// is a summary model, not the session's agent: it has no tools, no file access,
-// and must not pretend otherwise. It answers strictly from the supplied
-// conversation context.
+// btwAgentTimeout bounds one "/btw" run. The question is asked mid-conversation
+// and the user is waiting on it, so a run that wanders is worse than a plain
+// "I could not answer that". The caller's own request timeout is the outer
+// bound; this one keeps the run from outliving it.
+const btwAgentTimeout = 2 * time.Minute
+
+// BtwSystemPrompt is the system prompt for the "/btw" side question. The run is
+// thrown away when it returns, so the model must answer in that one turn: it has
+// no tools, no file access, and must not pretend otherwise. It answers strictly
+// from the supplied conversation context.
 const BtwSystemPrompt = `You are a helpful assistant answering a side question about an ongoing conversation between a user and an AI coding agent.
 
 Rules:
@@ -104,12 +109,23 @@ func BuildBtwContext(sessionID string) string {
 // ErrBtwEmptyQuestion is returned when the question has no non-whitespace text.
 var ErrBtwEmptyQuestion = errors.New("btw question is empty")
 
-// AnswerBtwQuestion answers a side question about a session using the shared AI
-// summary model, and records it.
+// AnswerBtwQuestion answers a side question about a session and records it.
+//
+// The answer comes from the built-in agent, run as a single throwaway task
+// (RunBuiltinAgentTask): no chat session, no WS events, no tools. A side
+// question used to go through the shared summary model, which meant /btw was
+// DEAD whenever that model was not configured — even though the user's own
+// agent was sitting right there, already bound to a provider and a model. The
+// task path resolves that endpoint itself, so /btw now follows the agent the
+// user is actually talking to.
+//
+// No tools on purpose: /btw is asked mid-reply, and an agent that decides to
+// grep the project before answering makes the user wait for work they did not
+// ask for. The conversation context is all a side answer may stand on.
 //
 // The session history is compressed with the fork-context compressor
-// (BuildBtwContext) and sent as the stable, cacheable prefix; the question is
-// the rolling tail.
+// (BuildBtwContext) and sent as the prompt's prefix, so the model reads the
+// conversation first and the question last.
 //
 // The record is persisted whether the model call succeeds or fails: a failed
 // question is still something the user asked, and the chat list must be able to
@@ -127,27 +143,37 @@ func AnswerBtwQuestion(ctx context.Context, sessionID, question string) (BtwQues
 	anchorID := lastMessageID(sessionID)
 	projectPath := GetSessionProjectPath(sessionID)
 
-	// Resolve from config (not the TTS summarizer global): ai_summary is the
-	// user's chosen summary model and NewAISummarizer auto-detects the API
-	// format. The TTS summarizer may be the "simple" backend, which cannot
-	// answer questions.
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
-	if summarizer == nil {
-		rec := persistBtwQuestion(sessionID, projectPath, anchorID, question, "", "", ErrSummaryModelNotConfigured.Error())
-		return rec, ErrSummaryModelNotConfigured
+	// Resolved before the call so a failed question still names the model that
+	// was meant to answer it. An agent with no provider/model cannot run at
+	// all, so the row records the failure instead of leaving a silent blank.
+	agent := model.GetAgent(BuiltinAgentID)
+	modelName := ""
+	if agent != nil {
+		modelName = agent.DefaultModelID()
 	}
 
-	modelName := model.ConfigInstance.AISummary.SummaryModel()
+	// The question goes LAST: the compressed history is the stable prefix, the
+	// question is the rolling tail (same layout the summary path used, so the
+	// model sees the same message shape as before).
+	prompt := question
+	if history := BuildBtwContext(sessionID); history != "" {
+		prompt = history + question
+	}
 
-	// NewAISummarizer returns nil or a real LLM summarizer (both support the ask
-	// pass), so ErrOneShotUnsupported is unreachable here and needs no mapping.
-	answer, err := summarize.AskAboutContext(ctx, summarizer, BtwSystemPrompt, BuildBtwContext(sessionID), question, btwMaxTokens)
+	answer, err := RunBuiltinAgentTask(ctx, BuiltinAgentTask{
+		Prompt:       prompt,
+		SystemPrompt: BtwSystemPrompt,
+		// No WorkDir and no Policy: the zero policy means the model is declared
+		// NO tools at all (see agentcore), which is exactly the contract the
+		// system prompt states.
+		MaxOutputTokens: btwMaxTokens,
+		Timeout:         btwAgentTimeout,
+	})
 	if err != nil {
 		rec := persistBtwQuestion(sessionID, projectPath, anchorID, question, "", modelName, err.Error())
 		return rec, err
 	}
-	answer = strings.TrimSpace(answer)
-	return persistBtwQuestion(sessionID, projectPath, anchorID, question, answer, modelName, ""), nil
+	return persistBtwQuestion(sessionID, projectPath, anchorID, question, strings.TrimSpace(answer), modelName, ""), nil
 }
 
 // lastMessageID returns the highest chat_history id for a session, or 0 when

@@ -1,0 +1,28 @@
+{
+  "id": "expert-app",
+  "name": "专家工作室",
+  "description": "演示：一个应用自带多个专家，每个专家有自己的提示词、技能和工具权限",
+  "version": "1.0.0",
+  "author": "ClawBench",
+  "icon": "icon.svg",
+  "capabilities": ["app.self"],
+  "agents": [
+    {
+      "id": "copywriter",
+      "name": "文案专家",
+      "description": "写标题、卖点和短文案",
+      "avatar": "avatars/copywriter.svg",
+      "prompt": "你是一位中文文案专家。回答要短、具体、可以直接用；不要寒暄，不要解释思路。用户要标题就给 3 个备选，每个不超过 20 个字。",
+      "skills": ["expert-voice"],
+      "tools": { "read": true }
+    },
+    {
+      "id": "reviewer",
+      "name": "审稿专家",
+      "description": "挑毛病、给修改意见",
+      "avatar": "avatars/reviewer.svg",
+      "promptFile": "prompts/reviewer.md",
+      "tools": { "read": true, "write": false, "exec": false }
+    }
+  ]
+}

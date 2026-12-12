@@ -411,8 +411,8 @@ describe('useCompletionMenu', () => {
   it('selectByKey targets the exact item when keys repeat across sources', async () => {
     const text = ref('@a')
     const items = ref<CompletionItem[]>([
-      { key: '/cb-task', label: '/cb-task', description: 'built-in', source: 'clawbench' },
-      { key: '/cb-task', label: '/cb-task', description: 'agent', source: 'agent' },
+      { key: '/btw', label: '/btw', description: 'built-in', source: 'clawbench' },
+      { key: '/btw', label: '/btw', description: 'agent', source: 'agent' },
     ])
     const onSelect = vi.fn()
     const menu = useCompletionMenu({
@@ -427,7 +427,7 @@ describe('useCompletionMenu', () => {
     await nextTick()
 
     // Selecting the second entry must select the AGENT command, not the first.
-    menu.selectByKey('/cb-task', 'agent')
+    menu.selectByKey('/btw', 'agent')
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0][0].source).toBe('agent')
   })

@@ -161,6 +161,8 @@ import SettingsAgentDetail from './SettingsAgentDetail.vue'
 import VoiceprintSetting from './VoiceprintSetting.vue'
 import SettingsAgentSessions from './SettingsAgentSessions.vue'
 import DockPluginSetting from './DockPluginSetting.vue'
+import AppDetailSetting from './AppDetailSetting.vue'
+import AppCenterSetting from './AppCenterSetting.vue'
 import IosInstallDrawer from '@/components/common/IosInstallDrawer.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import { useSettingsConfig, getEffectiveUIScale, autoFitUIScale } from '@/composables/useSettingsConfig'
@@ -412,6 +414,30 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       component: ProjectDetailSetting,
       props: { projectId: Number(id.slice(8)) },
       on: { deleted: (() => emit('deleted', 'project')) },
+    } as SpecialSettingsPage
+  }
+  // 应用中心（appcenter）。它虽然是插件贡献的页面，但**必须在这里显式列出来**：
+  // PLUGIN_PAGES 那条路只能挂组件、挂不了监听器，而列表页要把"点开哪个应用"
+  // 这个事件交回给本组件去压导航栈。走插件那条路的结果是点名字毫无反应。
+  if (id === 'appcenter') {
+    return {
+      component: AppCenterSetting,
+      on: { open: ((appId: string) => emit('navigate', `appcenter:${appId}`)) },
+    } as SpecialSettingsPage
+  }
+  // 应用详情（appcenter:<id>）。和 agents:<id> 同一个形状：详情压在列表上面，
+  // 返回是 POP。删除后发 deleted，父级把这一层弹掉而不是再压一层列表。
+  // 前缀用 appcenter: 而不是 app:——后者已经是左栏页签 id 的命名空间
+  // （useHostApps.hostAppTabId），混用会让"当前打开的是哪个应用"有两种读法。
+  if (id.startsWith('appcenter:')) {
+    return {
+      component: AppDetailSetting,
+      props: { appId: id.slice('appcenter:'.length) },
+      on: {
+        deleted: (() => emit('deleted', 'appcenter')),
+        back: (() => emit('back', 'appcenter')),
+        openAgent: ((agentId: string) => emit('navigate', `agents:${agentId}`)),
+      },
     } as SpecialSettingsPage
   }
   const custom = PLUGIN_PAGES.get(id)

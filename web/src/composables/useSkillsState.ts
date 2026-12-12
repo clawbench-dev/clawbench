@@ -9,7 +9,7 @@ export interface SkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'project' | 'user' | 'git' | 'other'
+  source_kind: 'own' | 'project' | 'user' | 'git' | 'other' | 'app'
   source_label: string
   agent_id?: string
   /**
@@ -156,6 +156,10 @@ export function skillSourceLabel(
       return t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
+    case 'app':
+      // The server already resolved the app id to its display name; without
+      // one (app removed or broken) the label is the bare id.
+      return t('settings.items.skillsSourceApp', { name: s.source_label })
     case 'other':
       // No agent id (a shared source, or a directory no agent declared) — fall
       // back to the server's label rather than rendering an empty "Agent ".
@@ -388,6 +392,7 @@ export const SOURCE_KIND_PRIORITY: SkillRow['source_kind'][] = [
   'project',
   'git',
   'other',
+  'app',
 ]
 
 function sourceRank(kind: SkillRow['source_kind']): number {

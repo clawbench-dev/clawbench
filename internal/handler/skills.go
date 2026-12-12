@@ -148,6 +148,30 @@ func backendsFor(src skill.Source) []string {
 	return out
 }
 
+// skillSourceLabel renders a skill's origin for the UI.
+//
+// The scanner labels app skills "app:<id>" because internal/skill cannot see
+// app manifests. The settings page has to name the app the user actually
+// installed ("待办", not "app:todo-app"), so resolve the display name here and
+// fall back to the id when the app is broken or app hosting is off.
+func skillSourceLabel(s skill.Skill) string {
+	if s.Source.Kind != skill.SourceApp {
+		return s.Source.Label
+	}
+	id := strings.TrimPrefix(s.Source.Label, "app:")
+	if id == "" {
+		return s.Source.Label
+	}
+	if appHost != nil {
+		for _, m := range appHost.Registry.List() {
+			if m.ID == id {
+				return m.Name
+			}
+		}
+	}
+	return id
+}
+
 // ServeSkills handles GET /api/skills.
 func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
@@ -180,7 +204,7 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 			Description:  s.Description,
 			Path:         s.Path,
 			SourceKind:   s.Source.Kind.String(),
-			SourceLabel:  s.Source.Label,
+			SourceLabel:  skillSourceLabel(s),
 			AgentID:      agentIDFor(s.Source),
 			Backends:     backendsFor(s.Source),
 			Shared:       s.Source.Shared,

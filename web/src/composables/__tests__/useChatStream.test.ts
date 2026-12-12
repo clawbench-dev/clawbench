@@ -3137,7 +3137,10 @@ describe('useChatStream', () => {
       expect(mockSendWsMessage).toHaveBeenCalledWith(
         { type: 'subscribe', session_id: 'test-session-1' }
       )
-      expect(options.onLoadHistory).toHaveBeenCalled()
+      // Silent: the watchdog fires every 30s of a quietly-running turn, so a
+      // reload that finds the same snapshot must not re-render the whole
+      // conversation (that was the recurring 1.5s freeze in the jank log).
+      expect(options.onLoadHistory).toHaveBeenCalledWith({ silent: true })
 
       vi.advanceTimersByTime(10000)
       vi.useRealTimers()

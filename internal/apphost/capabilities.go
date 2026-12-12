@@ -42,121 +42,112 @@ type CapabilitySpec struct {
 	// Reserved 表示能力名被接受但还没有任何入口实现它。执行器里没有它的
 	// case，调用会得到明确的 501，而不是"未知能力"。
 	Reserved bool
-	// SDKMethods 是 Go SDK（sdk/go）里实现这项能力的方法名。
+	// 注意这里**没有** SDKMethods 字段。
 	//
-	// 它是"表里有能力、SDK 却没封装"的对照：有测试保证表里每个 Backend 能力
-	// 的方法都真实存在；漏了就是应用作者被迫手写 HTTP。
-	SDKMethods []string
+	// 2026-12-10 之前有：它记录"这项能力在 Go SDK 里的方法名"，并有测试要求
+	// 每个后端能力都填。后来 SDK 缩到只保留"找到平台 + 发一次请求 + 解析错误"，
+	// 能力封装全部删除——每个封装都只是一次普通 HTTP POST，应用自己写三行就有。
+	//
+	// 字段一并删掉而不是留空：留着就会有人往里填，然后"SDK 要不要封装能力"
+	// 这件事又得重新吵一遍。现在它不可能被填。
 }
 
 // capabilitySpecs 是全部能力。新增能力只在这里加一行，并在 handler 的
 // 执行器里加一个 case——两处漏一处，测试会红。
 var capabilitySpecs = []CapabilitySpec{
 	{
-		Name:       CapabilityAppSelf,
-		Summary:    "问平台「我是谁、在哪个项目、有哪些能力」",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       true,
-		SDKMethods: []string{"Self"},
+		Name:      CapabilityAppSelf,
+		Summary:   "问平台「我是谁、在哪个项目、有哪些能力」",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
 	},
 	{
-		Name:       CapabilityFileRead,
-		Summary:    "读当前项目里的一个文件（最多 256KB）",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       true,
-		SDKMethods: []string{"ReadFile"},
+		Name:      CapabilityFileRead,
+		Summary:   "读当前项目里的一个文件（最多 256KB）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
 	},
 	{
-		Name:       CapabilityFileList,
-		Summary:    "列当前项目里的一层目录",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       true,
-		SDKMethods: []string{"ListFiles"},
+		Name:      CapabilityFileList,
+		Summary:   "列当前项目里的一层目录",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
 	},
 	{
 		Name:      CapabilityFileWrite,
-		Summary:   "写文件（预留：目前没有任何通道能调它）",
-		Transport: TransportNone,
-		Invoke:    false,
-		Backend:   false,
-		Card:      false,
-		// No entry exposes file.write yet. A hosted app writes its own workspace
-		// with ordinary file I/O; the platform channel exists for a future
-		// project-write capability with its own permission model. Unknown names
-		// are still rejected; this one is deliberately declared-but-unwired.
-		Reserved: true,
+		Summary:   "写当前项目里的一个文件（相对项目根，父目录必须已存在）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		// Cards stay read-only: a card can read its data, but writing project
+		// files is an app-page action. Keeping Card=false also means the card
+		// host's capability list does not need to grow for a write it never does.
+		Card: false,
 	},
 	{
-		Name:       CapabilityFileUpload,
-		Summary:    "上传一张图片，拿回项目里的相对路径（multipart，不是 JSON）",
-		Transport:  TransportMultipart,
-		Invoke:     false,
-		Backend:    true,
-		Card:       false,
-		SDKMethods: []string{"UploadImage"},
+		Name:      CapabilityFileUpload,
+		Summary:   "上传一张图片，拿回项目里的相对路径（multipart，不是 JSON）",
+		Transport: TransportMultipart,
+		Invoke:    false,
+		Backend:   true,
+		Card:      false,
 		// 页面能传，但不是经 /invoke：走 /api/apps/<id>/_upload 的 multipart
 		// 桥（ServeAppUploadByID）。Invoke 为 false 正是为了不让 JSON 代发
 		// 放行它——那条路没有文件，只会给出"太大或格式不对"的错。
 	},
 	{
-		Name:       CapabilityAIAsk,
-		Summary:    "问 AI 一句话，不建会话、不写对话历史",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       true,
-		SDKMethods: []string{"Ask", "AskStream"},
+		Name:      CapabilityAIAsk,
+		Summary:   "问 AI 一句话，不建会话、不写对话历史",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
 	},
 	{
-		Name:       CapabilityNotify,
-		Summary:    "往通知中心写一条（只能写）",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       true,
-		SDKMethods: []string{"Notify"},
+		Name:      CapabilityNotify,
+		Summary:   "往通知中心写一条（只能写）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
 	},
 	{
-		Name:       CapabilityShare,
-		Summary:    "给 workspace 里的文件生成免登录只读链接",
-		Transport:  TransportJSON,
-		Invoke:     false,
-		Backend:    true,
-		Card:       false,
-		SDKMethods: []string{"Share"},
+		Name:      CapabilityShare,
+		Summary:   "给 workspace 里的文件生成免登录只读链接",
+		Transport: TransportJSON,
+		Invoke:    false,
+		Backend:   true,
+		Card:      false,
 	},
 	{
-		Name:       CapabilityScript,
-		Summary:    "在 workspace 里跑一小段脚本（不是沙箱）",
-		Transport:  TransportJSON,
-		Invoke:     false,
-		Backend:    true,
-		Card:       false,
-		SDKMethods: []string{"RunScript"},
+		Name:      CapabilityScript,
+		Summary:   "在 workspace 里跑一小段脚本（不是沙箱）",
+		Transport: TransportJSON,
+		Invoke:    false,
+		Backend:   true,
+		Card:      false,
 	},
 	{
-		Name:       CapabilityChatInject,
-		Summary:    "把文字和图片放进聊天输入框（不发送）",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       false,
-		SDKMethods: []string{"InjectChat", "InjectChatWithFiles"},
+		Name:      CapabilityChatInject,
+		Summary:   "把文字和图片放进聊天输入框（不发送）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      false,
 	},
 	{
-		Name:       CapabilityTaskWrite,
-		Summary:    "注册只跑脚本的定时任务",
-		Transport:  TransportJSON,
-		Invoke:     true,
-		Backend:    true,
-		Card:       false,
-		SDKMethods: []string{"CreateTask"},
+		Name:      CapabilityTaskWrite,
+		Summary:   "注册只跑脚本的定时任务",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      false,
 	},
 	{
 		Name:      CapabilityCardRead,
@@ -167,6 +158,16 @@ var capabilitySpecs = []CapabilitySpec{
 		Card:      true,
 		// 带后台应用的卡片不经过这张表：它用清单里的 readPath，由前端直接
 		// 代理到应用自己的后端。所以这里没有后端通道，也就没有 SDK 方法。
+	},
+	{
+		Name:      CapabilityNetFetch,
+		Summary:   "按清单里声明的地址访问外部服务（地址由清单定死，应用只能报名字）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
+		// 与 file.upload 同一处：不走 Go SDK。出站调用是一次普通 HTTP 请求，
+		// 应用自己写三行就有；SDK 里再封一层只会让作者多学一套东西。
 	},
 }
 

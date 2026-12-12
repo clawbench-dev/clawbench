@@ -36,6 +36,10 @@ const (
 	// negotiate down and the version they answer with is what we send back in
 	// the MCP-Protocol-Version header.
 	sessionProtocolVersion = "2025-06-18"
+
+	// mcpProjectEnv 告诉 stdio MCP 服务当前项目。应用自带的 MCP 服务（如待办）
+	// 需要它来定位按项目分开的数据；没有它就只能读进程 cwd。
+	mcpProjectEnv = "CLAWBENCH_PROJECT"
 	// defaultConnectTimeout bounds one server's handshake. Generous because
 	// `npx`/`uvx` launchers download and start an interpreter on first use.
 	defaultConnectTimeout = 20 * time.Second
@@ -468,6 +472,9 @@ func newStdioTransport(srv model.MCPServer, workDir string) (*stdioTransport, er
 	cmd.Env = append(os.Environ(), envPairs(srv.Env)...)
 	if workDir != "" {
 		cmd.Dir = workDir
+		// 后台回合（任务、听记、/btw）没有工作目录，stdio 服务只能从 cwd 猜项目；
+		// 这里显式传一份，应用自带的 MCP 服务才能把待办写到用户当前项目里。
+		cmd.Env = append(cmd.Env, mcpProjectEnv+"="+workDir)
 	}
 
 	stdin, err := cmd.StdinPipe()

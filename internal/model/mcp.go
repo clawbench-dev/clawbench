@@ -51,6 +51,16 @@ type MCPServer struct {
 	URL string `yaml:"url,omitempty"`
 	// Headers are request headers for http / sse (typically auth tokens).
 	Headers map[string]string `yaml:"headers,omitempty"`
+
+	// AppID / AppScoped are internal routing metadata for a server that came
+	// from an installed app. They are never sent to an agent (ACP has no such
+	// fields) and never persisted in config.yaml.
+	//
+	// AppScoped marks an app that declares its own agents: its MCP servers are
+	// only for those agents. A legacy app (no agents) keeps the old "available
+	// to every agent" behavior.
+	AppID     string `yaml:"-" json:"-"`
+	AppScoped bool   `yaml:"-" json:"-"`
 }
 
 // MCP transport names.
@@ -59,6 +69,47 @@ const (
 	MCPTransportHTTP  = "http"
 	MCPTransportSSE   = "sse"
 )
+
+// BuiltinMCPServerName 是 ClawBench 内置 MCP 服务的虚拟名字。
+//
+// 它是一条「虚拟服务」：不出现在用户配置的 mcp.servers 里（不落库），但
+// 智能体的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
+// ResolveMCPServers 遇到它时动态生成 stdio 配置（指向本进程的 --mcp-server）。
+const BuiltinMCPServerName = "clawbench"
+
+// builtinServerProvider 由 mcpserver 包在 init() 里注册，返回内置服务的
+// 具体配置（可执行文件路径等）。默认返回 false——model 不能 import
+// mcpserver（会成环），所以用这个回调绕开依赖方向。
+var builtinServerProvider = func() (MCPServer, bool) { return MCPServer{}, false }
+
+// RegisterBuiltinServer 由 mcpserver 在 init() 里调用，提供内置服务的构造。
+//
+// 必须在 ResolveMCPServers 第一次被调用之前完成——init() 满足这个时序
+// （包初始化先于 main）。未注册时内置服务不会出现，是安全的降级。
+func RegisterBuiltinServer(fn func() (MCPServer, bool)) {
+	if fn != nil {
+		builtinServerProvider = fn
+	}
+}
+
+// appServerProvider 由应用托管在装配时注册，返回"已安装应用声明的 MCP 服务"。
+//
+// 和 builtinServerProvider 同一个理由：model 不能 import apphost（会成环），
+// 所以用回调绕开依赖方向。应用目录是这些服务的唯一来源——它们不写进用户的
+// 配置文件，卸载应用就一起消失。
+var appServerProvider = func() []MCPServer { return nil }
+
+// RegisterAppMCPServers 注册应用提供的 MCP 服务。
+//
+// 传 nil 表示关掉（应用托管未启用）。回调在每轮解析时调用，装/卸应用不需要
+// 重新注册。
+func RegisterAppMCPServers(fn func() []MCPServer) {
+	if fn == nil {
+		appServerProvider = func() []MCPServer { return nil }
+		return
+	}
+	appServerProvider = fn
+}
 
 // MCPPolicyMode is how an agent decides which global servers it receives.
 type MCPPolicyMode string
@@ -229,16 +280,62 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	if policy.Mode == MCPPolicyNone {
 		return nil
 	}
-
-	allowed := map[string]bool{}
-	if policy.Mode == MCPPolicySelected {
-		for _, n := range policy.Names {
-			allowed[n] = true
+	allowed := allowedSet(policy)
+	seen := make(map[string]bool)
+	var out []MCPServer
+	if agent.SourceApp != "" {
+		out = appAgentServers(agent.SourceApp, appServerProvider(), MCPServersSnapshot(), policy, allowed, caps, seen)
+	} else {
+		out = userServers(MCPServersSnapshot(), appServerProvider(), policy, allowed, caps, seen)
+	}
+	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。
+	// 它是 stdio，永远满足传输能力门。
+	if appendBuiltin(policy, allowed) {
+		if s, ok := builtinServerProvider(); ok {
+			out = append(out, s)
 		}
 	}
+	return out
+}
 
-	servers := MCPServersSnapshot()
-	out := make([]MCPServer, 0, len(servers))
+// appAgentServers resolves the list for an app agent: its own app's servers
+// come FIRST, so a same-named user server cannot shadow the app's built-in one.
+// The default policy is `selected` with only the app's names, so user servers
+// are not included at all; `all` is an explicit user choice and may add theirs
+// (except where the app already won the name).
+func appAgentServers(appID string, appServers, servers []MCPServer, policy MCPServerPolicy, allowed map[string]bool, caps MCPCapabilities, seen map[string]bool) []MCPServer {
+	out := make([]MCPServer, 0, len(servers)+1)
+	for _, s := range appServers {
+		if s.AppID != appID {
+			continue
+		}
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		if !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	for _, s := range servers {
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		if seen[s.Name] || !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// userServers resolves the list for an ordinary agent: its configured servers
+// first, then servers brought by legacy apps that declare no agents of their
+// own. A same-named user server wins.
+func userServers(servers, appServers []MCPServer, policy MCPServerPolicy, allowed map[string]bool, caps MCPCapabilities, seen map[string]bool) []MCPServer {
+	out := make([]MCPServer, 0, len(servers)+1)
 	for _, s := range servers {
 		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 			continue
@@ -246,9 +343,37 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 		if !transportAllowed(s.Transport, caps) {
 			continue
 		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	for _, s := range appServers {
+		if seen[s.Name] || s.AppScoped || !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
 		out = append(out, s)
 	}
 	return out
+}
+
+// allowedSet turns a `selected` policy's names into a lookup set.
+func allowedSet(policy MCPServerPolicy) map[string]bool {
+	allowed := map[string]bool{}
+	if policy.Mode == MCPPolicySelected {
+		for _, n := range policy.Names {
+			allowed[n] = true
+		}
+	}
+	return allowed
+}
+
+// appendBuiltin 判断内置虚拟服务是否应该出现在这个策略下。
+//
+//   - All：出现（与用户配的服务一视同仁）；
+//   - Selected：仅当 names 里勾了 BuiltinMCPServerName；
+//   - None：不出现（前面已提前返回）。
+func appendBuiltin(policy MCPServerPolicy, allowed map[string]bool) bool {
+	return policy.Mode == MCPPolicyAll || allowed[BuiltinMCPServerName]
 }
 
 // transportAllowed applies the capability gate. stdio is always allowed; the
@@ -294,21 +419,7 @@ func MCPPolicyVersion(agentID string) string {
 		return ""
 	}
 
-	allowed := map[string]bool{}
-	if policy.Mode == MCPPolicySelected {
-		for _, n := range policy.Names {
-			allowed[n] = true
-		}
-	}
-
-	servers := MCPServersSnapshot()
-	selected := make([]MCPServer, 0, len(servers))
-	for _, s := range servers {
-		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-			continue
-		}
-		selected = append(selected, s)
-	}
+	selected := versionServers(agent, policy, allowedSet(policy))
 	if len(selected) == 0 {
 		return ""
 	}
@@ -318,6 +429,53 @@ func MCPPolicyVersion(agentID string) string {
 	// on every call — turning the version check into "reconnect every turn".
 	sum := sha256.Sum256([]byte(stableServersJSON(selected)))
 	return hex.EncodeToString(sum[:8])
+}
+
+// versionServers builds the list whose hash is the policy version. Its filter
+// rules must match ResolveMCPServers exactly (minus capabilities), otherwise the
+// version would claim "unchanged" while the actual list changed.
+func versionServers(agent *Agent, policy MCPServerPolicy, allowed map[string]bool) []MCPServer {
+	servers := MCPServersSnapshot()
+	selected := make([]MCPServer, 0, len(servers)+1)
+	seen := make(map[string]bool, len(servers))
+	for _, s := range servers {
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		seen[s.Name] = true
+		selected = append(selected, s)
+	}
+	// 应用服务也要进版本号，否则装 / 卸应用、改绑定不会触发重连，工具一直不出现。
+	for _, s := range appServerProvider() {
+		if !includeAppServerInVersion(agent, s, policy, allowed, seen) {
+			continue
+		}
+		seen[s.Name] = true
+		selected = append(selected, s)
+	}
+	// 内置服务的勾选状态必须进版本号，否则用户勾上/取消后版本不变、会话不重建。
+	// 它的配置是稳定的（同一可执行文件路径），所以只要 provider 每次返回相同
+	// 内容，版本就不会每轮抖动。
+	if appendBuiltin(policy, allowed) {
+		if s, ok := builtinServerProvider(); ok {
+			selected = append(selected, s)
+		}
+	}
+	return selected
+}
+
+// includeAppServerInVersion applies the app-server filter for the version hash.
+func includeAppServerInVersion(agent *Agent, s MCPServer, policy MCPServerPolicy, allowed, seen map[string]bool) bool {
+	if seen[s.Name] {
+		return false
+	}
+	if agent.SourceApp != "" {
+		if s.AppID != agent.SourceApp {
+			return false
+		}
+		return policy.Mode != MCPPolicySelected || allowed[s.Name]
+	}
+	return !s.AppScoped
 }
 
 // stableServersJSON renders servers deterministically: slices in their declared
@@ -333,12 +491,21 @@ func stableServersJSON(servers []MCPServer) string {
 		Headers   map[string]string `json:"headers,omitempty"`
 	}
 	// encoding/json sorts map keys, which is exactly the determinism we need.
+	// AppID/AppScoped are deliberately excluded: they are routing metadata, not
+	// part of what the agent receives, and a change in them must not force a
+	// reconnect. The field-by-field copy is explicit so a future MCPServer field
+	// cannot silently leak into (or out of) the hash.
 	stable := make([]stableServer, 0, len(servers))
 	for _, s := range servers {
-		// The two structs are field-for-field identical apart from tags; a
-		// conversion is the single place that mapping is expressed, so a new
-		// field cannot be added to one side and silently dropped from the hash.
-		stable = append(stable, stableServer(s))
+		stable = append(stable, stableServer{
+			Name:      s.Name,
+			Transport: s.Transport,
+			Command:   s.Command,
+			Args:      s.Args,
+			Env:       s.Env,
+			URL:       s.URL,
+			Headers:   s.Headers,
+		})
 	}
 	b, err := json.Marshal(stable)
 	if err != nil {

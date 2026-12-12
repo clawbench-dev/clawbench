@@ -26,18 +26,43 @@
           <Boxes v-else class="ac-icon ac-icon--default" :size="24" />
 
           <div class="ac-main">
+            <!-- 名字是一颗按钮：点它进详情页。整行不做点击区——行内还有起停和
+                 删除按钮，整行可点会让"点空白处"和"点删除"只差几个像素。 -->
             <div class="ac-line">
-              <span class="ac-name">{{ item.name }}</span>
+              <button
+                class="ac-name ac-name--link"
+                :data-app-open="item.id"
+                @click="emit('open', item.id)"
+              >{{ item.name }}</button>
               <span class="ac-meta">{{ metaFor(item) }}</span>
               <span v-if="item.broken" class="ac-bad">{{ t('hostApps.broken') }}</span>
               <span v-else-if="isHidden(item.id)" class="ac-chip">{{ t('appCenter.hiddenTag') }}</span>
             </div>
+
+            <!-- 简介：列表里也该能看出来"这个应用是干什么的"，而不是让人
+                 点进去才知道。没有简介的（多数脚手架应用）不显示空行。 -->
+            <p v-if="!item.broken && item.description" class="ac-desc">{{ item.description }}</p>
+
+            <!-- 这个应用带的智能体：装之前就能看到会多出哪些专家，以及它们
+                 请求了什么工具权限。 -->
+            <div v-if="!item.broken && item.agents?.length" class="ac-agents">
+              <span class="ac-agents__label">{{ t('settings.items.appAgentsCount', { count: item.agents.length }) }}</span>
+              <span v-for="a in item.agents" :key="a.id" class="ac-agents__chip">{{ a.name }}</span>
+            </div>
+            <p v-if="!item.broken && item.agentTools?.length" class="ac-note">
+              {{ t('settings.items.appAgentToolsSection') }}: {{ toolLabels(item.agentTools) }}
+            </p>
 
             <!-- 坏在哪：原样显示，用户不需要自己去翻日志。 -->
             <p v-if="item.broken" class="ac-reason">{{ item.broken }}</p>
             <p v-else-if="isHidden(item.id)" class="ac-note">{{ t('appCenter.install.hiddenNote') }}</p>
 
             <div class="ac-actions">
+              <button
+                class="fbtn"
+                :data-app-detail="item.id"
+                @click="emit('open', item.id)"
+              >{{ t('appCenter.detail.open') }}</button>
               <button
                 v-if="item.kind === 'hosted' && item.runtime.state !== 'running'"
                 class="fbtn"
@@ -53,7 +78,7 @@
               <button
                 class="fbtn fbtn-danger"
                 :disabled="busy === item.id"
-                @click="onDelete(item.id, item.name)"
+                @click="onDelete(item.id, item.name, item.agents?.length ?? 0)"
               >{{ t('hostApps.remove') }}</button>
             </div>
           </div>
@@ -151,6 +176,12 @@ const dialog = useDialog()
 const toast = useToast()
 const { apps, broken, loading, appsDir, isHidden, reload } = useHostApps()
 
+/**
+ * 进详情页。由 SettingsCategory 接过去压一层导航栈——应用中心自己不做路由，
+ * 它和智能体列表同一个形状：列表页只负责"往外发一个 id"。
+ */
+const emit = defineEmits<{ (e: 'open', appId: string): void }>()
+
 const fileInput = ref<HTMLInputElement | null>(null)
 /** 安装进行中：上传和解压都要等一会儿，按钮不能重复点。 */
 const installing = ref(false)
@@ -175,6 +206,19 @@ function stateLabel(app: HostApp): string {
     case 'failed': return t('hostApps.stateFailed')
     default: return t('hostApps.stateStopped')
   }
+}
+
+/** Map the server's capability names to the same labels the tool-grant editor
+ *  uses, so the app center and the agent page describe the same grant. */
+function toolLabels(tools: string[]): string {
+  return tools.map((c) => {
+    switch (c) {
+      case 'fs.read': return t('settings.items.toolPolicyRead')
+      case 'fs.write': return t('settings.items.toolPolicyWrite')
+      case 'exec': return t('settings.items.toolPolicyExec')
+      default: return c
+    }
+  }).join(t('common.listSeparator'))
 }
 
 function opFailedToast(error: string | null): string {
@@ -203,8 +247,11 @@ function onStop(id: string): Promise<void> {
   return runOp(() => stopHostApp(id), id)
 }
 
-async function onDelete(id: string, name: string): Promise<void> {
-  const ok = await dialog.confirm(t('hostApps.removeConfirm', { name }), {
+async function onDelete(id: string, name: string, agentsCount = 0): Promise<void> {
+  const message = agentsCount > 0
+    ? t('hostApps.removeConfirmWithAgents', { name, count: agentsCount })
+    : t('hostApps.removeConfirm', { name })
+  const ok = await dialog.confirm(message, {
     title: t('hostApps.remove'),
     confirmText: t('hostApps.remove'),
     dangerous: true,
@@ -350,6 +397,51 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
+/* 名字当链接用：去掉按钮的默认外观，但保留键盘可达（真按钮，不是 span + click）。
+   悬停时下划线是唯一的"这里能点"信号——按设计规范，不给它换颜色，否则一处
+   蓝色会和左栏的选中态抢注意力。 */
+.ac-name--link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ac-name--link:hover {
+  text-decoration: underline;
+}
+
+.ac-desc {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.ac-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  margin-top: var(--space-2);
+}
+
+.ac-agents__label {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.ac-agents__chip {
+  font-size: var(--font-size-2xs);
+  line-height: 1;
+  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
 .ac-meta {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
@@ -390,7 +482,7 @@ onMounted(() => {
 .ac-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin-top: var(--space-3);
 }
 

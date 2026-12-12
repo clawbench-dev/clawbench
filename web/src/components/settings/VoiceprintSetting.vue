@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
 .vp-slot-state { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .vp-slot-recorded .vp-slot-state { color: var(--accent-color, #e07a2f); }
 .vp-sentence { margin: 0; font-size: var(--font-size-md, 14px); line-height: 1.7; }
-.vp-slot-actions { display: flex; gap: 8px; }
+.vp-slot-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 /* A settings row, measured against `.settings-item` in the chat settings page:
    padding 8px 16px, label and control on one line, description wrapping beneath
    at the same left edge, inset divider like the shared card rows. */

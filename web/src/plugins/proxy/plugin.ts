@@ -1,4 +1,4 @@
-import { Network, ArrowLeftRight } from 'lucide-vue-next'
+import { Cable } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import { usePortForward } from '@/composables/usePortForward'
 import { getNative } from '@/utils/clawbenchNative'
@@ -26,10 +26,10 @@ export default {
   closable: true,
   capability: 'portForward',
   settingsCategory,
-  icon: Network,
+  icon: Cable,
   settingsPage: {
     group: 'dockModules',
-    icon: ArrowLeftRight,
+    icon: Cable,
     kind: 'group',
   },
   badge: () => ({ count: store.state.portForwardEnabledCount }),

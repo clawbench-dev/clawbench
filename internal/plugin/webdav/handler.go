@@ -21,6 +21,10 @@ import (
 // 403 的差别探出目录结构。唯一的例外是 OPTIONS（见下面的注释）：它是能力
 // 探测，不读文件，而 Windows 的客户端在它上面拿到 401 就直接放弃。
 func handler(w http.ResponseWriter, r *http.Request) {
+	// 声明 DAV 级别。x/net/webdav 只在 OPTIONS 里写它，这里前置一次让所有
+	// 响应（包括条件写失败的 412）都带上能力声明。
+	w.Header().Set("DAV", "1, 2")
+
 	cfg := current()
 	if !cfg.Enabled {
 		writeDAVError(w, http.StatusForbidden, "webdav disabled")
@@ -84,10 +88,28 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	serveDAV(w, r, fs, rel)
+}
+
+// serveDAV 把请求交给 x/net 的 handler。
+//
+// 写方法先把「条件判定 + 落盘」圈进同一把路径锁：两个并发的
+// If-None-Match: * 如果各自 Stat 到"不存在"再各自写入，就都通过了——看起来
+// 实现了条件请求，实际上挡不住并发覆盖。锁按目标路径分（见 writelock.go），
+// 读与其它方法不受影响。
+func serveDAV(w http.ResponseWriter, r *http.Request, fs *rootedFS, rel string) {
+	if release := acquireWriteLock(r, rel); release != nil {
+		defer release()
+	}
+	if !checkWritePreconditions(w, r, fs, rel) {
+		return
+	}
+
 	inner := &webdav.Handler{
 		Prefix:     davPrefix,
 		FileSystem: fs,
-		LockSystem: lockSystem,
+		// x/net 的 If 头只认锁令牌，VNote 的 MOVE 目标 ETag 条件靠它兜住。
+		LockSystem: &etagLockSystem{LockSystem: lockSystem, fs: fs},
 		// 协议层的异常（"invalid memory lock request" 这类）走 slog，与全项目
 		// 的日志口径一致；裸 fmt 会让这些行绕过日志文件。
 		//
@@ -289,13 +311,27 @@ func (fs *rootedFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Stat(full)
+	info, err := os.Stat(full)
+	if err != nil {
+		return nil, err
+	}
+	return taggedFileInfo{info}, nil
 }
 
 // rootedDir 在 Readdir 里滤掉隐藏项，否则客户端只要列一次目录就看见它们。
 type rootedDir struct {
 	*os.File
 	hidden map[string]bool
+}
+
+// Stat 给目录的 FileInfo 也补上 ETag：DELETE 一个目录时条件头用的是同一个
+// 标签来源。
+func (d *rootedDir) Stat() (os.FileInfo, error) {
+	info, err := d.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return taggedFileInfo{info}, nil
 }
 
 func (d *rootedDir) Readdir(count int) ([]os.FileInfo, error) {
@@ -305,6 +341,9 @@ func (d *rootedDir) Readdir(count int) ([]os.FileInfo, error) {
 		count = 0
 	}
 	infos, err := d.File.Readdir(count)
+	for i, info := range infos {
+		infos[i] = taggedFileInfo{info}
+	}
 	if len(d.hidden) == 0 {
 		return infos, err
 	}
@@ -317,9 +356,18 @@ func (d *rootedDir) Readdir(count int) ([]os.FileInfo, error) {
 	return kept, err
 }
 
-// rootedFile 是普通文件，不需要额外处理：隐藏项在 open 之前就挡掉了。
+// rootedFile 是普通文件，隐藏项在 open 之前就挡掉了。
 type rootedFile struct {
 	*os.File
+}
+
+// Stat 让 PUT 成功响应里的 ETag 走与 PROPFIND、条件校验相同的强标签。
+func (f *rootedFile) Stat() (os.FileInfo, error) {
+	info, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return taggedFileInfo{info}, nil
 }
 
 // lockSystem 只建一次：锁表是跨请求状态，每次请求新建等于让客户端刚办的锁

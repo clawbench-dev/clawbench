@@ -210,49 +210,33 @@ func TestProcessSkillCommand_ProseHashUnchanged(t *testing.T) {
 	}
 }
 
-// --- processCommandInjection tests ---
+// --- #skill dispatch ---
 
-// TestProcessCommandInjection_Dispatches pins the single dispatcher: /cb-* goes
-// to the built-in renderer, #skill to the skill renderer, and neither leaks
-// into the other.
-func TestProcessCommandInjection_Dispatches(t *testing.T) {
-	withServerPort(t, 20000)
+// TestProcessSkillCommand_RendersAndLeavesPlainAlone pins the contract the
+// callers (chat send, queue drain, group host prompt) rely on.
+func TestProcessSkillCommand_RendersAndLeavesPlainAlone(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	// A built-in command still renders its OpenAPI-backed template.
-	got, err := processCommandInjection("/cb-task daily build", "/project", "sess-1")
-	require.NoError(t, err)
-	assert.Contains(t, got, "POST /api/tasks")
-
-	// An explicit skill reference renders the skill instruction.
-	got, err = processCommandInjection("#pdf do it", "/project", "sess-1")
-	require.NoError(t, err)
+	got := processSkillCommand("#pdf do it", "/project")
 	assert.Contains(t, got, filepath.Join("pdf", "SKILL.md"))
 
-	// A mid-message reference renders too.
-	got, err = processCommandInjection("do it #pdf", "/project", "sess-1")
-	require.NoError(t, err)
+	got = processSkillCommand("do it #pdf", "/project")
 	assert.Contains(t, got, filepath.Join("pdf", "SKILL.md"))
 
 	// A plain message is returned unchanged (the caller reads this as no
 	// injection).
-	got, err = processCommandInjection("hello", "/project", "sess-1")
-	require.NoError(t, err)
-	assert.Equal(t, "hello", got)
+	assert.Equal(t, "hello", processSkillCommand("hello", "/project"))
 }
 
-// TestProcessCommandInjection_BuiltinNotTreatedAsSkill pins that a "/cb-*"
-// command is never parsed as a "#" reference and vice versa.
-func TestProcessCommandInjection_BuiltinNotTreatedAsSkill(t *testing.T) {
-	withServerPort(t, 20000)
-	setupSkillForHandler(t, "cb-task") // a skill named like the command
-
-	got, err := processCommandInjection("/cb-task list", "/project", "sess-1")
+// RenderSkillInjection is the service-facing wrapper; it must match the direct
+// renderer and accept (and ignore) sessionID.
+func TestRenderSkillInjection_MatchesDirect(t *testing.T) {
+	setupSkillForHandler(t, "pdf")
+	got, err := RenderSkillInjection("#pdf do it", "/project", "sess-1")
 	require.NoError(t, err)
-	assert.Contains(t, got, "POST /api/tasks", "the built-in command must win the dispatch")
+	assert.Equal(t, processSkillCommand("#pdf do it", "/project"), got)
 
-	// And the "#" form resolves the skill, not the command.
-	got, err = processCommandInjection("#cb-task list", "/project", "sess-1")
+	plain, err := RenderSkillInjection("hello", "/project", "sess-1")
 	require.NoError(t, err)
-	assert.Contains(t, got, filepath.Join("cb-task", "SKILL.md"))
+	assert.Equal(t, "hello", plain)
 }

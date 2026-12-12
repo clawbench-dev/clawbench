@@ -97,6 +97,25 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		locked := s.Source.Kind == skill.SourceOwnNative && catalog.AutoLoads
 		row := agentSkillRow(s, false, locked)
 		row.Selected = allow[model.CanonicalSkillName(s.Name)]
+		if s.Source.Kind == skill.SourceApp {
+			if agent.SourceApp != "" {
+				// An app agent sees only its own app's built-in skills. Legacy
+				// apps' global skills and another app's scoped skills are not
+				// its built-in and are excluded from injection too.
+				if s.Source.AppID != agent.SourceApp {
+					continue
+				}
+			} else if skill.AppAgentScoped(s.Source.AppID) {
+				// 这个应用的技能只属于它自己的智能体；别的智能体用不上，
+				// 列出来只会让人以为勾上就能用。
+				continue
+			}
+			// App skills are injected regardless of the whitelist for a legacy
+			// app, and are fixed for the app's own agents. Showing an unchecked
+			// box would claim the skill is off while it is on.
+			row.Selected = true
+			row.Locked = true
+		}
 		resp.Others = append(resp.Others, row)
 	}
 
@@ -112,7 +131,7 @@ func agentSkillRow(s skill.Skill, builtin, locked bool) agentSkillJSON {
 		Description:  s.Description,
 		Path:         s.Path,
 		SourceKind:   s.Source.Kind.String(),
-		SourceLabel:  s.Source.Label,
+		SourceLabel:  skillSourceLabel(s),
 		Backends:     backendsFor(s.Source),
 		Shared:       s.Source.Shared,
 		NameMismatch: s.NameMismatch,

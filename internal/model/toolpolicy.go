@@ -252,7 +252,42 @@ func (p ToolPolicy) Normalized() ToolPolicy {
 	return out
 }
 
-// Has reports whether the policy grants capability c.
+// Equal reports whether two policies grant the same thing after normalization.
+// Used by the app sync to skip no-op writes and by the agent PATCH to decide
+// whether the user changed the three allow bits (as opposed to a budget).
+func (p ToolPolicy) Equal(other ToolPolicy) bool {
+	a, b := p.Normalized(), other.Normalized()
+	if len(a.Allow) != len(b.Allow) {
+		return false
+	}
+	for i := range a.Allow {
+		if a.Allow[i] != b.Allow[i] {
+			return false
+		}
+	}
+	return a.MaxRounds == b.MaxRounds &&
+		a.MaxToolCalls == b.MaxToolCalls &&
+		a.MaxSubagents == b.MaxSubagents &&
+		a.BashTimeoutSec == b.BashTimeoutSec &&
+		a.RestrictToWorkDir == b.RestrictToWorkDir
+}
+
+// AllowEqual reports whether two policies grant the same capabilities,
+// ignoring budgets and the work-dir restriction. This is the "did the user
+// touch the three switches?" question the app sync keys on.
+func (p ToolPolicy) AllowEqual(other ToolPolicy) bool {
+	a, b := p.Normalized(), other.Normalized()
+	if len(a.Allow) != len(b.Allow) {
+		return false
+	}
+	for i := range a.Allow {
+		if a.Allow[i] != b.Allow[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func (p ToolPolicy) Has(c string) bool {
 	for _, a := range p.Allow {
 		if a == c {

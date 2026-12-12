@@ -314,6 +314,9 @@ paths:
         包含读不起来的应用（broken 字段给出原因），不隐藏它们。
         响应里的 `appsDir` 是应用目录本身，设置页把它显示给用户
         （手动放目录是最后一条安装路径）。
+        每个应用的 `mcp` 是它带的 MCP 服务摘要（`name` + `transport`）；
+        设置页的 MCP 列表靠它展示"哪些服务来自哪个应用"。定义不在
+        config.yaml 里，command/url/env 不下发。
       operationId: appsList
       responses:
         "200":
@@ -504,6 +507,39 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_write:
+    post:
+      tags: [Apps]
+      summary: 写当前项目里的一个文件
+      description: |
+        带后台应用凭令牌调用，页面也可经 `/api/apps/{id}/invoke` 代发。路径相对当前
+        项目根，父目录必须已存在；越出项目、穿过符号链接或目标是目录一律 403。
+        写入是原子的（同目录临时文件再改名）。
+      operationId: appsWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    content:
+                      type: string
+      responses:
+        "200":
+          description: ok 与 path
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
           $ref: "#/components/responses/Error"
 
   /api/apps/_share:
@@ -697,6 +733,69 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /api/apps/_fetch:
+    post:
+      tags: [Apps]
+      summary: 应用按清单里声明的地址访问外部服务
+      description: |
+        地址由应用清单的 `outbound` 段定死，应用只能在声明的前缀后追加片段，
+        报不出新的主机或协议。需要在清单里声明 net.fetch。
+
+        平台刻意超出三件事：拒绝指向本机与私有网段的地址（安装时与拨号时各判一次）、
+        不跟随重定向（3xx 原样返回）、不解析响应体（一律当文本）。
+        凭证由应用自己带，平台不保存、不注入。
+      operationId: appsNetFetch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [service]
+                  properties:
+                    service:
+                      type: string
+                      description: 清单 outbound 段里声明的服务名。
+                    method:
+                      type: string
+                      description: HTTP 方法，默认 GET；必须在该声明的 methods 里。
+                    path:
+                      type: string
+                      description: 追加在声明地址之后的片段；不许含点段或反斜杠。
+                    query:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    headers:
+                      type: object
+                      additionalProperties:
+                        type: string
+                      description: 只有在该声明的 headers 白名单里的头才会被转发。
+                    body:
+                      type: string
+      responses:
+        "200":
+          description: 上游响应的原样结果（status / headers / body / truncated）
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "504":
+          $ref: "#/components/responses/Error"
+
   /api/apps/_ask:
     post:
       tags: [Apps]
@@ -816,6 +915,80 @@ paths:
       responses:
         "200":
           description: 运行态
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/restart-on-failure:
+    patch:
+      tags: [Apps]
+      summary: 开关崩溃自动重启
+      description: |
+        写回 manifest.json 的 `restartOnFailure`，并立即作用于下一次崩溃（运行中的
+        实例拿的是启动时的清单快照，平台会同时更新内存里的开关）。只对带后台的应用
+        有效；纯前端没有进程，返回 400。
+      operationId: appsRestartOnFailure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                restartOnFailure:
+                  type: boolean
+      responses:
+        "200":
+          description: ok 与新的开关值
+        "400":
+          description: 纯前端应用或请求体不合法
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/detail:
+    get:
+      tags: [Apps]
+      summary: 某个应用的完整信息（应用中心详情页）
+      description: >
+        比 /status 更全：返回清单原文（command、env、healthPath、
+        restartOnFailure、version、author）、能力白名单、MCP 服务、**全部**
+        卡片声明（应用可以声明多张）、自带智能体摘要与工具权限、应用目录与日志
+        路径、从 skills/ 目录扫到的技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
+      operationId: appsDetail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 应用详情
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/log:
+    get:
+      tags: [Apps]
+      summary: 应用日志的尾部（最多 200 行）
+      description: >
+        读应用目录下的 app.log，只从末尾读（最多 256KB）。路径由平台自己
+        拼出来，不接受任何路径参数。只有页面的应用（无进程）返回空数组。
+      operationId: appsLog
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 日志行
         "404":
           description: 应用不存在
 
@@ -1075,6 +1248,96 @@ paths:
                           enum: ["", disabled, capability]
                         defaultOn:
                           type: boolean
+
+  /api/mcp/tools:
+    get:
+      tags: [MCP]
+      summary: 列出 MCP 工具及其启用状态
+      description: |
+        返回全部 MCP 工具（名称、中文标签、分组、描述、是否只读、是否危险、
+        定义字节数、当前是否启用），以及启用数 / 总数。
+
+        工具级开关只控制「是否暴露给模型」：未启用的工具不会出现在 MCP 的
+        tools/list 里，也就不占上下文。**勾选不改变危险动作的执行前确认**——
+        delete_task 等勾上后照样会弹窗。配置变化需要新会话（MCP 子进程重连）
+        才生效。
+      operationId: mcpToolsList
+      responses:
+        "200":
+          description: 工具清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPTools"
+    put:
+      tags: [MCP]
+      summary: 保存 MCP 工具的启用集合
+      description: |
+        body 里 `enabled` 是启用工具的完整名单（不是增量）。未知工具名会被忽略；
+        `enabled: []` 表示一个都不启用（不是「全部启用」）。保存后返回与 GET
+        相同结构的当前状态。
+      operationId: mcpToolsUpdate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: array
+                  items: { type: string }
+                  description: 要启用的工具名完整列表
+      responses:
+        "200":
+          description: 保存后的工具清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPTools"
+        "400": { description: 请求体不合法（缺少 enabled 字段等） }
+        "500": { description: 读写开关文件失败 }
+  /api/mcp/confirm:
+    post:
+      tags: [MCP]
+      summary: 回答 MCP 危险动作的确认
+      description: |
+        用户在界面上点击「允许 / 拒绝」后调用，回答由 `mcp_tool_confirm`
+        WebSocket 事件推送过来的确认请求。
+
+        鉴权是普通登录态（与其它用户接口相同）：这个接口是人点按钮发起的，
+        不是工具进程发的，所以不接受 MCP 令牌。
+
+        返回 `404` 表示该确认不存在、已过期（2 分钟超时）或已被回答过——
+        重复点击不会让同一个危险动作执行两次。只是「确认请求」这一层，
+        真正执行仍由发起那个危险动作的 MCP 请求在放行后继续。
+      operationId: mcpConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, allow]
+              properties:
+                id:
+                  type: string
+                  description: 来自 mcp_tool_confirm 事件的 id
+                allow:
+                  type: boolean
+                  description: true 允许执行，false 拒绝
+      responses:
+        "200":
+          description: 已记录回答
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        "400": { description: 请求体不合法 }
+        "404": { description: 确认不存在、已过期或已回答 }
 
   /api/config/password:
     post:
@@ -5061,6 +5324,37 @@ paths:
         "200":
           description: 目录条目（items 为 DirEntry 数组）
 
+  /api/dir/tree:
+    get:
+      tags: [Files]
+      summary: 一次取回整棵目录树
+      description: |
+        文件管理器「全部展开」用：一次返回 `path` 下整棵子树（`children` 内联），
+        省掉逐目录请求。条目与 `/api/dir` 相同，但按客户端同样的规则剪掉噪声目录
+        （node_modules/.git/dist/coverage/.clawbench-web）和隐藏项（`hidden=0` 时）。
+
+        `max` 是条目预算：超过就停止并返回 `truncated: true`（`items` 为已走到的部分），
+        客户端据此禁止「全部展开」，而不是渲染一棵过大的树。目录符号链接会列出但不深入。
+      operationId: dirTree
+      parameters:
+        - name: path
+          in: query
+          schema:
+            type: string
+        - name: max
+          in: query
+          schema:
+            type: integer
+            default: 3000
+        - name: hidden
+          in: query
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: items（DirTreeNode 数组）、count（已计数条目）、truncated（是否超出预算）
+
   /api/dir/create:
     post:
       tags: [Files]
@@ -5275,6 +5569,25 @@ paths:
       responses:
         "200":
           description: 树形条目
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        rel: { type: string }
+                        size: { type: integer, format: int64 }
+                  dirs:
+                    type: array
+                    description: 遍历到的目录（含只有空子目录的分支），rel 相对查询目录
+                    items:
+                      type: object
+                      properties:
+                        rel: { type: string }
 
   /api/fs/thumb:
     get:
@@ -8479,6 +8792,14 @@ paths:
       description: |
         GET 子路径：`/api/agents/{id}/acp-sessions`、`/api/agents/{id}/sessions`。
         （`/api/agents/{id}/refresh-models` 与 `/api/agents/rescan` 只接受 POST。）
+
+        **`POST /api/agents/{id}/switch-backend`** 换 AI 后端，body
+        `{backend, acp_command?}`（`custom-acp` 必须带命令）。原地更新，id、名称、
+        人设、技能、MCP、工具授权和应用来源都不变；清空模型列表、默认模型、思考强度
+        和全部 ACP 探测状态，并把该智能体所有会话的 `backend` / `model` /
+        `external_session_id` / `context_state`（mode、thinkingEffort、usage）重置，
+        下一轮从 `chat_history` 重建上下文。有正在跑的会话时返回 409
+        `AgentHasRunningSessions`，事务内会再检查一次。
 
         **`/api/agents/{id}/sessions`** 列出使用了该 agent 的会话：单聊、它作为
         成员的群、以及它作为**主持人**的群。作用域与设置页展示的「会话数」完全
@@ -12654,6 +12975,26 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
+    MCPTools:
+      type: object
+      required: [tools, enabledCount, totalCount]
+      properties:
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, label, group, description, readOnly, dangerous, bytes, enabled]
+            properties:
+              name: { type: string }
+              label: { type: string, description: 中文标签 }
+              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 智能体 / 配置 / 待办" }
+              description: { type: string }
+              readOnly: { type: boolean }
+              dangerous: { type: boolean, description: 执行前需要用户在界面确认 }
+              bytes: { type: integer, description: 工具定义序列化后的字节数 }
+              enabled: { type: boolean }
+        enabledCount: { type: integer }
+        totalCount: { type: integer }
     KBCollection:
       type: object
       description: |

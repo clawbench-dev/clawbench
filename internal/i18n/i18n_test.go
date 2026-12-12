@@ -447,6 +447,7 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 	keys := []string{
 		"PushTaskCompleted", "PushTaskFailed", "PushTaskCancelled", "PushTaskStarted",
 		"PushSessionCompleted", "PushSessionCancelled", "PushActionRequired",
+		"PushWebhookTestTitle", "PushWebhookTestBody",
 		"MailNotifyNoSubject", "MailNotifyManyTitle",
 		"MailNotifyTitle", "MailNotifyFrom", "MailNotifyMoreItems",
 		"PushLabelSession", "PushLabelProject", "PushLabelTask", "PushLabelAction",

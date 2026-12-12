@@ -137,6 +137,11 @@ const (
 	// CapabilityCardRead 读一张卡片背后的数据。卡片只带 id 时用它按 id 取数；
 	// 平台按当前项目校验，应用拿不到别的项目的记录。
 	CapabilityCardRead = "card.read"
+	// CapabilityNetFetch 按清单里声明的地址访问外部服务。
+	//
+	// 名字里带 "net" 而不是 "http"：将来若加 WebSocket 出站，它是另一条能力，
+	// 而不是这一条的开关。
+	CapabilityNetFetch = "net.fetch"
 )
 
 // KnownCapabilities 是当前认可的全部能力名；它就是能力表的名单，不另存一份。

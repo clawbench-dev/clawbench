@@ -82,6 +82,11 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// 3. Native skill directories, one scan per distinct directory.
 	scanNativeDirs(next, skipped)
 
+	// 4. Skills shipped inside installed apps. The app directory is the only
+	// source: uninstalling the app removes the directory and the next scan
+	// drops the skills with it.
+	scanAppSkillDirs(next, skipped)
+
 	stamps := make(map[string]dirStamp)
 	for _, dir := range r.sourceRoots() {
 		stamps[dir] = stampDir(dir)
@@ -131,6 +136,11 @@ func (r *Registry) sourceRoots() []string {
 	for dir := range nativeDirsByAgent() {
 		dirs = append(dirs, dir)
 	}
+	// The apps root itself is a stamp, not a scan source: installing or
+	// removing an app changes its entries, which is what tells EnsureFresh to
+	// rescan. Without it a freshly installed app's skills would wait for the
+	// periodic rescan (hours), and an uninstalled app's skills would linger.
+	dirs = append(dirs, filepath.Join(model.DataDir, "apps"))
 	sort.Strings(dirs)
 	return dirs
 }
@@ -244,6 +254,37 @@ func scanNativeDirs(next map[string][]Skill, skipped map[string][]Skipped) {
 			Dir:     dir,
 			Shared:  dir == sharedDir,
 		}
+		skills, sk := ScanDirReport(dir, src)
+		if len(skills) > 0 {
+			next[src.Key()] = skills
+		}
+		if len(sk) > 0 {
+			skipped[src.Key()] = sk
+		}
+	}
+}
+
+// scanAppSkillDirs scans {DataDir}/apps/<id>/skills for every installed app.
+//
+// 只按目录约定找，不读应用清单：技能是不是属于这个应用，由目录位置回答，
+// 不需要再和维护清单的那套逻辑耦合。卸载应用会删掉整个目录，下一次扫描
+// 自然就看不到这些技能了。
+func scanAppSkillDirs(next map[string][]Skill, skipped map[string][]Skipped) {
+	root := filepath.Join(model.DataDir, "apps")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(root, e.Name(), "skills")
+		st, statErr := os.Stat(dir)
+		if statErr != nil || !st.IsDir() {
+			continue
+		}
+		src := Source{Kind: SourceApp, Label: "app:" + e.Name(), Dir: dir, AppID: e.Name()}
 		skills, sk := ScanDirReport(dir, src)
 		if len(skills) > 0 {
 			next[src.Key()] = skills
@@ -514,7 +555,7 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	// Dedupe ONCE, after every source is in the list: deduping the global set
 	// first would drop an own-native winner and let a same-named project copy
 	// sneak back in.
-	injected := filterByAllow(dedupe(candidates, ownDirs, autoLoads), agent.SkillAllowSet())
+	injected := filterByAllow(dedupeForAgent(candidates, ownDirs, autoLoads, agent), agent.SkillAllowSet(), agent)
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
@@ -526,17 +567,62 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 // filterByAllow keeps only the skills whose canonical name is in the agent's
 // whitelist. An empty set allows nothing (the safe default for a value that
 // copies text into every system prompt).
-func filterByAllow(skills []Skill, allow map[string]bool) []Skill {
-	if len(allow) == 0 {
-		return nil
-	}
+//
+// 应用带来的技能分两种：
+//   - 应用没声明 agents（老应用）：对所有智能体放行，装应用就是"这个应用提供
+//     的技能对所有智能体可用"，用户不需要逐个勾。
+//   - 应用声明了 agents：技能只属于这些智能体，必须出现在该智能体的白名单里。
+//     别的智能体拿不到，否则"每个智能体绑定自己的 Skill"就不成立。
+func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []Skill {
+	appAgent := agent != nil && agent.SourceApp != ""
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
+		if s.Source.Kind == SourceApp {
+			if appAgent {
+				// An app agent only gets its OWN app's built-in skills. Legacy
+				// apps' skills (global for ordinary agents) and another app's
+				// scoped skills are not "its built-in" and must not leak in.
+				if s.Source.AppID != agent.SourceApp {
+					continue
+				}
+				if allow[canonicalName(s.Name)] {
+					out = append(out, s)
+				}
+				continue
+			}
+			if !AppAgentScoped(s.Source.AppID) || allow[canonicalName(s.Name)] {
+				out = append(out, s)
+			}
+			continue
+		}
 		if allow[canonicalName(s.Name)] {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// appAgentScopeFn reports whether an installed app declares its own agents.
+// Wired by handler.SetAppHost; false means "legacy app, its skills are global".
+var appAgentScopeFn = func(appID string) bool { return false }
+
+// RegisterAppAgentScope installs the "does this app declare agents?" lookup.
+// Pass nil to restore the legacy behavior (every app skill is global).
+func RegisterAppAgentScope(fn func(appID string) bool) {
+	if fn == nil {
+		appAgentScopeFn = func(string) bool { return false }
+		return
+	}
+	appAgentScopeFn = fn
+}
+
+// AppAgentScoped reports whether appID declares its own agents. The handler
+// also uses it to decide which app skills to show on an agent's settings page.
+func AppAgentScoped(appID string) bool {
+	if appID == "" {
+		return false
+	}
+	return appAgentScopeFn(appID)
 }
 
 // candidatesFor collects every skill entry visible to an agent, re-tagging the
@@ -580,6 +666,19 @@ func isUnderAny(path string, dirs []string) bool {
 // dedupeWinners groups candidates by canonical name and keeps the
 // highest-priority entry per name, sorted by name then path.
 func dedupeWinners(candidates []Skill) []Skill {
+	return dedupeWinnersForAgent(candidates, nil)
+}
+
+// dedupeWinnersForAgent is dedupeWinners with one extra rule for an app-provided
+// agent: a skill shipped by THAT agent's own app outranks every other source
+// with the same name (including the user's own copy). The user's rule for app
+// agents is "only the app's built-in skills by default; on a name clash the
+// app's copy wins". Normal agents keep the global order (user > project > app).
+func dedupeWinnersForAgent(candidates []Skill, agent *model.Agent) []Skill {
+	appID := ""
+	if agent != nil {
+		appID = agent.SourceApp
+	}
 	best := make(map[string]Skill, len(candidates))
 	for _, s := range candidates {
 		key := canonicalName(s.Name)
@@ -587,7 +686,7 @@ func dedupeWinners(candidates []Skill) []Skill {
 			continue
 		}
 		cur, exists := best[key]
-		if !exists || sourceLess(s.Source, cur.Source) {
+		if !exists || (appID != "" && appSkillLess(s, cur, appID)) || (appID == "" && sourceLess(s.Source, cur.Source)) {
 			best[key] = s
 		}
 	}
@@ -605,7 +704,18 @@ func dedupeWinners(candidates []Skill) []Skill {
 	return out
 }
 
-// dedupe is dedupeWinners plus the injection rule.
+// appSkillLess reports whether a should replace b for an app agent. The own
+// app's skill always wins; among the rest the normal source order applies.
+func appSkillLess(a, b Skill, appID string) bool {
+	aOwn := a.Source.Kind == SourceApp && a.Source.AppID == appID
+	bOwn := b.Source.Kind == SourceApp && b.Source.AppID == appID
+	if aOwn != bOwn {
+		return aOwn
+	}
+	return sourceLess(a.Source, b.Source)
+}
+
+// dedupeForAgent is dedupeWinners plus the injection rule.
 //
 // The agent's OWN dot-directory is never injected: the agent already has those
 // skills, and re-injecting would duplicate the table it built itself.
@@ -615,8 +725,12 @@ func dedupeWinners(candidates []Skill) []Skill {
 // that directory itself (AutoLoadsNativeSkills). That flag is what keeps a
 // backend that really does read .agents/skills from receiving a second copy,
 // while a backend that does not read it can still get the skill by whitelist.
-func dedupe(candidates []Skill, ownDirs []string, autoLoads bool) []Skill {
-	winners := dedupeWinners(candidates)
+//
+// It also carries the app-agent name-collision rule. The own-native exclusion
+// is unchanged: it is about the backend loading its own directory, not about
+// app ownership.
+func dedupeForAgent(candidates []Skill, ownDirs []string, autoLoads bool, agent *model.Agent) []Skill {
+	winners := dedupeWinnersForAgent(candidates, agent)
 	out := make([]Skill, 0, len(winners))
 	for _, s := range winners {
 		if s.Source.Kind == SourceOwnNative && isUnderAny(s.Path, ownDirs) {
@@ -729,10 +843,31 @@ func (r *Registry) CatalogFor(agentID, projectPath string) Catalog {
 	candidates = append(candidates, project.dirSkills...)
 
 	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
-	for _, s := range dedupeWinners(candidates) {
+	// Built-in skills are shown unconditionally: the agent loads them itself and
+	// the user cannot remove them. Dedupe them only among themselves so an app
+	// skill with the same name cannot hide the built-in row — otherwise the
+	// page looks like the agent has only the app's skills.
+	var builtins, rest []Skill
+	builtinNames := make(map[string]bool)
+	for _, s := range candidates {
 		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
-			out.Builtin = append(out.Builtin, s)
+			builtins = append(builtins, s)
+			builtinNames[canonicalName(s.Name)] = true
 			continue
+		}
+		rest = append(rest, s)
+	}
+	out.Builtin = append(out.Builtin, dedupeWinners(builtins)...)
+	for _, s := range dedupeWinnersForAgent(rest, agent) {
+		// A same-named non-builtin row is shown only when it is the app agent's
+		// own skill (that is the copy actually injected). Otherwise the built-in
+		// wins injection and the extra row would claim a switch that does
+		// nothing.
+		if builtinNames[canonicalName(s.Name)] {
+			ownApp := s.Source.Kind == SourceApp && s.Source.AppID == agent.SourceApp
+			if !ownApp {
+				continue
+			}
 		}
 		out.Others = append(out.Others, s)
 	}

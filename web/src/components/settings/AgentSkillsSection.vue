@@ -113,7 +113,7 @@ interface AgentSkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'user' | 'project' | 'git' | 'other'
+  source_kind: 'own' | 'user' | 'project' | 'git' | 'other' | 'app'
   source_label: string
   shared?: boolean
   selected?: boolean
@@ -142,7 +142,14 @@ const query = ref('')
 const allowSet = computed(() => new Set((props.agent?.skillAllow ?? []).map(canonicalSkillName)))
 
 const rows = computed<AgentSkillRow[]>(() =>
-  others.value.map((s) => ({ ...s, selected: allowSet.value.has(canonicalSkillName(s.name)) })),
+  others.value.map((s) =>
+    // App skills are injected regardless of the whitelist and cannot be
+    // switched off per agent. Re-deriving `selected` from the whitelist would
+    // paint them as off while they are on.
+    s.source_kind === 'app'
+      ? { ...s, selected: true, locked: true }
+      : { ...s, selected: allowSet.value.has(canonicalSkillName(s.name)) },
+  ),
 )
 
 const selectedCount = computed(() => rows.value.filter((s) => s.selected).length)
@@ -172,6 +179,8 @@ function sourceLabel(s: AgentSkillRow): string {
       return t('settings.items.skillsSourceProject')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
+    case 'app':
+      return t('settings.items.skillsSourceApp', { name: s.source_label })
     case 'other':
       return t('settings.items.skillsSourceOther', { agent: s.source_label })
     default:

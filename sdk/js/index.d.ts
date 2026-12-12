@@ -85,6 +85,8 @@ export interface ClawbenchClient {
   invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
   /** 列项目里的一层目录；需要清单里声明 `file.list`。 */
   list(path?: string): Promise<ClawbenchDirListing>
+  /** 写当前项目里的一个文件；需要清单里声明 `file.write`。 */
+  writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
   /** 最近一次收到的宿主环境；还没收到时返回 null。 */
   getContext(): ClawbenchContext | null
   /** 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。 */
@@ -133,6 +135,13 @@ export interface ClawbenchClient {
   dragItemEnd(): void
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
+  /**
+   * 打开本应用自己的某个智能体的聊天。
+   *
+   * `agent` 可以是清单里的 id，也可以是 `app.self` 返回的 `agentId`；宿主会
+   * 校验它属于当前应用。`text` 只放进输入框，不自动发送。
+   */
+  openChat(payload: { agent: string; text?: string }): void
 }
 
 declare global {
@@ -146,6 +155,7 @@ declare global {
 export declare function getClient(): ClawbenchClient
 export declare function invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
 export declare function list(path?: string): Promise<ClawbenchDirListing>
+export declare function writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
 export declare function getContext(): ClawbenchContext | null
 export declare function onContext(fn: (ctx: ClawbenchContext) => void): () => void
 export declare function onDataChange(fn: () => void): () => void
@@ -167,6 +177,7 @@ export declare function request<T = unknown>(method: string, path: string, body?
 export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
+export declare function openChat(payload: { agent: string; text?: string }): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
   filename?: string,
@@ -176,6 +187,7 @@ declare const _default: {
   getClient: typeof getClient
   invoke: typeof invoke
   list: typeof list
+  writeFile: typeof writeFile
   getContext: typeof getContext
   onContext: typeof onContext
   onDataChange: typeof onDataChange
@@ -186,6 +198,7 @@ declare const _default: {
   dragItem: typeof dragItem
   dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
+  openChat: typeof openChat
   upload: typeof upload
 }
 export default _default

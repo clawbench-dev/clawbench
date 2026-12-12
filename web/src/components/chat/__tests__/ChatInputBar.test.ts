@@ -110,7 +110,17 @@ const i18n = createI18n({
         },
         archive: { confirm: 'Archive current session? You can restore archived sessions via session search.' },
         clawbenchCommand: { chatsearchDesc: 'Search', kbsearchDesc: 'Knowledge', taskDesc: 'Task', usageDesc: 'Usage', btwDesc: 'Side question' },
-        btw: { title: 'By the way', answering: 'Answering…', failed: 'Failed' },
+        btw: {
+          title: 'By the way',
+          answering: 'Answering…',
+          failed: 'Failed',
+          quickEntry: 'Ask by the way',
+          quickEntryNoSession: 'Start a conversation first',
+          quickEntryPrompt: 'What do you want to ask on the side?',
+          quickEntryPlaceholder: 'For example: what does that mean?',
+          quickEntryConfirm: 'Ask',
+          quickEntryHint: 'You can also type /btw in the composer — same result.',
+        },
         slashCommand: { title: 'Slash' },
         completion: {
           source: {
@@ -372,10 +382,11 @@ vi.mock('@/utils/fileIcon.ts', () => ({
   buildPathThumbUrl: () => '/thumb',
 }))
 
-// Mock useDialog with controllable confirm
+// Mock useDialog with controllable confirm/prompt
 const mockDialogConfirm = vi.fn().mockResolvedValue(false)
+const mockDialogPrompt = vi.fn().mockResolvedValue(null)
 vi.mock('@/composables/useDialog.ts', () => ({
-  useDialog: () => ({ confirm: mockDialogConfirm }),
+  useDialog: () => ({ confirm: mockDialogConfirm, prompt: mockDialogPrompt }),
 }))
 
 // Mock useChatKeyboard
@@ -2040,14 +2051,14 @@ describe('ChatInputBar', () => {
     expect(true).toBe(true)
   })
 
-  it('command menu shows ClawBench commands when input starts with /', async () => {
+  it('command menu shows the /btw built-in when input starts with /', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-chat'
+    wrapper.vm.inputText = '/bt'
     await wrapper.vm.$nextTick()
-    // The unified menu fuzzy-filters ClawBench built-ins by input
+    // The unified menu fuzzy-filters the remaining ClawBench built-in (/btw)
     const items = wrapper.findAll('.completion-item')
     expect(items.length).toBeGreaterThan(0)
-    expect(items[0].find('.completion-label').text()).toContain('/cb-chatsearch')
+    expect(items[0].find('.completion-label').text()).toContain('/btw')
   })
 
   it('command menu does NOT show for @ input (merged into / only)', async () => {
@@ -2073,12 +2084,12 @@ describe('ChatInputBar', () => {
 
   it('handleCommandSelect sets input text and closes menu', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-chatsearch'
+    wrapper.vm.inputText = '/btw'
     await wrapper.vm.$nextTick()
     // The menu item mousedown routes through the composable's select path
     await wrapper.findAll('.completion-item')[0].trigger('mousedown')
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -2100,12 +2111,12 @@ describe('ChatInputBar', () => {
 
   it('hides an agent command that collides with a ClawBench built-in', async () => {
     mockSupportsACP.mockReturnValue(true)
-    // An agent command literally named /cb-task collides with the built-in.
-    // ClawBench intercepts /cb-task before it can reach the agent, so the
-    // agent's copy could never run — only the ClawBench entry is shown.
-    mockAvailableCommands.value = [{ name: 'cb-task', description: 'Agent task', inputHint: '' }]
+    // An agent command literally named btw collides with the ClawBench /btw.
+    // ClawBench intercepts /btw before it can reach the agent, so the agent's
+    // copy could never run — only the ClawBench entry is shown.
+    mockAvailableCommands.value = [{ name: 'btw', description: 'Agent side question', inputHint: '' }]
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-task'
+    wrapper.vm.inputText = '/btw'
     await wrapper.vm.$nextTick()
     const items = wrapper.findAll('.completion-item')
     expect(items).toHaveLength(1)
@@ -2145,13 +2156,13 @@ describe('ChatInputBar', () => {
     mockSupportsACP.mockReturnValue(false)
   })
 
-  it('offers the /cb-user-guide built-in', async () => {
+  it('no longer offers the removed built-in commands', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-user'
+    wrapper.vm.inputText = '/cb-'
     await wrapper.vm.$nextTick()
-    const items = wrapper.findAll('.completion-item--clawbench')
-    expect(items).toHaveLength(1)
-    expect(items[0].find('.completion-label').text()).toContain('/cb-user-guide')
+    // The /cb-* built-ins became MCP tools; none may appear in the menu.
+    expect(wrapper.findAll('.completion-item--clawbench')).toHaveLength(0)
+    expect(wrapper.findAll('.completion-item')).toHaveLength(0)
   })
 
   it('still shows unrelated agent commands', async () => {
@@ -2559,7 +2570,7 @@ describe('ChatInputBar', () => {
     // The inputText watcher should open the unified command menu
     expect(wrapper.vm.showCommandMenu).toBe(true)
     // Type a space → the input is no longer a bare command token, menu closes
-    wrapper.vm.inputText = '/cb-chatsearch '
+    wrapper.vm.inputText = '/btw '
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
@@ -2585,7 +2596,7 @@ describe('ChatInputBar', () => {
     // Only "/hello" is the query — the trailing text stays out of the filter,
     // so the built-in commands are still listed.
     const labels = wrapper.findAll('.completion-label').map(i => i.text())
-    expect(labels.some(l => l.includes('/cb-chatsearch'))).toBe(true)
+    expect(labels.some(l => l.includes('/btw'))).toBe(true)
   })
 
   it('selecting a command mid-text replaces only the typed token', async () => {
@@ -2604,8 +2615,8 @@ describe('ChatInputBar', () => {
     await wrapper.findAll('.completion-item')[0].trigger('mousedown')
     await flushPromises()
     await wrapper.vm.$nextTick()
-    // "/" → "/cb-chatsearch ", the trailing "hello world" preserved.
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch hello world')
+    // "/" → "/btw ", the trailing "hello world" preserved.
+    expect(wrapper.vm.inputText).toBe('/btw hello world')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3196,7 +3207,7 @@ describe('ChatInputBar', () => {
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'Enter' })
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3208,7 +3219,7 @@ describe('ChatInputBar', () => {
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'Tab' })
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3245,10 +3256,17 @@ describe('ChatInputBar', () => {
     // Production PopupMenu Teleports the slot to <body>, so menu items are NOT
     // descendants of the component root — the scroll watcher must query from
     // document instead of rootRef (regression: scrollbar didn't follow highlight).
+    //
+    // Only one ClawBench built-in (/btw) is left and the menu always
+    // pre-selects index 0, so highlighting index 1 needs an agent command too.
+    mockSupportsACP.mockReturnValue(true)
+    mockAvailableCommands.value = [{ name: 'help', description: 'Show help', inputHint: '' }]
     const qs = vi.spyOn(document, 'querySelector')
     const wrapper = mountBar()
     wrapper.vm.inputText = '/'
     await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.completion-item').length).toBeGreaterThan(1)
+    qs.mockClear()
     // First item is pre-selected at index 0; ArrowDown moves to index 1
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'ArrowDown' })
     await flushPromises()
@@ -3256,6 +3274,8 @@ describe('ChatInputBar', () => {
     expect(qs).toHaveBeenCalledWith('[data-completion-idx="1"]')
     qs.mockRestore()
     wrapper.unmount()
+    mockAvailableCommands.value = []
+    mockSupportsACP.mockReturnValue(false)
   })
 
   it('command menu dedupes agent commands that differ only by slash prefix', async () => {
@@ -3775,10 +3795,10 @@ describe('ChatInputBar', () => {
     it('loading a history entry starting with a command does not pop the menu', async () => {
       const wrapper = mountBar({
         currentSessionId: 's1',
-        messages: [{ id: 1, role: 'user', content: '/cb-chatsearch query' }],
+        messages: [{ id: 1, role: 'user', content: '/btw query' }],
       })
       await pressArrow(wrapper, 'ArrowUp')
-      expect(wrapper.vm.inputText).toBe('/cb-chatsearch query')
+      expect(wrapper.vm.inputText).toBe('/btw query')
       expect(wrapper.vm.showCommandMenu).toBe(false)
       wrapper.unmount()
     })
@@ -5126,6 +5146,97 @@ describe('ChatInputBar', () => {
       const wrapper = mountBar({ currentSessionId: 's1' })
       await wrapper.find('.chat-textarea').setValue('   ')
       expect(wrapper.find('.chat-schedule-btn').attributes('disabled')).toBeDefined()
+    })
+  })
+
+  // The "ask by the way" toolbar entry. It lives on the everyday action row, so
+  // unlike a mid-reply shortcut it has to work both while the agent is replying
+  // and after a finished answer — a completed paragraph raises just as many
+  // questions as one still being written.
+  describe('ask-by-the-way button', () => {
+    beforeEach(() => {
+      mockDialogPrompt.mockReset()
+    })
+
+    it('is on the toolbar and opens the question dialog', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      const btn = wrapper.find('[data-action="btw"]')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('title')).toBe('Ask by the way')
+
+      await btn.trigger('click')
+      await flushPromises()
+      expect(mockDialogPrompt).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('asks for a multi-line question where Enter breaks the line', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      // A side question is free text: Enter must insert a newline (Ctrl/Cmd+Enter
+      // submits), otherwise a second line is impossible to type.
+      const opts = mockDialogPrompt.mock.calls[0][1] as { enterInsertsNewline?: boolean; singleLine?: boolean }
+      expect(opts.enterInsertsNewline).toBe(true)
+      expect(opts.singleLine).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('tells the user the /btw command does the same thing', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      // The hint rides on the prompt call, so it reaches the shared dialog
+      // without that dialog having to know what /btw is.
+      const opts = mockDialogPrompt.mock.calls[0][1]
+      expect(opts.hint).toContain('/btw')
+      wrapper.unmount()
+    })
+
+    it('emits the trimmed question on the same event the /btw command uses', async () => {
+      mockDialogPrompt.mockResolvedValue('  what did that paragraph mean?  ')
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.emitted('btw')).toEqual([['what did that paragraph mean?']])
+      wrapper.unmount()
+    })
+
+    it('sends nothing when the dialog is cancelled or left blank', async () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      mockDialogPrompt.mockResolvedValue(null)
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      mockDialogPrompt.mockResolvedValue('   ')
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.emitted('btw')).toBeUndefined()
+      wrapper.unmount()
+    })
+
+    it('is disabled without a session, since there is nothing to ask about', async () => {
+      const wrapper = mountBar({ currentSessionId: '' })
+
+      const btn = wrapper.find('[data-action="btw"]')
+      expect(btn.attributes('disabled')).toBeDefined()
+      // Clicking a disabled button must not reach the dialog either.
+      await btn.trigger('click')
+      await flushPromises()
+      expect(mockDialogPrompt).not.toHaveBeenCalled()
+      wrapper.unmount()
     })
   })
 

@@ -58,6 +58,14 @@
       </span>
     </button>
 
+    <!-- Deliberately NOT `app-surface`. That flag means "the middle scrolls,
+         the header/footer stay pinned", so it turns the popup root into
+         `overflow: hidden` and hands scrolling to a `.app-menu-column >
+         .app-menu-scroll` the caller is supposed to provide. This panel is one
+         block of report content with no pinned rows, so it supplied neither —
+         the root clipped everything past its 460px cap and nothing scrolled
+         (worse the shorter the window). Letting the root scroll itself is the
+         correct shape here. -->
     <PopupMenu
       v-model:show="menuOpen"
       :target-element="btnRef"
@@ -65,7 +73,6 @@
       :max-height="460"
       :menu-items-count="14"
       anchor="right"
-      app-surface
       @after-leave="onAfterLeave"
     >
       <div class="um-pop">

@@ -130,6 +130,15 @@
     <!-- Field list with section headers -->
     <template v-for="(entry, idx) in visibleEntries" :key="entry.key">
       <div v-if="entry.type === 'header'" class="group-panel__section-header">{{ entry.label }}</div>
+      <WebhookTemplateEditor
+        v-else-if="entry.type === 'custom' && entry.field.custom === 'webhookTemplate'"
+        :key-name="entry.field.key"
+        :model-value="String(getLocalValue(entry.field) ?? '')"
+        :format="String(localValues['webhook.format'] ?? 'json')"
+        :method="String(localValues['webhook.method'] ?? 'POST')"
+        :url="String(localValues['webhook.url'] ?? '')"
+        @update:model-value="(v: string) => setLocalValue(entry.field.key, v)"
+      />
       <SettingsItem
         v-else
         :setting-key="entry.field.key"
@@ -323,6 +332,7 @@ import '@/assets/modal-footer-btn.css'
 import { SORTED_THEME_IDS, buildTerminalThemePreviews, formatThemeName, loadThemesModule } from '@/utils/terminalThemes'
 import type { TerminalPreview } from './SettingsItem.vue'
 import WeChatLoginPanel from './WeChatLoginPanel.vue'
+import WebhookTemplateEditor from './WebhookTemplateEditor.vue'
 import DingTalkLoginPanel from './DingTalkLoginPanel.vue'
 import FeishuLoginPanel from './FeishuLoginPanel.vue'
 import STTEnhancementDialog from './STTEnhancementDialog.vue'
@@ -607,7 +617,14 @@ interface RenderHeaderEntry {
   label: string
 }
 
-type RenderEntry = RenderFieldEntry | RenderHeaderEntry
+/** A row whose control is a dedicated component instead of SettingsItem. */
+interface RenderCustomEntry {
+  type: 'custom'
+  key: string
+  field: ItemSpec
+}
+
+type RenderEntry = RenderFieldEntry | RenderHeaderEntry | RenderCustomEntry
 
 /**
  * Rows forced in by a settings search: fields the live `dependsOn` rules hide
@@ -642,7 +659,7 @@ const renderList = computed((): RenderEntry[] => {
     if (f.sectionHeader) {
       result.push({ type: 'header', key: `header-${f.key}`, label: t(f.sectionHeader) })
     }
-    result.push({ type: 'field', key: f.key, field: f })
+    result.push(f.custom ? { type: 'custom', key: f.key, field: f } : { type: 'field', key: f.key, field: f })
   }
 
   // Option sub-fields: matched against the entry selector's current value
@@ -660,7 +677,7 @@ const renderList = computed((): RenderEntry[] => {
       if (f.sectionHeader) {
         result.push({ type: 'header', key: `header-${f.key}`, label: t(f.sectionHeader) })
       }
-      result.push({ type: 'field', key: f.key, field: f })
+      result.push(f.custom ? { type: 'custom', key: f.key, field: f } : { type: 'field', key: f.key, field: f })
     }
   }
 
@@ -1580,6 +1597,7 @@ watch(localValues, () => {
 
 .group-panel__save-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
 }
 
@@ -1592,8 +1610,11 @@ watch(localValues, () => {
   flex-wrap: wrap;
 }
 
+/* `flex: 1` would set a 0% basis, and wrapping is decided from the basis —
+   three buttons would then never break onto a second line and instead push
+   the panel wider than the viewport. */
 .group-panel__rag-actions .fbtn {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 /* Live progress for the running rebuild, e.g. "12300/44434 · 28%". Takes its own
@@ -1679,9 +1700,10 @@ watch(localValues, () => {
   flex-shrink: 0;
 }
 
-/* Layout only — visuals come from the shared .fbtn pills. */
+/* Layout only — visuals come from the shared .fbtn pills. `auto` basis so the
+   row can wrap instead of overflowing when the panel is narrow. */
 .group-panel__save-btn {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 /* Test results */

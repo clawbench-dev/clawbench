@@ -2605,6 +2605,30 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: agents materialized from an installed app's manifest. The pair
+	// is the ownership key used by app upgrade/uninstall, so it must survive a
+	// backend switch (the id does too, but the pair is what the sync looks up).
+	var hasAgentSourceApp int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source_app'").Scan(&hasAgentSourceApp)
+	if hasAgentSourceApp == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN source_app TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add source_app column to agents: %w", err)
+		}
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN source_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add source_key column to agents: %w", err)
+		}
+	}
+	var hasAgentToolPolicyCustom int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='tool_policy_custom'").Scan(&hasAgentToolPolicyCustom)
+	if hasAgentToolPolicyCustom == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN tool_policy_custom INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("failed to add tool_policy_custom column to agents: %w", err)
+		}
+	}
+	if _, err := store.WriteExec(dbschema.AgentSourceIndexDDL); err != nil {
+		return fmt.Errorf("failed to create agents source index: %w", err)
+	}
+
 	// Migrate: ensure the project scope column on the quick-send /
 	// quick-command tables (project-scoped / 仅本项目 items). NULL means global;
 	// a value scopes the item to that project only.

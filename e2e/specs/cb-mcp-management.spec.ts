@@ -1,19 +1,18 @@
 import { test, expect } from '../fixtures'
 
 /**
- * E2E for /cb-mcp's API surface.
+ * E2E for the MCP-management API surface (formerly a ClawBench slash command).
  *
- * The slash command itself only injects a prompt; what makes it "manage MCP" is
- * that the endpoints it tells the AI to call actually do the job. This spec
- * drives exactly that sequence — read, whole-replacement write, read back —
- * because the whole-replacement semantics are the part that loses data when
+ * What makes it "manage MCP" is that the endpoints actually do the job. This
+ * spec drives exactly that sequence — read, whole-replacement write, read back
+ * — because the whole-replacement semantics are the part that loses data when
  * misunderstood: a partial array silently deletes every server it omits.
  *
- * It also pins the per-agent policy, the second resource the command writes.
+ * It also pins the per-agent policy, the second resource written here.
  * Getting the two confused (definition on the agent, policy in config) is the
  * failure mode the prompt spends most of its words preventing.
  */
-test.describe('cb-mcp API surface', () => {
+test.describe('MCP management API', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'backend-level spec')
   test.setTimeout(90000)
 

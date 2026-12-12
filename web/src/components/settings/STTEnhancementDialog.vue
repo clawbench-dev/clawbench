@@ -73,6 +73,7 @@ import ModalDialog from '@/components/common/ModalDialog.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import type { STTEnhancementView } from '@/utils/sttEnhancement'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()

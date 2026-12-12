@@ -60,6 +60,7 @@ func TestServeAppPrefix_DispatchesSuffixRoutes(t *testing.T) {
 		{http.MethodPost, "/api/apps/ghost/start", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/stop", http.StatusOK},
 		{http.MethodGet, "/api/apps/ghost/status", http.StatusNotFound},
+		{http.MethodPatch, "/api/apps/ghost/restart-on-failure", http.StatusNotFound},
 		// 代发入口先认"应用是否存在"（身份决定能不能代发），应用不存在就是 404。
 		{http.MethodPost, "/api/apps/ghost/invoke", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/_upload", http.StatusNotFound},
@@ -129,43 +130,48 @@ func TestServeAppUI_ServesFrontendEntry(t *testing.T) {
 	}
 }
 
-func TestServeAppUI_HostedServesCardModuleOnly(t *testing.T) {
+// TestServeAppUI_ServesPagesForBothKinds 是统一模型的核心断言：
+// 同一个页面文件，带不带后端都从 /ui/ 发得出来。
+//
+// 以前带后台的应用在这里只能取 .js（卡片模块），页面必须由它自己的进程发——
+// 于是"页面从哪来"随形态变化，写页面的人必须先知道自己是哪种。
+func TestServeAppUI_ServesPagesForBothKinds(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","command":["true"]}`)
 	dir := reg.Dir("hosted")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "card.js"), []byte("export function mount(){}\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		"index.html": "<p>page of a hosted app</p>",
+		"card.js":    "export function mount(){}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
+	for _, path := range []string{"/api/apps/hosted/ui/", "/api/apps/hosted/ui/index.html"} {
+		w := httptest.NewRecorder()
+		ServeAppUI(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "page of a hosted app") {
+			t.Fatalf("%s: status %d, body %q", path, w.Code, w.Body.String())
+		}
+	}
+
+	// 卡片模块照旧可取。
 	w := httptest.NewRecorder()
 	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/card.js", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "export function mount") {
-		t.Fatalf("status %d, body %q", w.Code, w.Body.String())
-	}
-
-	// The page belongs to the app's own backend, not this endpoint.
-	w = httptest.NewRecorder()
-	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/index.html", http.NoBody))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400 for a hosted page", w.Code)
+		t.Fatalf("card.js: status %d, body %q", w.Code, w.Body.String())
 	}
 }
 
-func TestServeAppUI_RejectsHostedAndEscaping(t *testing.T) {
+func TestServeAppUI_RejectsEscapingPath(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
 	frontendApp(t, reg, "")
 
 	w := httptest.NewRecorder()
-	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/index.html", http.NoBody))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400 for a hosted app", w.Code)
-	}
-
-	w = httptest.NewRecorder()
 	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/lite/ui/../../etc/passwd", http.NoBody))
 	if w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 403/404 for an escaping path", w.Code)
@@ -225,7 +231,9 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 		// 令牌与清单声明先于"应用是否存在"检查：代发入口的身份由登录态决定，
 		// 应用后端拿令牌进来一律拒绝，不回答"这个应用在不在"。
 		{"token identity", http.MethodPost, "/api/apps/lite/invoke", `{"capability":"app.self"}`, "yes", http.StatusForbidden},
-		{"hosted app", http.MethodPost, "/api/apps/hosted/invoke", `{"capability":"app.self"}`, "", http.StatusBadRequest},
+		// 带后台应用的**页面**也能用代发：页面一律由平台发出，两种应用在这里
+		// 没有区别。被拒的是它的**后端**（上一条），不是页面。
+		{"hosted app page", http.MethodPost, "/api/apps/hosted/invoke", `{"capability":"app.self"}`, "", http.StatusOK},
 		{"bad json", http.MethodPost, "/api/apps/lite/invoke", "not json", "", http.StatusBadRequest},
 		{"missing capability", http.MethodPost, "/api/apps/lite/invoke", `{}`, "", http.StatusBadRequest},
 		{"unknown app", http.MethodPost, "/api/apps/ghost/invoke", `{"capability":"app.self"}`, "", http.StatusNotFound},
@@ -253,15 +261,62 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 	}
 }
 
-func TestServeAppInvoke_RejectsFileWrite(t *testing.T) {
+// TestServeAppInvoke_FileWriteEscapesProject pins the write-side path guard:
+// lexical traversal, a missing parent, and both kinds of symlink escape.
+func TestServeAppInvoke_FileWriteEscapesProject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["file.write"]`)
 
-	w := httptest.NewRecorder()
-	ServeAppInvoke(w, httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
-		strings.NewReader(`{"capability":"file.write","payload":{}}`)))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status %d, want 403 (frontend apps have no workspace): %s", w.Code, w.Body.String())
+	projectDir := t.TempDir()
+	outsideDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	invoke := func(path, content string) *httptest.ResponseRecorder {
+		r := withProjectCookie(httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
+			strings.NewReader(`{"capability":"file.write","payload":{"path":"`+path+`","content":"`+content+`"}}`)), projectDir)
+		w := httptest.NewRecorder()
+		testRouter(r).ServeHTTP(w, r)
+		return w
+	}
+
+	if w := invoke("docs/ok.md", "ok"); w.Code != http.StatusOK {
+		t.Fatalf("in-project write: %d %s", w.Code, w.Body.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(projectDir, "docs", "ok.md")); err != nil || string(data) != "ok" {
+		t.Fatalf("in-project content = %q, err = %v", data, err)
+	}
+
+	if w := invoke("../outside.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("lexical escape: %d, want 403", w.Code)
+	}
+	if w := invoke("missing/a.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("missing parent: %d, want 403", w.Code)
+	}
+
+	// A symlinked directory inside the project must not let a NEW file land
+	// outside: the parent's real path is what gets checked.
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if w := invoke("link/evil.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("symlinked parent: %d, want 403", w.Code)
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatal("a file escaped through a symlinked parent")
+	}
+
+	// An existing symlink file is refused even if its target is inside, because
+	// following it would write somewhere other than the named path.
+	if err := os.WriteFile(filepath.Join(projectDir, "real.md"), []byte("real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(projectDir, "real.md"), filepath.Join(projectDir, "alias.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if w := invoke("alias.md", "changed"); w.Code != http.StatusForbidden {
+		t.Fatalf("symlinked target: %d, want 403", w.Code)
 	}
 }
 

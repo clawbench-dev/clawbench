@@ -402,7 +402,7 @@ function loadModePref(agentId: string): string | null {
 }
 
 /** Update mode state from REST API or user action (full state). */
-export function updateModeState(modeId: string, modes: Array<{ id: string; name: string }>) {
+export function updateModeState(modeId: string, modes: Array<{ id: string; name: string; tier?: number }>) {
   modeState.update(modeId, modes)
 }
 
@@ -410,7 +410,7 @@ export function updateModeState(modeId: string, modes: Array<{ id: string; name:
  * Used by acpStates cache population (useAgents) — currentModeId
  * is managed by agent SSE events or user action, not by cache restore.
  * Resolves currentModeName if currentModeId was already set. */
-export function updateAvailableModes(modes: Array<{ id: string; name: string }>) {
+export function updateAvailableModes(modes: Array<{ id: string; name: string; tier?: number }>) {
   modeState.updateAvailable(modes)
 }
 

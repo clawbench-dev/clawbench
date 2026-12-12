@@ -41,9 +41,9 @@ describe('panelState registry shape', () => {
     const declared: PanelId[] = [
       'leftCollapsed', 'chatCollapsed', 'splitRatio', 'sessionSidebar',
       'tocDockOpen', 'tocDockWidth', 'tocDockSide', 'fmPreviewRatio',
-      'fmPreviewOpen', 'mailSplitRatio', 'kbSplitRatio', 'gitBranchCollapsed', 'gitWorktreeCollapsed',
+      'fmPreviewOpen', 'mailSplitRatio', 'kbSplitRatio', 'gitSplitRatio', 'gitBranchCollapsed', 'gitWorktreeCollapsed',
       'gitManageTab', 'leftTab', 'dockHidden', 'dockOrder', 'dockPreset',
-      'statsTab', 'statsRange',
+      'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded',
     ]
     expect(new Set(declared)).toEqual(new Set(Object.keys(PANEL_ENTRIES)))
   })
@@ -57,7 +57,7 @@ describe('panelState registry shape', () => {
       .filter((e) => e.followsLayoutMemory === false)
       .map((e) => e.id)
       .sort()
-    expect(pinned).toEqual(['dockHidden', 'dockOrder', 'dockPreset', 'leftTab', 'statsTab', 'statsRange'].sort())
+    expect(pinned).toEqual(['dockHidden', 'dockOrder', 'dockPreset', 'leftTab', 'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded'].sort())
     expect(PANEL_ENTRIES.leftTab.scope).toBe('project')
     expect(PANEL_ENTRIES.dockHidden.scope).toBe('global')
     expect(PANEL_ENTRIES.dockOrder.scope).toBe('global')
@@ -101,6 +101,12 @@ describe('readPanelState / writePanelState round-trip', () => {
     writePanelState('splitRatio', 0.62)
     expect(localStorage.getItem(PANEL_KEY_PREFIX + 'split-ratio')).toBe('0.62')
     expect(readPanelState('splitRatio')).toBe(0.62)
+  })
+
+  it('round-trips the git history split ratio', () => {
+    writePanelState('gitSplitRatio', 0.51)
+    expect(localStorage.getItem(PANEL_KEY_PREFIX + 'git-split-ratio')).toBe('0.51')
+    expect(readPanelState('gitSplitRatio')).toBeCloseTo(0.51)
   })
 
   it('round-trips a string', () => {

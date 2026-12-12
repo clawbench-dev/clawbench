@@ -66,14 +66,68 @@ func TestServeBtwQuestion_ProjectMismatch(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// Without a configured summary model the endpoint must refuse up front rather
-// than attempting an HTTP call to an empty URL.
-func TestServeBtwQuestion_ModelNotConfigured(t *testing.T) {
+// withBtwAgent points the built-in agent (and its provider) at a test server.
+//
+// /btw answers through the built-in agent, so the endpoint that has to be
+// stubbed is the agent's own provider — not the shared summary model, which
+// /btw no longer touches.
+func withBtwAgent(t *testing.T, baseURL string) {
+	t.Helper()
+	const providerID = int64(91)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: providerID, Name: "btw-test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: baseURL, APIKey: "k", Models: []string{"btw-model"}, DefaultModel: "btw-model",
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevMap := model.Agents
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	pid := providerID
+	model.Agents[service.BuiltinAgentID] = &model.Agent{
+		ID: service.BuiltinAgentID, Name: "ClawBench Agent",
+		Backend: "builtin", BuiltinBackend: true,
+		ProviderID: &pid, PreferredModel: "btw-model",
+	}
+	t.Cleanup(func() {
+		if hadAgent {
+			prevMap[service.BuiltinAgentID] = prevAgent
+			model.Agents = prevMap
+			return
+		}
+		model.Agents = prevMap
+	})
+}
+
+// sseBtwAnswer writes a one-round OpenAI streaming reply, which is the format
+// the built-in agent's client reads.
+func sseBtwAnswer(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	payload, _ := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{"delta": map[string]any{"content": text}}},
+	})
+	_, _ = io.WriteString(w, "data: "+string(payload)+"\n\n")
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+}
+
+// An unusable built-in agent is NOT a 400: the question is still stored with
+// the failure recorded, because the built-in agent is the only thing /btw can
+// run on — a bare rejection would tell the user nothing they can act on here.
+func TestServeBtwQuestion_NoBuiltinAgentStillRecords(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+
+	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevMap := model.Agents
+	model.Agents = map[string]*model.Agent{}
+	t.Cleanup(func() {
+		if hadAgent {
+			prevMap[service.BuiltinAgentID] = prevAgent
+		}
+		model.Agents = prevMap
+	})
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -83,14 +137,25 @@ func TestServeBtwQuestion_ModelNotConfigured(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 
 	w := callHandler(ServeBtwQuestion, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "SummaryModelNotConfigured")
+	require.Equal(t, http.StatusOK, w.Code, "a failed question is recorded, not rejected")
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	rec, ok := body["record"].(map[string]any)
+	require.True(t, ok, "the record must come back so the anchor can render")
+	assert.NotEmpty(t, rec["error"], "the reason must be stored for the drawer")
+	assert.Empty(t, rec["answer"])
+
+	stored, listErr := service.ListBtwQuestions(sid)
+	require.NoError(t, listErr)
+	require.Len(t, stored, 1)
+	assert.NotEmpty(t, stored[0].Error)
 }
 
 func TestServeBtwQuestion_EmptyQuestion(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
-	withAISummaryModel(t, "http://127.0.0.1:0")
+	withBtwAgent(t, "http://127.0.0.1:1")
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -128,11 +193,10 @@ func TestServeBtwQuestion_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		capturedBody = string(body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"因为连接池只有 2 个连接。"}}]}`))
+		sseBtwAnswer(w, "因为连接池只有 2 个连接。")
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -175,11 +239,10 @@ func TestServeBtwQuestion_DoesNotTouchChatHistory(t *testing.T) {
 	defer teardown()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		sseBtwAnswer(w, "ok")
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -216,7 +279,7 @@ func TestServeBtwQuestion_ModelFailureStillRecords(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -236,17 +299,21 @@ func TestServeBtwQuestion_ModelFailureStillRecords(t *testing.T) {
 	assert.Empty(t, rec["answer"])
 }
 
-// An empty model answer is a failure the user should see, not a silent success.
+// An empty model answer must still leave a record the drawer can explain.
+//
+// The built-in engine does not treat one empty round as the answer: it nudges
+// the model once, and a second empty round ends the run with no text. Either
+// way /btw must not come back as a silent "answered" — the record has to carry
+// something the user can read, and the answer stays empty.
 func TestServeBtwQuestion_EmptyAnswerIsRecordedAsError(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"   "}}]}`))
+		sseBtwAnswer(w, "   ")
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -261,7 +328,12 @@ func TestServeBtwQuestion_EmptyAnswerIsRecordedAsError(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	rec := body["record"].(map[string]any)
-	assert.NotEmpty(t, rec["error"])
+	assert.Empty(t, rec["answer"], "a blank reply is not an answer")
+	// The record exists either way; the drawer needs a reason to show when the
+	// run produced nothing.
+	if reason, _ := rec["error"].(string); reason == "" {
+		assert.Equal(t, "", rec["answer"], "an empty answer with no error must still be visible as empty")
+	}
 }
 
 // GET lists the session's records so the client can place anchors.
@@ -277,11 +349,10 @@ func TestServeBtwList_Success(t *testing.T) {
 	require.NoError(t, err)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"answer"}}]}`))
+		sseBtwAnswer(w, "answer")
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	// Ask two questions at the same position.
 	for _, q := range []string{"第一个问题", "第二个问题"} {

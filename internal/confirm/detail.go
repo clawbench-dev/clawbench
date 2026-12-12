@@ -1,0 +1,350 @@
+package confirm
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"clawbench/internal/model"
+)
+
+// maxDetailRunes 控制弹窗里一行描述的长度；太长用户读不完，等于没写。
+const maxDetailRunes = 120
+
+// taskLookup 由 main 注入为 service.GetTaskByID。用函数变量而不是直接引用
+// service：describe 只是装饰，任何查询失败都必须退化成「任务 #id」，
+// 绝不能把危险动作的拦截变成一次可能 panic 的数据库调用。
+var taskLookup func(id int64) (*model.ScheduledTask, error)
+
+// SetTaskLookup 由 main 在启动时调用，注入任务查询。
+func SetTaskLookup(fn func(id int64) (*model.ScheduledTask, error)) {
+	taskLookup = fn
+}
+
+// mcpServerNamesLookup 由 main 注入，返回当前配置里的 MCP 服务名。
+// 与 taskLookup 同理：查不到只是描述不够好，绝不能挡住弹窗。
+var mcpServerNamesLookup func() []string
+
+// SetMCPServerNamesLookup 由 main 在启动时调用，注入 MCP 服务名查询。
+func SetMCPServerNamesLookup(fn func() []string) {
+	mcpServerNamesLookup = fn
+}
+
+// Describe 生成弹窗里「动的是哪个」那段人话。
+//
+// 设计里说得很清楚：弹窗只写「AI 想删除任务」等于没确认，用户只能闭眼点允许。
+// 所以这里尽量把对象名字拼出来；查不到名字时退回给 id，至少告诉用户是哪一个。
+//
+// 读取失败**不能**挡住弹窗：查不到名字只是描述不够好，拦不拦是另一回事。
+// 任何一步出错都继续往下拼，最后返回已经拼出来的部分。
+func Describe(rule Rule, r *http.Request) string {
+	var parts []string
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/tasks/"):
+		id := shortID(r.URL.Path)
+		if id != "" {
+			parts = append(parts, describeTask(parseInt64(id), id))
+		}
+	case r.URL.Path == "/api/agents":
+		if agent := peekAgent(r); agent != nil {
+			parts = append(parts, "智能体「"+agent.Name+"」")
+		}
+	case r.URL.Path == "/api/mail/send":
+		parts = append(parts, describeMailSend(r)...)
+	case r.URL.Path == "/api/config":
+		parts = append(parts, describeConfig(r)...)
+	}
+	if rule.Describe != nil {
+		if extra := rule.Describe(r); extra != "" {
+			parts = append(parts, extra)
+		}
+	}
+	return truncate(strings.Join(nonEmpty(parts), " · "), maxDetailRunes)
+}
+
+// describeTask 查任务名与触发条件；查不到时退回 id。
+func describeTask(id int64, raw string) string {
+	if taskLookup != nil && id > 0 {
+		if t, err := taskLookup(id); err == nil && t != nil {
+			return "任务「" + t.Name + "」" + describeSchedule(t)
+		}
+	}
+	return "任务 #" + raw
+}
+
+// describeSchedule 把任务的触发条件翻成人话；拿不到能解释的形式就原样给 cron。
+func describeSchedule(t *model.ScheduledTask) string {
+	switch t.TriggerMode {
+	case "event":
+		return "（仓库事件触发：" + t.EventTypes + "）"
+	case "email":
+		return "（邮件触发）"
+	}
+	if human := HumanizeCron(t.CronExpr); human != "" {
+		return "，触发时间：" + human
+	}
+	if t.CronExpr != "" {
+		return "（cron " + t.CronExpr + "）"
+	}
+	return ""
+}
+
+// peekAgent 从请求体里读出智能体 id 并查名字。读不到返回 nil，
+// 弹窗照常显示，只是没有名字。
+func peekAgent(r *http.Request) *model.Agent {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return nil
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+		return nil
+	}
+	return model.GetAgent(req.ID)
+}
+
+// describeConfig 在改配置时列出具体改的是哪一段。
+//
+// 只说「各项服务配置」用户根本不知道会动什么：MCP 服务是整段替换（没列出
+// 的会被删），身份与技能也会从同一个接口写进来。所以这里按请求体里出现的
+// 段分别描述，能说清数量与对象名的就说清。
+func describeConfig(r *http.Request) []string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return []string{"各项服务配置"}
+	}
+	var req struct {
+		MCP *struct {
+			Servers *[]struct {
+				Name string `json:"name"`
+			} `json:"servers"`
+		} `json:"mcp"`
+		User *struct {
+			Nickname *string `json:"nickname"`
+			Profile  *string `json:"profile"`
+		} `json:"user"`
+		Skills *struct {
+			Dirs  *[]string `json:"dirs"`
+			Repos *[]struct {
+				URL string `json:"url"`
+			} `json:"repos"`
+		} `json:"skills"`
+		DefaultAgent *string `json:"default_agent"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return []string{"各项服务配置"}
+	}
+
+	var parts []string
+	if req.User != nil {
+		parts = append(parts, describeUser(req.User.Nickname, req.User.Profile)...)
+	}
+	if req.Skills != nil {
+		if req.Skills.Dirs != nil {
+			parts = append(parts, fmt.Sprintf("技能目录：%d 个", len(*req.Skills.Dirs)))
+		}
+		if req.Skills.Repos != nil {
+			parts = append(parts, fmt.Sprintf("技能仓库：%d 个", len(*req.Skills.Repos)))
+		}
+	}
+	if req.DefaultAgent != nil {
+		parts = append(parts, "默认智能体改为「"+*req.DefaultAgent+"」")
+	}
+	if req.MCP != nil && req.MCP.Servers != nil {
+		parts = append(parts, describeMCPServers(*req.MCP.Servers)...)
+	}
+	if len(parts) == 0 {
+		return []string{"各项服务配置"}
+	}
+	return parts
+}
+
+// describeUser 只报「改了什么」，不回显自我介绍正文（可能很长，也可能含隐私）。
+func describeUser(nickname, profile *string) []string {
+	var parts []string
+	if nickname != nil {
+		if *nickname == "" {
+			parts = append(parts, "清空称谓")
+		} else {
+			parts = append(parts, "称谓改为「"+*nickname+"」")
+		}
+	}
+	if profile != nil {
+		if *profile == "" {
+			parts = append(parts, "清空自我介绍")
+		} else {
+			parts = append(parts, fmt.Sprintf("自我介绍改为 %d 字", len([]rune(*profile))))
+		}
+	}
+	return parts
+}
+
+// describeMCPToolSwitches 说明会启用哪些内置工具。
+func describeMCPToolSwitches(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Enabled []string `json:"enabled"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	if len(req.Enabled) == 0 {
+		return "关闭全部内置工具"
+	}
+	return fmt.Sprintf("启用 %d 个工具：%s", len(req.Enabled), strings.Join(req.Enabled, "、"))
+}
+
+// describeProjectSkillDirs 说明项目技能目录的数量。
+func describeProjectSkillDirs(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Dirs []string `json:"dirs"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("项目技能目录：%d 个", len(req.Dirs))
+}
+
+// describeProjectSkillRepos 说明项目技能仓库的数量与地址。
+func describeProjectSkillRepos(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Repos []struct {
+			URL string `json:"url"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	if len(req.Repos) == 0 {
+		return "清空项目技能仓库"
+	}
+	urls := make([]string, 0, len(req.Repos))
+	for _, repo := range req.Repos {
+		if repo.URL != "" {
+			urls = append(urls, repo.URL)
+		}
+	}
+	if len(urls) == 0 {
+		return "清空项目技能仓库"
+	}
+	return fmt.Sprintf("项目技能仓库：%d 个（%s）", len(urls), strings.Join(urls, "、"))
+}
+
+// describeMCPServers 列出 MCP 服务的增删：整段替换，没列出的会被删掉。
+func describeMCPServers(servers []struct {
+	Name string `json:"name"`
+},
+) []string {
+	newNames := make([]string, 0, len(servers))
+	for _, s := range servers {
+		if s.Name != "" {
+			newNames = append(newNames, s.Name)
+		}
+	}
+	var oldNames []string
+	if mcpServerNamesLookup != nil {
+		oldNames = mcpServerNamesLookup()
+	}
+
+	added, removed := diffNames(oldNames, newNames)
+	if len(added) == 0 && len(removed) == 0 {
+		return []string{"MCP 服务列表无变化"}
+	}
+	var parts []string
+	if len(added) > 0 {
+		parts = append(parts, "新增 MCP 服务："+strings.Join(added, "、"))
+	}
+	if len(removed) > 0 {
+		parts = append(parts, "删除 MCP 服务："+strings.Join(removed, "、"))
+	}
+	return parts
+}
+
+// diffNames 返回新增与删除的名字，保持各自输入顺序。
+func diffNames(oldNames, newNames []string) (added, removed []string) {
+	oldSet := make(map[string]bool, len(oldNames))
+	for _, n := range oldNames {
+		oldSet[n] = true
+	}
+	newSet := make(map[string]bool, len(newNames))
+	for _, n := range newNames {
+		newSet[n] = true
+	}
+	for _, n := range newNames {
+		if !oldSet[n] {
+			added = append(added, n)
+		}
+	}
+	for _, n := range oldNames {
+		if !newSet[n] {
+			removed = append(removed, n)
+		}
+	}
+	return added, removed
+}
+
+// describeMailSend 读出收件人与主题——判断错收不回来的正是这两样。
+func describeMailSend(r *http.Request) []string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return nil
+	}
+	var req struct {
+		To      []string `json:"to"`
+		Subject string   `json:"subject"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil
+	}
+	var parts []string
+	if len(req.To) > 0 {
+		parts = append(parts, "收件人："+strings.Join(req.To, "、"))
+	}
+	if req.Subject != "" {
+		parts = append(parts, "主题："+req.Subject)
+	}
+	return parts
+}
+
+func nonEmpty(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func truncate(s string, n int) string {
+	rs := []rune(s)
+	if len(rs) <= n {
+		return s
+	}
+	return string(rs[:n]) + "…"
+}
+
+func parseInt64(s string) int64 {
+	var v int64
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		v = v*10 + int64(c-'0')
+	}
+	return v
+}

@@ -233,16 +233,25 @@ var hotReloadFields = map[string]bool{
 	"feishu.app_id":            true,
 	"feishu.app_secret":        true,
 	"feishu.users":             true,
-	"push_mode":                true,
-	"forge.enabled":            true,
-	"forge.insecure_tls":       true,
-	"forge.notify.opened":      true,
-	"forge.notify.closed":      true,
-	"forge.notify.merged":      true,
-	"forge.notify.reopened":    true,
-	"forge.notify.commented":   true,
-	"forge.notify.pipeline":    true,
-	"forge.pause_event_tasks":  true,
+	// Webhook is stateless: every send reads the live config, so a saved change
+	// takes effect on the next notification without a restart.
+	"webhook.url":             true,
+	"webhook.method":          true,
+	"webhook.format":          true,
+	"webhook.body":            true,
+	"webhook.headers":         true,
+	"webhook.timeout_seconds": true,
+	"webhook.retry_count":     true,
+	"push_mode":               true,
+	"forge.enabled":           true,
+	"forge.insecure_tls":      true,
+	"forge.notify.opened":     true,
+	"forge.notify.closed":     true,
+	"forge.notify.merged":     true,
+	"forge.notify.reopened":   true,
+	"forge.notify.commented":  true,
+	"forge.notify.pipeline":   true,
+	"forge.pause_event_tasks": true,
 	// Mail — the worker re-reads these on every poll/pass, so a change
 	// applies without a restart.
 	"mail.enabled":               true,
@@ -424,6 +433,7 @@ type configResponse struct {
 	DingTalk              configDingTalk       `json:"dingtalk"`
 	Feishu                configFeishu         `json:"feishu"`
 	WeChat                configWeChat         `json:"wechat"`
+	Webhook               configWebhook        `json:"webhook"`
 	PushMode              string               `json:"push_mode"`
 	FileSearch            configFileSearch     `json:"file_search"`
 	TLS                   configTLS            `json:"tls"`
@@ -806,6 +816,20 @@ type configWeChat struct {
 	HasToken bool   `json:"has_token"`
 	BotID    string `json:"bot_id"`
 	UserID   string `json:"user_id"`
+}
+
+// configWebhook exposes the generic Webhook channel. Every field is editable
+// text, so unlike the IM credentials nothing is masked — the URL itself often
+// carries the only secret (a token in its path), and hiding it would leave the
+// form unable to show what is currently configured.
+type configWebhook struct {
+	URL            string `json:"url"`
+	Method         string `json:"method"`
+	Format         string `json:"format"`
+	Body           string `json:"body"`
+	Headers        string `json:"headers"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	RetryCount     int    `json:"retry_count"`
 }
 
 // configForge exposes the GitHub/GitLab integration settings. Credentials are
@@ -1393,6 +1417,13 @@ var PatchableConfigPaths = map[string]bool{
 	"feishu.app_id":                          true,
 	"feishu.app_secret":                      true,
 	"feishu.users":                           true,
+	"webhook.url":                            true,
+	"webhook.method":                         true,
+	"webhook.format":                         true,
+	"webhook.body":                           true,
+	"webhook.headers":                        true,
+	"webhook.timeout_seconds":                true,
+	"webhook.retry_count":                    true,
 	"push_mode":                              true,
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
@@ -1736,6 +1767,15 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			BotID:    cfg.WeChat.BotID,
 			UserID:   cfg.WeChat.UserID,
 		},
+		Webhook: configWebhook{
+			URL:            cfg.Webhook.URL,
+			Method:         cfg.Webhook.Method,
+			Format:         cfg.Webhook.Format,
+			Body:           cfg.Webhook.Body,
+			Headers:        cfg.Webhook.Headers,
+			TimeoutSeconds: cfg.Webhook.TimeoutSeconds,
+			RetryCount:     cfg.Webhook.RetryCount,
+		},
 		PushMode: cfg.PushMode,
 		FileSearch: configFileSearch{
 			DisplayLimit: cfg.FileSearch.DisplayLimit,
@@ -1862,8 +1902,8 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	var patch map[string]any
 	if err := json.Unmarshal(body, &patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "invalid_json",
-			"message": "failed to parse request body as JSON",
+			strReqError: "invalid_json",
+			"message":   "failed to parse request body as JSON",
 		})
 		return
 	}
@@ -1871,8 +1911,8 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	changedFields, err := validatePatchFields(patch, "")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "forbidden_field",
-			"message": err.Error(),
+			strReqError: "forbidden_field",
+			"message":   err.Error(),
 		})
 		return
 	}
@@ -1945,8 +1985,8 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 		applyHotReloadGlobals()
 		slog.Error("failed to write config.yaml after patch", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error":   "write_failed",
-			"message": fmt.Sprintf("failed to write config.yaml: %v", err),
+			strReqError: "write_failed",
+			"message":   fmt.Sprintf("failed to write config.yaml: %v", err),
 		})
 		return
 	}
@@ -2025,8 +2065,8 @@ func writePatchValueError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	writeJSON(w, http.StatusBadRequest, map[string]any{
-		"error":   "invalid_value",
-		"message": err.Error(),
+		strReqError: "invalid_value",
+		"message":   err.Error(),
 	})
 }
 
@@ -3118,8 +3158,22 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 
 	// Validate push_mode value
 	if v, ok := patch["push_mode"].(string); ok {
-		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "disabled" {
-			return fmt.Errorf("push_mode must be one of: native, dingtalk, feishu, wechat, disabled")
+		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "webhook" && v != "disabled" {
+			return fmt.Errorf("push_mode must be one of: native, dingtalk, feishu, wechat, webhook, disabled")
+		}
+		// Selecting Webhook without a URL would leave the channel "on" and
+		// silently sending nothing. The settings form blocks Save, but an API
+		// client can reach this path directly, so refuse it here too.
+		if v == "webhook" {
+			url := model.ConfigInstance.Webhook.URL
+			if wh, ok := patch["webhook"].(map[string]any); ok {
+				if s, ok := wh["url"].(string); ok {
+					url = s
+				}
+			}
+			if strings.TrimSpace(url) == "" {
+				return fmt.Errorf("webhook.url is required when push_mode is webhook")
+			}
 		}
 	}
 
@@ -3135,6 +3189,17 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			}
 			if !model.IsValidPortForwardTransport(v) {
 				return fmt.Errorf("port_forward.transport must be one of: ssh,h2,both")
+			}
+		}
+	}
+
+	if wh, ok := patch["webhook"].(map[string]any); ok {
+		if v, ok := wh["url"].(string); ok && strings.TrimSpace(v) != "" {
+			// Trim before parsing: a pasted URL often carries a leading space,
+			// and NormalizeWebhook trims it on apply anyway.
+			u, err := url.Parse(strings.TrimSpace(v))
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("webhook.url must be an absolute http(s) URL")
 			}
 		}
 	}
@@ -3686,6 +3751,34 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 	}
 
+	if wh, ok := patch["webhook"].(map[string]any); ok {
+		if v, ok := wh["url"].(string); ok {
+			cfg.Webhook.URL = v
+		}
+		if v, ok := wh["method"].(string); ok {
+			cfg.Webhook.Method = v
+		}
+		if v, ok := wh["format"].(string); ok {
+			cfg.Webhook.Format = v
+		}
+		if v, ok := wh["body"].(string); ok {
+			cfg.Webhook.Body = v
+		}
+		if v, ok := wh["headers"].(string); ok {
+			cfg.Webhook.Headers = v
+		}
+		if v, ok := wh["timeout_seconds"].(float64); ok {
+			cfg.Webhook.TimeoutSeconds = int(v)
+		}
+		if v, ok := wh["retry_count"].(float64); ok {
+			cfg.Webhook.RetryCount = int(v)
+		}
+		// Fill defaults and clamp now: this function does not re-run
+		// ApplyDefaults, so a blank method would otherwise stay blank in memory
+		// until the next restart.
+		model.NormalizeWebhook(&cfg.Webhook)
+	}
+
 	if fs, ok := patch["file_search"].(map[string]any); ok {
 		if v, ok := fs["display_limit"].(float64); ok {
 			cfg.FileSearch.DisplayLimit = int(v)
@@ -3910,8 +4003,8 @@ func ServeConfigPassword(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "invalid_json",
-			"message": "failed to parse request body as JSON",
+			strReqError: "invalid_json",
+			"message":   "failed to parse request body as JSON",
 		})
 		return
 	}
@@ -3937,29 +4030,29 @@ func ServeConfigPassword(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	// why instead of the generic "required".
 	if req.NewPassword == "" && enterpriseOn {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "enterprise_requires_local_password",
-			"message": "enterprise login is on: keep a local password as the way back in",
+			strReqError: "enterprise_requires_local_password",
+			"message":   "enterprise login is on: keep a local password as the way back in",
 		})
 		return
 	}
 	if req.NewPassword == "" || (req.CurrentPassword == "" && !autoGenerated) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "empty_password",
-			"message": "current_password and new_password are required",
+			strReqError: "empty_password",
+			"message":   "current_password and new_password are required",
 		})
 		return
 	}
 	if utf8.RuneCountInString(req.NewPassword) < 8 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "password_too_short",
-			"message": "new password must be at least 8 characters",
+			strReqError: "password_too_short",
+			"message":   "new password must be at least 8 characters",
 		})
 		return
 	}
 	if utf8.RuneCountInString(req.NewPassword) > 32 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "password_too_long",
-			"message": "new password must be at most 32 characters",
+			strReqError: "password_too_long",
+			"message":   "new password must be at most 32 characters",
 		})
 		return
 	}
@@ -3975,8 +4068,8 @@ func ServeConfigPassword(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	}
 	if !hasLetter || !hasDigit {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error":   "password_no_letter_digit",
-			"message": "new password must contain both letters and digits",
+			strReqError: "password_no_letter_digit",
+			"message":   "new password must contain both letters and digits",
 		})
 		return
 	}
@@ -4003,8 +4096,8 @@ func ServeConfigPassword(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	if !authenticated {
 		limiter.recordFailure(remoteIP)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
-			"error":   "wrong_password",
-			"message": "current password is incorrect",
+			strReqError: "wrong_password",
+			"message":   "current password is incorrect",
 		})
 		return
 	}
@@ -4037,8 +4130,8 @@ func ServeConfigPassword(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 		model.PasswordIsAutoGenerated = oldAutoGenerated
 		slog.Error("failed to write config.yaml after password change", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error":   "write_failed",
-			"message": fmt.Sprintf("failed to write config.yaml: %v", err),
+			strReqError: "write_failed",
+			"message":   fmt.Sprintf("failed to write config.yaml: %v", err),
 		})
 		return
 	}

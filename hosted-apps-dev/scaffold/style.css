@@ -1,0 +1,75 @@
+/* 应用自己的样式。
+ *
+ * 两条规矩（AGENTS.md 里有详细说明）：
+ *   1. 只写自己作用域内的样式，不要碰 body / html / :root。
+ *      主界面和你在同一个页面里，写全局样式会把整个 ClawBench 弄坏。
+ *   2. 颜色和字号尽量用下面这些变量，主题切换时才能跟着变。
+ */
+
+.app {
+  /* 变量定义在自己的根元素上，不写 :root——同页渲染下 :root 就是 ClawBench 的
+     根，变量名撞了会改到主界面。平台注入的变量名以 index.html 里的注入说明
+     为准；这里给的是兜底值，平台没注入时也不会变成黑底白字。 */
+  --app-fg: #1f2328;
+  --app-fg-dim: #656d76;
+  --app-bg: #ffffff;
+  --app-border: #d0d7de;
+  --app-accent: #2f81f7;
+  --app-radius: 8px;
+
+  box-sizing: border-box;
+  padding: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--app-fg);
+  background: var(--app-bg);
+}
+
+.app[data-theme="dark"] {
+  --app-fg: #e8ebf0;
+  --app-fg-dim: #a6aeba;
+  --app-bg: #161a20;
+  --app-border: #333b47;
+  --app-accent: #6f9bff;
+}
+
+.app-header {
+  margin-bottom: 16px;
+}
+
+.app-title {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.app-hint {
+  margin: 0;
+  color: var(--app-fg-dim);
+  font-size: 13px;
+}
+
+.btn {
+  padding: 6px 14px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  background: var(--app-bg);
+  color: var(--app-fg);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+}
+
+.out {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

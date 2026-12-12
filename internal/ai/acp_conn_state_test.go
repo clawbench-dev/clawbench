@@ -964,6 +964,36 @@ func TestEmitSessionStateEvents_WithModeAndThinking(t *testing.T) {
 	assert.True(t, eventTypes["thinking_effort_update"], "expected thinking_effort_update event")
 }
 
+// The stream-start mode_update must carry the permission tier. GetSelectState
+// derives its list from GetModeState (which fills the tier) and then flattens
+// it into {id, name} — without re-applying the tier here the drawer shows the
+// agent's English mode names for every mode the special-name table misses.
+func TestEmitSessionStateEvents_ModeCarriesTier(t *testing.T) {
+	agent := &model.Agent{ID: "test-emit-state-tier", Backend: "codebuddy", AcpCommand: "echo"}
+	conn := newACPConn(agent, "test-emit-state-tier-sid")
+
+	reg := GetAgentCapabilityRegistry()
+	reg.UpdateModes(agent.ID, []ModeDef{
+		{ID: "default", Name: "Always Ask"},
+		{ID: "plan", Name: "Plan"},
+	})
+	conn.SetCurrentModeID("default")
+
+	ch := make(chan StreamEvent, 64)
+	conn.EmitSessionStateEvents(ch)
+
+	for _, e := range drainStreamEvents(ch) {
+		if e.Type != "mode_update" || e.Mode == nil {
+			continue
+		}
+		require.Len(t, e.Mode.AvailableModes, 2)
+		assert.Equal(t, model.TierAskFirst, e.Mode.AvailableModes[0].Tier)
+		assert.Equal(t, model.TierReadOnly, e.Mode.AvailableModes[1].Tier)
+		return
+	}
+	t.Fatal("no mode_update event emitted")
+}
+
 func TestEmitSessionStateEvents_WithModelList(t *testing.T) {
 	agent := &model.Agent{ID: "test-emit-model", Backend: "acp-stdio", AcpCommand: "echo"}
 	conn := newACPConn(agent, "test-emit-model-sid")

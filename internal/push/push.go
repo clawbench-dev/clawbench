@@ -2,7 +2,7 @@
 // currently running.
 //
 // Which channel is active is a single global fact — push_mode selects exactly
-// one of DingTalk / Feishu / WeChat — yet every notification producer used to
+// one of DingTalk / Feishu / WeChat / Webhook — yet every notification producer used to
 // re-implement the same "try each backend in turn" chain. That chain lives here
 // now: producers render the wording and call one of the three entry points; they
 // no longer import the backends or know which one is running.
@@ -20,6 +20,7 @@ package push
 import (
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
+	"clawbench/internal/push/webhook"
 	"clawbench/internal/push/wechat"
 )
 
@@ -59,6 +60,13 @@ var channels = []channel{
 		message: wechat.PushMessage,
 		session: wechat.PushSessionEvent,
 		task:    wechat.PushTaskEvent,
+	},
+	{
+		name:    "webhook",
+		started: webhook.IsStarted,
+		message: webhook.PushMessage,
+		session: webhook.PushSessionEvent,
+		task:    webhook.PushTaskEvent,
 	},
 }
 

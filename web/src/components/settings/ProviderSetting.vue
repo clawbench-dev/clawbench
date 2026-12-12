@@ -94,7 +94,7 @@
             <button
               v-if="p.protocol !== 'private'"
               type="button"
-              class="provider-icon-btn"
+              class="icon-btn"
               data-action="provider-test"
               :disabled="testingId !== null"
               :title="t('settings.items.providerTestHint')"
@@ -105,7 +105,7 @@
             </button>
             <button
               type="button"
-              class="provider-icon-btn provider-icon-btn--danger"
+              class="icon-btn icon-btn--danger"
               data-action="provider-remove"
               :title="t('settings.items.providerRemove')"
               :aria-label="t('settings.items.providerRemove')"
@@ -128,7 +128,7 @@
         </span>
         <button
           type="button"
-          class="provider-catalog-refresh"
+          class="icon-btn"
           :disabled="refreshingCatalog"
           :title="t('settings.items.providerCatalogRefresh')"
           :aria-label="t('settings.items.providerCatalogRefresh')"
@@ -738,31 +738,6 @@ onMounted(() => {
   gap: var(--space-1);
   flex-shrink: 0;
 }
-.provider-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(32 * var(--dp));
-  height: calc(32 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-.provider-icon-btn:hover:not(:disabled) {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
-}
-.provider-icon-btn--danger:hover:not(:disabled) {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 12%, transparent);
-}
-.provider-icon-btn:disabled {
-  cursor: default;
-  opacity: var(--opacity-disabled);
-}
 .provider-catalog {
   display: flex;
   align-items: center;
@@ -777,27 +752,6 @@ onMounted(() => {
 }
 .provider-catalog-stale {
   color: var(--color-orange);
-}
-.provider-catalog-refresh {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-hint);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-}
-.provider-catalog-refresh:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-.provider-catalog-refresh:disabled {
-  cursor: default;
-  opacity: var(--opacity-disabled);
 }
 .provider-error,
 .provider-test-result {

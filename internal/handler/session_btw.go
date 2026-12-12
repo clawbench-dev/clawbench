@@ -12,9 +12,9 @@ import (
 // ServeBtwQuestion handles /api/ai/session/btw.
 //
 // "/btw" is a ClawBench-owned side question: the user asks something "by the
-// way" in the current session, and the shared AI summary model answers it from
-// a compressed snapshot of the conversation. The current session's agent is not
-// involved.
+// way" in the current session, and the built-in agent answers it in one
+// throwaway turn from a compressed snapshot of the conversation. No tools are
+// granted and nothing is added to the session.
 //
 //	POST { sessionId, question } -> { ok: true, record }
 //	GET  ?session_id=...        -> { questions: [...] }
@@ -23,8 +23,8 @@ import (
 // NOT an HTTP error: the record is stored with a non-empty `error` and returned
 // with 200, because the chat list must render the marker for a question the
 // user really asked (the drawer then explains the failure). Only problems that
-// create no record at all — a missing/foreign session, an empty question, an
-// unconfigured summary model — are reported as 4xx.
+// create no record at all — a missing/foreign session, an empty question, a
+// built-in agent that cannot run — are reported as 4xx.
 //
 // GET lists a session's records so the client can place the anchors.
 func ServeBtwQuestion(w http.ResponseWriter, r *http.Request) {
@@ -82,12 +82,11 @@ func serveBtwAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The summary model is user-configured; without it there is nothing to ask
-	// and no record is worth creating.
-	if service.ConfigSummaryModelMissing() {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
-		return
-	}
+	// The answer comes from the built-in agent. A missing provider or model is
+	// NOT checked here: the built-in agent is the only thing /btw can run on, so
+	// if it cannot run, nothing else in the app can either — the failure is
+	// recorded on the question and the drawer explains it, which is a better
+	// answer than a bare 400.
 
 	// The LLM call is bounded server-side (the context may be large). The client
 	// timeout is raised to match so a slow model is not reported as a failure.
@@ -99,8 +98,6 @@ func serveBtwAsk(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, service.ErrBtwEmptyQuestion):
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "BtwQuestionRequired")
-		case errors.Is(err, service.ErrSummaryModelNotConfigured):
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
 		case rec.ID > 0:
 			// The question was persisted but the model failed. Return the record
 			// so the client can still show its anchor; `record.error` carries the

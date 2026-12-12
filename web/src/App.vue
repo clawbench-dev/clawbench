@@ -373,6 +373,7 @@
                     :app="app"
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
+                    @open-chat="onHostAppOpenChat"
                     @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
@@ -631,6 +632,9 @@
         @close="cancelTarget()"
       />
 
+      <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
+      <McpToolConfirmDialog />
+
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -748,26 +752,28 @@
 
     <Teleport to="body">
       <Transition name="dock-popup">
-        <div v-if="overflowMenuOpen" class="dock-overflow-popup" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
-          <template v-for="entry in popupOverflowEntries" :key="entry.tab">
-            <HostAppTabButton
-              v-if="entry.app"
-              :tab="entry.tab"
-              :title="entry.app.name"
-              :icon="entry.app.icon"
-              variant="popup"
-              :active="activeTab === entry.tab"
-              :bad="hostAppBadReason(entry.app)"
-              @click="handleOverflowSelect(entry.tab)"
-            />
-            <DockTabButton
-              v-else
-              :tab="entry.tab"
-              variant="popup"
-              :active="activeTab === entry.tab"
-              @click="handleOverflowSelect(entry.tab)"
-            />
-          </template>
+        <div v-if="overflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--stack" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
+          <div class="dock-overflow-popup-body">
+            <template v-for="entry in popupOverflowEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="popup"
+                :active="activeTab === entry.tab"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleOverflowSelect(entry.tab)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="popup"
+                :active="activeTab === entry.tab"
+                @click="handleOverflowSelect(entry.tab)"
+              />
+            </template>
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -886,6 +892,8 @@ import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
 import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge.ts'
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
+import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
+import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -1472,6 +1480,34 @@ function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null
 }
 
 /**
+ * 应用页面请求「打开某个专家的聊天」。
+ *
+ * 只允许打开这个应用自己的智能体：页面拿到的 agent 引用可能来自 app.self，
+ * 也可能被改过，所以按 sourceApp 再校验一次，避免一个应用把用户带到任意
+ * 智能体上。停用的不打开。
+ */
+async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text?: string } | null): Promise<void> {
+  const appId = typeof payload?.appId === 'string' ? payload.appId : ''
+  const ref = typeof payload?.agent === 'string' ? payload.agent : ''
+  if (!appId || !ref) return
+  const target = allAgents.value.find(a => a.sourceApp === appId && (a.sourceKey === ref || a.id === ref))
+  if (!target) {
+    toast.show(t('hostApps.openChatAgentMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  if (target.disabled) {
+    toast.show(t('hostApps.openChatAgentDisabled'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  if (sessionIdentity.currentAgentId.value !== target.id) {
+    await sessionIdentity.createSession(target.id)
+  }
+  switchTab('chat')
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  if (text.trim()) injectChatInput(text, [])
+}
+
+/**
  * 应用从 iframe 里拖出来的东西，落到聊天区。
  *
  * `HostAppFrame` 接住 drop、解析好后派发这个事件（它自己够不到聊天区的落点）。
@@ -2028,7 +2064,7 @@ provide('toast', toast)
 const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, downloadSpeed, cancelDownload } = useDownloadProgress()
 
 const sessionIdentity = useSessionIdentity()
-const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
+const { getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -2497,6 +2533,15 @@ const removeTaskHandler = onEvent((event, data) => {
 // 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
 // 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
 // 什么。别的事件（running / permission_pending）不发，避免边流边刷。
+// MCP 危险动作确认：AI 要删除任务 / 智能体、发邮件、改配置等动作前，后端先推
+// 一条 mcp_tool_confirm，用户允许后才执行。重放事件也入队——那是本次会话里真实
+// 待答复的请求（没答复就没人执行），不能当历史忽略。去重由 useMcpConfirm 负责。
+const removeMcpConfirmHandler = onEvent((event, data) => {
+    if (event !== 'mcp_tool_confirm') return
+    const req = parseConfirmRequest(data)
+    if (req) useMcpConfirm().enqueue(req)
+})
+
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
     const payload = (data || {}) as Record<string, unknown>
@@ -2789,6 +2834,9 @@ const disposeAndroidBackPress = useAndroidBackPress({
 useF5Reload()
 window.addEventListener('clawbench-reconnect', handleReconnect)
 const terminalRequestedCwd = ref<string | null>(null)
+// A command handed to the terminal panel by the chat panel (the auth_required
+// banner's "run in terminal" action). Cleared by the panel once it has sent it.
+const terminalPendingCommand = ref<string | null>(null)
 
 // Terminal keyboard height for detecting when soft keyboard is open in terminal tab.
 // Detection is driven by useTerminalViewport (the terminal container
@@ -3912,6 +3960,8 @@ const dockPanelExtras: DockPanelHostExtrasContext = {
   terminal: {
     get requestedCwd() { return terminalRequestedCwd.value },
     clearCwd: () => { terminalRequestedCwd.value = null },
+    get pendingCommand() { return terminalPendingCommand.value },
+    clearCommand: () => { terminalPendingCommand.value = null },
     get platformUnsupported() { return isPlatformUnsupported.value },
   },
   task: {
@@ -4668,6 +4718,17 @@ const overflowPopupStyle = computed<CSSProperties>(() => {
     position: 'fixed',
     bottom: `${toFixedCSS(vp.height - rect.top + 8)}px`,
     right: `${toFixedCSS(vp.width - rect.right)}px`,
+    // This menu grows UPWARD from the dock, so the top of the window is the
+    // edge it can run past — same rule as the wide flyout
+    // (wideOverflowPopupStyle). Without a cap every plugin + hosted app +
+    // group + meeting entry stacks past the top of a phone screen and the
+    // first few become unreachable.
+    //
+    // The cap is applied to the BODY (see `.dock-overflow-popup--stack`), not
+    // here: the root carries the little ::after arrow that points at the dock
+    // button, and scrolling the root would carry that arrow away with the
+    // content.
+    maxHeight: `${toFixedCSS(vp.height - 16)}px`,
   }
 })
 
@@ -4737,6 +4798,22 @@ function handleOverflowOutsideClick(e: MouseEvent) {
 
 function handleOpenTerminal(cwd?: string | null) {
     terminalRequestedCwd.value = cwd || null
+    switchTab('terminal')
+}
+
+/**
+ * Run a command in the left-dock terminal — the auth_required banner's
+ * "run in terminal" action. The terminal panel sends it once its shell is
+ * connected and reports back through `command-handled`.
+ *
+ * No-op when the terminal tab is not offered at all (runtime disabled, host
+ * unsupported, or hidden by the dock preset): the caller hides the button in
+ * that case, so this only guards against a stale click.
+ */
+function runTerminalCommand(command: string) {
+    if (!command) return
+    if (!visibleDockTabs.value.includes('terminal')) return
+    terminalPendingCommand.value = command
     switchTab('terminal')
 }
 
@@ -4875,6 +4952,13 @@ function dismissSplash() {
 provide('theme', theme)
 provide('activeTab', activeTab)
 provide('switchTab', switchTab)
+// The auth_required banner offers "run in terminal"; both the action and the
+// availability gate come from here because only App knows the dock's visible
+// tab set (runtime support + preset hiding).
+provide('terminalCommand', {
+  available: computed(() => visibleDockTabs.value.includes('terminal')),
+  run: runTerminalCommand,
+})
 provide('hotSwitchProject', hotSwitchProject)
 
 // Lightbox — expose open/openMdImages/openSvg via ref and provide at App level
@@ -5494,6 +5578,7 @@ onUnmounted(() => {
     stopWideDockResize()
     removeTaskHandler()
     removeDataChangedHandler()
+    removeMcpConfirmHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()
@@ -6213,6 +6298,24 @@ onUnmounted(() => {
     box-shadow: 0 calc(4 * var(--dp)) calc(16 * var(--dp)) rgba(0, 0, 0, 0.2);
     z-index: var(--z-popover);
     min-width: calc(140 * var(--dp));
+}
+
+/* Bottom-dock overflow menu: the ROOT keeps the pointer arrow and the frame,
+   an inner box scrolls the rows. The root's `max-height` arrives inline from
+   `overflowPopupStyle`; handing `min-height: 0` + `flex` to the body is what
+   lets the rows give up height instead of overflowing the frame. Using a
+   scrollbar on the root instead would scroll the ::after arrow away from the
+   dock button it points at. */
+.dock-overflow-popup--stack {
+    display: flex;
+    flex-direction: column;
+}
+
+.dock-overflow-popup-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .dock-overflow-popup::after {

@@ -17,13 +17,17 @@
 |---|---|---|
 | `id` | 是 | 唯一标识，同时是目录名 |
 | `name` | 是 | 左栏和应用中心里显示的名字 |
-| `kind` | 是 | `hosted`（带后台）或 `frontend`（只有页面） |
+| `kind` | 否 | **可省略**：由有没有 `command` 推导。写了要与之一致，不一致按错处理（已弃用） |
 | `description` | 否 | 一句话说明 |
+| `version` | 否 | 版本号，如 `1.0.2`。只用于展示，**平台不比较它**：装同名应用就是整个覆盖，不看谁新谁旧 |
+| `author` | 否 | 作者/发布者，自由文本（名字、组织名、仓库地址都行）。只用于展示，不代表任何权限 |
 | `icon` | 否 | 图标文件，相对应用目录，见下面 |
 | `capabilities` | 否 | 允许使用的平台能力，见下面 |
-| `hidden` | 否 | `true` 表示不进左栏。卡片专用应用用它：只负责渲染卡片，没有可打开的页签。**必须同时声明 `card`**，否则应用没有任何入口 |
+| `mcp` | 否 | 这个应用提供的 MCP 服务，见下面 |
+| `hidden` | 否 | `true` 表示不进左栏。卡片专用应用用它：只负责渲染卡片，没有可打开的页签。**必须同时声明 `cards`**，否则应用没有任何入口 |
+| `outbound` | 否 | 允许访问的外部服务，见下面。声明了它就必须同时声明 `net.fetch` 能力 |
 
-带后台（`hosted`）还要：
+要一个后端时再加（加了这些，这个应用就是"带后台"的应用）：
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
@@ -31,17 +35,151 @@
 | `workingDir` | 否 | 工作目录，相对应用目录；默认就是应用目录 |
 | `env` | 否 | 额外环境变量 |
 | `healthPath` | 否 | 健康检查路径，比如 `/healthz`；返回 2xx 才算启动成功 |
-| `restartOnFailure` | 否 | 进程异常退出（非零退出码或被杀）时自动重启。默认不管；`true` 时连续最多重启 3 次，跑满一分钟后再崩算新一轮 |
+| `restartOnFailure` | 否 | 进程异常退出（非零退出码或被杀）时自动重启。带后台的应用默认开，写 `false` 才关；连续最多重启 3 次，跑满一分钟后再崩算新一轮。应用详情页也能开关 |
 
-纯前端（`frontend`）还可以写 `entry`，指定入口页，默认 `index.html`；**不能写
-`command` 和 `healthPath`**——它没有进程，写了会被当成"误会了形态"报错。
+没有后端时还可以写 `entry`，指定入口页，默认 `index.html`；**不能写 `command`
+和 `healthPath`**——没有进程时写这些会被当成"误会了形态"报错。
+
+## 外部服务（`outbound`）
+
+应用要调第三方接口时，把地址写在清单里，**代码里只出现名字**。
+
+```json
+"capabilities": ["net.fetch"],
+"outbound": {
+  "weather": { "url": "https://api.example.com/v1/", "methods": ["GET"], "headers": ["Authorization"] },
+  "github":  { "url": "https://api.github.com/", "methods": ["GET"], "headers": ["Authorization"] }
+}
+```
+
+```js
+const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
+```
+
+| 字段 | 说明 |
+|---|---|
+| `url` | 地址**前缀**，必须以 `/` 结尾。应用只能在它后面追加片段 |
+| `methods` | 允许的方法，默认只有 `GET` |
+| `headers` | 允许页面自带的请求头名，默认一个都没有 |
+
+可以写任意多条，名字随便起；但**目标地址不能重复**（同一个地址挂两个名字，改一处
+漏一处）。
+
+**装的时候会校验**：地址不能指向本机或内网（否则应用能借平台去碰你的路由器、
+公司内网、云厂商元数据），不能内嵌账号密码，不能带查询串。
+
+**凭证由你自己带**（比如 `Authorization`），平台不保存、不注入。这也意味着：写在
+页面里的 key 是公开的，只适合"每个用户填自己的 key"，不适合"我一份 key 给大家用"。
+
+## 应用带的 MCP 与技能
+
+装一个应用，等于同时装上它声明的 MCP 服务和技能；卸载时一起收回。
+
+### MCP
+
+```json
+"mcp": [
+  { "name": "search", "transport": "http", "url": "https://mcp.example.com",
+    "headers": { "Authorization": "Bearer …" } },
+  { "name": "local-tool", "transport": "stdio", "command": "bin/server", "args": ["--flag"] }
+]
+```
+
+- 只收 `http` 和 `stdio` 两种传输；`sse` 明确不支持。
+- `stdio` 的 `command` 是相对应用目录的路径时，平台按应用目录解析。
+- `args` 里的 `{{APP_DIR}}` 会替换成应用的绝对目录。MCP 进程的工作目录是**项目**，
+  不是应用目录；要运行应用目录里的文件时用它，例如
+  `{"command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"]}`。
+- 平台会给 stdio MCP 进程注入 `CLAWBENCH_APP_DIR`（应用目录）与
+  `CLAWBENCH_DATA_DIR`（数据目录）；内部客户端启动时还会带 `CLAWBENCH_PROJECT`
+  （当前项目）。应用据此定位自己的文件、令牌与按项目分开的数据。
+- 名字在同一个应用里必须唯一；和用户自己配置的服务同名时：普通智能体用户的那条优先，应用智能体应用的那条优先。
+- 这些服务**不写进配置文件**：应用目录是唯一来源，卸载应用就消失。它们对所有
+  智能体生效，除非那个智能体整个关掉了 MCP。
+- 设置 → MCP 里能看到它们（只读，标注「来自应用」和应用名）。那里只显示名字和
+  传输方式；`command` / `url` / `env` 不会发给界面。
+
+### 技能
+
+- 把技能目录放进应用的 `skills/`（每个技能一个目录，里面有 `SKILL.md`），不用在
+  清单里声明。
+- 应用**没声明 `agents`** 时，技能对所有智能体生效，不用再逐个勾选；卸载应用时
+  一起消失。
+- 应用**声明了 `agents`** 时，技能只属于这些智能体：在 `agents[].skills` 里写
+  名字，别的智能体拿不到。
+- 设置页会把来源显示成「应用 · 你的应用名」；智能体详情里是选中且锁定的，不能
+  单独关掉。
+- 和用户自己的技能同名时：普通智能体用户的那条优先；应用智能体反过来，应用带的那条优先。
+- 智能体自己带的（内置）技能去不掉，设置页照常列出；它们不经过应用的技能表。
+- 现成样例：`hosted-apps-dev/todo-app/skills/todo-tasks/`、
+  `hosted-apps-dev/expert-app/skills/expert-voice/`。
+
+## 应用带的智能体
+
+应用可以在清单里定义多个「专家」。装应用时，平台把它们写成真智能体：用当前
+默认 AI 的后端和模型，用户可以之后换模型、提供商，也可以换 AI 后端。
+
+```json
+"agents": [
+  {
+    "id": "copywriter",
+    "name": "文案专家",
+    "description": "写标题、卖点和短文案",
+    "avatar": "avatars/copywriter.svg",
+    "prompt": "你是一位中文文案专家……",
+    "skills": ["expert-voice"],
+    "mcp": ["poster-tools"],
+    "tools": { "read": true, "write": false, "exec": false }
+  },
+  {
+    "id": "reviewer",
+    "name": "审稿专家",
+    "description": "挑毛病、给修改意见",
+    "promptFile": "prompts/reviewer.md"
+  }
+]
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 应用内唯一。小写字母、数字、连字符，1~48 个字符。 |
+| `name` | 是 | 显示名，全局唯一，≤64 字。 |
+| `description` | 否 | 一句话说明，≤512 字。 |
+| `avatar` | 否 | 相对应用目录的图片。不写、读不到都退回应用图标。 |
+| `prompt` / `promptFile` | 二选一 | 提示词正文或文件，≤32KB。 |
+| `skills` | 否 | `skills/` 下的目录名；只给这个智能体用。 |
+| `mcp` | 否 | 清单 `mcp[]` 里的服务名；只给这个智能体用。 |
+| `tools` | 否 | 三个工具开关，见下。不写 = 三个都关。 |
+
+**工具开关**对应内置智能体的三个权限位：`read`（读文件）、`write`（写文件）、
+`exec`（执行命令）。`exec` 包含 `write` 和 `read`，`write` 包含 `read`。
+
+- **内置智能体**：三个开关真正生效。
+- **外部 CLI**（CodeBuddy、Claude Code 等）：工具是 CLI 自己带的，平台既给不了
+  也收不回，这三个开关**静默忽略**——不提示、不报错。
+- 装完之后，用户可以在智能体详情页**自由改**这三个开关；应用升级只在用户没改过
+  时跟随清单。
+
+**默认只启用它自己的 Skill 和 MCP**：应用智能体不会自动拿到用户自己配的技能或
+MCP。和用户的东西同名时，应用的优先；用户明确把 MCP 策略改成 `all` 时才会加上
+用户自己配的服务。
+
+一个应用最多 20 个智能体。智能体重名、技能目录不存在、MCP 名字不在 `mcp[]` 里、
+`prompt` 和 `promptFile` 同时写或都不写，都会让安装失败。
+
+页面怎么用：`app.self` 会返回这个应用的 `agents` 摘要（`id` / `agentId` /
+`name` / `description` / `avatar`），页面据此渲染专家卡片；点击时调
+`clawbench.openChat({ agent: id, text })`，宿主会打开这个智能体的聊天，把
+`text` 放进输入框（不自动发送）。见 `hosted-apps-dev/expert-app/`。
 
 ## 校验是严格的
 
 - **未知字段直接报错**。手写清单拼错一个字段名，如果静默忽略，你会以为它生效了。
-- **`kind` 漏写、纯前端写了 `command` / `healthPath`**：都算错。
-- **`hidden` 了却没声明 `card`**：算错——隐藏起来又没有卡片，这个应用在界面上就没有任何入口了。
+- **`kind` 与 `command` 不一致**（写了 `frontend` 又有 `command`，或写了 `hosted` 没有 `command`）：算错。
+- **没有后端却写了 `command` / `healthPath`**：算错。
+- **`hidden` 了却没声明 `cards`**：算错——隐藏起来又没有卡片，这个应用在界面上就没有任何入口了。
 - **`APP_PORT` / `APP_WORKSPACE` 不能写在 `env` 里**：这两个由平台注入。写死一个假端口，症状是「起来了但打不通」。
+- **MCP 写了 `sse`、或者同一个应用里名字重复**：都算错。
 
 清单有问题不会让应用消失：应用中心会把它列出来，并显示坏在哪。
 
@@ -54,7 +192,7 @@
 | `app.self` | 我是谁：当前项目、有哪些能力 | 是 | 是 | 是 |
 | `file.read` | 读项目里的文件（最多 256KB） | 是 | 是 | 是 |
 | `file.list` | 列项目里的一层目录 | 是 | 是 | 是 |
-| `file.write` | 写自己的私有目录 | 否 | 预留（尚未接线） | 否 |
+| `file.write` | 写项目里的文件（相对项目根，父目录必须已存在） | 是 | 是 | 否 |
 | `file.upload` | 上传一张图片，拿回相对路径（multipart，不是 JSON） | 否（走 `/_upload` 表单） | 是（表单上传） | 否 |
 | `ai.ask` | 问一句 AI，**不建会话、不写对话历史** | 是 | 是 | 是 |
 | `notify.write` | 往通知中心写一条 | 是 | 是 | 是 |
@@ -63,6 +201,7 @@
 | `chat.inject` | 把文字和图片放进聊天输入框，不发送 | 是 | 是 | 否 |
 | `task.write` | 注册定时任务（只能跑脚本） | 是（会因没有目录被拒） | 是 | 否 |
 | `card.read` | 读一张卡片背后的数据 | 是 | 否（用 `readPath`） | 是 |
+| `net.fetch` | 按清单声明的地址访问外部服务 | 是 | 是 | 是 |
 
 这张表就是平台的能力表；名字写错时应用装不上，错误里会列出全部可选值。
 「页面代发」一列专指 `/invoke` 的 JSON 代发；只有 `file.upload` 例外，它页面
@@ -81,7 +220,6 @@
 {
   "id": "hello",
   "name": "你好",
-  "kind": "frontend",
   "icon": "icon.svg"
 }
 ```
@@ -101,12 +239,14 @@
 {
   "id": "summarizer",
   "name": "一句话总结",
-  "kind": "hosted",
   "description": "把一段文字压缩成一句话",
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
-  "capabilities": ["ai.ask"]
+  "capabilities": ["ai.ask"],
+  "mcp": [
+    { "name": "search", "transport": "http", "url": "https://mcp.example.com" }
+  ]
 }
 ```
 
@@ -116,7 +256,6 @@
 {
   "id": "hello",
   "name": "你好",
-  "kind": "frontend",
   "description": "点一下，问 AI 一句话",
   "capabilities": ["ai.ask"]
 }

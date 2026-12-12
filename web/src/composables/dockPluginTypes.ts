@@ -49,6 +49,13 @@ export interface DockPanelHostExtras {
   terminal: {
     requestedCwd: string | null
     clearCwd(): void
+    /**
+     * A command the chat panel wants run (the auth_required banner's
+     * "run in terminal" action). The panel sends it once a shell is connected,
+     * then calls `clearCommand`.
+     */
+    pendingCommand: string | null
+    clearCommand(): void
     platformUnsupported: boolean
   }
   task: {

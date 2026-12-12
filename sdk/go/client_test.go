@@ -3,11 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-	"time"
 )
 
 // recorder 是一个记录"最后一次请求"的假平台。
@@ -97,251 +97,102 @@ func TestCall_SendsIdentityAndRefusesOtherPaths(t *testing.T) {
 	}
 }
 
-func TestAsk_SendsBarePrompt(t *testing.T) {
-	rec := &recorder{reply: `{"text":"answer","sessionCreated":false}`}
+// SDK 的能力封装（Ask / Notify / Share / ...）在 2026-12-10 被刻意砍掉了：
+// 它们每一个都是一次普通 HTTP POST，应用自己写三行就有；留着等于让作者多学
+// 一套只有它一个用户的知识。保留下来的只有"怎么找到平台、怎么发一次请求、
+// 怎么解析错误"——下面测的就是这三件事。
+
+// TestCallSendsCapabilityPayload 确认应用用 Call 能直接打能力入口。
+func TestCallSendsCapabilityPayload(t *testing.T) {
+	rec := &recorder{reply: `{"text":"answer"}`}
 	srv := newPlatform(t, rec)
 	c := New(srv.URL, "tok", "")
 
-	got, err := c.Ask(context.Background(), "总结一下")
+	var out struct {
+		Text string `json:"text"`
+	}
+	err := c.Call(context.Background(), http.MethodPost, "/api/apps/_ask",
+		map[string]any{"prompt": "总结一下"}, &out)
 	if err != nil {
-		t.Fatalf("Ask: %v", err)
+		t.Fatalf("Call: %v", err)
 	}
-	if got.Text != "answer" || got.SessionCreated {
-		t.Fatalf("unexpected result: %+v", got)
+	if out.Text != "answer" {
+		t.Fatalf("response not decoded: %+v", out)
 	}
-	if rec.path != "/api/apps/_ask" {
-		t.Fatalf("path %q", rec.path)
-	}
-	// _ask 的请求体是直接的 {prompt}，不包 payload —— 这是平台既有形状。
 	if rec.body["prompt"] != "总结一下" {
 		t.Fatalf("body %v", rec.body)
 	}
-	if _, wrapped := rec.body["payload"]; wrapped {
-		t.Fatal("_ask must not wrap its body in payload")
+}
+
+// TestCallSendsIdentityHeaders 是 SDK 唯一比手写 HTTP 多做的事：把"我是谁"
+// 从一个已经校验过的入站请求搬到出站请求上。这一点必须成立，否则应用作者
+// 手拼 HTTP 时会漏掉它。
+func TestCallSendsIdentityHeaders(t *testing.T) {
+	rec := &recorder{}
+	srv := newPlatform(t, rec)
+	c := New(srv.URL, "tok-123", "/proj/x")
+
+	if err := c.Call(context.Background(), http.MethodPost, "/api/apps/_notify", map[string]any{"title": "T"}, nil); err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if got := rec.headers.Get(HeaderToken); got != "tok-123" {
+		t.Fatalf("token header = %q", got)
+	}
+	if got := rec.headers.Get(HeaderProject); got != "/proj/x" {
+		t.Fatalf("project header = %q", got)
 	}
 }
 
-func TestNotify_SendsDirectBody(t *testing.T) {
+// TestCallCarriesMethodAndBody 确认方法没有被吞掉（GET 与 POST 都要能发）。
+func TestCallCarriesMethodAndBody(t *testing.T) {
 	rec := &recorder{}
 	srv := newPlatform(t, rec)
 	c := New(srv.URL, "tok", "")
 
-	if err := c.Notify(context.Background(), Notification{Title: "T", Body: "B", EventType: "demo"}); err != nil {
-		t.Fatalf("Notify: %v", err)
+	if err := c.Call(context.Background(), http.MethodGet, "/api/apps/_self", nil, nil); err != nil {
+		t.Fatalf("Call GET: %v", err)
 	}
-	if rec.path != "/api/apps/_notify" {
-		t.Fatalf("path %q", rec.path)
-	}
-	if rec.body["title"] != "T" || rec.body["eventType"] != "demo" {
-		t.Fatalf("body %v", rec.body)
+	if rec.method != http.MethodGet {
+		t.Fatalf("method = %q", rec.method)
 	}
 }
 
-func TestCapabilityPayloadsAreWrapped(t *testing.T) {
-	cases := []struct {
-		name string
-		call func(*Client) error
-		path string
-		key  string
-		want any
-	}{
-		{
-			name: "share",
-			call: func(c *Client) error { _, err := c.Share(context.Background(), "a.txt"); return err },
-			path: "/api/apps/_share",
-			key:  "path",
-			want: "a.txt",
-		},
-		{
-			name: "script",
-			call: func(c *Client) error {
-				_, err := c.RunScript(context.Background(), "echo hi", 2*time.Second)
-				return err
-			},
-			path: "/api/apps/_script",
-			key:  "script",
-			want: "echo hi",
-		},
-		{
-			name: "inject",
-			call: func(c *Client) error { return c.InjectChat(context.Background(), "hello") },
-			path: "/api/apps/_chat/inject",
-			key:  "text",
-			want: "hello",
-		},
-		{
-			name: "task create",
-			call: func(c *Client) error {
-				_, err := c.CreateTask(context.Background(), TaskSpec{Name: "n", Cron: "0 * * * *", Script: "s"})
-				return err
-			},
-			path: "/api/apps/_task",
-			key:  "cron",
-			want: "0 * * * *",
-		},
-		{
-			name: "file read",
-			call: func(c *Client) error {
-				_, err := c.ReadFile(context.Background(), "a.md")
-				return err
-			},
-			path: "/api/apps/_read",
-			key:  "path",
-			want: "a.md",
-		},
-		{
-			name: "file list",
-			call: func(c *Client) error {
-				_, err := c.ListFiles(context.Background(), "")
-				return err
-			},
-			path: "/api/apps/_list",
-			key:  "path",
-			want: "",
-		},
-		{
-			name: "self",
-			call: func(c *Client) error {
-				_, err := c.Self(context.Background())
-				return err
-			},
-			path: "/api/apps/_self",
-			key:  "self",
-			want: nil,
-		},
-	}
+// TestCallSurfacesPlatformError 确认 4xx/5xx 变成 *Error 而不是被当成成功。
+func TestCallSurfacesPlatformError(t *testing.T) {
+	rec := &recorder{status: http.StatusForbidden, reply: `{"error":"capability not declared"}`}
+	srv := newPlatform(t, rec)
+	c := New(srv.URL, "tok", "")
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := &recorder{}
-			srv := newPlatform(t, rec)
-			if err := tc.call(New(srv.URL, "tok", "")); err != nil {
-				t.Fatalf("call: %v", err)
-			}
-			if rec.path != tc.path {
-				t.Fatalf("path %q", rec.path)
-			}
-			wrapped, ok := rec.body["payload"].(map[string]any)
-			if !ok {
-				t.Fatalf("body is not wrapped in payload: %v", rec.body)
-			}
-			if wrapped[tc.key] != tc.want {
-				t.Fatalf("payload[%q] = %v", tc.key, wrapped[tc.key])
-			}
-		})
+	err := c.Call(context.Background(), http.MethodPost, "/api/apps/_notify", map[string]any{}, nil)
+	if err == nil {
+		t.Fatal("403 should be an error")
+	}
+	var appErr *Error
+	if !errors.As(err, &appErr) {
+		t.Fatalf("error type = %T, want *Error", err)
+	}
+	if !appErr.IsForbidden() {
+		t.Fatalf("IsForbidden() = false, status = %d", appErr.Status)
+	}
+	if !strings.Contains(appErr.Error(), "capability not declared") {
+		t.Fatalf("platform message lost: %v", appErr)
 	}
 }
 
-func TestRunScript_SendsMilliseconds(t *testing.T) {
+// TestCallRejectsNonAppPaths 是不可退让的一条：这个客户端拿着应用令牌，
+// 放开任意路径等于让应用去打平台的其它接口。
+func TestCallRejectsNonAppPaths(t *testing.T) {
 	rec := &recorder{}
 	srv := newPlatform(t, rec)
-	if _, err := New(srv.URL, "tok", "").RunScript(context.Background(), "x", 1500*time.Millisecond); err != nil {
-		t.Fatalf("RunScript: %v", err)
-	}
-	wrapped := rec.body["payload"].(map[string]any)
-	if wrapped["timeoutMs"] != float64(1500) {
-		t.Fatalf("timeoutMs = %v", wrapped["timeoutMs"])
-	}
-}
+	c := New(srv.URL, "tok", "")
 
-func TestErrorCarriesStatusAndMessage(t *testing.T) {
-	rec := &recorder{status: http.StatusForbidden, reply: `{"error":"capability not declared","msgKey":"AppCapabilityMissing"}`}
-	srv := newPlatform(t, rec)
-
-	_, err := New(srv.URL, "tok", "").Share(context.Background(), "a.txt")
-	appErr, ok := err.(*Error)
-	if !ok {
-		t.Fatalf("expected *Error, got %T: %v", err, err)
-	}
-	if !appErr.IsForbidden() || appErr.Status != 403 {
-		t.Fatalf("status %d", appErr.Status)
-	}
-	if appErr.Message != "capability not declared" || appErr.MsgKey != "AppCapabilityMissing" {
-		t.Fatalf("error %+v", appErr)
-	}
-}
-
-func TestErrorFromNonJSONBody(t *testing.T) {
-	rec := &recorder{status: http.StatusBadGateway, reply: `<html>bad gateway</html>`}
-	srv := newPlatform(t, rec)
-
-	_, err := New(srv.URL, "tok", "").Share(context.Background(), "a.txt")
-	appErr, ok := err.(*Error)
-	if !ok {
-		t.Fatalf("expected *Error, got %T", err)
-	}
-	if appErr.Message == "" {
-		t.Fatal("non-JSON error bodies must still surface something readable")
-	}
-}
-
-func TestUploadImage_SendsMultipart(t *testing.T) {
-	var (
-		gotPath, gotToken, gotProject, gotName string
-		gotData                                []byte
-	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		gotToken = r.Header.Get(HeaderToken)
-		gotProject = r.Header.Get(HeaderProject)
-		if err := r.ParseMultipartForm(4 << 20); err != nil {
-			t.Errorf("parse multipart: %v", err)
-			return
+	for _, path := range []string{"/api/config", "/api/chat", "/anything"} {
+		if err := c.Call(context.Background(), http.MethodGet, path, nil, nil); err == nil {
+			t.Fatalf("%q should be refused", path)
 		}
-		f, hdr, err := r.FormFile("file")
-		if err != nil {
-			t.Errorf("form file: %v", err)
-			return
-		}
-		defer func() { _ = f.Close() }()
-		gotName = hdr.Filename
-		gotData, _ = io.ReadAll(f)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"path":".clawbench/uploads/abc.png","size":3,"deduped":false}`))
-	}))
-	t.Cleanup(srv.Close)
-
-	out, err := New(srv.URL, "tok", "/proj").UploadImage(context.Background(), "shot.png", []byte{1, 2, 3})
-	if err != nil {
-		t.Fatalf("UploadImage: %v", err)
 	}
-	if gotPath != "/api/apps/_upload" || gotToken != "tok" || gotProject != "/proj" {
-		t.Fatalf("request = %s token=%q project=%q", gotPath, gotToken, gotProject)
-	}
-	if gotName != "shot.png" || len(gotData) != 3 {
-		t.Fatalf("file = %q (%d bytes)", gotName, len(gotData))
-	}
-	if out.Path != ".clawbench/uploads/abc.png" || out.Deduped {
-		t.Fatalf("result = %+v", out)
-	}
-}
-
-func TestInjectChatWithFiles_WrapsPaths(t *testing.T) {
-	rec := &recorder{}
-	srv := newPlatform(t, rec)
-	if err := New(srv.URL, "tok", "").InjectChatWithFiles(context.Background(), "look", []string{
-		".clawbench/uploads/a.png",
-		"",
-		".clawbench/uploads/b.jpg",
-	}); err != nil {
-		t.Fatalf("InjectChatWithFiles: %v", err)
-	}
-	if rec.path != "/api/apps/_chat/inject" {
-		t.Fatalf("path %q", rec.path)
-	}
-	wrapped, ok := rec.body["payload"].(map[string]any)
-	if !ok {
-		t.Fatalf("body not wrapped: %v", rec.body)
-	}
-	if wrapped["text"] != "look" {
-		t.Fatalf("text = %v", wrapped["text"])
-	}
-	files, ok := wrapped["files"].([]any)
-	if !ok || len(files) != 2 {
-		t.Fatalf("files = %v", wrapped["files"])
-	}
-	first, _ := files[0].(map[string]any)
-	if first["path"] != ".clawbench/uploads/a.png" {
-		t.Fatalf("first file = %v", first)
+	// 被拒的请求不该真的发出去。
+	if rec.path != "" {
+		t.Fatalf("a refused call still reached the platform: %q", rec.path)
 	}
 }

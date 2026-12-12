@@ -16,10 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/skill"
 )
 
 // appHost 是全局的应用托管器。由 cmd/server 在启动时装配，未装配时应用相关
@@ -35,7 +37,93 @@ type AppHostRuntime struct {
 }
 
 // SetAppHost 装配应用托管。传 nil 表示关掉这条功能。
-func SetAppHost(rt *AppHostRuntime) { appHost = rt }
+func SetAppHost(rt *AppHostRuntime) {
+	appHost = rt
+	if rt == nil {
+		model.RegisterAppMCPServers(nil)
+		skill.RegisterAppAgentScope(nil)
+		return
+	}
+	// 应用声明的 MCP 服务不写进配置文件：应用目录是唯一来源，装/卸自动生效。
+	model.RegisterAppMCPServers(rt.appMCPServers)
+	// 技能过滤要知道「这个应用有没有声明 agents」：声明了，它的技能只给这些
+	// 智能体；没声明，保持对所有智能体可用。
+	skill.RegisterAppAgentScope(rt.appHasAgents)
+}
+
+// appHasAgents reports whether the installed app declares its own agents.
+func (rt *AppHostRuntime) appHasAgents(appID string) bool {
+	if rt == nil || rt.Registry == nil {
+		return false
+	}
+	m, ok := rt.Registry.Get(appID)
+	return ok && len(m.Agents) > 0
+}
+
+// appDirArgPlaceholder 是应用 MCP 参数里的「应用目录」占位。
+//
+// 应用带来的 stdio MCP 进程由智能体启动，工作目录是**项目**而不是应用目录；
+// 需要跑应用目录里的脚本时（如 go run {{APP_DIR}}/mcp/main.go），必须把
+// 绝对路径写进参数。平台在这里替换，应用清单不必知道数据目录在哪。
+const appDirArgPlaceholder = "{{APP_DIR}}"
+
+// 应用 MCP 进程由智能体启动，拿不到主进程的变量。平台在注入服务时把这两个
+// 路径写进 env：应用目录用于定位自己的文件，数据目录用于读 mcp-gateway.json。
+const (
+	appMCPAppDirEnv  = "CLAWBENCH_APP_DIR"
+	appMCPDataDirEnv = "CLAWBENCH_DATA_DIR"
+)
+
+// appMCPServers 把已安装应用声明的 MCP 服务转成平台的服务形状。
+//
+// stdio 的相对命令按应用目录解析：应用把可执行文件放在自己目录里是最自然的
+// 写法，而 MCP 的 command 是要交给 exec 的路径。解析不到就原样返回，让启动
+// 失败时报出那个名字，而不是悄悄换成别的东西。
+//
+// 参数里的 {{APP_DIR}} 同样按应用目录替换：MCP 进程的工作目录是项目，直接写
+// 相对路径会找不到应用自己的文件。
+func (rt *AppHostRuntime) appMCPServers() []model.MCPServer {
+	if rt == nil || rt.Registry == nil {
+		return nil
+	}
+	var out []model.MCPServer
+	for _, m := range rt.Registry.List() {
+		appDir := rt.Registry.Dir(m.ID)
+		for _, s := range m.MCP {
+			cmd := s.Command
+			if s.Transport == "stdio" && cmd != "" && !filepath.IsAbs(cmd) {
+				candidate := filepath.Join(appDir, cmd)
+				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+					cmd = candidate
+				}
+			}
+			args := make([]string, len(s.Args))
+			for i, a := range s.Args {
+				args[i] = strings.ReplaceAll(a, appDirArgPlaceholder, appDir)
+			}
+			env := make(map[string]string, len(s.Env)+2)
+			for k, v := range s.Env {
+				env[k] = v
+			}
+			env[appMCPAppDirEnv] = appDir
+			if model.DataDir != "" {
+				env[appMCPDataDirEnv] = model.DataDir
+			}
+			out = append(out, model.MCPServer{
+				Name:      s.Name,
+				Transport: s.Transport,
+				Command:   cmd,
+				Args:      args,
+				Env:       env,
+				URL:       s.URL,
+				Headers:   s.Headers,
+				AppID:     m.ID,
+				AppScoped: len(m.Agents) > 0,
+			})
+		}
+	}
+	return out
+}
 
 // AppHost 返回当前装配的托管器，供 cmd/server 做关闭时清理。
 func AppHost() *AppHostRuntime { return appHost }
@@ -64,7 +152,7 @@ const appPrefixPath = "/api/apps/"
 func requireAppHost(w http.ResponseWriter) bool {
 	if appHost == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "app hosting is not enabled",
+			strReqError: "app hosting is not enabled",
 		})
 		return false
 	}
@@ -85,6 +173,23 @@ type appEntry struct {
 	// Hidden marks a card-only app: it belongs to the chat, not the dock. It is
 	// still listed here so the management panel can show and delete it.
 	Hidden bool `json:"hidden,omitempty"`
+	// MCP 是这个应用带的 MCP 服务摘要。设置页的 MCP 列表用它展示"哪些服务
+	// 来自哪个应用"——这些服务不写进 config.yaml，只靠这里能看到。
+	//
+	// 只给名字和传输方式：command/url/env 可能带凭证，设置页不需要，也不该
+	// 把它们送到前端。
+	MCP []appMCPEntry `json:"mcp,omitempty"`
+	// Agents 是这个应用提供的智能体摘要。应用中心用它显示「提供 N 个专家」。
+	Agents []appagents.Summary `json:"agents,omitempty"`
+	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec），
+	// 让用户在装之前就能看到这个应用要什么。
+	AgentTools []string `json:"agentTools,omitempty"`
+}
+
+// appMCPEntry 是应用 MCP 服务在列表里的摘要。
+type appMCPEntry struct {
+	Name      string `json:"name"`
+	Transport string `json:"transport"`
 }
 
 // ServeAppsList 列出全部应用（可用 + 坏的）。
@@ -103,10 +208,19 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	// 才能看见。扫盘只读 manifest（数量是个位数到几十），比"改了目录却不知道
 	// 为什么没生效"便宜得多。坏清单不会让整次扫描失败，它照旧进 broken 列表。
 	_ = appHost.Registry.Reload()
+	// 清单变了（装、删、手动改、坏掉）就对一次账。Sync 只写应用拥有的列，
+	// 幂等；失败只记日志，不能让应用列表整个 500——用户要先能看见应用本身。
+	if err := appagents.Sync(appHost.Registry); err != nil {
+		slog.Warn("app agents sync failed", "error", err)
+	}
 
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
 	for _, m := range list {
+		var mcp []appMCPEntry
+		for _, s := range m.MCP {
+			mcp = append(mcp, appMCPEntry{Name: s.Name, Transport: s.Transport})
+		}
 		entries = append(entries, appEntry{
 			ID:           m.ID,
 			Name:         m.Name,
@@ -116,6 +230,9 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Capabilities: m.Capabilities,
 			Icon:         appHost.Registry.IconDataURL(m.ID),
 			Hidden:       m.Hidden,
+			MCP:          mcp,
+			Agents:       appagents.Summaries(m.ID),
+			AgentTools:   appAgentTools(m),
 		})
 	}
 
@@ -139,6 +256,34 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// appAgentTools returns the union of the tool grants the app's agents request.
+// It is a display summary only: the actual grant lives on each agent row and is
+// still filtered by the backend (external CLIs ignore it).
+func appAgentTools(m *apphost.Manifest) []string {
+	seen := map[string]bool{}
+	for _, a := range m.Agents {
+		if a.Tools == nil {
+			continue
+		}
+		if a.Tools.Exec {
+			seen[model.CapExec] = true
+		}
+		if a.Tools.Write {
+			seen[model.CapFSWrite] = true
+		}
+		if a.Tools.Read {
+			seen[model.CapFSRead] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, c := range []string{model.CapFSRead, model.CapFSWrite, model.CapExec} {
+		if seen[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // ServeAppStart 启动一个应用（幂等）。
 func ServeAppStart(w http.ResponseWriter, r *http.Request) {
 	if !requireAppHost(w) {
@@ -159,13 +304,13 @@ func ServeAppStart(w http.ResponseWriter, r *http.Request) {
 		// 是服务端故障，报 500。一律 400 会让用户以为是自己写错了请求。
 		switch {
 		case errors.Is(err, apphost.ErrAppNotFound):
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusNotFound, map[string]string{strReqError: err.Error()})
 		case errors.Is(err, apphost.ErrNoProcess):
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{strReqError: err.Error()})
 		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		}
 		return
 	}
@@ -187,7 +332,7 @@ func ServeAppStop(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, err := appHost.Supervisor.Stop(r.Context(), id)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, rt)
@@ -207,13 +352,13 @@ func ServeAppStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := appHost.Registry.Get(id); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	writeJSON(w, http.StatusOK, appHost.Supervisor.Runtime(id))
 }
 
-// ServeAppUI 把纯前端应用的页面发出去。
+// ServeAppUI 把应用的页面发出去——带不带后台都一样。
 //
 // 路径形态：/api/apps/<id>/ui/<相对路径>。只允许读应用目录里的文件，越界一律拒。
 func ServeAppUI(w http.ResponseWriter, r *http.Request) {
@@ -240,20 +385,19 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 	if rel == "" {
 		rel = m.EntryFile()
 	}
-	// Both kinds serve static files: a frontend app's page, and a hosted app's
-	// card module (a plain .js file, not part of its backend).
-	if m.Kind != apphost.KindFrontend && !strings.HasSuffix(rel, ".js") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "hosted apps serve only .js modules under /ui/",
-		})
-		return
-	}
+	// 页面一律由平台从应用目录发出，**有没有后端都一样**。
+	//
+	// 过去带后台的应用在这里只能取 .js（卡片模块），页面必须由它自己的进程发。
+	// 那条限制让"页面从哪来"变成了一个随形态变化的问题，作者于是必须知道
+	// 自己是哪种。现在进程只提供接口（/api/...），页面统一走这里。
+	//
+	// 代价是"让后端动态生成 HTML"这条路没有了；静态页与 SPA 不受影响。
 	appDir := appHost.Registry.Dir(id)
 	// 符号链接也要挡：应用目录是外来的数据，里面放一个指向 /etc 的链接，
 	// 词法上完全合法的路径也能把外面的文件发出去。
 	full, err := apphost.ResolveExistingPath(appDir, rel)
 	if err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "path escapes the app directory"})
+		writeJSON(w, http.StatusForbidden, map[string]string{strReqError: "path escapes the app directory"})
 		return
 	}
 
@@ -270,8 +414,8 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 纯前端页面必须能在没有同源权限的沙箱里跑，所以响应头里给足信息：
-	// 页面自己不携带任何长期凭证。
+	// 页面由平台发出，不给它任何长期凭证：登录态在 cookie 里，页面拿到的只是
+	// 平台按用户身份代发的结果。`nosniff` 防止按内容猜类型执行。
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
 }
@@ -301,13 +445,13 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	if m.Kind != apphost.KindHosted {
 		// 纯前端应用没有端口可转发；它的页面走 /ui/，数据走 /invoke。
 		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "app has no backend to proxy to",
+			strReqError: "app has no backend to proxy to",
 		})
 		return
 	}
@@ -315,8 +459,8 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 	rt := appHost.Supervisor.Runtime(id)
 	if rt.State != apphost.StateRunning || rt.Port == 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":   "app is not running",
-			"runtime": rt,
+			strReqError: "app is not running",
+			"runtime":   rt,
 		})
 		return
 	}
@@ -427,7 +571,7 @@ func appProxyFor(r *http.Request, id string, port int, token string) *httputil.R
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			writeJSON(w, http.StatusBadGateway, map[string]string{
-				"error": "app did not respond: " + err.Error(),
+				strReqError: "app did not respond: " + err.Error(),
 			})
 		},
 	}
@@ -487,7 +631,7 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 	spec, ok := capabilityName(req.Capability)
 	if !ok || !spec.Invoke {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "capability " + req.Capability + " is not available to frontend apps",
+			strReqError: "capability " + req.Capability + " is not available to frontend apps",
 		})
 		return
 	}
@@ -499,7 +643,7 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 	// 清单里没声明一律拒绝：白名单，不是黑名单。
 	if !c.Manifest.HasCapability(c.Capability.Name) {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "capability " + c.Capability.Name + " is not declared in the app manifest",
+			strReqError: "capability " + c.Capability.Name + " is not declared in the app manifest",
 		})
 		return
 	}
@@ -578,6 +722,15 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 		ServeAppStop(w, r)
 	case strings.HasSuffix(path, "/status"):
 		ServeAppStatus(w, r)
+	// 详情与日志：应用中心的详情页用。它们必须在 /invoke 与默认转发之前匹配，
+	// 否则会被当成应用自己的后端路径转发过去（症状是详情页一直转圈：
+	// 应用没在跑，转发无处可去）。
+	case strings.HasSuffix(path, "/detail"):
+		ServeAppDetail(w, r)
+	case strings.HasSuffix(path, "/log"):
+		ServeAppLog(w, r)
+	case strings.HasSuffix(path, "/restart-on-failure"):
+		ServeAppRestartOnFailure(w, r)
 	case strings.HasSuffix(path, "/invoke"):
 		ServeAppInvoke(w, r)
 	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）
@@ -617,9 +770,17 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 	// 幂等停：没在跑、或者根本没有这个应用，都不该挡删除。
 	_, _ = appHost.Supervisor.Stop(r.Context(), id)
 
+	// 先收回这个应用的智能体，再删目录。反过来会留下「目录没了、智能体还在、
+	// 技能 / MCP 全失效」的半坏状态；而删智能体失败（有会话在跑、它正好是默认）
+	// 时目录还在，用户可以处理完再删。
+	if err := appagents.DeleteForApp(id); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: err.Error()})
+		return
+	}
+
 	if err := appHost.Registry.Remove(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": err.Error(),
+			strReqError: err.Error(),
 		})
 		return
 	}

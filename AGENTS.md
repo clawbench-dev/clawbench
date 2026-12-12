@@ -52,7 +52,7 @@ npm test                                # Vitest
 
 **内置智能体**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
 
-**应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；页面跑在不带同源权限的沙箱 iframe 里，**自己 fetch 一定失败**，所有请求必须经父页面代发。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程见 [`docs/app-dev/`](docs/app-dev/README.md)。
+**应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；**页面由平台从应用目录发出、与主界面同页渲染（不再用 iframe）**，页面脚本与 SDK 都是全局的，所以**同一时刻只挂一个应用页面**（切走卸载、切回重挂）。样式注入前由平台加作用域（`web/src/utils/styleScope.ts`），脚本包函数作用域（重复挂载不冲突）。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程见 [`docs/app-dev/`](docs/app-dev/README.md)。
 
 **前后端镜像对**（改一侧必须同步另一侧，否则同一段文本前后端解析不一致）：
 - `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts`

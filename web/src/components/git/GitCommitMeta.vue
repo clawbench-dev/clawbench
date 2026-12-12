@@ -1,5 +1,5 @@
 <template>
-  <div v-if="commit || isWorkingTree" class="diff-meta-panel" :class="{ 'is-actions-disabled': disableFileActions }">
+  <div v-if="(commit || isWorkingTree) && (showCommitInfo || filePath)" class="diff-meta-panel" :class="{ 'is-actions-disabled': disableFileActions }">
     <template v-if="filePath">
       <div class="diff-meta-row">
         <span class="diff-meta-label">{{ t('git.commitMeta.file') }}</span>
@@ -36,13 +36,18 @@
         ></button>
       </div>
     </template>
-    <template v-if="isWorkingTree">
+    <template v-if="showCommitInfo && isWorkingTree">
       <div class="diff-meta-row diff-meta-row-msg">
         <span class="diff-meta-label">{{ t('git.commitMeta.description') }}</span>
         <span class="diff-meta-value">{{ t('git.commitMeta.workingTreeChanges') }}</span>
       </div>
     </template>
-    <template v-else-if="commit">
+    <!-- Commit identity (SHA / author / time / subject / body / line counts)
+         belongs to the CHANGE LIST only — that page already shows it once, and
+         repeating the whole block above every diff buried the changes. The
+         diff header (showCommitInfo=false) carries just the file rows above;
+         with no file selected yet it renders nothing at all. -->
+    <template v-else-if="showCommitInfo && commit">
       <div class="diff-meta-row">
         <span class="diff-meta-label">SHA</span>
         <span class="diff-meta-value diff-meta-sha" :class="{ 'sha-copied': shaCopied }" @click="copySHA" :title="t('git.commitMeta.clickToCopy')">{{ commit.sha.substring(0, 8) }}<span v-if="shaCopied" class="sha-copied-text">{{ t('git.commitMeta.copied') }}</span></span>
@@ -95,6 +100,12 @@ const props = defineProps({
   commit: Object,
   isWorkingTree: Boolean,
   filePath: String,
+  /**
+   * Render the commit identity block (SHA / author / time / subject / body /
+   * line counts). The change list keeps it; the per-file diff header turns it
+   * off so the same block does not appear on both sides of the split view.
+   */
+  showCommitInfo: { type: Boolean, default: true },
   /**
    * True while the panel describes a commit from a branch other than the
    * checked-out one. The workspace does not hold that branch's files, so

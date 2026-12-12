@@ -359,8 +359,8 @@ async function save() {
 }
 .oa-actions {
   display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 .oa-spin {
   animation: oa-spin 1s linear infinite;

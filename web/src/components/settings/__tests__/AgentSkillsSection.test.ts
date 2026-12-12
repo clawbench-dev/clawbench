@@ -39,6 +39,7 @@ const i18n = createI18n({
           skillsSourceProject: 'Project',
           skillsSourceGit: 'Repo {name}',
           skillsSourceOther: 'Agent {agent}',
+          skillsSourceApp: 'App · {name}',
           skillsSourceShared: 'Generic',
         },
       },
@@ -172,6 +173,22 @@ describe('AgentSkillsSection', () => {
     const box = wrapper.find('input[type="checkbox"]')
     expect((box.element as HTMLInputElement).disabled).toBe(true)
     expect(wrapper.text()).toContain('loaded by agent')
+  })
+
+  // App skills bypass the per-agent whitelist: filterByAllow always injects
+  // them. An unchecked box would claim the skill is off while it is on.
+  it('shows an app skill as on and locked, naming the app', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [
+      row({ name: 'todo-guide', source_kind: 'app', source_label: '待办' }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const box = wrapper.find('input[type="checkbox"]')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+    expect((box.element as HTMLInputElement).disabled).toBe(true)
+    expect(wrapper.text()).toContain('App · 待办')
+    expect(wrapper.text()).toContain('Selected 1 / 1 available')
   })
 
   it('filters by name and description', async () => {

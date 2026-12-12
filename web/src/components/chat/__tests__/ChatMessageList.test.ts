@@ -225,7 +225,7 @@ describe('ChatMessageList — force pin is guarded by user scrolling', () => {
 })
 
 /**
- * Tests for the DOM reconciliation key fix (listKey).
+ * Tests for the DOM reconciliation key (listKey).
  *
  * Root cause: when a transient message's id changes from string (pending-xxx)
  * to numeric (DB id) — e.g. after loadHistory or queue_drain — the v-for key
@@ -234,9 +234,10 @@ describe('ChatMessageList — force pin is guarded by user scrolling', () => {
  * that survives refresh (because the data layer is clean) and only clears on
  * app restart (because restart recreates the DOM from scratch).
  *
- * Fix: the .chat-messages-list container now uses a structural key
- * (listKey) that changes whenever the message array is replaced or reshuffled
- * by rebuildFromDb, forcing Vue to unmount and remount the entire list.
+ * Fix: the .chat-messages-list container uses a structural key (listKey) that
+ * changes whenever the array was REPLACED (shrink / id swap), forcing Vue to
+ * unmount and remount the entire list. It must NOT change on an append — that
+ * rebuilt the list on every new message, which was the turn-end freeze.
  */
 describe('ChatMessageList — DOM reconciliation key (listKey)', () => {
   it('uses a structural listKey instead of bare session id', async () => {
@@ -247,15 +248,13 @@ describe('ChatMessageList — DOM reconciliation key (listKey)', () => {
     expect(source).not.toContain(":key=\"currentSessionId || 'no-session'\"")
   })
 
-  it('listKey includes session id, message count, and first/last message id', async () => {
+  it('listKey is session id + a rebuild counter, decided by listNeedsRebuild', async () => {
     const mod = await import('@/components/chat/ChatMessageList.vue?raw')
     const source = typeof mod.default === 'string' ? mod.default : ''
-    // listKey must be a computed that concatenates these segments
     expect(source).toContain('const listKey = computed')
     expect(source).toContain('props.currentSessionId')
-    expect(source).toContain('msgs.length')
-    expect(source).toContain('msgs[0]?.id')
-    expect(source).toContain('msgs[msgs.length - 1]?.id')
+    expect(source).toContain('listRebuildSeq.value')
+    expect(source).toContain('listNeedsRebuild(prevMessageIds, ids)')
   })
 })
 
@@ -985,5 +984,18 @@ describe('ChatMessageList — group gating (single-agent chrome suppressed)', ()
   it('forwards groupMode from the panel into the message list', async () => {
     const panelSource = await import('@/components/chat/ChatPanelContent.vue?raw')
     expect(String(panelSource.default)).toContain(':groupMode="props.groupMode"')
+  })
+})
+
+describe('ChatMessageList — the whole list is not rebuilt per message', () => {
+  it('keys the container on session + rebuild counter, never on the message count', async () => {
+    const mod = await import('@/components/chat/ChatMessageList.vue?raw')
+    const source = String(mod.default)
+    // Rebuilding the container on every new message (or on an id adoption) tore
+    // down a few thousand nodes right when the AI reply finished — the 1–1.5s
+    // stall in the jank log. Only a shrink may rebuild.
+    expect(source).toContain('listNeedsRebuild(prevMessageIds, ids)')
+    expect(source).not.toContain('${msgs.length}')
+    expect(source).not.toContain("msgs[msgs.length - 1]?.id")
   })
 })

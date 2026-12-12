@@ -1,0 +1,116 @@
+package mcpserver
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"clawbench/internal/model"
+
+	"github.com/stretchr/testify/require"
+)
+
+// withDataDir 把 model.DataDir 指向临时目录（ServeTools 读它）。
+func withDataDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	orig := model.DataDir
+	model.DataDir = dir
+	t.Cleanup(func() { model.DataDir = orig })
+	return dir
+}
+
+func TestLoadEnabledCreatesDefaults(t *testing.T) {
+	dir := withDataDir(t)
+
+	// 文件不存在：全部启用，并落盘。
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	for _, name := range toolNames() {
+		require.True(t, enabled[name], "%s 默认应启用", name)
+	}
+	_, statErr := os.Stat(ToolsPath(dir))
+	require.NoError(t, statErr, "默认值应写入 mcp-tools.json")
+}
+
+func TestLoadEnabledIgnoresUnknownNames(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"enabled":["list_tasks","tool_that_no_longer_exists"]}`), 0o600))
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	require.True(t, enabled["list_tasks"])
+	require.NotContains(t, enabled, "tool_that_no_longer_exists")
+}
+
+func TestLoadEnabledBrokenFileFailsLoud(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{not json`), 0o600))
+	_, err := LoadEnabled(dir)
+	require.Error(t, err, "损坏的配置文件必须报错，不能静默回落默认值")
+}
+
+func TestSaveEnabledIgnoresUnknown(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, SaveEnabled(dir, []string{"list_tasks", "bogus"}))
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	require.True(t, enabled["list_tasks"])
+	require.NotContains(t, enabled, "bogus")
+}
+
+// 空数组表示「一个都不开」，不是「全部开」。
+func TestSaveEnabledEmptyMeansNone(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, SaveEnabled(dir, []string{}))
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	require.Empty(t, enabled)
+}
+
+func TestServeToolsGetPut(t *testing.T) {
+	dir := withDataDir(t)
+
+	// GET 首次会按默认值创建并返回。
+	rec := httptest.NewRecorder()
+	ServeTools(rec, httptest.NewRequest(http.MethodGet, "/api/mcp/tools", http.NoBody))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got ToolsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, 39, got.TotalCount)
+	require.Greater(t, got.EnabledCount, 0)
+
+	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。
+	body := `{"enabled":["list_projects","list_tasks","query_usage"]}`
+	rec = httptest.NewRecorder()
+	ServeTools(rec, httptest.NewRequest(http.MethodPut, "/api/mcp/tools", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var saved ToolsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
+	require.Equal(t, 3, saved.EnabledCount)
+	for _, tool := range saved.Tools {
+		require.Equal(t, tool.Name == "list_projects" || tool.Name == "list_tasks" || tool.Name == "query_usage", tool.Enabled, tool.Name)
+	}
+
+	// 落盘后 LoadEnabled 也是这 3 个。
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	require.Len(t, enabled, 3)
+}
+
+func TestServeToolsPutRequiresEnabledField(t *testing.T) {
+	withDataDir(t)
+	rec := httptest.NewRecorder()
+	ServeTools(rec, httptest.NewRequest(http.MethodPut, "/api/mcp/tools", strings.NewReader(`{}`)))
+	require.Equal(t, http.StatusBadRequest, rec.Code, "缺 enabled 字段不能当成清空")
+}
+
+func TestServeToolsMethodNotAllowed(t *testing.T) {
+	withDataDir(t)
+	rec := httptest.NewRecorder()
+	ServeTools(rec, httptest.NewRequest(http.MethodPost, "/api/mcp/tools", http.NoBody))
+	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+	require.Equal(t, "GET, PUT", rec.Header().Get("Allow"))
+}

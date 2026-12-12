@@ -260,10 +260,10 @@ describe('WallpaperSetting', () => {
 
       const wrapper = mountSetting()
       await nextTick()
-      const localBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Local gallery')!
-      const bingBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Bing daily')!
-      expect(localBtn.classes()).toContain('wallpaper-mode__btn--active')
-      expect(bingBtn.classes()).not.toContain('wallpaper-mode__btn--active')
+      const localBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Local gallery')!
+      const bingBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Bing daily')!
+      expect(localBtn.classes()).toContain('active')
+      expect(bingBtn.classes()).not.toContain('active')
 
       await bingBtn.trigger('click')
       expect(mockSetLocalConfig).toHaveBeenCalledWith('wallpaperMode', 'bing')
@@ -299,7 +299,7 @@ describe('WallpaperSetting', () => {
 
       const wrapper = mountSetting()
       await nextTick()
-      const waveBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Animated')
+      const waveBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Animated')
       expect(waveBtn).toBeTruthy()
 
       await waveBtn!.trigger('click')
@@ -311,10 +311,10 @@ describe('WallpaperSetting', () => {
       chooseDevice('wave')
       const wrapper = mountSetting()
       await nextTick()
-      const waveBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Animated')!
-      const localBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Local gallery')!
-      expect(waveBtn.classes()).toContain('wallpaper-mode__btn--active')
-      expect(localBtn.classes()).not.toContain('wallpaper-mode__btn--active')
+      const waveBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Animated')!
+      const localBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Local gallery')!
+      expect(waveBtn.classes()).toContain('active')
+      expect(localBtn.classes()).not.toContain('active')
     })
 
     it('shows the wave speed row and neither the gallery nor the Bing block', async () => {
@@ -400,7 +400,7 @@ describe('WallpaperSetting', () => {
 
       const wrapper = mountSetting()
       await nextTick()
-      const bingBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Bing daily')!
+      const bingBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Bing daily')!
       await bingBtn.trigger('click')
       // Let the polling loop run (it awaits a 1s sleep between attempts).
       await vi.waitFor(() => {
@@ -421,7 +421,7 @@ describe('WallpaperSetting', () => {
 
       const wrapper = mountSetting()
       await nextTick()
-      const bingBtn = wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Bing daily')!
+      const bingBtn = wrapper.findAll('.seg-btn').find(b => b.text() === 'Bing daily')!
       await bingBtn.trigger('click')
       await nextTick()
 
@@ -1017,7 +1017,7 @@ describe('WallpaperSetting', () => {
     /** The style picker buttons, which are the mode buttons in the first row of
      *  the animated section (the source picker is the second). */
     function styleButtons(wrapper: ReturnType<typeof mountSetting>) {
-      return wrapper.findAll('.wallpaper-mode__btn')
+      return wrapper.findAll('.seg-btn')
         .filter(b => ['XMB wave', 'Silk starfield'].includes(b.text()))
     }
 
@@ -1036,8 +1036,8 @@ describe('WallpaperSetting', () => {
       await nextTick()
       const silk = styleButtons(wrapper).find(b => b.text() === 'Silk starfield')!
       const xmb = styleButtons(wrapper).find(b => b.text() === 'XMB wave')!
-      expect(silk.classes()).toContain('wallpaper-mode__btn--active')
-      expect(xmb.classes()).not.toContain('wallpaper-mode__btn--active')
+      expect(silk.classes()).toContain('active')
+      expect(xmb.classes()).not.toContain('active')
     })
 
     it('switching style writes the preference locally, with no server round-trip', async () => {
@@ -1062,7 +1062,7 @@ describe('WallpaperSetting', () => {
       const wrapper = mountSetting()
       await nextTick()
       const xmb = styleButtons(wrapper).find(b => b.text() === 'XMB wave')!
-      expect(xmb.classes()).toContain('wallpaper-mode__btn--active')
+      expect(xmb.classes()).toContain('active')
     })
   })
 
@@ -1200,9 +1200,9 @@ describe('WallpaperSetting', () => {
       const wrapper = mountSetting()
       await nextTick()
 
-      await wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'Silk starfield')!.trigger('click')
+      await wrapper.findAll('.seg-btn').find(b => b.text() === 'Silk starfield')!.trigger('click')
       await nextTick()
-      await wrapper.findAll('.wallpaper-mode__btn').find(b => b.text() === 'XMB wave')!.trigger('click')
+      await wrapper.findAll('.seg-btn').find(b => b.text() === 'XMB wave')!.trigger('click')
       await nextTick()
 
       expect(getAnimatedStyleParams('xmb').lam).toBe(150)

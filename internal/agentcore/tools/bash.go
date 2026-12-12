@@ -65,6 +65,20 @@ type bashArgs struct {
 	Timeout int    `json:"timeout"`
 }
 
+// resolveTimeout picks the budget for one call: the caller's per-call override
+// wins, otherwise the environment's default, otherwise 120s. Split out of Run
+// purely to keep that function's branch count down — the rule is simple but it
+// is two branches of a long function.
+func resolveTimeout(argTimeout, envTimeout int) int {
+	if argTimeout > 0 {
+		return argTimeout
+	}
+	if envTimeout > 0 {
+		return envTimeout
+	}
+	return 120
+}
+
 func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	var args bashArgs
 	if err := decodeArgs(raw, &args); err != nil {
@@ -74,13 +88,11 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 		return Result{Text: "command is empty", IsError: true}
 	}
 
-	timeout := env.CommandTimeoutSec
-	if timeout <= 0 {
-		timeout = 120
-	}
-	if args.Timeout > 0 {
-		timeout = args.Timeout
-	}
+	timeout := resolveTimeout(args.Timeout, env.CommandTimeoutSec)
+
+	// The whole tool call is timed, not just the command: what the caller waits
+	// for is the sum of the command and the pipe wait below.
+	start := time.Now()
 
 	// Derive the deadline from the TURN's context so the user's cancel button
 	// actually stops the command. A background context here would leave an
@@ -97,18 +109,36 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	shell, flag := shellCommand()
 	cmd := exec.CommandContext(ctx, shell, flag, args.Command)
 	cmd.Dir = env.Root
-	setProcessGroup(cmd)
+	killGroup := setProcessGroup(cmd)
+	killOnCancel := cmd.Cancel
+
 	// WaitDelay bounds how long Wait keeps waiting for the output pipes after
-	// the shell has exited.
+	// the shell has exited. Wait reads it when it runs, so the deadline path can
+	// replace it before the kill.
 	//
-	// Without it, a command that leaves a BACKGROUND child holding stdout
-	// (`sleep 5 &` , `npm run dev &`) makes Wait block on the pipe copy long
-	// after the shell is gone: waitpid has returned, so the context watcher has
-	// already finished and Cancel is never called — the tool call then waits for
-	// the child (or, for a daemon, forever) while the timeout has no effect.
-	// Go closes its pipes after this delay, Wait returns exec.ErrWaitDelay, and
-	// the output captured so far is kept.
+	// The two reasons Wait can keep waiting after the shell is gone need
+	// different bounds. A background child that simply holds the pipes
+	// (`npm run dev &` , `sleep 5 &`) must not extend the call by more than a
+	// couple of seconds — bashWaitDelay. Without it, waitpid has already
+	// returned, so the context watcher is gone and Cancel is never called: the
+	// tool call waits for the child (or, for a daemon, forever) while the
+	// timeout has no effect. Go closes its pipes after this delay, Wait returns
+	// exec.ErrWaitDelay, and the output captured so far is kept.
+	//
+	// When the DEADLINE fired, the whole group was just killed, and anything
+	// that left the group (a daemon that setsid'd, a reparented grandchild) can
+	// still hold a pipe open for the rest of its own life. That is the case
+	// where the timeout appeared to do nothing at all: a 300-second budget
+	// produced a 28-minute tool call. cancelWaitDelay is the hard stop for it.
 	cmd.WaitDelay = bashWaitDelay(timeout)
+	waitForPipes := cmd.WaitDelay
+	if killOnCancel != nil {
+		cmd.Cancel = func() error {
+			cmd.WaitDelay = cancelWaitDelay
+			waitForPipes = cancelWaitDelay
+			return killOnCancel()
+		}
+	}
 	// Keep stdout and stderr separate so the model can tell "the command
 	// failed" from "the command printed to stderr but worked". Both capture
 	// writers enforce the size cap as bytes arrive: a command that prints
@@ -135,6 +165,9 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	cmd.Stderr = errW
 
 	runErr := cmd.Run()
+	// Everything up to here is the command; a non-zero remainder is the pipe
+	// wait, and it is what a caller perceives as "the timeout did nothing".
+	pipeWait := time.Since(start)
 
 	// Nothing may be delivered after Run returns: the reporter's final call
 	// closes it, so a stray write after this point is dropped, not delivered.
@@ -145,16 +178,30 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 
 	// What actually happened, now that Wait has returned. The three outcomes are
 	// distinct and were previously conflated:
-	//   - timedOut: our deadline fired and the process group was killed.
+	//   - timedOut: the turn was cancelled, or our deadline fired AND the kill
+	//     is what ended the command.
 	//   - leftBackground: the shell itself exited, but a child it started kept
 	//     the output pipes open until WaitDelay closed them (ErrWaitDelay).
 	//   - cancelled: the user stopped the turn.
-	timedOut := ctx.Err() == context.DeadlineExceeded
-	leftBackground := errors.Is(runErr, exec.ErrWaitDelay) && !timedOut
+	//
+	// The kill flag, not ctx.Err() alone, decides "timed out": exec calls Cancel
+	// only when the context ends, and a command that finished normally can leave
+	// a background child holding the pipes long enough for the deadline to
+	// elapse afterwards. Reporting that as "timed out and was killed" is false —
+	// nothing killed it — and it hid the real problem: the call had already been
+	// held for the command's whole budget by a child the deadline never reached.
+	killedByDeadline := killGroup.Load()
+	timedOut := ctx.Err() == context.DeadlineExceeded && killedByDeadline
+	cancelled := ctx.Err() == context.Canceled && killedByDeadline
+	leftBackground := errors.Is(runErr, exec.ErrWaitDelay) && !timedOut && !cancelled
 
 	var b strings.Builder
 	b.WriteString(finalText)
 
+	if cancelled {
+		fmt.Fprintf(&b, "\n[the command was stopped because the turn was cancelled]")
+		return Result{Text: b.String(), IsError: true, Display: firstLine(args.Command)}
+	}
 	if timedOut {
 		fmt.Fprintf(&b, "\n[command timed out after %d seconds and was killed]", timeout)
 		return Result{Text: b.String(), IsError: true, Display: firstLine(args.Command)}
@@ -163,8 +210,14 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 		// The shell itself finished; a child it started kept the output pipes
 		// open. Saying "timed out and was killed" here was the lie that made this
 		// state undiagnosable — nothing was killed, and nothing timed out.
+		//
+		// The pipe wait is part of how long the call took, so the note says how
+		// long that was: a short budget plus a long wait is what a caller sees as
+		// "the timeout did nothing".
 		fmt.Fprintf(&b, "\n[the command exited%s but left a background process holding its output; "+
-			"the output above was captured up to that point and may be truncated]", exitSuffix(runErr))
+			"the output above was captured up to that point and may be truncated. "+
+			"The call returned after %s, of which the last %s was spent waiting for that process]",
+			exitSuffix(runErr), roundDuration(pipeWait), roundDuration(waitForPipes))
 		return Result{Text: b.String(), IsError: false, Display: firstLine(args.Command)}
 	}
 	if runErr != nil {
@@ -172,6 +225,30 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 		return Result{Text: b.String(), IsError: true, Display: firstLine(args.Command)}
 	}
 	return Result{Text: b.String(), Display: firstLine(args.Command)}
+}
+
+// cancelWaitDelay is how long Wait may keep waiting for the output pipes after
+// the DEADLINE fired and the process group was killed.
+//
+// It exists because killing the group does not end every holder of the pipes: a
+// descendant that left the group (setsid, a daemonized child) keeps its copy of
+// the write end, so Wait cannot see EOF. Without a bound here, Wait waited for
+// that descendant's whole lifetime and the command's timeout had no visible
+// effect — a 300-second budget once produced a 28-minute tool call, and a
+// `./scripts/...` run with the 120-second default produced a 27-minute one.
+//
+// Two seconds on top of the budget: enough for a killed shell's own children to
+// be reaped and their tail output drained, short enough that the deadline is
+// what the caller sees.
+const cancelWaitDelay = 2 * time.Second
+
+// roundDuration renders a wait for a message: whole seconds above one second,
+// milliseconds below it.
+func roundDuration(d time.Duration) time.Duration {
+	if d >= time.Second {
+		return d.Round(time.Second)
+	}
+	return d.Round(time.Millisecond)
 }
 
 // bashOutputText assembles the merged stdout/stderr view. Both the progress

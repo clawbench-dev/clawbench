@@ -181,6 +181,8 @@ interface HiddenItem {
 }
 
 const hiddenItems = ref<HiddenItem[]>([])
+/** Buttons currently folded into the menu — the menu rows are read from them. */
+let hiddenEls: HTMLElement[] = []
 /** The row whose second level is on screen, or null for the first level. */
 const activeSub = ref<HiddenItem | null>(null)
 const menuItemCount = computed(() =>
@@ -188,9 +190,11 @@ const menuItemCount = computed(() =>
 )
 
 // Reopening the menu must start at the first level, never on the language
-// list the user happened to open last time.
+// list the user happened to open last time. Opening also re-reads the labels:
+// a folded button's wording can change while it sits in the menu.
 watch(menuOpen, (open) => {
-  if (!open) activeSub.value = null
+  if (open) syncHiddenItems()
+  else activeSub.value = null
 })
 
 let stopDrag: (() => void) | null = null
@@ -318,7 +322,15 @@ function measure(): void {
     const total = widths.reduce((a, b) => a + b, 0) + gap * (kids.length - 1)
     const reserve = designPx(props.moreWidth) + gap
     if (total > availableWidth) {
-      const available = Math.max(0, availableWidth - reserve)
+      // `reserve` must be subtracted FIRST and the per-button loop runs on the
+      // remainder. This bar can legitimately end up narrower than one button +
+      // the "more" button (the git toolbar lets the pickers keep their names
+      // and folds EVERY button) — computing `available` as a floor-at-zero
+      // width lied to the loop, which then kept a button that does not fit and
+      // squeezed the "more" button itself out of the bar. When not even one
+      // button + "more" fits, fold everything: the menu is the only affordance
+      // left, and it is the one the user asked for ("buttons first to go").
+      const available = availableWidth - reserve
       let used = 0
       visibleCount = 0
       for (let i = 0; i < kids.length; i++) {
@@ -327,8 +339,11 @@ function measure(): void {
         used += add
         visibleCount++
       }
-      // At least one button stays: a row of only "more" is useless.
-      visibleCount = Math.max(1, visibleCount)
+      // At least one button stays — but only when it actually fits TOGETHER
+      // with the "more" button. A row of only "more" is not useless, it is the
+      // fold-everything state; a row with a button but NO "more" is, because
+      // the folded actions are then unreachable.
+      if (available >= designPx(props.moreWidth) && visibleCount === 0) visibleCount = 1
     }
     // Hysteresis on the fold boundary.
     //
@@ -393,29 +408,47 @@ function measure(): void {
     lastFoldCount = visibleCount
   }
   const hidden = kids.slice(visibleCount)
+  hiddenEls = hidden
+  syncHiddenItems()
 
   pinned.forEach(({ el, prev }) => { el.style.flex = prev })
 
-  // ── 2. Menu items + scroll affordances ──
-  // The menu entry's text is the button's own `title` / `aria-label`: with no
-  // visible label anywhere, that is the only place the wording lives, and the
-  // menu is where the user needs it spelled out.
-  hiddenItems.value = hidden
+  updateScrollState()
+}
+
+/**
+ * Rebuild the menu rows from the folded buttons.
+ *
+ * The menu entry's text is the button's own `title` / `aria-label`: with no
+ * visible label anywhere, that is the only place the wording lives. That
+ * wording can change while the button is folded (a toggle that says "expand
+ * all" and later "collapse all"), so the rows cannot be a snapshot taken at
+ * the last measure — they are re-read whenever the menu opens and whenever a
+ * folded button's title/disabled state changes.
+ */
+function syncHiddenItems(): void {
+  const next = hiddenEls
     .filter(el => el.getAttribute('title') || el.getAttribute('aria-label'))
     .map((el, i) => {
-    const children = props.submenu?.(el) || undefined
-    return {
-      key: i,
-      label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
-      iconHtml: el.querySelector('svg')?.outerHTML || '',
-      disabled: (el as HTMLButtonElement).disabled === true,
-      run: () => el.click(),
-      ...(children && children.length > 0 ? { children } : {}),
-    }
+      const children = props.submenu?.(el) || undefined
+      return {
+        key: i,
+        label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
+        iconHtml: el.querySelector('svg')?.outerHTML || '',
+        disabled: (el as HTMLButtonElement).disabled === true,
+        run: () => el.click(),
+        ...(children && children.length > 0 ? { children } : {}),
+      }
+    })
+  // Skip the assignment when nothing visible changed: the attribute observer
+  // fires on every Vue patch of these buttons, and rewriting the array would
+  // re-render the open menu for nothing.
+  const unchanged = next.length === hiddenItems.value.length && next.every((item, i) => {
+    const prev = hiddenItems.value[i]
+    return item.label === prev.label && item.iconHtml === prev.iconHtml && item.disabled === prev.disabled
   })
+  if (!unchanged) hiddenItems.value = next
   if (hiddenItems.value.length === 0 && !props.alwaysMore) menuOpen.value = false
-
-  updateScrollState()
 }
 
 function updateScrollState(): void {
@@ -530,6 +563,16 @@ onMounted(() => {
   if (typeof MutationObserver !== 'undefined' && rootRef.value) {
     childObserver = new MutationObserver(() => schedule())
     childObserver.observe(rootRef.value, { childList: true })
+    // A folded button's title / disabled state can change while it is out of
+    // sight; the open menu must follow instead of keeping the old wording.
+    labelObserver = new MutationObserver(() => {
+      if (hiddenEls.length) syncHiddenItems()
+    })
+    labelObserver.observe(rootRef.value, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['title', 'aria-label', 'disabled'],
+    })
   }
 })
 
@@ -538,6 +581,8 @@ onBeforeUnmount(() => {
   observer = null
   childObserver?.disconnect()
   childObserver = null
+  labelObserver?.disconnect()
+  labelObserver = null
   if (frame) cancelAnimationFrame(frame)
   stopDrag?.()
   stopDrag = null
@@ -552,13 +597,20 @@ onBeforeUnmount(() => {
 // not work either: reading the DOM inside the getter tracks nothing reactive.
 // A MutationObserver is what actually sees the slot content change.
 let childObserver: MutationObserver | null = null
+let labelObserver: MutationObserver | null = null
 </script>
 
 <style scoped>
 .ab {
   display: flex;
   align-items: center;
-  min-width: 0;
+  /* No `min-width` here — not even `auto`. Any value on this scoped rule
+     outranks the shared per-size floors in web/css/components.css
+     (`.ab--header` / `.ab--bar` declare "one button + the more button"), so a
+     literal here silently disabled that floor: measured on a 390px phone, the
+     git toolbar's ActionBar shrank to 55px and the whole row of buttons was
+     pushed out of the panel. The default (no declaration) is `auto`, which is
+     exactly what the custom-size bars want, and the size-class floors win. */
   overflow: hidden;
 }
 /* Right-aligned bars (detail headers) hug the trailing edge; the "more" button

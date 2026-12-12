@@ -453,7 +453,7 @@ import { gateScriptVarsFor } from '@/utils/gateScriptVars'
 import { humanizeCron } from '@/utils/format.ts'
 import '@/assets/modal-footer-btn.css'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps({
   mode: { type: String, default: 'create' },  // 'create' | 'edit'
@@ -722,7 +722,18 @@ const presets = computed(() => [
   { value: 'monthly', label: t('task.form.presets.monthly') },
 ])
 
-const weekdayLabels = computed(() => t('task.form.weekdays'))
+// Weekday labels are written out here rather than read from the locale table.
+// `@intlify/unplugin-vue-i18n` compiles array messages at build time, so
+// `tm('task.form.weekdays')` yields node objects in the shipped bundle while
+// unit tests (no plugin) see plain strings — the app then renders
+// `{"t":0,...}` / `[object Object]` for every button. Same trap recorded in
+// `utils/format.ts` (`cron.weekdayNames`). Seven short literals are cheaper
+// than a lookup that behaves differently in tests and in production.
+const WEEKDAY_LABELS = {
+  zh: ['日', '一', '二', '三', '四', '五', '六'],
+  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+}
+const weekdayLabels = computed(() => WEEKDAY_LABELS[locale.value === 'zh' ? 'zh' : 'en'])
 
 const preset = ref('daily')
 const minute = ref(0)

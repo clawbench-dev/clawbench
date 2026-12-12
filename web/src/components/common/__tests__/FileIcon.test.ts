@@ -3,7 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import FileIcon from '../FileIcon.vue'
 
 vi.mock('@/utils/materialIcons', () => ({
+  getFileIconUrlSync: () => undefined,
   getFileIconUrl: (path: string) => Promise.resolve(`/icons/${path}.svg`),
+  getFolderIconUrlSync: () => undefined,
   getFolderIconUrl: (path: string, open: boolean) => Promise.resolve(`/icons/folder-${open ? 'open' : 'closed'}-${path}.svg`),
 }))
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -663,6 +664,106 @@ func TestBashTool_ReportsARealTimeout(t *testing.T) {
 	}
 }
 
+// TestBashTool_TimeoutKillsTheWholeTree pins the failure that made the
+// per-command timeout look like it did not exist.
+//
+// `npm`, `go` and `curl` are CHILDREN of the shell. Killing the shell left them
+// running with the stdout pipe still open, so Wait kept reading a pipe that
+// never reached EOF and the call ran for the child's whole lifetime — real
+// sessions produced 15- to 28-minute tool calls under a 120-second or
+// 300-second budget, all of them reported to the model as a success.
+func TestBashTool_TimeoutKillsTheWholeTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell")
+	}
+	env, _ := newEnv(t)
+	env.CommandTimeoutSec = 1
+
+	start := time.Now()
+	res := mustRun(t, BashTool{}, env, map[string]any{"command": "sleep 60 & wait"})
+	elapsed := time.Since(start)
+
+	// The budget plus the bounded pipe wait. Ten seconds of slack proves the
+	// child was killed with the shell rather than waited out.
+	if elapsed > 10*time.Second {
+		t.Fatalf("the timeout must kill the shell AND its child, took %v", elapsed)
+	}
+	if !res.IsError || !strings.Contains(res.Text, "timed out") {
+		t.Fatalf("a real timeout must be reported as an error, got %q", res.Text)
+	}
+}
+
+// TestBashTool_DetachedHolderDoesNotOutlastTheTimeout pins the case the process
+// group kill cannot reach: a descendant that left the group (setsid) keeps the
+// write end of the pipe, so killing the group does not give Wait its EOF.
+//
+// This is the shape of a long tool call under a short budget: the command was
+// killed on time, but the call still waited for the surviving descendant. The
+// wait is now bounded by cancelWaitDelay.
+func TestBashTool_DetachedHolderDoesNotOutlastTheTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell")
+	}
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is not available")
+	}
+	env, _ := newEnv(t)
+	env.CommandTimeoutSec = 1
+
+	start := time.Now()
+	res := mustRun(t, BashTool{}, env, map[string]any{
+		"command": "setsid sh -c 'sleep 30' & sleep 60",
+	})
+	elapsed := time.Since(start)
+
+	// 1 s budget + cancelWaitDelay, with room for a loaded CI machine.
+	if elapsed > 10*time.Second {
+		t.Fatalf("a detached pipe holder must not hold the call past the timeout, took %v", elapsed)
+	}
+	if !res.IsError || !strings.Contains(res.Text, "timed out") {
+		t.Fatalf("a real timeout must be reported as such, got %q", res.Text)
+	}
+}
+
+// TestBashTool_DelayedChildIsNotReportedAsATimeout pins the classification.
+//
+// A command inside its budget can leave a background child holding the pipes;
+// the deadline may then elapse WHILE Wait is still waiting for them. Reading
+// ctx.Err() alone called that "timed out and was killed" about a command that
+// had finished fine and was never killed. The note must stay the background
+// one, and it must say how long the call actually took.
+func TestBashTool_DelayedChildIsNotReportedAsATimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell")
+	}
+	env, _ := newEnv(t)
+	env.CommandTimeoutSec = 1
+
+	start := time.Now()
+	res := mustRun(t, BashTool{}, env, map[string]any{"command": "sleep 3 & echo started"})
+	elapsed := time.Since(start)
+
+	if strings.Contains(res.Text, "timed out") {
+		t.Fatalf("the command itself never timed out, got %q", res.Text)
+	}
+	if res.IsError {
+		t.Fatalf("a command that printed and exited cleanly is not an error, got %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "background process") {
+		t.Fatalf("the note must explain the wait, got %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "returned after") {
+		t.Fatalf("the note must say how long the call took, got %q", res.Text)
+	}
+	// The pipe wait is either the half-budget bound or the 3 s the child holds
+	// the pipes, whichever ends first — the point is only that Wait did wait,
+	// so the deadline elapsed while it was waiting rather than during the
+	// command.
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("precondition: the pipe wait should have lasted a moment, took %v", elapsed)
+	}
+}
+
 // TestBashWaitDelayIsBoundedByTheTimeout pins the pipe-wait bound.
 //
 // It is capped by the command's own budget so a 2 s budget is not extended by a
@@ -885,5 +986,34 @@ func TestBoundedOutputPassesSmallOutputThrough(t *testing.T) {
 	}
 	if got := w.String(); got != "hello world" {
 		t.Fatalf("small output must pass through unchanged, got %q", got)
+	}
+}
+
+// resolveTimeout is the whole precedence rule for a bash call's budget. It was
+// lifted out of Run to keep that function's complexity in bounds, so the rule
+// itself is pinned here: a per-call timeout is an explicit instruction and must
+// beat the environment default, and an unconfigured env must not turn into a
+// zero-second (instantly-killed) command.
+func TestResolveTimeout(t *testing.T) {
+	cases := []struct {
+		name       string
+		argTimeout int
+		envTimeout int
+		want       int
+	}{
+		{"the call's own timeout wins", 5, 30, 5},
+		{"the env default applies when the call did not ask", 0, 30, 30},
+		{"a negative per-call value is not a timeout", -1, 30, 30},
+		{"both unset falls back to 120", 0, 0, 120},
+		{"a negative env is treated as unset", 0, -5, 120},
+		{"a zero env with a per-call value still honors the call", 7, 0, 7},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := resolveTimeout(c.argTimeout, c.envTimeout); got != c.want {
+				t.Fatalf("resolveTimeout(%d, %d) = %d, want %d",
+					c.argTimeout, c.envTimeout, got, c.want)
+			}
+		})
 	}
 }

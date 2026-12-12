@@ -108,3 +108,62 @@ func TestACPMcpServersForSession_NilAgent(t *testing.T) {
 	require.Nil(t, conn.mcpServersForSession())
 	require.Empty(t, conn.mcpPolicyVersion())
 }
+
+// mcpServersForSession 走 ResolveMCPServers 统一策略：内置 clawbench 是虚拟服务，
+// all 策略含它；selected 勾了才含；selected 没勾不含；none 不含。
+func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
+	const id = "acp-inject-builtin-test"
+	origDataDir := model.DataDir
+	model.DataDir = t.TempDir()
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	origAgent, had := model.Agents[id]
+	model.Agents[id] = &model.Agent{ID: id, Backend: "codebuddy"}
+	t.Cleanup(func() {
+		model.DataDir = origDataDir
+		if had {
+			model.Agents[id] = origAgent
+		} else {
+			delete(model.Agents, id)
+		}
+		model.PublishMCPSnapshot(model.MCPConfig{})
+	})
+	model.PublishMCPSnapshot(model.MCPConfig{}) // 全局里没有同名服务
+	// ai 包不 import mcpserver，生产里的 provider 由 mcpserver.init() 注册；
+	// 单测二进制里没有它，这里注册一个桩。
+	model.RegisterBuiltinServer(func() (model.MCPServer, bool) {
+		return model.MCPServer{Name: model.BuiltinMCPServerName, Transport: model.MCPTransportStdio, Command: "clawbench"}, true
+	})
+	t.Cleanup(func() {
+		model.RegisterBuiltinServer(func() (model.MCPServer, bool) { return model.MCPServer{}, false })
+	})
+
+	names := func(servers []acp.McpServer) []string {
+		var out []string
+		for _, s := range servers {
+			switch {
+			case s.Stdio != nil:
+				out = append(out, s.Stdio.Name)
+			case s.Http != nil:
+				out = append(out, s.Http.Name)
+			case s.Sse != nil:
+				out = append(out, s.Sse.Name)
+			}
+		}
+		return out
+	}
+	conn := &ACPConn{agent: model.Agents[id]}
+
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll}
+	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "all 策略含内置服务")
+
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"other"}}
+	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 未勾选不含")
+
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{model.BuiltinMCPServerName}}
+	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 勾选后含")
+
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyNone}
+	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "none 不含")
+}

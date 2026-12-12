@@ -7,6 +7,10 @@ function setNative(obj: unknown) {
 
 afterEach(() => {
   delete (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+  // The Android reconnect path parks a callback on window; a leftover one would
+  // answer the NEXT test's reconnect with a stale value.
+  delete (window as unknown as { __clawbenchReconnectResult?: unknown }).__clawbenchReconnectResult
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -49,17 +53,54 @@ describe('clawbenchNative bridge wrapper', () => {
     expect(await reconnectTunnel()).toBe(true)
   })
 
+  // The Android path: reconnectTunnelAsync returns nothing and the answer
+  // arrives later through a global callback. The test must not depend on WHEN
+  // that callback fires — a real 5ms timeout loses the race whenever the
+  // machine is busy, which is what made this case fail only in a full run.
+  //
+  // Fake timers make the timing deterministic: the bridge schedules the
+  // callback on a timer, and the test advances the clock instead of sleeping.
+  // Note the order the implementation uses — reconnectTunnel CALLS the bridge
+  // first and installs the callback afterwards, so the callback cannot be
+  // invoked from inside the bridge call.
   it('reconnectTunnel resolves via Android-style global callback', async () => {
-    const native = {
-      reconnectTunnelAsync: () => {
-        setTimeout(() => {
-          const cb = (window as unknown as { __clawbenchReconnectResult?: (v: boolean) => void }).__clawbenchReconnectResult
-          cb?.(true)
-        }, 5)
-      },
+    vi.useFakeTimers()
+    try {
+      const native = {
+        reconnectTunnelAsync: () => {
+          setTimeout(() => {
+            const cb = (window as unknown as {
+              __clawbenchReconnectResult?: (v: boolean) => void
+            }).__clawbenchReconnectResult
+            cb?.(true)
+          }, 5)
+        },
+      }
+      setNative(native)
+      const pending = reconnectTunnel()
+      // Past the 5ms the bridge scheduled, but before the 16s safety timeout.
+      await vi.advanceTimersByTimeAsync(10)
+      await expect(pending).resolves.toBe(true)
+    } finally {
+      vi.useRealTimers()
     }
-    setNative(native)
-    expect(await reconnectTunnel()).toBe(true)
+  })
+
+  it('reconnectTunnel gives up after the safety timeout when no callback arrives', async () => {
+    vi.useFakeTimers()
+    try {
+      setNative({ reconnectTunnelAsync: () => { /* never calls back */ } })
+      const pending = reconnectTunnel()
+      await vi.advanceTimersByTimeAsync(16000)
+      await expect(pending).resolves.toBe(false)
+      // The callback must be removed either way; a leftover one would answer a
+      // later reconnect with a stale result.
+      expect(
+        (window as unknown as Record<string, unknown>).__clawbenchReconnectResult,
+      ).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reconnectTunnel falls back to blocking reconnectTunnel', async () => {

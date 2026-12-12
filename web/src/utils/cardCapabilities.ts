@@ -33,6 +33,7 @@ export const CARD_CAPABILITIES = [
   'ai.ask',
   'notify.write',
   'card.read',
+  'net.fetch',
 ] as const
 
 export type CardCapability = (typeof CARD_CAPABILITIES)[number]
@@ -51,6 +52,30 @@ export interface CardCapabilities {
   notify: (title: string, body?: string) => Promise<unknown>
   /** card.read — the record behind an id-only card. */
   readRecord: () => Promise<unknown>
+  /**
+   * net.fetch — call a service the app declared in its manifest `outbound`.
+   *
+   * The card never supplies a URL: only the service name it declared. That is
+   * what keeps one app's card from reaching an address another app chose.
+   */
+  outbound: (service: string, options?: OutboundOptions) => Promise<OutboundResult>
+}
+
+/** One outbound call. `path` is appended to the declared prefix. */
+export interface OutboundOptions {
+  method?: string
+  path?: string
+  query?: Record<string, string | number | boolean>
+  headers?: Record<string, string>
+  body?: string
+}
+
+/** The raw reply. `body` is text — the platform never parses it. */
+export interface OutboundResult {
+  status: number
+  headers: Record<string, string>
+  body: string
+  truncated: boolean
 }
 
 export interface ReadFileResult {
@@ -133,6 +158,11 @@ export function createCardCapabilities(
     readRecord: async () => {
       require('card.read')
       return host.readCard()
+    },
+    // net.fetch
+    outbound: async (service: string, options: OutboundOptions = {}) => {
+      require('net.fetch')
+      return call('net.fetch', { service, ...options }) as Promise<OutboundResult>
     },
   }
 }

@@ -9,57 +9,75 @@
        Entries that cannot work are grayed out AND disabled rather than left
        tickable: a tick that silently does nothing is worse than a disabled one. -->
   <div class="agent-mcp">
+    <!-- App-provided agent: the MCP servers come from the app's manifest and
+         are fixed by it. Showing the global checklist would imply the user can
+         change them; the sync would overwrite the change on the next scan. -->
+    <template v-if="agent?.sourceApp">
+      <div class="agent-mcp__app-note">
+        {{ t('settings.items.agentAppManaged', { app: appName }) }}
+      </div>
+      <div v-if="appMcp.length === 0" class="agent-mcp__hint">
+        {{ t('settings.items.agentAppNoMcp') }}
+      </div>
+      <div v-else class="agent-mcp__app-list">
+        <div v-for="s in appMcp" :key="s.name" class="agent-mcp__app-row">
+          <span class="agent-mcp__name">{{ s.name }}</span>
+          <span class="agent-mcp__transport">{{ s.transport }}</span>
+        </div>
+      </div>
+    </template>
+    <template v-else>
     <div v-if="unsupportedBackend" class="agent-mcp__warn">
       <AlertCircle :size="13" />
       <span>{{ t('settings.items.mcpAgentUnsupported') }}</span>
     </div>
 
     <template v-else>
-      <div v-if="servers.length === 0" class="agent-mcp__hint">
-        {{ t('settings.items.mcpEmpty') }}
+      <!-- 列表里始终至少有一条内置服务，`servers` 不会为空，这里不再需要空态提示。
+           注意：这里**不能**再包一层裸 <template>——没有任何指令的 template 会被
+           编译成 HTML 原生 template 元素，其内容是惰性的（浏览器不渲染），
+           单选按钮和勾选列表会整块消失。单测按组件树找元素发现不了这个问题。 -->
+      <div class="agent-mcp__modes">
+        <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
+          <input
+            type="radio"
+            class="settings-item__choice"
+            name="agent-mcp-mode"
+            :value="opt.value"
+            :checked="mode === opt.value"
+            @change="setMode(opt.value)"
+          />
+          <span>{{ opt.label }}</span>
+        </label>
       </div>
 
-      <template v-else>
-        <div class="agent-mcp__modes">
-          <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
-            <input
-              type="radio"
-              class="settings-item__choice"
-              name="agent-mcp-mode"
-              :value="opt.value"
-              :checked="mode === opt.value"
-              @change="setMode(opt.value)"
-            />
-            <span>{{ opt.label }}</span>
-          </label>
-        </div>
-
-        <!-- The checklist only matters in `selected` mode; in `all` every entry
-             is enabled and in `none` none is, so showing checkboxes would imply
-             a control that does not exist. -->
-        <div v-if="mode === 'selected'" class="agent-mcp__list settings-scroll-list">
-          <label
-            v-for="srv in servers"
-            :key="srv.name"
-            class="agent-mcp__row"
-            :class="{ 'agent-mcp__row--off': !transportSupported(srv.transport) }"
-          >
-            <input
-              type="checkbox"
-              class="settings-item__choice"
-              :checked="selectedNames.includes(srv.name)"
-              :disabled="!transportSupported(srv.transport)"
-              @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="agent-mcp__name">{{ srv.name }}</span>
-            <span class="agent-mcp__transport">{{ srv.transport }}</span>
-            <span
-              v-if="!transportSupported(srv.transport)"
-              class="agent-mcp__note"
-            >{{ t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport }) }}</span>
-          </label>
-        </div>
-      </template>
+      <!-- The checklist only matters in `selected` mode; in `all` every entry
+           is enabled and in `none` none is, so showing checkboxes would imply
+           a control that does not exist. -->
+      <div v-if="mode === 'selected'" class="agent-mcp__list settings-scroll-list">
+        <label
+          v-for="srv in servers"
+          :key="srv.name"
+          class="agent-mcp__row"
+          :class="{ 'agent-mcp__row--off': !transportSupported(srv.transport) }"
+        >
+          <input
+            type="checkbox"
+            class="settings-item__choice"
+            :checked="selectedNames.includes(srv.name)"
+            :disabled="!transportSupported(srv.transport)"
+            @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"
+          />
+          <span class="agent-mcp__name">{{ srv.name }}</span>
+          <!-- 内置服务不落库、只在本组件里补出来，不能编辑/删除。 -->
+          <span v-if="srv.builtin" class="agent-mcp__badge">{{ t('settings.items.mcpBuiltIn') }}</span>
+          <span class="agent-mcp__transport">{{ srv.transport }}</span>
+          <span
+            v-if="!transportSupported(srv.transport)"
+            class="agent-mcp__note"
+          >{{ t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport }) }}</span>
+        </label>
+      </div>
 
       <div v-if="showsSlowStartHint" class="agent-mcp__hint agent-mcp__hint--warn">
         {{ t('settings.items.mcpAgentSlowStart') }}
@@ -70,6 +88,7 @@
         <span>{{ error }}</span>
       </div>
     </template>
+    </template>
   </div>
 </template>
 
@@ -78,6 +97,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useHostApps } from '@/composables/useHostApps'
 import { appLog } from '@/utils/appLog'
 
 interface AgentLike {
@@ -85,6 +105,8 @@ interface AgentLike {
   backend: string
   transport?: string
   mcpServers?: { mode?: string; names?: string[] }
+  /** Installed app that owns this agent; empty for ordinary agents. */
+  sourceApp?: string
   /**
    * Server-computed MCP facts for this agent's backend. They used to be three
    * hard-coded lists of backend ids here, which meant every new backend had to
@@ -98,18 +120,41 @@ interface AgentLike {
 interface McpServerLike {
   name: string
   transport: string
+  /** 内置服务（进程内实现，不落库），只用于在列表里补一条可选行。 */
+  builtin?: boolean
 }
+
+/** 与后端 internal/mcpserver 的 BuiltinServerName 保持一致。 */
+const BUILTIN_MCP_NAME = 'clawbench'
 
 const props = defineProps<{ agent: AgentLike | null }>()
 const { t } = useI18n()
 const { getServerValue, patchAgentField } = useSettingsConfig()
+const hostApps = useHostApps()
+
+const appName = computed(() => {
+  const id = props.agent?.sourceApp
+  if (!id) return ''
+  return hostApps.apps.value.find(a => a.id === id)?.name || id
+})
+
+/** The MCP servers the app's manifest gives this agent (read-only here). */
+const appMcp = computed(() => {
+  const id = props.agent?.sourceApp
+  if (!id) return []
+  return hostApps.apps.value.find(a => a.id === id)?.mcp ?? []
+})
 
 const error = ref('')
 const saving = ref(false)
 
 const servers = computed<McpServerLike[]>(() => {
   const raw = getServerValue('mcp.servers')
-  return Array.isArray(raw) ? (raw as McpServerLike[]) : []
+  const list = Array.isArray(raw) ? (raw as McpServerLike[]) : []
+  // 内置服务不落库，这里补一条让用户能像普通服务一样勾选。
+  // 用户若自己配了同名服务，则沿用用户那条（与后端「同名即覆盖」一致）。
+  if (list.some((s) => s.name === BUILTIN_MCP_NAME)) return list
+  return [...list, { name: BUILTIN_MCP_NAME, transport: 'stdio', builtin: true }]
 })
 
 /**
@@ -161,9 +206,13 @@ async function save(policy: { mode: string; names: string[] }) {
 }
 
 function setMode(next: string) {
-  // Keep the existing selection when switching to `selected`, so toggling away
-  // and back does not lose the user's ticks.
-  void save({ mode: next, names: selectedNames.value })
+  // 从「全部启用」切到「只选这几个」时，把当前全部服务预勾上：否则一按就变成
+  // 「一个都不选」，等于把所有 MCP（含内置那条）一起关掉。从「关闭」切过来
+  // 则保持空选——本来就是全关。
+  const names = next === 'selected' && mode.value === 'all'
+    ? servers.value.map((s) => s.name)
+    : selectedNames.value
+  void save({ mode: next, names })
 }
 
 function toggle(name: string, checked: boolean) {
@@ -210,6 +259,24 @@ watch(
 .agent-mcp__warn {
   color: var(--color-orange);
 }
+.agent-mcp__app-note {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  margin-bottom: var(--space-2);
+}
+.agent-mcp__app-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--dp));
+}
+.agent-mcp__app-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(5 * var(--dp)) 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
 .agent-mcp__error {
   color: var(--color-red);
 }
@@ -244,6 +311,13 @@ watch(
 }
 .agent-mcp__name {
   color: var(--text-primary);
+}
+.agent-mcp__badge {
+  font-size: var(--font-size-sm);
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
 }
 .agent-mcp__transport {
   font-size: var(--font-size-sm);

@@ -3,40 +3,51 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /**
- * 应用 iframe 的沙箱底线。
+ * 应用页面的运行方式。
  *
- * `allow-same-origin` 会让页面与主站同源：读得到登录态、发得出任意请求。
- * 现有那些预览组件（文件预览、drawio、excalidraw）全都带它，因为它们展示的
- * 是用户自己的文件；应用则不一样——它是"可能被别人写、可能被别人用"的东西。
+ * 这条测试以前钉的是"iframe 上不许加 allow-same-origin"。应用改成同页渲染之后，
+ * iframe 与它的沙箱属性都不存在了——那条约束不再是约束。
  *
- * 这条测试钉的是**不允许有人图省事把它加回来**。以后若真的需要放宽，必须先
- * 改这条测试，而改测试会让人看见"我在放宽什么"。
+ * 现在要钉的是**同页渲染的代价必须被写下来、兜底必须留着**：
+ * 拆掉跨源隔断换来了页面能同源发请求，也换来了"一个应用坏了会影响整个界面"。
+ * 后者只在有兜底时才可接受。
  */
 const FRAME = resolve(__dirname, '../../dock/HostAppFrame.vue')
 
-describe('HostAppFrame 沙箱', () => {
+describe('HostAppFrame 运行方式', () => {
   const source = readFileSync(FRAME, 'utf-8')
 
-  it('iframe 上不允许出现 allow-same-origin', () => {
-    const iframeTag = source.slice(source.indexOf('<iframe'), source.indexOf('/>', source.indexOf('<iframe')))
-    expect(iframeTag).not.toContain('allow-same-origin')
+  it('页面同页挂载，不再用 iframe', () => {
+    // 留着 iframe 会让"统一渲染方式"只统一一半：两套挂载路径就还是两套。
+    expect(source).not.toContain('<iframe')
   })
 
-  it('必须允许脚本，否则应用页面动不了', () => {
-    const iframeTag = source.slice(source.indexOf('<iframe'), source.indexOf('/>', source.indexOf('<iframe')))
-    expect(iframeTag).toContain('allow-scripts')
-  })
-
-  it('不允许弹窗：开了它，应用就能把 opener 交给外站页面', () => {
-    // 外站页面经 opener 发回的 postMessage，其 `source` 同样是这个 iframe 的
-    // 窗口，父侧按窗口身份认人的校验便形同虚设。
-    const iframeTag = source.slice(source.indexOf('<iframe'), source.indexOf('/>', source.indexOf('<iframe')))
-    expect(iframeTag).not.toContain('allow-popups')
-  })
-
-  it('页面地址走平台转发，不直连应用端口', () => {
+  it('页面地址走平台，不直连应用端口', () => {
     expect(source).toContain('hostAppURL')
-    // 应用端口只在本机，浏览器不该知道它。
     expect(source).not.toMatch(/127\.0\.0\.1:\d+|localhost:\d+/)
+  })
+
+  it('挂载失败要有兜底：不能让整个界面白掉', () => {
+    // 这条只做"结构存在"的粗查——真正的行为断言在
+    // HostAppFrame.brokenAndInject.test.ts 的「页面挂不出来的兜底」里：
+    // 那些用例会真的让 fetch 失败，然后断言屏幕上出现了提示和重试按钮。
+    //
+    // 为什么两条都要：只查源码字符串挡不住"变量赋值了但模板没渲染"——
+    // 这个 bug 真实发生过一次，当时这条字符串断言照样是绿的。
+    expect(source).toContain('mountError')
+    expect(source).toMatch(/v-if="[^"]*mountError/)
+  })
+
+  it('注入的样式与脚本必须能被收回去', () => {
+    // 同页渲染要往文档里插节点，卸载时不收就会越积越多（换应用、重建都插一遍）。
+    expect(source).toContain('clearInjectedNodes')
+  })
+
+  it('代价要写在代码里，别让后来人以为是遗漏', () => {
+    // 这是文档性断言（查注释里的词），故意保留：拆掉隔离的代价必须有记录，
+    // 否则下一个人会以为"既然能同页，那就是没问题"。
+    expect(source).toContain('卡死')
+    expect(source).toContain('白屏')
+    expect(source).toContain('登录态')
   })
 })

@@ -25,6 +25,19 @@
         :title="t('chat.actions.actionJump')">
         <MessagesSquare :size="14" />
       </button>
+      <!-- "Ask by the way": a side question answered from this conversation's
+           snapshot, without sending it to the agent or touching the transcript.
+           It sits on the everyday action row (rather than only during a reply)
+           because the question is just as useful after a finished answer ("what
+           did that paragraph mean?"). -->
+      <button class="chat-action-btn btw-entry-btn"
+        data-action="btw"
+        :disabled="!currentSessionId"
+        @click="askByTheWay"
+        :title="currentSessionId ? t('chat.btw.quickEntry') : t('chat.btw.quickEntryNoSession')"
+        :aria-label="t('chat.btw.quickEntry')">
+        <MessageCircleQuestion :size="14" />
+      </button>
       <!-- Archive is the destructive/terminal action on the session, so it is
            separated from the navigation buttons that precede it. -->
       <button class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
@@ -407,7 +420,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -453,6 +466,7 @@ import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFea
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
 import { useChatContext } from '@/composables/useChatContext'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
+import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
 import { useCompletionMenu } from '@/composables/useCompletionMenu'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
 import { useRecentFiles } from '@/composables/useRecentFiles'
@@ -1159,24 +1173,15 @@ function onUsagePopupUpdate(v) {
 //            (so `a@b` stays prose, but `请@某人` triggers); selecting
 //            attaches the file, removes the "@query" and keeps the menu open
 //            for multi-select.
-const clawbenchCommands = computed(() => {
-  return [
-    { key: '/cb-chatsearch', label: '/cb-chatsearch', description: t('chat.clawbenchCommand.chatsearchDesc') },
-    { key: '/cb-kbsearch', label: '/cb-kbsearch', description: t('chat.clawbenchCommand.kbsearchDesc') },
-    { key: '/cb-task', label: '/cb-task', description: t('chat.clawbenchCommand.taskDesc') },
-    { key: '/cb-todo', label: '/cb-todo', description: t('chat.clawbenchCommand.todoDesc') },
-    { key: '/cb-usage', label: '/cb-usage', description: t('chat.clawbenchCommand.usageDesc') },
-    { key: '/cb-user-guide', label: '/cb-user-guide', description: t('chat.clawbenchCommand.userGuideDesc') },
-    { key: '/cb-agent', label: '/cb-agent', description: t('chat.clawbenchCommand.agentDesc') },
-    { key: '/cb-mcp', label: '/cb-mcp', description: t('chat.clawbenchCommand.mcpDesc') },
-    { key: '/btw', label: '/btw', description: t('chat.clawbenchCommand.btwDesc') },
-  ]
-})
+// ClawBench 自己实现的斜杠命令（现在只剩 /btw；其余已改成 MCP 工具）。
+const clawbenchCommands = computed(() => [
+  { key: '/btw', label: '/btw', description: t('chat.clawbenchCommand.btwDesc') },
+])
 
 // ── /btw side question ──
-// "/btw <question>" is answered by ClawBench itself (the AI summary model) from
-// a compressed snapshot of the session — it never reaches the session's agent
-// and is never queued, so it stays available while the agent is busy.
+// "/btw <question>" is answered by ClawBench's built-in agent from a compressed
+// snapshot of the session — it never reaches the session's agent and is never
+// queued, so it stays available while the agent is busy.
 const BTW_PREFIX = '/btw'
 
 /** Returns the question text when text is a /btw invocation, else null. */
@@ -1185,6 +1190,30 @@ function parseBtwCommand(text) {
   if (trimmed === BTW_PREFIX) return ''
   if (trimmed.startsWith(BTW_PREFIX + ' ')) return trimmed.slice(BTW_PREFIX.length).trim()
   return null
+}
+
+/**
+ * Ask a side question from the toolbar button.
+ *
+ * The dialog collects the question; the result is handed to the SAME 'btw'
+ * event the "/btw <question>" command emits, so both entries share one server
+ * call, one anchor and one drawer. Available whether or not the agent is
+ * replying — a finished answer is just as likely to raise a question about it.
+ */
+async function askByTheWay() {
+  if (!props.currentSessionId) return
+  const question = await dialog.prompt(t('chat.btw.quickEntryPrompt'), {
+    title: t('chat.btw.title'),
+    placeholder: t('chat.btw.quickEntryPlaceholder'),
+    confirmText: t('chat.btw.quickEntryConfirm'),
+    // A side question is free text and often more than one line, so Enter
+    // inserts a newline and Ctrl/Cmd+Enter submits. A bare Enter used to submit,
+    // which made a second line impossible to type.
+    enterInsertsNewline: true,
+    hint: t('chat.btw.quickEntryHint'),
+  })
+  if (!question || !question.trim()) return
+  emit('btw', question.trim())
 }
 
 // The /btw request runs entirely in the background: the composer must stay
@@ -1870,6 +1899,13 @@ function onTextareaKeydown(e) {
  * one submitted with Enter).
  */
 function dispatchSend(text) {
+  // 超量正文统一在这里拦：发送按钮、Enter、快捷菜单都汇到这一个函数，分散在
+  // 各入口判断迟早会漏一条（Enter 就差点漏了）。
+  // 快捷命令（/btw …）本来就走文本协议、不是消息正文，不拦。
+  if (exceedsPasteLimit(text) && parseBtwCommand(text) === null) {
+    void confirmSendTooLarge()
+    return
+  }
   const btwQuestion = parseBtwCommand(text)
   if (btwQuestion !== null) {
     // A bare "/btw" carries no question; leave it in the input so the user can
@@ -2301,7 +2337,48 @@ function onPaste(e) {
         isPasteOver.value = false
       }, 200)
     })
+    return
   }
+
+  // 5. 纯文本超过阈值 → 询问是否转成附件。
+  //
+  // 「不拦截」不是选项：这条文本一旦成为消息正文，显示时会在整段上跑路径
+  // 标注并往 DOM 里插大量可点击标签，实测 30 万字符要 7 秒、3MB 单行会把
+  // 内存撑爆。附件走的是同一条上传通道，模型拿到的内容完全一样，只是不再
+  // 需要把它当正文渲染。
+  //
+  // 放在图片/文件分支之后：从浏览器或编辑器复制时，剪贴板往往同时带着
+  // text/html 和 text/plain 两份，先把真文件挑出去，再判文本。
+  const plainText = typeof clipboardData.getData === 'function'
+    ? clipboardData.getData('text/plain')
+    : ''
+  if (exceedsPasteLimit(plainText)) {
+    lastPasteTimestamp = now
+    if (e.cancelable) e.preventDefault()
+    if (typeof e.stopPropagation === 'function') e.stopPropagation()
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+    void confirmPasteToAttach(plainText)
+  }
+}
+
+/**
+ * 询问是否把一段超大文本转成附件，确认则直接上传。
+ *
+ * 取消就什么都不做：用户想直接发长文并在输入框里看到全文，是他的选择，
+ * 强转会把正常内容变成他不认识的附件。这也是量级阈值宁可定得保守
+ * （8 万字符）的原因——越界时先问，而不是先动手。
+ */
+async function confirmPasteToAttach(text) {
+  const ok = await dialog.confirm(
+    t('upload.pasteTooLargeMessage', { size: text.length.toLocaleString() }),
+    {
+      title: t('upload.pasteTooLargeTitle'),
+      confirmText: t('upload.pasteTooLargeConfirm'),
+      cancelText: t('upload.pasteTooLargeCancel'),
+    },
+  )
+  if (!ok) return
+  await uploadAndAttach([pastedTextToFile(text)])
 }
 
 function dataUrlToFile(dataUrl, filename) {
@@ -2424,6 +2501,31 @@ function handleSendClick() {
   } else {
     toggleQuickMenu()
   }
+}
+
+/**
+ * 发送前发现正文超量：问一次，确认则把这段正文清空并转成附件再发。
+ *
+ * 走 dispatchSend 而不是直接 emit('send', '')：快捷命令（/btw）等文本协议
+ * 分支必须与普通发送一致，否则「转附件」会绕开它们。
+ */
+async function confirmSendTooLarge() {
+  const text = inputText.value.trim()
+  const ok = await dialog.confirm(
+    t('upload.pasteTooLargeMessage', { size: text.length.toLocaleString() }),
+    {
+      title: t('upload.pasteTooLargeTitle'),
+      confirmText: t('upload.pasteTooLargeConfirm'),
+      cancelText: t('upload.pasteTooLargeCancel'),
+    },
+  )
+  if (!ok) return
+  await uploadAndAttach([pastedTextToFile(text)])
+  // 附件已经挂上去了，正文必须清掉——否则用户会发出「全文 + 附件」两份。
+  // 草稿同清，不然重进会话这段巨文本又回来了。
+  if (props.currentSessionId) deleteChatDraft(props.currentSessionId)
+  inputText.value = ''
+  emit('send', '')
 }
 
 // — Quick-send actions →

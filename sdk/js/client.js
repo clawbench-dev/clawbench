@@ -8,13 +8,14 @@
  *     const result = await window.clawbench.invoke('file.read', { path: 'a.md' })
  *   </script>
  *
- * 为什么应用页面不能自己 fetch：它跑在不带 allow-same-origin 的沙箱 iframe 里，
- * 文档 origin 是 opaque（"null"）。在浏览器看来，页面里任何请求都是跨站：
- * 预检被鉴权中间件拒掉、响应也没有 CORS 头，结果统一是
- * "TypeError: Failed to fetch"。这不是网络问题，是沙箱的必然结果。
+ * 应用页面与主界面**同页运行**（不再放在隔离的 iframe 里），所以这段脚本直接
+ * 发同源请求，不再经父页面转交。
  *
- * 所以页面把"我要请求这个路径"交给父页面（平台界面），父页面用平台自己的同源
- * 身份发出去，再把结果原样送回来。这段脚本就是协议的另一半。
+ * 但**应用仍然只应该经这段脚本调平台**，不要自己 `fetch('/api/...')`：
+ *  - 平台改一个接口的字段名，经 SDK 调的应用不受影响，裸 fetch 的会静默失效；
+ *  - 清单的能力白名单是加在能力入口上的，绕过它就等于没有白名单；
+ *  - 出站地址写在清单里、由平台按名字查，裸 fetch 外部地址绕过了那张表。
+ * 规则写在 `hosted-apps-dev/AGENTS.md`，靠约定，没有机制拦截。
  *
  * 这段文件同时是 npm 包 `@xulongzhe/clawbench-app-sdk` 的浏览器入口，和平台内置的那份
  * 逐字节相同（仓库里有测试盯着，见 internal/handler/appclient）。
@@ -25,126 +26,162 @@
   var KEY = '__clawbenchHostApp'
   /**
    * 拖拽载荷的 MIME 类型，和主界面 `web/src/utils/itemDrag.ts` 里的
-   * ITEM_DRAG_MIME 是同一份契约（页面在 iframe 里，import 不到那边）。
+   * ITEM_DRAG_MIME 是同一份契约。
    */
   var ITEM_DRAG_MIME = 'application/x-clawbench-item'
   var TIMEOUT_MS = 60000
-  var seq = 0
-  var pending = {}
-  /** 正在进行的流式请求：id → { onDelta, finish }。 */
-  var streams = {}
-  /** 最近一次从父页面收到的宿主环境（主题/语言/缩放）。 */
+  /** 最近一次从宿主收到的环境（主题/语言/缩放）。 */
   var contextValue = null
   var contextHandlers = []
   /** 数据可能变了的订阅者（AI 每轮结束、或同一应用的其它视图改过数据）。 */
   var dataHandlers = []
 
-  /** 父页面；被当普通网页直接打开时返回 null。 */
-  function host() {
-    return window.parent && window.parent !== window ? window.parent : null
-  }
+  /**
+   * 本应用在平台上的地址前缀。
+   *
+   * 页面是从 `/api/apps/<id>/ui/` 发出来的，所以取路径里的第二段就是应用 id。
+   * 拿不到 id（比如有人把页面单独拷出来用浏览器打开）时返回 null，
+   * 此时所有平台调用都会给一句说得清的错误，而不是发到一个不存在的地址上。
+   */
+  var appBase = (function () {
+    // 同页渲染之后页面是被**注入主文档**的，location 还是主界面的地址
+    // （`/`），从路径里解析不出应用 id。平台在挂载每个应用前把 id 写进
+    // `window.__clawbenchAppId`，优先用它。
+    var injected = window.__clawbenchAppId
+    if (typeof injected === 'string' && injected) {
+      return '/api/apps/' + encodeURIComponent(injected) + '/'
+    }
+    // 回退：页面确实是从 /api/apps/<id>/ui/ 单独打开的（调试、旧版 iframe）。
+    var m = /^\/api\/apps\/([^/]+)\//.exec(window.location.pathname || '')
+    return m ? '/api/apps/' + m[1] + '/' : null
+  })()
 
-  function noHostError() {
+  function notHostedError() {
     return new Error(
-      'clawbench: this page is not running inside the ClawBench app frame, so it cannot reach the platform',
+      'clawbench: this page is not being served by ClawBench (it should be at /api/apps/<id>/ui/), so it cannot reach the platform',
     )
   }
 
-  function send(payload) {
-    var target = host()
-    if (!target) return Promise.reject(noHostError())
-
-    var id = 'r' + ++seq
-    var promise = new Promise(function (resolve, reject) {
-      var timer = setTimeout(function () {
-        delete pending[id]
-        reject(new Error('clawbench: request timed out'))
-      }, TIMEOUT_MS)
-      pending[id] = function (msg) {
-        clearTimeout(timer)
-        resolve(msg)
-      }
-    })
-
-    payload[KEY] = 'request'
-    payload.id = id
-    try {
-      target.postMessage(payload, '*')
-    } catch (err) {
-      delete pending[id]
-      return Promise.reject(err)
-    }
-    return promise
+  /** 把一次失败响应变成带 status/body 的 Error，文案按三层优先级取。 */
+  function toError(status, bodyText, parsed) {
+    var err = new Error(errorMessageOf(status, parsed, bodyText))
+    err.status = status
+    err.body = parsed !== undefined ? parsed : bodyText
+    return err
   }
 
-  window.addEventListener('message', function (ev) {
-    var data = ev.data
-    if (!data) return
-    if (data[KEY] === 'context') {
-      contextValue = data.context || null
-      for (var i = 0; i < contextHandlers.length; i++) contextHandlers[i](contextValue)
-      return
+  /**
+   * 从一次失败响应里取出"给人看的"那句话。
+   *
+   * 三层优先级：响应体的 error 字段（平台接口的正常错误形状）→ body 里的
+   * message → `HTTP <code>`。
+   *
+   * 只取最后一层是不够的：应用自己的后端回 `{"error":"项目里没有 TODO.md…"}`
+   * 时，用户界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了。
+   */
+  function errorMessageOf(status, parsed, text) {
+    if (parsed && typeof parsed.error === 'string' && parsed.error) return parsed.error
+    if (parsed && typeof parsed.message === 'string' && parsed.message) return parsed.message
+    if (typeof text === 'string' && text) return text
+    return 'HTTP ' + status
+  }
+
+  /** 读响应体：优先当 JSON，读不成就是原文。 */
+  function readBody(res) {
+    return res.text().then(function (text) {
+      var parsed
+      if (text) {
+        try {
+          parsed = JSON.parse(text)
+        } catch (err) {
+          parsed = undefined
+        }
+      }
+      return { text: text, parsed: parsed }
+    })
+  }
+
+  /**
+   * 发一次请求。路径相对于本应用的前缀：
+   *   - 'invoke' 是平台的能力代发入口（清单里声明过才放行）；
+   *   - 'api/...' 是这个应用自己的后端；
+   *   - '_upload' 是图片上传入口。
+   *
+   * 前导斜杠会被吃掉：`'/api/todos'` 与 `'api/todos'` 等价。
+   *
+   * 为什么要容错而不是只认一种：写成 `'/api/todos'` 是很自然的手感（看起来像
+   * 绝对路径），但拼上去会变成 `/api/apps/x//api/todos`——双斜杠会走到平台的
+   * 别处，症状是 405，且报错里看不出是斜杠的问题。让两种写法都对，比在文档里
+   * 反复强调一种更可靠。
+   */
+  function send(method, path, body, options) {
+    if (!appBase) return Promise.reject(notHostedError())
+
+    var init = { method: method || 'GET', credentials: 'same-origin', headers: {} }
+    var signal = options && options.signal
+
+    if (body && typeof body.file !== 'undefined') {
+      // multipart：不能自己设 Content-Type，边界由浏览器生成。
+      var form = new FormData()
+      form.append('file', body.file, body.filename || 'file')
+      init.body = form
+      init.method = 'POST'
+    } else if (body !== undefined && body !== null) {
+      init.headers['Content-Type'] = 'application/json'
+      init.body = JSON.stringify(body)
     }
-    if (data[KEY] === 'dataChanged') {
-      for (var k = 0; k < dataHandlers.length; k++) dataHandlers[k]()
-      return
+
+    var controller = null
+    if (typeof AbortController !== 'undefined') {
+      controller = new AbortController()
+      if (signal) {
+        if (signal.aborted) {
+          controller.abort()
+        } else if (signal.addEventListener) {
+          signal.addEventListener('abort', function () {
+            controller.abort()
+          })
+        }
+      }
+      init.signal = controller.signal
     }
-    if (data[KEY] === 'streamChunk') {
-      var stream = streams[data.id]
-      if (stream && stream.onDelta && typeof data.text === 'string' && data.text) stream.onDelta(data.text)
-      return
+
+    var timer = null
+    if (!signal) {
+      // 有 AbortSignal 时不设总超时：流式回答的时长由服务端预算控制。
+      timer = setTimeout(function () {
+        if (controller) controller.abort()
+      }, TIMEOUT_MS)
     }
-    if (data[KEY] === 'streamEnd') {
-      var ending = streams[data.id]
-      if (ending) ending.finish(data)
-      return
-    }
-    if (data[KEY] !== 'response' || typeof data.id !== 'string') return
-    var done = pending[data.id]
-    if (!done) return
-    delete pending[data.id]
-    done(data)
-  })
+
+    var rel = String(path == null ? '' : path).replace(/^\/+/, '')
+    return fetch(appBase + rel, init).then(
+      function (res) {
+        if (timer) clearTimeout(timer)
+        return readBody(res).then(function (read) {
+          if (!res.ok) throw toError(res.status, read.text, read.parsed)
+          return read.parsed !== undefined ? read.parsed : read.text
+        })
+      },
+      function (err) {
+        if (timer) clearTimeout(timer)
+        if (err && err.name === 'AbortError') {
+          var abort = new Error('clawbench: request aborted')
+          abort.name = 'AbortError'
+          throw abort
+        }
+        throw err
+      },
+    )
+  }
 
   /**
    * 发一次请求。路径相对于本应用的前缀：
    *   - 纯前端应用只允许 'invoke'（平台的能力代发入口）；
    *   - 带后台的应用可以访问自己的任意接口，例如 'api/self'。
    */
-  /**
-   * 从一次失败响应里取出"给人看的"那句话。
-   *
-   * 三层优先级：传输层的 error（连不上、路径不合法等，父页面直接给的）→
-   * 响应体的 error 字段（平台接口的正常错误形状）→ `HTTP <code>`。
-   *
-   * 只取第一层是不够的：应用自己的后端回 `{"error":"项目里没有 TODO.md…"}` 时
-   * msg.error 是空的，用户界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了。
-   */
-  function errorMessage(msg) {
-    if (msg && typeof msg.error === 'string' && msg.error) return msg.error
-    var body = msg && msg.body
-    if (typeof body === 'string' && body) return body
-    if (body && typeof body === 'object') {
-      if (typeof body.error === 'string' && body.error) return body.error
-      if (typeof body.message === 'string' && body.message) return body.message
-    }
-    return 'HTTP ' + (msg && msg.status)
-  }
-
-  function request(method, path, body) {
-    return send({
-      method: method || 'GET',
-      path: String(path || ''),
-      body: body,
-    }).then(function (msg) {
-      if (!msg.ok) {
-        var err = new Error(errorMessage(msg))
-        err.status = msg.status
-        err.body = msg.body
-        throw err
-      }
-      return msg.body
-    })
+  function request(method, path, body, options) {
+    return send(method || 'GET', String(path || ''), body, options)
   }
 
   function abortError() {
@@ -160,61 +197,58 @@
    * 取消。取消会同时通知父页面中止上游请求，不是“只是不再听了”。
    */
   function requestStream(method, path, body, onDelta, options) {
-    var target = host()
-    if (!target) return Promise.reject(noHostError())
+    if (!appBase) return Promise.reject(notHostedError())
 
-    var id = 's' + ++seq
+    var merged = {}
+    if (body && typeof body === 'object') {
+      for (var key in body) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) merged[key] = body[key]
+      }
+    }
+    merged.stream = true
+
     var signal = options && options.signal
-    return new Promise(function (resolve, reject) {
-      var settled = false
-      function cleanup() {
-        delete streams[id]
-        if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort)
-      }
-      function onAbort() {
-        if (settled) return
-        target.postMessage({ __clawbenchHostApp: 'streamCancel', id: id }, '*')
-      }
-      streams[id] = {
-        onDelta: typeof onDelta === 'function' ? onDelta : null,
-        finish: function (msg) {
-          if (settled) return
-          settled = true
-          cleanup()
-          if (msg.ok) {
-            resolve({
-              text: msg.text || '',
-              truncated: !!msg.truncated,
-              finishReason: msg.finishReason || '',
-            })
-            return
-          }
-          var err = new Error(errorMessage(msg))
-          err.status = msg.status
-          err.aborted = !!msg.aborted
-          reject(err)
-        },
-      }
-      if (signal) {
-        if (signal.aborted) {
-          cleanup()
-          reject(abortError())
-          return
+    return request(method || 'POST', String(path || ''), merged, { signal: signal }).then(function (result) {
+      // 平台对 stream:true 返回的是 SSE 文本；fetch 已经把整段读完了，
+      // 这里把帧拆开交给 onDelta，最后返回 done 帧里的完整结果。
+      var text = typeof result === 'string' ? result : ''
+      var done = { text: '', truncated: false, finishReason: '' }
+      var frames = text.split('\n\n')
+      for (var i = 0; i < frames.length; i++) {
+        var frame = frames[i]
+        if (!frame) continue
+        var event = ''
+        var dataLines = []
+        var lines = frame.split('\n')
+        for (var j = 0; j < lines.length; j++) {
+          var line = lines[j]
+          if (line.indexOf('event:') === 0) event = line.slice(6).trim()
+          else if (line.indexOf('data:') === 0) dataLines.push(line.slice(5).trim())
         }
-        signal.addEventListener('abort', onAbort)
+        if (!dataLines.length) continue
+        var payload
+        try {
+          payload = JSON.parse(dataLines.join('\n'))
+        } catch (err) {
+          continue
+        }
+        if (event === 'delta') {
+          if (typeof onDelta === 'function' && typeof payload.text === 'string' && payload.text) {
+            onDelta(payload.text)
+          }
+        } else if (event === 'done') {
+          done = {
+            text: payload.text || '',
+            truncated: !!payload.truncated,
+            finishReason: payload.finishReason || '',
+          }
+        } else if (event === 'error') {
+          var err = new Error(payload.error || 'stream failed')
+          err.status = payload.status
+          throw err
+        }
       }
-      try {
-        target.postMessage({
-          __clawbenchHostApp: 'stream',
-          id: id,
-          method: method || 'POST',
-          path: String(path || ''),
-          body: body,
-        }, '*')
-      } catch (err) {
-        cleanup()
-        reject(err)
-      }
+      return done
     })
   }
 
@@ -225,6 +259,35 @@
     },
 
     /**
+     * 调一个外部服务。需要清单里声明 `net.fetch`，并在清单的 `outbound`
+     * 里为它写一条地址声明。
+     *
+     * 这里只能报**服务名**，报不出地址——地址由清单定死，所以一个应用
+     * 往哪里发数据是可以事先看清楚的。
+     *
+     *   const r = await clawbench.outbound('weather', {
+     *     method: 'GET', path: 'now', query: { city: 'beijing' },
+     *   })
+     *   // r: {status, headers, body, truncated}
+     *
+     * `body` 永远是**原始文本**，平台不解析它。把它当 HTML 塞进页面的风险
+     * 由调用方自己承担。
+     *
+     * 凭证（如 `Authorization`）要自己带，且必须先写进清单的 `headers` 白名单。
+     * 平台不保存、不注入任何凭证。
+     */
+    outbound: function (service, options) {
+      var opts = options || {}
+      var payload = { service: service }
+      if (opts.method) payload.method = opts.method
+      if (opts.path) payload.path = opts.path
+      if (opts.query) payload.query = opts.query
+      if (opts.headers) payload.headers = opts.headers
+      if (opts.body != null) payload.body = String(opts.body)
+      return request('POST', 'invoke', { capability: 'net.fetch', payload: payload })
+    },
+
+    /**
      * 列项目里的一层目录。需要清单里声明 `file.list`。
      *
      * path 相对项目根，空串表示根目录。返回 `{path, parent, items, total,
@@ -232,6 +295,19 @@
      */
     list: function (path) {
       return request('POST', 'invoke', { capability: 'file.list', payload: { path: path || '' } })
+    },
+
+    /**
+     * 写当前项目里的一个文件。需要清单里声明 `file.write`。
+     *
+     * 路径相对项目根；父目录必须已经存在，不能越出项目，也不能穿过符号链接。
+     * 写入是原子的（先写临时文件再改名）。
+     */
+    writeFile: function (path, content) {
+      return request('POST', 'invoke', {
+        capability: 'file.write',
+        payload: { path: String(path || ''), content: String(content == null ? '' : content) },
+      })
     },
 
     /**
@@ -299,9 +375,7 @@
      * 重新取数。页面自己改完后端之后调一次。
      */
     dataChanged: function () {
-      var target = host()
-      if (!target) return
-      target.postMessage({ __clawbenchHostApp: 'dataChanged' }, '*')
+      notifyHost('dataChanged')
     },
 
     /** 调应用自己的后端（带后台的应用才需要）。 */
@@ -318,20 +392,7 @@
       if (typeof Blob === 'undefined' || !(file instanceof Blob)) {
         return Promise.reject(new Error('clawbench: upload expects a File or Blob'))
       }
-      return send({
-        method: 'POST',
-        path: '_upload',
-        file: file,
-        filename: filename || file.name || 'image',
-      }).then(function (msg) {
-        if (!msg.ok) {
-          var err = new Error(errorMessage(msg))
-          err.status = msg.status
-          err.body = msg.body
-          throw err
-        }
-        return msg.body
-      })
+      return send('POST', '_upload', { file: file, filename: filename || file.name || 'image' })
     },
 
     /**
@@ -343,17 +404,8 @@
     /**
      * 把一条内容写成拖拽载荷：在页面自己的 dragstart 里调用。
      *
-     * ⚠️ **沙箱页面里不生效**：页面跑在不带 allow-same-origin 的 iframe 里
-     * （origin 是 opaque），对主界面来说是跨源文档，浏览器**不会把拖拽事件投递给
-     * 父页面** —— 实测同源 iframe 父页面能收到 dragenter/dragover，沙箱 iframe
-     * 一个都收不到，于是"松手落在聊天区"永远不会发生。
-     *
-     * 想真正实现"从应用里拖一条到聊天区"，用指针事件自己驱动：pointerdown +
-     * setPointerCapture，pointermove/pointerup 里把坐标用 postMessage 交给父页面
-     * （`__clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd'`，
-     * 载荷字段与本方法一致）。完整实现见内置样例 `todo-app` 的 index.html
-     * （搜 attachPointerDrag）。
-     *
+     * 同页运行之后拖拽就是普通 HTML5 拖拽：主界面能直接读该事件的 dataTransfer。
+     * 
      *   row.addEventListener('dragstart', (e) => {
      *     clawbench.dragItem(e, { title: '把导出功能补上', subtitle: '待办 · 未完成',
      *                             text: '待办 #12', images: [uploaded.path] })
@@ -389,19 +441,8 @@
         text: text,
         images: images,
       }
-      // 真正的载荷走 postMessage 交给主界面。为什么不能只放 dataTransfer：页面
-      // 跑在 sandbox iframe 里（origin 是 opaque），对主页面来说是跨源拖拽，
-      // 浏览器可能不允许主页面读自定义 MIME —— 那样落点根本认不出这是条目。
-      // 这条消息比用户把指针移到聊天区要早得多（dragstart 里同步发出），
-      // 所以落点时主界面手上已经有了。没有宿主时（页面被单独打开）忽略即可。
-      var target = host()
-      if (target) {
-        try {
-          target.postMessage({ __clawbenchHostApp: 'dragItem', item: payload }, '*')
-        } catch (err) {
-          // postMessage 失败不影响下面写 dataTransfer：同源时那条路仍然通。
-        }
-      }
+      // 同页之后主界面能直接读这个 dataTransfer（不再是跨源拖拽），
+      // 所以只写 MIME 就够了，不需要再额外回传一份载荷。
       try {
         dt.setData(ITEM_DRAG_MIME, JSON.stringify(payload))
         // 拖到普通文本落点时至少还有标题/正文可用。
@@ -420,18 +461,11 @@
      * 避免用户取消一次拖拽后马上拖别的东西时读到上一次的内容。
      */
     dragItemEnd: function () {
-      var target = host()
-      if (!target) return
-      try {
-        target.postMessage({ __clawbenchHostApp: 'dragItemEnd' }, '*')
-      } catch (err) {
-        // 忽略：这只是一次清理提示。
-      }
+      // 同页之后主界面自己就能感知 dragend，不需要应用再打招呼。
+      // 保留这个方法只是为了让已有写法不至于报错。
     },
 
     injectChat: function (text, files) {
-      var target = host()
-      if (!target) return
       var list = []
       if (Object.prototype.toString.call(files) === '[object Array]') {
         for (var i = 0; i < files.length; i++) {
@@ -440,17 +474,58 @@
           else if (f && typeof f === 'object' && typeof f.path === 'string' && f.path) list.push({ path: f.path })
         }
       }
-      target.postMessage(
-        { __clawbenchHostApp: 'injectChat', text: String(text || ''), files: list },
-        '*',
-      )
+      notifyHost('injectChat', { text: String(text || ''), files: list })
+    },
+
+    /**
+     * 打开本应用自己的某个智能体的聊天。
+     *
+     * `agent` 可以是清单里的 id，也可以是 app.self 返回的 agentId。宿主会校验
+     * 它确实属于当前应用；`text` 只放进输入框，不自动发送。
+     */
+    openChat: function (payload) {
+      var agent = typeof payload === 'string' ? payload : (payload && payload.agent)
+      var text = payload && typeof payload === 'object' && typeof payload.text === 'string' ? payload.text : ''
+      if (!agent) return
+      notifyHost('openChat', { agent: String(agent), text: text })
     },
   }
 
-  // 主动要一次宿主环境。父页面在 iframe load 时也会推，但脚本可能晚于 load
-  // 执行（带后台应用的页面常常异步插脚本），这条请求把那个时间窗补上。
-  ;(function () {
-    var target = host()
-    if (target) target.postMessage({ __clawbenchHostApp: 'contextRequest' }, '*')
-  })()
+  /**
+   * 同页之后，"告诉宿主"就是调用宿主挂在这个窗口上的一个函数。
+   *
+   * 宿主（`HostAppFrame.vue`）在挂载应用页面之前把 `window.__clawbenchHostApp`
+   * 装好；应用脚本晚于它执行，所以这里能直接用。拿不到时静默忽略：页面被单独
+   * 打开时没有宿主，而这几件事（数据变了、注入聊天、拖拽）本来就是宿主侧的
+   * 功能，没有宿主就没什么可做的。
+   */
+  function notifyHost(kind, payload) {
+    var host = window.__clawbenchHostApp
+    if (!host || typeof host[kind] !== 'function') return
+    try {
+      host[kind](payload)
+    } catch (err) {
+      // 宿主自己出错不该让应用的调用链断掉。
+    }
+  }
+
+  /**
+   * 宿主推送宿主环境（主题、语言、缩放），以及"数据可能变了"的通知。
+   *
+   * 这两件事以前走 postMessage，现在由宿主直接调这两个函数——它们挂在
+   * `window.clawbench` 上（见下面的 `__host*`）。
+   */
+  function applyContext(context) {
+    contextValue = context || null
+    for (var i = 0; i < contextHandlers.length; i++) contextHandlers[i](contextValue)
+  }
+
+  function fireDataChanged() {
+    for (var k = 0; k < dataHandlers.length; k++) dataHandlers[k]()
+  }
+
+  // 宿主用的两个入口。挂在 SDK 对象上而不是 window 上：应用作者看到的
+  // `window.clawbench` 里只有他自己该用的东西。
+  window.clawbench.__hostSetContext = applyContext
+  window.clawbench.__hostDataChanged = fireDataChanged
 })()

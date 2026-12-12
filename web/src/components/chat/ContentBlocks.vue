@@ -462,7 +462,7 @@
         <AlertTriangle :size="14" class="error-icon" />
         <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
-        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
@@ -474,7 +474,7 @@
         <AlertTriangle :size="14" class="error-icon" />
         <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
-        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
@@ -489,7 +489,7 @@
         <button v-if="block.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
           {{ t('chat.contentBlocks.continue') }}
         </button>
-        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" :read-only="readOnly" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
@@ -535,18 +535,14 @@
         </template>
       </template>
 
-      <!-- Text block with slash command badge (agent /command or ClawBench /cb-* command).
-           The leading icon is what tells the kinds apart (Bot = agent command,
-           Wrench = ClawBench built-in) — colour alone was too subtle, and a
-           solid fill reads as heavy/ugly inside the user bubble.
-
+      <!-- Text block with slash command badge (agent /command).
            USER MESSAGES ONLY: the badge means "this is what the user sent as a
            command". An assistant reply starting with "/tmp 已 100% 满…" (a
            sentence beginning with a path) or "#1 …" would otherwise lose its
            Markdown rendering and show a bogus "/tmp" / "#1" command chip. -->
       <template v-else-if="block.type === 'text' && isUserMessage && extractSlashCommand(block.text || '')">
-        <span class="slash-command-badge" :class="{ 'clawbench-command-badge': extractSlashCommand(block.text)!.clawbench }">
-          <component :is="extractSlashCommand(block.text)!.clawbench ? Wrench : Bot" :size="12" class="command-badge-icon" />
+        <span class="slash-command-badge">
+          <Bot :size="12" class="command-badge-icon" />
           {{ extractSlashCommand(block.text)!.command }}
         </span>
         <span v-if="extractSlashCommand(block.text)!.rest.trim()" class="at-command-rest">{{ extractSlashCommand(block.text)!.rest.trim() }}</span>
@@ -588,7 +584,7 @@ import { getToolIcon, toolDisplayName } from '@/utils/icons'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
-import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
+import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
@@ -611,6 +607,7 @@ import { blockWrapVersion } from '@/utils/blockWrapPref.ts'
 import { buildToolCallGroups, type ToolCallGroup } from '@/utils/toolCallGroups'
 import { isToolInterrupted } from '@/utils/toolStatus'
 import { localConfig } from '@/composables/useSettingsConfig'
+import { recordSlowOp } from '@/utils/jankMonitor.ts'
 // Footer pill buttons (.fbtn) — the PermissionApproval card buttons share this
 // language, so the styles must be present wherever the chat surfaces render.
 import '@/assets/modal-footer-btn.css'
@@ -2527,6 +2524,7 @@ function flushBlockHtml() {
   // Schedule the actual work in the next rAF to coalesce with
   // other streaming updates (debouncedRender, scrollTick).
   _blockFlushScheduler.schedule('flush', () => {
+    const flushStartedAt = performance.now()
     const prevCache = blockHtmlCache.value
     const newCache = new Map<string, string>()
     // Rebuilt in the same pass so entries for blocks that disappeared
@@ -2583,6 +2581,10 @@ function flushBlockHtml() {
     // without a corresponding onScrollBottom call from the stream handler. Notify the parent
     // so it can re-sync the scroll position if the user is at the bottom.
     emit('render-flush')
+    // A streaming turn re-runs this every ~300ms; if each pass is expensive the
+    // throttle never gets a quiet frame and the thread stays blocked. Naming it
+    // separates "the stream is heavy" from "one huge block was rendered".
+    recordSlowOp('streamFlush', performance.now() - flushStartedAt, `blocks=${newCache.size}`)
   })
 }
 
@@ -3923,22 +3925,6 @@ onUnmounted(() => {
 
 /* Inside user bubble: use white-based palette for contrast against colored background */
 .chat-message.user .slash-command-badge {
-  background: rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.95);
-}
-
-/* ClawBench built-in command badge (/cb-*) — purple, distinct from agent blue */
-.slash-command-badge.clawbench-command-badge {
-  background: color-mix(in srgb, #8b5cf6 15%, transparent);
-  color: #8b5cf6;
-}
-
-:root[data-theme-base="dark"] .slash-command-badge.clawbench-command-badge {
-  background: color-mix(in srgb, #a78bfa 15%, transparent);
-  color: #a78bfa;
-}
-
-.chat-message.user .slash-command-badge.clawbench-command-badge {
   background: rgba(255, 255, 255, 0.2);
   color: rgba(255, 255, 255, 0.95);
 }

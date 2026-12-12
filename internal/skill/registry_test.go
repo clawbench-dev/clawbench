@@ -1217,3 +1217,128 @@ func TestInjectedForProject_ProjectDirRequiresWhitelist(t *testing.T) {
 	assert.Contains(t, names, "from-dir", "a ticked project-directory skill is injected")
 	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }
+
+// TestAppSkillsInjectedWithoutAllow pins the promise an app install makes:
+// its skills are available to every agent without ticking each one. Removing
+// the app directory takes them away again on the next scan.
+func TestAppSkillsInjectedWithoutAllow(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	appSkills := filepath.Join(model.DataDir, "apps", "demo", "skills")
+	writeSkill(t, appSkills, "hello", "---\nname: hello\ndescription: from an app\n---\nbody")
+	reg.ScanAll()
+
+	names := func(skills []Skill) []string {
+		out := make([]string, 0, len(skills))
+		for _, s := range skills {
+			out = append(out, canonicalName(s.Name))
+		}
+		return out
+	}
+
+	got := names(reg.InjectedForProject("me", ""))
+	require.Contains(t, got, "hello", "an app skill must be injected without a per-agent tick")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(model.DataDir, "apps", "demo")))
+	reg.ScanAll()
+	got = names(reg.InjectedForProject("me", ""))
+	require.NotContains(t, got, "hello", "removing the app must remove its skills")
+}
+
+// TestAppSkillLosesToUserSkill pins the priority: a skill the user configured
+// themselves must not be shadowed by one that arrived with an app.
+func TestAppSkillLosesToUserSkill(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	writeSkill(t, filepath.Join(model.DataDir, "apps", "demo", "skills"), "hello",
+		"---\nname: hello\ndescription: from an app\n---\napp body")
+	writeSkill(t, filepath.Join(model.DataDir, "user"), "hello",
+		"---\nname: hello\ndescription: mine\n---\nmy body")
+	reg.ScanAll()
+	// 用户技能仍然要按智能体勾选，所以先允许它；然后看赢家是谁。
+	allowSkills(t, "hello")
+
+	got := reg.InjectedForProject("me", "")
+	require.Len(t, got, 1)
+	require.Equal(t, SourceUserDir, got[0].Source.Kind)
+}
+
+// TestFilterByAllow_AppScope pins the two app-skill modes:
+//   - a legacy app (no agents) still reaches every agent;
+//   - an app that declares agents only reaches the agents whose whitelist
+//     names the skill.
+func TestFilterByAllow_AppScope(t *testing.T) {
+	old := appAgentScopeFn
+	RegisterAppAgentScope(func(id string) bool { return id == "scoped" })
+	t.Cleanup(func() { appAgentScopeFn = old })
+
+	skills := []Skill{
+		{Name: "legacy-skill", Source: Source{Kind: SourceApp, AppID: "legacy"}},
+		{Name: "scoped-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
+		{Name: "other-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
+		{Name: "user-skill", Source: Source{Kind: SourceUserDir}},
+	}
+	got := filterByAllow(skills, map[string]bool{"scoped-skill": true, "user-skill": true}, &model.Agent{ID: "a"})
+	names := make([]string, 0, len(got))
+	for _, s := range got {
+		names = append(names, s.Name)
+	}
+	require.Equal(t, []string{"legacy-skill", "scoped-skill", "user-skill"}, names)
+}
+
+// TestAppAgentSkillCollision pins the app-agent rule: the app's own built-in
+// skill beats the user's same-named skill, and legacy apps' global skills do
+// not leak into an app agent. Ordinary agents keep "user wins".
+func TestAppAgentSkillCollision(t *testing.T) {
+	old := appAgentScopeFn
+	RegisterAppAgentScope(func(id string) bool { return id == "scoped" })
+	t.Cleanup(func() { appAgentScopeFn = old })
+
+	skills := []Skill{
+		{Name: "shared", Source: Source{Kind: SourceUserDir, Dir: "/user"}},
+		{Name: "shared", Source: Source{Kind: SourceApp, AppID: "scoped", Dir: "/scoped"}},
+		{Name: "shared", Source: Source{Kind: SourceApp, AppID: "legacy", Dir: "/legacy"}},
+	}
+	allow := map[string]bool{"shared": true}
+
+	appAgent := &model.Agent{ID: "app-agent", SourceApp: "scoped", SkillAllow: []string{"shared"}}
+	got := filterByAllow(dedupeForAgent(skills, nil, false, appAgent), allow, appAgent)
+	require.Len(t, got, 1)
+	require.Equal(t, SourceApp, got[0].Source.Kind)
+	require.Equal(t, "scoped", got[0].Source.AppID, "the app's own skill must win")
+
+	normal := &model.Agent{ID: "normal", SkillAllow: []string{"shared"}}
+	got = filterByAllow(dedupeForAgent(skills, nil, false, normal), allow, normal)
+	require.Len(t, got, 1)
+	require.Equal(t, SourceUserDir, got[0].Source.Kind, "ordinary agents keep user-wins")
+
+	legacyOnly := []Skill{{Name: "legacy-only", Source: Source{Kind: SourceApp, AppID: "legacy", Dir: "/legacy"}}}
+	got = filterByAllow(dedupeForAgent(legacyOnly, nil, false, appAgent), map[string]bool{"legacy-only": true}, appAgent)
+	require.Empty(t, got, "a legacy app's global skill is not an app agent's built-in")
+
+	userOnly := []Skill{{Name: "mine", Source: Source{Kind: SourceUserDir, Dir: "/user"}}}
+	got = filterByAllow(dedupeForAgent(userOnly, nil, false, appAgent), map[string]bool{"mine": true}, appAgent)
+	require.Len(t, got, 1, "a user skill explicitly ticked is still allowed")
+}
+
+// TestCatalogFor_AppAgentKeepsBuiltinOnNameCollision pins the display rule:
+// the agent's built-in skill cannot be removed, so it must stay in the catalog
+// even when the app ships a same-named skill. The app's copy is the injected
+// one and stays in Others; both are visible.
+func TestCatalogFor_AppAgentKeepsBuiltinOnNameCollision(t *testing.T) {
+	ownDir, _, reg := setupRegistry(t)
+
+	writeSkill(t, ownDir, "shared", "---\nname: shared\ndescription: builtin\n---\n")
+	appSkills := filepath.Join(model.DataDir, "apps", "todo-app", "skills")
+	writeSkill(t, appSkills, "shared", "---\nname: shared\ndescription: app\n---\n")
+
+	model.AddAgent(&model.Agent{ID: "app-agent", Backend: "me", SourceApp: "todo-app"})
+	reg.ScanAll()
+
+	cat := reg.CatalogFor("app-agent", "")
+	require.Len(t, cat.Builtin, 1, "the built-in must stay visible")
+	require.Equal(t, "shared", cat.Builtin[0].Name)
+	require.Equal(t, SourceOwnNative, cat.Builtin[0].Source.Kind)
+
+	require.Len(t, cat.Others, 1)
+	require.Equal(t, SourceApp, cat.Others[0].Source.Kind)
+	require.Equal(t, "todo-app", cat.Others[0].Source.AppID)
+}

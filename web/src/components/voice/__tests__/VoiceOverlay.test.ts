@@ -7,7 +7,6 @@ import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePla
 import { useToast } from '@/composables/useToast'
 import { serverConfig } from '@/composables/useSettingsConfig'
 import { setShortcutCaptureActive } from '@/utils/voiceShortcut'
-import { VOICE_SHORTCUT_EVENT } from '@/utils/voiceBridge'
 
 /**
  * The global shortcut is the whole point of this feature: F9 must reach
@@ -123,26 +122,6 @@ describe('VoiceOverlay', () => {
     expect(el.selectionStart).toBe(4)
   })
 
-  it('accepts the shortcut forwarded from a hosted app iframe', async () => {
-    mountOverlay()
-    const el = field('帮我', 2)
-    const detail = {
-      key: 'F9',
-      code: 'F9',
-      ctrl: false,
-      alt: false,
-      shift: false,
-      meta: false,
-      repeat: false,
-    }
-
-    window.dispatchEvent(new CustomEvent(VOICE_SHORTCUT_EVENT, { detail: { ...detail, phase: 'down' } }))
-    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
-    window.dispatchEvent(new CustomEvent(VOICE_SHORTCUT_EVENT, { detail: { ...detail, phase: 'up' } }))
-
-    await vi.waitFor(() => expect(el.value).toBe('帮我听写'))
-    expect(el.selectionStart).toBe(4)
-  })
 
   // The gesture that started a take cannot be released into a window that has
   // gone away: the keyup goes to the other app. Losing the window therefore ends

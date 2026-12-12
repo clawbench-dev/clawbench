@@ -1,6 +1,9 @@
 # OS
 .DS_Store
 
+# WorkBuddy local session data (memory, logs, project notes)
+.workbuddy/
+
 # Configuration files (keep local config private)
 # `**/` 而非裸 `config/config.yaml`：writeConfigYAML 按进程 CWD 解析路径，
 # `go test ./internal/handler`（CWD=该包目录）会写入 internal/handler/config/。
@@ -24,12 +27,12 @@ clawbench.exe
 # Release artifact downloaded for the desktop build (desktop/scripts/build-server.mjs).
 /clawbench-server/
 # 锚定根目录：不带 `/` 会匹配任意层级的同名目录，把
-# `examples/demo-app/vendor/github.com/clawbench-dev/...` 一起吞掉，
+# `hosted-apps-dev/demo-app/vendor/github.com/clawbench-dev/...` 一起吞掉，
 # 导致 vendor 只剩 modules.txt、干净检出编译失败。
 /clawbench-dev
 /dev-clawbench
 # Stray root build of the builtin sample app: the sample runs via
-# `go run main.go` from its own dir (internal/apphost/builtin/todo-app), so a
+# `go run main.go` from its own dir (hosted-apps-dev/todo-app), so a
 # binary named this at the repo root is always a leftover of someone's manual
 # `go build`. Anchored: the sample's own source dir must stay tracked.
 /todo-app

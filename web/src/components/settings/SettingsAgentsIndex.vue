@@ -9,12 +9,12 @@
            installed CLIs, this one adds a tool that has no built-in backend. -->
       <div class="settings-agents-index__action-row" data-action="agent-create" @click="openCreate">
         <span class="settings-agents-index__action-label">{{ t('settings.items.agentCreateAcp') }}</span>
-        <Plus :size="16" class="settings-agents-index__action-icon" />
+        <Plus :size="14" class="settings-agents-index__action-icon" />
       </div>
       <!-- Rescan row -->
       <div class="settings-agents-index__action-row refresh-spin" data-action="agent-rescan" :class="{ 'settings-agents-index__action-row--disabled': rescanning, 'refresh-spin--active': rescanning }" @click="handleRescan">
         <span class="settings-agents-index__action-label">{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.agentRescan') }}</span>
-        <RefreshCw :size="16" class="settings-agents-index__action-icon" />
+        <RefreshCw :size="14" class="settings-agents-index__action-icon" />
       </div>
     </SettingsCard>
 
@@ -37,6 +37,9 @@
             <div class="settings-agents-index__text">
               <div class="settings-agents-index__name-row">
                 <span class="settings-agents-index__name">{{ agent.name }}</span>
+                <span v-if="agent.sourceApp" class="settings-agents-index__app-badge">
+                  {{ t('settings.items.agentFromApp', { app: sourceAppName(agent.sourceApp) }) }}
+                </span>
                 <span v-if="agent.id === defaultAgentId" class="settings-agents-index__default-badge">{{ t('chat.sessionSetting.defaultBadge') }}</span>
               </div>
               <span v-if="agent.specialty" class="settings-agents-index__specialty">{{ agent.specialty }}</span>
@@ -107,6 +110,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { useI18n } from 'vue-i18n'
 import { useAgents } from '@/composables/useAgents'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
+import { useHostApps } from '@/composables/useHostApps'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useToast } from '@/composables/useToast'
 import CreateAcpAgentDialog from './CreateAcpAgentDialog.vue'
@@ -144,6 +148,13 @@ const { t } = useI18n()
 const toast = useToast()
 const { agents, defaultAgentId, loadAgents, rescanAgents, reorderAgents, createAcpAgent } = useAgents()
 const { backends: catalogBackends, loading: catalogLoading, load: loadCatalog } = useBackendCatalog()
+const hostApps = useHostApps()
+
+/** Display name of the app that provides an agent; falls back to the id when
+ *  the app list has not loaded yet (or the app was removed). */
+function sourceAppName(id: string): string {
+  return hostApps.apps.value.find(a => a.id === id)?.name || id
+}
 
 const rescanning = ref(false)
 const createOpen = ref(false)
@@ -200,6 +211,7 @@ async function handleCreateConfirmed({ name, command }: { name: string; command:
 onMounted(() => {
   loadAgents(true)
   void loadCatalog()
+  if (!hostApps.loaded.value) void hostApps.reload()
 })
 
 const agentList = computed(() =>
@@ -412,6 +424,17 @@ async function handleRescan() {
   border-radius: var(--radius-xs);
   background: var(--accent-color, #0066cc);
   color: #fff;
+  white-space: nowrap;
+}
+
+.settings-agents-index__app-badge {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  line-height: 1;
+  padding: 1px calc(5 * var(--dp));
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary, rgba(127, 127, 127, 0.12));
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 

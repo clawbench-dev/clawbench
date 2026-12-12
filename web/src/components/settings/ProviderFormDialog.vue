@@ -69,13 +69,13 @@
 
         <div class="provider-field">
           <span class="provider-label">{{ t('settings.items.providerProtocol') }}</span>
-          <div class="provider-seg" data-role="protocol">
+          <div class="seg seg--fill" data-role="protocol">
             <button
               v-for="p in PROTOCOLS"
               :key="p"
               type="button"
-              class="provider-seg-btn"
-              :class="{ 'provider-seg-btn--on': draft.protocol === p }"
+              class="seg-btn"
+              :class="{ active: draft.protocol === p }"
               :data-protocol="p"
               :aria-pressed="draft.protocol === p"
               @click="selectProtocol(p)"
@@ -830,34 +830,6 @@ function close() {
 }
 /* Segmented protocol switch: three values that used to hide behind a <select>
    even though the protocol decides which other fields exist. */
-.provider-seg {
-  display: flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-}
-.provider-seg-btn {
-  flex: 1;
-  min-width: 0;
-  height: calc(28 * var(--dp));
-  border: none;
-  border-radius: calc(var(--radius-sm) - 1px);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.provider-seg-btn--on {
-  background: var(--accent-color);
-  color: var(--bg-primary);
-  font-weight: var(--font-weight-medium);
-}
 /* Muted explanatory line under a control. */
 .provider-hint {
   font-size: var(--font-size-sm);

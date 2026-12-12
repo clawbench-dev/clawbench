@@ -134,15 +134,3 @@ func (c *Client) do(req *http.Request, out any) error {
 	}
 	return nil
 }
-
-func (c *Client) post(ctx context.Context, path string, body, out any) error {
-	return c.Call(ctx, http.MethodPost, path, body, out)
-}
-
-// payload 是大多数平台能力接口的请求形状：{appId?, payload:{...}}。
-//
-// appId 不填：带令牌调用时平台从令牌认出应用，填了反而可能不一致（平台会拒绝
-// 与令牌不符的 appId）。
-func payload(v any) map[string]any {
-	return map[string]any{"payload": v}
-}

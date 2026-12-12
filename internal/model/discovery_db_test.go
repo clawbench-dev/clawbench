@@ -65,6 +65,9 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',
 			tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',
 			skill_allow TEXT NOT NULL DEFAULT '[]',
+			source_app TEXT NOT NULL DEFAULT '',
+			source_key TEXT NOT NULL DEFAULT '',
+			tool_policy_custom INTEGER NOT NULL DEFAULT 0,
 			skip_project_context INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -148,7 +151,7 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
-	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login"})
+	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login", LoginCmd: "x login"})
 	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
 
 	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
@@ -161,9 +164,12 @@ func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	require.NotNil(t, qr)
 	assert.True(t, qr.SupportsQRLogin, "a backend with QRLoginCmd must surface the capability")
 	assert.Equal(t, "运行 x login", qr.LoginHint, "the backend's login hint must reach the agent record")
+	assert.Equal(t, "x login", qr.LoginCmd,
+		"the structured login command must reach the agent record too, so the client can offer \"run in terminal\"")
 	plain := GetAgent("plain")
 	require.NotNil(t, plain)
 	assert.False(t, plain.SupportsQRLogin, "a backend without one must not offer the action")
+	assert.Empty(t, plain.LoginCmd, "a backend without a declared command must not invent one")
 }
 
 // TestSortAgentsByOrder pins the shared comparator used by BOTH the DB load
@@ -1283,4 +1289,25 @@ func TestLoadYamlAgents_InsertFailureIsSkipped(t *testing.T) {
 	inserted := LoadYamlAgents(db, configDir)
 
 	assert.Equal(t, []string{"ok"}, inserted)
+}
+
+// TestLoadAgentsIntoMemoryFromDB_KeepsAppSource pins the app-agent identity
+// fields. Dropping source_app/source_key from the loader made every app agent
+// look orphaned after a restart: the sync tried to create an agent whose id
+// already existed, and the app page showed no agents.
+func TestLoadAgentsIntoMemoryFromDB_KeepsAppSource(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := db.Exec(`INSERT INTO agents
+		(id, name, backend, source_app, source_key, tool_policy_custom)
+		VALUES ('app.demo.butler', 'Butler', 'x', 'demo', 'butler', 1)`)
+	require.NoError(t, err)
+
+	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
+	a := GetAgent("app.demo.butler")
+	require.NotNil(t, a)
+	assert.Equal(t, "demo", a.SourceApp)
+	assert.Equal(t, "butler", a.SourceKey)
+	assert.True(t, a.ToolPolicyCustom)
 }

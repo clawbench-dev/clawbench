@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -422,4 +423,34 @@ func TestHTTPTransport_OversizedResponse(t *testing.T) {
 	_, err := tr.call(context.Background(), "tools/list", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds")
+}
+
+// TestNewStdioTransport_PropagatesProjectEnv pins CLAWBENCH_PROJECT: background
+// turns have no work dir, so app-provided MCP servers (todo) can only learn the
+// project from this variable. Without it they fall back to the process cwd.
+func TestNewStdioTransport_PropagatesProjectEnv(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	workDir := t.TempDir()
+
+	tr, err := newStdioTransport(model.MCPServer{Command: exe}, workDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tr.close() })
+
+	assert.Equal(t, workDir, tr.cmd.Dir)
+	assert.Contains(t, tr.cmd.Env, mcpProjectEnv+"="+workDir)
+}
+
+// TestNewStdioTransport_NoWorkDirAddsNoProjectEnv keeps the inherited
+// environment untouched when the caller has no work dir.
+func TestNewStdioTransport_NoWorkDirAddsNoProjectEnv(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	tr, err := newStdioTransport(model.MCPServer{Command: exe}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tr.close() })
+
+	assert.Empty(t, tr.cmd.Dir)
+	assert.Equal(t, os.Environ(), tr.cmd.Env)
 }

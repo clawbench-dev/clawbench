@@ -4,8 +4,16 @@
       <GitBranch :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ mode === 'file' ? t('git.history.fileHistory') : t('git.history.projectHistory') }}</span>
       <div v-if="mode === 'file' && file?.path" class="bs-header-description">
-        <HeaderMarquee :text="file.path">{{ file.path }}</HeaderMarquee>
+        <HeaderMarquee :text="activeFilePath || file.path">{{ activeFilePath || file.path }}</HeaderMarquee>
       </div>
+      <button
+        v-if="mode === 'file'"
+        class="bs-header-btn"
+        :title="t('git.history.browseFiles')"
+        @click="openBrowse"
+      >
+        <FolderSearch :size="16" />
+      </button>
     </template>
 
     <!-- Loading (initial) -->
@@ -16,6 +24,24 @@
     <!-- Error -->
     <div v-else-if="error" class="git-history-error">
       {{ error }}
+    </div>
+
+    <!-- Browse: pick any file in the project to see its history -->
+    <div v-else-if="currentView === 'browse'" class="drilldown-page">
+      <div class="drilldown-header">
+        <button class="browse-back" :title="t('git.history.backToFileHistory')" @click="closeBrowse">
+          <ChevronLeft :size="16" />
+        </button>
+        <span class="browse-title">{{ t('git.history.browseFiles') }}</span>
+      </div>
+      <div class="drilldown-body">
+        <div v-if="browseLoading" class="git-history-loading git-history-loading--skeleton">
+          <PanelSkeleton variant="list" :rows="10" :meta="true" :label="t('common.loading')" />
+        </div>
+        <div v-else-if="browseError" class="git-history-error">{{ browseError }}</div>
+        <div v-else-if="browseFiles.length === 0" class="git-history-empty">{{ t('git.history.noFiles') }}</div>
+        <GitFileBrowseTree v-else :files="browseFiles" :selected-path="activeFilePath" @select="onBrowseSelect" />
+      </div>
     </div>
 
     <!-- View: commit list (shared by both modes) -->
@@ -71,70 +97,37 @@
           <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
         </div>
         <div v-else-if="totalFileCount === 0" class="git-history-empty">{{ t('git.history.noFileChanges') }}</div>
-        <!-- Merge commit: grouped by parent branch -->
+        <!-- Merge commit: grouped by parent branch, then folded into a tree -->
         <div v-else-if="mergeGroups.length > 0" class="drilldown-list">
           <div v-for="group in mergeGroups" :key="group.label" class="merge-group">
             <div class="file-group-label">{{ t('git.history.mergedFrom', { label: group.label }) }} ({{ group.files.length }})</div>
-            <div
-              v-for="f in group.files"
-              :key="f.path + '-' + f.type"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, false) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
-            </div>
+            <GitFileTree
+              :files="group.files"
+              :file-type-label="fileTypeLabel"
+              :badge-class="badgeClass"
+              @select="drillToFile"
+            />
           </div>
         </div>
-        <!-- Regular commit or working tree -->
+        <!-- Regular commit or working tree: fold shared directories into a tree -->
         <div v-else class="drilldown-list">
           <template v-if="hasStaged">
             <div class="file-group-label">{{ t('git.history.staged') }}</div>
-            <div
-              v-for="f in stagedFiles"
-              :key="f.path + '-' + f.type + '-s'"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, f.staged) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
-            </div>
+            <GitFileTree
+              :files="stagedFiles"
+              :file-type-label="fileTypeLabel"
+              :badge-class="badgeClass"
+              @select="drillToFile"
+            />
           </template>
           <template v-if="hasUnstaged">
             <div v-if="hasStaged" class="file-group-label">{{ t('git.history.unstaged') }}</div>
-            <div
-              v-for="f in unstagedFiles"
-              :key="f.path + '-' + f.type"
-              class="drilldown-item"
-              @click="drillToFile(f)"
-            >
-              <span class="git-file-icon">
-                <Plus v-if="f.type === 'A'" :size="14" :stroke-width="2.5" />
-                <Minus v-else-if="f.type === 'D'" :size="14" :stroke-width="2.5" />
-                <FileIcon v-else :path="f.path" :size="14" />
-              </span>
-              <span class="git-file-type-badge" :class="badgeClass(f)">{{ fileTypeLabel(f.type, f.staged) }}</span>
-              <span class="git-file-info" :title="f.path">
-                <span class="git-file-name">{{ fileSplit(f).name }}</span>
-                <span v-if="fileSplit(f).dir" class="git-file-dir">{{ fileSplit(f).dir }}</span>
-              </span>
-            </div>
+            <GitFileTree
+              :files="unstagedFiles"
+              :file-type-label="fileTypeLabel"
+              :badge-class="badgeClass"
+              @select="drillToFile"
+            />
           </template>
         </div>
       </div>
@@ -153,7 +146,7 @@
         />
       </div>
       <div class="drilldown-body">
-        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" :show-commit-info="false" @open-file="onOpenFile" @reveal-file="onRevealFile" />
         <GitDiffView
           :loading="diffState.loading"
           :empty="diffState.empty"
@@ -168,8 +161,9 @@
 </template>
 
 <script setup>
-import { GitBranch, Plus, Minus } from 'lucide-vue-next'
-import FileIcon from '@/components/common/FileIcon.vue'
+import { GitBranch, FolderSearch, ChevronLeft } from 'lucide-vue-next'
+import GitFileTree from './GitFileTree.vue'
+import GitFileBrowseTree from './GitFileBrowseTree.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -185,6 +179,7 @@ import { consumePendingCommitNav } from '@/composables/useCommitNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_OVERLAY } from '@/composables/useEdgeSwipeBack'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
+import { gitFetch } from '@/utils/gitApi'
 const { t } = useI18n()
 
 const props = defineProps({
@@ -232,6 +227,49 @@ async function onRevealFile(path) {
 const lastProjectRoot = ref(null)
 const lastFilePath = ref(null)
 
+// The file whose history is on screen. Differs from props.file after the user
+// switches files via the browse view — the host keeps showing the original file
+// underneath, but the drawer must load the newly picked file's history.
+const activeFilePath = ref(props.file?.path || '')
+
+// Browse state: project-wide file tree for picking another file to inspect.
+const browseFiles = ref([])
+const browseLoading = ref(false)
+const browseError = ref('')
+
+async function openBrowse() {
+  activeFilePath.value = activeFilePath.value || props.file?.path || ''
+  currentView.value = 'browse'
+  browseLoading.value = true
+  browseError.value = ''
+  browseFiles.value = []
+  try {
+    const resp = await gitFetch('/api/file/list-tree?path=' + encodeURIComponent(''))
+    if (!resp.ok) throw new Error('list-tree failed')
+    const data = await resp.json()
+    browseFiles.value = Array.isArray(data.files) ? data.files : []
+  } catch {
+    browseError.value = t('git.history.loadError')
+  } finally {
+    browseLoading.value = false
+  }
+}
+
+function closeBrowse() {
+  currentView.value = 'commits'
+}
+
+async function onBrowseSelect(path) {
+  if (!path) return
+  if (path === activeFilePath.value) {
+    currentView.value = 'commits'
+    return
+  }
+  activeFilePath.value = path
+  await loadFileHistory(path)
+  currentView.value = 'commits'
+}
+
 const {
   loading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,
   currentView, selectedSHA, filesLoading, filesRefreshing, mergeGroups,
@@ -239,14 +277,14 @@ const {
   commitListRef,
   selectedCommit, isWorkingTree, mode, stagedFiles, unstagedFiles,
   hasStaged, hasUnstaged, totalFileCount, workingTreeFileCount,
-  fileTypeLabel, fileSplit, badgeClass, resetListState,
-  loadMoreCommits, onSearch, onRefresh, onFilesRefresh,
+  fileTypeLabel, badgeClass, resetListState,
+  loadFileHistory, loadMoreCommits, onSearch, onRefresh, onFilesRefresh,
   reloadPreservingDrillDown,
   onCommitSelect, drillBack, drillToFile, navigateToCommit,
 } = useGitHistoryView({
   t,
   mode: () => props.mode,
-  filePath: () => props.file?.path,
+  filePath: () => activeFilePath.value || props.file?.path,
 })
 
 function resetState() {
@@ -266,6 +304,13 @@ useFeatureBackHandler(
     'git-history-drawer',
     () => props.open && currentView.value !== 'commits',
     () => {
+        // Browse is a transient picker, not a drill-down level: leaving it must
+        // only flip the view back (same as closeBrowse), not run drillBack(),
+        // which clears the diff/selection state and fires the commit-nav hook.
+        if (currentView.value === 'browse') {
+            closeBrowse()
+            return
+        }
         if (currentView.value === 'diff' && props.mode === 'project') {
             drillBack('files')
         } else {
@@ -293,6 +338,11 @@ watch(() => props.open, async (val) => {
     resetState()
     lastProjectRoot.value = currentProject
     lastFilePath.value = currentFile
+    // `activeFilePath` tracks the file whose history is shown, which may have
+    // been changed via the browse picker. When the host switches to a different
+    // file, it must follow the new prop — otherwise filePath() keeps returning
+    // the previously browsed path and we show the WRONG file's history here.
+    activeFilePath.value = currentFile || ''
   }
 
   // Check for pending commit navigation (from chat hash links / commit card)
@@ -446,5 +496,28 @@ watch(() => props.open, async (val) => {
   border-top: 1px solid var(--border-color, #dee2e6);
   margin-top: var(--space-2);
   padding-top: var(--space-2);
+}
+
+/* ─── File-browse view ─────────────────────────────────────────────────── */
+
+.browse-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border: none;
+  background: transparent;
+  color: var(--text-primary, #212529);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+@media (hover: hover) {
+  .browse-back:hover { background: var(--bg-secondary, #f8f9fa); }
+}
+.browse-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary, #212529);
 }
 </style>

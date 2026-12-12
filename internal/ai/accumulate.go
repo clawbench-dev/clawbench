@@ -227,6 +227,27 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 				if (*blocks)[i].MemberColor == "" && event.MemberColor != "" {
 					(*blocks)[i].MemberColor = event.MemberColor
 				}
+				// Same late-arrival rule for the PARENT LINK, and for the same
+				// reason: a sub-agent's / team member's first frame can reach us
+				// before the join that resolves which Agent call spawned it.
+				//
+				// Team members: their frames carry only a member NAME, and the
+				// name → spawn-call mapping is recorded when the Agent spawn
+				// frame is processed — which is later than the member's own
+				// first tool frame in practice. Without this the block kept the
+				// empty link it was born with, so the frontend could not put it
+				// under its Agent card and fell back to a NAME-keyed group.
+				// Measured on one real message: 1010 member tool blocks with a
+				// member name and no parent, i.e. every tool of every member.
+				// Ordinary sub-agents (OpenCode v2 child sessions) resolve their
+				// link from a session/title join that is likewise learned later.
+				//
+				// Only fill an EMPTY value: a block's parent never changes once
+				// known, and overwriting would let a later frame that lost its
+				// attribution pull a correctly-grouped block back to top level.
+				if (*blocks)[i].ParentToolCallID == "" && event.Tool.ParentToolCallID != "" {
+					(*blocks)[i].ParentToolCallID = event.Tool.ParentToolCallID
+				}
 				(*blocks)[i].Done = event.Tool.Done
 				// Assigned, never only set: a queued call's card is cleared by
 				// the frame that starts it, and that frame carries Queued=false.
@@ -297,6 +318,14 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 					}
 					if (*blocks)[i].MemberColor == "" && event.MemberColor != "" {
 						(*blocks)[i].MemberColor = event.MemberColor
+					}
+					// Same late-arrival rule as the tool_use branch: a tool can
+					// RESULT before the frame that resolves its parent link, in
+					// which case filling only at creation left the block parentless
+					// forever. Filled here too so a finished call is grouped like
+					// a running one instead of drifting to the top level.
+					if (*blocks)[i].ParentToolCallID == "" && event.Tool.ParentToolCallID != "" {
+						(*blocks)[i].ParentToolCallID = event.Tool.ParentToolCallID
 					}
 					(*blocks)[i].Output = event.Tool.Output
 					(*blocks)[i].Status = event.Tool.Status

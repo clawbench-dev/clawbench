@@ -213,12 +213,43 @@ func TestBuildStreamEventFromSelectState_Mode(t *testing.T) {
 		Available: []SelectOptionDef{{ID: "ask", Name: "Ask"}, {ID: "code", Name: "Code"}},
 		Category:  "mode",
 	}
-	evt := buildStreamEventFromSelectState(sel)
+	evt := buildStreamEventFromSelectState(sel, "codebuddy")
 	assert.Equal(t, "mode_update", evt.Type)
 	require.NotNil(t, evt.Mode)
 	assert.Equal(t, "code", evt.Mode.CurrentModeID)
 	require.Len(t, evt.Mode.AvailableModes, 2)
 	assert.Equal(t, "Ask", evt.Mode.AvailableModes[0].Name)
+}
+
+// The permission tier must survive the config-option path: without it the
+// client cannot translate tier-only modes ("default" → 改前确认) and shows the
+// agent's English names instead — while special-named modes ("dontAsk") still
+// translate, which is exactly the mixed picture seen in the drawer.
+func TestBuildStreamEventFromSelectState_ModeCarriesTier(t *testing.T) {
+	sel := SelectState{
+		CurrentID: "default",
+		Available: []SelectOptionDef{
+			{ID: "default", Name: "Always Ask"},
+			{ID: "acceptEdits", Name: "Accept Edits"},
+			{ID: "plan", Name: "Plan"},
+			{ID: "dontAsk", Name: "Dont Ask"},
+		},
+		Category: "mode",
+	}
+	evt := buildStreamEventFromSelectState(sel, "codebuddy")
+	require.NotNil(t, evt.Mode)
+	require.Len(t, evt.Mode.AvailableModes, 4)
+	assert.Equal(t, model.TierAskFirst, evt.Mode.AvailableModes[0].Tier)
+	assert.Equal(t, model.TierAutoEdit, evt.Mode.AvailableModes[1].Tier)
+	assert.Equal(t, model.TierReadOnly, evt.Mode.AvailableModes[2].Tier)
+	assert.Equal(t, model.TierFullAccess, evt.Mode.AvailableModes[3].Tier)
+
+	// Unknown backend → every mode stays untiered, never a guessed level.
+	evt = buildStreamEventFromSelectState(sel, "")
+	require.Len(t, evt.Mode.AvailableModes, 4)
+	for _, m := range evt.Mode.AvailableModes {
+		assert.Equal(t, model.TierUnknown, m.Tier)
+	}
 }
 
 func TestBuildStreamEventFromSelectState_ThoughtLevel(t *testing.T) {
@@ -227,7 +258,7 @@ func TestBuildStreamEventFromSelectState_ThoughtLevel(t *testing.T) {
 		Available: []SelectOptionDef{{ID: "low", Name: "Low"}, {ID: "high", Name: "High"}},
 		Category:  "thought_level",
 	}
-	evt := buildStreamEventFromSelectState(sel)
+	evt := buildStreamEventFromSelectState(sel, "codebuddy")
 	assert.Equal(t, "thinking_effort_update", evt.Type)
 	require.NotNil(t, evt.ThinkingEffort)
 	assert.Equal(t, "high", evt.ThinkingEffort.CurrentID)
@@ -241,7 +272,7 @@ func TestBuildStreamEventFromSelectState_UnknownCategory(t *testing.T) {
 		Available: []SelectOptionDef{{ID: "v1"}, {ID: "v2"}},
 		Category:  "custom",
 	}
-	evt := buildStreamEventFromSelectState(sel)
+	evt := buildStreamEventFromSelectState(sel, "codebuddy")
 	assert.Equal(t, "config_update", evt.Type)
 	require.NotNil(t, evt.Config)
 	assert.Equal(t, "custom", evt.Config.ConfigID)

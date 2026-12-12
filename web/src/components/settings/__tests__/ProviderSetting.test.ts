@@ -535,7 +535,7 @@ describe('ProviderSetting', () => {
     // contains a 2, so `toContain('2')` passed even when the count was 0.
     const catalog = wrapper.find('.provider-catalog-text')
     expect(catalog.text()).toContain('2 个供应商')
-    const refresh = wrapper.find('.provider-catalog-refresh')
+    const refresh = wrapper.find('.provider-catalog .icon-btn')
     expect(refresh.exists()).toBe(true)
 
     mockPost.mockResolvedValueOnce({})

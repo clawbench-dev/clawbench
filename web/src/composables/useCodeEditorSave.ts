@@ -65,7 +65,7 @@ export function useCodeEditorSave() {
     async function saveUntitled(content: string): Promise<boolean> {
         const file = store.state.currentFile
         const dir = file?.targetDir ?? ''
-        const name = (await dialog.prompt(t('file.prompt.fileName')))?.trim()
+        const name = (await dialog.prompt(t('file.prompt.fileName'), { singleLine: true }))?.trim()
         if (!name) return false
         if (INVALID_NAME_CHARS.test(name) || name === '.' || name === '..') {
             show(t('file.prompt.invalidFileName'), { icon: 'error', type: 'error', duration: 2500 })

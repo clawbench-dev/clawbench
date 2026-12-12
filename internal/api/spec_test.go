@@ -94,3 +94,35 @@ func TestDisplayType(t *testing.T) {
 	typed := &schema{Type: "array", Properties: withProps.Properties}
 	assert.Equal(t, "array", typed.displayType())
 }
+
+// TestPathItemMethod pins the dispatch used by SpecRoutes and the drift guard:
+// every verb the spec uses resolves to its operation, and an unknown verb is
+// nil (not a panic).
+func TestPathItemMethod(t *testing.T) {
+	get, post, put, patch, del := &operation{OperationID: "g"}, &operation{OperationID: "po"},
+		&operation{OperationID: "pu"}, &operation{OperationID: "pa"}, &operation{OperationID: "d"}
+	item := pathItem{Get: get, Post: post, Put: put, Patch: patch, Delete: del}
+
+	for name, want := range map[string]*operation{
+		"get": get, "post": post, "put": put, "patch": patch, "delete": del,
+	} {
+		assert.Same(t, want, item.method(name), name)
+	}
+	assert.Nil(t, item.method("head"))
+	assert.Nil(t, item.method(""))
+}
+
+// TestSchemaEnumValues covers the three shapes a parameter can take: an inline
+// enum, an array whose items carry the enum, and a plain scalar.
+func TestSchemaEnumValues(t *testing.T) {
+	assert.Nil(t, (*schema)(nil).enumValues())
+
+	inline := &schema{Enum: []string{"a", "b"}}
+	assert.Equal(t, []string{"a", "b"}, inline.enumValues())
+
+	array := &schema{Items: &schema{Enum: []string{"x", "y"}}}
+	assert.Equal(t, []string{"x", "y"}, array.enumValues())
+
+	plain := &schema{Type: "string"}
+	assert.Nil(t, plain.enumValues())
+}

@@ -11,26 +11,38 @@ import (
 	"testing"
 )
 
-// TestSDKCoversEveryBackendCapability 确认能力表上"带后台应用可用"的每一项，
-// Go SDK 都有对应方法。
+// TestSDKDoesNotWrapCapabilities 确认 Go SDK **不再为任何能力提供封装方法**。
 //
-// 两边各写一份名单时的典型故障是"平台能做、SDK 没封装"：应用作者只好照着
-// 待办样例手拼 HTTP，于是同一件事故障点从平台挪到了每个应用里。这里直接解析
-// SDK 源码的方法集合，表改了没补方法会红。
-func TestSDKCoversEveryBackendCapability(t *testing.T) {
+// # 方向变了（2026-12-10）
+//
+// 这条测试以前是反过来的：它要求"能力表里每个后端可用的能力，SDK 都要有方法"，
+// 理由是"平台能做、SDK 没封装，作者只好手拼 HTTP"。后来发现那个理由站不住——
+// 每个封装方法都只是一次普通 HTTP POST，应用自己写三行就有；而 SDK 里塞十几个
+// 方法，等于让作者多学一套只有它一个用户的知识。
+//
+// 所以 SDK 缩到"怎么找到平台 + 怎么发一次请求 + 怎么解析错误"。这条测试现在钉的是
+// **不要再长回去**：能力表里的 SDKMethods 必须全部为空，sdk/go 里也不许出现封装方法。
+//
+// 这是一条顺手会被破坏的约束（"就加一个方便的方法嘛"），所以用测试钉住。
+func TestSDKDoesNotWrapCapabilities(t *testing.T) {
+	// 正面白名单，而不是"点名禁用几个方法"：黑名单只挡得住已经想到的名字，
+	// 下一个人加 `Ask2` / `Fetch` 照样溜过去。这里反过来——`(*Client)` 上
+	// **只允许**这三个方法，多一个就红，加什么名字都没用。
+	allowed := map[string]bool{
+		"Call":       true, // 唯一的导出方法：发一次请求
+		"httpClient": true, // 内部：拿 http.Client
+		"do":         true, // 内部：Call 的实现
+	}
 	methods := sdkClientMethods(t)
-	for _, spec := range CapabilitySpecs() {
-		if !spec.Backend || spec.Reserved {
-			continue
+	for name := range methods {
+		if !allowed[name] {
+			t.Fatalf("(*Client).%s appeared: the Go SDK must expose only Call "+
+				"(apps build capability requests themselves); if this is a real "+
+				"need, change the design note in docs/plans first", name)
 		}
-		if len(spec.SDKMethods) == 0 {
-			t.Fatalf("%q is callable from app backends but lists no SDK method", spec.Name)
-		}
-		for _, m := range spec.SDKMethods {
-			if !methods[m] {
-				t.Fatalf("%q maps to SDK method %s, which does not exist", spec.Name, m)
-			}
-		}
+	}
+	if !methods["Call"] {
+		t.Fatal("(*Client).Call is gone: it is the only exported method apps need")
 	}
 }
 

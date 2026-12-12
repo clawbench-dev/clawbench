@@ -19,6 +19,32 @@ func writeApp(t *testing.T, root, dir string, manifest string) {
 	}
 }
 
+// 一个应用可以声明多张卡片，注册表必须全部收下：只取第一张会让同一份清单里
+// 其它标签在聊天里永远渲染不出来（详情页却列得出来，现象很迷惑）。
+func TestRegistryCardSpecsIncludeEveryCardOfAnApp(t *testing.T) {
+	root := t.TempDir()
+	writeApp(t, root, "multi", `{"id":"multi","name":"Multi","kind":"frontend",
+		"cards":[
+			{"tag":"first-card","title":"一","prompt":"p","promptScope":"always"},
+			{"tag":"second-card","title":"二","prompt":"p","promptScope":"always"}
+		]}`)
+	if err := os.WriteFile(filepath.Join(root, "multi", "card.js"), []byte("export function mount() {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewRegistry(root)
+	if err := r.Reload(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	specs := r.CardSpecs()
+	if len(specs) != 2 {
+		t.Fatalf("got %d specs, want 2: %+v", len(specs), specs)
+	}
+	if specs[0].Tag != "first-card" || specs[1].Tag != "second-card" {
+		t.Fatalf("wrong tags: %+v", specs)
+	}
+}
+
 func TestRegistryReloadAndList(t *testing.T) {
 	root := t.TempDir()
 	writeApp(t, root, "beta", `{"id":"beta","name":"Beta","kind":"frontend"}`)

@@ -37,7 +37,7 @@ const i18n = createI18n({
           title: '使用 AI 管理任务更便捷',
           desc: '在对话中直接描述需求',
           exampleLabel: '试试在对话中输入：',
-          exampleCommand: '/cb-task 每天下午6点帮我把今天的工作整理成日报',
+          exampleCommand: '帮我建一个每天下午六点的日报任务',
           manual: '我要手动创建',
           dontShowAgain: '不再提示',
         },
@@ -73,16 +73,15 @@ afterEach(() => {
 
 describe('TaskCreateHintDialog', () => {
   describe('rendering', () => {
-    it('renders the title, description and the real /cb-task example', () => {
+    it('renders the title, description and a plain-language example', () => {
       mountDialog()
       const text = body().textContent || ''
       expect(text).toContain('使用 AI 管理任务更便捷')
       expect(text).toContain('在对话中直接描述需求')
-      // The example must be the actual built-in command. A "/task" shorthand
-      // would be forwarded to the agent as an unknown slash command and create
-      // nothing, so the hint would teach a command that silently does nothing.
+      // The example is a plain request now that the old slash commands are gone:
+      // teaching a command that no longer exists would silently create nothing.
       expect(body().querySelector('.tch-cmd')?.textContent)
-        .toBe('/cb-task 每天下午6点帮我把今天的工作整理成日报')
+        .toBe('帮我建一个每天下午六点的日报任务')
     })
 
     it('renders both footer actions', () => {
@@ -138,7 +137,7 @@ describe('TaskCreateHintDialog', () => {
       await wrapper.vm.$nextTick()
 
       expect(mockCopyText).toHaveBeenCalledWith(
-        '/cb-task 每天下午6点帮我把今天的工作整理成日报',
+        '帮我建一个每天下午六点的日报任务',
         expect.any(Function),
       )
       expect(wrapper.findComponent({ name: 'Check' }).exists()).toBe(true)

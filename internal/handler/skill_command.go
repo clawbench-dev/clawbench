@@ -98,8 +98,8 @@ func skillRefCandidates(msg string) []string {
 // "#<skill-name>" reference in rawMsg, or returns rawMsg unchanged when the
 // message has none.
 //
-// "Unchanged" is the same contract processClawbenchCommand uses: the caller
-// treats an unchanged result as "no injection". Each resolved reference
+// "Unchanged" is the contract the callers rely on: an unchanged result means
+// "no injection". Each resolved reference
 // contributes its own template block, in the order it appears. Unknown names
 // deliberately fall through to a normal message rather than erroring — the
 // user may have typed a "#" for another purpose, and the text is still worth
@@ -141,20 +141,16 @@ func promptLine(s string) string {
 	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace(s)
 }
 
-// processCommandInjection is the single entry point for user-message prompt
-// injection. It dispatches to the built-in "/cb-*" renderer first and to the
-// explicit "#skill" reference otherwise.
+// RenderSkillInjection exposes processSkillCommand to the service layer, which
+// needs it to inject "#skill" references into a GROUP's host prompt. The
+// orchestrator lives in internal/service and cannot import handler (cycle), so
+// main.go wires this function into service.SetRenderGroupCommandFn.
 //
-// Every injection site (direct send, queue drain, group host prompt) must call
-// THIS function rather than the two renderers directly: the sites used to
-// disagree on which commands existed, and a single dispatcher is what keeps
-// them from drifting as new command kinds are added.
-//
-// Contract matches the individual renderers: a non-command (or an unknown
-// skill name) is returned unchanged, which the caller reads as "no injection".
-func processCommandInjection(rawMsg, projectPath, sessionID string) (string, error) {
-	if IsClawbenchCommand(rawMsg) {
-		return processClawbenchCommand(rawMsg, projectPath, sessionID)
-	}
+// Same contract as directly: a message with no resolvable skill is returned
+// unchanged (the caller treats "unchanged" as "no injection"). sessionID is
+// accepted to match the service-side function signature and is unused — skills
+// are global / project-scoped, never session-scoped.
+func RenderSkillInjection(rawMsg, projectPath, sessionID string) (string, error) {
+	_ = sessionID
 	return processSkillCommand(rawMsg, projectPath), nil
 }

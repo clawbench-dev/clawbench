@@ -189,14 +189,17 @@
           <button
             v-if="isGit && mode !== 'file' && commits.length > 0"
             class="drilldown-refresh-btn"
-            :class="{ 'is-on': hideMerges }"
+            :class="{ active: hideMerges }"
             :title="hideMerges ? t('git.commitList.showMerges') : t('git.commitList.hideMerges')"
             :aria-label="hideMerges ? t('git.commitList.showMerges') : t('git.commitList.hideMerges')"
             :aria-pressed="hideMerges"
             data-action="toggle-merge-commits"
             @click.stop="toggleHideMerges"
           >
-            <GitMerge :size="14" />
+            <!-- Icon-Filter wins over the two merge glyphs: this button filters
+                 merge COMMITS, it does not perform a merge. -->
+            <FilterX v-if="hideMerges" :size="14" />
+            <Filter v-else :size="14" />
           </button>
           <!-- No manage button here: the branch picker's menu already carries
                one, and a second entry to the same panel sat at the far end of
@@ -376,7 +379,7 @@
 </template>
 
 <script setup>
-import { FileText, GitBranch, GitCommitHorizontal, GitMerge, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
+import { FileText, GitBranch, GitCommitHorizontal, Filter, FilterX, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GitGraph from './GitGraph.vue'
@@ -765,12 +768,25 @@ const isSearching = computed(() => commitSearch.value.trim().length > 0)
  * temporary override for the current view; the setting is what the list opens
  * with, so flipping it in settings re-seeds an already-mounted list.
  */
-/** Merge filter: hiding rows is a view switch whose only cue is icon colour. */
+/**
+ * Merge filter: hiding rows is a view switch whose only cue is the icon.
+ *
+ * The toast names the new STATE, not "on/off": 「合并提交：已开启」 reads as
+ * "merge commits are now shown", the opposite of what the button did. Same
+ * reason the file manager says 隐藏文件：显示中 instead of 已开启.
+ *
+ * The state class is `active`, the one every ActionBar toggle uses: the shared
+ * `.ab button.active` recipe only matches that name, so an `.is-on` toggle stayed
+ * identical to its neighbours no matter what it was set to.
+ */
 function toggleHideMerges() {
   hideMerges.value = !hideMerges.value
   toast.show(
-    t(hideMerges.value ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t('file.toggleNames.mergeCommits') }),
-    { icon: hideMerges.value ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+    t('file.toggleToast.onAlternate', {
+      name: t('file.toggleNames.mergeCommits'),
+      value: t(hideMerges.value ? 'file.toggleValues.mergesHidden' : 'file.toggleValues.mergesShown'),
+    }),
+    { icon: hideMerges.value ? 'blocked' : 'eye', type: 'info', duration: 1800 },
   )
 }
 
@@ -966,11 +982,20 @@ defineExpose({ observeList, unobserveList, commitSearch })
 .git-toolbar {
   /* .drilldown-header already supplies height/padding/gap. */
   position: relative;
+  /* One row, never two: the pickers give way (they ellipsize), the buttons
+     fold. Without this the row would grow tall enough to wrap the count badge
+     onto a second line inside a fixed-height header, and be clipped. */
+  flex-wrap: nowrap;
 }
 
 .branch-picker {
   position: relative;
-  flex: none;
+  /* May shrink — the chip inside it ellipsizes (see .branch-chip). */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Never a flex item's own floor: a chip whose content is wider than the
+     space left would otherwise keep the row at its own `min-content` width. */
+  max-width: 100%;
   display: flex;
   align-items: center;
 }
@@ -981,11 +1006,43 @@ defineExpose({ observeList, unobserveList, commitSearch })
 }
 
 .git-actions {
-  flex: 1 1 0;
+  /* The bar owns the whole remainder of the row and touches the trailing edge.
+     Its `align="end"` then puts the buttons where they belong — at the edge,
+     with the pickers and the count left-aligned. That is the entire point of
+     this declaration.
+
+     It used to be `flex: 0 1 auto`. With `justify-content: space-between` on
+     the row that claimed only the buttons' own width and parked it after the
+     count badge, so the free space was split evenly into THREE gaps: between
+     the two pickers, between the branch and the count, and between the count
+     and the buttons. The row read as four unrelated islands (and the header
+     was the only one in the app like that — the file, task, forge and kb
+     headers all let the bar fill the remainder).
+
+     Width is not a decision this declaration can get wrong any more: ActionBar
+     measures itself against `.ab--header`'s floor (one button + "more") and
+     folds whatever does not fit, so a wide bar folds nothing and a narrow one
+     folds down to the floor. That is what makes GROWING safe — the earlier
+     clipping came from the row being squeezed to the floor, not from a wide
+     measurement box. */
+  flex: 1 1 auto;
   gap: var(--space-2);
+  /* The trailing inset, on the bar rather than on the row: on a wide screen
+     the left panel shows the window controls (minimise / maximise) overlaid on
+     whatever header the current tab draws, so the header has to keep that
+     corner free or the buttons render UNDER the translucent cluster (the state
+     that produced the "toolbar is covered" report). Putting it on the bar keeps
+     the reservation with the only thing that ever reaches that edge. */
+  padding-right: 0;
 }
 
-
+/* Wide screen only: `.col-left--chrome` is what App.vue adds when those
+   controls are actually overlaid. Narrow / single-column layouts have nothing
+   to reserve and keep the full width. Two 26px cells, 1px apart, then the gap
+   the row already had. */
+:global(.col-left--chrome) .git-actions {
+  padding-right: calc(53 * var(--dp) + var(--space-2));
+}
 
 /* ActionBar's own overflow button, matched to the bar's buttons — a bare
    transparent glyph next to three filled squares reads as a different kind of
@@ -1003,14 +1060,36 @@ defineExpose({ observeList, unobserveList, commitSearch })
 
 /* ─── Branch picker ──────────────────────────────────────────────────────
    Amber once the view no longer matches the workspace, because that mismatch
-   is the one thing a user must not lose track of. */
+   is the one thing a user must not lose track of.
+
+   The two pickers are the only shrinkable things in this row. They used to be
+   `flex: none`, which made a long branch name (or a long repository name) claim
+   its whole 190dp: on a phone that left the ActionBar a few pixels, and the
+   buttons — search first — were clipped away entirely. The chips still start at
+   their natural width and the buttons still get their room; only what is left
+   over comes out of the names, which ellipsize inside the chip.
+
+   `min-width: 0` alone was not enough. A branch name is one unbroken token
+   (`feature/very-long-branch-name-…`), so the flex item's automatic minimum is
+   that whole word and the chip refused to go below ~190px however little room
+   was left — measured at 390px wide with a multi-repo picker AND a long branch:
+   the name kept 190, the count badge took 16, the ActionBar was left 7px, and
+   the search button was painted on top of the badge. The floor is now a couple
+   of characters plus the chevron: the name is meant to ellipsize, not to be
+   read in full (the menu and the title attribute carry it). */
 .branch-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   height: calc(26 * var(--dp));
   padding: 0 var(--space-3);
+  /* The name is this row's identity, so the chip is NOT the thing that gives
+     way first: the buttons fold into the "more" menu instead (see .git-actions).
+     It still has a small floor and its name ellipsizes, so a pathological value
+     can never push the row past the panel width. */
   max-width: calc(190 * var(--dp));
+  /* Icon (12) + gap + chevron (10) + padding + about two characters. */
+  min-width: calc(64 * var(--dp));
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
@@ -1018,7 +1097,7 @@ defineExpose({ observeList, unobserveList, commitSearch })
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .branch-chip:hover {
@@ -1038,6 +1117,11 @@ defineExpose({ observeList, unobserveList, commitSearch })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* The chip's name is what absorbs the shrink: without this it would keep its
+     `min-content` (one unbroken token, e.g. a 60-character branch) and push the
+     chip back to its max-width. */
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 /* Divergence from the upstream (↑ahead ↓behind), right after the branch chip.
@@ -1259,6 +1343,13 @@ defineExpose({ observeList, unobserveList, commitSearch })
   border-radius: var(--radius-md);
   background: var(--bg-primary);
   box-shadow: 0 calc(12 * var(--dp)) calc(28 * var(--dp)) rgba(0, 0, 0, 0.16);
+  /* The row count is the repo's, not ours: a monorepo or a fetched `origin/*`
+     set easily runs past the bottom of the window, and the bar this hangs from
+     does not clip. 360dp is the same ceiling the app-header dropdowns use
+     (`.app-menu-scroll`). */
+  max-height: min(calc(360 * var(--dp)), calc(100vh - 120 * var(--dp)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .branch-menu-label {
@@ -1267,6 +1358,13 @@ defineExpose({ observeList, unobserveList, commitSearch })
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
   color: var(--text-muted);
+  /* The menu scrolls now (long branch lists), so the "N branches" heading has
+     to stay put while the rows move under it — it is the only thing telling
+     the reader what the list below is. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-primary);
 }
 
 .branch-menu-item {

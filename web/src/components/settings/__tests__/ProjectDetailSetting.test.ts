@@ -156,7 +156,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7, { hotSwitchProject: hotSwitch, switchTab })
     await flushPromises()
 
-    const btn = wrapper.find('.project-detail__btn--primary')
+    const btn = wrapper.find('.project-detail__actions .fbtn-primary')
     expect(btn.text()).toContain('Switch to this project')
     await btn.trigger('click')
     await flushPromises()
@@ -170,10 +170,10 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail()
     await flushPromises()
 
-    const primary = wrapper.find('.project-detail__btn--primary')
+    const primary = wrapper.find('.project-detail__actions .fbtn-primary')
     expect(primary.text()).toContain('Current project')
     expect(primary.attributes('disabled')).toBeDefined()
-    expect(wrapper.find('.project-detail__btn--danger').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.project-detail__actions .fbtn-danger').attributes('disabled')).toBeDefined()
   })
 
   it('opens the directory picker from the rename button', async () => {
@@ -319,7 +319,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith('/api/projects/detail?id=7', { method: 'DELETE' })
@@ -337,7 +337,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     expect(fetchMock).not.toHaveBeenCalledWith('/api/projects/detail?id=7', { method: 'DELETE' })
@@ -356,7 +356,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     expect(fetchMock).not.toHaveBeenCalledWith('/api/projects/detail?id=7', { method: 'DELETE' })
@@ -376,7 +376,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     // Uses confirm(), never the typed-name prompt.
@@ -397,7 +397,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     expect(fetchMock).not.toHaveBeenCalledWith('/api/projects/detail?id=7', { method: 'DELETE' })
@@ -417,7 +417,7 @@ describe('ProjectDetailSetting', () => {
     const wrapper = mountDetail(7)
     await flushPromises()
 
-    await wrapper.find('.project-detail__btn--danger').trigger('click')
+    await wrapper.find('.project-detail__actions .fbtn-danger').trigger('click')
     await flushPromises()
 
     expect(mockPrompt).toHaveBeenCalled()

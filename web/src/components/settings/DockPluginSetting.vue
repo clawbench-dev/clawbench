@@ -93,7 +93,7 @@
             <button
               v-if="plugin.settingsCategory && isEnabled(plugin)"
               type="button"
-              class="plugin-gear"
+              class="icon-btn"
               :title="t('settings.dockPlugins.openSettings')"
               :aria-label="t('settings.dockPlugins.openSettings')"
               @click="openSettings(plugin.settingsCategory)"
@@ -163,7 +163,7 @@
           <div class="plugin-row__actions">
             <button
               type="button"
-              class="plugin-gear"
+              class="icon-btn"
               :title="t('settings.dockPlugins.openAppCenter')"
               :aria-label="t('settings.dockPlugins.openAppCenter')"
               @click="openSettings('appcenter')"
@@ -854,31 +854,6 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
   gap: var(--space-2);
   flex-shrink: 0;
   margin-left: auto;
-}
-
-.plugin-gear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .plugin-gear:hover {
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
-}
-
-.plugin-gear:focus-visible {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 1px;
 }
 
 .plugin-switch {

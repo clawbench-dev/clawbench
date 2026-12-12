@@ -979,13 +979,16 @@ jobs:
           cd ..
           rm -rf integrated-linux
 
-      - name: Verify integrated package (Linux)
+      - name: Verify packages (Linux)
+        # Both variants, every release: the thin one must NOT carry the server
+        # (that failure shipped in v0.152.0 and v0.153.0), and the integrated one
+        # must carry it at the archive root. Assembled unconditionally above, so
+        # this runs on the reuse path too.
         run: |
-          unzip -l "desktop/release/clawbench-desktop-linux-x64-local-${RELEASE_TAG}.zip" \
-            | grep -q "server/clawbench" || {
-              echo "::error::integrated package is missing server/clawbench" >&2
-              exit 1
-            }
+          ./scripts/lib/verify-desktop-package.sh thin \
+            "desktop/release/clawbench-desktop-linux-x64-${RELEASE_TAG}.zip"
+          ./scripts/lib/verify-desktop-package.sh integrated \
+            "desktop/release/clawbench-desktop-linux-x64-local-${RELEASE_TAG}.zip"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -1108,13 +1111,12 @@ jobs:
           cd ..
           rm -rf integrated-linux-arm64
 
-      - name: Verify integrated package (Linux arm64)
+      - name: Verify packages (Linux arm64)
         run: |
-          unzip -l "desktop/release/clawbench-desktop-linux-arm64-local-${RELEASE_TAG}.zip" \
-            | grep -q "server/clawbench" || {
-              echo "::error::integrated package is missing server/clawbench" >&2
-              exit 1
-            }
+          ./scripts/lib/verify-desktop-package.sh thin \
+            "desktop/release/clawbench-desktop-linux-arm64-${RELEASE_TAG}.zip"
+          ./scripts/lib/verify-desktop-package.sh integrated \
+            "desktop/release/clawbench-desktop-linux-arm64-local-${RELEASE_TAG}.zip"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -1268,37 +1270,22 @@ jobs:
           [System.IO.Compression.ZipFile]::CreateFromDirectory($integratedDir, $out)
           Remove-Item -Recurse -Force $integratedDir
 
-      - name: Verify full package (Windows)
-        if: env.NEEDS_BUILD == 'true'
-        # A `*` glob that silently drops the executable is the realistic
-        # failure mode here, so assert it explicitly.
-        shell: pwsh
-        run: |
-          $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD/desktop/release/clawbench-desktop-windows-x64-$env:RELEASE_TAG.zip")
-          try {
-            $names = $zip.Entries | ForEach-Object { $_.FullName }
-            if ($names -notcontains 'clawbench-desktop.exe') { throw 'full package is missing the desktop executable' }
-            if ($names -match 'payload') { throw 'full package contains payload artifacts' }
-            Write-Host "full package OK: $($names.Count) entries"
-          } finally { $zip.Dispose() }
-
-      - name: Verify integrated package (Windows)
-        # Runs on BOTH paths: the integrated package is assembled unconditionally,
-        # so a release that reused the shell still has one to check.
+      - name: Verify packages (Windows)
+        # Runs on BOTH paths: the integrated package is assembled
+        # unconditionally, so a release that reused the shell still has one to
+        # check.
         #
-        # The integrated package is the one feature that is invisible until
-        # launch: without the binary the app opens to an error dialog every
-        # time. Assert the server is at the archive root (extraFiles), not
-        # under resources/.
-        shell: pwsh
+        # The thin half is the one that matters most here — it was missing
+        # entirely, and that is why v0.152.0's and v0.153.0's Windows thin
+        # package shipped a 150MB server.
+        shell: bash
         run: |
-          $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD/desktop/release/clawbench-desktop-windows-x64-local-$env:RELEASE_TAG.zip")
-          try {
-            $names = $zip.Entries | ForEach-Object { $_.FullName }
-            if ($names -notcontains 'server/clawbench.exe') { throw 'integrated package is missing server/clawbench.exe' }
-            if ($names -contains 'resources/server/clawbench.exe') { throw 'integrated package put the server under resources/' }
-            Write-Host "integrated package OK: $($names.Count) entries"
-          } finally { $zip.Dispose() }
+          ./scripts/lib/verify-desktop-package.sh executable \
+            "desktop/release/clawbench-desktop-windows-x64-${RELEASE_TAG}.zip"
+          ./scripts/lib/verify-desktop-package.sh thin \
+            "desktop/release/clawbench-desktop-windows-x64-${RELEASE_TAG}.zip"
+          ./scripts/lib/verify-desktop-package.sh integrated \
+            "desktop/release/clawbench-desktop-windows-x64-local-${RELEASE_TAG}.zip"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -1496,18 +1483,17 @@ jobs:
           ( cd integrated-darwin-x64 && zip -r "../clawbench-desktop-darwin-x64-local-${RELEASE_TAG}.zip" mac )
           rm -rf integrated-darwin-x64
 
-      - name: Verify integrated packages (macOS)
+      - name: Verify packages (macOS)
+        # Thin first. macOS was the one platform with NO thin check at all —
+        # only the integrated one — so nothing would have caught the server
+        # leaking into a thin package here.
         run: |
-          unzip -l "desktop/release/clawbench-desktop-darwin-arm64-local-${RELEASE_TAG}.zip" \
-            | grep -q "server/clawbench" || {
-              echo "::error::arm64 integrated package is missing server/clawbench" >&2
-              exit 1
-            }
-          unzip -l "desktop/release/clawbench-desktop-darwin-x64-local-${RELEASE_TAG}.zip" \
-            | grep -q "server/clawbench" || {
-              echo "::error::x64 integrated package is missing server/clawbench" >&2
-              exit 1
-            }
+          ./scripts/lib/verify-desktop-package.sh thin \
+            "desktop/release/clawbench-desktop-darwin-arm64-${RELEASE_TAG}.zip" \
+            "desktop/release/clawbench-desktop-darwin-x64-${RELEASE_TAG}.zip"
+          ./scripts/lib/verify-desktop-package.sh integrated \
+            "desktop/release/clawbench-desktop-darwin-arm64-local-${RELEASE_TAG}.zip" \
+            "desktop/release/clawbench-desktop-darwin-x64-local-${RELEASE_TAG}.zip"
 
       - uses: softprops/action-gh-release@v2
         with:

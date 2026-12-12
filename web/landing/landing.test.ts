@@ -499,16 +499,16 @@ describe('landing page', () => {
         'macOS: Apple Silicon+Intel',
         'Linux: x64+ARM64',
         'Android · Termux: arm64',
-        // 客户端（第二步）：分开装是三个桌面系统的瘦客户端
+        // 客户端（第二步）：分开装是三个桌面系统 + 手机的瘦客户端
         'Windows: x64',
         'macOS: Apple Silicon+Intel',
         'Linux: x64+ARM64',
+        // 手机客户端只在这里出现：整合包是桌面版，装不到手机上
+        'Android: arm64',
         // 整合包：三个桌面系统各一份
         'Windows · 整合包: x64',
         'macOS · 整合包: Apple Silicon+Intel',
         'Linux · 整合包: x64+ARM64',
-        // 手机客户端
-        'Android: arm64',
       ])
       dom.window.close()
     })
@@ -690,8 +690,9 @@ describe('landing page', () => {
       phone.window.close()
     })
 
-    it('offers the integrated package on every desktop platform, and greys it out on phones', () => {
+    it('offers the integrated package on the desktop platforms only', () => {
       // 整合包覆盖 Windows / macOS / Linux：三个系统的下载都在同一块里。
+      // 手机那份不在这儿——整合包是桌面版，手机该下的是「分开装」里的 APK。
       const dom = boot('zh-CN', undefined, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
       const doc = dom.window.document
       const panel = doc.querySelector('[data-mode-panel="integrated"]')!
@@ -706,22 +707,77 @@ describe('landing page', () => {
           'clawbench-desktop-linux-arm64-local',
         ],
       )
-      expect(panel.classList.contains('is-unavailable')).toBe(false)
-      expect((panel.querySelector('.dl-card-warn') as HTMLElement).hidden).toBe(true)
+      expect(panel.querySelector('.dl-card[data-os="android"]')).toBeNull()
       dom.window.close()
+    })
 
-      // 手机访客选了它：卡还在（他能看到有这东西、也能改主意），
-      // 但芯片灰掉并写明原因，而不是一个点下去 404 的按钮
+    it('offers the APK download in the split shape, for desktop and phone visitors alike', () => {
+      // 手机客户端本质上是瘦客户端（它去连一台已经装好服务端的机器），
+      // 属于「分开装」这条路的产物，所以 APK 入口跟着分开装走：
+      // 手机访客默认选中分开装就能直接下，桌面访客点过去也能拿到。
+      for (const [ua, platform] of [
+        ['Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l'],
+        ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32'],
+      ]) {
+        const dom = boot('zh-CN', undefined, ua, platform)
+        const doc = dom.window.document
+        ;(doc.querySelector('.mode-card[data-mode="split"]') as HTMLElement).click()
+
+        const panel = doc.querySelector('[data-mode-panel="split"]')!
+        expect((panel as HTMLElement).hidden, ua).toBe(false)
+        const android = panel.querySelector('.dl-card[data-os="android"]') as HTMLElement
+        expect(android, ua).toBeTruthy()
+        const chip = android.querySelector('a[data-asset="clawbench-android"]')!
+        expect(chip, ua).toBeTruthy()
+        // 桌面访客那边没有「整合包装不了手机」这套灰化处理，必须真能点
+        expect(chip.getAttribute('aria-disabled'), ua).toBeNull()
+        expect(chip.getAttribute('tabindex'), ua).toBeNull()
+        // 和桌面客户端卡同一套样式与底部说明
+        expect(android.classList.contains('dl-card'), ua).toBe(true)
+        expect((android.querySelector('.dl-card-note')?.textContent || '').trim().length, ua).toBeGreaterThan(0)
+        dom.window.close()
+      }
+    })
+
+    it('opens a phone visitor on the split shape, where the APK lives', () => {
+      // 手机访客默认就该看到能装的那条路：分开装，且 APK 直接可点。
+      const phone = boot('zh-CN', undefined, 'Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l')
+      const doc = phone.window.document
+      expect((doc.querySelector('[data-mode-panel="split"]') as HTMLElement).hidden).toBe(false)
+      expect((doc.querySelector('[data-mode-panel="integrated"]') as HTMLElement).hidden).toBe(true)
+      const chip = doc.querySelector('[data-mode-panel="split"] a[data-asset="clawbench-android"]')!
+      expect(chip.getAttribute('aria-disabled')).toBeNull()
+      phone.window.close()
+    })
+
+    it('tells phone visitors why the integrated package is not on their page', () => {
+      // 手机访客默认落在没选中的状态，整合包那块根本不显示。不解释一句，
+      // 从别处听说「整合包」的人会在这页上到处找它。
       const phone = boot('zh-CN', undefined, 'Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l')
       const phoneDoc = phone.window.document
-      ;(phoneDoc.querySelector('.mode-card[data-mode="integrated"]') as HTMLElement).click()
-      const phonePanel = phoneDoc.querySelector('[data-mode-panel="integrated"]')!
-      expect(phonePanel.classList.contains('is-unavailable')).toBe(true)
-      expect((phonePanel.querySelector('.dl-card-warn') as HTMLElement).hidden).toBe(false)
-      const chip = phonePanel.querySelector('a[data-asset]')!
-      expect(chip.getAttribute('aria-disabled')).toBe('true')
-      // 灰掉的卡必须给一条出路，否则用户卡在死路上
-      expect((phonePanel.querySelector('.dl-card-altswap') as HTMLElement).hidden).toBe(false)
+      const note = phoneDoc.getElementById('modePhoneNote') as HTMLElement
+      expect(note).toBeTruthy()
+      expect(note.hidden).toBe(false)
+      expect(note.textContent).toContain('整合包')
+      phone.window.close()
+
+      // 桌面访客用不着这句——他们默认看到的就是整合包
+      for (const [ua, platform] of [
+        ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32'],
+        ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel'],
+      ]) {
+        const desktop = boot('zh-CN', undefined, ua, platform)
+        expect((desktop.window.document.getElementById('modePhoneNote') as HTMLElement).hidden, ua).toBe(true)
+        desktop.window.close()
+      }
+    })
+
+    it('explains the phone situation in English too', () => {
+      // 纯文字节点缺英文译文会静默显示中文（见文件头说明）。
+      const phone = boot('en-US', undefined, 'Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l')
+      const text = phone.window.document.getElementById('modePhoneNote')?.textContent || ''
+      expect(text).not.toMatch(/[\u4e00-\u9fa5]/)
+      expect(text.toLowerCase()).toContain('desktop')
       phone.window.close()
     })
 
@@ -1031,50 +1087,49 @@ describe('landing page', () => {
       dom.window.close()
     })
 
-    it('tucks the phone client away and keeps every package reachable', () => {
-      // 三个桌面系统都直接铺在页面上；手机客户端收进折叠区，需要时再展开。
-      const dom = boot('zh-CN')
-      const doc = dom.window.document
-
-      const more = doc.getElementById('dlMoreBody') as HTMLElement
-      expect(more.hidden).toBe(true)
-      expect(
-        Array.from(more.querySelectorAll('.dl-name')).map((n) => (n.textContent || '').trim()),
-      ).toEqual(['Android'])
-      dom.window.close()
-    })
-
-    it('expands the other platforms on click and keeps every package reachable', () => {
-      // 折叠不能折叠掉可达性：13 个包必须在 DOM 里，展开后逐个可见可点。
-      const dom = boot('zh-CN')
-      const doc = dom.window.document
-      const btn = doc.getElementById('dlMore') as HTMLElement
-      const body = doc.getElementById('dlMoreBody') as HTMLElement
-
-      expect(btn.getAttribute('aria-expanded')).toBe('false')
-      btn.click()
-      expect(body.hidden).toBe(false)
-      expect(btn.getAttribute('aria-expanded')).toBe('true')
-      btn.click()
-      expect(body.hidden).toBe(true)
-      expect(btn.getAttribute('aria-expanded')).toBe('false')
-
-      // 折叠与否，芯片总数不变
-      expect(doc.querySelectorAll('a[data-asset]').length).toBe(17)
-      dom.window.close()
-    })
-
-    it('labels the collapsed group for both languages', () => {
-      // 折叠按钮是纯文字按钮，缺英文译文会静默显示中文（见文件头说明）。
-      for (const [lang, expectText] of [
-        ['zh-CN', '手机'],
-        ['en-US', 'Phone'],
-      ]) {
+    it('puts the phone client in the same grid as the desktop clients', () => {
+      // 手机卡和三张桌面客户端同处一个网格：另起一行会让它的宽度、间距、
+      // 卡片样式都跟上面对不齐。这里钉住的是「同一网格 + 同一套卡片类
+      // + 底部有说明」，不是某个具体像素。
+      for (const lang of ['zh-CN', 'en-US']) {
         const dom = boot(lang)
-        const text = dom.window.document.getElementById('dlMore')?.textContent || ''
-        expect(text, lang).toContain(expectText)
+        const doc = dom.window.document
+
+        const grid = doc.querySelector('.dl-grid[data-mode-panel="split"]') as HTMLElement
+        expect(grid, lang).toBeTruthy()
+        const cards = Array.from(grid.querySelectorAll(':scope > .dl-card'))
+        expect(cards.map((c) => c.getAttribute('data-os')), lang).toEqual([
+          'win',
+          'mac',
+          'linux',
+          'android',
+        ])
+
+        const card = cards[3] as HTMLElement
+        expect(card.classList.contains('dl-card'), lang).toBe(true)
+        expect((card.querySelector('.dl-name')?.textContent || '').trim()).toBe('Android')
+        expect(card.querySelector('a[data-asset="clawbench-android"]'), lang).toBeTruthy()
+        // 底部说明：缺了它这张卡比旁边三张矮一截，看起来就是没写完
+        const note = card.querySelector('.dl-card-note')
+        expect(note, lang).toBeTruthy()
+        expect((note?.textContent || '').trim().length, lang).toBeGreaterThan(0)
+
+        // 折叠壳与按钮都不该存在
+        expect(doc.getElementById('dlMore'), lang).toBeNull()
+        expect(doc.getElementById('dlMoreBody'), lang).toBeNull()
+        expect(doc.querySelector('.dl-more'), lang).toBeNull()
+        expect(doc.querySelector('[aria-controls="dlMoreBody"]'), lang).toBeNull()
         dom.window.close()
       }
+    })
+
+    it('keeps every package reachable in the download area', () => {
+      // 手机卡曾被折叠收起来，可达性靠「展开后逐个可见」保证；现在它和桌面
+      // 卡一样直接铺开，所以整个下载区的 17 个芯片都必须在 DOM 里。
+      const dom = boot('zh-CN')
+      const doc = dom.window.document
+      expect(doc.querySelectorAll('a[data-asset]').length).toBe(17)
+      dom.window.close()
     })
 
     it('highlights the visitor’s own platform without hiding the others', () => {

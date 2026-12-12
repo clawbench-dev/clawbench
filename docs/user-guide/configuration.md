@@ -80,7 +80,7 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `max_size_mb` | `100` | 单个文件上限（MB） |
+| `max_size_mb` | `1024` | 单个文件上限（MB） |
 | `max_files` | `20` | 一次最多传几个 |
 | `retention_enabled` | `false` | 是否定期清理**没有任何消息引用**的上传文件（默认关，因为删文件不可逆） |
 | `retention_days` | `30` | 上面那个清理的「过期」是几天。被消息引用的文件永远不删 |
@@ -377,16 +377,25 @@
 
 > 界面入口：设置 → 终端（`max_line_bytes` / `max_buffer_mb` 两项只能改文件）。
 
-### 推送通知 `push_mode` / `dingtalk` / `feishu` / `wechat`
+### 推送通知 `push_mode` / `dingtalk` / `feishu` / `wechat` / `webhook`
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `disabled`（全关） |
+| `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `webhook` / `disabled`（全关） |
 | `dingtalk.app_key` / `app_secret` / `agent_id` | 空 | 钉钉企业应用的凭据 |
 | `dingtalk.users` | 空 | 单聊推送的 userId 列表 |
 | `feishu.app_id` / `app_secret` | 空 | 飞书企业应用凭据 |
 | `feishu.users` | 空 | 单聊推送的 open_id 列表 |
 | `wechat.bot_token` / `bot_id` / `base_url` / `user_id` | 空 | **扫码登录后自动写入**，不是手填的；令牌只写不回读 |
+| `webhook.url` | 空 | 接收通知的完整地址；可写 `{{title}}` / `{{body}}` 占位符（例如 Bark 把内容放在路径里） |
+| `webhook.method` | `POST` | `POST` / `GET` / `PUT`；GET 没有请求体，内容要写进 URL 的占位符 |
+| `webhook.format` | `json` | 决定占位符的转义方式和 Content-Type：`json` / `form` / `text` |
+| `webhook.body` | 见下 | 请求体模板，用 `{{title}}` / `{{body}}` 占位；留空则按格式使用默认模板 |
+| `webhook.headers` | 空 | 每行一个 `Key: Value`，例如鉴权头；值里也能用占位符 |
+| `webhook.timeout_seconds` | `10` | 单次请求超时（1–60 秒） |
+| `webhook.retry_count` | `0` | 网络错误或对方 5xx 时重试次数（0–3） |
+
+默认模板按 `format` 决定：`json` 是 `{"title":"{{title}}","body":"{{body}}"}`，`form` 是 `title={{title}}&body={{body}}`，`text` 是 `{{title}}` 加空行加 `{{body}}`。设置页的模板编辑器会实时显示替换后的请求体，改完能直接看出对方会收到什么。
 
 `dingtalk.enabled` / `feishu.enabled` 不用手写——服务端每次启动都按 `push_mode` 重新推导，手写的值会被覆盖。
 

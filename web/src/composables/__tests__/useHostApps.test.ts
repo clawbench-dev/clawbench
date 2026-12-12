@@ -204,14 +204,16 @@ describe('useHostApps', () => {
     expect(isHostAppOpenable(app({ kind: 'frontend' }))).toBe(true)
   })
 
-  it('页面地址按形态分开：纯前端走 /ui/，带后台走根路径', () => {
-    // 带后台的页面在它自己的进程里，平台只转发；拼成 /ui/ 会被平台拒成 400
-    // （"app is not a frontend app"），用户看到的是"启动了但点开什么都没有"。
+  it('页面地址与形态无关：都走 /ui/，由平台从应用目录发出', () => {
+    // 这条以前断言"两种形态拼不同地址"。统一模型之后，页面一律由平台发，
+    // 进程只提供接口——于是"页面从哪来"不再是作者要回答的问题。
     expect(hostAppURL(app({ kind: 'frontend' }))).toBe('/api/apps/demo/ui/')
-    expect(hostAppURL(app({ kind: 'hosted' }))).toBe('/api/apps/demo/')
+    expect(hostAppURL(app({ kind: 'hosted' }))).toBe('/api/apps/demo/ui/')
+    // 坏清单里 kind 是空串，地址照样得拼得出来。
+    expect(hostAppURL(app({ kind: '' }))).toBe('/api/apps/demo/ui/')
     // 应用 id 里的特殊字符必须编码，否则会拼出别的路径。
     expect(hostAppURL(app({ id: 'a/b', kind: 'frontend' }))).toBe('/api/apps/a%2Fb/ui/')
-    expect(hostAppURL(app({ id: 'a/b', kind: 'hosted' }))).toBe('/api/apps/a%2Fb/')
+    expect(hostAppURL(app({ id: 'a/b', kind: 'hosted' }))).toBe('/api/apps/a%2Fb/ui/')
   })
 
   it('重启后 loading 与 loaded 一致：失败也结束 loading', async () => {

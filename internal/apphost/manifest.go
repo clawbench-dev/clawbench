@@ -26,12 +26,16 @@ package apphost
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"clawbench/internal/cardkit"
+	"clawbench/internal/model"
 )
 
 // Kind 是应用的形态。零值不是任何一种合法形态，故意如此：
@@ -66,6 +70,22 @@ type Manifest struct {
 	// Description 一句话说明，显示在应用列表里。
 	Description string `json:"description,omitempty"`
 
+	// Version 是应用自己的版本号，如 "1.0.2"。
+	//
+	// 可选。平台**不做任何比较**：装同名应用就是整个覆盖，不看谁是新的。
+	// 写它是因为"我现在装的是哪一版"这件事本身要有个答案——详情页会显示它，
+	// 应用市场那类功能将来也要靠它，但那是后来的事。
+	//
+	// 只校验形状（点分数字），不校验大小关系：手写清单里写 "1.0.2-beta" 这类
+	// 预发布标记是合理的，而要求平台理解语义化版本就超出它的职责了。
+	Version string `json:"version,omitempty"`
+
+	// Author 是作者/发布者，用于在详情页说清"这是谁做的"。
+	//
+	// 自由文本：可以是名字、组织名，也可以是仓库地址。平台不解析它，也不据此
+	// 做任何权限判断——**它只是展示信息，不能当成可信来源**。
+	Author string `json:"author,omitempty"`
+
 	// Icon 是应用自己的图标，相对应用目录的路径（如 "icon.svg"）。
 	//
 	// 读不起来或格式不认时**不影响应用可用**，只是退回默认图标：图标是装饰，
@@ -90,14 +110,24 @@ type Manifest struct {
 	// 返回 2xx 才算启动成功。留空表示只看进程是否活着。
 	HealthPath string `json:"healthPath,omitempty"`
 
-	// RestartOnFailure 表示进程异常退出时是否自动重启一次。
-	RestartOnFailure bool `json:"restartOnFailure,omitempty"`
+	// RestartOnFailure 表示进程异常退出时是否自动重启。nil 表示用默认值：
+	// 带后台的应用默认开（守护是运行期应用的基本要求，不该让每个应用自己
+	// 记得写），纯前端没有进程，这个字段无意义。显式写 false 才关掉。
+	RestartOnFailure *bool `json:"restartOnFailure,omitempty"`
 
 	// —— 以下字段两种形态都有意义 ——
 
 	// Capabilities 声明这个应用要用平台哪些能力。没写的一律按"不许"处理。
 	// 这是白名单，不是黑名单：新的能力加进来时，老应用自动拿不到。
 	Capabilities []string `json:"capabilities,omitempty"`
+
+	// MCP 是这个应用对外提供的 MCP 服务。装上应用，这些服务就加进平台的服务
+	// 列表；卸载时随应用一起消失。它们不写进用户的配置文件，应用目录是唯一来源。
+	MCP []AppMCP `json:"mcp,omitempty"`
+
+	// Agents 是这个应用提供的智能体。装上应用时，平台按这里的人设创建真智能体；
+	// 卸载时一起收回。技能和 MCP 只写名字，内容仍然留在应用目录里。
+	Agents []AppAgent `json:"agents,omitempty"`
 
 	// Entry 是 KindFrontend 的入口页面，相对应用目录解析，默认 "index.html"。
 	Entry string `json:"entry,omitempty"`
@@ -106,16 +136,103 @@ type Manifest struct {
 	// 它只负责在聊天里渲染卡片，作为一个可打开的页签没有意义。
 	Hidden bool `json:"hidden,omitempty"`
 
-	// Card 把这个应用声明成一种聊天卡片。两种形态都可以声明：卡片是一个同页
-	// 模块，不需要进程；带后台的应用可以让模块通过 request 读自己的后端。
+	// Cards 是这个应用声明的聊天卡片，**可以声明多张**。
+	//
+	// 两种形态都可以声明：卡片是一个同页模块，不需要进程；带后台的应用可以让
+	// 模块通过 request 读自己的后端。
 	//
 	// 声明之后，模型按 Prompt 的格式输出标签，平台在回合结束时把标签换成卡片块，
 	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
-	Card *Card `json:"card,omitempty"`
+	//
+	// JSON 里写成 `"cards": [...]`。**旧的单张写法 `"card": {...}` 仍然接受**，
+	// 读进来当成只有一张——已有应用不用改，也不该因为一次结构升级就装不上了。
+	Cards []Card `json:"cards,omitempty"`
+
+	// LegacyCard 承接旧的单张写法 `"card": {...}`。
+	//
+	// 必须是导出字段：encoding/json 看不见非导出字段，写成小写会让旧清单直接
+	// 撞上 DisallowUnknownFields（现象是"以前能装的应用现在装不上"）。
+	// 代码一律用 Cards，这个字段只在读 JSON 的那一瞬间有意义。
+	LegacyCard *Card `json:"card,omitempty"`
+
+	// conflictLegacyAndCards 记下"两种写法同时出现"。放在结构体里是因为
+	// normalizeCards 没法把错误返回给调用方，而校验顺序又不能提前。
+	conflictLegacyAndCards bool
+
+	// Outbound 声明这个应用能访问的外部服务，键是服务名。
+	//
+	// 应用运行时只能报名字，报不出新地址——这是 net.fetch 能力的全部边界。
+	// 可以声明任意多条，但目标地址不能重复。
+	Outbound map[string]OutboundService `json:"outbound,omitempty"`
 }
 
-// Card 是应用清单里的卡片声明。
+// OutboundService 是一条出站服务声明。
+type OutboundService struct {
+	// URL 是地址**前缀**，必须以 / 结尾。应用只能在它后面追加片段。
+	URL string `json:"url"`
+	// Methods 是允许的 HTTP 方法。留空默认只有 GET。
+	Methods []string `json:"methods,omitempty"`
+	// Headers 是允许调用方自带的请求头名（白名单）。留空表示一个都不给。
+	//
+	// 平台无关地带什么鉴权头由应用自己决定（见设计文档第五节：平台不托管
+	// 凭证），但只有这里列出的头才能出现在请求里。
+	Headers []string `json:"headers,omitempty"`
+}
+
+// AppMCP 是应用清单里声明的一条 MCP 服务。
+//
+// 形状和平台的全局服务表一致，但只收两种传输：stdio 和 http。sse 明确不收——
+// 它是被 streamable HTTP 取代的旧传输，应用没必要从这条旧路开始。
+type AppMCP struct {
+	// Name 是服务名。会作为 ACP 的 server name 发给智能体，必须稳定且唯一。
+	Name string `json:"name"`
+	// Transport 是 "stdio" 或 "http"。
+	Transport string `json:"transport"`
+	// Command / Args / Env 只对 stdio 有意义。
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// URL / Headers 只对 http 有意义。
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// AppAgent 是应用清单里声明的一个智能体。
+//
+// 它只描述「人设」和「这个专家要用应用里的哪些工具」：名称、描述、头像、
+// 提示词、技能名、MCP 名、三个工具开关。用哪个 AI 后端、哪个模型由平台在
+// 安装时从默认智能体复制，用户之后可以改。
+type AppAgent struct {
+	// ID 是应用内的稳定标识，同时拼进平台智能体 id（app.<应用id>.<id>）。
+	ID string `json:"id"`
+	// Name 是显示名，必须全局唯一。
+	Name string `json:"name"`
+	// Description 是给用户看的一句话，对应智能体的「专长」。
+	Description string `json:"description,omitempty"`
+	// Avatar 是相对应用目录的图片。不写、读不到、格式不认都退回应用图标。
+	Avatar string `json:"avatar,omitempty"`
+	// Prompt / PromptFile 二选一：提示词正文，或相对应用目录的提示词文件。
+	Prompt     string `json:"prompt,omitempty"`
+	PromptFile string `json:"promptFile,omitempty"`
+	// Skills 是 apps/<应用id>/skills/ 下的目录名。
+	Skills []string `json:"skills,omitempty"`
+	// MCP 是清单 mcp[] 里的服务名。
+	MCP []string `json:"mcp,omitempty"`
+	// Tools 是三个工具开关。不写 = 三个都关。
+	Tools *AppAgentTools `json:"tools,omitempty"`
+}
+
+// AppAgentTools 是应用给智能体声明的三个工具开关。
+//
+// 只对内置智能体生效；外部 CLI 的工具是它自己带的，平台静默忽略。exec 包含
+// write 和 read，write 包含 read，和内置智能体的 ToolPolicy 规则一致。
+type AppAgentTools struct {
+	Read  bool `json:"read,omitempty"`
+	Write bool `json:"write,omitempty"`
+	Exec  bool `json:"exec,omitempty"`
+}
+
 type Card struct {
 	// Tag 是模型要输出的标签名，如 "scheduled-task"。
 	Tag string `json:"tag"`
@@ -142,6 +259,22 @@ type Card struct {
 	// "/api/todos/{{id}}"。设置后卡片模块的 readCard() 会通过平台代理请求
 	// 应用自己的后端；纯前端应用没有后端，改用 DataSource。
 	ReadPath string `json:"readPath,omitempty"`
+	// Demo 是应用详情页预览这张卡片时用的样例数据。
+	//
+	// 它只影响详情页的"看一眼长什么样"，不影响聊天：聊天里的数据始终来自
+	// 模型输出的标签和真实后端。没有它，详情页只能用属性默认值猜一个样例，
+	// 靠 readPath 取数的卡片会停在"加载失败"。
+	Demo *CardDemo `json:"demo,omitempty"`
+}
+
+// CardDemo 是一张卡片的预览样例。
+//
+// Attributes 是样例标签携带的属性（也就是聊天里模型会写的那些值）；
+// Data 是 readCard() 在预览里返回的数据。带 readPath/dataSource 的卡片
+// 必须给 Data，否则模块拿不到记录，只能显示自己的失败态。
+type CardDemo struct {
+	Attributes map[string]string `json:"attributes,omitempty"`
+	Data       json.RawMessage   `json:"data,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。
@@ -155,7 +288,25 @@ type CardAttribute struct {
 // 路由片段和令牌里的一个字段，放宽任何一个字符都要在三个地方同时防注入。
 var idPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 
+// versionPattern 是版本号允许的形状：点分数字，可带预发布和构建标记。
+//
+// 刻意**不**追求完整的语义化版本规范：第几段有多少位、预发布怎么排序，对
+// "显示给人看"都没有意义。挡住的只是明显写错的东西——空串、纯文字、带空格。
+var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
+
 // Validate 校验清单是否可用。返回的错误是给用户看的，要说清哪个字段不对。
+// Supervised reports whether the supervisor should restart this app after an
+// unexpected exit. Hosted apps default to true; an explicit false opts out.
+func (m *Manifest) Supervised() bool {
+	if m.Kind != KindHosted {
+		return false
+	}
+	if m.RestartOnFailure == nil {
+		return true
+	}
+	return *m.RestartOnFailure
+}
+
 func (m *Manifest) Validate() error {
 	if m.ID == "" {
 		return fmt.Errorf("id is required")
@@ -163,36 +314,211 @@ func (m *Manifest) Validate() error {
 	if !idPattern.MatchString(m.ID) {
 		return fmt.Errorf("id %q is invalid: use lowercase letters, digits and hyphens, 1-64 chars, not starting or ending with a hyphen", m.ID)
 	}
-	if !m.Kind.Valid() {
-		// 零值（漏写 kind）落在这一支，报错信息要直接点出"你没写"。
-		return fmt.Errorf("kind %q is invalid: must be %q or %q", m.Kind, KindHosted, KindFrontend)
+	// Kind 可以从 command 推导，所以它不再是作者必须回答的问题：
+	// 写了 command 就是带后台，没写就是纯前端。显式写 kind 也接受，但必须
+	// 与 command 自洽——不一致时按错处理，而不是静默选其中一个。
+	if err := m.deriveKind(); err != nil {
+		return err
 	}
-	if strings.TrimSpace(m.Name) == "" {
-		return fmt.Errorf("name is required")
+	if err := m.normalizeMetadata(); err != nil {
+		return err
 	}
 
 	if err := m.validateKindFields(); err != nil {
 		return err
 	}
 
-	if m.Hidden && m.Card == nil {
+	// 旧写法先并进新字段，之后所有判断只看 Cards。
+	m.normalizeCards()
+	if m.conflictLegacyAndCards {
+		return fmt.Errorf(`declare either "cards" or the legacy "card", not both`)
+	}
+
+	if m.Hidden && len(m.Cards) == 0 {
 		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
 	}
 
-	// 能力名必须出现在能力表里。写错一个字母时，应用会在第一次调用才 403；
-	// 这里在装的时候就报出来，并告诉它有哪些可选。
+	if err := m.validateCapabilities(); err != nil {
+		return err
+	}
+
+	if len(m.Cards) > 0 {
+		if err := m.validateCards(); err != nil {
+			return err
+		}
+	}
+
+	if err := m.validateOutbound(); err != nil {
+		return err
+	}
+
+	if err := m.validateAgents(); err != nil {
+		return err
+	}
+
+	return m.validateMCP()
+}
+
+// normalizeMetadata validates and trims the free-text fields (name, version,
+// author) that every app carries.
+func (m *Manifest) normalizeMetadata() error {
+	if strings.TrimSpace(m.Name) == "" {
+		return fmt.Errorf("name is required")
+	}
+	// 版本号：可选，写了就得像个版本号。空格是最常见的误输入（"1.0.0 "），
+	// 那种值在详情页上看着正常，实际却对不上任何东西。
+	if v := strings.TrimSpace(m.Version); v != "" {
+		if !versionPattern.MatchString(v) {
+			return fmt.Errorf("version %q is invalid: use numbers separated by dots, e.g. \"1.0.2\"", m.Version)
+		}
+		m.Version = v
+	}
+	// 作者：可选，只去掉首尾空白。长度挡一下，免得一篇文章塞进清单。
+	if a := strings.TrimSpace(m.Author); a != "" {
+		if len([]rune(a)) > 200 {
+			return fmt.Errorf("author is too long: keep it under 200 characters")
+		}
+		m.Author = a
+	}
+	return nil
+}
+
+// validateCapabilities rejects capability names that are not in the table.
+// 写错一个字母时，应用会在第一次调用才 403；这里在装的时候就报出来，并告诉
+// 它有哪些可选。
+func (m *Manifest) validateCapabilities() error {
 	for _, name := range m.Capabilities {
 		if !IsKnownCapability(name) {
 			return fmt.Errorf("capabilities: %q is unknown (known: %s)", name, strings.Join(KnownCapabilities(), ", "))
 		}
 	}
+	return nil
+}
 
-	if m.Card != nil {
-		if err := m.validateCard(); err != nil {
-			return err
-		}
+// outboundMethodsAccepted 是允许声明的 HTTP 方法。
+//
+// CONNECT 与 TRACE 刻意不在其中：前者是建隧道（等于放开任意目标），后者是
+// 回显请求（没有任何"调服务"的用途）。
+var outboundMethodsAccepted = map[string]bool{
+	"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true,
+}
+
+// outboundNamePattern 是服务名允许的字符，与能力名同一套规则。
+var outboundNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,62}[a-z0-9])?$`)
+
+// validateOutbound 校验出站声明。
+//
+// 这里的每一条都是"装的时候报错比跑起来才 403 好"：清单是人手写的，写错了
+// 却静默忽略，人会在应用跑起来之后才发现某个接口永远调不通。
+func (m *Manifest) validateOutbound() error {
+	if len(m.Outbound) == 0 {
+		return nil
+	}
+	// 声明了出站却没有能力位：两边必须一致，否则"清单写了却没权限"会让人
+	// 以为清单没生效。
+	if !m.HasCapability(CapabilityNetFetch) {
+		return fmt.Errorf("outbound is declared but capability %q is missing", CapabilityNetFetch)
 	}
 
+	seenURL := make(map[string]string, len(m.Outbound))
+	for name, svc := range m.Outbound {
+		if !outboundNamePattern.MatchString(name) {
+			return fmt.Errorf("outbound: %q is not a valid service name (lowercase letters, digits, dots and hyphens, 1-64 chars)", name)
+		}
+		field := fmt.Sprintf("outbound[%q].url", name)
+		if err := ValidateOutboundURL(field, svc.URL); err != nil {
+			return err
+		}
+		// 同一个地址挂两个名字：改一处漏一处，出问题时对不上是谁在调。
+		normalized := strings.ToLower(strings.TrimSpace(svc.URL))
+		if prev, ok := seenURL[normalized]; ok {
+			return fmt.Errorf("outbound: %q and %q point at the same url", prev, name)
+		}
+		seenURL[normalized] = name
+
+		for _, method := range svc.Methods {
+			up := strings.ToUpper(strings.TrimSpace(method))
+			if !outboundMethodsAccepted[up] {
+				return fmt.Errorf("outbound[%q].methods: %q is not allowed (allowed: GET, POST, PUT, PATCH, DELETE, HEAD)", name, method)
+			}
+		}
+		for _, h := range svc.Headers {
+			if err := validateOutboundHeader(h); err != nil {
+				return fmt.Errorf("outbound[%q].headers: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// outboundHeadersDenied 是无论清单怎么写都会被剥掉的请求头。
+//
+// 它们改的是"这个请求算谁的、发到哪"：Cookie 会带上平台的登录态，Host 会换掉
+// 目标，其余几个是逐跳控制头。
+var outboundHeadersDenied = map[string]bool{
+	"host":                true,
+	"cookie":              true,
+	"origin":              true,
+	"referer":             true,
+	"connection":          true,
+	"content-length":      true,
+	"transfer-encoding":   true,
+	"keep-alive":          true,
+	"te":                  true,
+	"trailer":             true,
+	"upgrade":             true,
+	"proxy-authorization": true,
+}
+
+// headerNamePattern 是 RFC 7230 的 token 规则，收窄到常见字符。
+var headerNamePattern = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+\-.^_` + "`" + `|~]+$`)
+
+func validateOutboundHeader(h string) error {
+	name := strings.TrimSpace(h)
+	if name == "" {
+		return fmt.Errorf("empty header name")
+	}
+	if !headerNamePattern.MatchString(name) {
+		return fmt.Errorf("%q is not a valid header name", h)
+	}
+	lower := strings.ToLower(name)
+	if outboundHeadersDenied[lower] {
+		return fmt.Errorf("%q can never be forwarded", h)
+	}
+	if strings.HasPrefix(lower, "x-clawbench-") {
+		return fmt.Errorf("%q is a platform header", h)
+	}
+	return nil
+}
+
+// deriveKind 从 command 推导形态，并校验显式写下的 kind 与之自洽。
+//
+// 为什么把 kind 变成推导而不是继续必填：写应用的人要回答的第一个问题是
+// "我这个应用算哪种"，而这个问题的答案其实只有一个事实来源——有没有要启动的
+// 进程。两个来源（kind 与 command）能表达同一件事，就必然会有人写得不一致，
+// 而无论平台选哪一个，另一个人都会觉得"我明明写了"。
+func (m *Manifest) deriveKind() error {
+	hasCommand := len(m.Command) > 0
+	switch m.Kind {
+	case "":
+		// 没写：按事实推断。
+		if hasCommand {
+			m.Kind = KindHosted
+		} else {
+			m.Kind = KindFrontend
+		}
+		return nil
+	case KindHosted:
+		if !hasCommand {
+			return fmt.Errorf("kind %q requires command: a hosted app is one that runs a process", KindHosted)
+		}
+	case KindFrontend:
+		if hasCommand {
+			return fmt.Errorf("kind %q must not set command (it has no process); drop kind or drop command", KindFrontend)
+		}
+	default:
+		return fmt.Errorf("kind %q is invalid: must be %q or %q", m.Kind, KindHosted, KindFrontend)
+	}
 	return nil
 }
 
@@ -231,31 +557,327 @@ func (m *Manifest) validateKindFields() error {
 	return nil
 }
 
-func (m *Manifest) validateCard() error {
-	spec, _ := m.CardSpec()
-	if err := cardkit.Validate(spec); err != nil {
+// MCP transports an app may declare. sse is deliberately absent from the
+// accepted set: it is the transport streamable HTTP replaced.
+const (
+	mcpTransportStdio = "stdio"
+	mcpTransportHTTP  = "http"
+	mcpTransportSSE   = "sse"
+)
+
+// URL schemes accepted for MCP endpoints.
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
+// validateMCP checks the servers an app brings with it.
+//
+// 名字必须唯一：它同时是发给智能体的 server name 和去重键，两条同名服务会让
+// 其中一条静默消失。传输只收 stdio / http；sse 是被取代的旧传输，不收。
+func (m *Manifest) validateMCP() error {
+	seen := make(map[string]bool, len(m.MCP))
+	for i, s := range m.MCP {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			return fmt.Errorf("mcp[%d].name is required", i)
+		}
+		if seen[name] {
+			return fmt.Errorf("mcp[%d].name %q is duplicated", i, name)
+		}
+		seen[name] = true
+
+		switch s.Transport {
+		case mcpTransportStdio:
+			if strings.TrimSpace(s.Command) == "" {
+				return fmt.Errorf("mcp[%d] (%s): stdio requires command", i, name)
+			}
+			if s.URL != "" {
+				return fmt.Errorf("mcp[%d] (%s): stdio must not set url", i, name)
+			}
+		case mcpTransportHTTP:
+			if err := validateHTTPURL(fmt.Sprintf("mcp[%d].url", i), s.URL); err != nil {
+				return err
+			}
+			if s.Command != "" || len(s.Args) > 0 || len(s.Env) > 0 {
+				return fmt.Errorf("mcp[%d] (%s): http must not set command, args or env", i, name)
+			}
+		case mcpTransportSSE:
+			return fmt.Errorf("mcp[%d] (%s): transport %q is not supported; use %q", i, name, s.Transport, mcpTransportHTTP)
+		default:
+			return fmt.Errorf("mcp[%d] (%s): transport must be %q or %q", i, name, mcpTransportStdio, mcpTransportHTTP)
+		}
+	}
+	return nil
+}
+
+// agentKeyPattern 是应用内智能体 id 的规则。比应用 id 短：它会被拼进
+// app.<应用id>.<key>，而智能体 id 的总长度上限是 128。
+var agentKeyPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`)
+
+const (
+	maxAppAgents           = 20
+	MaxAppAgentPromptBytes = 32 * 1024
+	maxAgentDescRunes      = 512
+	maxAgentNameRunes      = 64
+)
+
+// validateAgents checks the persona declarations. File existence is checked
+// separately in ValidateFiles: this function must stay pure so it can run on a
+// manifest before the app directory exists (archive staging).
+func (m *Manifest) validateAgents() error {
+	if len(m.Agents) > maxAppAgents {
+		return fmt.Errorf("agents: at most %d agents per app", maxAppAgents)
+	}
+
+	mcpNames := make(map[string]bool, len(m.MCP))
+	for _, s := range m.MCP {
+		mcpNames[s.Name] = true
+	}
+	seenID := make(map[string]bool, len(m.Agents))
+	seenName := make(map[string]bool, len(m.Agents))
+
+	for i := range m.Agents {
+		if err := validateAgent(i, &m.Agents[i], mcpNames, seenID, seenName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAgent checks one persona declaration and records its id and name in
+// the per-manifest sets used for duplicate detection.
+func validateAgent(i int, a *AppAgent, mcpNames, seenID, seenName map[string]bool) error {
+	field := fmt.Sprintf("agents[%d]", i)
+
+	if !agentKeyPattern.MatchString(a.ID) {
+		return fmt.Errorf("%s: id %q is invalid: lowercase letters, digits and hyphens, 1-48 chars, not starting or ending with a hyphen", field, a.ID)
+	}
+	if seenID[a.ID] {
+		return fmt.Errorf("%s: id %q is duplicated", field, a.ID)
+	}
+	seenID[a.ID] = true
+
+	name := strings.TrimSpace(a.Name)
+	if name == "" {
+		return fmt.Errorf("%s (%s): name is required", field, a.ID)
+	}
+	if utf8.RuneCountInString(name) > maxAgentNameRunes {
+		return fmt.Errorf("%s (%s): name is longer than %d characters", field, a.ID, maxAgentNameRunes)
+	}
+	if seenName[name] {
+		return fmt.Errorf("%s: name %q is duplicated inside this app", field, name)
+	}
+	seenName[name] = true
+
+	if utf8.RuneCountInString(a.Description) > maxAgentDescRunes {
+		return fmt.Errorf("%s (%s): description is longer than %d characters", field, a.ID, maxAgentDescRunes)
+	}
+
+	if err := validateAgentPrompt(field, a); err != nil {
 		return err
 	}
-	// An id-only card cannot render without a reader, and a reader is a
-	// capability. Requiring the declaration here turns "the card silently
-	// shows nothing" into a manifest error at install time.
-	if m.Card.DataSource != "" {
-		if m.Kind != KindFrontend {
-			return fmt.Errorf("card dataSource %q requires kind %q: hosted apps use readPath", m.Card.DataSource, KindFrontend)
-		}
-		if !m.HasCapability(CapabilityCardRead) {
-			return fmt.Errorf("card dataSource %q requires capability %q", m.Card.DataSource, CapabilityCardRead)
+	if err := validateAgentAssets(field, a); err != nil {
+		return err
+	}
+	for _, name := range a.MCP {
+		if !mcpNames[name] {
+			return fmt.Errorf("%s (%s): mcp %q is not declared in this app's mcp list", field, a.ID, name)
 		}
 	}
-	if m.Card.ReadPath != "" {
-		if m.Kind != KindHosted {
-			return fmt.Errorf("card readPath requires kind %q: only a hosted app has a backend to read", KindHosted)
+	return nil
+}
+
+// validateAgentPrompt enforces "exactly one of prompt and promptFile" plus the
+// size and injection guards on an inline prompt.
+func validateAgentPrompt(field string, a *AppAgent) error {
+	hasPrompt := strings.TrimSpace(a.Prompt) != ""
+	hasFile := strings.TrimSpace(a.PromptFile) != ""
+	if hasPrompt == hasFile {
+		return fmt.Errorf(`%s (%s): declare exactly one of "prompt" and "promptFile"`, field, a.ID)
+	}
+	if hasPrompt {
+		if len(a.Prompt) > MaxAppAgentPromptBytes {
+			return fmt.Errorf("%s (%s): prompt is larger than 32KB", field, a.ID)
 		}
-		if m.Card.DataSource != "" {
-			return fmt.Errorf("card cannot set both readPath and dataSource")
+		if model.PromptLooksLikeOverride(a.Prompt) {
+			return fmt.Errorf("%s (%s): prompt tries to override the platform instructions", field, a.ID)
 		}
-		if err := validateCardReadPath(m.Card.ReadPath); err != nil {
-			return err
+	}
+	if hasFile && !safeAppRelPath(a.PromptFile) {
+		return fmt.Errorf("%s (%s): promptFile %q must be a relative path inside the app", field, a.ID, a.PromptFile)
+	}
+	return nil
+}
+
+// validateAgentAssets checks the avatar and skill paths stay inside the app.
+func validateAgentAssets(field string, a *AppAgent) error {
+	if a.Avatar != "" && !safeAppRelPath(a.Avatar) {
+		return fmt.Errorf("%s (%s): avatar %q must be a relative path inside the app", field, a.ID, a.Avatar)
+	}
+	for _, skill := range a.Skills {
+		if !safeAppRelPath(skill) {
+			return fmt.Errorf("%s (%s): skill %q is not a valid directory name", field, a.ID, skill)
+		}
+	}
+	return nil
+}
+
+// ValidateFiles checks the things that need the app directory: the prompt file
+// exists and is readable, and every declared skill directory has a SKILL.md.
+// Avatar problems are deliberately not errors — an unreadable avatar falls back
+// to the app icon, and decoration must not block an install.
+func (m *Manifest) ValidateFiles(appDir string) error {
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		if a.PromptFile != "" {
+			p, err := ResolveExistingPath(appDir, a.PromptFile)
+			if err != nil {
+				return fmt.Errorf("agents[%d] (%s): promptFile: %w", i, a.ID, err)
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return fmt.Errorf("agents[%d] (%s): read promptFile: %w", i, a.ID, err)
+			}
+			if len(data) > MaxAppAgentPromptBytes {
+				return fmt.Errorf("agents[%d] (%s): promptFile is larger than 32KB", i, a.ID)
+			}
+			if !utf8.Valid(data) {
+				return fmt.Errorf("agents[%d] (%s): promptFile is not UTF-8", i, a.ID)
+			}
+			if model.PromptLooksLikeOverride(string(data)) {
+				return fmt.Errorf("agents[%d] (%s): promptFile tries to override the platform instructions", i, a.ID)
+			}
+		}
+		for _, skill := range a.Skills {
+			p := filepath.Join(appDir, "skills", skill, "SKILL.md")
+			st, err := os.Stat(p)
+			if err != nil || st.IsDir() {
+				return fmt.Errorf("agents[%d] (%s): skill %q has no SKILL.md", i, a.ID, skill)
+			}
+		}
+	}
+	return nil
+}
+
+// safeAppRelPath keeps a declared path inside the app directory. It rejects
+// absolute paths, Windows separators, empty segments and "..".
+func safeAppRelPath(p string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" || filepath.IsAbs(p) || strings.Contains(p, "\\") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validateHTTPURL(field, raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return fmt.Errorf("%s must be an http(s) URL", field)
+	}
+	return nil
+}
+
+// normalizeCards 把旧的单张 `card` 并进 `cards`，并清空旧字段。
+//
+// 两边都写是错的：那说明作者以为自己在加一张，实际得到两张或者一张被忽略。
+// 与其猜，不如让它当场失败。
+func (m *Manifest) normalizeCards() {
+	if m.LegacyCard != nil && len(m.Cards) > 0 {
+		// 标记出来，由 Validate 统一报错（这里没法把错误返回给调用方）。
+		// **不清空 LegacyCard**：清掉之后 Validate 就再也看不出冲突了。
+		m.conflictLegacyAndCards = true
+		return
+	}
+	if m.LegacyCard != nil {
+		m.Cards = []Card{*m.LegacyCard}
+	}
+	m.LegacyCard = nil
+}
+
+func (m *Manifest) validateCards() error {
+	for i := range m.Cards {
+		c := &m.Cards[i]
+		spec := m.cardSpecOf(*c)
+		// 报错要能定位到是哪一张：一个应用可以声明好几张，只说"卡片不合法"
+		// 等于让作者自己挨个试。
+		if err := cardkit.Validate(spec); err != nil {
+			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
+		}
+		if err := validateCardDemo(*c); err != nil {
+			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
+		}
+		// An id-only card cannot render without a reader, and a reader is a
+		// capability. Requiring the declaration here turns "the card silently
+		// shows nothing" into a manifest error at install time.
+		if c.DataSource != "" {
+			if m.Kind != KindFrontend {
+				return fmt.Errorf("cards[%d] dataSource %q requires kind %q: hosted apps use readPath", i, c.DataSource, KindFrontend)
+			}
+			if !m.HasCapability(CapabilityCardRead) {
+				return fmt.Errorf("cards[%d] dataSource %q requires capability %q", i, c.DataSource, CapabilityCardRead)
+			}
+		}
+		if c.ReadPath != "" {
+			if m.Kind != KindHosted {
+				return fmt.Errorf("cards[%d] readPath requires kind %q: only a hosted app has a backend to read", i, KindHosted)
+			}
+			if c.DataSource != "" {
+				return fmt.Errorf("cards[%d] cannot set both readPath and dataSource", i)
+			}
+			if err := validateCardReadPath(c.ReadPath); err != nil {
+				return fmt.Errorf("cards[%d]: %w", i, err)
+			}
+		}
+	}
+
+	// 标签名是模型侧的全局命名空间：同一份清单里重名，两张卡会互相覆盖，
+	// 而且现象是"其中一张永远不出现"，极难排查。
+	seen := make(map[string]int, len(m.Cards))
+	for i, c := range m.Cards {
+		if prev, dup := seen[c.Tag]; dup {
+			return fmt.Errorf("cards[%d] and cards[%d] share the tag %q", prev, i, c.Tag)
+		}
+		seen[c.Tag] = i
+	}
+	return nil
+}
+
+// validateCardDemo 检查预览样例和声明的属性对得上。
+//
+// 样例是给详情页直接渲染的，写错了不会有人当场发现：页面只是显示一个空卡片，
+// 作者会以为"卡片模块没加载"。在安装时校验，错误就能指到哪张卡、哪个属性。
+func validateCardDemo(c Card) error {
+	if c.Demo == nil {
+		return nil
+	}
+	declared := make(map[string]CardAttribute, len(c.Attributes))
+	for _, a := range c.Attributes {
+		declared[a.Name] = a
+	}
+	for name, value := range c.Demo.Attributes {
+		attr, ok := declared[name]
+		if !ok {
+			return fmt.Errorf("demo.attributes.%s is not a declared attribute", name)
+		}
+		if attr.Type == "number" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("demo.attributes.%s must be a positive integer", name)
+			}
+		}
+	}
+	for _, a := range c.Attributes {
+		if !a.Required {
+			continue
+		}
+		if _, ok := c.Demo.Attributes[a.Name]; !ok {
+			return fmt.Errorf("demo.attributes.%s is required", a.Name)
 		}
 	}
 	return nil
@@ -282,12 +904,34 @@ func validateCardReadPath(path string) error {
 
 // CardSpec returns this app's card declaration in the form the card registry
 // consumes.
+func (m *Manifest) CardSpecs() []cardkit.Spec {
+	// 旧单张写法要在这里也并一次，而不是只在 Validate 里：注册表、卡片列表
+	// 这些读路径拿到的是同一个 *Manifest，它们的调用方不一定刚走过校验。
+	m.normalizeCards()
+	if len(m.Cards) == 0 {
+		return nil
+	}
+	out := make([]cardkit.Spec, 0, len(m.Cards))
+	for _, c := range m.Cards {
+		out = append(out, m.cardSpecOf(c))
+	}
+	return out
+}
+
+// CardSpec 是只关心"这应用有没有卡片"的调用方的便利方法：返回第一张。
+// 需要全部时用 CardSpecs。
 func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
-	if m.Card == nil {
+	specs := m.CardSpecs()
+	if len(specs) == 0 {
 		return cardkit.Spec{}, false
 	}
-	attrs := make([]cardkit.Attr, 0, len(m.Card.Attributes))
-	for _, a := range m.Card.Attributes {
+	return specs[0], true
+}
+
+// cardSpecOf 把一条声明转成卡片注册表要的形状。
+func (m *Manifest) cardSpecOf(c Card) cardkit.Spec {
+	attrs := make([]cardkit.Attr, 0, len(c.Attributes))
+	for _, a := range c.Attributes {
 		typ := cardkit.AttrType(a.Type)
 		if typ == "" {
 			typ = cardkit.AttrString
@@ -295,20 +939,20 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
 	}
 	return cardkit.Spec{
-		Tag:          m.Card.Tag,
+		Tag:          c.Tag,
 		App:          m.ID,
-		Title:        m.Card.Title,
-		Fallback:     m.Card.Fallback,
+		Title:        c.Title,
+		Fallback:     c.Fallback,
 		Attributes:   attrs,
-		DataSource:   m.Card.DataSource,
-		ReadPath:     m.Card.ReadPath,
+		DataSource:   c.DataSource,
+		ReadPath:     c.ReadPath,
 		Kind:         string(m.Kind),
-		Icon:         m.Card.Icon,
-		Entry:        m.Card.Entry,
-		Prompt:       m.Card.Prompt,
-		PromptScope:  m.Card.PromptScope,
+		Icon:         c.Icon,
+		Entry:        c.Entry,
+		Prompt:       c.Prompt,
+		PromptScope:  c.PromptScope,
 		Capabilities: m.Capabilities,
-	}, true
+	}
 }
 
 // envAppPort 是平台分配给应用进程的端口变量名。
@@ -351,6 +995,9 @@ func LoadManifest(path string) (*Manifest, error) {
 		return nil, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
 	}
 	if err := m.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if err := m.ValidateFiles(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	return &m, nil

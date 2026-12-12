@@ -32,10 +32,13 @@ import (
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/cli"
+	"clawbench/internal/confirm"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
 	"clawbench/internal/mcp"
+	"clawbench/internal/mcpserver"
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 	pluginall "clawbench/internal/plugin/all"
@@ -46,6 +49,7 @@ import (
 	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
+	"clawbench/internal/push/webhook"
 	"clawbench/internal/push/wechat"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -915,6 +919,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		fmt.Println("                    that holds the pipe; the desktop shell does not use it)")
 		fmt.Println("  --managed         Refuse self-upgrade and in-app restart (the")
 		fmt.Println("                    embedding program owns the binary)")
+		fmt.Println("  --mcp-server      Run as a stdio MCP server that forwards tool calls")
+		fmt.Println("                    to a running ClawBench (started by AI agents;")
+		fmt.Println("                    honors --data-dir)")
 		fmt.Println("  --gen-cert        Generate a self-signed HTTPS certificate and exit")
 		fmt.Println("                    (add --host IP[,IP] for addresses to cover)")
 		fmt.Println("  --version         Print version and exit")
@@ -992,6 +999,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			os.Exit(1)
 		}
 		model.DataDir = filepath.Join(homeDir, ".clawbench")
+	}
+
+	// --mcp-server：以 stdio 跑 MCP 服务端，由智能体启动。
+	//
+	// 必须在任何数据库、端口、实例锁之前分派：MCP 子进程只读令牌文件、
+	// 回调主进程，自己不开库、不监听端口、不拿 .instance.lock——否则会和
+	// 主进程抢同一个数据目录（一个数据目录只能跑一个服务）。
+	if hasFlag("--mcp-server") {
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+		if err := mcpserver.Run(context.Background(), model.DataDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 
 	// Give the resolver Termux's DNS configuration when Go cannot read the
@@ -1692,11 +1713,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 令牌签发器起不来（拿不到随机数）时整条功能不启用：没有令牌，应用就无法
 	// 证明"我是谁"，转发出去只会得到一堆 401。宁可整块关掉，也不留半个。
 	appsDir := filepath.Join(model.DataDir, "apps")
-	// 第一次运行把内置示例应用放进去，用户装好就有可用的卡片。已有的目录
-	// 永远优先：用户改过的、或故意删掉的，不会被重启覆盖回来。
-	if err := apphost.SeedBuiltinApps(appsDir); err != nil {
-		slog.Warn("seed builtin apps failed", slog.String("err", err.Error()))
-	}
+	// **不再随安装包分发任何示例应用。**
+	//
+	// 以前首次启动会把内置的待办样例拷进 apps/，让用户一装上就有一张能用的
+	// 卡片。现在收回这条：示例的作用是"照着写"，而不是"占着左栏"。它留在仓库
+	// 的 hosted-apps-dev/todo-app，需要的人自己拷进数据目录。
+	//
+	// 已经装过的人不受影响：apps/ 里那份是他自己目录里的数据，平台不该删。
 	appReg := apphost.NewRegistry(appsDir)
 	if err := appReg.Reload(); err != nil {
 		slog.Warn("app registry load failed", slog.String("err", err.Error()))
@@ -1882,6 +1905,17 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	dingtalk.RegisterClientChecker(ws.GetManager())
 	feishu.RegisterClientChecker(ws.GetManager())
 	wechat.RegisterClientChecker(ws.GetManager())
+	webhook.RegisterClientChecker(ws.GetManager())
+	handler.SetWebhookTester(func(ctx context.Context, cfg handler.WebhookTestConfig) error {
+		return webhook.TestSend(ctx, model.WebhookConfig{
+			URL:            cfg.URL,
+			Method:         cfg.Method,
+			Format:         cfg.Format,
+			Body:           cfg.Body,
+			Headers:        cfg.Headers,
+			TimeoutSeconds: cfg.TimeoutSeconds,
+		})
+	})
 
 	// 模型发现放到后台：探测会 fork 各家 CLI（antigravity 未登录时挂满超时），
 	// 串行约 18s。这里必须晚于 ws.InitManager，否则广播时 Manager 还没建好。
@@ -1952,6 +1986,21 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
 	service.StartMetricsPusher()
 
+	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
+	// 而不是让 MCP 进程干等到 2 分钟超时。
+	defer confirm.Default().Close()
+	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
+	confirm.SetTaskLookup(service.GetTaskByID)
+	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。
+	confirm.SetMCPServerNamesLookup(func() []string {
+		servers := model.MCPServersSnapshot()
+		names := make([]string, 0, len(servers))
+		for _, s := range servers {
+			names = append(names, s.Name)
+		}
+		return names
+	})
+
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 
@@ -1992,10 +2041,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the user-message command renderer for GROUP host prompts. The
 	// templates live in the handler package (OpenAPI-rendered), and the group
 	// orchestrator is in service, which cannot import handler — so the renderer
-	// is injected here (same pattern as SetPersistBingStateFn). It covers every
-	// injection kind: the built-in "/cb-*" commands and the explicit "#skill"
-	// reference.
-	service.SetRenderGroupCommandFn(handler.RenderCommandInjection)
+	// is injected here (same pattern as SetPersistBingStateFn). Only the
+	// explicit "#skill" reference remains; the old /cb-* commands now go
+	// through MCP tools.
+	service.SetRenderGroupCommandFn(handler.RenderSkillInjection)
 
 	// Cross-agent skill discovery: scan every agent's native skill directory
 	// (plus the user's own directory and cloned git repos) so a skill installed
@@ -2114,6 +2163,25 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		StartupDuration: time.Since(startTime),
 		FrontendMode:    frontend.ModeLabel(),
 	})
+
+	// MCP 子进程的令牌：此刻端口已定（可能被 --port / PORT 改过），
+	// 令牌文件里的 base_url 才能写对。MCP 子进程每次请求都重读令牌文件，
+	// 所以主进程重启换了令牌后，不用重启子进程。
+	//
+	// 这一步失败必须退出：令牌是 MCP 工具与危险动作确认闸的前提。没有它，
+	// 子进程无法回调、确认闸也无法 fail-closed 地校验。启动失败比「起来了
+	// 但所有 MCP 工具静默不可用」更容易发现。
+	mcpToken, err := mcpserver.GenerateToken()
+	if err != nil {
+		slog.Error("生成 MCP 令牌失败", slog.String("err", err.Error()))
+		os.Exit(1)
+	}
+	mcpBaseURL := fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
+	if err := mcpserver.WriteTokenFile(model.DataDir, mcpBaseURL, mcpToken); err != nil {
+		slog.Error("写入 MCP 令牌文件失败", slog.String("err", err.Error()))
+		os.Exit(1)
+	}
+	middleware.SetMCPToken(mcpToken)
 
 	// Graceful shutdown on SIGINT/SIGTERM
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

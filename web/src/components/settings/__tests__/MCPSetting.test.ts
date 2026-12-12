@@ -32,6 +32,16 @@ vi.mock('@/composables/useConnectivityTest', () => ({
   }),
 }))
 
+// App-provided MCP servers come from GET /api/apps, not from config. The list
+// is read-only here; what matters is that the row names the app it came from.
+const mockApps = {
+  value: [] as Array<{ id: string; name: string; mcp?: Array<{ name: string; transport: string }> }>,
+}
+const mockReloadApps = vi.fn(async () => {})
+vi.mock('@/composables/useHostApps', () => ({
+  useHostApps: () => ({ apps: mockApps, reload: mockReloadApps }),
+}))
+
 import MCPSetting from '@/components/settings/MCPSetting.vue'
 
 const i18n = createI18n({
@@ -71,6 +81,8 @@ const i18n = createI18n({
           mcpTest: '测试',
           mcpTesting: '测试中…',
           mcpTestHint: '真实连接一次',
+          mcpFromAppBadge: '来自应用',
+          mcpFromAppSummary: '由「{app}」提供',
         },
       },
     },
@@ -90,6 +102,7 @@ function mountSetting(servers: unknown[]) {
 describe('MCPSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockApps.value = []
     mockSetServerValue.mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
   })
 
@@ -97,6 +110,26 @@ describe('MCPSetting', () => {
     const wrapper = mountSetting([])
     expect(wrapper.text()).toContain('还没有配置')
     expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+  })
+
+  // These servers are not in config.yaml, so without this section the user has
+  // no way to see that installing an app also installed an MCP server.
+  it('lists an app-provided server with the app name and no edit controls', () => {
+    mockApps.value = [
+      { id: 'todo-app', name: '待办', mcp: [{ name: 'todo', transport: 'stdio' }] },
+    ]
+    const wrapper = mountSetting([])
+
+    const row = wrapper.find('.mcp-row--app')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('todo')
+    expect(row.text()).toContain('stdio')
+    expect(row.text()).toContain('待办')
+    // Read-only: the definition lives in the app manifest, so there is nothing
+    // here to remove or test against the config list.
+    expect(row.findAll('button')).toHaveLength(0)
+    // It must not make the page look empty.
+    expect(wrapper.text()).not.toContain('还没有配置')
   })
 
   // The list is read from the shared serverConfig snapshot. Without a refetch
@@ -120,6 +153,17 @@ describe('MCPSetting', () => {
     expect(rows[0].text()).toContain('stdio')
     expect(rows[0].text()).toContain('node a.js')
     expect(rows[1].text()).toContain('https://x/mcp')
+  })
+
+  it('hides a stored server named clawbench (the built-in row already represents it)', () => {
+    // 内置服务有单独的一行；用户列表里若残存同名条目，不能重复显示。
+    const wrapper = mountSetting([
+      { name: 'clawbench', transport: 'stdio', command: 'clawbench' },
+      { name: 'websearch', transport: 'stdio', command: 'node', args: ['a.js'] },
+    ])
+    const userRows = wrapper.findAll('.mcp-row:not(.mcp-row--builtin)')
+    expect(userRows).toHaveLength(1)
+    expect(userRows[0].text()).toContain('websearch')
   })
 
   it('adds a stdio server with parsed args and env', async () => {

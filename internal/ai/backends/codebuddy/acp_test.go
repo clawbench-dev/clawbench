@@ -27,6 +27,8 @@ func TestCodebuddyBackendPlugin_SpecFields(t *testing.T) {
 	assert.NotEmpty(t, plugin.Spec.ThinkingEffortLevels)
 	assert.Equal(t, "codebuddy --acp", plugin.Spec.AcpCommand)
 	assert.True(t, plugin.Spec.ACPLoadSession, "codebuddy should support LoadSession (verified by integration test)")
+	assert.True(t, plugin.Spec.ACPUnsolicitedTurns,
+		"codebuddy announces background_drain turns on its own; the idle sweep must keep the connection")
 }
 
 func TestCodebuddyBackendPlugin_SpawnHooksOnly(t *testing.T) {

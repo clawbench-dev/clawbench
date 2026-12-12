@@ -81,21 +81,6 @@ test.describe('Chat', () => {
   })
 
   // ───────────────────────────────────────────────────────
-  // /cb-task command
-  // ───────────────────────────────────────────────────────
-
-  test('should show ClawBench badge in user message after sending /cb-task', async ({ page }) => {
-    await chat.sendMessage('/cb-task list tasks')
-
-    const userMsg = chat.getLastUserMessage()
-    await expect(userMsg).toBeVisible({ timeout: 5000 })
-
-    // Badge should be rendered with .clawbench-command-badge class
-    const badge = userMsg.locator('.clawbench-command-badge')
-    await expect(badge).toContainText('/cb-task')
-  })
-
-  // ───────────────────────────────────────────────────────
   // File upload
   // ───────────────────────────────────────────────────────
 

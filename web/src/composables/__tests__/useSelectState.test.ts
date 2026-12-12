@@ -21,6 +21,47 @@ describe('createSelectState', () => {
         expect(state.available.value).toEqual([])
     })
 
+    // ── 模式名的档位翻译 ──
+    //
+    // 输入栏上方那个模式小标签取的正是这里的 currentName。它曾经显示 agent
+    // 自己的英文名（Accept edits / Bypass permissions），即使界面是中文——
+    // 因为这条路径不知道档位。这三条钉住：有档位的显示档位名，没有档位的
+    // 保持原名，且思考档位不受影响（它和模式共用同一个状态对象）。
+
+    describe('mode tier names', () => {
+        it('resolves a tiered mode to its level name, not the agent label', () => {
+            const state = createSelectState('mode', mockLoadPref)
+            state.update('acceptEdits', [{ id: 'acceptEdits', name: 'Accept edits', tier: 3 }])
+            // 语言包可能没在测试里加载，所以断言"不是原名"加上"不等于 id"，
+            // 而不是绑定某一种语言的措辞。
+            expect(state.currentName.value).not.toBe('Accept edits')
+            expect(state.currentName.value).not.toBe('acceptEdits')
+        })
+
+        it('keeps the agent name for a mode with no tier', () => {
+            const state = createSelectState('mode', mockLoadPref)
+            state.update('guarded', [{ id: 'guarded', name: 'Guarded' }])
+            expect(state.currentName.value).toBe('Guarded')
+        })
+
+        it('resolves the tier name when the list arrives after the selection', () => {
+            // 会话恢复的顺序：先知道选了哪个模式，模式列表随后才到。
+            // 这条路径漏了翻译，标签就会停在 id 上直到下一次点击。
+            const state = createSelectState('mode', mockLoadPref)
+            state.syncFromData('plan', [])
+            state.updateAvailable([{ id: 'plan', name: 'Plan', tier: 1 }])
+            expect(state.currentName.value).not.toBe('Plan')
+            expect(state.currentName.value).not.toBe('plan')
+        })
+
+        it('does not apply mode tiers to thinking effort levels', () => {
+            // 两类选项共用一个状态对象；思考档位没有档位概念，必须是原名。
+            const state = createSelectState('thought_level', mockLoadPref)
+            state.update('high', [{ id: 'high', name: 'High' }])
+            expect(state.currentName.value).toBe('High')
+        })
+    })
+
     // ── update ──
 
     describe('update', () => {

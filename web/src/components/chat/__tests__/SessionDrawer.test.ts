@@ -541,6 +541,70 @@ describe('SessionDrawer', () => {
     expect(content.exists()).toBe(true)
   })
 
+  // ── Mode tab grouping by permission tier ──
+
+  it('names every mode in the UI language and keeps the agent order', async () => {
+    // Every mode gets a name: the four permission levels share one name across
+    // agents, and modes that are not a permission level get their own. Flat
+    // list, no group headers — the shared name is what shows two modes are the
+    // same, so a header would only repeat the row below it.
+    mockIdentity.availableModes.value = [
+      { id: 'bypassPermissions', name: 'Bypass permissions', tier: 4 },
+      { id: 'plan', name: 'Plan', tier: 1 },
+      { id: 'auto', name: 'Auto' },
+      { id: 'acceptEdits', name: 'Accept edits', tier: 3 },
+    ] as any
+    try {
+      const wrapper = mountDrawer()
+      wrapper.vm._setActiveTab('mode')
+      await nextTick()
+
+      expect(wrapper.findAll('.model-group-name')).toHaveLength(0)
+
+      // Order = what the server sent; the tier decides the label, not the order.
+      expect(wrapper.vm._getModeRowsOrder()).toEqual([
+        'bypassPermissions', 'plan', 'auto', 'acceptEdits',
+      ])
+
+      // `t()` is mocked to return the key verbatim in this file.
+      // bypassPermissions has its own name rather than the level's: within one
+      // agent the "no approval" modes differ in tightness, and naming them all
+      // "全部放行" produced two identical rows in the same dropdown.
+      expect(wrapper.findAll('.model-row__name').map(n => n.text())).toEqual([
+        'chat.modeSwitcher.special.bypass',
+        'chat.modeSwitcher.tiers.readOnly',
+        'chat.modeSwitcher.special.auto',
+        'chat.modeSwitcher.tiers.autoEdit',
+      ])
+
+      // The raw id still rides along on every row.
+      expect(wrapper.findAll('.model-row__id').map(i => i.text()))
+        .toEqual(['bypassPermissions', 'plan', 'auto', 'acceptEdits'])
+    } finally {
+      mockIdentity.availableModes.value = [{ id: 'code', name: 'Code' }, { id: 'ask', name: 'Ask' }]
+    }
+  })
+
+  it('names modes that fit no permission level by their own name', async () => {
+    // A backend nobody has classified must still read in Chinese.
+    mockIdentity.availableModes.value = [
+      { id: 'guarded', name: 'Guarded' },
+      { id: 'compose', name: 'Compose' },
+    ] as any
+    try {
+      const wrapper = mountDrawer()
+      wrapper.vm._setActiveTab('mode')
+      await nextTick()
+      expect(wrapper.findAll('.model-group-name')).toHaveLength(0)
+      expect(wrapper.findAll('.model-row__name').map(n => n.text())).toEqual([
+        'chat.modeSwitcher.special.guarded',
+        'chat.modeSwitcher.special.compose',
+      ])
+    } finally {
+      mockIdentity.availableModes.value = [{ id: 'code', name: 'Code' }, { id: 'ask', name: 'Ask' }]
+    }
+  })
+
   // ── Model select interaction ──
 
   it('emits switch-model when model item is clicked', async () => {

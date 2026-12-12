@@ -79,6 +79,7 @@ var capabilityExecutors = map[string]capabilityExecutor{
 	apphost.CapabilityAppSelf:    execAppSelf,
 	apphost.CapabilityFileRead:   execFileRead,
 	apphost.CapabilityFileList:   execFileList,
+	apphost.CapabilityFileWrite:  execFileWrite,
 	apphost.CapabilityAIAsk:      execAIAsk,
 	apphost.CapabilityNotify:     execNotify,
 	apphost.CapabilityShare:      execShare,
@@ -87,6 +88,7 @@ var capabilityExecutors = map[string]capabilityExecutor{
 	apphost.CapabilityFileUpload: execFileUpload,
 	apphost.CapabilityTaskWrite:  execTaskWrite,
 	apphost.CapabilityCardRead:   execCardRead,
+	apphost.CapabilityNetFetch:   execNetFetch,
 }
 
 // executeCapability 执行一次能力调用。调用前已完成进门校验（身份、能力声明、
@@ -138,12 +140,14 @@ var appPlatformRoutes = []appPlatformRoute{
 	{Path: "/api/apps/_ask", Capability: apphost.CapabilityAIAsk, Handler: ServeAppAsk, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_read", Capability: apphost.CapabilityFileRead, Handler: ServeAppFileRead, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_list", Capability: apphost.CapabilityFileList, Handler: ServeAppFileList, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_write", Capability: apphost.CapabilityFileWrite, Handler: ServeAppFileWrite, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_notify", Capability: apphost.CapabilityNotify, Handler: ServeAppNotify, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_share", Capability: apphost.CapabilityShare, Handler: ServeAppShare, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_script", Capability: apphost.CapabilityScript, Handler: ServeAppScript, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_chat/inject", Capability: apphost.CapabilityChatInject, Handler: ServeAppChatInject, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_upload", Capability: apphost.CapabilityFileUpload, Handler: ServeAppUpload, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_task", Capability: apphost.CapabilityTaskWrite, Handler: ServeAppTaskCreate, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_fetch", Capability: apphost.CapabilityNetFetch, Handler: ServeAppFetch, TokenAuth: true, Exact: true},
 	// _cards 不是能力位：它是卡片模块向平台要卡片类型清单的只读入口，走登录态，
 	// 不接应用令牌。保持只由前缀分派，不新增精确路由。
 	{Path: "/api/apps/_cards", Handler: ServeAppCards},

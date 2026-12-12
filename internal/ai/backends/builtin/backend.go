@@ -327,6 +327,8 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 // SSE, and ResolveMCPServers drops transports the backend cannot take — the
 // same gate ACP backends use for servers they cannot accept.
 func attachMCP(ctx context.Context, req ai.ChatRequest, client llm.Client) ([]tools.Tool, []string, func()) {
+	// 内置工具服务（clawbench）由 ResolveMCPServers 按策略统一处理：all 策略或
+	// selected 勾选了它就自动出现在列表里。这里不需要任何特殊逻辑。
 	servers := model.ResolveMCPServers(req.AgentID, model.MCPCapabilities{HTTP: true})
 	if len(servers) == 0 {
 		return nil, nil, nil

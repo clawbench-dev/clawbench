@@ -15,6 +15,7 @@ import { annotateBareUrlsIn } from '@/composables/useUrlAnnotation.ts'
 import { annotateExternalLinkTargetsIn } from '@/composables/useExternalLinkAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import { resetHeadingIds } from '@/utils/markedConfig.ts'
+import { recordSlowOp } from '@/utils/jankMonitor.ts'
 
 /**
  * Markdown渲染选项
@@ -317,6 +318,11 @@ export function renderMarkdown(
     let detectedPaths: string[] = []
     let detectedSHAs: string[] = []
 
+    // Every markdown surface funnels through here (chat blocks, thinking,
+    // file preview, meeting minutes), so this is the one place that can say how
+    // much of a stall was markdown parsing vs. everything else.
+    const startedAt = performance.now()
+
     const source = content || ''
     // Leading blank lines are insignificant to markdown rendering (marked
     // skips them) but DO shift source line numbers. Keep them in the text fed
@@ -471,6 +477,7 @@ export function renderMarkdown(
         }
     }
 
+    recordSlowOp('markdown', performance.now() - startedAt, `len=${source.length}${skipEnhancements ? '' : ' full'}`)
     return { html, detectedPaths, detectedSHAs }
 }
 

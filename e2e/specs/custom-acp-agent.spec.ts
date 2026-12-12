@@ -155,8 +155,8 @@ test.describe('custom ACP agent', () => {
     expect(r.deletedStatus).toBe(200)
   })
 
-  test('the /cb-agent workflow: create, then verify with both self-tests', async ({ page }) => {
-    // This mirrors what the /cb-agent prompt instructs the AI to do after
+  test('create an agent, then verify with both self-tests', async ({ page }) => {
+    // This mirrors what the Expose Agent workflow instructs the AI to do after
     // creating an agent: run the free configuration check, then the real-turn
     // check. It is the end-to-end proof that "create a custom ACP agent and
     // test it" works as one flow, not just as two independent endpoints.

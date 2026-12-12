@@ -119,6 +119,7 @@ import QRCode from 'qrcode'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import '@/assets/modal-footer-btn.css'
 
 const TAG = 'WeChatLogin'
 const { t } = useI18n()

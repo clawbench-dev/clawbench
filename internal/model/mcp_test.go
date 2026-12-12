@@ -335,3 +335,277 @@ func TestMCPPolicyVersion_UnsupportedBackend(t *testing.T) {
 
 	require.Empty(t, MCPPolicyVersion("missing"), "unknown agent → no version")
 }
+
+// withBuiltinProvider 临时把内置服务 provider 换成一个固定桩，结束后恢复默认。
+func withBuiltinProvider(t *testing.T, srv MCPServer, ok bool) {
+	t.Helper()
+	orig := builtinServerProvider
+	RegisterBuiltinServer(func() (MCPServer, bool) { return srv, ok })
+	t.Cleanup(func() { builtinServerProvider = orig })
+}
+
+// 内置虚拟服务：all 策略出现；selected 勾了才出现；selected 没勾、none 不出现。
+func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
+	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
+	withBuiltinProvider(t, builtin, true)
+
+	caps := MCPCapabilities{HTTP: true, SSE: true}
+
+	t.Run("all 含内置", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, BuiltinMCPServerName, got[0].Name)
+	})
+	t.Run("selected 勾了含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{
+			ID: "ag", Backend: "codebuddy",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{BuiltinMCPServerName}},
+		})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, BuiltinMCPServerName, got[0].Name)
+	})
+	t.Run("selected 没勾不含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{
+			ID: "ag", Backend: "codebuddy",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other"}},
+		})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+	t.Run("none 不含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+	t.Run("provider 未注册时不出现", func(t *testing.T) {
+		withBuiltinProvider(t, MCPServer{}, false)
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+}
+
+// 勾选状态变化必须改变版本号，否则会话不会重建。
+func TestMCPPolicyVersion_BuiltinToggleChangesVersion(t *testing.T) {
+	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
+	withBuiltinProvider(t, builtin, true)
+
+	withMCPTestState(t, nil, &Agent{
+		ID: "ag", Backend: "codebuddy",
+		MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other"}},
+	})
+	without := MCPPolicyVersion("ag")
+
+	agentsMu.Lock()
+	Agents["ag"].MCPServers = MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other", BuiltinMCPServerName}}
+	agentsMu.Unlock()
+	withBuiltin := MCPPolicyVersion("ag")
+
+	require.NotEqual(t, without, withBuiltin, "勾上内置后版本号必须变")
+
+	// 同一份配置重复算必须稳定（不抖动）。
+	require.Equal(t, withBuiltin, MCPPolicyVersion("ag"))
+}
+
+func TestResolveMCPServers_AppServers(t *testing.T) {
+	RegisterAppMCPServers(func() []MCPServer {
+		return []MCPServer{{Name: "app-http", Transport: MCPTransportHTTP, URL: "https://mcp.example.com"}}
+	})
+	t.Cleanup(func() { RegisterAppMCPServers(nil) })
+
+	t.Run("all includes app servers", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "app-http", got[0].Name)
+	})
+
+	t.Run("transport capability still filters", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{}))
+	})
+
+	t.Run("none wins over app servers", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{HTTP: true}))
+	})
+
+	t.Run("selected still gets app servers", func(t *testing.T) {
+		// 应用服务不在用户勾选的名单里；装应用就是"对所有智能体生效"，
+		// 要求再勾一次等于让这个承诺落空。
+		withMCPTestState(t, nil, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"something-else"}},
+		})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "app-http", got[0].Name)
+	})
+
+	t.Run("a user-configured server wins on a name collision", func(t *testing.T) {
+		withMCPTestState(t, []MCPServer{
+			{Name: "app-http", Transport: MCPTransportHTTP, URL: "https://mine.example.com"},
+		}, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "https://mine.example.com", got[0].URL)
+	})
+}
+
+// TestResolveMCPServers_AppScoping pins the ownership rule:
+//   - an app that declares agents only gives its MCP to those agents;
+//   - an app agent only gets its own app's servers, and only the named ones;
+//   - a legacy app (no agents) keeps the old "everyone gets it" behavior.
+func TestResolveMCPServers_AppScoping(t *testing.T) {
+	old := appServerProvider
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "legacy", Transport: MCPTransportStdio, AppID: "old-app"},
+			{Name: "scoped", Transport: MCPTransportStdio, AppID: "new-app", AppScoped: true},
+			{Name: "mine", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true},
+			{Name: "other", Transport: MCPTransportStdio, AppID: "other-app", AppScoped: true},
+		}
+	}
+	t.Cleanup(func() { appServerProvider = old })
+
+	withMCPTestState(t, nil,
+		&Agent{ID: "normal", Backend: "x"},
+		&Agent{
+			ID:         "app-agent",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"mine"}},
+		},
+	)
+
+	namesOf := func(servers []MCPServer) []string {
+		out := make([]string, 0, len(servers))
+		for _, s := range servers {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	require.Equal(t, []string{"legacy"}, namesOf(ResolveMCPServers("normal", MCPCapabilities{})))
+	require.Equal(t, []string{"mine"}, namesOf(ResolveMCPServers("app-agent", MCPCapabilities{})))
+}
+
+// TestResolveMCPServers_AppAgentCollision pins the app-agent MCP rule: by
+// default only the app's own servers are present, and a same-named user server
+// cannot shadow the app's copy. Ordinary agents keep "user wins".
+func TestResolveMCPServers_AppAgentCollision(t *testing.T) {
+	old := appServerProvider
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "todo", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true, Command: "app-todo"},
+			{Name: "app-only", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true, Command: "app-only"},
+		}
+	}
+	t.Cleanup(func() { appServerProvider = old })
+
+	withMCPTestState(t, []MCPServer{
+		{Name: "todo", Transport: MCPTransportStdio, Command: "user-todo"},
+		{Name: "user-only", Transport: MCPTransportStdio, Command: "user-only"},
+	},
+		&Agent{
+			ID:         "app-agent",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"todo"}},
+		},
+		&Agent{
+			ID:         "app-all",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicyAll},
+		},
+		&Agent{ID: "normal", Backend: "x"},
+	)
+
+	got := ResolveMCPServers("app-agent", MCPCapabilities{})
+	require.Len(t, got, 1)
+	require.Equal(t, "my-app", got[0].AppID, "the app's server must win the name")
+	require.Equal(t, "app-todo", got[0].Command)
+
+	// `all` is an explicit user choice: it may add the user's servers, but the
+	// same-named one still loses to the app's copy.
+	all := ResolveMCPServers("app-all", MCPCapabilities{})
+	names := make(map[string]string, len(all))
+	for _, s := range all {
+		names[s.Name] = s.AppID
+	}
+	require.Equal(t, "my-app", names["todo"])
+	require.Equal(t, "my-app", names["app-only"])
+	require.Equal(t, "", names["user-only"])
+	require.NotContains(t, names, "user-todo")
+
+	normal := ResolveMCPServers("normal", MCPCapabilities{})
+	require.Len(t, normal, 2)
+	for _, s := range normal {
+		require.Empty(t, s.AppID, "scoped app servers must not reach an ordinary agent")
+	}
+}
+
+// TestMCPPolicyVersion_AppServers pins that app-provided servers participate in
+// the version hash with the SAME filter as ResolveMCPServers: installing or
+// removing an app, or rebinding it, must force a reconnect — otherwise the new
+// tools never appear. App-scoped servers must stay out of an ordinary agent's
+// version, or every turn would look changed.
+func TestMCPPolicyVersion_AppServers(t *testing.T) {
+	old := appServerProvider
+	t.Cleanup(func() { appServerProvider = old })
+
+	withMCPTestState(t, nil,
+		&Agent{ID: "normal", Backend: "x"},
+		&Agent{
+			ID:         "app-agent",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicyAll},
+		},
+	)
+
+	appServerProvider = func() []MCPServer { return nil }
+	beforeApp := MCPPolicyVersion("app-agent")
+	normalBefore := MCPPolicyVersion("normal")
+
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "todo", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true, Command: "app-todo"},
+			{Name: "other", Transport: MCPTransportStdio, AppID: "other-app", AppScoped: true, Command: "other"},
+			{Name: "legacy", Transport: MCPTransportStdio, AppID: "old-app", Command: "legacy"},
+		}
+	}
+
+	require.NotEqual(t, beforeApp, MCPPolicyVersion("app-agent"),
+		"the app's own server must change the app agent's version")
+	require.NotEqual(t, normalBefore, MCPPolicyVersion("normal"),
+		"a legacy (unscoped) app server must change an ordinary agent's version")
+
+	// The app agent's own policy names only its app; a selected policy must
+	// still ignore servers it did not name.
+	agentsMu.Lock()
+	Agents["app-agent"].MCPServers = MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"todo"}}
+	agentsMu.Unlock()
+	named := MCPPolicyVersion("app-agent")
+
+	agentsMu.Lock()
+	Agents["app-agent"].MCPServers = MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"todo", "other"}}
+	agentsMu.Unlock()
+	require.Equal(t, named, MCPPolicyVersion("app-agent"),
+		"another app's server must not change this app agent's version")
+
+	// An ordinary agent ignores app-scoped servers entirely, so adding one must
+	// not change its version.
+	agentsMu.Lock()
+	Agents["normal"].MCPServers = MCPServerPolicy{Mode: MCPPolicyAll}
+	agentsMu.Unlock()
+	legacyOnly := MCPPolicyVersion("normal")
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "scoped", Transport: MCPTransportStdio, AppID: "other-app", AppScoped: true, Command: "scoped"},
+			{Name: "legacy", Transport: MCPTransportStdio, AppID: "old-app", Command: "legacy"},
+		}
+	}
+	require.Equal(t, legacyOnly, MCPPolicyVersion("normal"),
+		"app-scoped servers must not enter an ordinary agent's version")
+}

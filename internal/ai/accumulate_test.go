@@ -1347,3 +1347,104 @@ func TestAccumulateBlock_ToolResultCarriesMemberAttribution(t *testing.T) {
 	require.Len(t, blocks, 1)
 	assert.Equal(t, "alpha", blocks[0].MemberName)
 }
+
+// ---------------------------------------------------------------------------
+// Late parent-link attribution
+//
+// A tool call's parent link can be resolved AFTER the call's first frame:
+//   - a team member's frames carry only a member NAME, and the name → spawn-call
+//     mapping is recorded when the Agent spawn frame arrives;
+//   - an ordinary sub-agent (OpenCode v2 child session) resolves its link from a
+//     session/title join that is likewise learned later.
+// The link used to be written only when the block was CREATED, so a tool whose
+// first frame arrived before the join stayed parentless forever. The frontend
+// then could not place it under its Agent card and fell back to a name-keyed
+// group, which is what made a member's tools appear to jump out of the
+// transcript. Measured on one real message: 1010 member tool blocks had a member
+// name and no parent.
+// ---------------------------------------------------------------------------
+
+func TestAccumulateBlock_ToolUseLateParentLink(t *testing.T) {
+	// Team member: the first frame knows the member but not the spawning Agent.
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{
+		Type:       "tool_use",
+		MemberName: "review-core",
+		Tool:       &ToolCall{Name: "Bash", ID: "t1", Input: `{"command":"ls"}`},
+	})
+	require.Len(t, blocks, 1)
+	require.Empty(t, blocks[0].ParentToolCallID, "nothing resolves the link yet")
+
+	// A later frame of the SAME call once the member → spawn-call join is known.
+	AccumulateBlock(&blocks, StreamEvent{
+		Type:       "tool_use",
+		MemberName: "review-core",
+		Tool:       &ToolCall{Name: "Bash", ID: "t1", Input: `{"command":"ls"}`, ParentToolCallID: "call_agent"},
+	})
+
+	require.Len(t, blocks, 1, "must update in place, not append a second block")
+	assert.Equal(t, "call_agent", blocks[0].ParentToolCallID,
+		"a late-resolved parent link must be adopted, or the tool stays at top level forever")
+}
+
+func TestAccumulateBlock_ToolResultLateParentLink(t *testing.T) {
+	// The call can also FINISH before the link is known — the result frame is
+	// then the only remaining chance to attribute it.
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Read", ID: "t1", Input: `{"file_path":"a.go"}`},
+	})
+	require.Empty(t, blocks[0].ParentToolCallID)
+
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_result",
+		Tool: &ToolCall{Name: "Read", ID: "t1", Output: "ok", Status: "success", Done: true, ParentToolCallID: "call_agent"},
+	})
+
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "call_agent", blocks[0].ParentToolCallID,
+		"a call that finished before its link resolved must still be grouped")
+	assert.True(t, blocks[0].Done)
+}
+
+func TestAccumulateBlock_ParentLinkIsNotOverwritten(t *testing.T) {
+	// Ordinary sub-agent: its link resolves from a session/title join, and a
+	// frame can arrive with an EMPTY link (the join missed). That must not pull
+	// an already-grouped block back to the top level — and a different non-empty
+	// link must not re-home it either: a block's parent never changes once known.
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Read", ID: "t1", Input: `{}`, ParentToolCallID: "call_first"},
+	})
+	require.Equal(t, "call_first", blocks[0].ParentToolCallID)
+
+	// A frame that lost its attribution must be ignored for the link.
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Read", ID: "t1", Input: `{}`, ParentToolCallID: ""},
+	})
+	assert.Equal(t, "call_first", blocks[0].ParentToolCallID, "an empty link must not clear a known one")
+
+	// A different non-empty link must not re-home it either.
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Read", ID: "t1", Input: `{}`, ParentToolCallID: "call_other"},
+	})
+	assert.Equal(t, "call_first", blocks[0].ParentToolCallID, "a known link is final")
+}
+
+func TestAccumulateBlock_OrdinarySubagentLinkFromFirstFrame(t *testing.T) {
+	// The pre-existing behavior for ordinary sub-agents must be untouched: a
+	// link present on the OPENING frame is stored immediately, with no member
+	// attribution involved at all (this is the non-team path).
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Bash", ID: "t1", Input: `{"command":"go test"}`, ParentToolCallID: "call_parent"},
+	})
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "call_parent", blocks[0].ParentToolCallID)
+	assert.Empty(t, blocks[0].MemberName, "an ordinary sub-agent carries no member attribution")
+}

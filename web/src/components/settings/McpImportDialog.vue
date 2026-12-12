@@ -85,6 +85,7 @@ import {
   type McpImportIssue,
   type McpImportServer,
 } from '@/utils/mcpImport'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   open: boolean

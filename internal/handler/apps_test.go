@@ -73,9 +73,10 @@ func appReq(t *testing.T, method, target string, body string) *http.Request {
 // TestServeAppsList_IncludesBroken 确认坏掉的应用仍然出现在列表里并带原因。
 func TestServeAppsList_IncludesBroken(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "good", `{"id":"good","name":"Good","kind":"frontend"}`)
-	// 缺 kind，读不起来。
-	putApp(t, reg, "bad", `{"id":"bad","name":"Bad"}`)
+	putApp(t, reg, "good", `{"id":"good","name":"Good"}`)
+	// id 与目录名不一致，读不起来。以前这里用"缺 kind"制造坏应用，但 kind
+	// 现在由 command 推导，缺它不再算错——所以换一个真正不成立的条件。
+	putApp(t, reg, "bad", `{"id":"mismatch","name":"Bad"}`)
 
 	w := httptest.NewRecorder()
 	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
@@ -257,16 +258,28 @@ func TestServeAppInvoke_Self(t *testing.T) {
 	}
 }
 
-// TestServeAppInvoke_FileWriteRejected 确认纯前端请求写文件被拒（它没有目录）。
-func TestServeAppInvoke_FileWriteRejected(t *testing.T) {
+// TestServeAppInvoke_FileWrite 确认纯前端应用也能写当前项目里的文件。
+func TestServeAppInvoke_FileWrite(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["file.write"]}`)
 
+	projectDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := withProjectCookie(appReq(t, http.MethodPost, "/api/apps/lite/invoke",
+		`{"capability":"file.write","payload":{"path":"notes/a.md","content":"hello"}}`), projectDir)
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, appReq(t, http.MethodPost, "/api/apps/lite/invoke",
-		`{"capability":"file.write","payload":{"path":"a.txt","content":"x"}}`))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status %d, want 403", w.Code)
+	ServeAppInvoke(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200: %s", w.Code, w.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(projectDir, "notes", "a.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello" {
+		t.Fatalf("content = %q, want hello", data)
 	}
 }
 
@@ -346,15 +359,30 @@ func TestServeAppUI(t *testing.T) {
 	}
 }
 
-// TestServeAppUI_HostedRejected 确认带后台的应用不走页面直发。
-func TestServeAppUI_HostedRejected(t *testing.T) {
+// TestServeAppUI_HostedServedByPlatform 确认带后台的应用页面也由平台发。
+//
+// 与 apps_paths_test.go 的 TestServeAppUI_ServesPagesForBothKinds 同一件事，
+// 这里从"应用没跑起来"的角度再确认一次：页面不再依赖进程是否在跑——页面是
+// 平台从目录里读出来的，进程只提供接口。
+func TestServeAppUI_HostedServedByPlatform(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","command":["true"]}`)
+	dir := reg.Dir("hosted")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<p>hi</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
+	// 进程没在跑，页面照样发得出来。
 	w := httptest.NewRecorder()
 	ServeAppUI(w, appReq(t, http.MethodGet, "/api/apps/hosted/ui/", ""))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200（页面由平台发，不该等进程）", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "hi") {
+		t.Fatalf("body %q", w.Body.String())
 	}
 }
 
@@ -846,32 +874,6 @@ func TestServeAppClientJS(t *testing.T) {
 	}
 }
 
-// TestServeAppVoiceJS 确认语音桥是公开的 JS，且带着语音协议与快捷键转发。
-//
-// 与客户端脚本同样的约束：沙箱页面加载它时没有 cookie，走鉴权会 401，F9 在
-// 应用输入框里就会毫无反应。
-func TestServeAppVoiceJS(t *testing.T) {
-	w := httptest.NewRecorder()
-	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodGet, "/clawbench-voice.js", http.NoBody))
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d", w.Code)
-	}
-	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
-		t.Fatalf("content type %q", ct)
-	}
-	body := w.Body.String()
-	for _, want := range []string{"__clawbenchVoice", "shortcut", "replace", "postMessage"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("voice script is missing %q", want)
-		}
-	}
-	// 这份文件必须能被浏览器直接当普通脚本执行：类型标注会让它整段语法错误。
-	if strings.Contains(body, "interface ") || strings.Contains(body, ": KeyboardEvent") {
-		t.Error("voice script still contains TypeScript syntax")
-	}
-}
-
 // TestServeAppsList_IncludesIcon 确认图标随列表下发（data URL），前端不用再
 // 发一次可能被沙箱拦掉的图片请求。
 func TestServeAppsList_IncludesIcon(t *testing.T) {
@@ -908,35 +910,43 @@ func handlerAbsolutePath() string {
 	return "/etc/passwd"
 }
 
-// The voice bridge is a static asset: anything but GET/HEAD gets a 405 with the
-// allowed methods, and HEAD must answer the headers without a body.
-func TestServeAppVoiceJS_MethodAndHead(t *testing.T) {
-	w := httptest.NewRecorder()
-	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodPost, "/clawbench-voice.js", http.NoBody))
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status = %d, want 405", w.Code)
-	}
-	if allow := w.Header().Get("Allow"); allow != "GET, HEAD" {
-		t.Fatalf("Allow = %q", allow)
-	}
-
-	w = httptest.NewRecorder()
-	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodHead, "/clawbench-voice.js", http.NoBody))
-	if w.Code != http.StatusOK {
-		t.Fatalf("HEAD status = %d", w.Code)
-	}
-	if w.Body.Len() != 0 {
-		t.Fatalf("HEAD must not send a body, got %d bytes", w.Body.Len())
-	}
-	if w.Header().Get("Cache-Control") != "no-cache" {
-		// The URL carries no fingerprint, so a cached copy would survive an upgrade.
-		t.Fatalf("Cache-Control = %q", w.Header().Get("Cache-Control"))
-	}
-}
-
-// notifyFixture 装一个声明了 notify.write 的带后台应用。
 func notifyFixture(t *testing.T) {
 	t.Helper()
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "notify-app", `{"id":"notify-app","name":"N","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
+}
+
+// 应用自带的 MCP 服务不在 config.yaml 里，设置页只能从应用列表看到它们。
+// 列表只该给出"有哪些、来自哪个应用"所需的最小信息：command/url 可能带
+// 凭证，env/headers 更是，绝不能下发。
+func TestServeAppsList_ExposesAppMCPWithoutSecrets(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "todo", `{"id":"todo","name":"待办","mcp":[
+		{"name":"todo","transport":"stdio","command":"go","args":["run","{{APP_DIR}}/mcp/main.go"],"env":{"API_KEY":"secret-env-value"}},
+		{"name":"remote","transport":"http","url":"https://mcp.example.com","headers":{"Authorization":"Bearer secret-header-value"}}
+	]}`)
+
+	w := httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	var resp struct {
+		Apps []appEntry `json:"apps"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Apps) != 1 || len(resp.Apps[0].MCP) != 2 {
+		t.Fatalf("expected two app MCP servers, got %+v", resp.Apps)
+	}
+	if resp.Apps[0].MCP[0].Name != "todo" || resp.Apps[0].MCP[0].Transport != "stdio" {
+		t.Fatalf("unexpected first entry: %+v", resp.Apps[0].MCP[0])
+	}
+	body := w.Body.String()
+	for _, leaked := range []string{"secret-env-value", "secret-header-value", "mcp.example.com", "{{APP_DIR}}"} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("list response leaked %q: %s", leaked, body)
+		}
+	}
 }

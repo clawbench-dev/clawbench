@@ -65,9 +65,11 @@ describe('plugin panel wiring', () => {
       string,
       () => void
     >
-    // The event name is the SFC's kebab-case emit; an object key is a runtime
-    // string, so it must be spelled exactly as the component emits it.
-    expect(Object.keys(on)).toEqual(['cwd-handled'])
+    // The event names are the SFC's kebab-case emits; object keys are runtime
+    // strings, so they must be spelled exactly as the component emits them.
+    // Both handled events clear their own pending request: a stale cwd would
+    // reopen the previous project, a stale command would run it twice.
+    expect(Object.keys(on).sort()).toEqual(['command-handled', 'cwd-handled'])
     on['cwd-handled']()
     expect(clearCwd).toHaveBeenCalled()
   })

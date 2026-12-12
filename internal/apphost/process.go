@@ -113,18 +113,70 @@ type Supervisor struct {
 	// 一轮（见 watch），用户显式停止也会清零（见 Stop）。没有它，一个启动即崩
 	// 的应用会被无限重启，机器就被一个坏应用拖垮了。
 	restarts map[string]int
+	// restartOverride 是详情页开关的即时值。清单里的 restartOnFailure 是
+	// 持久来源，但运行中的实例拿着启动时的清单快照；开关改完要立刻影响
+	// "下一次崩溃"，所以这里存一份覆盖值。主服务重启后清空，回到清单值。
+	restartOverride map[string]bool
 }
 
 // NewSupervisor 建立托管器。reserved 是平台自己要用的端口，绝不能分给应用。
 func NewSupervisor(registry *Registry, reserved ...int) *Supervisor {
 	return &Supervisor{
-		registry: registry,
-		appsDir:  registry.Root(),
-		reserved: reserved,
-		run:      make(map[string]*instance),
-		pending:  make(map[int]struct{}),
-		restarts: make(map[string]int),
+		registry:        registry,
+		appsDir:         registry.Root(),
+		reserved:        reserved,
+		run:             make(map[string]*instance),
+		pending:         make(map[int]struct{}),
+		restarts:        make(map[string]int),
+		restartOverride: make(map[string]bool),
 	}
+}
+
+// SetRestartOnFailure applies the detail-page switch immediately. The manifest
+// remains the persisted source; this only covers the running instance, which
+// holds the manifest snapshot from its start.
+func (s *Supervisor) SetRestartOnFailure(id string, on bool) {
+	s.mu.Lock()
+	if s.restartOverride == nil {
+		s.restartOverride = make(map[string]bool)
+	}
+	s.restartOverride[id] = on
+	s.mu.Unlock()
+}
+
+// ForgetRestartOnFailure drops an override (app removed or reinstalled). The
+// next start reads the manifest again.
+func (s *Supervisor) ForgetRestartOnFailure(id string) {
+	s.mu.Lock()
+	delete(s.restartOverride, id)
+	s.mu.Unlock()
+}
+
+// RestartOnFailure returns the effective value for the detail page: the
+// in-process override if the user toggled it, otherwise the manifest default.
+func (s *Supervisor) RestartOnFailure(id string) bool {
+	s.mu.Lock()
+	if v, ok := s.restartOverride[id]; ok {
+		s.mu.Unlock()
+		return v
+	}
+	s.mu.Unlock()
+	m, ok := s.registry.Get(id)
+	if !ok {
+		return false
+	}
+	return m.Supervised()
+}
+
+// restartEnabled is the watch-side read: override first, then the manifest.
+func (s *Supervisor) restartEnabled(inst *instance) bool {
+	s.mu.Lock()
+	if v, ok := s.restartOverride[inst.app.ID]; ok {
+		s.mu.Unlock()
+		return v
+	}
+	s.mu.Unlock()
+	return inst.app.Supervised()
 }
 
 // Runtime 返回某个应用此刻的运行情况。
@@ -343,7 +395,7 @@ func (s *Supervisor) watch(inst *instance, exited chan struct{}) {
 
 	// 自动重启要有上限：应用反复崩时无限重启会把机器拖垮。
 	// 跑够久再崩不算"连续"——那说明它本来能工作，给一轮新的额度。
-	if err != nil && !stoppedOnPurpose && inst.app.RestartOnFailure {
+	if err != nil && !stoppedOnPurpose && s.restartEnabled(inst) {
 		s.mu.Lock()
 		if !inst.started.IsZero() && time.Since(inst.started) > autoRestartResetAfter {
 			s.restarts[inst.app.ID] = 0

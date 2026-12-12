@@ -84,6 +84,9 @@ export type PanelId =
   | 'fmPreviewOpen'
   | 'mailSplitRatio'
   | 'kbSplitRatio'
+  | 'gitSplitRatio'
+  | 'gitFileViewMode'
+  | 'fileTreeExpanded'
   | 'gitBranchCollapsed'
   | 'gitWorktreeCollapsed'
   | 'gitManageTab'
@@ -121,6 +124,8 @@ export const DEFAULT_MAIL_SPLIT_RATIO = 0.42
  *  wide enough for list + detail side by side. */
 export const DEFAULT_KB_SPLIT_RATIO = 0.4
 export const DEFAULT_GIT_MANAGE_TAB = 'branches'
+/** Changed-file list: directory tree or flat list. Device-level view preference. */
+export const DEFAULT_GIT_FILE_VIEW_MODE = 'tree'
 
 /**
  * The plugin-manager preset in force. `custom` means the user changed
@@ -431,6 +436,12 @@ const entries: PanelEntry<unknown>[] = [
     id: 'kbSplitRatio', key: 'kb-split-ratio', scope: 'global', default: DEFAULT_KB_SPLIT_RATIO,
     ...numberCodec(DEFAULT_KB_SPLIT_RATIO),
   },
+  // Git history: changed-file list vs. the file diff. Only the wide two-pane
+  // layout reads it; the narrow drill-down never does.
+  {
+    id: 'gitSplitRatio', key: 'git-split-ratio', scope: 'global', default: 0.38,
+    ...numberCodec(0.38),
+  },
   // Whether the docked preview pane is expanded. Distinct from
   // `fmPreviewRatio` (how the split is divided) and from the `filePreviewMode`
   // setting (whether single-click previews at all): the pane's own close button
@@ -457,6 +468,21 @@ const entries: PanelEntry<unknown>[] = [
   {
     id: 'gitManageTab', key: 'git-manage-tab', scope: 'global', default: DEFAULT_GIT_MANAGE_TAB,
     ...stringCodec(DEFAULT_GIT_MANAGE_TAB),
+  },
+  {
+    // Changed-file list layout. A device-level view preference, so it stays
+    // global and outside the layout-memory switch (like the dock profile).
+    id: 'gitFileViewMode', key: 'git-file-view-mode', scope: 'global',
+    followsLayoutMemory: false, default: DEFAULT_GIT_FILE_VIEW_MODE,
+    ...stringCodec(DEFAULT_GIT_FILE_VIEW_MODE),
+  },
+  {
+    // File-manager tree: which directories the user has expanded. Keyed by
+    // project-relative path so it survives refreshes; device-level preference
+    // outside the layout-memory switch, like gitFileViewMode.
+    id: 'fileTreeExpanded', key: 'file-tree-expanded', scope: 'global',
+    followsLayoutMemory: false, default: [],
+    ...stringArrayCodec([]),
   },
   // Dock plugin manager. These three are GLOBAL and deliberately do not follow
   // the layout-memory switch: the plugin profile is a device-level preference
