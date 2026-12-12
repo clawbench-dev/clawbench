@@ -24,7 +24,7 @@ ClawBench 现在只有一种多智能体协作：群聊。定时任务只能跑�
 
 **目标**
 
-1. 画布编排：节点、连线、条件、循环上限、汇聚规则
+1. 画布编排：节点、连线、条件、循环上限、汇聚（全部到齐）
 2. 节点可选智能体和模型；一步一个会话
 3. 服务端按图推进，结果确定
 4. 运行以「一条会话流」呈现，节点像群成员一样发言
@@ -57,12 +57,16 @@ ClawBench 现在只有一种多智能体协作：群聊。定时任务只能跑�
 
 ## 4. 参考项目取舍
 
+筛选标准：**工作流是聊天的一种用法，不是企业 SOP 系统**。引擎只做四件事——排顺序、判分支、控上限、等人；其余放节点配置和提示词。凡是需要新增一套领域概念、一套外部协议、一套工作区管理的，一律不吸收。
+
 | 来源 | 吸收 | 不吸收 |
 |---|---|---|
-| ekko-studio | 画布交互、上游产出拼进下游、运行记录细 | 节点只有 agent、无跳过语义 |
-| wemux | 一次派发一个负责人、执行留痕 | 任务单/工作区/多机 |
-| autowonder | 启动快照、改配置不影响在跑的、审批绑产物 | 多角色小队、回执对账 |
-| LoopForge | 脚本节点、声明式条件、skipped、汇聚规则、打回预算、过期结果 | 子流程、产物契约、多机沙箱 |
+| ekko-studio | 画布交互、上游产出拼进下游、边判定留痕（简化成一行消息）、回边合法性校验（简化成两条） | 边分三类、主线视图、自动布局、质量观察旁路 |
+| wemux | 执行留痕、审核态与完成态分开（我们只用「需确认」开关） | 任务单、工作区隔离、多机 |
+| autowonder | 启动快照、改配置不影响在跑的、检查单放提示词、评审节点用模板 | 回执对账、显式换轮、断点续跑、检查单协议、从文档生成图 |
+| LoopForge | 脚本节点、声明式条件、skipped、打回预算、过期结果、写回带编号、补充上下文限长 | 子流程、产物契约、多机沙箱、同智能体排队 |
+
+最终落进方案的只有 8 条，见第 5 节。
 
 ## 5. 决策汇总
 
@@ -74,8 +78,12 @@ ClawBench 现在只有一种多智能体协作：群聊。定时任务只能跑�
 | 执行 | 服务端调度循环 | 确定性；不让模型决定下一步 |
 | 节点类型 | `agent` / `script` | 脚本节点让「跑测试/构建」确定 |
 | 确认点 | 节点上的开关，不是节点类型 | 少一种类型；确认+打回+预算挂在节点上 |
-| 条件 | `when` + `route` / `artifact` / `default` | 声明式，够用 |
-| 汇聚 | `all_success` / `none_failed_min_one_success` | 覆盖跳过场景 |
+| 条件 | `when` + `route` / `default` | 声明式，够用；字段条件不做 |
+| 汇聚 | 全部到齐；有上游被跳过，下游也跳过 | 一种规则，配置面板不用解释 |
+| 写回 | 每次执行带递增编号，旧结果不覆盖新状态 | 超时/重试后旧执行可能晚到 |
+| 图校验 | 只拦「跑不动」的结构错误；配置缺失在运行前拦 | 不评价图好不好 |
+| 并行写冲突 | 不检测 | 图是用户画的；要串行就画成串行 |
+| 检查单 | 写进提示词模板，不做机制 | 复杂逻辑放提示词 |
 | 循环 | 回边 + `maxLoops` | 硬上限 |
 | 打回 | `rejectTo` + `maxReworks` | 用完转人工 |
 | 重跑 | 旧结果标 `stale` | 避免下游拿到过期产出 |
@@ -86,6 +94,21 @@ ClawBench 现在只有一种多智能体协作：群聊。定时任务只能跑�
 | 并发 | 同时最多 3 个节点 | 防止一次开十个会话 |
 | 触发 | 手动 + 定时任务 | 定时只是另一个创建运行的入口 |
 | 进度 | 固定分母，分子只增不减 | 分叉/循环下百分比会骗人 |
+
+### 5.1 从参考项目吸收的 8 条
+
+只有这 8 条进了方案，其余全部舍弃（理由见第 4 节）。
+
+| # | 吸收 | 落在哪 |
+|---|---|---|
+| 1 | 写回带递增编号，旧结果不覆盖新状态 | 7.2 `exec_seq`、9.3 |
+| 2 | 保存时查回边：必须指向上游、两条回边的区间不能交叉 | 8.7 |
+| 3 | 边判定写一行系统消息，只写走了的那条 | 11.2 |
+| 4 | 「检查」按钮：结构问题 + 配置缺失，点一条定位 | 8.7、12.3 |
+| 5 | 检查单写进节点提示词模板，不做机制 | 12.4 |
+| 6 | 评审节点用模板成对生成 | 12.2 |
+| 7 | 人工补充单独成块、限长 8000、不重复拼 | 11.3 |
+| 8 | 重跑按钮旁一句说明，不弹窗 | 12.6、12.7 |
 
 ---
 
@@ -183,6 +206,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     model        TEXT NOT NULL DEFAULT '',
     iteration    INTEGER NOT NULL DEFAULT 0,
     attempt      INTEGER NOT NULL DEFAULT 0,
+    exec_seq     INTEGER NOT NULL DEFAULT 0, -- 每次执行递增；写回前核对，防止旧结果覆盖新状态
     status       TEXT NOT NULL,             -- 见 10.1
     session_id   TEXT NOT NULL DEFAULT '',  -- 节点会话（隐藏）
     message_id   INTEGER NOT NULL DEFAULT 0,-- 写进运行会话的那条消息
@@ -214,8 +238,7 @@ CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(sessio
       "retryDelaySec": 2,
       "timeoutSec": 1800,
       "allowQuestion": false,
-      "confirm": { "enabled": false, "rejectTo": "", "maxReworks": 2 },
-      "joinRule": "all_success"
+      "confirm": { "enabled": false, "rejectTo": "", "maxReworks": 2 }
     },
     {
       "id": "s1",
@@ -224,8 +247,7 @@ CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(sessio
       "x": 480, "y": 80,
       "scriptLanguage": "shell",
       "script": "go test ./internal/...",
-      "timeoutSec": 900,
-      "joinRule": "all_success"
+      "timeoutSec": 900
     }
   ],
   "edges": [
@@ -259,11 +281,9 @@ CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(sessio
 | `confirm.enabled` | 布尔，默认 false | 跑完停下等确认 |
 | `confirm.rejectTo` | 节点 id | 打回目标，必须是上游 agent 节点 |
 | `confirm.maxReworks` | 0–5，默认 2 | 打回预算 |
-| `joinRule` | `all_success` / `none_failed_min_one_success` | 多入边时怎么判断 |
 | `when` | `success`（默认）/ `failure` / `always` | 先看源节点结果 |
-| `condition.type` | `none` / `route` / `artifact` | 再看附加条件 |
+| `condition.type` | `none` / `route` | 再看附加条件 |
 | `condition.values` | 字符串数组 | route 标签集合 |
-| `condition.artifact` / `pointer` / `equals` | 字符串 / JSON Pointer / 值 | 读源节点产出的 JSON |
 | `default` | 布尔 | 所有条件边都没命中时走这条 |
 | `label` | 文本 | 边上显示的名字 |
 | `maxLoops` | 1–20，默认 3 | 这条边最多走几次 |
@@ -284,19 +304,42 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 规则：
 
 - `target_kind='prompt'`：现有路径一行不改
-- `target_kind='workflow'`：触发后不建会话，创建 `workflow_runs`（`trigger='cron'`），任务提示词作为 `{{input}}`
+- `target_kind='workflow'`：闸门通过后创建 `workflow_runs`（`trigger='cron'`），任务提示词作为 `{{input}}`；**触发是异步的**——scheduler 只负责建运行和执行记录，运行结束后由引擎回写 `task_executions` 并发通知
 - 前置脚本闸门仍先跑：失败则不触发，记一条 skipped 执行
-- 同一任务上次未结束 → 本次跳过（沿用 `taskRunning` 的 `LoadOrStore`）
+- **「上次没跑完就跳过」不能靠 `taskRunning`**：它只覆盖 `executeTask` 这一段，工作流建完运行就返回了。要查这个任务有没有未结束的运行（`trigger_ref=task_id` 且状态是 `pending` / `running` / `waiting_*`），有就跳过
 
-**插入点（关键）**：分支必须放在 `executeTask` 内部、前置脚本闸门之后、`model.GetAgent(task.AgentID)` **之前**。现有代码在 agent 为空时直接 `PauseTask`（`internal/service/scheduler.go:1254`），而工作流任务不填 agent，走原路径会被静默暂停。`taskRunning` 是 `Scheduler` 的私有字段，所以这段逻辑必须留在 service，不能放进插件。
+**启动注册（关键）**：`Scheduler.Start()` 会用 `model.HasAgent(task.AgentID)` 跳过智能体不可用的任务（`internal/service/scheduler.go:511`）。工作流任务不填 agent，会被永远跳过。注册前判断 `target_kind='workflow'`，直接注册。
+
+**分支位置（关键）**：放在 `executeTask` 的 `TasksDisabled()` 之后、`model.GetAgent(task.AgentID)` **之前**。工作流任务跳过 agent / backend 检查，继续走前置脚本闸门；闸门通过后创建运行并返回。不能把分支放在闸门之后——`GetAgent` 在闸门之前（`:1254`），会先 `PauseTask`。
+
+**归属**：`taskRunning` 是 `Scheduler` 私有字段，但这不代表引擎要塞进 service。service 只暴露一个窄钩子（例如 `service.SetWorkflowTaskRunner(fn)`），插件在启动时注册；`executeTask` 到点调用它，引擎仍在 `internal/plugin/workflow`。钩子为空时记一条失败执行「工作流模块未就绪」，不静默跳过。
+
 - 执行记录写 `workflow_run_id`，界面可跳转
 - 失败通知复用任务现有开关
 
 ### 7.5 会话表
 
 - 新增常量 `store.SessionTypeWorkflow = "workflow"`、`store.SessionTypeWorkflowNode = "workflow_node"`
-- `VisibleSessionTypeInClause`（`internal/store/session_queries.go`）加上 `'workflow'`；`'workflow_node'` 不加
 - `chat_sessions` 需要能存 `workflow_run_id` 吗？不需要：`workflow_runs.session_id` 反查即可。节点会话通过 `workflow_run_nodes.session_id` 反查
+
+**三处一起改**：`VisibleSessionTypeInClause`、`visibleSessionTypes` 切片、`SessionTypeFilterTypes` 的过滤器映射；`internal/store/session_queries_test.go` 里断言字面量 `"'chat', 'group'"` 的测试也要改。只改常量，browse 查询看不到工作流行。
+
+**运行会话怎么建**：
+
+- `CreateSessionWithLockedTitle(projectPath, "workflow", "流程名 · 第 N 次", "", "", "workflow", "workflow")`
+- `backend='workflow'`（非 AI 后端的标识），`agent_id` / `model` 留空；列表和面板按 `session_type` 特判图标，不要按 backend 找智能体
+- 标题锁定，否则首条消息会把标题自动改掉
+
+**节点会话怎么建**：
+
+- backend / agent_id / model 用节点上选的那一套
+- `session_type='workflow_node'`，标题 `流程名 · 节点名 · 第 N 轮`
+- 建完后把 `agent_name` 更新成节点名（群成员行就是这么存的），运行面板用它显示发言人
+- **它不存消息**：只做身份和连接（backend、外部会话 id、取消归属）。消息全部写运行会话——跟群成员行一样
+
+**发言人**：`SpeakerID` 传**节点会话 id**，不是节点 id。运行面板按「节点会话 id → 节点名 + 智能体」构造映射，传给消息组件；不要指望前端从节点 id 反查。
+
+**启动恢复**：现有恢复只扫 `chat` / `group`（`internal/service/restart_resume.go:286`），`workflow` 和 `workflow_node` 天然被跳过。不需要新增排除代码，加一个测试钉住即可。
 
 **白名单不是改一个常量就完事**，它同时驱动这些地方，逐处确认：
 
@@ -335,7 +378,6 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 2. `condition.type`：
    - `none`：通过
    - `route`：源节点本轮提交的标签在 `values` 里
-   - `artifact`：源节点产出是合法 JSON，按 `pointer` 取值，与 `equals` 相等
 3. `default` 边只在「同一源节点的所有非 default 边都没命中」时走
 
 没有边命中且没有 default → **源节点失败**，错误写明「没有命中任何出边，可用标签：a, b」。
@@ -350,8 +392,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 2. **环里的边不参与「等所有上游到齐」**：判断方法是「这条边的目标能不能走回源」，能走回就是环里的边。只按「源是不是目标的子孙」判断会把环里的两条边都误判成回边，导致正向那条也被忽略，节点永远不就绪
 3. 环里的边仍然能激活节点：它被走通时，目标重新进入
 4. 这些已判定的入边里，至少一条走了
-5. 若 `joinRule = all_success`：没有任何已结束的源节点是 `skipped`
-6. 否则（`none_failed_min_one_success`）：不要求全部成功
+5. 只要有一个已结束的上游是 `skipped`，这个节点也 `skipped`（汇聚只有一种规则：全部到齐，且没有上游被跳过）
 
 回边的源跑完并走了之后，会把已经结束的目标**重新激活**（状态回 pending，轮次 +1）。
 
@@ -363,15 +404,15 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 判定表（入边全部已判定）：
 
-| 走了的入边 | 有 skipped 上游 | all_success | none_failed_min_one_success |
-|---|---|---|---|
-| 0 条 | — | skipped | skipped |
-| ≥1 条 | 否 | 就绪 | 就绪 |
-| ≥1 条 | 是 | skipped | 就绪 |
+| 走了的入边 | 有 skipped 上游 | 结果 |
+|---|---|---|
+| 0 条 | — | skipped |
+| ≥1 条 | 否 | 就绪 |
+| ≥1 条 | 是 | skipped |
 
 ### 8.4 循环
 
-回边是普通边，`maxLoops` 是这条边在整个运行里最多被走几次。
+**回边**就是「目标能走回源」的边（和 8.3 第 2 条同一个判断），没有单独的边类型。`maxLoops` 是这条边在整个运行里最多被走几次。
 
 - 每走一次计数 +1，记在 `state_json`
 - 超过上限 → 运行失败，错误写「边 e3 超过循环上限 3 次」
@@ -383,6 +424,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 确认点打回时（必须填意见，可附文件）：
 
+0. 先取消还在跑的后代节点会话（并行时可能有），等它们收尾，再重置。否则它们继续烧 token，结果回来又被 `exec_seq` 丢掉
 1. 重置范围 = `rejectTo` 节点 + 它的**所有后代**（不是整条下游，旁支不动）
 2. 只重置当前轮（`iteration` 等于本轮）产生的记录；更早的记录本来就是 stale
 3. 这些记录标 `stale`，节点状态回 `pending`
@@ -400,21 +442,34 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 - 运行会话里 stale 的消息灰显，标「已作废（第 N 轮）」
 - **已写入项目目录的文件不回滚**，打回确认框里必须写明这一点
 
-### 8.7 保存时的图校验
+### 8.7 保存时与运行前的校验
 
-不通过就不让保存，错误要指到具体节点/边：
+分两层，别混。
+
+**保存时：只拦「图跑不动」的结构错误**
 
 - 节点 id 唯一、边 id 唯一
 - 边的 from/to 必须存在
 - 至少一个入口节点（没有入边）
-- 所有节点从入口可达（有不可达节点 → 拒绝）
-- agent 节点：`agentId` 非空、模型在该智能体可用列表里、`prompt` 非空
-- script 节点：`script` 非空、语言是 shell/python
+- 所有节点从入口可达
 - `confirm.rejectTo` 必须是祖先 agent 节点；`maxReworks` 0–5
 - 同一源节点的 `route` 标签不能重复（一个标签只能挂在一条出边上）
 - 同一源节点最多一条 `default` 边
 - `maxLoops` 1–20
+- **回边必须指向上游**：目标节点必须是源节点的祖先（也就是「从目标能走回源」），否则拒绝（提示「这条线不是回边，是成环」）
+- **两条回边覆盖的节点不能部分重叠**：完全相同、或一条包含另一条可以；交叉不行。交叉的两个循环会互相重置，永远退不出去
 - 规模上限：节点 ≤ 50，边 ≤ 100
+- 图 JSON 的未知字段直接拒绝（拼错的字段名不要静默忽略）
+
+**运行前：配置缺失**
+
+- agent 节点：智能体还在、模型还在该智能体的可用列表里、`prompt` 非空
+- script 节点：语言是 shell/python、脚本非空
+- 定时任务绑定的流程还在、同项目
+
+配置缺失不拦保存（用户可能只是临时删了智能体），但点运行/定时触发时拦。
+
+**「检查」按钮**：把两层合成一张清单，随时可点；每条带节点/边 id，点一下定位。有配置缺失也能保存，只是不能运行。
 
 ---
 
@@ -459,7 +514,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
   1. ready = 所有就绪节点
   2. 取前 (3 - running 数) 个，标 running，异步执行
   3. 等任意一个结束（成功/失败/等待）
-  4. 写节点结果 → 判定出边 → 更新下游（可能级联 skipped）
+  4. 写节点结果（先核对 exec_seq）→ 判定出边 → 更新下游（可能级联 skipped）
   5. 若节点进入等待 → 运行转 waiting_*，暂停调度
   6. 没有 running 且没有 ready → 结束
       全部 succeeded/skipped → succeeded
@@ -472,34 +527,66 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 **agent 节点**
 
-不要另写一套「把节点输出镜像到运行会话」的层——群聊已经有现成的：
+不要另写一套「把节点输出镜像到运行会话」的层——群聊已经有现成的。按这个顺序：
 
 1. 解析变量，得到 `input_prompt`（存库）
-2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名 · 第 N 轮`
-3. 调现有会话执行入口，参数里设：
+2. 建节点会话（`workflow_node`），标题 `流程名 · 节点名 · 第 N 轮`，`agent_name` 写节点名。它只做身份和连接，不存消息
+3. 起一个带超时的 ctx，登记到会话运行态：
+
+```go
+ctx, cancel := context.WithTimeout(runCtx, nodeTimeout)
+service.RegisterExternalExecution(ctx, cancel, nodeSessionID)
+defer service.SetSessionRunning(nodeSessionID, false, true)
+```
+
+不登记的话，取消是空操作（`session_runtime.go:776`：没有 runner 就没有可中断的执行）。
+
+4. 调 `service.RunTurn`，参数：
+   - `Ctx` = 上面的 ctx
    - `SessionID` = 节点会话
    - `TimelineSessionID` = 运行会话
-   - `SpeakerID` = 节点 id
+   - `SpeakerID` = **节点会话 id**
+   - `AgentID` / `BackendName` / `ChatReq` 用节点选的智能体和模型，`BuildChatRequest` 组装
+   - **必须修正 resume**：节点会话的 chat_history 是空的，`BuildChatRequest` 里的 `SessionHasAssistant` 会判 false，第二轮（回答提问）会开新会话、丢上下文。群成员行就是靠 `applyMemberResumeOverrides` 按 `external_session_id` 强制 resume。把它和 `resolveIsACP` 导出成一个公共函数，节点回合在 `BuildChatRequest` 之后调用
    - `Mode`：`allowQuestion ? ModeInteractive : ModeScheduled`
-4. 这样 `run_turn` 会自动把流式占位消息建在**运行会话**、把流式事件广播到运行会话、用 `SpeakerID` 做归属（`internal/service/run_turn.go:318-360`）。返回的 `msgID` 就是 `workflow_run_nodes.message_id`
-5. 在运行会话补一条「步骤开始」系统消息（这条要自己写，时间线机制不管）
-6. 回合结束：
+   - `SuppressRecommendation: true`（否则每个节点跑完都弹一次推荐）
+   - `DrainOnFinalize: true`（收尾时把晚到的工具事件排干）
+5. `RunTurn` 会把流式占位消息建在**运行会话**、把流式事件广播到运行会话、用 `SpeakerID` 做归属。返回的 `MsgID` 就是 `workflow_run_nodes.message_id`
+6. **每个节点结束要自己发 `stream_finalize`**（按该节点的消息 id），前端才会收起这个气泡；`done` 只在整条运行结束时发一次。群聊就是这么做的（`group_orchestrator.go:2468`）。漏了前者气泡一直转，发错后者第一个节点跑完整条运行就被当成结束
+7. 在运行会话补一条「步骤开始」系统消息（写库 + 广播，见 11.2）
+8. 回合结束：
    - 停在提问上 → `waiting_input`
    - 正常结束 → `succeeded`，产出写入
    - 报错 → `failed`
+
+**怎么知道停在提问上**：执行器在把提问标签转成卡片时置一个 `Asked` 标记（`RunResult` / `TurnResult` 各加一个布尔），工作流据此转 `waiting_input`。不要靠解析消息猜——提问卡片在 DB 里的 `done` 语义不等于「用户还没回答」。
 
 **为什么 Mode 要分**：提问卡片只在 `ModeInteractive` 下才会被转换（`internal/service/session_executor.go` 的 `postProcessBlocks`）。`ModeScheduled` 下提问标签会被忽略，所以不允许提问的节点用 Scheduled，允许的用 Interactive。
 
 **script 节点**
 
-1. 在项目目录执行（超时用 `timeoutSec`）
-2. 退出码 0 → `succeeded`，stdout 尾部作为产出
-3. 非 0 / 超时 → `failed`
-4. 运行会话写一条「脚本」消息：命令、退出码、输出摘要
+直接复用 `service.RunTaskScript(ctx, script, projectDir, timeout)`：
+
+- 它已经处理 Unix `-c` / Windows `cmd /C`、进程组杀、输出截断
+- 退出码 0 → `succeeded`，stdout 尾部作为产出
+- 非 0 / 超时 → `failed`
+- 运行会话写一条「脚本」消息：命令、退出码、输出摘要
+
+**写回校验（两种节点共用）**
+
+每次执行分配一个递增的 `exec_seq`。写回必须是一条条件更新，不是「先读再写」：
+
+```sql
+UPDATE workflow_run_nodes
+SET status=?, output=?, error=?
+WHERE id=? AND exec_seq=? AND status IN ('running','waiting_input','waiting_approval')
+```
+
+受影响行数为 0 就丢弃，不写库、不广播。原因：节点超时被取消、重试又开了一轮、或者进程重启后人工点继续，旧执行可能晚一步回来。没有这道校验，旧结果会把新状态覆盖成「成功」。
 
 ### 9.4 失败与重试
 
-1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`
+1. `attempt < maxRetries` → 等 `retryDelaySec` 秒，新开节点会话重试（不复用半截上下文），`attempt +1`，`exec_seq` 换新
 2. 重试用完 → 看有没有 `when=failure` 的出边
 3. 有 → 走失败分支
 4. 没有 → 运行失败
@@ -516,28 +603,39 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 **默认不允许提问。** 定时跑没人看着，一问就卡死。没开 `allowQuestion` 的节点，提示词里明确要求「信息不足按最合理假设继续，并在产出里说明假设」。
 
-**怎么判断停在提问上**：节点会话的回合结束了，但存在未回答的提问。是 → `waiting_input`，不写产出、不推进；不是 → 正常结束。
+**怎么判断停在提问上**：执行器返回 `Asked=true`（见 9.3）。是 → `waiting_input`，不写产出、不推进；不是 → 正常结束。
 
 **前提**：只有 `allowQuestion=true` 的节点会用交互模式执行，提问卡片才会被识别。没开的节点跑在定时模式，提问标签会被直接忽略——提示词里也不能让它问。
 
-**回答**：在运行会话的卡片上选/填，答案同时写入节点会话（作为用户消息）和运行会话；节点会话继续这一轮，完成后按正常流程推进。
+**回答**：在运行会话的卡片上选/填；答案只写运行会话（作为你的消息）。续跑时新起一轮，提示词里带上「原问题 + 你的回答 + 继续完成这一步」——不要指望节点会话里有上一轮：节点会话只存身份和连接，消息都在运行会话。外部 CLI 能靠自己的会话记住，内置智能体没有外部会话，不带就会丢上下文。
+
+**只有一份卡片**：提问卡片就在运行会话那条消息里，节点会话不存消息，所以不存在「两份卡片」的问题。
+
+**一个节点最多问一次**：回答后必须完成，不允许连续追问。否则内置智能体没有外部会话，多轮问答要在提示词里累加，成本和复杂度都不值。
 
 **打回**：弹框必填意见，可附文件。意见写进运行会话（作为用户消息）和被打回节点的下一轮提示词。
+
+**确认卡片存什么**：它是一条消息里的 `tool_use` 块，`Name="WorkflowConfirm"`：
+
+- `Input`：`{runId, nodeId, title, preview}`
+- `Output`：空 = 待处理；处理完写 `{"action":"approve|reject|abort","comment":"…"}`
+- 处理时先做状态机校验（只有 `waiting_approval` 能处理），再改写这条消息的块（`UpdateMessageContent`）；刷新后按 `Output` 渲染成「已通过 / 已打回」，按钮不再可点
+- 只处理一次：重复点击要么被状态机拒绝，要么看到已处理
 
 **超时**：
 
 - 手动触发：默认无限等
 - 定时触发：默认 30 分钟，超时按失败处理，错误写「等待用户超时」
 
-定时必须超时的原因：任务在跑时 `taskRunning` 一直占着，后续触发全被跳过。
+定时必须超时的原因：这次运行没结束，这个任务的后续触发都会被跳过；人不在，流程等于永久停摆。
 
 **通知**：进入 `waiting_input` / `waiting_approval` 时发一条通知（复用通知中心 + 已绑定 IM），点通知打开运行会话。
 
 ### 9.6 取消、重启、继续
 
-- 取消：把所有 running 的节点会话按现有取消路径停掉，运行 `cancelled`
+- 取消：先停调度，再按节点会话逐个 `CancelSession`；节点回合必须已登记运行态（9.3 第 3 步），否则取消是空操作
 - 进程重启：启动时把 `running` 的运行标 `interrupted`，**不自动续跑**
-- 启动恢复会扫描 `streaming=1` 的会话并尝试续跑（`internal/service/database.go` 的 `runStartupRecovery`）。任务已经有排除逻辑（`sessionsOwnedByTaskResume`），工作流节点会话必须同样排除，否则会被当成普通对话自动续一轮
+- 启动恢复只扫 `chat` / `group`（`internal/service/restart_resume.go:286`），`workflow` / `workflow_node` 天然被跳过；不需要新增排除代码，加一个测试钉住
 - 继续：只重跑 `pending` / `interrupted` / `stale` 的节点，已成功的复用产出；`state_json` 里的边计数和返工计数保留
 
 ### 9.7 上限
@@ -551,6 +649,8 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 | 打回次数 | 2（最大 5） | 节点 |
 | 定时运行等待超时 | 30 分钟 | 设置页 |
 | 图规模 | 50 节点 / 100 边 | 保存时校验 |
+
+运行总时长只统计「非等待」时间：进入 `waiting_*` 时暂停计时，恢复时继续；定时运行的等待另有 30 分钟上限（见 9.5）。
 
 ---
 
@@ -601,7 +701,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 | 类型 | `session_type` | 列表可见 | 作用 |
 |---|---|---|---|
 | 运行会话 | `workflow` | 是 | 用户看到的流；汇聚节点发言和交互卡片 |
-| 节点会话 | `workflow_node` | 否 | 真正执行；持有完整上下文 |
+| 节点会话 | `workflow_node` | 否 | 真正执行；持有 backend 和外部会话 id，不存消息 |
 
 ### 11.2 运行会话里写什么
 
@@ -612,16 +712,25 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 | 运行开始 | system | `运行开始 · 输入「…」` |
 | 用户输入 | user | 原始输入 |
 | 步骤开始 | system | `第 N 步 · 节点名 · 智能体`（带分隔线样式） |
-| 节点发言 | assistant | 节点产出，带 `speaker`（节点 id / 名称 / 智能体头像） |
+| 节点发言 | assistant | 节点产出，带 `speaker`（节点会话 id / 节点名 / 智能体头像） |
 | 工具调用 | assistant | 工具名 + 目标 + 结果摘要，前端折叠 |
 | 提问卡片 | assistant | 复用现有提问卡片结构，带 `node_id` |
 | 确认卡片 | assistant | 带通过/打回/终止按钮，带 `node_id` |
 | 用户回答 | user | 回答内容 |
+| 边判定 | system | `「节点名」走「需修改」`——只写走了的那条，不写没走的，避免刷屏 |
+| 循环结束 | system | `「节点名」循环到 3 轮上限，停止` |
 | 跳过 | system | `第 N 步 · 节点名 已跳过（分支未选中）` |
 | 过期 | system | `第 N 步 · 节点名 的旧产出已作废（第 M 轮）` |
 | 运行结束 | system | `运行完成 · X 个节点执行 · Y 步跳过` 或失败原因 |
 
-**关键约定**：节点会话是原始上下文，运行会话是展示副本。回答和打回意见要**同时**写两边，否则节点会话会缺上下文。
+**关键约定**：节点会话是身份和连接的载体（backend、外部会话 id、取消归属），**不存消息**；所有消息都在运行会话——群成员行就是这个模式。因此：
+
+- 节点续跑（回答提问、重试）不能靠节点会话的历史，提示词要自带需要的上下文
+- 内置智能体没有外部会话，跨轮只能靠提示词；外部 CLI 能靠自己的会话记住
+
+**系统消息要写库 + 广播**：`AddSystemMessage` 只落库，不发 WS。每条系统消息都要配一次 `ws.EmitToSession(运行会话, system_message)`（执行器里就是两步，`session_executor.go:735-745`），否则用户要刷新才看得到。
+
+**终态只有一次**：每个节点结束发 `stream_finalize`（按该节点的消息 id）；整条运行结束时引擎才发一次 `done`，前端据此收起 loading。
 
 ### 11.3 变量
 
@@ -636,6 +745,15 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 - 引用了不存在的节点 → 直接失败，说明原因，不静默替换
 - 超长 → 截断并标注「已截断，原文 N 字符」
 - 不做「传全部历史」
+
+**人工补充**：打回意见、补充说明拼进下一轮提示词时，单独一段：
+
+```
+人工补充：
+<内容>
+```
+
+上限 8000 字符，超长截断并标注；同一段内容只拼一次（前端已经把补充拼进意见时，服务端不再重复拼）。
 
 ### 11.4 会话列表查询
 
@@ -666,7 +784,11 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 - 卡片列表，每张：名称、项目、节点数、用到的智能体、最近一次运行状态和时间
 - 卡片点击 → 画布
-- 右上「新建流程」→ 建一张空图（一个入口节点）并进画布
+- 右上「新建流程」→ 选模板并进画布：
+  - **空白**：一个入口节点
+  - **执行 + 评审**：成对生成两个节点，评审节点换一个智能体，提示词预置「只挑问题，不要重写」
+  - **并行评审**：一个准备节点 + 三路评审 + 一个汇总
+- 模板只是预填节点和提示词，机制上仍是普通节点
 - 卡片右键/更多：重命名、复制、删除（删除要确认，提示「已运行的记录会保留」）
 - 空态：一句话 + 新建按钮
 - 加载态：骨架屏（复用 `PanelSkeleton`）
@@ -692,8 +814,9 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 校验与运行：
 
-- 保存时跑 8.7 的校验；错误在对应节点上标红点，右侧面板顶部列错误
-- 有错误时「运行」禁用，hover 提示「先修复 N 个问题」
+- 保存时跑 8.7 的结构校验；错误在对应节点上标红点，右侧面板顶部列错误
+- 顶部「检查」按钮：列出结构问题和配置缺失，点一条定位到节点/边；不阻断保存
+- 运行前再跑一次「配置缺失」检查，有缺失时「运行」禁用，hover 提示「先修复 N 个问题」
 - 未保存就离开 → 弹「保存 / 放弃 / 取消」
 - 运行中画布只读（不能拖动、不能改配置），顶部显示「运行中，查看会话」
 
@@ -707,7 +830,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 按类型显示：
 
-**通用**：名称、类型（只读）、超时、重试次数、重试间隔、汇聚规则（仅当入边 >1）
+**通用**：名称、类型（只读）、超时、重试次数、重试间隔
 
 **agent**：智能体下拉（按当前项目可用过滤）、模型下拉（跟随智能体）、提示词（多行）、允许提问开关
 
@@ -719,6 +842,14 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 - 下方一排变量按钮：`{{input}}`、`{{prev}}`、`{{step:节点id}}`（只列前序节点），点击插入光标处
 - 引用了不存在节点时，保存报错
+- 新建 agent 节点时预填一段「完成前自查」模板，可删：
+
+```
+完成前自查：
+1. 产出是否覆盖了上一步要求的全部内容
+2. 有没有未说明的假设
+3. 下游要用的信息是否齐全
+```
 
 **删除节点**：确认框，提示会同时删除相关连线。
 
@@ -726,7 +857,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 
 - 从 → 到（只读）
 - 什么时候走：成功 / 失败 / 总是
-- 附加条件：无 / 标签匹配（多选或逗号输入）/ 字段匹配（产物名 + 路径 + 值）
+- 附加条件：无 / 标签匹配（多选或逗号输入）
 - 设为默认边（开关；同源只能一条）
 - 显示名字
 - 循环上限（仅当目标在上游时显示）
@@ -739,7 +870,8 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 `ChatPanelContent` 增加一个 workflow 分支：
 
 - 顶部显示状态条（进度、等待状态、结构视图入口）
-- 消息区复用现有渲染，节点发言靠 `speaker` 归属
+- 消息区复用现有渲染，节点发言靠 `speaker` 归属：按节点会话 id 解析（见 7.5），不要用节点 id
+- 确认卡片按 9.5 的块结构渲染
 - 隐藏输入框，底部换成「在卡片上回答」的提示（有等待卡片时）
 - 提问/确认卡片由消息内容渲染，不走输入框
 
@@ -764,13 +896,13 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 - 确认卡片：通过 / 打回 / 终止；打回弹框填意见 + 附件
 - 自动滚到底；用户往上翻时不强制滚动，出现「有新消息 ↓」按钮
 
-**消息操作**：复制产出、打开节点会话、重跑该节点（仅成功/失败节点）。
+**消息操作**：复制产出、打开节点会话、重跑该节点（仅成功/失败节点）。重跑按钮旁一行小字：「会重新执行这一步；已写入的文件不回滚」。
 
 ### 12.7 结构视图（辅助）
 
 - 顶部：状态 + 进度分解（成功/跳过/失败/待执行）
 - 时间线：每个节点一行，显示状态、智能体、耗时、产出摘要
-- 操作：重跑节点、打开节点会话、取消运行
+- 操作：重跑节点（旁注「会重新执行这一步；已写入的文件不回滚」）、打开节点会话、取消运行
 - 从运行会话右上角进入，返回回到运行会话
 
 ### 12.8 会话列表行
@@ -840,7 +972,8 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 | GET | `/api/workflows` | 列表（按项目过滤） |
 | POST | `/api/workflows` | 新建 |
 | GET | `/api/workflows/{id}` | 详情（含图） |
-| PUT | `/api/workflows/{id}` | 保存（整张图，跑 8.7 校验） |
+| GET | `/api/workflows/{id}/check` | 检查清单（结构 + 配置缺失） |
+| PUT | `/api/workflows/{id}` | 保存（整张图，跑 8.7 结构校验） |
 | DELETE | `/api/workflows/{id}` | 删除 |
 | POST | `/api/workflows/{id}/run` | 手动运行 |
 | GET | `/api/workflow-runs` | 运行列表（按流程/状态过滤） |
@@ -869,7 +1002,7 @@ workflow_run_id TEXT NOT NULL DEFAULT ''
 internal/plugin/workflow/
   plugin.go        // ID/Section/APIPrefixes/Enabled
   routes.go        // HTTP
-  service.go       // 对外入口：GlobalEngine（参照 service.GlobalScheduler 的用法）
+  service.go       // 插件自己的全局入口 GlobalEngine（不是 internal/service）
   store.go         // 三张表读写
   graph.go         // 图校验、条件求值、就绪判定（纯函数）
   engine.go        // 调度循环、状态机
@@ -882,6 +1015,7 @@ internal/plugin/workflow/
 internal/dbschema/schema.go    // 工作流三张表
 internal/db/schema_init.go     // 任务表三列（建表 + 幂等 ALTER）
 internal/plugin/all/all.go     // 注册一行
+internal/service/scheduler_hooks.go // 工作流任务触发钩子（函数变量 + setter，不含引擎逻辑）
 internal/store/session_queries.go // 新增 session_type 常量与白名单
 
 web/src/plugins/workflow/
@@ -907,19 +1041,19 @@ web/src/components/workflow/
 ## 15. 分期与验收
 
 **P1 直线 + 定时入口**
-画布 + 图存储 + agent 节点 + 顺序执行 + 运行会话 + 结构视图；任务可选工作流。
+画布 + 图存储 + agent 节点 + 顺序执行 + 运行会话 + 结构视图 + 写回校验 + 边判定消息 + 检查按钮 + 检查单/评审模板；任务可选工作流。节点回合按 9.3 的调用方式（登记运行态、每节点 `stream_finalize`、整条运行只发一次 `done`）。
 验收：画三节点，手动跑通；建每分钟任务，自动跑同一条流程。
 
 **P2 分支 + 脚本**
-`when` / `route` / `artifact` / `default`、`skipped`、两种汇聚、script 节点。
+`when` / `route` / `default`、`skipped`、script 节点。
 验收：评审失败走「修改」分支；脚本失败走另一条边。
 
 **P3 循环 + 打回 + 过期**
-回边上限、确认点、`rejectTo`、`maxReworks`、`stale`。
+回边上限、回边校验（指向上游、区间不交叉）、确认点、`rejectTo`、`maxReworks`、`stale`、人工补充限长。
 验收：打回两次后转人工；重跑后下游拿不到旧产出。
 
 **P4 并行**
-并发上限 3、多入边汇聚、多个 running 同时显示。
+并发上限 3、多入边全部到齐、多个 running 同时显示。
 验收：三个评审同时跑，总耗时接近最慢的一个。
 
 **P5 提问**
@@ -932,9 +1066,11 @@ web/src/components/workflow/
 
 **Go 纯函数**
 
-- 图校验：重复 id、悬空边、无入口、不可达节点、route 重复、多个 default、rejectTo 非祖先
+- 图校验：重复 id、悬空边、无入口、不可达节点、route 重复、多个 default、rejectTo 非祖先、回边不指向上游、两条回边部分重叠
 - 条件求值：when × condition × default 的组合表
-- 就绪判定：两种 join × 上游 skipped/failed 的判定表
+- 就绪判定：上游 skipped/failed 的判定表
+- 写回：`exec_seq` 不匹配的晚到结果被丢弃
+- 边判定消息：只写走了的那条，没走的不写
 - 循环：超上限失败，错误含边 id
 - 打回：预算用尽转 waiting_approval
 - 过期：stale 不参与 `{{step:id}}`
@@ -944,8 +1080,14 @@ web/src/components/workflow/
 **Go 集成**
 
 - 创建运行 → 直线跑完（用假执行器）
-- 取消运行 → 节点会话被取消
+- 取消运行 → 节点会话被取消（验证运行态已登记，取消真的到达）
 - 定时触发 → 创建运行并链到 task_executions
+- 定时注册：`agent_id` 为空的工作流任务能被注册
+- 同一任务有未结束的运行 → 再触发被跳过（不靠 taskRunning）
+- 每个节点结束发 `stream_finalize`；整条运行只发一次 `done`
+- 确认卡片重复点击只处理一次；刷新后状态是已处理
+- 启动恢复跳过 `workflow` / `workflow_node`
+- 白名单三处一致（clause、slice、filter 映射）
 
 **前端**
 
@@ -973,6 +1115,11 @@ web/src/components/workflow/
 | 脚本权限过大 | 工作目录设为项目目录，但脚本**等同当前用户权限**（能 cd、能读数据目录），不是沙箱；界面必须明示，首次启用要确认 |
 | 改图影响在跑的运行 | 启动快照 |
 | 进程重启半截运行 | 标 interrupted，不自动续跑 |
+| 旧执行晚到覆盖新状态 | 条件更新 `WHERE exec_seq=? AND status IN (...)` |
+| 工作流任务异步，`taskRunning` 不覆盖整段运行 | 跳过判断查「该任务有没有未结束的运行」 |
+| 节点气泡不收尾 / 运行提前结束 | 每节点发 `stream_finalize`，`done` 只在整条运行结束时发 |
+| 确认卡片被重复处理 | 状态机只允许 `waiting_approval`，更新消息块用条件更新 |
+| 并行节点写同一目录互相覆盖 | 不做检测；图是用户画的，要串行就画成串行 |
 | 外部 CLI 全权限 | 节点上提示 |
 | 打回后文件已改 | 界面明确提示不回滚 |
 | 定时绑定流程被删 | 触发失败并记录，不静默 |
@@ -993,6 +1140,13 @@ web/src/components/workflow/
 - 运行中改图
 - 流程级变量（只有 `{{input}}`）
 - 节点级并发（一个节点内部并行调用模型）
+- 字段条件（artifact）、第二种汇聚规则
+- 同智能体 / 同项目排队
+- 并行写冲突检测与提示
+- 节点级工作目录、自动 worktree
+- 断点续跑（只有「中断后人工继续」，没有自动恢复半截执行）
+- 外部动作回执对账
+- 边分类（交接/返工/升级）、主线视图、自动布局
 
 ---
 
