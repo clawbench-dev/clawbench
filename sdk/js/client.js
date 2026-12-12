@@ -489,6 +489,21 @@
       if (!agent) return
       notifyHost('openChat', { agent: String(agent), text: text })
     },
+
+    /**
+     * 用平台自己的文件查看器打开一个文件。
+     *
+     * `path` 相对项目根，也接受项目外的绝对路径（平台照常打开，并提示这是外部
+     * 文件）。平台查看器认的格式就是主界面那一套：文本、Markdown、图片、PDF、
+     * Office、drawio、excalidraw、音视频……应用不必自己实现预览。目录不是文件，
+     * 会跳到文件管理器。
+     *
+     * 打开的是**用户**的查看器：应用拿不到文件内容，要内容请用 `file.read`。
+     */
+    openFile: function (path) {
+      if (typeof path !== 'string' || !path.trim()) return
+      notifyHost('openFile', { path: path })
+    },
   }
 
   /**

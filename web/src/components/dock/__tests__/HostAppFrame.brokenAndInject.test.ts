@@ -447,6 +447,45 @@ describe('HostAppFrame chat.inject', () => {
   })
 })
 
+describe('HostAppFrame openFile', () => {
+  /**
+   * 应用请求「用平台查看器打开这个文件」。
+   *
+   * 容器只做一件事：把载荷收成"一个非空字符串路径"再往上交。能打开什么由
+   * App.vue 决定（它持有项目、查看器与返回目标）——容器不该认识文件系统。
+   */
+  function hostBridge() {
+    return (window as unknown as {
+      __clawbenchHostApp: { openFile: (p: { path?: unknown }) => void }
+    }).__clawbenchHostApp
+  }
+
+  it('把路径原样转交出去', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    hostBridge().openFile({ path: 'docs/方案 v2.docx' })
+
+    // 不能 trim 或拼前缀：含空格的合法文件名会因此打不开。
+    expect(wrapper.emitted('open-file')?.[0]).toEqual([{ path: 'docs/方案 v2.docx' }])
+    wrapper.unmount()
+  })
+
+  it('空路径与非字符串不转交', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    const bridge = hostBridge()
+    expect(() => {
+      bridge.openFile({})
+      bridge.openFile({ path: '   ' })
+      bridge.openFile({ path: 123 })
+      bridge.openFile(null as never)
+    }).not.toThrow()
+
+    expect(wrapper.emitted('open-file')).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
 describe('HostAppFrame 页面挂不出来的兜底', () => {
   /**
    * 同页渲染之后，应用坏掉的表现是"这一块是空的"——没有报错、没有红字，用户

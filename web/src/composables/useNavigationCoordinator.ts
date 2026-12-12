@@ -148,6 +148,7 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
     if (surface === 'notifications') return t('file.nav.backToNotifications')
     if (surface === 'live') return t('file.nav.backToMeeting')
     if (surface === 'share') return t('file.nav.backToShare')
+    if (surface === 'app') return t('file.nav.backToApp')
     return t('common.back')
   }
 
@@ -507,7 +508,7 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
         scrollTop: location?.scrollTop ?? getFileScroll(file.path) ?? 0,
         scrollEntry: location?.scrollEntry ?? getFileScrollEntry(file.path),
       }, store.state.currentDir)
-    } else if (surface === 'chat' || surface === 'task' || surface === 'tasks' || surface === 'history' || surface === 'forge' || surface === 'terminal' || surface === 'settings' || surface === 'notifications' || surface === 'live' || surface === 'share') {
+    } else if (surface === 'chat' || surface === 'task' || surface === 'tasks' || surface === 'history' || surface === 'forge' || surface === 'terminal' || surface === 'settings' || surface === 'notifications' || surface === 'live' || surface === 'share' || surface === 'app') {
       const normSurface: NavigationSurface = surface === 'tasks' ? 'task' : (surface as NavigationSurface)
       const extra: Partial<NavigationOrigin> = normSurface === 'chat'
         ? { tab: 'chat' }
@@ -519,7 +520,9 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
 
     const originTab = surfaceToTab(surface)
     const abandonJump = () => {
-      if (originTab === null) {
+      // `app` has no static tab id (it is `app:<id>`, known only to the caller),
+      // so a null here is expected rather than a bug.
+      if (originTab === null && surface !== 'app') {
         appLog.w(TAG, `handleOpenDirectoryFromContext: unknown surface "${surface}"`)
       }
       if (fromFileView) {
@@ -723,6 +726,11 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
       // The share centre is a dock tab too: its rows open the thing behind a
       // link, and Back must return to the share list.
       const fromShare = source === 'share' || (!source && panelIsActive('share'))
+      // A hosted app's page asked for the viewer. The app is its own dock tab
+      // (`app:<id>`), which no `panelIsActive` knows about, so this branch must
+      // key on the explicit source — inference would drop the return target and
+      // leave Back pointing at the file manager.
+      const fromApp = source === 'app'
       if (fromLive) {
         const view = getMeetingView()
         beginExternalJump('live', surfaceLabel('live'), {
@@ -739,6 +747,8 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
         beginExternalJump('history', surfaceLabel('history'))
       } else if (fromForge) {
         beginExternalJump('forge', surfaceLabel('forge'))
+      } else if (fromApp) {
+        beginExternalJump('app', surfaceLabel('app'))
       }
     } else {
       const prevPath = fileNav.currentFilePath.value

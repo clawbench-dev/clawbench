@@ -214,6 +214,23 @@ describe('useNavigationCoordinator', () => {
       expect(mockViewActions.scrollToLine).toHaveBeenCalledWith(42, undefined, 'src/main.ts')
     })
 
+    it('records the app tab as the return target when a hosted app opens a file', () => {
+      // 应用页签是 `app:<id>`，没有任何 panelIsActive 认它。只有显式 source 才能
+      // 记下返回目标——靠推断会落空，返回按钮就会掉到文件管理器。
+      activeTab.value = 'app:todo'
+      const coord = createCoordinator()
+
+      coord.handleOpenFileOverlay({
+        detail: { path: 'docs/方案.docx', source: 'app' },
+      } as any)
+
+      expect(navigation.origin.value?.surface).toBe('app')
+      expect(navigation.origin.value?.tab).toBe('app:todo')
+      expect(activeTab.value).toBe('view')
+      expect(fileNav.overlayOpen.value).toBe(true)
+      expect(fileNav.currentFilePath.value).toBe('docs/方案.docx')
+    })
+
     it('preserves history stack when clicking code link within file view', () => {
       activeTab.value = 'view'
       fileNav.openFile('README.md', { viewMode: 'rendered' })
@@ -240,6 +257,17 @@ describe('useNavigationCoordinator', () => {
       expect(activeTab.value).toBe('chat')
       expect(mockViewActions.closeOverlayAndSync).toHaveBeenCalled()
       expect(navigation.hasOrigin.value).toBe(false)
+    })
+
+    it('returns to the hosted app tab it was opened from', async () => {
+      // `app:<id>` 不是任何 panel 的 id，switchTab 要原样收下它。
+      navigation.start({ surface: 'app', tab: 'app:todo', label: '返回应用' })
+      const coord = createCoordinator()
+
+      const handled = await coord.returnToOrigin()
+
+      expect(handled).toBe(true)
+      expect(activeTab.value).toBe('app:todo')
     })
 
     it('restores suspended file visit and unwinds directory', async () => {

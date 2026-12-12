@@ -2962,6 +2962,7 @@ export default {
       backToNotifications: '返回通知中心',
       backToMeeting: '返回会议',
       backToShare: '返回分享',
+      backToApp: '返回应用',
       back: '返回',
       parentDir: '返回上一级',
       projectRoot: '项目根目录',
