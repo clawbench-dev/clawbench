@@ -5366,6 +5366,7 @@ export default {
       marketConfirmContentValue: '{count} 个文件，作为提示词交给模型',
       marketConfirmContentUnknown: '仓库里的文件装完才知道，作为提示词交给模型',
       marketConfirmDownload: '来源',
+      marketConfirmLabelSep: '：',
       marketConfirmCheck: '校验',
       marketConfirmCheckValue: 'sha256 通过后才会落位',
       marketConfirmCaps: '能力',

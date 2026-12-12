@@ -7,6 +7,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"clawbench/internal/i18n"
+	"clawbench/internal/model"
 )
 
 // mcpRegistryAdapter speaks the official MCP Registry v0.1 protocol
@@ -133,7 +136,7 @@ func itemFromRegistry(r registryServer) Item {
 func transportCategories(r registryServer) []string {
 	cats := []string{}
 	if len(r.Remotes) > 0 {
-		cats = append(cats, "远程")
+		cats = append(cats, i18n.T(i18n.LocalizerForLocale(model.Language), "MarketCategoryRemote"))
 	}
 	for _, p := range r.Packages {
 		switch p.RegistryType {

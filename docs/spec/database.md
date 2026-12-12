@@ -1051,6 +1051,21 @@ UNIQUE：`(type, key_id)`
 | model | TEXT | NOT NULL | `''` | 生成它的模型 |
 | created_at | INTEGER | NOT NULL | `0` | 生成时间 |
 
+### market_installs（市场安装来源台账）
+
+记录从 MCP / 技能 / 应用市场装进来的条目来自哪个源、哪个条目、哪个版本（或内容哈希），供「检查更新」判断有没有新版本。它只是**来源台账**：真正的状态是 MCP 配置、技能目录、应用目录本身；删了这行只表示「不知道来源」，不影响已装的东西。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| kind | TEXT | PRIMARY KEY（与 local_key 联合） | — | `mcp` / `skills` / `apps` |
+| local_key | TEXT | PRIMARY KEY（与 kind 联合） | — | 本机上的键（MCP 服务名 / 技能名 / 应用 id） |
+| source_id | TEXT | NOT NULL | — | 来自哪个市场源 |
+| item_id | TEXT | NOT NULL | — | 源里的条目 id |
+| version | TEXT | NOT NULL | `''` | 安装时的版本（MCP / 应用） |
+| hash | TEXT | NOT NULL | `''` | 内容标记（技能记录仓库 HEAD） |
+| installed_at | INTEGER | NOT NULL | — | 安装时间（Unix 秒） |
+| checked_at | INTEGER | NOT NULL | `0` | 上次检查更新的时间 |
+
 ### schema_migrations（数据转换迁移台账）
 
 按名字记账，保证数据转换类迁移只跑一次。**名字一旦发布不得再改**——改了等于让所有已升级的库重跑一次全表扫描。

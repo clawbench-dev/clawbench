@@ -259,7 +259,7 @@
                   <ul class="market-confirm__list">
                     <li v-for="(row, i) in confirmRows" :key="i">
                       <CircleCheck :size="13" />
-                      <span><b>{{ row[0] }}：</b>{{ row[1] }}</span>
+                      <span><b>{{ row[0] }}{{ t('settings.items.marketConfirmLabelSep') }}</b>{{ row[1] }}</span>
                     </li>
                   </ul>
 
@@ -638,8 +638,8 @@ function isInstalled(it: Pick<MarketItem, 'name' | 'id' | 'install_name'>): bool
   // The display name may be a pretty title ("Brave Search") while the installed
   // entry is the sanitized one ("brave-search"); `install_name` is the same key
   // the server will use, so it decides first.
-  const installName = (it.install_name ?? '').trim().toLowerCase()
-  if (installName && installedSet.value.has(installName)) return true
+  const installedKey = (it.install_name ?? '').trim().toLowerCase()
+  if (installedKey && installedSet.value.has(installedKey)) return true
   const name = (it.name ?? '').trim().toLowerCase()
   if (name && installedSet.value.has(name)) return true
   const id = (it.id ?? '').trim().toLowerCase()

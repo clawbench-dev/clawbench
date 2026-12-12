@@ -248,6 +248,15 @@ describe('Build output verification (Issue #328)', () => {
             //     string is paid twice (locales alone: +525 lines). Budget
             //     raised by the same ~40KB headroom as before.
             //
+            //   - 2026-12-13 re-measured at 4,194,000 (+87,335 over the 11-12
+            //     measurement) — the MCP / skills / app market batch. The
+            //     preload set is unchanged (same 9 files) and web/package.json
+            //     + package-lock.json are untouched; what grew is the eagerly
+            //     bundled i18n pair: the `settings.items.market*` block is
+            //     ~130 lines in EACH locale, and both locales ship on first
+            //     screen, so every market string is paid twice. Budget raised
+            //     to measured + the same ~40KB headroom.
+            //
             // The headroom stays ~40KB on purpose (r1 review): raising this
             // number to whatever the build happens to weigh turns the test into
             // a rubber stamp. If it trips, re-measure and say in the commit
@@ -256,7 +265,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_147_000
+            const firstScreenThreshold = 4_234_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)

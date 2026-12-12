@@ -5359,6 +5359,7 @@ export default {
       marketConfirmContentValue: '{count} files, handed to the model as instructions',
       marketConfirmContentUnknown: 'The file count is known after install; handed to the model as instructions',
       marketConfirmDownload: 'Source',
+      marketConfirmLabelSep: ': ',
       marketConfirmCheck: 'Integrity',
       marketConfirmCheckValue: 'Placed only after sha256 passes',
       marketConfirmCaps: 'Capabilities',

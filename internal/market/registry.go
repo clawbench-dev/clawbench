@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"clawbench/internal/cfgwrite"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
 
@@ -22,7 +23,7 @@ const SkillsShURL = "https://www.skills.sh"
 // the config only records which of them are disabled.
 var builtinSources = map[string][]Source{
 	KindMCP: {
-		{ID: "official", Name: "官方 MCP 注册表", Type: TypeMCPRegistry, URL: OfficialURL, Builtin: true},
+		{ID: "official", Type: TypeMCPRegistry, URL: OfficialURL, Builtin: true},
 	},
 	KindSkills: {
 		{ID: "skillssh", Name: "skills.sh", Type: TypeSkillsSh, URL: SkillsShURL, Builtin: true},
@@ -30,10 +31,24 @@ var builtinSources = map[string][]Source{
 	KindApps: {},
 }
 
+// builtinName returns the localized display name of a built-in source, or its
+// declared name when it has no translated label. The official registry's label
+// is user-visible, so it lives in the locale tables (like every other piece of
+// UI copy) instead of being a Chinese-only literal.
+func builtinName(id, fallback string) string {
+	switch id {
+	case "official":
+		return i18n.T(i18n.LocalizerForLocale(model.Language), "MarketSourceOfficialMCP")
+	default:
+		return fallback
+	}
+}
+
 // builtinSource returns the built-in source with this id in kind, if any.
 func builtinSource(kind, id string) (Source, bool) {
 	for _, s := range builtinSources[kind] {
 		if s.ID == id {
+			s.Name = builtinName(s.ID, s.Name)
 			return s, true
 		}
 	}
@@ -52,6 +67,7 @@ func Sources(kind string) []Source {
 	// (not the shared map entry) keeps a stray write from mutating the constant.
 	out := make([]Source, 0, len(builtinSources[kind])+len(kc.Sources))
 	for _, b := range builtinSources[kind] {
+		b.Name = builtinName(b.ID, b.Name)
 		b.Enabled = !kc.IsMarketSourceDisabled(b.ID)
 		out = append(out, b)
 	}
