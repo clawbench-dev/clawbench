@@ -28,15 +28,16 @@ func TestRequestAllowed(t *testing.T) {
 		errCh <- b.Request(context.Background(), "/api/tasks/1", "删除任务", "任务「每日备份」每天 18:00")
 	}()
 
-	// 等到确认已被登记，再回答。
+	// 等到确认已被登记并且卡片已经推送，再回答。pending 先于 publish 写入，
+	// 只等 pending 会在这两步之间抢跑（慢一点的机器上必现）。
 	var id string
 	require.Eventually(t, func() bool {
 		b.mu.Lock()
-		defer b.mu.Unlock()
 		for k := range b.pending {
 			id = k
 		}
-		return id != ""
+		b.mu.Unlock()
+		return id != "" && len(*events) == 1
 	}, time.Second, time.Millisecond)
 
 	require.Len(t, *events, 1, "应该先推一张确认卡片")
