@@ -6,7 +6,7 @@
 import type { Component } from 'vue'
 import { FilePlus2, GitFork, SquarePen } from 'lucide-vue-next'
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from './api'
-import { SELF_CHECK_TEMPLATE } from './graphAdapter'
+import { SELF_CHECK_TEMPLATE, defaultAgentIdForNewNode } from './graphAdapter'
 
 export type TemplateId = 'blank' | 'makerReviewer' | 'parallelReview'
 
@@ -62,7 +62,7 @@ function agentNode(id: string, name: string, x: number, y: number, prompt: strin
     name,
     x,
     y,
-    agentId: '',
+    agentId: defaultAgentIdForNewNode(),
     model: '',
     prompt,
     allowQuestion: false,

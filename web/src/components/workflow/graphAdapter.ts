@@ -16,6 +16,7 @@ import type {
   WorkflowNode,
 } from './api'
 import i18n from '@/i18n'
+import { useAgents } from '@/composables/useAgents'
 
 /** 节点 `data` 里放的就是服务端节点字段（除 x/y）。 */
 export type FlowNodeData = Omit<WorkflowNode, 'x' | 'y'>
@@ -36,6 +37,17 @@ export const SELF_CHECK_TEMPLATE = `完成前自查：
 2. 有没有未说明的假设
 3. 下游要用的信息是否齐全`
 
+/**
+ * 新建 agent 节点时默认选中默认智能体；没设默认（或默认的那个已停用）就用
+ * 第一个可用的。目的是新建流程时不用逐个节点去挑智能体，想换再换。
+ */
+export function defaultAgentIdForNewNode(): string {
+  const { defaultAgentId, selectableAgents } = useAgents()
+  const usable = selectableAgents.value as Array<{ id: string }>
+  if (defaultAgentId.value && usable.some(a => a.id === defaultAgentId.value)) return defaultAgentId.value
+  return usable[0]?.id ?? ''
+}
+
 export function createNode(type: NodeType, index = 1): FlowNodeData {
   const base: FlowNodeData = {
     id: newNodeId(),
@@ -49,7 +61,7 @@ export function createNode(type: NodeType, index = 1): FlowNodeData {
     confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
   }
   if (type === 'agent') {
-    base.agentId = ''
+    base.agentId = defaultAgentIdForNewNode()
     base.model = ''
     base.prompt = SELF_CHECK_TEMPLATE
     base.allowQuestion = false
