@@ -61,17 +61,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 PY
 }
 
-# The server binary's path inside the archive, as a regex anchored at the start.
+# The server binary's path inside the archive.
 #
 # Both placements end in `server/<name>`, with at most one directory in front of
 # it (the macOS `mac-arm64/` / `mac/` wrapper). Requiring a file name after the
 # slash matters: a bare `server/` directory entry is not a shipped binary.
-server_path_re='^([^/]+/)?server/[^/]+$'
-
-# The desktop shell's own executable. A `*` glob in the packaging step silently
-# dropping it is the realistic failure mode, and the archive is the only place
-# that is visible.
-exe_name='^(win-unpacked/)?clawbench-desktop\.exe$'
 
 for pkg in "$@"; do
   [ -f "$pkg" ] || die "no such package: $pkg"
@@ -79,23 +73,30 @@ for pkg in "$@"; do
 
   entries=$(zip_entries "$pkg")
 
+  # `printf | grep -q` under `set -o pipefail`: grep exits on first match, printf
+  # then hits SIGPIPE and the pipeline reports failure even when the entry IS
+  # there. v0.154.0's macOS integrated package was rejected this way (the server
+  # was in the zip, `printf: write error: Broken pipe` in the log). Match in bash
+  # so no pipeline can decide the verdict.
+  matches() { [[ $entries =~ $1 ]]; }
+
   if [ "$mode" = "executable" ]; then
-    printf '%s\n' "$entries" | grep -qxE 'clawbench-desktop(\.exe)?' \
+    matches '^clawbench-desktop(\.exe)?$' \
       || die "$(basename "$pkg") has no desktop executable at the archive root"
     # Payload artifacts were removed from the product; one reappearing means an
     # old build step is still wired in somewhere.
-    if printf '%s\n' "$entries" | grep -q 'payload'; then
+    if [[ $entries == *payload* ]]; then
       die "$(basename "$pkg") contains payload artifacts"
     fi
   elif [ "$mode" = "thin" ]; then
-    if printf '%s\n' "$entries" | grep -qE '^(.*/)?server/[^/]+$'; then
+    if [[ $entries =~ (^|$'\n')(.*/)?server/[^/]+($|$'\n') ]]; then
       die "$(basename "$pkg") carries a server binary — a thin package must not embed one"
     fi
   else
-    if printf '%s\n' "$entries" | grep -qE '^resources/server/'; then
+    if [[ $entries =~ (^|$'\n')resources/server/ ]]; then
       die "$(basename "$pkg") put the server under resources/ — the app will not find it there"
     fi
-    if ! printf '%s\n' "$entries" | grep -qE "$server_path_re"; then
+    if ! [[ $entries =~ (^|$'\n')([^/$'\n']+/)?server/[^/$'\n']+($|$'\n') ]]; then
       die "$(basename "$pkg") has no server binary at server/<name> or <arch>/server/<name>"
     fi
   fi

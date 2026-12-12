@@ -97,6 +97,24 @@ describe('verify-desktop-package', () => {
     expect(missing.ok).toBe(false)
   })
 
+  it('accepts a macOS integrated package with many entries', () => {
+    // v0.154.0: the server WAS in the zip, yet the check reported it missing.
+    // `printf | grep -q` under `set -o pipefail` — grep exits on the match,
+    // printf gets SIGPIPE, the pipeline counts as failed. A real macOS package
+    // has thousands of entries, which is what made the race land.
+    const entries: Record<string, string> = {
+      'mac-arm64/server/clawbench': 'srv',
+      'mac-arm64/clawbench-desktop.app/Contents/MacOS/clawbench-desktop': 'app',
+    }
+    // A real macOS package has thousands of entries — 2000 already reproduces
+    // the SIGPIPE every time, 400 does not, which is why the shipped scripts
+    // looked fine.
+    for (let i = 0; i < 2000; i++) entries[`mac-arm64/clawbench-desktop.app/Contents/Frameworks/f${i}`] = 'x'
+    const result = runVerify('integrated', makeZip('int-mac-big', entries))
+    expect(result.err ?? '').not.toContain('Broken pipe')
+    expect(result.ok).toBe(true)
+  })
+
   it('checks every package it is given, not just the first', () => {
     const good = makeZip('multi-good', shellEntries)
     const dirty = makeZip('multi-dirty', { ...shellEntries, 'server/clawbench.exe': 'srv' })
