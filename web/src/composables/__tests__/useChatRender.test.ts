@@ -84,8 +84,16 @@ vi.mock('@/utils/taskBlockStore', () => ({
   }),
 }))
 
+// Stubbed so the forceFullRender tally below is observable without pulling the
+// real watchdog (and its timers) into this suite.
+vi.mock('@/utils/jankMonitor.ts', () => ({
+  jankMark: vi.fn(),
+  recordSlowOp: vi.fn(),
+}))
+
 import { useChatRender } from '@/composables/useChatRender'
 import { renderMermaidInElement } from '@/composables/useMarkdownRenderer'
+import { recordSlowOp } from '@/utils/jankMonitor.ts'
 import { store } from '@/stores/app'
 
 describe('useChatRender — updateRenderedContents', () => {
@@ -203,6 +211,29 @@ describe('useChatRender — updateRenderedContents', () => {
 
       // newMsgCount = 2 - 2 = 0 → early return, no Mermaid render
       expect(renderMermaidInElement).not.toHaveBeenCalled()
+    })
+
+    it('tallies the full render so a stall after a reload can be attributed', async () => {
+      const render = createRender([{ role: 'user', id: 1 }, { role: 'assistant', id: 2 }])
+
+      vi.mocked(recordSlowOp).mockClear()
+      render.updateRenderedContents(true)
+      // The tally is written AFTER the Mermaid pass, so it must not have fired
+      // synchronously with the call.
+      expect(recordSlowOp).not.toHaveBeenCalled()
+
+      // `vitest.waitFor` rather than a bare `await nextTick()`: the tally is
+      // written after `nextTick`'s callback awaits the Mermaid pass, so how
+      // many microtask flushes it takes depends on whether an earlier test in
+      // the file already drained the queue. Waiting for the effect instead of
+      // for a fixed number of ticks keeps this test independent of run order.
+      await vi.waitFor(() => {
+        expect(recordSlowOp).toHaveBeenCalledWith(
+          'chatRender',
+          expect.any(Number),
+          'msgs=2 full',
+        )
+      })
     })
   })
 

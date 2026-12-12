@@ -7,7 +7,7 @@ import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog.ts'
-import { jankMark } from '@/utils/jankMonitor.ts'
+import { jankMark, recordSlowOp } from '@/utils/jankMonitor.ts'
 import { createTaskBlockStore } from '@/utils/taskBlockStore.ts'
 import { isShareMode } from '@/share/shareMode'
 import { renderMentionChips } from '@/utils/groupRouting.ts'
@@ -401,9 +401,18 @@ export function useChatRender(options: {
     // would produce errors. Defer to post-streaming forceFullRender.
     if (forceFullRender) {
       lastRenderedCount = messages.value.length
+      // Tallied for the stall watchdog. `loadHistory` ends by calling this with
+      // forceFullRender, so a freeze right after a reload or a WS reconnect is
+      // attributed here (and to the Mermaid pass it triggers) instead of
+      // showing up as an unexplained multi-second hole. Wall time is measured
+      // from the caller, NOT inside nextTick: the wait for the render flush is
+      // part of what the user experiences as the freeze.
+      const startedAt = performance.now()
+      const msgCount = messages.value.length
       nextTick(async () => {
         const el = document.getElementById('aiChatMessages')
         if (el) await renderMermaidInElement(el, 'chat-mermaid')
+        recordSlowOp('chatRender', performance.now() - startedAt, `msgs=${msgCount} full`)
       })
     } else {
       const startIdx = lastRenderedCount
