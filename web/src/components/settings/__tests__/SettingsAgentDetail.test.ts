@@ -64,6 +64,10 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentProjectOnlyDesc': 'Visible only in the current project',
         'settings.items.agentCannotScopeDefault': 'The default agent cannot be limited to one project',
         'settings.items.agentSectionIdentity': 'Identity',
+        'settings.items.agentModelSource': 'Model source',
+        'settings.items.agentModelSourceBindingUnavailable': 'The bound provider is gone',
+        'settings.items.agentModelSourceCustom': 'Custom',
+        'settings.items.agentModelSourceCustomDesc': 'Use a provider',
         'settings.items.agentName': 'Name',
         'settings.items.agentSpecialty': 'Specialty',
         'settings.items.agentSectionPreference': 'Preference',
@@ -1299,6 +1303,22 @@ describe('SettingsAgentDetail', () => {
   // configured provider's models), so a binding would only look like a
   // restriction that does not exist. The row must not render at all — not even
   // the "unsupported" info row (issue #753).
+  // A provider whose row is missing from the list (the request failed, or it
+  // was deleted elsewhere) must not be described as "pick one in settings": the
+  // bound thing would be invisible.
+  it('says the bound provider is gone instead of offering a new one', async () => {
+    mockApiGet.mockResolvedValue({ providers: [] })
+    const wrapper = mountDetail({
+      providerId: 99,
+      modelSources: { login: true, custom: true, official: false },
+    })
+    await flushPromises()
+
+    // The row is its own element (not a SettingsItem), so read the rendered text.
+    const desc = wrapper.find('[data-action="agent-model-source"] .settings-agent-detail__nav-desc')
+    expect(desc.text()).toBe('The bound provider is gone')
+  })
+
   it('hides the model-source row for the built-in agent', () => {
     const wrapper = mountDetail({
       builtinBackend: true,

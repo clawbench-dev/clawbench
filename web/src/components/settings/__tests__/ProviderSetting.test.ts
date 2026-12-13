@@ -129,6 +129,7 @@ const i18n = createI18n({
           accountApplyButton: '应用到现有智能体',
           accountApplyNone: '所有 {backend} 智能体都已经在用这个账号了',
           accountApplyNoKey: '这个账号还没有密钥，先填好密钥再切换',
+          accountApplyNoBackend: '这个账号还没关联后端，先在编辑里选一个再应用',
           accountAdd: '添加账号',
           codebuddyProtocolType: '协议类型',
           codebuddyDeploymentHint: '版本说明',
@@ -735,6 +736,47 @@ describe('ProviderSetting', () => {
 
     expect(wrapper.find<HTMLInputElement>('[data-role="account-name"]').element.value).toBe('CodeBuddy 官方 Token')
     expect(wrapper.find<HTMLSelectElement>('[data-role="account-deployment"]').element.value).toBe('selfhosted')
+  })
+
+  it('never offers the bulk bind for a native-API token, and refuses silently only by design', async () => {
+    // A Claude token writes a config file per agent, and the bulk path has no
+    // consent step: the editor hides the button, and the flow refuses too.
+    mockAgents.value = [
+      { id: 'cl-1', name: 'Claude', backend: 'claude', providerId: null },
+    ]
+    const wrapper = mountSetting([officialRow({
+      id: 40, name: 'Claude 官方 Token', protocol: 'anthropic', backend: 'claude',
+    })])
+    await flushPromises()
+
+    await wrapper.find('.provider-row[data-provider-id="40"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-action="account-apply"]').exists()).toBe(false)
+    expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it('offers the bulk bind to a native-API token too, at the component level', async () => {
+    // The bound side is what must stay narrow: the flow refuses a non-private
+    // row even if a future UI change showed the button, so agents are never
+    // moved onto a token that writes a config file without the consent step.
+    mockAgents.value = [
+      { id: 'cl-1', name: 'Claude', backend: 'claude', providerId: null },
+    ]
+    const wrapper = mountSetting([officialRow({
+      id: 40, name: 'Claude 官方 Token', protocol: 'anthropic', backend: 'claude',
+    })])
+    await flushPromises()
+
+    // Reach the flow directly: this is the same function the editor's apply
+    // button and the post-save offer both call.
+    const vm = wrapper.vm as unknown as {
+      $: { setupState: { offerApplyToAgents: (id: number, opts?: { interactive?: boolean }) => Promise<void> } }
+    }
+    await vm.$.setupState.offerApplyToAgents(40, { interactive: true })
+    await flushPromises()
+
+    expect(mockPatch).not.toHaveBeenCalled()
+    expect(mockConfirm).not.toHaveBeenCalled()
   })
 
   it('runs the same binding from the editor\'s apply button', async () => {

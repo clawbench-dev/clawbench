@@ -42,7 +42,6 @@ const i18n = createI18n({
           agentModelSourceCustomDesc: '用你配好的服务',
           agentModelSourceOfficial: '{name} 官方 Token',
           agentModelSourceOfficialDesc: '填 {name} 官方给的 Token',
-          agentModelSourceOfficialGeneric: '官方 Token',
           agentModelSourceAcp: '由它自己的配置决定',
           agentModelSourceAcpNote: '由它自己的配置决定',
           agentModelSourceHowToLogin: '怎么登录',

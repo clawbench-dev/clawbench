@@ -352,6 +352,32 @@ describe('OfficialTokenDialog', () => {
     }))
   })
 
+  it('asks for a backend on a native-protocol token that has no owner', async () => {
+    // The server refuses an official token without an owner, so an old row of
+    // either protocol starts at the picker and adopts the choice.
+    const wrapper = mountDialog(row({ id: 22, protocol: 'anthropic', backend: '' }))
+    expect(wrapper.find('[data-backend="codebuddy"]').exists()).toBe(true)
+
+    await choose(wrapper, 'claude')
+    mockPut.mockResolvedValue({ id: 22 })
+    await wrapper.find('[data-action="account-save"]').trigger('click')
+    await flushPromises()
+    expect(mockPut).toHaveBeenCalledWith('/api/providers/22', expect.objectContaining({
+      protocol: 'anthropic',
+      kind: 'official',
+      backend: 'claude',
+    }))
+  })
+
+  it('opens a custom endpoint directly even without an owner', async () => {
+    // A custom row was never a token: it has nothing to adopt.
+    const wrapper = mountDialog(row({
+      id: 30, name: 'Gateway', kind: 'custom', protocol: 'openai', backend: '',
+    }))
+    expect(wrapper.find('[data-backend="codebuddy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="account-name"]').exists()).toBe(true)
+  })
+
   it('numbers the default name past the ones already in use', async () => {
     const wrapper = mount(OfficialTokenDialog, {
       props: {

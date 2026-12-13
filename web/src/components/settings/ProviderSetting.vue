@@ -359,11 +359,15 @@ function onOfficialApply(id: number) {
  */
 async function offerApplyToAgents(providerId: number, opts: { interactive?: boolean } = {}) {
   const provider = providers.value.find((p) => p.id === providerId)
-  // Bulk binding skips the per-agent config-write consent, so it stays limited
-  // to own-service rows — those inject the key straight into the environment.
-  // A token that rides the vendor's native API is bound from the agent page,
-  // where that consent is asked properly.
-  if (!provider || provider.protocol !== 'private' || !provider.backend) return
+  if (!provider || provider.protocol !== 'private') return
+  if (!provider.backend) {
+    // Bulk binding is found by backend, so a row without one has nothing to act
+    // on; the editor asks for the backend first, and the user is standing there.
+    if (opts.interactive) {
+      toast.show(t('settings.items.accountApplyNoBackend'), { icon: 'info', type: 'info' })
+    }
+    return
+  }
   const backendName = backendCatalog.value.find((b) => b.id === provider.backend)?.name ?? provider.backend
   // A keyless row can still be saved (the form only requires a key when
   // creating), but binding agents to it makes every turn fail with "provider

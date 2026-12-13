@@ -232,12 +232,18 @@ const hint = computed(() => (deployments.value.length > 0
   ? t('settings.items.providerOfficialEnterpriseHint')
   : t('settings.items.providerOfficialFixedEndpointHint')))
 
-/** A row that predates the ownership field cannot be saved until it names its
- *  backend, so opening it starts at the list too. */
-const needsBackendPick = computed(() =>
-  props.provider === null
-  || (props.provider.protocol === 'private' && !props.provider.backend),
-)
+/** A token row without an owner cannot be saved (the server refuses it), so
+ *  opening one starts at the backend list to adopt one — whether it keeps the
+ *  vendor's native protocol or the private one. A custom row without an owner
+ *  opens normally: it was never a token. */
+const needsBackendPick = computed(() => {
+  if (props.provider === null) return true
+  return isTokenRow(props.provider) && !props.provider.backend
+})
+
+function isTokenRow(p: ProviderRow): boolean {
+  return p.kind === 'official' || p.protocol === 'private'
+}
 
 const canGoBack = computed(() => view.value === 'form' && needsBackendPick.value && officialBackends.value.length > 0)
 

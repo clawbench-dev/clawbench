@@ -415,6 +415,9 @@ interface ProviderOption {
 }
 const providers = ref<ProviderOption[]>([])
 const modelSourceOpen = ref(false)
+/** True once a provider list has actually loaded. Before that (or after a
+ *  failed load) an absent binding row means "not known yet", not "deleted". */
+const providersLoaded = ref(false)
 
 async function loadProviders() {
   try {
@@ -423,6 +426,8 @@ async function loadProviders() {
   } catch {
     // The provider picker is optional; the rest of the page still works.
     providers.value = []
+  } finally {
+    providersLoaded.value = true
   }
 }
 
@@ -540,16 +545,21 @@ function modelSourceLabel(a: AgentRecord | undefined): string {
 }
 
 function modelSourceDescription(a: AgentRecord | undefined): string {
+  const bound = a?.providerId != null
+    ? providers.value.find((p) => p.id === a.providerId)
+    : undefined
+  // A binding into a provider whose row is not in the list (the list failed to
+  // load, or it was deleted elsewhere) must not be described as "use a provider
+  // from settings" — the page would be hiding the very thing that is bound.
+  if (a?.providerId != null && !bound && providersLoaded.value) {
+    return t('settings.items.agentModelSourceBindingUnavailable')
+  }
   switch (modelSourceOf(a)) {
     case 'login': return t('settings.items.agentModelSourceLoginDesc')
-    case 'custom': {
-      const bound = a?.providerId != null
-        ? providers.value.find((p) => p.id === a.providerId)
-        : undefined
+    case 'custom':
       return bound
         ? t('settings.items.agentModelSourceCustomBound', { name: bound.name })
         : t('settings.items.agentModelSourceCustomDesc')
-    }
     case 'official':
       return t('settings.items.agentModelSourceOfficialDesc', {
         name: a?.officialTokenName || a?.backend || '',

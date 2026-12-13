@@ -906,6 +906,7 @@ func TestProviderKindRoundTrip(t *testing.T) {
 		Protocol: model.ProviderProtocolAnthropic,
 		APIKey:   "sk-ant",
 		Kind:     model.ProviderKindOfficial,
+		Backend:  "claude",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, model.ProviderKindOfficial, created.Kind)
@@ -939,6 +940,16 @@ func TestProviderBackendOwnershipValidation(t *testing.T) {
 		APIKey:   "sk-x",
 		Kind:     model.ProviderKindOfficial,
 		Backend:  "qoder",
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
+
+	// A vendor token without an owner would be an ordinary key any backend
+	// could bind; it is refused rather than saved as a half-token.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Orphan token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Kind:     model.ProviderKindOfficial,
 	})
 	assert.ErrorIs(t, err, service.ErrProviderInvalid)
 

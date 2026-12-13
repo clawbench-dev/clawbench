@@ -591,6 +591,11 @@ func validateProviderFields(p model.Provider) error {
 		// ordinary anthropic provider) but still belongs to that backend: it only
 		// works against the vendor's own service, so binding it elsewhere would
 		// fail every turn. Any other provider naming a backend is a mistake.
+		//
+		// The owner is mandatory rather than optional: without it the row would
+		// be an ordinary API key that any backend's agent could bind, which is
+		// not what "vendor token" means and is how a row written before owners
+		// existed would slip through.
 		if p.Backend != "" {
 			if p.Kind != model.ProviderKindOfficial {
 				return &ProviderFieldError{Field: fieldBackend, Reason: "only the private protocol belongs to a backend"}
@@ -598,6 +603,8 @@ func validateProviderFields(p model.Provider) error {
 			if !model.BackendSupportsOfficialToken(p.Backend) {
 				return &ProviderFieldError{Field: fieldBackend, Reason: fmt.Sprintf("backend %q has no official token", p.Backend)}
 			}
+		} else if p.Kind == model.ProviderKindOfficial {
+			return &ProviderFieldError{Field: fieldBackend, Reason: "an official token must name its backend"}
 		}
 		if !model.ProtocolSupportsAuthMode(p.Protocol, p.AuthMode) {
 			return &ProviderFieldError{
