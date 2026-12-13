@@ -1667,6 +1667,12 @@ defineExpose({ observeList, unobserveList, commitSearch })
   padding: 1px calc(5 * var(--dp));
   border-radius: var(--radius-xs);
   white-space: nowrap;
+  /* Shrinkable so the parent's ellipsis cuts INSIDE the tag: at flex-shrink 1
+     the tag is only squeezed to its longest word (nowrap), and the leftover
+     part is clipped at the parent's edge — the difference between the tag's
+     painted end and the clipping edge is then drawn *past* the tag's outline,
+     which is what put the ellipsis outside the 未推送 border. */
+  min-width: 0;
 }
 .ref-head { background: #1a1a2e; color: #fff; }
 .ref-branch { background: rgba(74, 144, 217, 0.15); color: #4a90d9; }
