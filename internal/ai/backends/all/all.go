@@ -25,6 +25,7 @@ import (
 	_ "clawbench/internal/ai/backends/kiro"
 	_ "clawbench/internal/ai/backends/mimo"
 	_ "clawbench/internal/ai/backends/minimax"
+	_ "clawbench/internal/ai/backends/omp"
 	_ "clawbench/internal/ai/backends/openclaw"
 	_ "clawbench/internal/ai/backends/opencode"
 	_ "clawbench/internal/ai/backends/pi"
