@@ -161,27 +161,35 @@ sequenceDiagram
 
 ### 4. SDK
 
+**只剩前端一个 SDK。** Go SDK 已于 2026-12-16 删除。
+
 | SDK | 位置 | 包 |
 |---|---|---|
-| Go（应用后端） | `sdk/go` | `github.com/clawbench-dev/clawbench/sdk/go` |
 | 前端（应用页面 / 卡片） | `sdk/js` | npm `@xulongzhe/clawbench-app-sdk` |
 
-- **Go SDK 只做三件事**：读启动信息（`Port` / `Workspace` / `AppID` / `Project`）、
-  发一次请求（`Call`）、把错误结构化（`*Error`）。**不再封装任何平台能力**——每个
-  能力都只是一次普通 HTTP POST，应用自己写三行就有；SDK 里塞十几个方法，等于让
-  作者多学一套只有它一个用户的知识。这条有测试钉住（`capabilities_sdk_test.go`
-  的 `TestSDKDoesNotWrapCapabilities`），把能力封装加回去会红。
+- **应用后端不用 SDK**：它就是一个普通 HTTP 服务，读 `APP_PORT` / `APP_WORKSPACE`、
+  带着平台注入的头回调 `/api/apps/*`，用标准库写几十行就有。规范化后的写法（含
+  「请求头是入参不是可信来源、必须校验平台地址」这条）落在
+  [`docs/app-dev/backend-go.md`](../../app-dev/backend-go.md)。
+- Go SDK 曾经缩到最后只剩「读启动信息 + 发一次请求 + 结构化错误」，仍被删掉：它守的
+  只是四个请求头名和两个环境变量名，一份文档足够；没人拿它写过应用，所以它从未被真实
+  使用验证过，文档里教的 `client.Ask(...)` 与三参 `Call(...)` 早已和代码对不上；而每次
+  发布还要多打一个 `sdk/go/vX.Y.Z` 标签，并让所有取版本的地方限定只认本体标签。
+  这条有测试钉住（`capabilities_sdk_test.go` 的 `TestNoGoAppSDK`），把 `sdk/go` 加回来会红。
+  同日能力表里的 `SDKMethods` 字段也已先删掉，理由写在 `capabilities.go` 那段注释里。
 - 前端 SDK 的 `client.js` 就是平台发出的那份脚本；`index.mjs` + `index.d.ts` 给打包器用。
 - **依赖方向单向**：平台内嵌 SDK 的脚本，SDK 不引用平台代码。平台内嵌副本在 `internal/handler/appclient/client.js`，与 `sdk/js/client.js` 逐字节比对。
 - 发布方式见 [`sdk/README.md`](../../../sdk/README.md)。
 
-示例 `hosted-apps-dev/todo-app` 的**页面**用前端 SDK；**后端不依赖 Go SDK**——它只用标准库
-自己发 HTTP，正好演示"能力调用就是一次普通请求"。目录带 `go.mod`，拷到数据目录后
-不需要联网也能编译。
+示例 `hosted-apps-dev/todo-app` 的**页面**用前端 SDK；**后端不依赖任何 SDK**——它只用标准库
+自己发 HTTP，正好演示"能力调用就是一次普通请求"，也是文档里那套写法的可运行范本。目录带
+`go.mod`，拷到数据目录后不需要联网也能编译。
 
-`sdk/README.md` 还写了发布方式：**SDK 版本永远等于本体版本**，推本体标签 `vX.Y.Z` 时流水线先打 `sdk/go/vX.Y.Z` 再发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`，各有一步可单独重跑。因为 Go 子模块标签也以 `v` 开头，所有取版本号的地方都要限定只认本体标签（见 [版本号策略](../infra/versioning.md)），否则构建出来的版本号会变成 `sdk/go/...`。
+**版本永远等于本体版本**：推本体标签 `vX.Y.Z` 时流水线把 `sdk/js/package.json` 改成
+`X.Y.Z` 并发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`。取版本号的地方仍要限定只认本体
+标签（见 [版本号策略](../infra/versioning.md)）——Go 子模块标签已经没有了，这条限定留着当保险。
 
-开发教程（建目录、清单、两个 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。
+开发教程（建目录、清单、前端 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。
 
 ## 后续补充（2026-12-01）
 
@@ -217,7 +225,7 @@ event: error   data: {"error":"...","status":504}
 - 传输走 SSE over POST，不复用平台 WS：两个入口本来就是“一次请求 = 一次能力调用”，鉴权与取消（断开连接）都已就位。
 - **同页之后不再经父页面桥**（2026-12-10 起）：SDK 直接读响应流，`delta` 逐段回调、`done` 带完整答案。页面仍然不需要理解帧格式。
 - 前端 SDK：`invokeStream(capability, payload, onDelta, {signal})`、`requestStream(method, path, body, onDelta, {signal})`。流式调用没有固定总超时，取消用 `AbortSignal`。
-- Go SDK：`AskStream(ctx, prompt, onDelta)`，忽略 `Client.HTTP` 的总超时。带后台应用的页面走“页面 → 自己的后端 → 平台 `_ask`（令牌）→ SSE 回传”。
+- Go SDK：已删除（见本节第 4 小节）。带后台应用要做流式，就在自己的后端里带着令牌请求 `_ask` 并原样转出 `text/event-stream`——它只是一次 SSE over POST，与其它能力同形。
 - `stream` 缺省 false，老应用/老 SDK 行为不变。
 
 ### 4. 令牌路径的能力校验

@@ -79,5 +79,5 @@ cd ~/.clawbench/apps/hello
 
 - 想加图标：[应用清单](manifest.md#自定义图标)
 - 想调更多能力：[应用清单](manifest.md#能力)
-- 想写带后台的应用（能存文件、跑命令）：[后端（Go SDK）](backend-go.md)
+- 想写带后台的应用（能存文件、跑命令）：[后端（自己的 HTTP 服务）](backend-go.md)
 - 想用 npm 包和打包器：[页面（前端 SDK）](frontend.md)

@@ -265,6 +265,6 @@ MCP。和用户的东西同名时，应用的优先；用户明确把 MCP 策略
 
 ## 接下来
 
-- [后端（Go SDK）](backend-go.md)
+- [后端（自己的 HTTP 服务）](backend-go.md)
 - [页面（前端 SDK）](frontend.md)
 - [打包与安装](package-and-install.md)

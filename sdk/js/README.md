@@ -67,7 +67,7 @@ getClient(): ClawbenchClient
 ## 链接
 
 - 仓库：<https://github.com/clawbench-dev/clawbench>
-- 应用开发文档（含 Go SDK）：<https://github.com/clawbench-dev/clawbench/tree/main/sdk>
+- 应用开发文档：<https://github.com/clawbench-dev/clawbench/tree/main/docs/app-dev>
 
 ## 许可证
 

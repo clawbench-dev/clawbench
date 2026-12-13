@@ -106,7 +106,8 @@ const result = await invokeStream('ai.ask', { prompt: '写一段介绍' }, (delt
 console.log(result.text, result.truncated)
 ```
 
-带后台应用的页面可以从自己的后端流式读（后端用 Go SDK 的 `AskStream` 把平台 SSE 转出来）：
+带后台应用的页面可以从自己的后端流式读（后端带着令牌请求平台的 `_ask`，把
+`text/event-stream` 原样转出来——不做逐帧解析，直接 `io.Copy` 给浏览器）：
 
 ```js
 await requestStream('POST', 'api/ask/stream', { prompt }, (delta) => {

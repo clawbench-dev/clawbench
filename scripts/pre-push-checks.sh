@@ -87,20 +87,17 @@ run_check "Test (Go)" go test -timeout 20m ./...
 # is the same type-check locally, without starting any process or backend.
 run_check "Vet (integration tags)" go vet -tags integration ./...
 
-# SDK 是独立的 Go 模块 / npm 包：根目录的 `go test ./...` 和 vitest 都不会进去，
-# 不单独跑就等于没有测试。
-if [ -f "$ROOT_DIR/sdk/go/go.mod" ]; then
-    run_check "Test (Go SDK)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/sdk/go"
-fi
+# 前端 SDK 是独立的 npm 包：根目录的 vitest 不会进去，不单独跑就等于没有测试。
+# （Go SDK 已删除，见 sdk/README.md：应用后端用标准库直接发请求。）
 if [ -f "$ROOT_DIR/sdk/js/package.json" ]; then
     run_check "Test (JS SDK)" npm --prefix "$ROOT_DIR/sdk/js" test
 fi
 
-# 示例应用也是独立模块：根目录的 go test 不会进去，但它是 SDK 的唯一端到端
-# 使用者，坏了说明 SDK 的接口或文档已经对不上。
+# 示例应用也是独立模块：根目录的 go test 不会进去，但它手写的那套平台交互
+# （请求头、APP_PORT、回调平台）是文档教给作者的唯一范本，坏了说明文档已经对不上。
 #
 # 只剩 hosted-apps-dev/todo-app：demo-app 与 demo-app-lite 已删除。留着两个功能重叠的
-# 示例，代价是每次改 SDK 都要改三处，而它们教的东西脚手架已经覆盖了。
+# 示例，代价是每次改协议都要改三处，而它们教的东西脚手架已经覆盖了。
 if [ -f "$ROOT_DIR/hosted-apps-dev/todo-app/go.mod" ]; then
     run_check "Test (todo example)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/hosted-apps-dev/todo-app"
 fi

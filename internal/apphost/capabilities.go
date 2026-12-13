@@ -20,7 +20,7 @@ const (
 
 // CapabilitySpec 描述一项平台能力：谁可以用、用什么方式用。
 //
-// 这张表是"能力有哪些、谁能用"的唯一事实来源。清单校验、SDK 覆盖检查、文档
+// 这张表是"能力有哪些、谁能用"的唯一事实来源。清单校验、前端 SDK 覆盖检查、文档
 // 能力表都从这里读，不再各自维护一份名单。
 type CapabilitySpec struct {
 	// Name 是清单里写的字符串。
@@ -49,7 +49,8 @@ type CapabilitySpec struct {
 	// 能力封装全部删除——每个封装都只是一次普通 HTTP POST，应用自己写三行就有。
 	//
 	// 字段一并删掉而不是留空：留着就会有人往里填，然后"SDK 要不要封装能力"
-	// 这件事又得重新吵一遍。现在它不可能被填。
+	// 这件事又得重新吵一遍。现在它不可能被填。整包也在 2026-12-16 删除了
+	// （capabilities_sdk_test.go 的 TestNoGoAppSDK 钉住）。
 }
 
 // capabilitySpecs 是全部能力。新增能力只在这里加一行，并在 handler 的
@@ -157,7 +158,7 @@ var capabilitySpecs = []CapabilitySpec{
 		Backend:   false,
 		Card:      true,
 		// 带后台应用的卡片不经过这张表：它用清单里的 readPath，由前端直接
-		// 代理到应用自己的后端。所以这里没有后端通道，也就没有 SDK 方法。
+		// 代理到应用自己的后端。所以这里没有后端通道。
 	},
 	{
 		Name:      CapabilityNetFetch,
@@ -166,8 +167,8 @@ var capabilitySpecs = []CapabilitySpec{
 		Invoke:    true,
 		Backend:   true,
 		Card:      true,
-		// 与 file.upload 同一处：不走 Go SDK。出站调用是一次普通 HTTP 请求，
-		// 应用自己写三行就有；SDK 里再封一层只会让作者多学一套东西。
+		// 与 file.upload 同一处：不封装成方法。出站调用是一次普通 HTTP 请求，
+		// 应用自己写三行就有（Go SDK 已整体删除，见 capabilities_sdk_test.go）。
 	},
 }
 

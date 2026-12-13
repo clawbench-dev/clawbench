@@ -1744,15 +1744,14 @@ jobs:
         run: ./scripts/npm-publish-idempotent.sh ./npm/main --access public
 
   publish-sdk:
-    name: Publish SDKs
-    # SDK 与本体同版本：Go 模块打 `sdk/go/vX.Y.Z`，npm 包发 X.Y.Z。
+    name: Publish app SDK
+    # 只剩前端 SDK（npm）：版本与本体一致，发 `@xulongzhe/clawbench-app-sdk@X.Y.Z`。
+    # Go SDK 已删除（见 sdk/README.md），应用后端改用标准库自己发请求。
     # 不依赖任何二进制产物，所以只等测试通过，和桌面/Android 构建并行。
     needs: [test]
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
-      # 推 sdk/go/vX.Y.Z 标签需要写权限。
-      contents: write
       # npm trusted publishing（与 publish-npm 同一套 OIDC，不配 token）。
       #
       # 首次发布前要先在 npm 后台给 `@xulongzhe/clawbench-app-sdk` 配好 trusted publisher：
@@ -1761,10 +1760,6 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
 
       - uses: actions/setup-node@v4
         with:
@@ -1779,29 +1774,11 @@ jobs:
           VERSION="${VERSION#v}"
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Test Go SDK
-        run: cd sdk/go && go test ./...
-
       - name: Set npm SDK version and test
         run: |
           cd sdk/js
           npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version --allow-same-version
           npm test
-
-      - name: Tag the Go module
-        # 标签必须叫 sdk/go/vX.Y.Z（Go 子模块的目录前缀），指向本次发布的提交。
-        # 重跑同一个 tag 时跳过；标签已存在说明上次已经打过，不必再动。
-        run: |
-          VERSION="${{ steps.version.outputs.VERSION }}"
-          TAG="sdk/go/v$VERSION"
-          if git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
-            echo "$TAG already exists, skipping"
-            exit 0
-          fi
-          # 轻量标签：CI 里没有配置 git 身份，带 -a 会因 "Committer identity
-          # unknown" 失败；Go 对两种标签一视同仁。
-          git tag "$TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/$TAG"
 
       - name: Configure npm registry for publishing
         # 项目 .npmrc 指向 npmmirror（只读镜像）。改写成官方源，且不写任何
