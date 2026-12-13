@@ -435,3 +435,18 @@ func TestBackgroundTurnFirstFrameUsable(t *testing.T) {
 		})
 	}
 }
+
+// TestBackgroundTurnBackstop_NoAdoptionIsNeverCapped: the backstop answers for
+// ONE shape of turn — the agent-initiated (adopted) one. A consumer running on a
+// user turn's stream must never be ended by it.
+//
+// The check has to exist at this layer because the import direction forbids the
+// AI package from knowing about chat sessions.
+func TestBackgroundTurnBackstop_NoAdoptionIsNeverCapped(t *testing.T) {
+	cleanupAllSessionState()
+	t.Cleanup(cleanupAllSessionState)
+
+	if overdue := backgroundTurnBackstop("no-such-session"); overdue >= 0 {
+		t.Fatalf("a session with no adopted turn reported overdue=%v, want a negative (never due) answer", overdue)
+	}
+}

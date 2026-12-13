@@ -985,6 +985,13 @@ type ACPConn struct {
 	toolInFlight           atomic.Bool
 	backgroundTasksRunning atomic.Bool
 
+	// lastBackgroundActivity is when the session last produced a frame that
+	// proves an agent-initiated (adopted) turn is still moving: model output,
+	// a tool call/update, or a just-finished tool. Unlike lastModelProgress it
+	// is what decides whether an adopted turn is still alive — see
+	// backgroundTurnActivitySince for why age alone is the wrong measurement.
+	lastBackgroundActivity atomic.Int64
+
 	// pendingElicitations counts `elicitation/create` requests blocking on a
 	// user answer. Like an in-flight tool, that is legitimate waiting, not a
 	// stall — without this the watchdog would kill a connection whose only
@@ -1451,6 +1458,59 @@ func (c *ACPConn) effectiveStallTimeout() time.Duration {
 // so the stall watchdog treats long-running tools as active.
 func (c *ACPConn) SetToolInFlight(inFlight bool) {
 	c.toolInFlight.Store(inFlight)
+	if !inFlight {
+		// Tool boundaries carry a second meaning for an adopted turn: its
+		// content frames are never ModelProgress, so without this its long
+		// tool-only stretch would look silent. See
+		// backgroundTurnActivitySince.
+		c.TouchBackgroundTurnActivity()
+	}
+}
+
+// TouchBackgroundTurnActivity records that the session produced a frame that
+// proves a turn is still moving: model output, a tool call/update, or the fact
+// that a tool just finished. Lock-free (atomic), so the SDK's notification
+// goroutine can call it.
+func (c *ACPConn) TouchBackgroundTurnActivity() {
+	c.lastBackgroundActivity.Store(time.Now().UnixNano())
+}
+
+// backgroundTurnActivitySince reports how long the session has been silent in
+// the sense that matters to an agent-initiated turn, given the turn started at
+// turnStart.
+//
+// This is the ONLY thing that bounds an adopted turn's age. The service layer's
+// backstop used to be a flat 30-minute cap on the whole turn, and it ended
+// exactly the turns that mattered: one awaiting a CI pipeline sat inside a
+// single tool call for 17 minutes and was killed at the cap while perfectly
+// healthy (observed on a CodeBuddy background drain).
+//
+// So the clock measured is activity, not age — the same shape as the stall
+// watchdog. Two mechanisms decide whether an adopted turn is alive, and they
+// measure different things on purpose:
+//
+//   - the stall watchdog (isStalled): "no model output for the stall window AND
+//     no tool in flight". It never fires while a tool runs, which is why it
+//     cannot be the only guard — a background turn is almost always mid-tool.
+//     It catches "announced, then died".
+//   - this clock: "not a single frame of any kind for the quiet window". It
+//     catches "mid-tool, then died", which is the shape that previously needed
+//     the flat cap because it is invisible to the watchdog.
+//
+// It is deliberately independent of toolInFlight and pendingElicitations —
+// those suppress the watchdog, and letting them suppress this one too would
+// restore the unbounded turn the flat cap existed to prevent. A tool in flight,
+// a background task or an unanswered approval card all keep an agent busy, but
+// none of them stops it from emitting frames: a running background task reports
+// spawn/state frames, and an approval is preceded by the tool call that needs
+// it. Silence therefore still means something.
+func (c *ACPConn) backgroundTurnActivitySince(turnStart time.Time, quiet time.Duration) time.Duration {
+	last := c.lastBackgroundActivity.Load()
+	start := turnStart.UnixNano()
+	if last > start {
+		start = last
+	}
+	return time.Since(time.Unix(0, start)) - quiet
 }
 
 // ResetTurnOutput zeroes the per-turn model-output counter. Called at prompt

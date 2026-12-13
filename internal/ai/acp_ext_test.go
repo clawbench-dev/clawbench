@@ -435,7 +435,7 @@ func TestSessionEnd_DebouncerFlushedBeforeTerminal(t *testing.T) {
 	c.sessionRoutes["acp-1"] = ch
 	c.debouncers["acp-1"] = newToolCallDebouncer(ch, c.connRef)
 	turn := &backgroundTurn{ch: ch, route: ch, requestID: "req-1"}
-	c.backgroundTurns["acp-1"] = turn
+	c.backgroundTurns["acp-1"] = &adoptedTurnBox{box: [1]*backgroundTurn{turn}}
 	c.mu.Unlock()
 
 	// Buffer a non-terminal tool_call_update in the debouncer, then close the
