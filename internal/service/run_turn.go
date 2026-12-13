@@ -502,6 +502,9 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// member as having consumed it.
 	if result.CancelReason == "" && result.Err == "" && !result.Empty {
 		ClearForkContext(at.spec.SessionID)
+		// A backend-native fork's text fallback is only for its first turn; the
+		// agent-side session now holds the context, so stop carrying it.
+		ClearBackendForkPending(at.spec.SessionID)
 	}
 
 	return result

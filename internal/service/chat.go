@@ -3157,6 +3157,51 @@ func ClearForkContext(sessionID string) {
 	}
 }
 
+// backendForkKey marks a session whose AI-side session is a backend fork that
+// has not completed a turn yet. See SetBackendForkPending.
+const backendForkKey = "fork_backend"
+
+// SetBackendForkPending marks a freshly forked session whose AI side is the
+// agent's OWN fork. BuildChatRequest carries a text fallback while the marker is
+// set: if the agent has lost the fork by the first turn, the history is replayed
+// instead of silently starting empty.
+func SetBackendForkPending(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	PatchContextStateMerge(sessionID, map[string]string{backendForkKey: "true"})
+}
+
+// IsBackendForkPending reports whether the session is waiting for its first turn
+// on a backend fork.
+func IsBackendForkPending(sessionID string) bool {
+	if sessionID == "" || !store.ReadDBReady() {
+		return false
+	}
+	var pending bool
+	if err := store.ReadDB().QueryRow(
+		"SELECT COALESCE(json_extract(context_state, '$.fork_backend'), 0) FROM chat_sessions WHERE id = ?",
+		sessionID,
+	).Scan(&pending); err != nil {
+		return false
+	}
+	return pending
+}
+
+// ClearBackendForkPending drops the marker after a clean turn. Like
+// ClearForkContext, the write is what marks the fallback as consumed.
+func ClearBackendForkPending(sessionID string) {
+	if sessionID == "" || !store.DBReady() {
+		return
+	}
+	if _, err := store.WriteExec(
+		"UPDATE chat_sessions SET context_state = json_remove(context_state, '$.fork_backend') WHERE id = ? AND json_extract(context_state, '$.fork_backend') IS NOT NULL",
+		sessionID,
+	); err != nil {
+		slog.Warn("clearBackendForkPending: write failed", "err", err, "sid", sessionID)
+	}
+}
+
 // mergeUsagePatchIntoDB merges an incoming usage patch against the usage
 // currently stored in chat_sessions.context_state so a partial (naked
 // used=0/size=0) notification never regresses a known context window. When the

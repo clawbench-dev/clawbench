@@ -792,7 +792,13 @@ func (b *ACPBackend) buildPromptBlocks(req ChatRequest) []acp.ContentBlock {
 
 	// Prepend fork context (fork session first message) so the AI has
 	// conversation history from the parent session.
-	if req.ForkContext != "" {
+	//
+	// A backend-native fork carries the text as a FALLBACK only: the happy path
+	// resumed the agent's own forked session, and injecting the same history
+	// again would duplicate it. applyFreshSessionResumeRule has already cleared
+	// Resume when this turn fell back to a brand-new session, which is exactly
+	// when the text is needed.
+	if req.ForkContext != "" && (!req.ForkContextOnFreshSession || !req.Resume) {
 		prompt = req.ForkContext + prompt
 	}
 

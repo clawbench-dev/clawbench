@@ -194,8 +194,18 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// other history.
 	var forkContext string
 	forkResume := resume
+	forkFallbackOnly := false
 	if !builtinHistoryEnabled(backendName) {
 		forkContext, forkResume = resolveForkInjection(sessionID, backendName, agentID, resume, isACP, resolvedExtID)
+		// A backend-native fork resumes the agent's own session, so the happy
+		// path needs no text. Carry the rendered history as a FALLBACK anyway:
+		// if the agent has lost the fork by this turn, the ACP layer starts a
+		// fresh session and only then prepends it (see
+		// ChatRequest.ForkContextOnFreshSession).
+		if forkContext == "" && IsBackendForkPending(sessionID) {
+			forkContext = BuildForkContext(sessionID)
+			forkFallbackOnly = true
+		}
 	}
 	if forkContext != "" {
 		resume = forkResume
@@ -315,6 +325,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		AssistantMessageCount:     GetAssistantMessageCount(sessionID),
 		HasConversationHistory:    hasConversationHistory,
 		ForkContext:               forkContext,
+		ForkContextOnFreshSession: forkFallbackOnly,
 		KBRefs:                    kbRefs,
 		Compacted:                 compacted,
 		Files:                     reqOpts.turnFiles,

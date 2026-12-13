@@ -246,6 +246,9 @@ func TestServeAgentsGet_IncludesLoadSessionCapability(t *testing.T) {
 	reg := ai.GetAgentCapabilityRegistry()
 	lss := true
 	reg.Update(agentID, &ai.AgentCapability{ListSessions: &lss})
+	// A confirmed fork probe must be published too: the client uses it to tell
+	// "known false" (probed, unsupported) from "not measured yet".
+	reg.RecordForkSessionProbe(agentID, true, true)
 
 	req := newRequest(t, http.MethodGet, "/api/agents", nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -267,6 +270,8 @@ func TestServeAgentsGet_IncludesLoadSessionCapability(t *testing.T) {
 	// LoadSession comes from BackendSpec (claude has ACPLoadSession=true)
 	assert.Equal(t, true, agentState["loadSession"])
 	assert.Equal(t, true, agentState["listSessions"])
+	assert.Equal(t, true, agentState["forkSession"])
+	assert.Equal(t, true, agentState["forkSessionProbed"])
 }
 
 func TestServeAgentsGet_NoCapabilityOmitsFields(t *testing.T) {

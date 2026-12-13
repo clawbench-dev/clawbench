@@ -37,6 +37,12 @@ type ChatRequest struct {
 	AssistantMessageCount  int    // Number of finalized assistant messages in the session (0 for new sessions). Used for logging and periodic summary logic.
 	HasConversationHistory bool   // True if the session has any messages in DB (user + assistant, finalized + streaming). Drives shouldNewSessionFallback: true blocks silent fallback to NewSession on recovery failure (amnesia prevention). Differs from AssistantMessageCount: a session with only an in-flight user prompt has AssistantMessageCount=0 but HasConversationHistory=true.
 	ForkContext            string // Formatted history from parent session, injected on fork's first message so the AI has context
+	// ForkContextOnFreshSession marks ForkContext as a FALLBACK rather than
+	// normal context: it is injected only when this turn had to start a
+	// brand-new agent session because the one it tried to resume was gone.
+	// Backend-native forks set it — their happy path resumes the agent's own
+	// fork, and injecting the text as well would duplicate the history.
+	ForkContextOnFreshSession bool
 	// KBRefs are the knowledge-base passages prepended to Prompt. The executor
 	// copies them into the assistant message metadata so the bubble can show
 	// what the reply was grounded in, and let the reader reopen the sources

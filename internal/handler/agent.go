@@ -344,6 +344,11 @@ type acpState struct {
 	Plan          *ai.PlanState          `json:"planState,omitempty"`
 	LoadSession   bool                   `json:"loadSession"`
 	ListSessions  bool                   `json:"listSessions"`
+	// ForkSession is whether session/fork is CONFIRMED by the probe (not just
+	// advertised). ForkSessionProbed distinguishes "known false" from "not
+	// measured yet", so the UI can say which one it is.
+	ForkSession       bool `json:"forkSession"`
+	ForkSessionProbed bool `json:"forkSessionProbed"`
 }
 
 // resolveAgentModelLists fills in each agent's ACP state and replaces the
@@ -415,7 +420,12 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 		// but don't actually support it.
 		spec := model.FindSpecByBackend(a.Backend)
 		loadSession := spec != nil && spec.ACPLoadSession
-		s := &acpState{LoadSession: loadSession, ListSessions: reg.GetListSessions(a.ID)}
+		s := &acpState{
+			LoadSession:       loadSession,
+			ListSessions:      reg.GetListSessions(a.ID),
+			ForkSession:       reg.GetForkSession(a.ID),
+			ForkSessionProbed: reg.GetForkSessionProbed(a.ID),
+		}
 
 		agentCap := reg.Get(a.ID)
 		if agentCap == nil || !agentCap.HasData() {
@@ -436,6 +446,8 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 		}
 
 		s.Mode = reg.GetModeState(a.ID, "")
+		s.ForkSession = reg.GetForkSession(a.ID)
+		s.ForkSessionProbed = reg.GetForkSessionProbed(a.ID)
 		// Levels are per MODEL (issue #637). Resolve them against the agent's
 		// DEFAULT model: it is what the settings picker configures, and it is
 		// deterministic — the live "current model" is whichever connection
