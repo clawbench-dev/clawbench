@@ -915,20 +915,15 @@ describe('handOffToPointedVersion', () => {
 
   it('does not re-exec when the pointed binary IS the running process, and keeps the pointer', async () => {
     // The pointer naming the file we are already running means this process is
-    // the pointed install. Two ways to get here:
+    // the pointed install. That happens when someone unpacks a release on top
+    // of the version store: the directory is named after the release tag while
+    // the app inside reports a different version, so `selectStartupVersion`
+    // sees two versions for the same install.
     //
-    //   - someone unpacked a release on top of the version store (the old
-    //     reason for dropping the pointer);
-    //   - a INTEGRATED upgrade installed an integrated package whose shell was
-    //     reused from a previous release: the directory is named after the
-    //     release tag, while the app inside reports the older build's version,
-    //     so `selectStartupVersion` sees two different versions for the same
-    //     install.
-    //
-    // Dropping the pointer in the second case sends the next cold start back
-    // to the original install directory — a silent revert of the upgrade, and
-    // of the server binary that came with it. Keeping it is harmless in the
-    // first case (it just points at where we already are).
+    // Dropping the pointer there sends the next cold start back to the original
+    // install directory — a silent revert of the upgrade, and of the server
+    // binary that came with it. Keeping it is harmless (it points at where we
+    // already are).
     const bin = installVersion('1.2.3')
     writePointer('1.2.3')
     const execSpy = vi.spyOn(process, 'execPath', 'get').mockReturnValue(bin)

@@ -365,6 +365,15 @@ describe('release workflow wiring', () => {
    */
   const yml = repoFile('.github/workflows/release.yml')
 
+  /** One job's text, from its header to the next top-level job. */
+  function jobBlock(name: string): string {
+    const start = yml.indexOf(`\n  ${name}:\n`)
+    expect(start, `job ${name} not found`).toBeGreaterThan(-1)
+    const rest = yml.slice(start + 1)
+    const next = rest.search(/\n  [a-z0-9-]+:\n/)
+    return next === -1 ? rest : rest.slice(0, next + 1)
+  }
+
   it('runs the protocol guard and exports its result', () => {
     expect(yml).toMatch(/^ {2}client-guard:$/m)
     expect(yml).toMatch(/node scripts\/lib\/client-guard\.mjs/)
@@ -378,6 +387,10 @@ describe('release workflow wiring', () => {
     expect(yml).toMatch(/needs: \[client-guard\]/)
     expect(yml).not.toContain('reuse-client-artifact')
     expect(yml).not.toMatch(/NEEDS_BUILD/)
+    // No conditional gate of any kind on the build steps: a future rewrite that
+    // keys an `if:` off some other output would reintroduce the same silent
+    // "ship the previous build" failure.
+    expect(jobBlock('build-android')).not.toMatch(/^\s+if:/m)
     expect(yml).toMatch(/^ {6}- name: Build release APK$/m)
     // And the built file is read back, so a stale version fails the release
     // instead of reaching users.
@@ -387,10 +400,11 @@ describe('release workflow wiring', () => {
   it('builds every desktop package on every release', () => {
     const desktopJobs = yml.match(/^ {2}build-desktop-[a-z0-9-]+:$/gm) ?? []
     expect(desktopJobs.length).toBeGreaterThanOrEqual(4)
-    const desktopBlocks = yml.split(/^ {2}build-desktop-[a-z0-9-]+:$/m).slice(1)
-    for (const block of desktopBlocks) {
+    for (const header of desktopJobs) {
+      const block = jobBlock(header.trim().slice(0, -1))
       expect(block).not.toContain('reuse-client-artifact')
       expect(block).not.toMatch(/NEEDS_BUILD/)
+      expect(block).not.toMatch(/^\s+if:/m)
       expect(block).toMatch(/^ {6}- name: Build desktop \(/m)
     }
   })
