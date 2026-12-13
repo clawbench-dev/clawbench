@@ -718,11 +718,15 @@ function onDrop(e: DragEvent) {
   min-height: 0;
 }
 
+/* 和列表页、任务面板同一条 36dp 横条：高度 / 左右内缩 / 底色 / 分隔线一致，
+   否则从列表进画布时头部会突然变矮、变透明。 */
 .wf-canvas-header {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  background: var(--bg-primary);
   border-bottom: 1px solid var(--border-color);
   flex: none;
 }

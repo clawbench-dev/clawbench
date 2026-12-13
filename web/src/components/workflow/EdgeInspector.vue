@@ -120,7 +120,7 @@ function onRouteInput(e: Event) {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3);
+  padding: var(--space-4);
   overflow-y: auto;
   height: 100%;
 }

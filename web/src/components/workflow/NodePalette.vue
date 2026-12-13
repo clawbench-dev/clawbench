@@ -33,7 +33,7 @@ const { t } = useI18n()
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-4);
   border-right: 1px solid var(--border-color);
   background: var(--bg-secondary);
   width: calc(110 * var(--dp));

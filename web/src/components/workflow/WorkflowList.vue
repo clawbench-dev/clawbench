@@ -1,9 +1,13 @@
 <template>
   <div class="workflow-list">
-    <div class="panel-head wf-list-header">
-      <Network :size="14" class="panel-header-icon" />
-      <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
-      <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
+    <!-- 头部：和知识库/任务面板同一条 36dp 的横条（图标 + 标题 + 计数 + 右侧动作）。
+         图标和文字必须同处一条 flex 基线，否则 svg 会坐在文字基线上，看起来偏下。 -->
+    <div class="wf-list-header">
+      <div class="wf-list-title-line">
+        <Network :size="14" class="panel-header-icon" />
+        <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
+        <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
+      </div>
       <span class="wf-list-spacer" />
       <button
         class="workflow-new-btn"
@@ -16,75 +20,79 @@
       </button>
     </div>
 
-    <PanelSkeleton v-if="loading" class="workflow-list-skeleton" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
+    <!-- 只有这一块滚动：头部固定，卡片在它下面滚。 -->
+    <div class="workflow-list-body">
 
-    <EmptyState
-      v-else-if="items.length === 0"
-      :icon="Network"
-      :title="t('workflow.list.empty')"
-      :desc="t('workflow.list.emptyDesc')"
-    >
-      <template #action>
-        <button class="workflow-new-btn" @click="openTemplatePicker">
-          <Plus :size="14" />
-          <span>{{ t('workflow.list.new') }}</span>
-        </button>
-      </template>
-    </EmptyState>
+      <PanelSkeleton v-if="loading" class="workflow-list-skeleton" variant="list" :rows="6" :meta="true" :label="t('common.loading')" />
 
-    <div v-else class="workflow-cards">
-      <article
-        v-for="wf in items"
-        :key="wf.id"
-        class="workflow-card"
-        :data-workflow-id="wf.id"
-        @click="$emit('open', wf.id)"
+      <EmptyState
+        v-else-if="items.length === 0"
+        :icon="Network"
+        :title="t('workflow.list.empty')"
+        :desc="t('workflow.list.emptyDesc')"
       >
-        <div class="workflow-card-top">
-          <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
-          <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
-          <button
-            class="workflow-card-more"
-            :title="t('common.moreActions')"
-            @click.stop="openMenu($event, wf)"
-          >
-            <MoreVertical :size="14" />
+        <template #action>
+          <button class="workflow-new-btn" @click="openTemplatePicker">
+            <Plus :size="14" />
+            <span>{{ t('workflow.list.new') }}</span>
           </button>
-        </div>
+        </template>
+      </EmptyState>
 
-        <p class="workflow-card-desc" :class="{ 'is-empty': !wf.description }">
-          {{ wf.description || t('workflow.list.noDescription') }}
-        </p>
+      <div v-else class="workflow-cards">
+        <article
+          v-for="wf in items"
+          :key="wf.id"
+          class="workflow-card"
+          :data-workflow-id="wf.id"
+          @click="$emit('open', wf.id)"
+        >
+          <div class="workflow-card-top">
+            <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
+            <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
+            <button
+              class="workflow-card-more"
+              :title="t('common.moreActions')"
+              @click.stop="openMenu($event, wf)"
+            >
+              <MoreVertical :size="14" />
+            </button>
+          </div>
 
-        <div class="workflow-card-facts">
-          <span class="wf-fact">
-            <Square :size="11" />
-            {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
-          </span>
-          <span v-if="wf.edgeCount" class="wf-fact">
-            <GitBranch :size="11" />
-            {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
-          </span>
-          <span
-            v-if="agentNames(wf).length"
-            class="wf-fact wf-fact-agents"
-            :title="agentNames(wf).join(t('common.listSeparator'))"
-          >
-            <Bot :size="11" />
-            <span class="wf-fact-text">{{ agentNames(wf).join(t('common.listSeparator')) }}</span>
-          </span>
-        </div>
+          <p class="workflow-card-desc" :class="{ 'is-empty': !wf.description }">
+            {{ wf.description || t('workflow.list.noDescription') }}
+          </p>
 
-        <div class="workflow-card-foot">
-          <span class="workflow-card-run" :data-tone="runTone(wf)">
-            <span class="workflow-dot" />
-            {{ runLabel(wf) }}
-          </span>
-          <span class="workflow-card-time">
-            {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
-          </span>
-        </div>
-      </article>
+          <div class="workflow-card-facts">
+            <span class="wf-fact">
+              <Square :size="11" />
+              {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
+            </span>
+            <span v-if="wf.edgeCount" class="wf-fact">
+              <GitBranch :size="11" />
+              {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
+            </span>
+            <span
+              v-if="agentNames(wf).length"
+              class="wf-fact wf-fact-agents"
+              :title="agentNames(wf).join(t('common.listSeparator'))"
+            >
+              <Bot :size="11" />
+              <span class="wf-fact-text">{{ agentNames(wf).join(t('common.listSeparator')) }}</span>
+            </span>
+          </div>
+
+          <div class="workflow-card-foot">
+            <span class="workflow-card-run" :data-tone="runTone(wf)">
+              <span class="workflow-dot" />
+              {{ runLabel(wf) }}
+            </span>
+            <span class="workflow-card-time">
+              {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
+            </span>
+          </div>
+        </article>
+      </div>
     </div>
 
     <!-- Template picker -->
@@ -395,22 +403,42 @@ defineExpose({ reload: load })
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-3);
+  overflow: hidden;
 }
 
-.workflow-list-header {
+/* 头部横条：几何和知识库 / 任务面板同一条（高度、左右内缩、底色、分隔线）。
+   图标必须和文字同处一条 flex 行，否则 svg 会落在文字基线上、看起来偏下。 */
+.wf-list-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-3);
+  height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-color);
+  flex: none;
+}
+
+.wf-list-title-line {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-3);
+  min-width: 0;
+}
+
+/* 只有卡片区滚动：头部固定在顶上，和别的面板一样。 */
+.workflow-list-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
 }
 
 .workflow-list-title {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .workflow-new-btn {
