@@ -839,6 +839,7 @@ import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
 import { getNative } from '@/utils/clawbenchNative'
 import { attemptSavedPasswordLogin } from '@/utils/savedPasswordLogin'
+import { hasOpenDrawer } from '@/utils/drawerStack'
 import { resolveThemeId, applyThemeAttributes, buildThemePalette, isDarkTheme } from '@/utils/themeMeta'
 import { applyWallpaper, applyWallpaperScrim, resolvePanelOpacity, currentThemeIsDark, resolveWallpaperUrl, resolveActiveFile, isBingFirstImagePending, setWallpaperFromPath, isWaveActive, resolveWallpaperMode, resolveAnimatedStyleId, resolveBingStatus, type WallpaperMode } from '@/utils/themeBackground'
 import { useDockOverflow } from '@/composables/useDockOverflow'
@@ -6248,7 +6249,12 @@ onUnmounted(() => {
     justify-content: center;
     padding: var(--space-3) var(--space-4);
     background: var(--bg-primary);
-    border-top: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
+    /* The top seam separates the dock from the content above. A bottom drawer
+       lands exactly on this edge, so the seam would be wedged between two
+       near-identical dark surfaces and read as a 1px gap — visibly a bright
+       strip on high-DPR phones. While a drawer covers the edge it owns the
+       boundary, so the seam is not drawn (see utils/drawerStack.ts). */
+    border-top: v-bind("hasOpenDrawer ? 'none' : '1px solid color-mix(in srgb, var(--border-color) 40%, transparent)'");
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
 }
 
