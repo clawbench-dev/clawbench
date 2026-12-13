@@ -95,18 +95,32 @@ func connectSkills(t *testing.T, gw *Gateway) *mcp.ClientSession {
 	return session
 }
 
-func TestListSkills(t *testing.T) {
+// No `list_skills` tool exists, on purpose.
+//
+// It returned EVERY discovered skill with its absolute path, for every agent.
+// That made the per-agent skill whitelist meaningless: an agent could read the
+// whole catalogue — including skills nobody ticked for it — and then open any of
+// them by path. The built-in agent has skill_list/skill_read, which honour the
+// whitelist; humans keep Settings > Skills and GET /api/skills.
+//
+// Pinned as a NEGATIVE assertion because re-adding it would silently reopen the
+// hole, and no other test would notice.
+func TestListSkillsToolIsGone(t *testing.T) {
 	_, gw := newSkillsHost(t)
 	session := connectSkills(t, gw)
 
-	out := callOK(t, session, "list_skills", nil)
-	require.EqualValues(t, 1, out["count"])
-	require.Equal(t, "/proj", out["project_path"])
-	repos := out["repos"].([]any)
-	require.True(t, repos[0].(map[string]any)["has_token"].(bool))
-	// 令牌值本身永远不出现（假主进程也不返回它）。
-	raw, _ := json.Marshal(out)
-	require.NotContains(t, string(raw), "secret-token")
+	tools, err := session.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	for _, tool := range tools.Tools {
+		require.NotEqual(t, "list_skills", tool.Name,
+			"list_skills must stay deleted: it exposes every skill path regardless of the per-agent whitelist")
+	}
+
+	// Calling it by name must fail at the protocol level (unknown tool) rather
+	// than return the catalogue. Either shape counts — what must NOT happen is a
+	// successful result.
+	_, callErr := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_skills"})
+	require.Error(t, callErr, "calling a removed tool must not succeed")
 }
 
 func TestUpdateSkillDirsGlobal(t *testing.T) {
