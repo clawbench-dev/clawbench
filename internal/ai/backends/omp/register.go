@@ -83,11 +83,25 @@ func init() {
 			},
 		},
 		ProviderEnv: &model.ProviderEnvSpec{
-			// `omp --help` lists ANTHROPIC_API_KEY / OPENAI_API_KEY (plus
-			// ANTHROPIC_BASE_URL for gateways); a provider bound through
-			// ClawBench is picked up from the environment at session start.
+			// Environment variables alone are NOT enough: OMP resolves a model id
+			// against its catalog, and a bound provider's models are not in it
+			// (measured 2026-12-13: set_config_option(model) answered "Unknown ACP
+			// model" and the turn silently ran on OMP's own default, which then
+			// 401'd). The models have to be DECLARED in models.json, so the
+			// provider is delivered through a private config directory whose
+			// models.json lists them; everything else in the directory (auth
+			// agent.db, sessions) is symlinked back to ~/.omp/agent.
 			Anthropic: model.ProtoEnv("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
 			OpenAI:    model.ProtoEnv("OPENAI_BASE_URL", "OPENAI_API_KEY", ""),
+
+			ConfigDirEnv:            "PI_CODING_AGENT_DIR",
+			ConfigDirFile:           "models.json",
+			ConfigDirProtocols:      []string{model.ProviderProtocolOpenAI, model.ProviderProtocolAnthropic},
+			ConfigDirProviderID:     "clawbench",
+			ConfigDirAddressPrefix:  true,
+			ConfigDirDeclaresModels: true,
+			UserConfigDir:           ".omp/agent",
+			ConfigDirRender:         ModelsJSONContent,
 		},
 	})
 }

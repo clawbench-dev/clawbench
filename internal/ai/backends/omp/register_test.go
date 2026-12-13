@@ -99,9 +99,22 @@ func TestOMPBackendPlugin_RemapsPathToFilePath(t *testing.T) {
 	assert.Equal(t, "file_path", plugin.ACP.InputRemaps["path"])
 }
 
-// A provider bound through ClawBench reaches OMP as environment variables
-// (`omp --help` lists ANTHROPIC_API_KEY / OPENAI_API_KEY).
+// A provider bound through ClawBench must reach OMP through a private agent
+// directory: OMP resolves a model id against its own catalog, so an env-only
+// binding leaves the model unknown and the turn falls back to OMP's default
+// (measured 2026-12-13: set_config_option answered "Unknown ACP model").
 func TestOMPBackendPlugin_AcceptsProviderBinding(t *testing.T) {
 	assert.True(t, model.ProviderEnvSupported("omp", model.ProviderProtocolAnthropic))
 	assert.True(t, model.ProviderEnvSupported("omp", model.ProviderProtocolOpenAI))
+
+	plugin := backends.Lookup("omp")
+	require.NotNil(t, plugin)
+	require.NotNil(t, plugin.ProviderEnv)
+	assert.Equal(t, "PI_CODING_AGENT_DIR", plugin.ProviderEnv.ConfigDirEnv)
+	assert.Equal(t, "models.json", plugin.ProviderEnv.ConfigDirFile)
+	assert.Equal(t, "clawbench", plugin.ProviderEnv.ConfigDirProviderID)
+	assert.True(t, plugin.ProviderEnv.ConfigDirAddressPrefix, "model ids are provider/model")
+	assert.True(t, plugin.ProviderEnv.ConfigDirDeclaresModels, "models must be listed in models.json")
+	assert.Equal(t, ".omp/agent", plugin.ProviderEnv.UserConfigDir, "auth agent.db and sessions are symlinked back")
+	assert.NotNil(t, plugin.ProviderEnv.ConfigDirRender)
 }

@@ -97,6 +97,26 @@ usage_update / metadata / usage_update / done`，正文 `OMP-ACP-OK`，无 error
 - **进程依赖 bun**：npm 包的 bin 是 bun 产物（`#!/usr/bin/env bun`），没有 bun 时进程一启动就退，前端只看到 `peer disconnected before response`。安装命令因此写成一步装两个包：`npm install -g bun @oh-my-pi/pi-coding-agent`。官方 `omp.sh/install` 会 302 到 `raw.githubusercontent.com`，该域名在部分网络不可达（2026-12-13 实测超时），不适合当默认安装命令。
 - `session/fork` 是稳定方法名；`session/resume` 在同一连接上也能直接调用（实测可用）。
 
+## 七、绑定提供商：必须写 models.json（2026-12-13 补测）
+
+只注入环境变量（`OPENAI_BASE_URL` / `OPENAI_API_KEY`）**不够**：OMP 把模型 id 解析成
+`provider/model` 并在自己的目录里查，环境变量带来的 provider 只有它自带的那份清单
+（`openai/gpt-5` 之类），绑定提供商的模型（如 `deepseek-v4.1-flash`）根本不在里面。
+实测 `set_config_option(model="custom-local:deepseek-v4.1-flash")` 直接回
+`-32603 Unknown ACP model`，回合继续用 OMP 自己的默认模型，于是 401。
+
+正确做法是给每个智能体一个私有 agent 目录（`PI_CODING_AGENT_DIR`），在里面写
+`models.json` 声明 provider 与模型；目录里其它文件（`agent.db` 登录态、`sessions`）
+由 ClawBench 软链回 `~/.omp/agent`。实测该文件生效后
+`omp -p ... --model clawbench/deepseek-v4.1-flash` 正常返回。
+
+两条格式细节（与 Pi 不同，容易照抄踩坑）：
+
+- **`apiKey` 不展开 `$ENV`**：`"$CB_KEY"`、`"${CB_KEY}"`、`"{env:CB_KEY}"` 都会原样发给
+  上游并被 401；只有 **`!command`** 形式会执行命令取 stdout。ClawBench 因此写
+  `"!printenv CLAWBENCH_PROVIDER_API_KEY"`，密钥不落盘。
+- 模型 id 一律 `provider/model`，picker 必须发带前缀的形式（`clawbench/<id>`）。
+
 ## 七、已知缺口（非阻塞）
 
 OMP 的 `edit` 工具 `rawInput` 是一个补丁 DSL（`{"input":"@@:open f\n@@:find\n…"}`），
