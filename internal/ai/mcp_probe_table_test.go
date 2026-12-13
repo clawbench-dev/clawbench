@@ -42,6 +42,11 @@ var mcpProbeBackends = []mcpProbeBackend{
 	{ID: "hermes", Args: []string{"hermes", "acp"}, CLI: "hermes"},
 	{ID: "dsh", Args: []string{"dsh", "--profile", "acp"}, CLI: "dsh"},
 	{ID: "pi", Args: []string{"npx", "-y", "pi-acp@latest"}, CLI: "pi"},
+	// omp ships its own ACP server (no bridge). It advertises mcpCapabilities
+	// {http, sse} and wires session/new, session/load and session/resume through
+	// the same #configureMcpServers path, so MCP is expected to work; a real
+	// injected server has not been measured yet.
+	{ID: "omp", Args: []string{"omp", "acp"}, CLI: "omp"},
 	{ID: "antigravity", Args: []string{"agy", "acp"}, CLI: "agy"},
 	{ID: "zcode", Args: []string{"npx", "-y", "zcode-acp-server"}},
 	// openclaw is already MEASURED as unsupported (2026-10-24): the bridge

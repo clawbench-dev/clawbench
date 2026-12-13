@@ -27,7 +27,12 @@ func TestOMPBackendPlugin_SpecFields(t *testing.T) {
 	assert.Equal(t, "OMP", plugin.Spec.Name)
 	// No bridge adapter: OMP ships its own ACP subcommand.
 	assert.Equal(t, "omp acp", plugin.Spec.AcpCommand)
-	assert.Equal(t, "curl -fsSL https://omp.sh/install | sh", plugin.Spec.InstallCmd)
+	// Both packages come from npm in one step: `omp` alone is a bun bundle, and
+	// omp.sh's installer redirects to raw.githubusercontent.com, which some
+	// networks cannot reach.
+	assert.Equal(t, "npm install -g bun @oh-my-pi/pi-coding-agent", plugin.Spec.InstallCmd)
+	assert.Equal(t, "omp", plugin.Spec.LoginCmd, "the TUI's /login is the sign-in surface")
+	assert.NotEmpty(t, plugin.Spec.LoginHint)
 	assert.NotZero(t, plugin.Spec.SortOrder)
 }
 

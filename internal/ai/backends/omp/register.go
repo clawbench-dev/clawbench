@@ -24,8 +24,11 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "omp",
 		Spec: model.BackendSpec{
-			LoginHint: "运行 omp，在 TUI 里 /login（或设置 MINIMAX_API_KEY 等提供商环境变量）",
-			ID:        "omp", Backend: "omp", DefaultCmd: "omp", Name: "OMP", Specialty: "Pi 分支，自带 IDE 与调试能力",
+			LoginHint: "在终端运行 omp，在 TUI 里输入 /login 添加提供商密钥；也可以给这个智能体绑定一个可用的模型提供商",
+			// `omp` with no arguments opens the TUI, where /login manages provider
+			// keys. OMP has no one-shot `login` subcommand.
+			LoginCmd: "omp",
+			ID:       "omp", Backend: "omp", DefaultCmd: "omp", Name: "OMP", Specialty: "Pi 分支，自带 IDE 与调试能力",
 			// The agent's own thought_level option offers off/auto/low/medium/high;
 			// the list mirrors that order so the picker sends a value the agent
 			// accepts verbatim.
@@ -37,10 +40,13 @@ func init() {
 			// across processes), so ACPResumeIsProcessLocal stays false.
 			ACPLoadSession: true,
 			// The npm package's bin is a bun bundle (`#!/usr/bin/env bun`, bun:URL
-			// imports) and refuses to start below bun 1.4.4, so the npm install
-			// path leaves a broken `omp` on machines without bun. The official
-			// installer drops a self-contained binary instead.
-			InstallCmd: "curl -fsSL https://omp.sh/install | sh",
+			// imports) and refuses to start below bun 1.4.4, so `omp` alone leaves
+			// a broken command on machines without bun. Both packages come from
+			// the npm registry in one step, which is also the path that works
+			// where omp.sh's installer cannot: that script 302s to
+			// raw.githubusercontent.com, which is unreachable on some networks
+			// (measured 2026-12-13: omp.sh/install timed out, npm registry fine).
+			InstallCmd: "npm install -g bun @oh-my-pi/pi-coding-agent",
 			// Right before Pi: the two are the same lineage and read best adjacent.
 			SortOrder: 7,
 			// OMP loads its own skills into the system prompt (its discovery layer

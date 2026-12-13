@@ -92,8 +92,9 @@ usage_update / metadata / usage_update / done`，正文 `OMP-ACP-OK`，无 error
 
 - **不要声明 `fs` / `terminal` 能力**，除非真的实现：omp 会把读写和命令都甩给客户端，缺实现就整条工具失败（`probe does not implement terminal/create`）。
 - **模型切换走 config option**（`session/set_config_option` + `configId:"model"`），不要发 `session/set_model`；思考强度同理走 `configId:"thinking"`。
-- **鉴权前置**：按提供商设置环境变量（CN 版 `MINIMAX_CN_API_KEY`、全球版 `MINIMAX_API_KEY`、Anthropic/OpenAI 同名变量），或让 `~/.omp` 预先登录；`--api-key` 也可用但会进 argv。没有 key 时错误发生在 prompt 阶段，表现为 JSON-RPC `-32603` 内嵌 provider 的 401 文本（`{"provider":"minimax","model":"MiniMax-M2","httpStatus":401}`）——可以直接透给用户。
-- **进程依赖 bun**：要么镜像里装 bun ≥ 1.4.4，要么改用 `omp.sh/install` 的预编译二进制并指定其路径。
+- **鉴权前置**：按提供商设置环境变量（CN 版 `MINIMAX_CN_API_KEY`、全球版 `MINIMAX_API_KEY`、Anthropic/OpenAI 同名变量），或让 `~/.omp` 预先登录；`--api-key` 也可用但会进 argv。
+- **没登录时是 prompt 错误，不是 -32000**：session 能建，第一轮才回 `-32603`，文本里带 provider 的 `401 … invalid api key`（data 里通常有 `httpStatus:401`）。ClawBench 现在把它归类成 `auth_required`，横幅直接给「复制登录命令」（`omp`，TUI 里 `/login`）+ 登录说明，与其它后端一致；不会再让用户对着裸 401 点重试。没有 key 时错误发生在 prompt 阶段，表现为 JSON-RPC `-32603` 内嵌 provider 的 401 文本（`{"provider":"minimax","model":"MiniMax-M2","httpStatus":401}`）——可以直接透给用户。
+- **进程依赖 bun**：npm 包的 bin 是 bun 产物（`#!/usr/bin/env bun`），没有 bun 时进程一启动就退，前端只看到 `peer disconnected before response`。安装命令因此写成一步装两个包：`npm install -g bun @oh-my-pi/pi-coding-agent`。官方 `omp.sh/install` 会 302 到 `raw.githubusercontent.com`，该域名在部分网络不可达（2026-12-13 实测超时），不适合当默认安装命令。
 - `session/fork` 是稳定方法名；`session/resume` 在同一连接上也能直接调用（实测可用）。
 
 ## 七、已知缺口（非阻塞）
