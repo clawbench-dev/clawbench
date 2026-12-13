@@ -5520,7 +5520,6 @@ export default {
       skillsAgentBuiltinHint: 'Shipped with this agent — not injected, cannot be turned off',
       skillsAgentOthers: 'Other skills ({count})',
       skillsAgentOthersHint: "Ticked skills are written into this agent's system prompt",
-      skillsAgentCount: 'Selected {selected} / {total} available',
       skillsAgentSearchPlaceholder: 'Search by name or description…',
       skillsAgentLocked: 'Loaded by the agent itself',
       skillsAgentLockedDesc: 'This skill lives in a directory the agent reads itself; ticking it changes nothing.',

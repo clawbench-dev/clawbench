@@ -228,8 +228,10 @@ function setMode(next: McpPolicyMode) {
   // 从「全部启用」切到「只选这几个」时，把当前全部服务预勾上：否则一按就变成
   // 「一个都不选」，等于把所有 MCP（含内置那条）一起关掉。从「关闭」切过来
   // 则保持空选——本来就是全关。
+  // 预勾只收这个后端真能用的：SSE 服务在勾选框上是灰的，写进 names 等于留下
+  // 一条看不见却生效的配置，只能先切回「关闭」才删得掉。
   const names = next === 'selected' && mode.value === 'all'
-    ? servers.value.map((s) => s.name)
+    ? servers.value.filter((s) => transportSupported(s.transport)).map((s) => s.name)
     : (props.agent?.mcpServers?.names ?? [])
   void save({ mode: next, names })
 }

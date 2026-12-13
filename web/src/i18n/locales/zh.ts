@@ -5527,7 +5527,6 @@ export default {
       skillsAgentBuiltinHint: '该智能体自带，不注入，不可关闭',
       skillsAgentOthers: '其他技能（{count}）',
       skillsAgentOthersHint: '勾选后自动写入该智能体的系统提示词',
-      skillsAgentCount: '已选 {selected} / 可勾选 {total}',
       skillsAgentSearchPlaceholder: '搜索技能名称或描述…',
       skillsAgentLocked: '该智能体自行加载',
       skillsAgentLockedDesc: '这个技能在该智能体自己会读的目录里，勾不勾都不影响它。',

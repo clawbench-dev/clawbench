@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
@@ -105,6 +105,17 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentCapabilitiesUnsupported': 'Not supported',
         'settings.items.agentCapabilitiesUnprobed': 'Not probed',
         'settings.items.agentCapabilitiesBuiltin': 'Built-in agent has none',
+        'settings.items.agentSectionCapability': 'Capabilities',
+        'settings.items.agentCapabilityMcpDesc': 'Which global MCP services this agent may use',
+        'settings.items.agentCapabilityMcpAppDesc': 'Provided by the app "{app}"',
+        'settings.items.agentCapabilityMcpUnsupported': 'Not supported',
+        'settings.items.agentCapabilityMcpApp': 'Managed by the app',
+        'settings.items.agentCapabilityMcpAll': `All · ${params?.count ?? 0}`,
+        'settings.items.agentCapabilityMcpNone': `None · ${params?.count ?? 0}`,
+        'settings.items.agentCapabilityMcpSelected': `Selected ${params?.count ?? 0} of ${params?.total ?? 0}`,
+        'settings.items.agentCapabilitySkillsDesc': 'Ticked skills are written into the prompt',
+        'settings.items.agentCapabilitySkills': `${params?.selected ?? 0} of ${params?.total ?? 0} enabled`,
+        'settings.items.agentCapabilitySkillsLoading': 'Loading…',
         'common.close': 'Close',
         'settings.items.agentAcpCommand': 'ACP Command',
         'settings.items.agentReinstall': 'Reinstall / Upgrade',
@@ -314,6 +325,20 @@ describe('SettingsAgentDetail', () => {
     mockApiPost.mockReset()
     mockAcpState.value = null
     mockLoadAgents.mockResolvedValue(undefined)
+    // The MCP summary row reads the global server list; start each test with
+    // none configured (the built-in server still shows up).
+    mockGetServerValue.mockReturnValue(undefined)
+    // The page owns the skill catalogue fetch (useAgentSkills). Answer it with
+    // an empty catalogue here so page-level tests stay off the network; the
+    // catalogue's own behaviour is covered by useAgentSkills.test.ts.
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ builtin: [], others: [], project_path: '' }),
+    })))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('renders SettingsItem children for a basic CLI agent', () => {
@@ -372,6 +397,50 @@ describe('SettingsAgentDetail', () => {
     expect(document.body.querySelector('[data-capability="mcp-sse"] .agent-caps__status')?.textContent).toContain('Not supported')
 
     wrapper.unmount()
+  })
+
+  // ─── Capability card (MCP policy + skill whitelist) ──────────────
+  // Both lists used to be inline cards. They are now two drill-down rows whose
+  // values have to agree with the drawers, so the page-level wiring gets its
+  // own assertions (the drawer contents are covered by their own tests).
+  it('disables the MCP row for a backend that has no MCP client', () => {
+    const wrapper = mountDetail({ mcpUnsupportedBackend: true })
+    const row = wrapper.find('[data-action="mcp_policy"]')
+    expect(row.exists()).toBe(true)
+    expect(row.attributes('disabled')).toBeDefined()
+    expect(row.classes()).toContain('settings-agent-detail__cap-row--muted')
+    // A disabled row must not advertise a drill-down.
+    expect(row.find('.settings-agent-detail__nav-chevron').exists()).toBe(false)
+    expect(row.text()).toContain('Not supported')
+  })
+
+  it('summarises the MCP policy and the loaded skill catalogue', async () => {
+    mockGetServerValue.mockReturnValue([{ name: 'x', transport: 'stdio' }])
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        builtin: [],
+        others: [
+          { name: 'a', description: '', path: '/a', source_kind: 'user', source_label: 'u' },
+          { name: 'b', description: '', path: '/b', source_kind: 'user', source_label: 'u' },
+        ],
+        project_path: '',
+      }),
+    })))
+    const wrapper = mountDetail({
+      mcpServers: { mode: 'selected', names: ['x'] },
+      skillAllow: ['a'],
+    })
+    await flushPromises()
+
+    // x + built-in clawbench, one of them selected.
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('Selected 1 of 2')
+    expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
+
+    await wrapper.find('[data-action="mcp_policy"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentMCPDrawer' }).props('open')).toBe(true)
+    await wrapper.find('[data-action="skills_policy"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentSkillsDrawer' }).props('open')).toBe(true)
   })
 
   it('renders the avatar row and opens the picker on change', async () => {

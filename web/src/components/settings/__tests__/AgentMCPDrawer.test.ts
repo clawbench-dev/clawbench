@@ -209,6 +209,23 @@ describe('AgentMCPDrawer', () => {
     })
   })
 
+  it('does not seed a server this backend cannot run', async () => {
+    // An SSE server is grayed out and untickable here; writing it into `names`
+    // would leave a policy entry the user cannot see, let alone remove.
+    const wrapper = mountDrawer(
+      { id: 'agent-1', backend: 'no-sse', mcpRejectsSse: true, mcpServers: { mode: 'all' } },
+      [
+        { name: 'ok', transport: 'stdio' },
+        { name: 'nope', transport: 'sse' },
+      ],
+    )
+    await wrapper.find('.seg-btn[data-mode="selected"]').trigger('click')
+    expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', {
+      mode: 'selected',
+      names: ['ok', 'clawbench'],
+    })
+  })
+
   it('adds and removes a name when a checkbox is toggled', async () => {
     const wrapper = mountDrawer(
       { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'selected', names: ['a'] } },
