@@ -142,3 +142,22 @@ describe('status pill keeps its label vertically centred', () => {
     expect(dot).not.toMatch(/vertical-align/)
   })
 })
+
+describe('optical centring of the workflow chips', () => {
+  it('nudges the pill label down onto the capsule centre line', () => {
+    // 行高调准后，中文字形仍比行盒中线高约 1px（字体上伸多于下伸），要靠
+    // 这一点点相对位移把墨迹、圆点、胶囊三者拉齐。
+    expect(listSfc).toContain('workflow-card-run-label')
+    const decls = baseRule(listSfc, 'workflow-card-run-label')
+    expect(decls, '.workflow-card-run-label rule must exist').not.toBeNull()
+    expect(decls).toMatch(/position:\s*relative/)
+    expect(decls).toMatch(/top:\s*1\.5px/)
+  })
+
+  it('compensates the template badge with 1px more top padding', () => {
+    const decls = baseRule(listSfc, 'workflow-template-badge')
+    expect(decls, '.workflow-template-badge rule must exist').not.toBeNull()
+    expect(decls).toMatch(/line-height:\s*1\b/)
+    expect(decls).toMatch(/padding:\s*3px 6px 1px/)
+  })
+})

@@ -85,7 +85,7 @@
           <div class="workflow-card-foot">
             <span class="workflow-card-run" :data-tone="runTone(wf)">
               <span class="workflow-dot" />
-              {{ runLabel(wf) }}
+              <span class="workflow-card-run-label">{{ runLabel(wf) }}</span>
             </span>
             <span class="workflow-card-time">
               {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
@@ -625,6 +625,14 @@ defineExpose({ reload: load })
   background: currentColor;
 }
 
+/* 光学微调：中文字形的墨迹比行盒的中线高约 1px（字体的上伸比下伸多），
+   行高再准也会看着偏上。往下挪 1px 让墨迹、圆点、胶囊三者的中线对齐。
+   只挪文字，圆点仍由 flex 居中——两者本来就不该差这一下。 */
+.workflow-card-run-label {
+  position: relative;
+  top: 1.5px;
+}
+
 .workflow-card-run[data-tone='running'],
 .workflow-card-run[data-tone='waiting'] {
   color: var(--color-yellow, #a16207);
@@ -730,11 +738,11 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
-/* 同一个坑：行高比字号大时，多出来的空白按字体度量分，中文字形看起来偏上。
-   行高 1 + 等量上下内边距，字才真正居中。 */
+/* 行高 1 之后字形仍比行盒中线高约 1px（字体上伸比下伸多），上边多给 1px、
+   下边少给 1px 做光学补偿，文字才真的落在徽标中间。 */
 .workflow-template-badge {
   flex: none;
-  padding: 2px 6px;
+  padding: 3px 6px 1px;
   border: 1px solid var(--border-color);
   border-radius: 999px;
   background: var(--bg-primary);
