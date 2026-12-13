@@ -174,6 +174,8 @@ func (c *AgentCapability) clone() *AgentCapability {
 }
 
 // HasData returns true if the capability has any non-empty data.
+//
+//nolint:gocyclo // "has any data" is inherently one branch per probed field; splitting it only moves the count
 func (c *AgentCapability) HasData() bool {
 	return len(c.AvailableModes) > 0 ||
 		len(c.AvailableThinkingEfforts) > 0 ||

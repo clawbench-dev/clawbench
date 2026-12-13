@@ -43,7 +43,7 @@ func adoptForBackstop(t *testing.T, sessionID string) *ACPConn {
 
 	if err := client.SessionUpdate(context.Background(), acp.SessionNotification{
 		SessionId: acp.SessionId("acp-" + sessionID),
-		Update:    unsolicitedTurnUpdate("req-"+sessionID, "background_drain"),
+		Update:    unsolicitedTurnUpdate("req-" + sessionID),
 	}); err != nil {
 		t.Fatalf("SessionUpdate(announcement): %v", err)
 	}

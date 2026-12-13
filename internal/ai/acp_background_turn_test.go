@@ -19,15 +19,17 @@ import (
 // sees a session that silently never answers again.
 
 // unsolicitedTurnUpdate builds the announcement CodeBuddy sends before it starts
-// streaming a background-drain turn.
-func unsolicitedTurnUpdate(requestID, reason string) acp.SessionUpdate {
+// streaming a background-drain turn. The reason is baked in: every such frame
+// says "background_drain", and a parameter that can only hold one value is a
+// standing invitation to call it with the wrong one.
+func unsolicitedTurnUpdate(requestID string) acp.SessionUpdate {
 	return acp.SessionUpdate{
 		SessionInfoUpdate: &acp.SessionSessionInfoUpdate{
 			SessionUpdate: "session_info_update",
 			Meta: acptest.PatchMeta(map[string]any{
 				metaKeyCodeBuddyUnsolicitedTurn: map[string]any{
 					"requestId": requestID,
-					"reason":    reason,
+					"reason":    "background_drain",
 				},
 			}),
 		},
@@ -137,7 +139,7 @@ func TestSessionUpdate_UnsolicitedTurn_AdoptsTurnAndRoutesContent(t *testing.T) 
 	ctx := context.Background()
 	if err := client.SessionUpdate(ctx, acp.SessionNotification{
 		SessionId: "acp-1",
-		Update:    unsolicitedTurnUpdate("cli-req-1", "background_drain"),
+		Update:    unsolicitedTurnUpdate("cli-req-1"),
 	}); err != nil {
 		t.Fatalf("SessionUpdate(announcement): %v", err)
 	}
@@ -195,7 +197,7 @@ func TestSessionUpdate_UnsolicitedTurn_KeepsLiveTurnOwnership(t *testing.T) {
 
 	if err := client.SessionUpdate(context.Background(), acp.SessionNotification{
 		SessionId: "acp-1",
-		Update:    unsolicitedTurnUpdate("cli-req-1", "background_drain"),
+		Update:    unsolicitedTurnUpdate("cli-req-1"),
 	}); err != nil {
 		t.Fatalf("SessionUpdate: %v", err)
 	}
