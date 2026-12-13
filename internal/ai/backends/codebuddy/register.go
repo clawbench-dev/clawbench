@@ -27,6 +27,11 @@ func init() {
 			// test: the RPC succeeds and restores conversation context). Set true
 			// so ServeACPLoadSession allows resuming CodeBuddy sessions.
 			ACPLoadSession: true,
+			// CodeBuddy implements session/delete but advertises no
+			// sessionCapabilities at all (issue #707). Without this flag the
+			// delete probe would be skipped (it is gated on the advertisement
+			// for every other backend) and permanent delete would stay off.
+			ACPDeleteSession: true,
 			// A background task (run_in_background Bash, a detached sub-agent)
 			// keeps running after the turn returned end_turn; the CLI then opens
 			// a new turn on its own (background_drain) and only announces it at

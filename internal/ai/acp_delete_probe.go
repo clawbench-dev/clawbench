@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"clawbench/internal/model"
 )
 
 // ---------------------------------------------------------------------------
@@ -68,8 +70,40 @@ func probeDeleteSession(ctx context.Context, conn *ACPConn) (confirmed, answered
 // runs on the session-creation path, so a slow agent would otherwise add its
 // own timeout to every first turn; and a spawn that dies before the probe
 // finishes simply yields answered=false, which records nothing.
+// backendDeleteWithoutAdvertising reports whether a backend implements
+// session/delete WITHOUT advertising it (CodeBuddy today). It is a variable so
+// unit tests can supply the backend fact without importing the backend
+// packages, which would create an import cycle.
+var backendDeleteWithoutAdvertising = func(backend string) bool {
+	spec := model.FindSpecByBackend(backend)
+	return spec != nil && spec.ACPDeleteSession
+}
+
+// SetBackendDeleteWithoutAdvertisingForTest replaces the backend fact and
+// returns a restore function.
+func SetBackendDeleteWithoutAdvertisingForTest(fn func(backend string) bool) func() {
+	prev := backendDeleteWithoutAdvertising
+	backendDeleteWithoutAdvertising = fn
+	return func() { backendDeleteWithoutAdvertising = prev }
+}
+
 func refreshDeleteSessionCapability(ctx context.Context, conn *ACPConn, agentID string) {
 	if agentID == "" || conn == nil {
+		return
+	}
+	// Skip the probe when the agent neither advertises session/delete nor is
+	// known to implement it without advertising. Sending the method to an agent
+	// that does not implement it can kill its process: mimo answers -32601 and
+	// then dies with an empty stderr, taking the session's first turn with it.
+	// CodeBuddy is the backend that implements delete without advertising, so
+	// it declares ACPDeleteSession.
+	backend := ""
+	if conn.agent != nil {
+		backend = conn.agent.Backend
+	}
+	if !GetAgentCapabilityRegistry().GetDeleteSession(agentID) && !backendDeleteWithoutAdvertising(backend) {
+		slog.Debug("acp: skipping session/delete probe, agent does not advertise it",
+			"agent_id", agentID, "backend", backend)
 		return
 	}
 	go func() {

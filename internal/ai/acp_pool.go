@@ -1708,6 +1708,44 @@ func (c *ACPConn) probeDeleteSessionCall(ctx context.Context, sid string) error 
 	return err
 }
 
+// probeForkSessionCall issues the capability probe's session/fork against a
+// real session and returns the id of the session it created (empty when the
+// agent answered without one).
+//
+// A real id is required: a made-up id cannot distinguish an implementation from
+// a registered stub (see acp_fork_probe.go). The caller passes the session
+// session/new just returned, so the source is brand new and empty, and deletes
+// the fork afterwards.
+func (c *ACPConn) probeForkSessionCall(ctx context.Context, sid string) (string, error) {
+	raw, err := c.CallRaw(ctx, "session/fork", map[string]any{
+		"sessionId": sid,
+		// The request schema marks cwd required. Send the session's own cwd so
+		// an agent that validates params still reaches its real handler.
+		"cwd": c.probeCwd(),
+	})
+	if err != nil {
+		return "", err
+	}
+	var resp struct {
+		SessionID string `json:"sessionId"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &resp)
+	}
+	return resp.SessionID, nil
+}
+
+// probeCwd returns a workspace path to send with probe requests that require
+// one, or "/" when none is known.
+//
+// cwd is documented on ACPConn as immutable, so it is read without c.mu.
+func (c *ACPConn) probeCwd() string {
+	if c.cwd == "" {
+		return "/"
+	}
+	return c.cwd
+}
+
 // CallExtension sends a documented ACP extension method (name starts with "_")
 // over the SDK's own connection. Same liveness rules as CallRaw.
 func (c *ACPConn) CallExtension(ctx context.Context, method string, params any) (json.RawMessage, error) {

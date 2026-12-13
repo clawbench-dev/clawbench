@@ -21,6 +21,13 @@ type BackendSpec struct {
 	ThinkingEffortLevels []string // supported thinking effort levels, e.g. ["low","medium","high"]; nil = not supported
 	AcpCommand           string   // ACP spawn command for acp-stdio transport, e.g. "kimi --acp"; empty = no ACP support
 	ACPLoadSession       bool     // whether the ACP agent truly supports LoadSession (overrides ACP Initialize report)
+	// ACPDeleteSession marks an agent that implements session/delete WITHOUT
+	// advertising it. The delete probe exists because CodeBuddy does exactly
+	// that (issue #707); for every other agent the probe is skipped when the
+	// advertisement is absent, because sending the method to an agent that does
+	// not implement it can kill its process (measured on mimo, which answers
+	// -32601 and then dies).
+	ACPDeleteSession bool
 	// ACPMCPHTTPUnadvertised marks a backend that accepts HTTP MCP servers in
 	// session/new, session/load and session/resume but does NOT advertise
 	// mcpCapabilities.http in its InitializeResponse (e.g. agy acp 1.5.x).

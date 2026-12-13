@@ -768,6 +768,8 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 		acp_mcp_sse BOOLEAN NOT NULL DEFAULT false,
 		acp_delete_session_probed BOOLEAN NOT NULL DEFAULT false,
 		acp_delete_session_confirmed BOOLEAN NOT NULL DEFAULT false,
+		acp_fork_session_probed BOOLEAN NOT NULL DEFAULT false,
+		acp_fork_session_confirmed BOOLEAN NOT NULL DEFAULT false,
 		updated_at DATETIME
 	)`)
 	require.NoError(t, err)

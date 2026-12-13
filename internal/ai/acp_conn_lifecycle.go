@@ -436,6 +436,15 @@ func (c *ACPConn) createSessionLocked(ctx context.Context, cwd string, want conn
 	// value can only be written after session/new and resets with each new
 	// session, so the backend's declared defaults are applied here.
 	c.applyInitialConfigOptionsLocked(ctx, sessResp.ConfigOptions)
+
+	// Learn whether session/fork actually works. It runs HERE, not after
+	// Initialize, because the probe forks a REAL session: a made-up id cannot
+	// tell an implementation from a registered stub (kimi 1.46.0 answers
+	// -32603 NotImplementedError for both). A brand-new session is the cheapest
+	// real one, and the probe deletes the fork it creates.
+	if c.agent != nil && c.agent.ID != "" {
+		refreshForkSessionCapability(ctx, c, c.agent.ID, c.acpSID)
+	}
 	return true, nil
 }
 
@@ -1375,6 +1384,10 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		reg := GetAgentCapabilityRegistry()
 		listSessions := initResp.AgentCapabilities.SessionCapabilities.List != nil
 		deleteSession := initResp.AgentCapabilities.SessionCapabilities.Delete != nil
+		// session/fork is an UNSTABLE capability field: some agents implement the
+		// method and never advertise it. Record the advertisement anyway (it is
+		// the pre-probe answer on a fresh install) and let the probe settle it.
+		forkSession := initResp.AgentCapabilities.SessionCapabilities.Fork != nil
 		// MCP transports. stdio is mandatory in the spec and never advertised;
 		// http/sse are optional and MUST gate what we send — codex-acp throws
 		// invalidRequest for an sse server it does not support, which fails the
@@ -1388,12 +1401,14 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		mcpSSE := initResp.AgentCapabilities.McpCapabilities.Sse
 		reg.UpdateListSessions(c.agent.ID, listSessions)
 		reg.UpdateDeleteSession(c.agent.ID, deleteSession)
+		reg.UpdateForkSession(c.agent.ID, forkSession)
 		reg.UpdateMCPCapabilities(c.agent.ID, mcpHTTP, mcpSSE)
 		slog.Info("acp conn: extracted capabilities from Initialize",
 			"agent_id", c.agent.ID,
 			"loadSession", "skipped (use BackendSpec)",
 			"listSessions", listSessions,
 			"deleteSession", deleteSession,
+			"forkSession", forkSession,
 			"mcpHTTP", mcpHTTP,
 			"mcpSSE", mcpSSE)
 	}

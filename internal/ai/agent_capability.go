@@ -83,6 +83,27 @@ type AgentCapability struct {
 	// DeleteSessionProbed marks that the probe produced an answer, so a probe
 	// that could not reach the agent does not discard a previously known true.
 	DeleteSessionProbed *bool
+	// ForkSession is the ADVERTISED SessionCapabilities.Fork from ACP
+	// Initialize (nil = not yet set). Only half the answer — see
+	// ForkSessionConfirmed.
+	ForkSession *bool
+	// ForkSessionConfirmed is whether session/fork actually WORKS.
+	//
+	// Why it matters: a forked session keeps the parent's prompt prefix, so the
+	// provider cache still applies and a replay of the conversation is nearly
+	// free. An agent with no real fork forces ClawBench to re-inject history as
+	// text (service/fork_context.go), paying full input price for every byte.
+	// Callers deciding whether a background pass is cheap must gate on THIS
+	// value, not on the advertisement: sessionCapabilities.fork is an UNSTABLE
+	// field that agents omit while implementing the method, and others advertise
+	// while answering -32601.
+	//
+	// A false from the probe only counts as an answer when ForkSessionProbed is
+	// set: "the agent answered method not found" (-32601) is a fact, while "our
+	// request never reached it" says nothing and must not lock the feature off.
+	ForkSessionConfirmed *bool
+	// ForkSessionProbed marks that the fork probe produced an answer.
+	ForkSessionProbed *bool
 	// McpHTTP / McpSSE are AgentCapabilities.McpCapabilities from ACP
 	// Initialize. stdio is mandatory in the spec and never advertised, so it
 	// has no flag. Sending http/sse to an agent that did not advertise them is
@@ -165,6 +186,8 @@ func (c *AgentCapability) HasData() bool {
 		c.ListSessions != nil ||
 		c.DeleteSession != nil ||
 		c.DeleteSessionConfirmed != nil ||
+		c.ForkSession != nil ||
+		c.ForkSessionConfirmed != nil ||
 		c.McpHTTP != nil ||
 		c.McpSSE != nil ||
 		len(c.AvailableOptions) > 0
@@ -338,6 +361,9 @@ func (r *AgentCapabilityRegistry) merge(agentID string, src *AgentCapability) {
 	overlayBool(&existing.DeleteSession, src.DeleteSession)
 	overlayBool(&existing.DeleteSessionConfirmed, src.DeleteSessionConfirmed)
 	overlayBool(&existing.DeleteSessionProbed, src.DeleteSessionProbed)
+	overlayBool(&existing.ForkSession, src.ForkSession)
+	overlayBool(&existing.ForkSessionConfirmed, src.ForkSessionConfirmed)
+	overlayBool(&existing.ForkSessionProbed, src.ForkSessionProbed)
 	overlayBool(&existing.McpHTTP, src.McpHTTP)
 	overlayBool(&existing.McpSSE, src.McpSSE)
 	if len(src.AvailableOptions) > 0 {
@@ -539,6 +565,10 @@ func carryAccumulatedCapabilities(existing, next *AgentCapability) {
 	if next.DeleteSessionProbed == nil {
 		next.DeleteSessionProbed = existing.DeleteSessionProbed
 		next.DeleteSessionConfirmed = existing.DeleteSessionConfirmed
+	}
+	if next.ForkSessionProbed == nil {
+		next.ForkSessionProbed = existing.ForkSessionProbed
+		next.ForkSessionConfirmed = existing.ForkSessionConfirmed
 	}
 }
 
@@ -879,6 +909,64 @@ func (r *AgentCapabilityRegistry) GetDeleteSession(agentID string) bool {
 		return *agentCap.DeleteSessionConfirmed
 	}
 	return agentCap.DeleteSession != nil && *agentCap.DeleteSession
+}
+
+// UpdateForkSession updates the ADVERTISED SessionCapabilities.Fork flag.
+func (r *AgentCapabilityRegistry) UpdateForkSession(agentID string, val bool) {
+	r.Update(agentID, &AgentCapability{ForkSession: &val})
+}
+
+// RecordForkSessionProbe stores the outcome of the session/fork probe.
+// confirmed=true means the agent answered the request (it took the call and
+// rejected the bogus session id, or forked); false means the method itself is
+// unavailable (-32601). answered=false (our request never reached the agent)
+// records nothing — it says nothing about the method.
+//
+// GetForkSession gates on the CONFIRMED value, not the advertisement: several
+// agents implement session/fork without advertising the unstable
+// sessionCapabilities.fork field.
+func (r *AgentCapabilityRegistry) RecordForkSessionProbe(agentID string, confirmed, answered bool) {
+	if !answered {
+		return
+	}
+	r.Update(agentID, &AgentCapability{ForkSessionConfirmed: &confirmed, ForkSessionProbed: &answered})
+}
+
+// GetForkSession returns whether the agent supports session/fork.
+//
+// Probed fact first, advertisement second — the same rule as GetDeleteSession.
+// The advertisement is the pre-probe answer on a fresh install, where an agent
+// that DOES advertise the capability must not lose it before the probe lands.
+func (r *AgentCapabilityRegistry) GetForkSession(agentID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	agentCap, ok := r.caps[agentID]
+	if !ok || agentCap == nil {
+		return false
+	}
+	if agentCap.ForkSessionProbed != nil && *agentCap.ForkSessionProbed &&
+		agentCap.ForkSessionConfirmed != nil {
+		return *agentCap.ForkSessionConfirmed
+	}
+	return agentCap.ForkSession != nil && *agentCap.ForkSession
+}
+
+// GetForkSessionProbed reports whether the fork capability has been settled by
+// an actual probe.
+//
+// It deliberately does NOT count an advertisement: the whole point of the probe
+// is that sessionCapabilities.fork is unreliable in both directions (agents
+// omit it while implementing the method, and others advertise without
+// implementing it). Callers that must distinguish "known false" from "not
+// measured yet" read this, not GetForkSession.
+func (r *AgentCapabilityRegistry) GetForkSessionProbed(agentID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	agentCap, ok := r.caps[agentID]
+	if !ok || agentCap == nil {
+		return false
+	}
+	return agentCap.ForkSessionProbed != nil && *agentCap.ForkSessionProbed
 }
 
 // HasAvailableModes checks whether an agent has available modes in the registry.
@@ -1369,6 +1457,13 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 	if agentCap.DeleteSessionConfirmed != nil {
 		deleteConfirmed = *agentCap.DeleteSessionConfirmed
 	}
+	var forkProbed, forkConfirmed bool
+	if agentCap.ForkSessionProbed != nil {
+		forkProbed = *agentCap.ForkSessionProbed
+	}
+	if agentCap.ForkSessionConfirmed != nil {
+		forkConfirmed = *agentCap.ForkSessionConfirmed
+	}
 
 	_, err := db.Exec(`
 		UPDATE agents SET
@@ -1384,11 +1479,13 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 			acp_mcp_sse = ?,
 			acp_delete_session_probed = ?,
 			acp_delete_session_confirmed = ?,
+			acp_fork_session_probed = ?,
+			acp_fork_session_confirmed = ?,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		string(modesJSON), string(effortsByModelJSON), string(cmdsJSON), string(modelsJSON), string(extrasByModelJSON), configJSON,
 		loadSessionVal, listSessionsVal, mcpHTTPVal, mcpSSEVal,
-		deleteProbed, deleteConfirmed, agentID)
+		deleteProbed, deleteConfirmed, forkProbed, forkConfirmed, agentID)
 	return err
 }
 
@@ -1407,7 +1504,8 @@ func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 		       acp_thinking_efforts_by_model,
 		       acp_available_commands, acp_available_models, acp_extra_config_options, acp_config_options,
 		       acp_load_session, acp_list_sessions, acp_mcp_http, acp_mcp_sse,
-		       acp_delete_session_probed, acp_delete_session_confirmed
+		       acp_delete_session_probed, acp_delete_session_confirmed,
+		       acp_fork_session_probed, acp_fork_session_confirmed
 		FROM agents
 	`)
 	if err != nil {
@@ -1423,7 +1521,8 @@ func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 		var row capabilityRow
 		if err := rows.Scan(&row.agentID, &row.modes, &row.effortsByModel, &row.commands,
 			&row.models, &row.extrasByModel, &row.config, &row.loadSession, &row.listSessions,
-			&row.mcpHTTP, &row.mcpSSE, &row.deleteProbed, &row.deleteConfirmed); err != nil {
+			&row.mcpHTTP, &row.mcpSSE, &row.deleteProbed, &row.deleteConfirmed,
+			&row.forkProbed, &row.forkConfirmed); err != nil {
 			slog.Warn("failed to scan agent capability row", "error", err)
 			continue
 		}
@@ -1459,6 +1558,8 @@ type capabilityRow struct {
 	mcpSSE          bool
 	deleteProbed    bool
 	deleteConfirmed bool
+	forkProbed      bool
+	forkConfirmed   bool
 }
 
 // toCapability decodes the JSON columns. An unparseable column is skipped rather
@@ -1476,6 +1577,8 @@ func (row *capabilityRow) toCapability() *AgentCapability {
 		McpSSE:                    &row.mcpSSE,
 		DeleteSessionProbed:       &row.deleteProbed,
 		DeleteSessionConfirmed:    &row.deleteConfirmed,
+		ForkSessionProbed:         &row.forkProbed,
+		ForkSessionConfirmed:      &row.forkConfirmed,
 	}
 	if row.config != "" {
 		var config ConfigOptionState

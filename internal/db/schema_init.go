@@ -2562,6 +2562,22 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: persist the probe result for session/fork. sessionCapabilities.fork
+	// is an UNSTABLE field that agents omit while implementing the method (and
+	// sometimes advertise without implementing it), so the advertisement alone
+	// cannot answer it. The answer is cached per AGENT, so it must survive a
+	// restart — otherwise every launch re-probes and the cost-aware callers see
+	// "unknown" until the first session runs.
+	for _, col := range []string{"acp_fork_session_probed", "acp_fork_session_confirmed"} {
+		var has int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
+		if has == 0 {
+			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
+				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
+			}
+		}
+	}
+
 	// Migrate: per-agent MCP policy. Stores only WHICH global servers the agent
 	// may use ({"mode":"all"|"none"|"selected","names":[...]}); the server
 	// definitions live in config.yaml so API keys stay in one place.
