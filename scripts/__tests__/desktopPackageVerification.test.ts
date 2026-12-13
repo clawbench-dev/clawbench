@@ -38,9 +38,16 @@ function makeZip(name: string, entries: Record<string, string>): string {
   return out
 }
 
-function runVerify(mode: 'thin' | 'integrated' | 'executable', ...zips: string[]) {
+function runVerify(
+  mode: 'thin' | 'integrated' | 'executable',
+  zips: string[],
+  env?: NodeJS.ProcessEnv,
+) {
   try {
-    return { ok: true, out: execFileSync('bash', [verify, mode, ...zips], { encoding: 'utf8', stdio: 'pipe' }) }
+    return {
+      ok: true,
+      out: execFileSync('bash', [verify, mode, ...zips], { encoding: 'utf8', stdio: 'pipe', env }),
+    }
   } catch (err) {
     const e = err as { status: number; stderr: string }
     return { ok: false, status: e.status, err: e.stderr }
@@ -64,11 +71,11 @@ afterAll(() => {
 describe('verify-desktop-package', () => {
   it('accepts a thin package and rejects one carrying a server', () => {
     const good = makeZip('thin-good', shellEntries)
-    expect(runVerify('thin', good).ok).toBe(true)
+    expect(runVerify('thin', [good]).ok).toBe(true)
 
     // The exact shape of the v0.152.0 Windows thin package.
     const dirty = makeZip('thin-dirty', { ...shellEntries, 'server/clawbench.exe': 'srv' })
-    const result = runVerify('thin', dirty)
+    const result = runVerify('thin', [dirty])
     expect(result.ok).toBe(false)
     expect(result.err).toContain('must not embed one')
   })
@@ -77,23 +84,23 @@ describe('verify-desktop-package', () => {
     // electron-builder's extraResources placement. A name-based check looking
     // only for `server/` at the root would wave this through.
     const dirty = makeZip('thin-nested', { ...shellEntries, 'resources/server/clawbench.exe': 'srv' })
-    expect(runVerify('thin', dirty).ok).toBe(false)
+    expect(runVerify('thin', [dirty]).ok).toBe(false)
   })
 
   it('accepts both server placements and rejects a misplaced one', () => {
     // Windows / Linux: next to the executable.
-    expect(runVerify('integrated', makeZip('int-root', { ...shellEntries, 'server/clawbench.exe': 'srv' })).ok).toBe(true)
+    expect(runVerify('integrated', [makeZip('int-root', { ...shellEntries, 'server/clawbench.exe': 'srv' })]).ok).toBe(true)
     // macOS: beside the signed bundle, one directory in.
     expect(
-      runVerify('integrated', makeZip('int-mac', { ...shellEntries, 'mac-arm64/server/clawbench': 'srv' })).ok,
+      runVerify('integrated', [makeZip('int-mac', { ...shellEntries, 'mac-arm64/server/clawbench': 'srv' })]).ok,
     ).toBe(true)
 
-    const misplaced = runVerify('integrated', makeZip('int-bad', { ...shellEntries, 'resources/server/clawbench.exe': 'srv' }))
+    const misplaced = runVerify('integrated', [makeZip('int-bad', { ...shellEntries, 'resources/server/clawbench.exe': 'srv' })])
     expect(misplaced.ok).toBe(false)
     expect(misplaced.err).toContain('resources/')
 
     // No binary at all: a `server/` directory entry is not a shipped server.
-    const missing = runVerify('integrated', makeZip('int-missing', { ...shellEntries, 'server/': '' }))
+    const missing = runVerify('integrated', [makeZip('int-missing', { ...shellEntries, 'server/': '' })])
     expect(missing.ok).toBe(false)
   })
 
@@ -110,7 +117,7 @@ describe('verify-desktop-package', () => {
     // the SIGPIPE every time, 400 does not, which is why the shipped scripts
     // looked fine.
     for (let i = 0; i < 2000; i++) entries[`mac-arm64/clawbench-desktop.app/Contents/Frameworks/f${i}`] = 'x'
-    const result = runVerify('integrated', makeZip('int-mac-big', entries))
+    const result = runVerify('integrated', [makeZip('int-mac-big', entries)])
     expect(result.err ?? '').not.toContain('Broken pipe')
     expect(result.ok).toBe(true)
   })
@@ -123,34 +130,51 @@ describe('verify-desktop-package', () => {
     // the npm publish was skipped with it.
     const entries: Record<string, string> = { ...shellEntries }
     for (let i = 0; i < 50; i++) entries[`locales/f${i}.pak`] = 'x'
-    const result = runVerify('executable', makeZip('exe-many', entries))
+    const result = runVerify('executable', [makeZip('exe-many', entries)])
     expect(result.ok, result.err).toBe(true)
   })
 
   it('rejects a package whose executable is not at the archive root', () => {
     // The name is present, just in the wrong place: a substring match would
     // pass it, which is why the check is anchored to line boundaries.
-    const nested = runVerify(
-      'executable',
+    const nested = runVerify('executable', [
       makeZip('exe-nested', { 'win-unpacked/clawbench-desktop.exe': 'app', 'resources/app.asar': 'asar' }),
-    )
+    ])
     expect(nested.ok).toBe(false)
     expect(nested.err).toContain('no desktop executable')
 
-    const missing = runVerify('executable', makeZip('exe-missing', { 'resources/app.asar': 'asar' }))
+    const missing = runVerify('executable', [makeZip('exe-missing', { 'resources/app.asar': 'asar' })])
     expect(missing.ok).toBe(false)
   })
 
   it('rejects payload artifacts in the executable package', () => {
-    const dirty = runVerify('executable', makeZip('exe-payload', { ...shellEntries, 'payload/x': 'x' }))
+    const dirty = runVerify('executable', [makeZip('exe-payload', { ...shellEntries, 'payload/x': 'x' })])
     expect(dirty.ok).toBe(false)
     expect(dirty.err).toContain('payload')
+  })
+
+  it('tolerates CRLF from a native python on Windows', () => {
+    // v0.154.2: the same check passed on macOS and failed on Windows. The
+    // runner's python is a native build, so `print()` writes CRLF and every
+    // entry ends with `\r`; the line-boundary patterns then never match. Shim
+    // python3 to emit exactly that, and the package must still be accepted.
+    const shim = join(work, 'bin-crlf')
+    mkdirSync(shim, { recursive: true })
+    writeFileSync(
+      join(shim, 'python3'),
+      "#!/bin/sh\nprintf 'clawbench-desktop.exe\\r\\nresources/app.asar\\r\\n'\n",
+      { mode: 0o755 },
+    )
+    const zip = makeZip('exe-crlf', shellEntries)
+    const result = runVerify('executable', [zip], { ...process.env, PATH: `${shim}:${process.env.PATH}` })
+    expect(result.err ?? '').not.toContain('no desktop executable')
+    expect(result.ok).toBe(true)
   })
 
   it('checks every package it is given, not just the first', () => {
     const good = makeZip('multi-good', shellEntries)
     const dirty = makeZip('multi-dirty', { ...shellEntries, 'server/clawbench.exe': 'srv' })
-    expect(runVerify('thin', good, dirty).ok).toBe(false)
+    expect(runVerify('thin', [good, dirty]).ok).toBe(false)
   })
 })
 
