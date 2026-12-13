@@ -312,8 +312,13 @@ const maxInjectedDescription = 200
 //
 // The table carries the SKILL.md path because a skill injected from another
 // agent's directory is not something the target agent can discover on its own
-// — it needs the path to read it.
-func BuildSystemPromptSection(skills []Skill) string {
+// — it needs a way to read it.
+//
+// That way differs per backend, so the instruction is parameterized rather than
+// hard-coded: the built-in agent has the skill_read tool (whose whole point is
+// that it ignores the file sandbox), while an external CLI has no such tool and
+// reads the path with whatever file tool it ships.
+func BuildSystemPromptSection(skills []Skill, hasSkillTool bool) string {
 	if len(skills) == 0 {
 		return ""
 	}
@@ -322,7 +327,11 @@ func BuildSystemPromptSection(skills []Skill) string {
 	b.WriteString("## Available Skills\n\n")
 	b.WriteString("The following skills are available in your environment. ")
 	b.WriteString("When a skill's description matches the current task, ")
-	b.WriteString("read its SKILL.md at the given path and follow its instructions.\n\n")
+	if hasSkillTool {
+		b.WriteString("read it with the skill_read tool (pass the name) and follow its instructions.\n\n")
+	} else {
+		b.WriteString("read its SKILL.md at the given path and follow its instructions.\n\n")
+	}
 	b.WriteString("| Skill | Description | Path |\n")
 	b.WriteString("|-------|-------------|------|\n")
 	for _, s := range skills {

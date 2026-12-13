@@ -60,6 +60,17 @@ type Spec struct {
 	// A sub-agent inherits them (childSpec copies Spec), which is intended: a
 	// delegated task often needs the same external tools.
 	ExtraTools []tools.Tool
+	// Skills supplies the skills this agent may use, for the skill_list /
+	// skill_read tools. Nil means "this run has no skill source": those tools
+	// are then not declared at all.
+	//
+	// It is a lookup (not a slice) so a skill installed or git-synced mid-turn
+	// appears on the next call, exactly as the injected table does.
+	//
+	// The tools built from it are NOT gated on Policy: reading a skill the user
+	// ticked must keep working when the file tools are confined, which is why
+	// they exist instead of pointing the model at read.
+	Skills tools.SkillLookup
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -817,6 +828,20 @@ func (r *runner) buildTools() {
 	if r.canDelegate() {
 		r.toolList = append(r.toolList, &taskTool{r: r})
 	}
+	// Skill tools. Deliberately OUTSIDE the capability check above: a ticked
+	// skill must stay readable in a sandboxed turn, which is the whole reason
+	// these exist (pointing the model at `read` made the work-dir fence refuse
+	// every skill outside the project). They are listed last so the prompt
+	// shows the general file tools first.
+	//
+	// Only registered when the caller wired a lookup: a run that has no skill
+	// source (a sub-agent of an agent with no skills, a bare unit test) would
+	// otherwise advertise two tools that can only ever answer "nothing".
+	if r.spec.Skills != nil {
+		r.toolList = append(r.toolList, tools.SkillListTool{Lookup: r.spec.Skills})
+		r.toolList = append(r.toolList, tools.SkillReadTool{Lookup: r.spec.Skills})
+	}
+
 	// Caller-supplied tools come last. A name that already exists is dropped
 	// rather than appended: providers reject duplicate declarations, and the
 	// built-in tool is the one whose behavior this package guarantees.

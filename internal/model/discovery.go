@@ -137,6 +137,19 @@ type BackendSpec struct {
 	// binary/package for "SKILL.md" or "available_skills", and confirm the
 	// transport ClawBench uses (an agent's ACP command) shares that code path.
 	AutoLoadsNativeSkills bool
+	// HostsSkillTools is true when the backend ships skill_list / skill_read, so
+	// the prompt must tell the model to open a skill BY NAME with that tool
+	// instead of fetching the SKILL.md path with its file tools.
+	//
+	// Those tools ignore the work-dir fence, which is what makes a ticked skill
+	// readable in a sandboxed turn. Naming the wrong access method for a backend
+	// is silent: the model follows the instruction it was given, the sandbox
+	// refuses the path, and every ticked skill stops working.
+	//
+	// True only for the built-in agent today (internal/agentcore/tools/skill.go).
+	// An external CLI's file tools are its own, so for those the path stays the
+	// only way in and this must stay false.
+	HostsSkillTools bool
 
 	// Builtin marks a backend whose tools are implemented by ClawBench itself
 	// rather than by an external CLI. Such a backend has no install command, no

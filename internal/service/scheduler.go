@@ -1589,6 +1589,12 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		SessionID:          sessionID,
 		ClawbenchSessionID: sessionID,
 		WorkDir:            projectPath,
+		// Same root AppendSkillsSection already used for this task's prompt
+		// table above. Without it the built-in agent's skill_list/skill_read
+		// would see GLOBAL skills only, so a task scoped to a project would be
+		// told about a project skill it cannot open — the exact drift this
+		// field exists to prevent.
+		ProjectPath:        projectPath,
 		SystemPrompt:       systemPrompt,
 		Model:              effectiveModel,
 		AgentID:            task.AgentID,

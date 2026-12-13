@@ -463,7 +463,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// req.Message and prepended after the file path prefixes so the AI sees
 	// both. A message with no resolvable skill is returned unchanged, read here
 	// as "no injection".
-	injected := processSkillCommand(req.Message, projectPath)
+	injected := processSkillCommand(req.Message, projectPath, agentReadsSkillsByTool(req.AgentID))
 	if injected != req.Message {
 		prompt = injected + "\n\n" + prompt
 	}
@@ -1274,7 +1274,7 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 
 	// User-message injection for queued messages (same logic as the primary
 	// message path): only the explicit "#skill" reference remains.
-	injected := processSkillCommand(qMsg.Text, projectPath)
+	injected := processSkillCommand(qMsg.Text, projectPath, agentReadsSkillsByTool(agentID))
 	if injected != qMsg.Text {
 		prompt = injected + "\n\n" + prompt
 	}

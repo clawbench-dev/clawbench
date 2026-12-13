@@ -9,9 +9,17 @@ import (
 
 // ChatRequest represents a request to the AI backend
 type ChatRequest struct {
-	Prompt         string
-	SessionID      string
-	WorkDir        string
+	Prompt    string
+	SessionID string
+	WorkDir   string
+	// ProjectPath is the session's project root. WorkDir is the same directory
+	// for a normal turn but can be a subdirectory (a session started in
+	// "src/"), and project-scoped skills hang off the ROOT — so the skill tools
+	// need the root, not the working directory.
+	//
+	// Empty means no project is known; the skill tools then see global skills
+	// only, which is the same table the system prompt got.
+	ProjectPath    string
 	SystemPrompt   string
 	Model          string // per-request model override (empty = use global default)
 	AgentID        string // agent ID for logging and persistence

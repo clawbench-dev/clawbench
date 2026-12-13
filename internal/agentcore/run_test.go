@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/model"
+	"clawbench/internal/skill"
 )
 
 // scriptedClient is a model stub that replays a fixed sequence of rounds.
@@ -1104,5 +1105,47 @@ func TestRun_ReplaysThinkingWithToolCalls(t *testing.T) {
 	}
 	if found.Text != "need the file" || found.Signature != "sig-1" {
 		t.Fatalf("thinking = %+v, want text and signature preserved", *found)
+	}
+}
+
+// TestRun_SkillToolsIgnoreTheCapabilitySet pins the wiring that makes a
+// sandboxed agent still usable: skill_list/skill_read are declared from
+// Spec.Skills, NOT from Policy. An agent with every capability switched off must
+// still be offered them, because a ticked skill is not a file permission.
+//
+// The mirror case is just as important: a run with no skill source declares
+// neither tool, so a bare unit-test agent is not handed two dead tools.
+func TestRun_SkillToolsIgnoreTheCapabilitySet(t *testing.T) {
+	lookup := func() []skill.Skill { return nil }
+
+	withSkills := &scriptedClient{rounds: []func(llm.Request) []llm.Event{textRound("ok")}}
+	_, _ = collect(t, Run(context.Background(), Spec{
+		Client: withSkills, Prompt: "hi", WorkDir: t.TempDir(),
+		Policy: model.ToolPolicy{}, // no capabilities at all
+		Skills: lookup,
+	}))
+	names := toolNames(withSkills.request(0).Tools)
+	for _, want := range []string{"skill_list", "skill_read"} {
+		if !contains(names, want) {
+			t.Fatalf("an agent with no capabilities must still be offered %q, got %v", want, names)
+		}
+	}
+	// And nothing else: the capability set is still empty.
+	for _, denied := range []string{"read", "write", "bash"} {
+		if contains(names, denied) {
+			t.Fatalf("%q must not be granted by the skill lookup, got %v", denied, names)
+		}
+	}
+
+	without := &scriptedClient{rounds: []func(llm.Request) []llm.Event{textRound("ok")}}
+	_, _ = collect(t, Run(context.Background(), Spec{
+		Client: without, Prompt: "hi", WorkDir: t.TempDir(),
+		Policy: model.ToolPolicy{Allow: []string{model.CapFSRead}},
+	}))
+	names = toolNames(without.request(0).Tools)
+	for _, absent := range []string{"skill_list", "skill_read"} {
+		if contains(names, absent) {
+			t.Fatalf("a run with no skill source must not declare %q, got %v", absent, names)
+		}
 	}
 }

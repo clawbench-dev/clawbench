@@ -122,7 +122,7 @@ func writeHandlerSkill(t *testing.T, dir, folder string) {
 func TestProcessSkillCommand_InjectsPath(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	result := processSkillCommand("#pdf summarize the doc", "/project")
+	result := processSkillCommand("#pdf summarize the doc", "/project", false)
 	assert.Contains(t, result, "pdf")
 	assert.Contains(t, result, "SKILL.md")
 	assert.Contains(t, result, filepath.Join("pdf", "SKILL.md"),
@@ -137,7 +137,7 @@ func TestProcessSkillCommand_InjectsPath(t *testing.T) {
 func TestProcessSkillCommand_MidMessageReference(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	result := processSkillCommand("please summarize the attached file #pdf", "/project")
+	result := processSkillCommand("please summarize the attached file #pdf", "/project", false)
 	assert.Contains(t, result, filepath.Join("pdf", "SKILL.md"),
 		"a mid-message reference must inject like a leading one")
 	assert.NotContains(t, result, "please summarize the attached file #pdf")
@@ -149,7 +149,7 @@ func TestProcessSkillCommand_MidMessageReference(t *testing.T) {
 func TestProcessSkillCommand_MultipleReferences(t *testing.T) {
 	setupSkillForHandler(t, "pdf", "web-search")
 
-	result := processSkillCommand("use #pdf and #web-search on this", "/project")
+	result := processSkillCommand("use #pdf and #web-search on this", "/project", false)
 	assert.Contains(t, result, filepath.Join("pdf", "SKILL.md"))
 	assert.Contains(t, result, filepath.Join("web-search", "SKILL.md"))
 	assert.Equal(t, 2, strings.Count(result, "explicitly selected the skill"),
@@ -161,7 +161,7 @@ func TestProcessSkillCommand_MultipleReferences(t *testing.T) {
 func TestProcessSkillCommand_DuplicateReferenceInjectedOnce(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	result := processSkillCommand("#pdf do it, and also #pdf again", "/project")
+	result := processSkillCommand("#pdf do it, and also #pdf again", "/project", false)
 	assert.Equal(t, 1, strings.Count(result, "explicitly selected the skill"))
 }
 
@@ -171,7 +171,7 @@ func TestProcessSkillCommand_DuplicateReferenceInjectedOnce(t *testing.T) {
 func TestProcessSkillCommand_MixedKnownAndUnknown(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	result := processSkillCommand("#pdf fix issue #12", "/project")
+	result := processSkillCommand("#pdf fix issue #12", "/project", false)
 	assert.Contains(t, result, filepath.Join("pdf", "SKILL.md"))
 	assert.Equal(t, 1, strings.Count(result, "explicitly selected the skill"))
 }
@@ -183,7 +183,7 @@ func TestProcessSkillCommand_TrailingPunctuation(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
 	for _, msg := range []string{"use #pdf, thanks", "use #pdf.", "用 #pdf。", "use #pdf!"} {
-		result := processSkillCommand(msg, "/project")
+		result := processSkillCommand(msg, "/project", false)
 		assert.Contains(t, result, filepath.Join("pdf", "SKILL.md"), "msg %q", msg)
 	}
 }
@@ -192,7 +192,7 @@ func TestProcessSkillCommand_UnknownNameUnchanged(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
 	msg := "#nope do something"
-	assert.Equal(t, msg, processSkillCommand(msg, "/project"),
+	assert.Equal(t, msg, processSkillCommand(msg, "/project", false),
 		"an unknown skill name must fall through to a normal message")
 }
 
@@ -205,7 +205,7 @@ func TestProcessSkillCommand_ProseHashUnchanged(t *testing.T) {
 		"C# is a language",
 		"use#pdf",
 	} {
-		assert.Equal(t, msg, processSkillCommand(msg, "/project"),
+		assert.Equal(t, msg, processSkillCommand(msg, "/project", false),
 			"prose hash must not inject: %q", msg)
 	}
 }
@@ -217,26 +217,80 @@ func TestProcessSkillCommand_ProseHashUnchanged(t *testing.T) {
 func TestProcessSkillCommand_RendersAndLeavesPlainAlone(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
 
-	got := processSkillCommand("#pdf do it", "/project")
+	got := processSkillCommand("#pdf do it", "/project", false)
 	assert.Contains(t, got, filepath.Join("pdf", "SKILL.md"))
 
-	got = processSkillCommand("do it #pdf", "/project")
+	got = processSkillCommand("do it #pdf", "/project", false)
 	assert.Contains(t, got, filepath.Join("pdf", "SKILL.md"))
 
 	// A plain message is returned unchanged (the caller reads this as no
 	// injection).
-	assert.Equal(t, "hello", processSkillCommand("hello", "/project"))
+	assert.Equal(t, "hello", processSkillCommand("hello", "/project", false))
 }
 
 // RenderSkillInjection is the service-facing wrapper; it must match the direct
 // renderer and accept (and ignore) sessionID.
-func TestRenderSkillInjection_MatchesDirect(t *testing.T) {
+// TestRenderSkillInjection_FollowsTheSessionAgent pins the service-layer seam.
+//
+// It used to hard-code "external backend" wording, which meant every built-in
+// agent turn on a non-HTTP path (idle-session enqueue, queue reaper, IM push,
+// restart resume) was still told to fetch a SKILL.md path with `read` — the one
+// instruction the work-dir fence refuses. The session id is now actually read.
+func TestRenderSkillInjection_FollowsTheSessionAgent(t *testing.T) {
 	setupSkillForHandler(t, "pdf")
-	got, err := RenderSkillInjection("#pdf do it", "/project", "sess-1")
-	require.NoError(t, err)
-	assert.Equal(t, processSkillCommand("#pdf do it", "/project"), got)
 
+	// No session: there is no agent to look up, so the safe default (path
+	// wording) is used — never a tool the caller's backend might not have.
+	got, err := RenderSkillInjection("#pdf do it", "/project", "")
+	require.NoError(t, err)
+	assert.Equal(t, processSkillCommand("#pdf do it", "/project", false), got)
+
+	// A message with no reference is returned unchanged on every path.
 	plain, err := RenderSkillInjection("hello", "/project", "sess-1")
 	require.NoError(t, err)
 	assert.Equal(t, "hello", plain)
+}
+
+// TestAgentReadsSkillsByTool pins the capability bit lookup, including every
+// way it can miss: an id that names no agent, an empty id, and a backend that
+// does not ship the skill tools. A false positive tells an external CLI to call
+// a tool it does not have; a false negative leaves the built-in agent fetching
+// a path the sandbox refuses.
+func TestAgentReadsSkillsByTool(t *testing.T) {
+	origAgents := model.GetAgentList()
+	origSpecs := model.GetBackendRegistry()
+	t.Cleanup(func() {
+		model.BackendRegistry = origSpecs
+		model.ReplaceAgents(nil, origAgents)
+	})
+	model.BackendRegistry = []model.BackendSpec{
+		{ID: "withskilltools", Backend: "withskilltools", HostsSkillTools: true},
+		{ID: "flag-off", Backend: "flag-off"},
+	}
+	hosted := &model.Agent{ID: "hosted", Backend: "withskilltools"}
+	plain := &model.Agent{ID: "plain-cli", Backend: "flag-off"}
+	model.ReplaceAgents(
+		map[string]*model.Agent{"hosted": hosted, "plain-cli": plain},
+		[]*model.Agent{hosted, plain})
+
+	assert.True(t, agentReadsSkillsByTool("hosted"))
+	assert.False(t, agentReadsSkillsByTool("plain-cli"), "the flag, not the backend name, decides")
+	assert.False(t, agentReadsSkillsByTool(""), "an empty id names no agent")
+	assert.False(t, agentReadsSkillsByTool("does-not-exist"))
+}
+
+// TestProcessSkillCommand_WordingFollowsTheBackend pins that the manual "#name"
+// injection switches templates on the same bit as the automatic table: the
+// user's explicit reference must not send a built-in agent to a path the
+// sandbox refuses.
+func TestProcessSkillCommand_WordingFollowsTheBackend(t *testing.T) {
+	setupSkillForHandler(t, "pdf")
+
+	tooled := processSkillCommand("#pdf do it", "/project", true)
+	assert.Contains(t, tooled, "skill_read", "a backend with the skill tools must be told to use them")
+	assert.NotContains(t, tooled, "at the path below")
+
+	plain := processSkillCommand("#pdf do it", "/project", false)
+	assert.Contains(t, plain, "at the path below", "an external CLI has only the path")
+	assert.NotContains(t, plain, "skill_read")
 }
