@@ -1371,13 +1371,17 @@ async function handleDelete() {
 
 /* Which AI this agent runs on. Same geometry, surface and hairline as the
    SettingsItem rows it sits between, plus a mark and a button the generic row
-   cannot express. */
+   cannot express.
+   Transparent, not --bg-primary: inside a settings card every row drops its own
+   surface (see SettingsCard.vue's `.settings-card__body :deep(.settings-item)`),
+   and this hand-written row sits between those. Painting --bg-primary here made
+   it the one row in the card with a different shade. */
 .settings-agent-detail__backend-row {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-6) var(--space-7);
-  background: var(--bg-primary);
+  background: transparent;
   position: relative;
 }
 
@@ -1406,13 +1410,14 @@ async function handleDelete() {
   flex: 0 0 auto;
 }
 
-/* Stand-in for the backend-reported rows while a switch is being synced. */
+/* Stand-in for the backend-reported rows while a switch is being synced.
+   Transparent for the same reason as the row above. */
 .settings-agent-detail__sync-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-6) var(--space-7);
-  background: var(--bg-primary);
+  background: transparent;
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   position: relative;
