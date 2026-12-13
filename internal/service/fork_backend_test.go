@@ -8,6 +8,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,7 +78,13 @@ func TestForkSession_BackendFork(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, *calls)
 	assert.Equal(t, sessID, gotSource)
-	assert.Equal(t, "/project", gotCwd, "the fork must run in the source project directory")
+	// The fork must run in the source project directory. Compared against the
+	// canonical form, not the literal: the path is normalized on the way in, and
+	// on Windows filepath.Abs("/project") is a drive-rooted path ("D:\project"),
+	// so asserting the literal passes on Unix and fails on Windows for a reason
+	// that has nothing to do with the fork.
+	assert.Equal(t, store.NormalizeProjectPath("/project"), gotCwd,
+		"the fork must run in the source project directory")
 	assert.Equal(t, "acp-forked", service.GetExternalSessionID(newID),
 		"the new session must resume the agent-side fork")
 	assert.True(t, service.IsBackendForkPending(newID),
