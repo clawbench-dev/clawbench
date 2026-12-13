@@ -15,6 +15,7 @@ const backendDisplayNames: Record<string, string> = {
   kimi: 'Kimi',
   mimo: 'MiMo-Code',
   pi: 'Pi',
+  omp: 'OMP',
   dsh: 'DeepSeek Harness',
   grok: 'Grok',
   antigravity: 'Antigravity',

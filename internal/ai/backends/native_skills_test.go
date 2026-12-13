@@ -29,6 +29,7 @@ var skillAwareBackends = map[string]bool{
 	"qodercn":     true, // .qoder-cn/skills + .agents/skills (user root follows the brand; project root stays .qoder)
 	"dsh":         true, // .dsh/skills + .agents/skills
 	"pi":          true, // ~/.pi/agent/skills + <available_skills> injection
+	"omp":         true, // .omp/agent/skills + .agents/skills + project .omp/skills; renders its own <skills> listing
 	"hermes":      true, // ~/.hermes/skills (hermes-acp toolset: skills_list/skill_view/skill_manage); does NOT read ~/.agents/skills by default
 	"commandcode": true, // .commandcode/skills + .agents/skills (cli.mjs resolveSkillLoadPlan adds both at the user tier)
 	"cursor":      true, // .cursor/skills + .claude/skills + .codex/skills + .grok/skills + .agents/skills (verified with marker SKILL.md files; skills also surface as ACP slash commands)

@@ -2,7 +2,7 @@
 
 ## 这是什么
 
-ClawBench 是多端 AI 工作台：把一批 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder、Kimi、Cursor、豆包等 26 个）封装成 Web 平台。Go 后端调 CLI，WebSocket 推流，Vue 3 前端实时渲染。另有群聊、会议与 AI 听记、SSH 隧道、任务系统、邮件、RAG 等模块。
+ClawBench 是多端 AI 工作台：把一批 AI CLI 工具（CodeBuddy、Claude Code、OpenCode、Codex、Qoder、Kimi、Cursor、豆包等 25 个）封装成 Web 平台。Go 后端调 CLI，WebSocket 推流，Vue 3 前端实时渲染。另有群聊、会议与 AI 听记、SSH 隧道、任务系统、邮件、RAG 等模块。
 
 **规格文档在 `docs/spec/`（索引：[`docs/spec/README.md`](docs/spec/README.md)）。本文件只写「不写就会做错事」的内容，凡是可以从代码或 spec 查到的，一律不给。**
 

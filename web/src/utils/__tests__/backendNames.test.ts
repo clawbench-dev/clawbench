@@ -8,6 +8,7 @@ describe('getBackendDisplayName', () => {
     expect(getBackendDisplayName('opencode')).toBe('OpenCode')
     expect(getBackendDisplayName('dsh')).toBe('DeepSeek Harness')
     expect(getBackendDisplayName('hermes')).toBe('Hermes Agent')
+    expect(getBackendDisplayName('omp')).toBe('OMP')
     expect(getBackendDisplayName('cursor')).toBe('Cursor')
     expect(getBackendDisplayName('commandcode')).toBe('Command Code')
     expect(getBackendDisplayName('openclaw')).toBe('OpenClaw')
