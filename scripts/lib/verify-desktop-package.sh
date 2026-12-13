@@ -71,7 +71,12 @@ for pkg in "$@"; do
   [ -f "$pkg" ] || die "no such package: $pkg"
   [ "$(head -c 2 "$pkg")" = "PK" ] || die "$pkg is not a zip archive"
 
-  entries=$(zip_entries "$pkg")
+  # Strip CR: on Windows the python above is a native build, so `print()` emits
+  # CRLF and every line ends with `\r`. The line-boundary patterns below then
+  # never match (`($|$'\n')` sees `\r`), which is how v0.154.2's Windows
+  # package was rejected as "has no desktop executable" while macOS passed —
+  # same code, different newline.
+  entries=$(zip_entries "$pkg" | tr -d '\r')
 
   # `printf | grep -q` under `set -o pipefail`: grep exits on first match, printf
   # then hits SIGPIPE and the pipeline reports failure even when the entry IS
@@ -87,7 +92,9 @@ for pkg in "$@"; do
 
   if [ "$mode" = "executable" ]; then
     if ! [[ $entries =~ (^|$'\n')clawbench-desktop(\.exe)?($|$'\n') ]]; then
-      die "$(basename "$pkg") has no desktop executable at the archive root"
+      # Name the first entry so a future failure shows whether the archive is
+      # empty, wrapped in a directory, or genuinely missing the executable.
+      die "$(basename "$pkg") has no desktop executable at the archive root (first entry: ${entries%%$'\n'*})"
     fi
     # Payload artifacts were removed from the product; one reappearing means an
     # old build step is still wired in somewhere.
