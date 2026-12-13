@@ -89,7 +89,11 @@ export interface ClawbenchClient {
   writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
   /** 最近一次收到的宿主环境；还没收到时返回 null。 */
   getContext(): ClawbenchContext | null
-  /** 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。 */
+  /**
+   * 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。
+   * 主题只写应用自己的根容器（`root.dataset.theme = ctx.themeBase`），
+   * 不要写 `document.documentElement`——那是主界面的根。
+   */
   onContext(fn: (ctx: ClawbenchContext) => void): () => void
   /**
    * 订阅"数据可能变了"：AI 完成一轮对话、或同一应用的其它视图改过数据时触发。
