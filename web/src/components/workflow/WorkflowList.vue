@@ -597,11 +597,19 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
+/* 状态胶囊：行内排版，圆点用 vertical-align 跟文字的中线对齐。
+   不用 flex 居中——flex 居中的是「行盒」，中文字形在行盒里偏上，胶囊上下
+   留白会一边大一边小，看起来像文字没居中。行高收窄到 1.4，胶囊贴着文字，
+   多出来的空白也不会把这点偏差放大。 */
 .workflow-card-run {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 7px 1px 6px;
+  /* 行高 1 + 等量上下内边距：行盒和字形一样高，胶囊上下留白才会一样多。
+     行高放大（1.4/1.6）时多出来的空白按字体度量分，中文字形实际偏上，
+     看起来就是「字没居中、下面空一截」。 */
+  line-height: 1;
+  padding: 4px 7px 4px 6px;
   border-radius: 999px;
   background: var(--bg-primary);
   font-size: var(--font-size-xs);
@@ -610,6 +618,7 @@ defineExpose({ reload: load })
 }
 
 .workflow-dot {
+  flex: none;
   width: calc(6 * var(--dp));
   height: calc(6 * var(--dp));
   border-radius: 50%;
@@ -721,14 +730,16 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
+/* 同一个坑：行高比字号大时，多出来的空白按字体度量分，中文字形看起来偏上。
+   行高 1 + 等量上下内边距，字才真正居中。 */
 .workflow-template-badge {
   flex: none;
-  padding: 0 6px;
+  padding: 2px 6px;
   border: 1px solid var(--border-color);
   border-radius: 999px;
   background: var(--bg-primary);
   font-size: calc(10 * var(--dp));
-  line-height: calc(16 * var(--dp));
+  line-height: 1;
   color: var(--text-muted);
   white-space: nowrap;
 }

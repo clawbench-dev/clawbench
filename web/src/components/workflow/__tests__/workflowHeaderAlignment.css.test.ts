@@ -122,3 +122,23 @@ describe('workflow headers read as the same bar as other panels', () => {
     expect(decls).toMatch(/font-size:\s*var\(--font-size-md\)/)
   })
 })
+
+describe('status pill keeps its label vertically centred', () => {
+  it('hugs the text: line-height 1 with equal top/bottom padding', () => {
+    // 行高放大到 1.4/1.6 时，多出来的空白按字体度量分配，中文字形实际偏上，
+    // 胶囊看起来就是「字没居中、下面空一截」。行高 1 + 等量内边距才真的居中。
+    const decls = baseRule(listSfc, 'workflow-card-run')
+    expect(decls, '.workflow-card-run rule must exist').not.toBeNull()
+    expect(decls).toMatch(/line-height:\s*1\b/)
+    expect(decls).toMatch(/padding:\s*4px 7px 4px 6px/)
+  })
+
+  it('centres the dot as a flex item, on the same line as the label', () => {
+    const pill = baseRule(listSfc, 'workflow-card-run')
+    expect(pill).toMatch(/display:\s*inline-flex/)
+    expect(pill).toMatch(/align-items:\s*center/)
+    const dot = baseRule(listSfc, 'workflow-dot')
+    expect(dot, '.workflow-dot rule must exist').not.toBeNull()
+    expect(dot).not.toMatch(/vertical-align/)
+  })
+})
