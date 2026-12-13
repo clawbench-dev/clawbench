@@ -177,6 +177,11 @@ export interface AgentRecord {
    */
   skillAllow?: string[]
   /**
+   * Which of the global MCP servers this agent may use. Absent mode means
+   * "all" (the server's zero value), never "none".
+   */
+  mcpServers?: { mode?: string; names?: string[] }
+  /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system
    * prompt (built-in backend only). Absent / false means "inject".
    */

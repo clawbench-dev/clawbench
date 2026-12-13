@@ -110,6 +110,30 @@
             <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
           </span>
         </button>
+        <!-- Capability rows: MCP policy and the skill whitelist. The checklists
+             used to sit inline in their own cards and made this page very long;
+             the row now carries the state and opens the drawer. -->
+        <button
+          v-else-if="item.type === 'mcp-policy' || item.type === 'skills-policy'"
+          class="settings-agent-detail__nav-row settings-agent-detail__cap-row"
+          :class="{ 'settings-agent-detail__cap-row--muted': item.disabled }"
+          :data-action="item.key"
+          :disabled="item.disabled"
+          @click="openCapabilityRow(item.key)"
+        >
+          <span class="settings-agent-detail__cap-icon">
+            <Plug v-if="item.type === 'mcp-policy'" :size="15" />
+            <Sparkles v-else :size="15" />
+          </span>
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight v-if="!item.disabled" :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
         <!-- Which AI this agent runs on, with the agent's own mark. The switch
              action lives on this row rather than in the page's bottom action
              row: changing the AI is an edit of this card, not an operation on
@@ -155,20 +179,23 @@
       <AgentToolPolicySection :agent="agent ?? null" />
     </SettingsCard>
 
-    <!-- MCP enable policy. A dedicated block rather than a SettingsItem: the
-         control is a three-way mode plus a per-server checklist, which the
-         generic row types cannot express. Shown for every backend, including
-         the built-in agent, which has its own MCP client. -->
-    <SettingsCard :title="t('settings.items.mcpAgentSection')">
-      <AgentMCPSection :agent="agent ?? null" />
-    </SettingsCard>
-
-    <!-- Per-agent skill whitelist. Which cross-agent skills may be injected
-         into this agent's prompt; its own built-in skills are shown read-only.
-         Shown for every backend: ClawBench does the injecting, not the CLI. -->
-    <SettingsCard :title="t('settings.items.skillsAgentSection')">
-      <AgentSkillsSection :agent="agent ?? null" />
-    </SettingsCard>
+    <!-- MCP policy and the per-agent skill whitelist are drill-down rows in the
+         capability card: both lists are long and were crowding the page. Each
+         opens a drawer built on the same shell (AgentCapabilityDrawer). -->
+    <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agent ?? null" @close="mcpDrawerOpen = false" />
+    <AgentSkillsDrawer
+      :open="skillsDrawerOpen"
+      :builtin="skillBuiltin"
+      :others="skillRows"
+      :project-path="skillsProjectPath"
+      :loaded="skillsLoaded"
+      :loading="skillsLoading"
+      :saving="skillsSaving"
+      :error="skillsError"
+      :selected-count="skillsSelectedCount"
+      @close="skillsDrawerOpen = false"
+      @toggle="toggleSkill"
+    />
 
     <!-- Copy / install / disable / delete on the same row. This page only ever
          shows an agent that IS installed, so the install button is always the
@@ -347,12 +374,12 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
-import AgentMCPSection from './AgentMCPSection.vue'
-import AgentSkillsSection from './AgentSkillsSection.vue'
+import AgentMCPDrawer from './AgentMCPDrawer.vue'
+import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDialog from './CopyAgentDialog.vue'
@@ -369,7 +396,13 @@ import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
 import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecord, type AcpState } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
-import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
+import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useAgentSkills } from '@/composables/useAgentSkills'
+import {
+  enabledMcpCount,
+  mcpServerRows,
+  normalizeMcpMode,
+} from '@/utils/agentCapabilities'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
 import { apiGet, apiPatch, apiPost } from '@/utils/api'
 import { useHostApps } from '@/composables/useHostApps'
@@ -500,6 +533,59 @@ const sourceAppName = computed(() => {
   return hostApps.apps.value.find(a => a.id === id)?.name || id
 })
 
+// The two capability rows are drill-downs; the checklists live in drawers.
+const mcpDrawerOpen = ref(false)
+const skillsDrawerOpen = ref(false)
+const { getServerValue } = useSettingsConfig()
+
+function openCapabilityRow(key: string) {
+  if (key === 'mcp_policy') mcpDrawerOpen.value = true
+  else if (key === 'skills_policy') skillsDrawerOpen.value = true
+}
+
+const mcpServers = computed(() => mcpServerRows(getServerValue('mcp.servers')))
+
+/** One line that answers "what is on" without opening the drawer. */
+const mcpSummary = computed(() => {
+  const a = agent.value
+  if (!a) return ''
+  if (a.mcpUnsupportedBackend === true) return t('settings.items.agentCapabilityMcpUnsupported')
+  if (a.sourceApp) return t('settings.items.agentCapabilityMcpApp')
+  const total = mcpServers.value.length
+  const mode = normalizeMcpMode(a.mcpServers?.mode)
+  if (mode === 'all') return t('settings.items.agentCapabilityMcpAll', { count: total })
+  if (mode === 'none') return t('settings.items.agentCapabilityMcpNone', { count: total })
+  return t('settings.items.agentCapabilityMcpSelected', {
+    count: enabledMcpCount(a, mcpServers.value),
+    total,
+  })
+})
+
+/**
+ * The skill catalogue is loaded here rather than inside the drawer: the row
+ * shows "已启用 N / M", so the total has to exist before the drawer is opened.
+ */
+const {
+  builtin: skillBuiltin,
+  rows: skillRows,
+  projectPath: skillsProjectPath,
+  loaded: skillsLoaded,
+  loading: skillsLoading,
+  saving: skillsSaving,
+  error: skillsError,
+  selectedCount: skillsSelectedCount,
+  toggle: toggleSkill,
+} = useAgentSkills(agent)
+
+const skillsSummary = computed(() => {
+  if (skillsLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!skillsLoaded.value) return ''
+  return t('settings.items.agentCapabilitySkills', {
+    selected: skillsSelectedCount.value,
+    total: skillRows.value.length,
+  })
+})
+
 const switchBackendOpen = ref(false)
 const switchBackendError = ref('')
 const switchingBackend = ref(false)
@@ -557,7 +643,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -877,6 +963,32 @@ const items = computed<AgentItem[]>(() => {
     description: t('settings.items.agentCapabilitiesDesc'),
     type: 'capabilities',
     value: t('settings.items.agentCapabilitiesView'),
+  })
+
+  // -- Capability section: the two per-agent checklists. They used to be their
+  // own cards with the full lists inline; both are now drill-down rows, so the
+  // page states the outcome and the drawer does the picking.
+  result.push({ key: 'header-capability', label: t('settings.items.agentSectionCapability'), type: 'header' })
+
+  result.push({
+    key: 'mcp_policy',
+    label: t('settings.items.mcpAgentSection'),
+    description: agent.value?.mcpUnsupportedBackend === true
+      ? t('settings.items.mcpAgentUnsupported')
+      : agent.value?.sourceApp
+        ? t('settings.items.agentCapabilityMcpAppDesc', { app: sourceAppName.value })
+        : t('settings.items.agentCapabilityMcpDesc'),
+    type: 'mcp-policy',
+    value: mcpSummary.value,
+    disabled: agent.value?.mcpUnsupportedBackend === true,
+  })
+
+  result.push({
+    key: 'skills_policy',
+    label: t('settings.items.skillsAgentSection'),
+    description: t('settings.items.agentCapabilitySkillsDesc'),
+    type: 'skills-policy',
+    value: skillsSummary.value,
   })
 
   // -- Usage preference section: how this agent behaves when it is picked,
@@ -1367,6 +1479,35 @@ async function handleDelete() {
   right: 0;
   height: 0.5px;
   background: var(--border-color);
+}
+
+/* Capability drill-down rows (MCP policy / skills). Same geometry as the other
+   nav rows, plus a small icon tile so the pair reads as one group. */
+.settings-agent-detail__cap-row {
+  gap: var(--space-4);
+}
+.settings-agent-detail__cap-icon {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: calc(7 * var(--dp));
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+.settings-agent-detail__cap-row--muted .settings-agent-detail__cap-icon {
+  opacity: 0.6;
+}
+.settings-agent-detail__cap-row--muted .settings-agent-detail__nav-label {
+  color: var(--text-muted);
+}
+.settings-agent-detail__cap-row:disabled {
+  cursor: default;
+}
+.settings-agent-detail__cap-row:disabled:active {
+  background: transparent;
 }
 
 /* Which AI this agent runs on. Same geometry, surface and hairline as the

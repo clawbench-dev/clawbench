@@ -200,9 +200,10 @@ vi.mock('@/composables/useAgents', async () => {
 vi.mock('@/composables/useSettingsConfig', () => ({
   patchAgentField: mockPatchAgentField,
   patchAgentFields: mockPatchAgentFields,
-  // AgentMCPSection reads the global server list and the agent patch helper
-  // through the composable. Keep the mock total: a partial mock makes the
-  // component's setup throw, which fails EVERY test in this file.
+  // The page (MCP summary row) and the MCP drawer read the global server list
+  // and the agent patch helper through the composable. Keep the mock total: a
+  // partial mock makes the component's setup throw, which fails EVERY test in
+  // this file.
   useSettingsConfig: () => ({
     getServerValue: mockGetServerValue,
     patchAgentField: mockPatchAgentField,
