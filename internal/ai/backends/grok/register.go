@@ -32,7 +32,9 @@ func init() {
 		ID: "grok",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 grok login",
-			ID:        "grok", Backend: "grok", DefaultCmd: "grok", Name: "Grok", Specialty: "xAI 编码代理",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "grok", Backend: "grok", DefaultCmd: "grok", Name: "Grok", Specialty: "xAI 编码代理",
 			ThinkingEffortLevels: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"},
 			AcpCommand:           "grok agent stdio",
 			ACPLoadSession:       true,

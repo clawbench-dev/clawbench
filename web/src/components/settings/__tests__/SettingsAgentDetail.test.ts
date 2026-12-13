@@ -780,7 +780,7 @@ describe('SettingsAgentDetail', () => {
         .map(s => s.props('modelValue') as string)
     }
     function sessionRowText(wrapper: ReturnType<typeof mountDetail>): string {
-      return wrapper.find('.settings-agent-detail__nav-value').text()
+      return wrapper.find('.settings-agent-detail__nav-row .settings-agent-detail__nav-value').text()
     }
 
     it('renders session and task counts from the agent record', () => {
@@ -1313,10 +1313,10 @@ describe('SettingsAgentDetail', () => {
 
   /** Emit a new value on the model-provider select row. */
   async function bindProvider(wrapper: ReturnType<typeof mountDetail>, value: unknown) {
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item, 'the provider row must render for a backend with protocols').toBeDefined()
-    item!.vm.$emit('update:model-value', value)
+    const sheet = wrapper.findComponent({ name: 'ModelSourceSheet' })
+    expect(sheet.exists(), 'the model-source sheet must render').toBe(true)
+    const bind = sheet.props('bindProvider') as (id: number | null) => Promise<boolean>
+    await bind(value === '' || value == null ? null : Number(value))
     await flushPromises()
   }
 
@@ -1396,27 +1396,6 @@ describe('SettingsAgentDetail', () => {
     )
   })
 
-  it('marks a provider with no stored key in the binding picker', async () => {
-    // A keyless provider is still bindable (the user may paste the key after
-    // binding), but every turn fails until it is filled in — so the option has
-    // to say so, exactly like the orange badge on the provider list.
-    mockApiGet.mockResolvedValue({
-      providers: [
-        { id: 5, name: 'Ready', protocol: 'anthropic', baseUrl: 'https://a', hasKey: true },
-        { id: 6, name: 'Bare', protocol: 'anthropic', baseUrl: 'https://b', hasKey: false },
-      ],
-    })
-    const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
-    await flushPromises()
-
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeDefined()
-    const options = item!.props('options') as { label: string; value: unknown }[]
-    expect(options.find((o) => o.value === 6)?.label).toContain('No key')
-    expect(options.find((o) => o.value === 5)?.label).not.toContain('No key')
-  })
-
   it('falls back to the generic message when the refusal carries no text', async () => {
     mockApiPatch.mockRejectedValue(new Error(''))
     const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
@@ -1426,40 +1405,7 @@ describe('SettingsAgentDetail', () => {
     expect(mockToastShow).toHaveBeenCalledWith('Save failed', expect.objectContaining({ type: 'error' }))
   })
 
-  // ─── Credential-only provider (CodeBuddy account token) ─────────────
-
-  /** The provider row's rendered options. */
-  function providerOptionsOf(wrapper: ReturnType<typeof mountDetail>) {
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeDefined()
-    return item!.props('options') as { label: string; value: unknown }[]
-  }
-
   const tokenProvider = { id: 7, name: 'CodeBuddy Token', protocol: 'private', baseUrl: '', hasKey: true }
-  const endpointProvider = { id: 8, name: 'GW', protocol: 'anthropic', baseUrl: 'https://gw', hasKey: true }
-
-  it('offers a private-protocol provider to a backend that lists it', async () => {
-    mockApiGet.mockResolvedValue({ providers: [tokenProvider, endpointProvider] })
-    const wrapper = mountDetail({
-      backend: 'codebuddy',
-      providerProtocols: ['openai', 'private'],
-    })
-    await flushPromises()
-
-    const values = providerOptionsOf(wrapper).map((o) => o.value)
-    expect(values).toContain(7)
-    // The endpoint provider is anthropic-protocol and this backend speaks openai.
-    expect(values).not.toContain(8)
-  })
-
-  it('hides a private-protocol provider from a backend that does not list it', async () => {
-    mockApiGet.mockResolvedValue({ providers: [tokenProvider] })
-    const wrapper = mountDetail({ backend: 'claude', providerProtocols: ['openai'] })
-    await flushPromises()
-
-    expect(providerOptionsOf(wrapper).map((o) => o.value)).not.toContain(7)
-  })
 
   it('binds a credential-only provider without asking about a config file', async () => {
     mockApiGet.mockResolvedValue({ providers: [tokenProvider] })

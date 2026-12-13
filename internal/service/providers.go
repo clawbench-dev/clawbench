@@ -56,6 +56,7 @@ type ProviderPatch struct {
 	WireAPI      *string
 	Deployment   *string
 	Backend      *string
+	Kind         *string
 }
 
 // LoadProvidersIntoMemory loads every provider row into the in-memory snapshot
@@ -71,7 +72,7 @@ func LoadProvidersIntoMemory() error {
 
 func listProvidersFromDB(db dbutil.Reader) ([]*model.Provider, error) {
 	rows, err := db.Query(`SELECT id, name, protocol, base_url, api_key, auth_mode, preset_id,
-		models, default_model, wire_api, deployment, backend, created_at, updated_at FROM providers`)
+		models, default_model, wire_api, deployment, backend, kind, created_at, updated_at FROM providers`)
 	if err != nil {
 		return nil, fmt.Errorf("query providers: %w", err)
 	}
@@ -83,7 +84,7 @@ func listProvidersFromDB(db dbutil.Reader) ([]*model.Provider, error) {
 		var createdAt, updatedAt sql.NullString
 		var modelsJSON string
 		if err := rows.Scan(&p.ID, &p.Name, &p.Protocol, &p.BaseURL, &p.APIKey, &p.AuthMode, &p.PresetID,
-			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &createdAt, &updatedAt); err != nil {
+			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &createdAt, &updatedAt); err != nil {
 			return nil, fmt.Errorf("scan provider: %w", err)
 		}
 		p.Models = decodeModelIDs(modelsJSON)
@@ -105,9 +106,9 @@ func GetProvider(id int64) (*model.Provider, error) {
 	var createdAt, updatedAt sql.NullString
 	var modelsJSON string
 	err := store.ReadDB().QueryRow(`SELECT id, name, protocol, base_url, api_key, auth_mode, preset_id,
-		models, default_model, wire_api, deployment, backend, created_at, updated_at FROM providers WHERE id = ?`, id).
+		models, default_model, wire_api, deployment, backend, kind, created_at, updated_at FROM providers WHERE id = ?`, id).
 		Scan(&p.ID, &p.Name, &p.Protocol, &p.BaseURL, &p.APIKey, &p.AuthMode, &p.PresetID,
-			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &createdAt, &updatedAt)
+			&modelsJSON, &p.DefaultModel, &p.WireAPI, &p.Deployment, &p.Backend, &p.Kind, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrProviderNotFound
 	}
@@ -131,9 +132,9 @@ func CreateProvider(p model.Provider) (*model.Provider, error) {
 		return nil, ErrProviderNameTaken
 	}
 
-	res, err := store.WriteExec(`INSERT INTO providers (name, protocol, base_url, api_key, auth_mode, preset_id, models, default_model, wire_api, deployment, backend)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, p.Protocol, p.BaseURL, p.APIKey, p.AuthMode, p.PresetID,
-		encodeModelIDs(p.Models), p.DefaultModel, p.WireAPI, p.Deployment, p.Backend)
+	res, err := store.WriteExec(`INSERT INTO providers (name, protocol, base_url, api_key, auth_mode, preset_id, models, default_model, wire_api, deployment, backend, kind)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Name, p.Protocol, p.BaseURL, p.APIKey, p.AuthMode, p.PresetID,
+		encodeModelIDs(p.Models), p.DefaultModel, p.WireAPI, p.Deployment, p.Backend, p.Kind)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return nil, ErrProviderNameTaken
@@ -183,9 +184,9 @@ func UpdateProvider(id int64, patch ProviderPatch) (*model.Provider, error) {
 
 	if _, werr := store.WriteExec(`UPDATE providers SET name = ?, protocol = ?, base_url = ?,
 		api_key = ?, auth_mode = ?, preset_id = ?, models = ?, default_model = ?, wire_api = ?,
-		deployment = ?, backend = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		deployment = ?, backend = ?, kind = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		next.Name, next.Protocol, next.BaseURL, next.APIKey, next.AuthMode, next.PresetID,
-		encodeModelIDs(next.Models), next.DefaultModel, next.WireAPI, next.Deployment, next.Backend, id); werr != nil {
+		encodeModelIDs(next.Models), next.DefaultModel, next.WireAPI, next.Deployment, next.Backend, next.Kind, id); werr != nil {
 		if isUniqueConstraint(werr) {
 			return nil, ErrProviderNameTaken
 		}
@@ -341,6 +342,9 @@ func applyProviderPatch(current model.Provider, patch ProviderPatch) model.Provi
 	}
 	if patch.Backend != nil {
 		next.Backend = *patch.Backend
+	}
+	if patch.Kind != nil {
+		next.Kind = *patch.Kind
 	}
 	if patch.ClearAPIKey {
 		next.APIKey = ""
@@ -570,6 +574,9 @@ func validateProviderFields(p model.Provider) error {
 	}
 	if !model.ValidAuthMode(p.AuthMode) {
 		return &ProviderFieldError{Field: "authMode", Reason: fmt.Sprintf("unknown auth mode %q", p.AuthMode)}
+	}
+	if !model.ValidProviderKind(p.Kind) {
+		return &ProviderFieldError{Field: "kind", Reason: fmt.Sprintf("unknown provider kind %q", p.Kind)}
 	}
 	// The private protocol has no endpoint and no header of its own: the backend
 	// injects its fixed credential variable, so the auth mode is meaningless

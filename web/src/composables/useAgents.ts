@@ -75,7 +75,7 @@ export function registerIdentityUpdaters(opts: {
 }
 
 // Singleton state — shared across the whole app
-interface AgentRecord {
+export interface AgentRecord {
   id: string
   name: string
   backend: string
@@ -216,6 +216,12 @@ interface AgentRecord {
   /** Backend takes only a credential (no endpoint slot): any provider without
    *  a base_url is a valid binding even though providerProtocols is empty. */
   providerKeyOnly?: boolean
+  /** Three-way model-source capability of this agent's backend. */
+  modelSources?: { login: boolean; custom: boolean; official: boolean }
+  /** User-facing name of the vendor token, e.g. "CodeBuddy 官方 Token". */
+  officialTokenName?: string
+  /** Provider protocol an official-token row is stored under. */
+  officialTokenProtocol?: string
   /** True when the provider is applied by editing the CLI's config file (needs consent). */
   providerConfigBackend?: boolean
   /** True when the backend gets a private config DIRECTORY per agent instead of

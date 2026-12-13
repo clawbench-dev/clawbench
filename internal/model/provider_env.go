@@ -764,6 +764,21 @@ func SupportedProtocols(backendID string) []string {
 	return dedupeSorted(out)
 }
 
+// BackendSupportsCustomProvider reports whether a provider with an address and
+// a key can be bound (a custom provider). A private-only backend (cursor,
+// commandcode, kiro, trae) does not qualify: its address is fixed, and its
+// credential is the official-token source instead. The built-in agent counts
+// because it calls the endpoint itself.
+func BackendSupportsCustomProvider(backendID string) bool {
+	for _, p := range SupportedProtocols(backendID) {
+		if p != ProviderProtocolPrivate {
+			return true
+		}
+	}
+	spec := FindSpecByBackend(backendID)
+	return spec != nil && spec.Builtin
+}
+
 // ProviderMethods lists the delivery channels this backend declares, in a
 // stable order: env, config-dir, config-file, inline-config, own-service,
 // in-process.

@@ -110,7 +110,18 @@ type BackendSpec struct {
 	// never keep its own backend-id → hint table. Empty = this backend does not
 	// gate sessions on a sign-in.
 	LoginHint string
-	SortOrder int // display/registration order for deterministic BackendRegistry ordering
+	// OfficialToken marks a backend that accepts its own vendor-issued token
+	// (CodeBuddy's account token, Claude's ANTHROPIC_API_KEY, Cursor's
+	// CURSOR_API_KEY). It is the third model source next to a custom provider
+	// and an agent-side login.
+	//
+	// This is a DECLARATION, not something derived from ProviderEnv: the same
+	// environment variable can carry a BYOK key (a custom provider) or the
+	// vendor's own key (this bit), and the two mean different things to the
+	// user. Only set it after verifying the backend actually accepts its own
+	// token — an unverified bit would offer a field that does nothing.
+	OfficialToken bool
+	SortOrder     int // display/registration order for deterministic BackendRegistry ordering
 	// HideTerminalCapability suppresses the ACP Terminal capability for agents
 	// whose own background-task registry cannot see host-created terminals
 	// (CodeBuddy: every TaskOutput would answer "Background task not found").
@@ -362,6 +373,61 @@ func BackendContextWindow(backend string) int {
 		return 0
 	}
 	return spec.ContextWindow
+}
+
+// BackendSupportsOfficialToken reports whether the backend accepts its own
+// vendor-issued token (BackendSpec.OfficialToken).
+func BackendSupportsOfficialToken(backend string) bool {
+	spec := FindSpecByBackend(backend)
+	return spec != nil && spec.OfficialToken
+}
+
+// BackendOfficialTokenName is the backend's display name, used by the client
+// to build the localized label ("<name> 官方 Token" / "<name> official token").
+// Empty when the backend has no official token.
+//
+// Only the name travels from the server: the "官方 Token" wording is a
+// translation, so it belongs in the client's locale files, not in Go source.
+func BackendOfficialTokenName(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil || !spec.OfficialToken {
+		return ""
+	}
+	return spec.Name
+}
+
+// BackendOfficialTokenProtocol is the provider protocol an official-token row
+// is stored under.
+//
+// A backend with its own service (CodeBuddy, Cursor) stores it as a private
+// provider tied to that backend. A backend whose official token is its native
+// API key (Claude, Grok) stores it under that wire protocol with no endpoint.
+// Empty means the backend has no official token.
+func BackendOfficialTokenProtocol(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil || !spec.OfficialToken {
+		return ""
+	}
+	if ProviderSupportsOwnService(backend) {
+		return ProviderProtocolPrivate
+	}
+	pe, ok := providerEnvSpec(backend)
+	if !ok {
+		return ""
+	}
+	for _, row := range []struct {
+		protocol string
+		env      *ProtocolEnv
+	}{
+		{ProviderProtocolAnthropic, pe.Anthropic},
+		{ProviderProtocolOpenAI, pe.OpenAI},
+		{ProviderProtocolGemini, pe.Gemini},
+	} {
+		if row.env != nil && (row.env.APIKey != "" || row.env.AuthToken != "") {
+			return row.protocol
+		}
+	}
+	return ""
 }
 
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected

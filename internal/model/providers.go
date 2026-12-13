@@ -50,6 +50,15 @@ const (
 	ProviderAuthBearer = "bearer"
 )
 
+// Provider kinds. A custom row is a service the user configured (endpoint +
+// key). An official row is the backend vendor's own token, stored here so it
+// travels through the same credential and binding paths; it is named
+// "<Backend> 官方 Token" and carries no endpoint.
+const (
+	ProviderKindCustom   = "custom"
+	ProviderKindOfficial = "official"
+)
+
 // Provider is a user-configured model provider (endpoint + credentials) that
 // agents can reference instead of configuring their CLI by hand.
 //
@@ -60,6 +69,9 @@ type Provider struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
+	// Kind separates a user-configured service from the backend's own token.
+	// Empty on legacy rows is normalized to "custom".
+	Kind     string `json:"kind,omitempty"`
 	BaseURL  string `json:"baseUrl"`
 	APIKey   string `json:"-"`
 	AuthMode string `json:"authMode"`
@@ -102,6 +114,10 @@ type Provider struct {
 func (p Provider) Normalized() Provider {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Protocol = strings.ToLower(strings.TrimSpace(p.Protocol))
+	p.Kind = strings.ToLower(strings.TrimSpace(p.Kind))
+	if p.Kind == "" {
+		p.Kind = ProviderKindCustom
+	}
 	p.BaseURL = strings.TrimSpace(p.BaseURL)
 	p.APIKey = strings.TrimSpace(p.APIKey)
 	p.AuthMode = strings.ToLower(strings.TrimSpace(p.AuthMode))
@@ -123,6 +139,16 @@ func (p Provider) Normalized() Provider {
 	p.Deployment = strings.ToLower(strings.TrimSpace(p.Deployment))
 	p.Backend = strings.ToLower(strings.TrimSpace(p.Backend))
 	return p
+}
+
+// ValidProviderKind reports whether kind names a provider kind this build
+// understands. Empty is valid and means "custom".
+func ValidProviderKind(kind string) bool {
+	switch kind {
+	case "", ProviderKindCustom, ProviderKindOfficial:
+		return true
+	}
+	return false
 }
 
 // ValidDeployment reports whether deployment names an edition this build

@@ -247,6 +247,7 @@ async function save() {
       const updated = await apiPut<ProviderRow>(`/api/providers/${target.value.id}`, {
         name: draft.name.trim(),
         protocol: 'private',
+        kind: 'official',
         backend: props.backend,
         deployment,
         baseUrl,
@@ -258,6 +259,7 @@ async function save() {
       const created = await apiPost<ProviderRow>('/api/providers', {
         name: draft.name.trim(),
         protocol: 'private',
+        kind: 'official',
         backend: props.backend,
         deployment,
         baseUrl,

@@ -37,6 +37,14 @@ type AgentModel struct {
 }
 
 // Agent represents an AI agent with its own system prompt, backend, and models.
+// AgentModelSources is the three-way model-source capability of one agent's
+// backend. See Agent.ModelSources.
+type AgentModelSources struct {
+	Login    bool `json:"login"`
+	Custom   bool `json:"custom"`
+	Official bool `json:"official"`
+}
+
 type Agent struct {
 	ID                      string       `json:"id"`
 	Name                    string       `json:"name"`
@@ -281,6 +289,26 @@ type Agent struct {
 	// endpoint is still a valid binding — the settings UI must not hide the
 	// picker for those.
 	ProviderKeyOnly bool `json:"providerKeyOnly,omitempty"`
+
+	// ModelSources is the three-way model-source capability of this agent's
+	// backend, computed at load time:
+	//
+	//   - Login:    it can sign in with its own account (LoginHint/LoginCmd/QR)
+	//   - Custom:   it can take a provider with an address + key (BYOK)
+	//   - Official: it accepts the vendor's own token (BackendSpec.OfficialToken)
+	//
+	// The settings page renders exactly one of these as the current source and
+	// greys out the ones that are false. All false means "decided by the agent's
+	// own configuration" (custom ACP).
+	ModelSources AgentModelSources `json:"modelSources"`
+
+	// OfficialTokenName is the user-facing name of that token, e.g.
+	// "CodeBuddy 官方 Token". Empty when Official is false.
+	OfficialTokenName string `json:"officialTokenName,omitempty"`
+	// OfficialTokenProtocol is the provider protocol an official-token row is
+	// stored under (private for own-service backends, the native wire protocol
+	// otherwise). Empty when Official is false.
+	OfficialTokenProtocol string `json:"officialTokenProtocol,omitempty"`
 
 	// CatalogModels is a runtime-only fallback for agents whose backend has not
 	// reported its model list yet (ACP before the first session). It comes from

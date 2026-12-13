@@ -74,6 +74,24 @@
             <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
           </span>
         </button>
+        <!-- Model source: one row, opens the three-way picker. The sheet owns
+             the inline provider/token forms, so this row stays a plain
+             drill-down with the current value. -->
+        <button
+          v-else-if="item.type === 'model-source'"
+          class="settings-agent-detail__model-source-row"
+          data-action="agent-model-source"
+          @click="modelSourceOpen = true"
+        >
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
         <!-- Which AI this agent runs on, with the agent's own mark. The switch
              action lives on this row rather than in the page's bottom action
              row: changing the AI is an edit of this card, not an operation on
@@ -290,6 +308,14 @@
       @close="installDialogOpen = false"
       @installed="handleInstalled"
     />
+    <ModelSourceSheet
+      :open="modelSourceOpen"
+      :agent="agent ?? null"
+      :providers="providers"
+      :bind-provider="bindProvider"
+      @close="modelSourceOpen = false"
+      @changed="handleModelSourceChanged"
+    />
   </div>
 </template>
 
@@ -306,6 +332,7 @@ import SettingsCard from './SettingsCard.vue'
 import CopyAgentDialog from './CopyAgentDialog.vue'
 import SwitchBackendDialog from './SwitchBackendDialog.vue'
 import AgentAvatarPicker from './AgentAvatarPicker.vue'
+import ModelSourceSheet from './ModelSourceSheet.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -313,7 +340,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
-import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
+import { useAgents, populateACPStateFromCache, type AgentRecord } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
@@ -383,8 +410,21 @@ interface ProviderOption {
    *  bind first and paste the key later), but every turn fails until it is
    *  filled in, so the option has to say so. */
   hasKey?: boolean
+  /** 'custom' (default) or 'official' (the backend's own token). */
+  kind?: string
 }
 const providers = ref<ProviderOption[]>([])
+const modelSourceOpen = ref(false)
+
+async function loadProviders() {
+  try {
+    const data = await apiGet<{ providers: ProviderOption[] }>('/api/providers')
+    providers.value = data.providers ?? []
+  } catch {
+    // The provider picker is optional; the rest of the page still works.
+    providers.value = []
+  }
+}
 
 onMounted(async () => {
   await loadAgents(true)
@@ -394,13 +434,7 @@ onMounted(async () => {
   // this, /api/agents now returns the pure CLI list and ACP-only models would
   // be missing when this agent isn't the current session's agent.
   await populateACPStateFromCache(props.agentId)
-  try {
-    const data = await apiGet<{ providers: ProviderOption[] }>('/api/providers')
-    providers.value = data.providers ?? []
-  } catch {
-    // The provider picker is optional; the rest of the page still works.
-    providers.value = []
-  }
+  await loadProviders()
 })
 
 const agent = computed(() => getAgent(props.agentId))
@@ -470,7 +504,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -478,40 +512,50 @@ interface AgentItem {
   disabled?: boolean
 }
 
-/**
- * Providers this agent's backend can actually use. A protocol the backend does
- * not read would be a binding that silently does nothing, so it is filtered
- * out — except the currently bound one, which must stay visible for editing.
- */
-const providerOptions = computed(() => {
-  const a = agent.value
-  const allowed = a?.providerProtocols ?? []
-  const keyOnly = a?.providerKeyOnly === true
-  const bound = a?.providerId ?? null
-  return providers.value.filter((p) => {
-    if (p.id === bound) return true
-    // The private protocol is listed by the backends that support it (CodeBuddy),
-    // so a private-protocol provider shows up here like any other protocol.
-    if (allowed.includes(p.protocol)) return true
-    // A key-only backend never reads an endpoint, so a provider WITH one would
-    // be a binding that fails on the next turn; only bare credentials qualify.
-    return keyOnly && !p.baseUrl
-  })
-})
-
-const ACCOUNT_BACKEND_LABELS: Record<string, string> = {
-  codebuddy: 'settings.items.accountNameCodeBuddy',
-  cursor: 'settings.items.accountNameCursor',
-  commandcode: 'settings.items.accountNameCommandCode',
-  antigravity: 'settings.items.accountNameAntigravity',
+/** Current model source: login, a custom provider, the vendor token, or none
+ *  (custom ACP, whose model service lives in its own configuration). */
+function modelSourceOf(a: AgentRecord | undefined): 'login' | 'custom' | 'official' | 'none' {
+  if (!a) return 'none'
+  const s = a.modelSources
+  if (!s || (!s.login && !s.custom && !s.official)) return 'none'
+  if (a.providerId == null) {
+    // The default is login; a backend without it (built-in) falls to custom,
+    // then official. This is the same order the picker uses.
+    return s.login ? 'login' : s.custom ? 'custom' : 'official'
+  }
+  const bound = providers.value.find((p) => p.id === a.providerId)
+  return bound?.kind === 'official' ? 'official' : 'custom'
 }
 
-/** An own-service credential is named after the backend it belongs to; the
- *  three wire protocols are already their own names. */
-function protocolLabel(p: ProviderOption): string {
-  if (p.protocol !== 'private') return p.protocol
-  const key = p.backend ? ACCOUNT_BACKEND_LABELS[p.backend] : ''
-  return key ? t('settings.items.accountLabel', { name: t(key) }) : t('settings.items.providerProtocolPrivate')
+function modelSourceLabel(a: AgentRecord | undefined): string {
+  switch (modelSourceOf(a)) {
+    case 'login': return t('settings.items.agentModelSourceLogin')
+    case 'custom': return t('settings.items.agentModelSourceCustom')
+    case 'official':
+      return t('settings.items.agentModelSourceOfficial', {
+        name: a?.officialTokenName || a?.backend || '',
+      })
+    default: return t('settings.items.agentModelSourceAcp')
+  }
+}
+
+function modelSourceDescription(a: AgentRecord | undefined): string {
+  switch (modelSourceOf(a)) {
+    case 'login': return t('settings.items.agentModelSourceLoginDesc')
+    case 'custom': {
+      const bound = a?.providerId != null
+        ? providers.value.find((p) => p.id === a.providerId)
+        : undefined
+      return bound
+        ? t('settings.items.agentModelSourceCustomBound', { name: bound.name })
+        : t('settings.items.agentModelSourceCustomDesc')
+    }
+    case 'official':
+      return t('settings.items.agentModelSourceOfficialDesc', {
+        name: a?.officialTokenName || a?.backend || '',
+      })
+    default: return t('settings.items.agentModelSourceAcpNote')
+  }
 }
 
 const items = computed<AgentItem[]>(() => {
@@ -640,47 +684,15 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
-  // Model provider: one-click reference to a provider configured in Settings.
-  // Environment backends apply it per process; config-file backends (codex)
-  // ask for consent because they modify a file outside ClawBench.
-  // Key-only backends advertise no protocols yet still take a provider, so the
-  // gate cannot be "has protocols" alone (it hid the picker for cursor).
-  //
-  // The built-in agent gets NO provider option at all: it calls the endpoint
-  // itself and its model picker already lists every configured provider's
-  // models (issue #753), so the model id — not a binding — decides which
-  // endpoint a turn uses. Offering a binding here would only suggest a
-  // restriction that does not exist.
-  if (!a.builtinBackend) {
-    if ((a.providerProtocols && a.providerProtocols.length > 0) || a.providerKeyOnly) {
-      result.push({
-        key: 'provider_id',
-        label: t('settings.items.agentProvider'),
-        description: t('settings.items.agentProviderHint'),
-        type: 'select',
-        options: [
-          { label: t('settings.items.agentProviderNone'), value: '' },
-          ...providerOptions.value.map((p) => ({
-            // The provider list marks a keyless row in orange; without carrying
-            // that into this picker the user binds it and only finds out on the
-            // next turn ("provider has no API key").
-            label: p.hasKey === false
-              ? `${p.name} · ${protocolLabel(p)} · ${t('settings.items.providerNoKey')}`
-              : `${p.name} · ${protocolLabel(p)}`,
-            value: p.id,
-          })),
-        ],
-        patchField: 'provider_id',
-      })
-    } else {
-      result.push({
-        key: 'provider_id',
-        label: t('settings.items.agentProvider'),
-        description: t('settings.items.agentProviderUnsupported'),
-        type: 'info',
-      })
-    }
-  }
+  // Model source: one row, three ways to get model credentials. The sheet owns
+  // the choice and the inline forms; this row only shows the current one.
+  result.push({
+    key: 'model_source',
+    label: t('settings.items.agentModelSource'),
+    description: modelSourceDescription(a),
+    type: 'model-source',
+    value: modelSourceLabel(a),
+  })
 
   // Preferred Thinking Effort
   if (!syncingBackend.value && a.thinkingEffortLevels && a.thinkingEffortLevels.length > 0) {
@@ -911,6 +923,50 @@ function getItemValue(item: AgentItem): unknown {
   }
 }
 
+/**
+ * Bind an agent to a provider (or clear it). Shared by the model-source sheet:
+ * a config-file backend needs explicit consent, and the request must carry
+ * confirm_config_write in the same call.
+ */
+async function bindProvider(providerId: number | null): Promise<boolean> {
+  const a = getAgent(props.agentId)
+  const selected = providerId === null ? undefined : providers.value.find((p) => p.id === providerId)
+  // The private protocol never writes a config file: the backend injects the
+  // credential through the environment, so the consent prompt would describe a
+  // file that never appears.
+  const writesConfigDir = a?.providerConfigDirBackend && selected?.protocol !== 'private'
+  let confirmWrite = false
+  if (providerId !== null && (a?.providerConfigBackend || writesConfigDir)) {
+    const key = a?.providerConfigDirBackend
+      ? 'settings.items.agentProviderConsentDir'
+      : 'settings.items.agentProviderConsent'
+    const ok = await dialog.confirm(t(key, { files: a?.providerConfigPath ?? '' }), { dangerous: true })
+    if (!ok) return false
+    confirmWrite = true
+  }
+  try {
+    await apiPatch('/api/agents', {
+      id: props.agentId,
+      provider_id: providerId,
+      ...(confirmWrite ? { confirm_config_write: true } : {}),
+    })
+    await loadAgents(true)
+    await loadProviders()
+    return true
+  } catch (err) {
+    // Actionable, localized reason: which agents conflict on the protocol, why
+    // the provider is invalid, or that the summary model already uses it.
+    const reason = err instanceof Error && err.message ? err.message : t('settings.saveFailed')
+    toast.show(reason, { icon: 'warning', type: 'error', duration: 3000 })
+    return false
+  }
+}
+
+async function handleModelSourceChanged() {
+  await loadAgents(true)
+  await loadProviders()
+}
+
 async function handleUpdate(item: AgentItem, value: unknown) {
   // Handle set-as-default toggle
   if (item.key === 'is_default_agent') {
@@ -956,52 +1012,6 @@ async function handleUpdate(item: AgentItem, value: unknown) {
       await patchAgentField(props.agentId, 'preferred_config_options', current)
     } catch {
       toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    }
-    return
-  }
-
-  // Provider binding has its own path: a config-file backend needs explicit
-  // consent, and the request must carry confirm_config_write in the same call.
-  if (item.patchField === 'provider_id') {
-    const a = getAgent(props.agentId)
-    const providerId = value === '' || value === null || value === undefined ? null : Number(value)
-    // A credential-only provider (no endpoint, e.g. CodeBuddy's own account
-    // token) writes no config file at all: the server injects the credential
-    // through the environment, so the consent prompt would describe a file that
-    // never appears.
-    const selected = providerId === null ? undefined : providers.value.find((p) => p.id === providerId)
-    // The private protocol never writes a config file: the backend injects the
-    // credential through the environment, so the consent prompt would describe a
-    // file that never appears.
-    const writesConfigDir = a?.providerConfigDirBackend && selected?.protocol !== 'private'
-    let confirmWrite = false
-    if (providerId !== null && (a?.providerConfigBackend || writesConfigDir)) {
-      // Two different kinds of write, and they must not share one sentence:
-      // the shared-file path edits the user's own file (and backs it up), while
-      // the per-agent directory path stays inside ClawBench's data dir but may
-      // have to store the key in clear text. Saying "your file will be backed
-      // up" there would describe something that never happens.
-      const key = a?.providerConfigDirBackend
-        ? 'settings.items.agentProviderConsentDir'
-        : 'settings.items.agentProviderConsent'
-      const ok = await dialog.confirm(t(key, { files: a?.providerConfigPath ?? '' }), { dangerous: true })
-      if (!ok) return
-      confirmWrite = true
-    }
-    try {
-      await apiPatch('/api/agents', {
-        id: props.agentId,
-        provider_id: providerId,
-        ...(confirmWrite ? { confirm_config_write: true } : {}),
-      })
-      await loadAgents(true)
-    } catch (err) {
-      // This path is refused with an actionable, localized reason: which agents
-      // conflict on the protocol, why the provider is invalid, or that the
-      // summary model already uses it. Collapsing that into "save failed"
-      // leaves the user with no idea which provider to pick instead.
-      const reason = err instanceof Error && err.message ? err.message : t('settings.saveFailed')
-      toast.show(reason, { icon: 'warning', type: 'error', duration: 3000 })
     }
     return
   }
@@ -1256,7 +1266,8 @@ async function handleDelete() {
    A real <button> (it navigates), so the UA button look has to be reset
    completely — background, border, font, text-align, padding. It mirrors the
    avatar row's geometry so it sits flush with the other card rows. */
-.settings-agent-detail__nav-row {
+.settings-agent-detail__nav-row,
+.settings-agent-detail__model-source-row {
   display: flex;
   align-items: center;
   gap: var(--space-6);
@@ -1272,7 +1283,8 @@ async function handleDelete() {
   position: relative;
 }
 
-.settings-agent-detail__nav-row::after {
+.settings-agent-detail__nav-row::after,
+.settings-agent-detail__model-source-row::after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -1331,7 +1343,8 @@ async function handleDelete() {
   position: relative;
 }
 
-.settings-agent-detail__nav-row:active {
+.settings-agent-detail__nav-row:active,
+.settings-agent-detail__model-source-row:active {
   background: var(--bg-tertiary);
 }
 

@@ -49,7 +49,7 @@
         </button>
       </div>
 
-      <div v-if="providers.length === 0" class="provider-empty">
+      <div v-if="generalProviders.length === 0" class="provider-empty">
         {{ t('settings.items.providerEmpty') }}
       </div>
 
@@ -59,7 +59,7 @@
              right; three full-width pills per card read as a toolbar and pushed
              the information they belong to out of view. -->
         <div
-          v-for="p in providers"
+          v-for="p in generalProviders"
           :key="p.id"
           class="provider-row"
           :data-provider-id="p.id"
@@ -193,6 +193,10 @@ const { backends: backendCatalog, load: loadBackendCatalog } = useBackendCatalog
 const toast = useToast()
 
 const providers = ref<ProviderRow[]>([])
+/** Official-token rows (the backend's own credential) belong to the agent's
+ *  model-source picker, not the generic provider list; showing them here would
+ *  invite editing a row whose address is fixed. */
+const generalProviders = computed(() => providers.value.filter((p) => p.kind !== 'official'))
 /** Backends whose credential is for their OWN service: the generic form cannot
  *  say which one a row belongs to, so each gets its own panel. */
 const ACCOUNT_BACKENDS = ['codebuddy', 'cursor', 'commandcode', 'antigravity'] as const

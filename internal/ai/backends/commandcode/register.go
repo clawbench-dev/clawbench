@@ -32,7 +32,9 @@ func init() {
 		ID: "commandcode",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 cmdc login",
-			ID:        "commandcode", Backend: "commandcode",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "commandcode", Backend: "commandcode",
 			DefaultCmd: "cmdc",
 			AltCmd:     "commandcode",
 			Name:       "Command Code",

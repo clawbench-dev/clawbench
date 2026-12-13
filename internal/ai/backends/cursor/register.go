@@ -31,7 +31,9 @@ func init() {
 		ID: "cursor",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 cursor-agent login",
-			ID:        "cursor", Backend: "cursor",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "cursor", Backend: "cursor",
 			// No AltCmd: the CLI also installs a bare `agent` symlink, but `agent`
 			// is NOT safe as a detection alias — the Grok CLI ships a binary of
 			// the same name (~/.grok/bin/agent), and probeBackendPresence only

@@ -895,3 +895,23 @@ func TestProviderDeploymentRules(t *testing.T) {
 		})
 	}
 }
+
+// An official-token row is stored in the same table as a custom provider; the
+// kind is what tells them apart, so it must survive the round trip.
+func TestProviderKindRoundTrip(t *testing.T) {
+	setupProvidersDB(t)
+
+	created, err := service.CreateProvider(model.Provider{
+		Name:     "Claude 官方 Token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-ant",
+		Kind:     model.ProviderKindOfficial,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.ProviderKindOfficial, created.Kind)
+
+	got, err := service.GetProvider(created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ProviderKindOfficial, got.Kind)
+	assert.Equal(t, "sk-ant", got.APIKey)
+}

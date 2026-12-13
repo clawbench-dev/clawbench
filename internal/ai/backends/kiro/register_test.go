@@ -73,10 +73,11 @@ func TestProviderEnvIsKeyOnly(t *testing.T) {
 	if !model.BackendIsKeyOnly("kiro") {
 		t.Fatal("kiro must be classified key-only")
 	}
-	// OwnServiceEnv only applies to the "private" protocol; Kiro has no
-	// endpoint/edition to hide, so it must stay empty.
-	if p.ProviderEnv.OwnServiceEnv != "" {
-		t.Fatalf("OwnServiceEnv = %q, want empty (no private-protocol entry)", p.ProviderEnv.OwnServiceEnv)
+	// OwnServiceEnv makes the account key storable as a private provider tied
+	// to Kiro (the "Kiro 官方 Token" model source). There is still no endpoint
+	// to override, so the protocol slots above stay empty.
+	if p.ProviderEnv.OwnServiceEnv != "KIRO_API_KEY" {
+		t.Fatalf("OwnServiceEnv = %q, want KIRO_API_KEY (the official-token storage path)", p.ProviderEnv.OwnServiceEnv)
 	}
 }
 

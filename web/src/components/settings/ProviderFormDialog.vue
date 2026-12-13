@@ -320,6 +320,8 @@ import ProviderPresetPicker, { type PresetOption } from './ProviderPresetPicker.
 import ProviderModelsPicker from './ProviderModelsPicker.vue'
 
 export interface ProviderRow {
+  /** 'custom' (default) or 'official' (the backend's own token). */
+  kind?: string
   id: number
   name: string
   protocol: string

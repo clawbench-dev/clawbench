@@ -135,6 +135,7 @@ describe('OwnServiceAccountForm', () => {
     expect(mockPost).toHaveBeenCalledWith('/api/providers', {
       name: '公司 CodeBuddy',
       protocol: 'private',
+      kind: 'official',
       backend: 'codebuddy',
       deployment: 'selfhosted',
       baseUrl: 'https://cb.example.com',
@@ -174,6 +175,7 @@ describe('OwnServiceAccountForm', () => {
     expect(mockPut).toHaveBeenCalledWith('/api/providers/7', {
       name: 'CodeBuddy',
       protocol: 'private',
+      kind: 'official',
       backend: 'codebuddy',
       deployment: 'cloudhosted',
       baseUrl: 'https://cb.example.com',

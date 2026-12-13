@@ -31,7 +31,9 @@ func init() {
 		ID: "antigravity",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 agy acp --login",
-			ID:        "antigravity", Backend: "antigravity", DefaultCmd: "agy", Name: "Antigravity", Specialty: "Google 编码代理",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "antigravity", Backend: "antigravity", DefaultCmd: "agy", Name: "Antigravity", Specialty: "Google 编码代理",
 			ThinkingEffortLevels: []string{"low", "medium", "high"},
 			AcpCommand:           "agy acp",
 			ACPLoadSession:       true,
