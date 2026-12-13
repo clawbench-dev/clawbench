@@ -179,7 +179,7 @@ describe('SettingsIndex', () => {
 
     const titles = wrapper.findAll('.settings-card__header').map(el => el.text())
     expect(titles).toEqual([
-      '项目与外观', '模型', '智能体', '功能', '系统',
+      '项目与外观', '智能体', '模型', '功能', '系统',
     ])
   })
 
@@ -190,13 +190,13 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 模型 (4): 模型提供商, 文本嵌入, 语音朗读, 语音识别.
     // 智能体 (4): 身份, 智能体, 技能, MCP.
-    // 功能 (20): 功能编排, then the right-pane chat's three pages (聊天会话,
+    // 模型 (5): 模型提供商, 文本嵌入, 语音朗读, 语音识别, 声纹.
+    // 功能 (21): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送 and 用量监控 (features with a page but no dock entry).
     // 系统 (3): 调试, 安全, 关于.
-    expect(perCard).toEqual([2, 5, 4, 21, 3])
+    expect(perCard).toEqual([2, 4, 5, 21, 3])
     expect(perCard.reduce((a, b) => a + b, 0)).toBe(35)
   })
 
@@ -234,10 +234,10 @@ describe('SettingsIndex', () => {
     const expectedIds = [
       // 项目与外观
       'project', 'appearance',
-      // 模型
-      'providers', 'embedding', 'tts', 'stt', 'voiceprint',
       // 智能体
       'identity', 'agents', 'skills', 'mcp',
+      // 模型
+      'providers', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
       'terminal', 'stats', 'mail', 'kb', 'meeting', 'share',
