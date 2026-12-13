@@ -254,6 +254,12 @@ watch(() => props.open, (open) => {
 </script>
 
 <style scoped>
+/* Takes the remaining width next to the mode control. Declared here, not in
+   the shell: the wrapper is this component's own element. */
+.cap-drawer__search {
+  flex: 1;
+  min-width: calc(140 * var(--dp));
+}
 .mcp-drawer__banner {
   display: flex;
   align-items: flex-start;

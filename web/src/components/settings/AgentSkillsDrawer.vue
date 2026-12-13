@@ -54,7 +54,7 @@
       <template v-if="visibleBuiltin.length">
         <div class="skills-drawer__group">
           <span class="skills-drawer__group-title">
-            {{ t('settings.items.skillsAgentBuiltin', { count: builtin.length }) }}
+            {{ t('settings.items.skillsAgentBuiltin', { count: visibleBuiltin.length }) }}
           </span>
           <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentBuiltinHint') }}</span>
         </div>
@@ -81,7 +81,7 @@
       <template v-if="visibleOthers.length">
         <div class="skills-drawer__group">
           <span class="skills-drawer__group-title">
-            {{ t('settings.items.skillsAgentOthers', { count: others.length }) }}
+            {{ t('settings.items.skillsAgentOthers', { count: visibleOthers.length }) }}
           </span>
           <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentOthersHint') }}</span>
         </div>
@@ -222,6 +222,12 @@ function sourceLabel(s: AgentSkillRow): string {
 </script>
 
 <style scoped>
+/* Takes the remaining width next to the filter control. Declared here, not in
+   the shell: the wrapper is this component's own element. */
+.cap-drawer__search {
+  flex: 1;
+  min-width: calc(140 * var(--dp));
+}
 .skills-drawer__hint {
   margin: 0 0 var(--space-2);
   color: var(--text-muted);

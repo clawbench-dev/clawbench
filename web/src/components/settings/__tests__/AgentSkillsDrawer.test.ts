@@ -145,6 +145,8 @@ describe('AgentSkillsDrawer', () => {
     expect(wrapper.text()).not.toContain('gamma')
     // A built-in row that does not match is hidden too.
     expect(wrapper.text()).not.toContain('beta')
+    // The group heading counts what is on screen, not the whole catalogue.
+    expect(wrapper.text()).toContain('Other skills (1)')
   })
 
   it('narrows the list with the enabled/off filters', async () => {
@@ -159,6 +161,7 @@ describe('AgentSkillsDrawer', () => {
     expect(wrapper.text()).not.toContain('off-one')
     // Built-in rows are neither enabled nor off, so they drop out too.
     expect(wrapper.text()).not.toContain('builtin-one')
+    expect(wrapper.text()).toContain('Other skills (1)')
 
     await wrapper.find('.seg-btn[data-filter="off"]').trigger('click')
     expect(wrapper.text()).toContain('off-one')

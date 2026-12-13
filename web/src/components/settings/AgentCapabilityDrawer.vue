@@ -82,20 +82,19 @@ const { t } = useI18n()
   flex-wrap: wrap;
 }
 
-/* The search field takes the remaining width next to the segmented control. */
-.cap-drawer__toolbar :slotted(.cap-drawer__search) {
-  flex: 1;
-  min-width: calc(140 * var(--dp));
-}
-
 .cap-drawer__list {
   flex: 1;
   min-height: 0;
   /* Hug the content for a short list, cap the height for a long one so the
      sheet does not grow past the viewport and the toolbar stays put. `auto`
-     mode alone would let the whole body scroll (toolbar included). */
+     mode alone would let the whole body scroll (toolbar included). The height
+     cap is local on purpose: the shared `.settings-scroll-list` caps at 360dp
+     for inline cards, which would make a drawer list needlessly short.
+     `overscroll-behavior` is the part worth sharing: reaching the end of the
+     list must not scroll the page behind the sheet. */
   max-height: 60vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-bottom: var(--space-4);
 }
 
