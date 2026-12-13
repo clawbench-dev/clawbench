@@ -231,7 +231,7 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 // is shared with the user's conversation. The turn then unwinds through the
 // ordinary cancelled path, so the bubble closes and the session is freed.
 func watchBackgroundTurnBackstop(ctx context.Context, sessionID string, cancel context.CancelFunc) {
-	// Checked often enough that a test-scale window is honoured, cheap enough to
+	// Checked often enough that a test-scale window is honored, cheap enough to
 	// ignore: one map lookup and two atomic reads per tick.
 	ticker := time.NewTicker(backgroundTurnBackstopInterval)
 	defer ticker.Stop()

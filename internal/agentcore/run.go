@@ -838,8 +838,9 @@ func (r *runner) buildTools() {
 	// source (a sub-agent of an agent with no skills, a bare unit test) would
 	// otherwise advertise two tools that can only ever answer "nothing".
 	if r.spec.Skills != nil {
-		r.toolList = append(r.toolList, tools.SkillListTool{Lookup: r.spec.Skills})
-		r.toolList = append(r.toolList, tools.SkillReadTool{Lookup: r.spec.Skills})
+		r.toolList = append(r.toolList,
+			tools.SkillListTool{Lookup: r.spec.Skills},
+			tools.SkillReadTool{Lookup: r.spec.Skills})
 	}
 
 	// Caller-supplied tools come last. A name that already exists is dropped

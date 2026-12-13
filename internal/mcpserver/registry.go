@@ -225,9 +225,9 @@ var toolMetas = map[string]toolMeta{
 	// There is deliberately NO `list_skills` tool here. It returned every
 	// discovered skill with its absolute path, for every agent — which made the
 	// per-agent skill whitelist meaningless: an agent could read the whole
-	// catalogue (including skills nobody ticked for it) and then open any of
+	// catalog (including skills nobody ticked for it) and then open any of
 	// them by path. The built-in agent has skill_list/skill_read instead, which
-	// honour the whitelist. Settings > Skills and GET /api/skills stay as the
+	// honor the whitelist. Settings > Skills and GET /api/skills stay as the
 	// human-facing listing.
 	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, Dangerous: true},
 	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, Dangerous: true},

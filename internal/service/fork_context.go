@@ -90,7 +90,7 @@ type ForkContextOptions struct {
 // forkBackgroundHeader/Footer bracket the history injected into a forked or
 // moved session. One definition: the direct-send path, the copy-based fork and
 // the task-engine path all render the same block, and the ACP replay stripper
-// in internal/handler recognises this exact prefix.
+// in internal/handler recognizes this exact prefix.
 const (
 	forkBackgroundHeader = "[Below is the conversation history from before this session. Continue based on this context.]\n\n"
 	forkBackgroundFooter = "[End of conversation history. Now answer the user's new question.]\n\n"

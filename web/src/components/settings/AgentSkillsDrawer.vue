@@ -176,23 +176,24 @@ const countText = computed(() =>
       }),
 )
 
-// The parameter is named `needle`, not `term`: a local variable with the same
-// name as a ref makes the bare-ref guard (noBareRefOperand) unable to tell the
-// string parameter from the ref.
+// The ref is named `searchNeedle` rather than `needle`: the bare-ref guard
+// (noBareRefOperand) scans by identifier, so a ref sharing its name with the
+// string parameter below reads as "`needle` tested for truthiness without
+// .value" and fails the guard. Naming them apart keeps the guard armed.
 function matches(s: AgentSkillRow, needle: string): boolean {
   if (!needle) return true
   return s.name.toLowerCase().includes(needle) || (s.description ?? '').toLowerCase().includes(needle)
 }
 
-const needle = computed(() => query.value.trim().toLowerCase())
+const searchNeedle = computed(() => query.value.trim().toLowerCase())
 
 const visibleBuiltin = computed(() =>
-  filter.value === 'all' ? props.builtin.filter((s) => matches(s, needle.value)) : [],
+  filter.value === 'all' ? props.builtin.filter((s) => matches(s, searchNeedle.value)) : [],
 )
 
 const visibleOthers = computed(() =>
   props.others
-    .filter((s) => matches(s, needle.value))
+    .filter((s) => matches(s, searchNeedle.value))
     .filter((s) => filter.value !== 'on' || s.selected)
     .filter((s) => filter.value !== 'off' || !s.selected),
 )

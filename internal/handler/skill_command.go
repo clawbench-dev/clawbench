@@ -6,7 +6,6 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
-	"clawbench/internal/store"
 )
 
 // skill_command.go handles the user's explicit "#<skill-name>" reference in a
@@ -209,7 +208,7 @@ func RenderSkillInjection(rawMsg, projectPath, sessionID string) (string, error)
 // safe answer there — the wording falls back to the path, which works for every
 // backend, whereas a panic would take the whole turn down.
 func sessionReadsSkillsByTool(sessionID string) bool {
-	if sessionID == "" || !store.ReadDBReady() {
+	if sessionID == "" || !service.AgentLookupReady() {
 		return false
 	}
 	return agentReadsSkillsByTool(service.ResolveAgentID(sessionID, ""))
