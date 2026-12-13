@@ -281,7 +281,7 @@ const agentsLoaded = ref(false)
 let acpStatesCache: Record<string, Record<string, unknown>> = {}
 
 // Type for nested ACP state access (used by loadAgents and populateACPStateFromCache)
-interface AcpState {
+export interface AcpState {
   modeState?: { availableModes?: Array<{ id: string; name: string }>; currentModeId?: string }
   thinkingEffortState?: { availableLevels?: Array<{ id: string; name: string }>; currentId?: string }
   commands?: Array<{ name: string; description: string; inputHint?: string }>
@@ -292,6 +292,17 @@ interface AcpState {
   }
   planState?: { entries?: Array<Record<string, unknown>> }
   loadSession?: boolean
+  listSessions?: boolean
+  /** Probe-confirmed: the agent's own session/fork works. */
+  forkSession?: boolean
+  /** Whether the fork probe has answered (distinguishes false from "not measured"). */
+  forkSessionProbed?: boolean
+  /** Probe-confirmed: the agent's session/delete works. */
+  deleteSession?: boolean
+  deleteSessionProbed?: boolean
+  /** MCP transports the agent accepts. stdio is mandatory and not advertised. */
+  mcpHTTP?: boolean
+  mcpSSE?: boolean
   /** Agent-declared generic options for the agent's default model (issue #746). */
   configOptions?: Array<{
     configId: string
@@ -614,6 +625,15 @@ export function getAgentThinkingEffortLevelsIncludingACP(agentId: string): strin
 export function agentCanResume(agentId: string): boolean {
     const state = acpStatesCache[agentId] as AcpState | undefined
     return !!state?.loadSession
+}
+
+/**
+ * Raw ACP capability snapshot for an agent (null when the backend has not
+ * reported one, e.g. the built-in agent). The capabilities view renders this
+ * as-is; callers must not infer support from an absent field.
+ */
+export function getAgentAcpState(agentId: string): AcpState | null {
+    return (acpStatesCache[agentId] as AcpState | undefined) ?? null
 }
 
 /** Check if an agent supports thinking effort selection (has levels defined). */

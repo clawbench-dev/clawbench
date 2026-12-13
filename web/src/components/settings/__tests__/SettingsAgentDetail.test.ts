@@ -44,6 +44,9 @@ const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields,
   mockApplyRefreshedACPState: vi.fn(),
 }))
 
+// Raw capability snapshot the capabilities dialog reads. Mutable per test.
+const mockAcpState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }))
+
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   // Keep the real module (createI18n etc.) so shared shells that import the
@@ -85,6 +88,24 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentTaskCountLabel': 'Tasks',
         'settings.items.agentTaskCountDesc': 'Tasks using this agent',
         'settings.items.agentTaskCount': `${params?.count ?? 0} tasks`,
+        'settings.items.agentCapabilities': 'Capabilities',
+        'settings.items.agentCapabilitiesDesc': 'See backend capabilities',
+        'settings.items.agentCapabilitiesView': 'View',
+        'settings.items.agentCapabilitiesTitle': 'AI backend capabilities',
+        'settings.items.agentCapabilitiesIntro': 'Intro',
+        'settings.items.agentCapabilitiesBackend': 'Backend',
+        'settings.items.agentCapabilitiesCommand': 'ACP command',
+        'settings.items.agentCapabilitiesSession': 'Session capabilities',
+        'settings.items.agentCapabilitiesTransport': 'MCP transports',
+        'settings.items.agentCapabilitiesLoad': 'Load existing sessions',
+        'settings.items.agentCapabilitiesList': 'List sessions',
+        'settings.items.agentCapabilitiesFork': 'Fork sessions',
+        'settings.items.agentCapabilitiesDelete': 'Delete sessions',
+        'settings.items.agentCapabilitiesSupported': 'Supported',
+        'settings.items.agentCapabilitiesUnsupported': 'Not supported',
+        'settings.items.agentCapabilitiesUnprobed': 'Not probed',
+        'settings.items.agentCapabilitiesBuiltin': 'Built-in agent has none',
+        'common.close': 'Close',
         'settings.items.agentAcpCommand': 'ACP Command',
         'settings.items.agentReinstall': 'Reinstall / Upgrade',
         'settings.items.agentReinstallHint': 'Runs the install command again to overwrite the installed CLI with the latest version; also the way to repair a broken one',
@@ -160,6 +181,9 @@ vi.mock('@/composables/useAgents', async () => {
       // useAgents() return value; tests opt in per case.
       canRefreshAgentState: mockCanRefreshAgentState,
     }),
+    // The capabilities dialog imports this as a module-level export, not from
+    // useAgents().
+    getAgentAcpState: () => mockAcpState.value,
     populateACPStateFromCache: mockPopulateACPStateFromCache,
     // The shared refresh action applies the answer through these two.
     applyRefreshedModelList: mockApplyRefreshedModelList,
@@ -287,6 +311,8 @@ describe('SettingsAgentDetail', () => {
     // needs it opts in explicitly.
     mockCanRefreshAgentState.mockReturnValue(false)
     mockApiPost.mockReset()
+    mockAcpState.value = null
+    mockLoadAgents.mockResolvedValue(undefined)
   })
 
   it('renders SettingsItem children for a basic CLI agent', () => {
@@ -294,6 +320,57 @@ describe('SettingsAgentDetail', () => {
     // The component should render SettingsItem stubs for each item
     const items = wrapper.findAllComponents({ name: 'SettingsItem' })
     expect(items.length).toBeGreaterThan(0)
+  })
+
+  it('renders the capabilities entry and refreshes the snapshot when opened', async () => {
+    // The page loaded a stale snapshot: fork not probed yet.
+    mockAcpState.value = {
+      loadSession: true,
+      listSessions: true,
+      forkSession: false,
+      forkSessionProbed: false,
+      deleteSession: false,
+      deleteSessionProbed: true,
+      mcpHTTP: true,
+      mcpSSE: false,
+    }
+    // Opening the dialog forces a fresh /api/agents read; simulate the probe
+    // having settled in the meantime.
+    mockLoadAgents.mockImplementation(async () => {
+      mockAcpState.value = {
+        loadSession: true,
+        listSessions: true,
+        forkSession: true,
+        forkSessionProbed: true,
+        deleteSession: false,
+        deleteSessionProbed: true,
+        mcpHTTP: true,
+        mcpSSE: false,
+      }
+    })
+
+    const wrapper = mountDetail()
+    await flushPromises()
+
+    const row = wrapper.find('[data-action="agent-capabilities"]')
+    expect(row.exists()).toBe(true)
+    await row.trigger('click')
+    await flushPromises()
+
+    expect(mockLoadAgents).toHaveBeenCalledWith(true)
+
+    const dialog = wrapper.findComponent({ name: 'AgentCapabilitiesDialog' })
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('open')).toBe(true)
+
+    // Probe-confirmed bits render as supported / unsupported; the modal is
+    // teleported to <body>, so query there. The fork bit must come from the
+    // refreshed snapshot, not the stale one the page started with.
+    expect(document.body.querySelector('[data-capability="fork"] .agent-caps__status')?.textContent).toContain('Supported')
+    expect(document.body.querySelector('[data-capability="delete"] .agent-caps__status')?.textContent).toContain('Not supported')
+    expect(document.body.querySelector('[data-capability="mcp-sse"] .agent-caps__status')?.textContent).toContain('Not supported')
+
+    wrapper.unmount()
   })
 
   it('renders the avatar row and opens the picker on change', async () => {
@@ -784,7 +861,7 @@ describe('SettingsAgentDetail', () => {
         .map(s => s.props('modelValue') as string)
     }
     function sessionRowText(wrapper: ReturnType<typeof mountDetail>): string {
-      return wrapper.find('.settings-agent-detail__nav-row .settings-agent-detail__nav-value').text()
+      return wrapper.find('[data-action="agent-sessions"] .settings-agent-detail__nav-value').text()
     }
 
     it('renders session and task counts from the agent record', () => {
@@ -803,7 +880,7 @@ describe('SettingsAgentDetail', () => {
     // see WHICH conversations is exactly what the issue reported.
     it('emits openSessions with the agent id when the session row is clicked', async () => {
       const wrapper = mountDetail({ sessionCount: 4 })
-      await wrapper.find('.settings-agent-detail__nav-row').trigger('click')
+      await wrapper.find('[data-action="agent-sessions"]').trigger('click')
       expect(wrapper.emitted('openSessions')).toBeTruthy()
       expect(wrapper.emitted('openSessions')![0]).toEqual(['test-agent'])
     })

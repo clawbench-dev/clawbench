@@ -249,6 +249,8 @@ func TestServeAgentsGet_IncludesLoadSessionCapability(t *testing.T) {
 	// A confirmed fork probe must be published too: the client uses it to tell
 	// "known false" (probed, unsupported) from "not measured yet".
 	reg.RecordForkSessionProbe(agentID, true, true)
+	reg.RecordDeleteSessionProbe(agentID, true, true)
+	reg.UpdateMCPCapabilities(agentID, true, false)
 
 	req := newRequest(t, http.MethodGet, "/api/agents", nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -272,6 +274,10 @@ func TestServeAgentsGet_IncludesLoadSessionCapability(t *testing.T) {
 	assert.Equal(t, true, agentState["listSessions"])
 	assert.Equal(t, true, agentState["forkSession"])
 	assert.Equal(t, true, agentState["forkSessionProbed"])
+	assert.Equal(t, true, agentState["deleteSession"])
+	assert.Equal(t, true, agentState["deleteSessionProbed"])
+	assert.Equal(t, true, agentState["mcpHTTP"])
+	assert.Equal(t, false, agentState["mcpSSE"])
 }
 
 func TestServeAgentsGet_NoCapabilityOmitsFields(t *testing.T) {

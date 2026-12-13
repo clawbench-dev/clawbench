@@ -63,6 +63,7 @@
         <button
           v-else-if="item.type === 'nav'"
           class="settings-agent-detail__nav-row"
+          data-action="agent-sessions"
           @click="emit('openSessions', agentId)"
         >
           <span class="settings-agent-detail__nav-text">
@@ -82,6 +83,23 @@
           class="settings-agent-detail__model-source-row"
           data-action="agent-model-source"
           @click="modelSourceOpen = true"
+        >
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
+        <!-- Capability snapshot: read-only, so it opens a dialog. Same
+             drill-down language as `nav` (which is hardwired to sessions). -->
+        <button
+          v-else-if="item.type === 'capabilities'"
+          class="settings-agent-detail__nav-row"
+          data-action="agent-capabilities"
+          @click="openCapabilities"
         >
           <span class="settings-agent-detail__nav-text">
             <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
@@ -316,6 +334,14 @@
       @close="modelSourceOpen = false"
       @changed="handleModelSourceChanged"
     />
+    <!-- Read-only capability snapshot. The state is read from the same
+         acpStates cache the mode/effort pickers use. -->
+    <AgentCapabilitiesDialog
+      :open="capabilitiesOpen"
+      :agent="agent ?? null"
+      :state="capabilitiesState"
+      @close="capabilitiesOpen = false"
+    />
   </div>
 </template>
 
@@ -333,6 +359,7 @@ import CopyAgentDialog from './CopyAgentDialog.vue'
 import SwitchBackendDialog from './SwitchBackendDialog.vue'
 import AgentAvatarPicker from './AgentAvatarPicker.vue'
 import ModelSourceSheet from './ModelSourceSheet.vue'
+import AgentCapabilitiesDialog from './AgentCapabilitiesDialog.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -340,7 +367,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
-import { useAgents, populateACPStateFromCache, type AgentRecord } from '@/composables/useAgents'
+import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecord, type AcpState } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
@@ -392,6 +419,27 @@ const copying = ref(false)
 const copyError = ref('')
 const avatarPickerOpen = ref(false)
 const installDialogOpen = ref(false)
+// Read-only capability snapshot; the dialog itself owns no state.
+const capabilitiesOpen = ref(false)
+const capabilitiesState = ref<AcpState | null>(null)
+
+/**
+ * Open the capability view with a fresh snapshot.
+ *
+ * The agent list (which carries the capability bits) is loaded once when
+ * settings opens; a probe that runs during a later turn never reaches the open
+ * page. Force a re-read on open so the user does not have to reload the page.
+ */
+async function openCapabilities() {
+  capabilitiesOpen.value = true
+  capabilitiesState.value = getAgentAcpState(props.agentId)
+  try {
+    await loadAgents(true)
+  } catch {
+    // A failed refresh must not block a read-only view; keep the cached copy.
+  }
+  capabilitiesState.value = getAgentAcpState(props.agentId)
+}
 
 /**
  * Model providers the user configured in Settings → Model Providers. Fetched
@@ -509,7 +557,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -819,6 +867,17 @@ const items = computed<AgentItem[]>(() => {
       patchField: editable ? 'acp_command' : undefined,
     })
   }
+
+  // Capability snapshot: which session/transport capabilities the backend
+  // actually has. Read-only, so it opens a dialog instead of an inline control;
+  // the row uses the same drill-down language as the session count.
+  result.push({
+    key: 'capabilities',
+    label: t('settings.items.agentCapabilities'),
+    description: t('settings.items.agentCapabilitiesDesc'),
+    type: 'capabilities',
+    value: t('settings.items.agentCapabilitiesView'),
+  })
 
   // -- Usage preference section: how this agent behaves when it is picked,
   // nothing about the AI that runs it.

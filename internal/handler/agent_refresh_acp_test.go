@@ -52,6 +52,12 @@ func TestAgentRefreshModels_ACPProbesAgentAndReturnsState(t *testing.T) {
 		Models:     []model.AgentModel{{ID: "cli-a", Name: "CLI A"}, {ID: "cli-b", Name: "CLI B"}},
 	}
 	acpRefreshFixture(t, agent)
+	// The refresh answer carries the capability bits too: otherwise the
+	// capabilities view keeps the snapshot loaded with the page.
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.RecordForkSessionProbe(agent.ID, true, true)
+	reg.RecordDeleteSessionProbe(agent.ID, false, true)
+	reg.UpdateMCPCapabilities(agent.ID, true, false)
 
 	var gotCwd string
 	restore := ai.SetACPStateProbeForTest(func(_ context.Context, a *model.Agent, cwd string) (*ai.ACPStateProbeResult, error) {
@@ -80,9 +86,15 @@ func TestAgentRefreshModels_ACPProbesAgentAndReturnsState(t *testing.T) {
 	var resp struct {
 		Models   []model.AgentModel `json:"models"`
 		ACPState struct {
-			Commands       []ai.AvailableCommandInfo `json:"commands"`
-			ModeState      *ai.ModeState             `json:"modeState"`
-			ThinkingEffort *ai.ThinkingEffortState   `json:"thinkingEffortState"`
+			Commands            []ai.AvailableCommandInfo `json:"commands"`
+			ModeState           *ai.ModeState             `json:"modeState"`
+			ThinkingEffort      *ai.ThinkingEffortState   `json:"thinkingEffortState"`
+			ForkSession         bool                      `json:"forkSession"`
+			ForkSessionProbed   bool                      `json:"forkSessionProbed"`
+			DeleteSession       bool                      `json:"deleteSession"`
+			DeleteSessionProbed bool                      `json:"deleteSessionProbed"`
+			McpHTTP             bool                      `json:"mcpHTTP"`
+			McpSSE              bool                      `json:"mcpSSE"`
 		} `json:"acpState"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -102,6 +114,12 @@ func TestAgentRefreshModels_ACPProbesAgentAndReturnsState(t *testing.T) {
 	assert.Equal(t, "plan", resp.ACPState.ModeState.CurrentModeID)
 	require.NotNil(t, resp.ACPState.ThinkingEffort)
 	assert.Equal(t, "high", resp.ACPState.ThinkingEffort.AvailableLevels[0].ID)
+	assert.True(t, resp.ACPState.ForkSession)
+	assert.True(t, resp.ACPState.ForkSessionProbed)
+	assert.False(t, resp.ACPState.DeleteSession)
+	assert.True(t, resp.ACPState.DeleteSessionProbed)
+	assert.True(t, resp.ACPState.McpHTTP)
+	assert.False(t, resp.ACPState.McpSSE)
 
 	// The agent row keeps the discovered list: the resolved view is a response,
 	// not a stored overwrite.

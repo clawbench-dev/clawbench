@@ -911,6 +911,19 @@ func (r *AgentCapabilityRegistry) GetDeleteSession(agentID string) bool {
 	return agentCap.DeleteSession != nil && *agentCap.DeleteSession
 }
 
+// GetDeleteSessionProbed reports whether the delete capability has been settled
+// by an actual probe, as opposed to only advertised. The capability view needs
+// to distinguish "known false" from "not measured yet".
+func (r *AgentCapabilityRegistry) GetDeleteSessionProbed(agentID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	agentCap, ok := r.caps[agentID]
+	if !ok || agentCap == nil {
+		return false
+	}
+	return agentCap.DeleteSessionProbed != nil && *agentCap.DeleteSessionProbed
+}
+
 // UpdateForkSession updates the ADVERTISED SessionCapabilities.Fork flag.
 func (r *AgentCapabilityRegistry) UpdateForkSession(agentID string, val bool) {
 	r.Update(agentID, &AgentCapability{ForkSession: &val})
