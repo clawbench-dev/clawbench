@@ -65,3 +65,19 @@ func TestResolveAgentID(t *testing.T) {
 		assert.Equal(t, "default-agent", ResolveAgentID("", ""))
 	})
 }
+
+// TestAgentLookupReady is the guard the handler's skill-injection seam calls
+// before ResolveAgentID. It pins the one thing that matters: it answers for the
+// CURRENT state of the read pool, so a caller that runs before the database
+// exists (startup resume, a unit test) gets false instead of panicking on a nil
+// pool — which is what happened when the seam read the pool directly.
+func TestAgentLookupReady(t *testing.T) {
+	// No database installed at all: the honest answer is "no agent information",
+	// and the caller falls back to the wording every backend understands.
+	assert.False(t, AgentLookupReady(), "no database must report not-ready, not panic")
+
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	assert.True(t, AgentLookupReady(), "an open read pool must report ready")
+}

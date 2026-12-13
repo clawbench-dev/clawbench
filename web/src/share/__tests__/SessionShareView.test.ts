@@ -287,7 +287,7 @@ describe('SessionShareView', () => {
     const text = wrapper.text()
     expect(text).toContain('Fix the login bug')
     // The agent display name comes from the static backend map, not the raw id.
-    expect(text).toContain('Codebuddy')
+    expect(text).toContain('CodeBuddy')
     expect(text).toContain('2 messages')
   })
 

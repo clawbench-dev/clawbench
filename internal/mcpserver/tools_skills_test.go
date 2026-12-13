@@ -99,8 +99,8 @@ func connectSkills(t *testing.T, gw *Gateway) *mcp.ClientSession {
 //
 // It returned EVERY discovered skill with its absolute path, for every agent.
 // That made the per-agent skill whitelist meaningless: an agent could read the
-// whole catalogue — including skills nobody ticked for it — and then open any of
-// them by path. The built-in agent has skill_list/skill_read, which honour the
+// whole catalog — including skills nobody ticked for it — and then open any of
+// them by path. The built-in agent has skill_list/skill_read, which honor the
 // whitelist; humans keep Settings > Skills and GET /api/skills.
 //
 // Pinned as a NEGATIVE assertion because re-adding it would silently reopen the
@@ -117,7 +117,7 @@ func TestListSkillsToolIsGone(t *testing.T) {
 	}
 
 	// Calling it by name must fail at the protocol level (unknown tool) rather
-	// than return the catalogue. Either shape counts — what must NOT happen is a
+	// than return the catalog. Either shape counts — what must NOT happen is a
 	// successful result.
 	_, callErr := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_skills"})
 	require.Error(t, callErr, "calling a removed tool must not succeed")

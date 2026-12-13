@@ -30,6 +30,23 @@ func setupProvidersDB(t *testing.T) {
 		_ = db.Close()
 		model.ReplaceProviders(nil)
 	})
+
+	// The provider validator asks the backend capability table whether an owner
+	// accepts a vendor token (validateProviderFields -> BackendSupportsOfficialToken).
+	// That table is normally populated from the backend plugin packages, which this
+	// package must not import, so without this the table is empty and every
+	// official-token row is rejected with "backend has no official token" — the
+	// tests would then be asserting against an empty world rather than the rule.
+	//
+	// Only the two properties under test are declared: which backends take a
+	// vendor token, and which store it as an own-service (private) credential.
+	// Not parallel: SetBackendRegistryForTest swaps a package-level value.
+	t.Cleanup(model.SetBackendRegistryForTest([]model.BackendSpec{
+		{Backend: "claude", Name: "Claude", OfficialToken: true},
+		{Backend: "grok", Name: "Grok", OfficialToken: true},
+		{Backend: "codebuddy", Name: "CodeBuddy", OfficialToken: true},
+		{Backend: "qoder", Name: "Qoder", OfficialToken: false},
+	}))
 }
 
 func TestProviderCRUDRoundTrip(t *testing.T) {

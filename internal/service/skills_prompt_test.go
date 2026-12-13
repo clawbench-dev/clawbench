@@ -240,7 +240,6 @@ func TestAppendSkillsSection_WordingFollowsTheTool(t *testing.T) {
 	assert.NotContains(t, extBlock, "skill_read")
 }
 
-
 // TestBuildChatRequest_CarriesProjectPath pins the field the built-in agent's
 // skill tools are scoped by.
 //

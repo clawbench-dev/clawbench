@@ -118,7 +118,7 @@ func TestBackstop_HousekeepingIsNotActivity(t *testing.T) {
 	conn := adoptForBackstop(t, "sid-heartbeat")
 	quiet := 60 * time.Millisecond
 
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		touchConnActivity(conn, acp.SessionUpdate{
 			AvailableCommandsUpdate: &acp.SessionAvailableCommandsUpdate{},
 		}, false)
@@ -154,7 +154,8 @@ func TestBackstop_BackgroundTaskWidensTheWindow(t *testing.T) {
 	// widened and the turn is overdue. This is the "bounded, not exempt" half.
 	// (The larger of the two is passed FIRST on purpose — the check is
 	// `backgroundTaskQuiet > quiet`.)
-	if overdue := BackgroundTurnBackstop(sessionID, 30*time.Minute, narrow); overdue < 0 {
+	if overdue := BackgroundTurnBackstop(sessionID, 30*time.Minute, narrow); overdue >= 0 {
+		t.Fatalf("a turn with no allowance configured stayed alive: overdue=%v", overdue)
 	}
 }
 

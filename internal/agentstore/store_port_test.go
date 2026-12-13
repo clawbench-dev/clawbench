@@ -331,6 +331,10 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,
+		// Cached answer to the session/fork capability probe: 1 = the backend
+		// was asked, 1 = it can fork even when its capabilities omit the flag.
+		// Cleared whenever the backend or its models change.
+		"acp_fork_session_probed": true, "acp_fork_session_confirmed": true,
 		// Installed app that materialized this agent (empty = ordinary agent).
 		"source_app": true,
 		"source_key": true,

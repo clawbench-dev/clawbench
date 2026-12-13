@@ -30,7 +30,14 @@ describe('wide dock height overflow', () => {
     // The rail has no chat button; every entry takes part in the split.
     expect(body).toContain('primaryCount: 0')
     // Runtime apps participate too, or they would be the ones pushed off-screen.
-    expect(body).toContain('dockHostAppEntries.value.map((a) => hostAppTabId(a.id))')
+    // They now arrive through the shared `visibleDockTabs` (installed apps are
+    // orderable like tabs, so their ids go in via `extraIds`) instead of being
+    // appended to the wide dock's own list — one derivation for both docks.
+    const tabs = app.slice(app.indexOf('const visibleDockTabs'))
+    expect(tabs.slice(0, 700)).toContain(
+      'extraIds: dockHostAppEntries.value.map((a) => hostAppTabId(a.id))',
+    )
+    expect(body).toContain('() => visibleDockTabs.value')
   })
 
   it('binds the measured element to the rail, not the bottom dock', () => {
