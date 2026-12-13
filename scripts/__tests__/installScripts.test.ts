@@ -55,6 +55,20 @@ describe('install.sh', () => {
     expect(src).toContain('set -euo pipefail')
   })
 
+  it('变量后不紧跟非 ASCII 字符（bash 3.2 会算错变量名边界）', () => {
+    // macOS 自带的是 bash 3.2（GPLv3 之后再没升级）。它按字节推进解析变量名，
+    // `$version（` 这类「变量紧跟全角标点」会被读成 `version?` 之类的名字，
+    // 加上 `set -u` 直接 `unbound variable` 中止安装（issue #821）。
+    // 统一写 `${var}` 就没有歧义。`bash -n` 只查语法、不做展开，抓不到这类问题。
+    const src = readFileSync(INSTALL_SH, 'utf8')
+    const violations = src
+      .split('\n')
+      .map((line, i) => ({ line, no: i + 1 }))
+      .filter(({ line }) => /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line))
+      .map(({ line, no }) => `${no}: ${line.trim()}`)
+    expect(violations, `这些行的 $变量 后面紧跟了非 ASCII 字符，请改成 \${var}`).toEqual([])
+  })
+
   it('Node.js 和 clawbench 都装进自己的目录，不写系统目录', () => {
     const src = readFileSync(INSTALL_SH, 'utf8')
     // npm 全局前缀必须是显式的：不传 --prefix 就会往系统 node 的前缀里装，
