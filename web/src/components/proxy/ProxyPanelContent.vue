@@ -29,6 +29,19 @@
       <button class="header-btn" data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
         <SettingsIcon :size="14" />
       </button>
+      <!-- Bulk delete. Hidden when there is nothing to delete (the empty state
+           already offers "add"), disabled while the pass runs so a second click
+           cannot delete a mapping added in the meantime. -->
+      <button
+        v-if="ports.length > 0"
+        class="header-btn"
+        data-action="proxy-clear-all"
+        :disabled="clearingAll"
+        :title="t('proxy.clearAll')"
+        @click="handleClearAll"
+      >
+        <Trash2 :size="14" />
+      </button>
       <button class="create-btn is-primary" data-action="proxy-add" @click="openAddForm" :title="t('proxy.addPort')">
         <Plus :size="16" />
       </button>
@@ -330,7 +343,7 @@
 </template>
 
 <script setup>
-import { XCircle, AlertTriangle, Info, Plus, Search, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Server, CircleAlert, Settings as SettingsIcon } from 'lucide-vue-next'
+import { XCircle, AlertTriangle, Info, Plus, Search, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Server, CircleAlert, Settings as SettingsIcon, Trash2 } from 'lucide-vue-next'
 import { ref, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'
@@ -341,6 +354,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import { useDialog } from '@/composables/useDialog'
 import { usePortForward } from '@/composables/usePortForward.ts'
 import { useTabDrawer } from '@/composables/useTabDrawer.ts'
 import { useToast } from '@/composables/useToast.ts'
@@ -396,7 +410,7 @@ watch(showForm, (val) => {
   }
 })
 
-const { ports, detectedPorts, loading, refreshing, sshInfo, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType, activeTransport, connectingPorts, localReachable, scanning, hasScanned, scanError, registerPort, updatePort, unregisterPort, setPortEnabled, detectPorts, rescanPorts, checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, openInExternalBrowser, reconnectPort } = usePortForward()
+const { ports, detectedPorts, loading, refreshing, sshInfo, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType, activeTransport, connectingPorts, localReachable, scanning, hasScanned, scanError, registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts, rescanPorts, checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, openInExternalBrowser, reconnectPort } = usePortForward()
 // Host axis (see usePlatformDetect). `isNativeApp` is true for BOTH native
 // hosts; `isAndroidApp` excludes the Electron desktop shell.
 const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
@@ -554,6 +568,29 @@ async function handleQuickAdd(port, protocol, processName) {
 
 async function handleRemove(localPort) {
   await unregisterPort(localPort)
+}
+
+// Bulk delete. Destructive and irreversible (the mappings carry the user's
+// names/hosts/directions), so it asks first, the same way every other delete
+// in the app does.
+const clearingAll = ref(false)
+const dialog = useDialog()
+
+async function handleClearAll() {
+  if (clearingAll.value || ports.value.length === 0) return
+  const ok = await dialog.confirm(t('proxy.clearAllConfirm', { count: ports.value.length }), {
+    title: t('proxy.clearAll'),
+    dangerous: true,
+  })
+  if (!ok) return
+  clearingAll.value = true
+  try {
+    await unregisterAllPorts()
+  } catch {
+    toast.show(t('proxy.clearAllFailed'), { type: 'error', icon: 'error' })
+  } finally {
+    clearingAll.value = false
+  }
 }
 
 async function handleToggleEnabled(localPort, enabled) {
@@ -720,7 +757,7 @@ async function handleRetryTunnel() {
 
 .tunnel-banner.tip {
   background: rgba(59, 130, 246, 0.06);
-  border-left-color: #3b82f6;
+  border-left: none;
   color: var(--text-secondary, #666);
 }
 
