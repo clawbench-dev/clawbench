@@ -15,7 +15,11 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "codebuddy",
 		Spec: model.BackendSpec{
-			LoginHint: "运行 codebuddy login",
+			// The CLI has no `login` subcommand (`codebuddy --help` lists
+			// config/mcp/... only); `codebuddy login` would be taken as a prompt
+			// and open a session. Sign-in lives in the TUI as `/login`, or in
+			// CODEBUDDY_API_KEY for headless use.
+			LoginHint: "运行 codebuddy，在 TUI 里输入 /login（或设置 CODEBUDDY_API_KEY）",
 			ID:        "codebuddy", Backend: "codebuddy", DefaultCmd: "codebuddy", Name: "Codebuddy", Specialty: "全栈开发助手",
 			ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
 			AcpCommand:           "codebuddy --acp",
