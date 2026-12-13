@@ -302,6 +302,39 @@ func TestServeBackends_CarriesTheManagedPrefix(t *testing.T) {
 	assert.True(t, found, "the claude backend must be in the registry")
 }
 
+// The account form's edition picker is driven by this payload: CodeBuddy
+// declares its editions, and a backend without any must not inherit them.
+func TestServeBackends_CarriesProviderDeployments(t *testing.T) {
+	req := newRequest(t, http.MethodGet, "/api/backends", nil)
+	w := callHandler(ServeBackends, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Backends []struct {
+			ID                  string                           `json:"id"`
+			ProviderDeployments []model.ProviderDeploymentOption `json:"provider_deployments"`
+		} `json:"backends"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	byID := make(map[string][]model.ProviderDeploymentOption, len(resp.Backends))
+	for _, b := range resp.Backends {
+		byID[b.ID] = b.ProviderDeployments
+	}
+
+	cb, ok := byID["codebuddy"]
+	require.True(t, ok, "codebuddy must be in the registry")
+	require.Len(t, cb, 5)
+	assert.Equal(t, model.ProviderDeploymentOption{Value: "", NeedsEndpoint: false}, cb[0])
+	assert.Equal(t, model.ProviderDeploymentOption{
+		Value: model.ProviderDeploymentSelfhosted, NeedsEndpoint: true,
+	}, cb[4])
+
+	for _, id := range []string{"cursor", "claude"} {
+		assert.Empty(t, byID[id], "%s declares no editions", id)
+	}
+}
+
 // ── first-session auto probe ────────────────────────────────────────────────
 // The whole point: a session created for an agent that has never reported its
 // capabilities starts the probe, so the pickers are not empty.

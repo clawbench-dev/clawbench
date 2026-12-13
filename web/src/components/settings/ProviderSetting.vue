@@ -149,6 +149,7 @@
       :backend="tab"
       :providers="providers"
       :selected-id="accountId"
+      :deployments="deploymentsFor(tab)"
       @saved="onAccountSaved"
       @apply="onAccountApply"
     />
@@ -174,6 +175,7 @@ import '@/assets/modal-footer-btn.css'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 import { useDialog } from '@/composables/useDialog'
 import { useAgents } from '@/composables/useAgents'
+import { useBackendCatalog } from '@/composables/useBackendCatalog'
 import { useToast } from '@/composables/useToast'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ProviderFormDialog, { type ProviderFormValue, type ProviderRow } from './ProviderFormDialog.vue'
@@ -187,6 +189,7 @@ defineProps<{ description?: string }>()
 const { t } = useI18n()
 const { confirm } = useDialog()
 const { agents, loadAgents } = useAgents()
+const { backends: backendCatalog, load: loadBackendCatalog } = useBackendCatalog()
 const toast = useToast()
 
 const providers = ref<ProviderRow[]>([])
@@ -203,6 +206,13 @@ const ACCOUNT_BACKEND_LABELS: Record<AccountBackend, string> = {
 
 function isAccountBackend(value: string): value is AccountBackend {
   return (ACCOUNT_BACKENDS as readonly string[]).includes(value)
+}
+
+/** Editions the backend declares for its own service (CodeBuddy is the only one
+ *  today). Read from the registry, so a backend without editions gets no picker
+ *  instead of inheriting another product's list. */
+function deploymentsFor(backend: string) {
+  return backendCatalog.value.find((b) => b.id === backend)?.provider_deployments ?? []
 }
 
 /** Which half of the page is showing. Own-service rows belong to a backend
@@ -572,6 +582,7 @@ onMounted(() => {
   void loadProviders()
   void loadPresets()
   void loadCatalog()
+  void loadBackendCatalog()
 })
 </script>
 

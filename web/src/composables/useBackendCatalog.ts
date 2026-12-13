@@ -1,6 +1,14 @@
 import { ref } from 'vue'
 import { appLog } from '@/utils/appLog'
 
+/** One edition a backend's own service offers (CodeBuddy's hosted / China /
+ *  iOA / dedicated / self-hosted variants). `needsEndpoint` comes from the
+ *  server's shared rule, so the client does not repeat it. */
+export interface ProviderDeploymentOption {
+  value: string
+  needs_endpoint: boolean
+}
+
 /**
  * One entry of the server's backend catalogue (`GET /api/backends`).
  *
@@ -16,6 +24,8 @@ export interface BackendInfo {
   default_cmd: string
   thinking_effort_levels?: string[]
   install_cmd?: string
+  /** Absent for every backend whose own service has no edition concept. */
+  provider_deployments?: ProviderDeploymentOption[]
 }
 
 const TAG = 'BackendCatalog'

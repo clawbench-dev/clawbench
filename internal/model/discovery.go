@@ -72,7 +72,19 @@ type BackendSpec struct {
 	// agent's in-memory follow-up, and the result never arrives. The sweep
 	// therefore keeps such a connection alive for a much longer grace period.
 	ACPUnsolicitedTurns bool
-	InstallCmd          string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
+	// ContextWindow is the context window (in tokens) to assume for a backend
+	// whose adapter reports token counts but NEVER a window. Zero means "no
+	// assumption": the context chip stays empty until the agent reports a real
+	// window.
+	//
+	// Measured on Qoder (issue #790): its adapter sends no usage_update at all,
+	// so without an assumption the chip would show a used number and no size.
+	// 200k matches the CLI's own transcript math (context_usage_ratio =
+	// input_tokens / 200000) and its default model's window. This is a
+	// per-backend fact, so it lives in the backend's Spec instead of a switch in
+	// the shared prompt path.
+	ContextWindow int
+	InstallCmd    string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
 	// LoginCmd is the command the user must run once in a terminal to sign this
 	// agent in, e.g. "cmdc login". Empty = the backend does not gate sessions on
 	// a sign-in, or it advertises its own instruction. Used only to render the
@@ -317,6 +329,19 @@ func BackendLoginCmd(backend string) string {
 		return ""
 	}
 	return spec.LoginCmd
+}
+
+// BackendContextWindow returns the context window assumed for a backend that
+// never reports one (BackendSpec.ContextWindow), or 0 when nothing is assumed.
+//
+// Callers must treat 0 as "unknown", not as an empty window: a real window seen
+// on the wire always wins over this assumption.
+func BackendContextWindow(backend string) int {
+	spec := FindSpecByBackend(backend)
+	if spec == nil {
+		return 0
+	}
+	return spec.ContextWindow
 }
 
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected

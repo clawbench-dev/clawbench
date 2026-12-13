@@ -51,6 +51,9 @@ func init() {
 			// `getUserAgentSkillsDir()` still resolves to `~/.agents/skills`.
 			NativeSkillsDirs:      []string{".qoder-cn/skills", ".agents/skills"},
 			AutoLoadsNativeSkills: true,
+			// Same adapter, same missing usage_update (issue #790): 200k is the
+			// window assumed when the agent never reports one.
+			ContextWindow: 200000,
 		},
 		// Same protocol family as qoder (and claude): shared parsers.
 		Behavior: &ai.ACPBehavior{

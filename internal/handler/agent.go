@@ -2737,6 +2737,10 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 		DefaultCmd           string   `json:"default_cmd"`
 		ThinkingEffortLevels []string `json:"thinking_effort_levels,omitempty"`
 		InstallCmd           string   `json:"install_cmd,omitempty"`
+		// ProviderDeployments are the editions this backend's own service
+		// offers, for the account form. Absent when the backend has no edition
+		// concept, which is every backend except CodeBuddy.
+		ProviderDeployments []model.ProviderDeploymentOption `json:"provider_deployments,omitempty"`
 	}
 
 	backends := make([]backendInfo, 0, len(model.GetBackendRegistry()))
@@ -2751,6 +2755,7 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 			DefaultCmd:           spec.DefaultCmd,
 			ThinkingEffortLevels: spec.ThinkingEffortLevels,
 			InstallCmd:           platform.WithManagedNpmPrefix(spec.InstallCmd),
+			ProviderDeployments:  model.ProviderDeployments(spec.Backend),
 		})
 	}
 

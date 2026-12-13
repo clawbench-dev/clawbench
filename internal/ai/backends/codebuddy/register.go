@@ -149,6 +149,16 @@ func init() {
 			// rejects the token. A provider may pick another edition (see
 			// Provider.Deployment) — the env builder overrides this entry.
 			OwnServiceEditionEnv: "CODEBUDDY_INTERNET_ENVIRONMENT",
+			// The editions the account form offers. "" is the hosted service
+			// every account used before the control existed; the dedicated and
+			// self-hosted ones are the two that need a company domain.
+			OwnServiceDeployments: []string{
+				"",
+				model.ProviderDeploymentInternal,
+				model.ProviderDeploymentIOA,
+				model.ProviderDeploymentCloudhosted,
+				model.ProviderDeploymentSelfhosted,
+			},
 			OwnServiceExtra: map[string]string{
 				"CODEBUDDY_INTERNET_ENVIRONMENT": "cloudhosted",
 			},

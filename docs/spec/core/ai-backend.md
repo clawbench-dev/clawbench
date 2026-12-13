@@ -246,6 +246,8 @@ sequenceDiagram
 8. `OrphanCmdline`（`{Binary, Arg}`）：崩溃残留进程的命令行特征
 9. `PluginCommands`：agent 自己在握手时不广告、需要预扫描的命令
 10. `QRLoginCmd`：能站内扫码登录时才写（当前只有 doubao）；`LoginCmd` 仍然要写，终端路径是它的兜底
+11. `ContextWindow`：适配器只报 token、从不报窗口时假定的上下文窗口（当前只有 Qoder / Qoder CN 的 200k）；不填 = 不假设，上下文条等真实窗口
+12. `ProviderEnv.OwnServiceDeployments`：自有服务的版本清单（当前只有 CodeBuddy）。账号表单按它渲染版本下拉、按共享规则判断哪些版本要填域名——不再按后端名判断
 
 **漏登记的代价都是静默的**：漏 `OrphanCmdline` = 崩一次就留一个进程直到重启；漏 `Behavior.AttributeFrame` = 成员内容掉进主时间线（用户只觉得「AI 突然说了不相干的话」）；漏 `ProviderEnv` 是唯一会直接红的一项（`TestProviderEnvTableCoversEveryBackend` 双向校验）。
 

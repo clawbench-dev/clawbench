@@ -10,6 +10,8 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+
+	"clawbench/internal/model"
 )
 
 // ---------------------------------------------------------------------------
@@ -663,17 +665,10 @@ func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]
 }
 
 // contextWindowForBackend is the context window assumed for backends that
-// report token counts without ever reporting a window. Qoder's ACP adapter
-// sends no usage_update at all (issue #790), so the chip would otherwise have a
-// used number and no size. 200k matches the CLI's own transcript math
-// (context_usage_ratio = input_tokens / 200000, checked against real Qoder
-// transcripts) and its default model's window.
+// report token counts without ever reporting a window (see
+// model.BackendSpec.ContextWindow). 0 means "no assumption".
 func contextWindowForBackend(backendID string) int {
-	switch backendID {
-	case "qoder", "qodercn":
-		return 200000
-	}
-	return 0
+	return model.BackendContextWindow(backendID)
 }
 
 // applyTurnInputAsContext fills used/size from the turn's input when the agent

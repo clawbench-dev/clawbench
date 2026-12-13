@@ -148,6 +148,15 @@ type ProviderEnvSpec struct {
 	// backend's own service to talk to. A provider's Deployment overrides the
 	// default in OwnServiceExtra; empty Deployment keeps the default.
 	OwnServiceEditionEnv string
+	// OwnServiceDeployments lists the editions of the backend's own service a
+	// provider may choose, in display order. "" is the default hosted edition.
+	//
+	// This is display metadata for the account form: the VALUES are the
+	// backend's own (CodeBuddy's internal / ioa / cloudhosted / selfhosted) and
+	// the wire switch is OwnServiceEditionEnv. Declaring the list here means a
+	// second backend with editions does not have to edit a Vue file, and the
+	// form renders whatever the backend declares instead of naming one.
+	OwnServiceDeployments []string
 	// OwnServiceEndpoint marks backends whose own service address is defined by
 	// the customer (CodeBuddy's dedicated / self-hosted editions). Only then may
 	// a private provider carry a BaseURL — the address is handed to the CLI by
@@ -551,6 +560,32 @@ func ProviderSupportsOwnService(backendID string) bool {
 func ProviderSupportsDeployment(backendID string) bool {
 	spec, ok := providerEnvSpec(backendID)
 	return ok && spec.OwnServiceEditionEnv != ""
+}
+
+// ProviderDeploymentOption is one edition a backend's own service offers, in
+// the form the settings UI renders. NeedsEndpoint comes from the shared rule
+// (DeploymentNeedsEndpoint) so the client does not repeat it.
+type ProviderDeploymentOption struct {
+	Value         string `json:"value"`
+	NeedsEndpoint bool   `json:"needs_endpoint"`
+}
+
+// ProviderDeployments returns the editions backendID declares, in display
+// order, or nil when it has no edition concept.
+//
+// The list is meaningless without the wire switch, so a spec that lists
+// editions but declares no OwnServiceEditionEnv is treated as having none: a
+// picker whose choice never reaches the process is worse than no picker.
+func ProviderDeployments(backendID string) []ProviderDeploymentOption {
+	spec, ok := providerEnvSpec(backendID)
+	if !ok || spec.OwnServiceEditionEnv == "" || len(spec.OwnServiceDeployments) == 0 {
+		return nil
+	}
+	out := make([]ProviderDeploymentOption, 0, len(spec.OwnServiceDeployments))
+	for _, v := range spec.OwnServiceDeployments {
+		out = append(out, ProviderDeploymentOption{Value: v, NeedsEndpoint: DeploymentNeedsEndpoint(v)})
+	}
+	return out
 }
 
 // ProviderOwnServiceMode reports whether this provider means the backend's own

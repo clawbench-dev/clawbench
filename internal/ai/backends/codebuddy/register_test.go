@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/ai/backends"
+	"clawbench/internal/model"
 )
 
 // CodeBuddy has no `login` subcommand: `codebuddy login` is parsed as a prompt
@@ -20,4 +21,23 @@ func TestRegistration_LoginHintDoesNotNameANonExistentSubcommand(t *testing.T) {
 	assert.Contains(t, p.Spec.LoginHint, "/login")
 	assert.NotContains(t, p.Spec.LoginHint, "codebuddy login")
 	assert.Empty(t, p.Spec.LoginCmd, "no terminal command signs CodeBuddy in on its own")
+}
+
+// The account form's edition picker is driven by this declaration. Dropping it
+// would silently hide the picker for the only backend that has editions, and
+// the form would fall back to the credential-only layout.
+func TestRegistration_DeclaresOwnServiceDeployments(t *testing.T) {
+	p := backends.Lookup("codebuddy")
+	require.NotNil(t, p, "the codebuddy package must register itself in init()")
+	require.NotNil(t, p.ProviderEnv)
+
+	assert.Equal(t, []string{
+		"",
+		model.ProviderDeploymentInternal,
+		model.ProviderDeploymentIOA,
+		model.ProviderDeploymentCloudhosted,
+		model.ProviderDeploymentSelfhosted,
+	}, p.ProviderEnv.OwnServiceDeployments)
+	assert.True(t, model.ProviderSupportsDeployment("codebuddy"),
+		"the edition env switch and the declared list must stay in sync")
 }

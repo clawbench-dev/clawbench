@@ -19,10 +19,10 @@
       />
     </label>
 
-    <label v-if="isCodeBuddy" class="oa-field">
+    <label v-if="deployments.length" class="oa-field">
       <span class="oa-label">{{ t('settings.items.codebuddyProtocolType') }}</span>
       <select v-model="draft.deployment" class="oa-input oa-select" data-role="account-deployment">
-        <option v-for="d in DEPLOYMENTS" :key="d.value" :value="d.value">{{ t(d.label) }}</option>
+        <option v-for="d in deployments" :key="d.value" :value="d.value">{{ deploymentLabel(d.value) }}</option>
       </select>
       <span class="oa-hint">{{ t('settings.items.codebuddyDeploymentHint') }}</span>
     </label>
@@ -112,6 +112,7 @@ import { Eye, EyeOff, Loader2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import type { ProviderDeploymentOption } from '@/composables/useBackendCatalog'
 import type { ProviderRow } from './ProviderFormDialog.vue'
 
 const props = defineProps<{
@@ -121,6 +122,9 @@ const props = defineProps<{
   providers: ProviderRow[]
   /** Row the user asked to edit (an account clicked in the general list). */
   selectedId: number | null
+  /** Editions this backend's own service offers, from its registration. Empty
+   *  means the backend has no edition concept and the picker is hidden. */
+  deployments?: ProviderDeploymentOption[]
 }>()
 
 /** `saved` carries the row's id: the parent keeps that account selected so the
@@ -131,20 +135,21 @@ const emit = defineEmits<{ saved: [id: number]; apply: [id: number] }>()
 
 const { t } = useI18n()
 
-/**
- * The dropdown options are the editions CodeBuddy itself documents. "" is the
- * hosted service every account used before this control existed, so it stays
- * the default and needs no address.
- */
-const DEPLOYMENTS = [
-  { value: '', label: 'settings.items.codebuddyDeploymentPublic' },
-  { value: 'internal', label: 'settings.items.codebuddyDeploymentInternal' },
-  { value: 'ioa', label: 'settings.items.codebuddyDeploymentIOA' },
-  { value: 'cloudhosted', label: 'settings.items.codebuddyDeploymentDedicated' },
-  { value: 'selfhosted', label: 'settings.items.codebuddyDeploymentSelfHosted' },
-] as const
+/** The option SET comes from the backend's registration; only the wording is
+ *  the client's, because it is a translation. An edition without a label falls
+ *  back to its raw value rather than disappearing. */
+const DEPLOYMENT_LABEL_KEYS: Record<string, string> = {
+  '': 'settings.items.codebuddyDeploymentPublic',
+  internal: 'settings.items.codebuddyDeploymentInternal',
+  ioa: 'settings.items.codebuddyDeploymentIOA',
+  cloudhosted: 'settings.items.codebuddyDeploymentDedicated',
+  selfhosted: 'settings.items.codebuddyDeploymentSelfHosted',
+}
 
-const NEEDS_ENDPOINT = ['cloudhosted', 'selfhosted']
+function deploymentLabel(value: string): string {
+  const key = DEPLOYMENT_LABEL_KEYS[value]
+  return key ? t(key) : value
+}
 
 const NAME_KEYS: Record<string, string> = {
   codebuddy: 'settings.items.accountNameCodeBuddy',
@@ -153,11 +158,11 @@ const NAME_KEYS: Record<string, string> = {
   antigravity: 'settings.items.accountNameAntigravity',
 }
 
-const isCodeBuddy = computed(() => props.backend === 'codebuddy')
+const deployments = computed<ProviderDeploymentOption[]>(() => props.deployments ?? [])
 
 const defaultName = computed(() => t(NAME_KEYS[props.backend] ?? 'settings.items.providerName'))
 
-const hint = computed(() => (isCodeBuddy.value
+const hint = computed(() => (deployments.value.length > 0
   ? t('settings.items.codebuddyFormHint')
   : t('settings.items.accountKeyOnlyHint', { name: defaultName.value })))
 
@@ -188,7 +193,9 @@ const target = computed<ProviderRow | null>(() => {
   return props.providers.find((p) => p.protocol === 'private' && p.backend === props.backend) ?? null
 })
 
-const needsEndpoint = computed(() => isCodeBuddy.value && NEEDS_ENDPOINT.includes(draft.deployment))
+const needsEndpoint = computed(() =>
+  deployments.value.find((d) => d.value === draft.deployment)?.needs_endpoint === true,
+)
 
 const canSave = computed(() => {
   if (!draft.name.trim()) return false
@@ -226,8 +233,14 @@ async function save() {
   if (!canSave.value || saving.value) return
   saving.value = true
   error.value = ''
-  const deployment = isCodeBuddy.value ? draft.deployment : ''
-  const baseUrl = needsEndpoint.value ? draft.baseUrl.trim() : ''
+  // The edition list comes from the backend catalogue, which is a separate
+  // request. If it has not loaded (or failed), the form has no picker — keep
+  // the row's stored edition and address instead of silently clearing them.
+  const hasEditions = deployments.value.length > 0
+  const deployment = hasEditions ? draft.deployment : (target.value?.deployment ?? '')
+  const baseUrl = hasEditions
+    ? (needsEndpoint.value ? draft.baseUrl.trim() : '')
+    : (target.value?.baseUrl ?? '')
   try {
     let savedRowId: number
     if (target.value) {

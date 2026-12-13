@@ -226,6 +226,26 @@ describe('ProviderSetting', () => {
     mockPut.mockResolvedValue({})
     mockPatch.mockResolvedValue({})
     mockDelete.mockResolvedValue(undefined)
+    // The account form's edition list comes from GET /api/backends; without it
+    // the picker is hidden and the CodeBuddy cases cannot type an edition.
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        backends: [{
+          id: 'codebuddy',
+          name: 'Codebuddy',
+          specialty: '',
+          default_cmd: 'codebuddy',
+          provider_deployments: [
+            { value: '', needs_endpoint: false },
+            { value: 'internal', needs_endpoint: false },
+            { value: 'ioa', needs_endpoint: false },
+            { value: 'cloudhosted', needs_endpoint: true },
+            { value: 'selfhosted', needs_endpoint: true },
+          ],
+        }],
+      }),
+    })))
   })
 
   it('keeps the saved CodeBuddy account selected and confirms the save', async () => {

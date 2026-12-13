@@ -71,9 +71,24 @@ function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
   }
 }
 
-function mountForm(backend = 'codebuddy', providers: ProviderRow[] = [], selectedId: number | null = null) {
+/** The edition list the server sends for CodeBuddy. The form must render THIS,
+ *  not a list of its own: a backend without editions gets no picker. */
+const CODEBUDDY_DEPLOYMENTS = [
+  { value: '', needs_endpoint: false },
+  { value: 'internal', needs_endpoint: false },
+  { value: 'ioa', needs_endpoint: false },
+  { value: 'cloudhosted', needs_endpoint: true },
+  { value: 'selfhosted', needs_endpoint: true },
+]
+
+function mountForm(
+  backend = 'codebuddy',
+  providers: ProviderRow[] = [],
+  selectedId: number | null = null,
+  deployments = backend === 'codebuddy' ? CODEBUDDY_DEPLOYMENTS : [],
+) {
   return mount(OwnServiceAccountForm, {
-    props: { backend, providers, selectedId },
+    props: { backend, providers, selectedId, deployments },
     global: { plugins: [i18n] },
   })
 }
@@ -197,6 +212,49 @@ describe('OwnServiceAccountForm', () => {
       backend: 'cursor',
       deployment: '',
       baseUrl: '',
+    }))
+  })
+
+  it('renders the editions the backend declares, not a hard-coded list', async () => {
+    const wrapper = mountForm('some-account', [], null, [
+      { value: '', needs_endpoint: false },
+      { value: 'onprem', needs_endpoint: true },
+    ])
+
+    const select = wrapper.find<HTMLSelectElement>('[data-role="account-deployment"]')
+    expect(select.exists()).toBe(true)
+    expect(select.findAll('option').map((o) => (o.element as HTMLOptionElement).value))
+      .toEqual(['', 'onprem'])
+    // An edition the client has no wording for keeps its raw value.
+    expect(select.findAll('option')[1].text()).toBe('onprem')
+
+    await select.setValue('onprem')
+    expect(wrapper.find('[data-role="account-domain"]').exists()).toBe(true)
+  })
+
+  it('hides the edition picker when the backend declares no editions', () => {
+    const wrapper = mountForm('codebuddy', [], null, [])
+    expect(wrapper.find('[data-role="account-deployment"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="account-domain"]').exists()).toBe(false)
+  })
+
+  // The edition list arrives from a separate request. Before it lands (or if it
+  // fails), saving must not wipe the edition and address already stored.
+  it('keeps the stored edition and address when the catalogue has not loaded', async () => {
+    mockPut.mockResolvedValue({ id: 7 })
+    const wrapper = mountForm(
+      'codebuddy',
+      [row({ deployment: 'selfhosted', baseUrl: 'https://cb.example.com' })],
+      7,
+      [],
+    )
+
+    await wrapper.find('[data-action="account-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/api/providers/7', expect.objectContaining({
+      deployment: 'selfhosted',
+      baseUrl: 'https://cb.example.com',
     }))
   })
 
