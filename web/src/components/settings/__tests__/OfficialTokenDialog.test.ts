@@ -317,7 +317,7 @@ describe('OfficialTokenDialog', () => {
     expect(edit.find('.ot-back').exists()).toBe(false)
   })
 
-  it('offers the bulk apply only for a saved token that names a backend', async () => {
+  it('offers the bulk apply only for a saved own-service token', async () => {
     // Nothing to bind before the row exists.
     expect(mountDialog().find('[data-action="account-apply"]').exists()).toBe(false)
 
@@ -327,13 +327,46 @@ describe('OfficialTokenDialog', () => {
     await apply.trigger('click')
     expect(wrapper.emitted('apply')).toEqual([[7]])
 
-    // A native-API token is owned by its backend too, so it can be applied to
-    // that backend's agents.
+    // A native-API token writes a config file per agent, and the bulk path has
+    // no consent step — it is bound from the agent page instead.
     expect(mountDialog(row({ protocol: 'anthropic', backend: 'claude' }))
-      .find('[data-action="account-apply"]').exists()).toBe(true)
-    // A row that predates the ownership field has no group to bind.
-    expect(mountDialog(row({ protocol: 'anthropic', backend: '' }))
       .find('[data-action="account-apply"]').exists()).toBe(false)
+  })
+
+  it('asks for a backend before editing a token that predates the owner field', async () => {
+    // Rows created before the split carry no backend; the save would be refused
+    // until one is chosen, so the picker comes first and the row keeps its name.
+    const wrapper = mountDialog(row({ id: 21, name: '公司旧账号', backend: '' }))
+
+    expect(wrapper.find('[data-backend="codebuddy"]').exists()).toBe(true)
+    await choose(wrapper, 'codebuddy')
+
+    expect(wrapper.find<HTMLInputElement>('[data-role="account-name"]').element.value).toBe('公司旧账号')
+
+    mockPut.mockResolvedValue({ id: 21 })
+    await wrapper.find('[data-action="account-save"]').trigger('click')
+    await flushPromises()
+    expect(mockPut).toHaveBeenCalledWith('/api/providers/21', expect.objectContaining({
+      protocol: 'private',
+      backend: 'codebuddy',
+    }))
+  })
+
+  it('numbers the default name past the ones already in use', async () => {
+    const wrapper = mount(OfficialTokenDialog, {
+      props: {
+        open: true,
+        provider: null,
+        backend: '',
+        backends: BACKENDS,
+        takenNames: ['Claude Code 官方 Token', 'Claude Code 官方 Token 2'],
+      },
+      global: { plugins: [i18n], stubs: { ModalDialog: ModalDialogStub } },
+    })
+    await choose(wrapper, 'claude')
+
+    expect(wrapper.find<HTMLInputElement>('[data-role="account-name"]').element.value)
+      .toBe('Claude Code 官方 Token 3')
   })
 
   it('shows whether a key is stored without ever rendering it', () => {

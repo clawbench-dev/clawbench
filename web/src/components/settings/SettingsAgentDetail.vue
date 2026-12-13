@@ -686,13 +686,19 @@ const items = computed<AgentItem[]>(() => {
 
   // Model source: one row, three ways to get model credentials. The sheet owns
   // the choice and the inline forms; this row only shows the current one.
-  result.push({
-    key: 'model_source',
-    label: t('settings.items.agentModelSource'),
-    description: modelSourceDescription(a),
-    type: 'model-source',
-    value: modelSourceLabel(a),
-  })
+  //
+  // Not for the built-in agent: its model picker already lists every configured
+  // provider's models (a scoped id), so a separate binding would look like a
+  // restriction that does not exist (issue #753).
+  if (!a.builtinBackend) {
+    result.push({
+      key: 'model_source',
+      label: t('settings.items.agentModelSource'),
+      description: modelSourceDescription(a),
+      type: 'model-source',
+      value: modelSourceLabel(a),
+    })
+  }
 
   // Preferred Thinking Effort
   if (!syncingBackend.value && a.thinkingEffortLevels && a.thinkingEffortLevels.length > 0) {

@@ -140,6 +140,7 @@
       :provider="officialProvider"
       :backend="officialBackend"
       :backends="backendCatalog"
+      :taken-names="takenNames"
       @close="closeOfficial"
       @saved="onOfficialSaved"
       @apply="onOfficialApply"
@@ -174,6 +175,9 @@ const { backends: backendCatalog, load: loadBackendCatalog } = useBackendCatalog
 const toast = useToast()
 
 const providers = ref<ProviderRow[]>([])
+/** Existing names, so a second token for the same backend does not start on a
+ *  name the unique constraint will reject. */
+const takenNames = computed(() => providers.value.map((p) => p.name))
 const presets = ref<PresetOption[]>([])
 const saving = ref(false)
 /** List-level failures (load / delete / catalogue). Form failures live in
@@ -201,7 +205,7 @@ const groups = computed(() => [
   {
     key: 'custom' as const,
     title: t('settings.items.agentModelSourceCustom'),
-    items: providers.value.filter((p) => p.kind !== 'official'),
+    items: providers.value.filter((p) => !isTokenRow(p)),
     empty: t('settings.items.providerEmptyCustom'),
     addAction: 'provider-add',
     addLabel: t('settings.items.providerAdd'),
@@ -209,12 +213,20 @@ const groups = computed(() => [
   {
     key: 'official' as const,
     title: t('settings.items.providerGroupOfficial'),
-    items: providers.value.filter((p) => p.kind === 'official'),
+    items: providers.value.filter(isTokenRow),
     empty: t('settings.items.providerEmptyOfficial'),
     addAction: 'provider-official-add',
     addLabel: t('settings.items.providerGroupOfficialAdd'),
   },
 ])
+
+/** A row is a vendor token when it says so, or when it is an own-service
+ *  credential. `kind` only exists since the split: a private-protocol row
+ *  created before it is still a token, and the generic form would drop the
+ *  fields it cannot show (the server then refuses the save). */
+function isTokenRow(p: ProviderRow): boolean {
+  return p.kind === 'official' || p.protocol === 'private'
+}
 
 // Authoritative catalogue state (models.dev snapshot).
 const catalogFetchedAt = ref('')
@@ -256,7 +268,7 @@ async function loadPresets() {
  *  instead — the name has "官方 Token" appended and would fall through to the
  *  initial letter on its own. */
 function iconIdFor(p: ProviderRow): string {
-  if (p.kind === 'official' && p.backend) return p.backend
+  if (isTokenRow(p) && p.backend) return p.backend
   return p.presetId || p.name
 }
 
@@ -265,18 +277,20 @@ function iconIdFor(p: ProviderRow): string {
  *  something is wrong, not what you scan the list for. */
 function rowMeta(p: ProviderRow): string {
   const parts: string[] = []
-  if (p.kind === 'official') {
+  if (isTokenRow(p)) {
     // An own-service edition names the service; a token that rides the vendor's
     // own API has no address of its own, so it says where it points instead of
     // "no endpoint".
-    parts.push(p.deployment ? deploymentLabel(p.deployment, t) : t('settings.items.providerOfficialEndpoint'))
+    parts.push(p.deployment
+      ? deploymentLabel(p.deployment, t)
+      : (p.baseUrl || t('settings.items.providerOfficialEndpoint')))
   } else {
     parts.push(p.baseUrl || t('settings.items.providerNoBaseUrl'))
   }
   parts.push(p.agentCount > 0
     ? t('settings.items.providerUsedBy', { count: p.agentCount })
     : t('settings.items.providerUnused'))
-  if (p.kind !== 'official') {
+  if (!isTokenRow(p)) {
     const count = p.models?.length ?? 0
     parts.push(count > 0
       ? t('settings.items.providerModelCount', { count })
@@ -301,7 +315,7 @@ function openOfficialCreate() {
 /** An official token carries fields the generic form does not know about, and
  *  its save would clear them; a private-protocol row is always one. */
 function openEdit(p: ProviderRow) {
-  if (p.kind === 'official') {
+  if (isTokenRow(p)) {
     officialProvider.value = p
     officialBackend.value = p.backend ?? ''
     officialOpen.value = true
@@ -345,7 +359,11 @@ function onOfficialApply(id: number) {
  */
 async function offerApplyToAgents(providerId: number, opts: { interactive?: boolean } = {}) {
   const provider = providers.value.find((p) => p.id === providerId)
-  if (!provider || !provider.backend) return
+  // Bulk binding skips the per-agent config-write consent, so it stays limited
+  // to own-service rows — those inject the key straight into the environment.
+  // A token that rides the vendor's native API is bound from the agent page,
+  // where that consent is asked properly.
+  if (!provider || provider.protocol !== 'private' || !provider.backend) return
   const backendName = backendCatalog.value.find((b) => b.id === provider.backend)?.name ?? provider.backend
   // A keyless row can still be saved (the form only requires a key when
   // creating), but binding agents to it makes every turn fail with "provider

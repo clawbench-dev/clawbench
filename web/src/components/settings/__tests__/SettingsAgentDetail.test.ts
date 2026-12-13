@@ -1299,15 +1299,15 @@ describe('SettingsAgentDetail', () => {
   // configured provider's models), so a binding would only look like a
   // restriction that does not exist. The row must not render at all — not even
   // the "unsupported" info row (issue #753).
-  it('hides the model-provider row for the built-in agent', () => {
+  it('hides the model-source row for the built-in agent', () => {
     const wrapper = mountDetail({
       builtinBackend: true,
       providerProtocols: ['anthropic', 'openai'],
       providerKeyOnly: false,
     })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeUndefined()
+    // Assert the row itself: the old label no longer exists anywhere, so
+    // looking it up would pass no matter what the page renders.
+    expect(wrapper.find('[data-action="agent-model-source"]').exists()).toBe(false)
   })
 
 

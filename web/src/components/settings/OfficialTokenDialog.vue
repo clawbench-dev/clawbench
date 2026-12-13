@@ -115,8 +115,8 @@
     <template #footer>
       <template v-if="view === 'form'">
         <!-- Manual repeat of the offer that follows a save: the user may have
-             declined it, or agents may have been added since. The bulk binding
-             is found by backend, so it exists for any token that names one. -->
+             declined it, or agents may have been added since. Only an
+             own-service row can be applied in bulk — see canApply. -->
         <button
           v-if="canApply"
           type="button"
@@ -175,6 +175,9 @@ const props = defineProps<{
   /** The server's backend catalogue: which backends accept a token, and the
    *  editions their own service offers. */
   backends: BackendInfo[]
+  /** Names already in use, so a second token for the same backend does not
+   *  start on a name the unique constraint will reject. */
+  takenNames?: string[]
 }>()
 
 /** `saved` carries the row's id so the parent can offer to bind the backend's
@@ -200,8 +203,10 @@ const protocol = computed(() => props.provider?.protocol || chosenInfo.value?.of
 
 /** Backend id to store. The token names the vendor that issued it even when it
  *  keeps that vendor's native protocol — the server uses the owner to refuse
- *  binding it somewhere else, and the list uses it for the icon. */
-const backendId = computed(() => props.provider?.backend ?? chosen.value)
+ *  binding it somewhere else, and the list uses it for the icon. `||` rather
+ *  than `??`: a row that predates the owner field stores an empty backend and
+ *  must adopt the one chosen in the picker. */
+const backendId = computed(() => props.provider?.backend || chosen.value)
 
 const deployments = computed(() => {
   const id = props.provider?.backend || chosen.value
@@ -210,14 +215,31 @@ const deployments = computed(() => {
 
 const defaultName = computed(() => {
   const info = chosenInfo.value ?? props.backends.find((b) => b.id === props.backend)
-  return info ? t('settings.items.agentModelSourceOfficial', { name: info.name }) : ''
+  if (!info) return ''
+  const base = t('settings.items.agentModelSourceOfficial', { name: info.name })
+  // A second token for the same backend is a normal case; numbering the default
+  // beats letting the save fail on the unique name.
+  const taken = new Set(props.takenNames ?? [])
+  if (!taken.has(base)) return base
+  for (let n = 2; n < 100; n += 1) {
+    const candidate = `${base} ${n}`
+    if (!taken.has(candidate)) return candidate
+  }
+  return base
 })
 
 const hint = computed(() => (deployments.value.length > 0
   ? t('settings.items.providerOfficialEnterpriseHint')
   : t('settings.items.providerOfficialFixedEndpointHint')))
 
-const canGoBack = computed(() => view.value === 'form' && !props.provider && officialBackends.value.length > 0)
+/** A row that predates the ownership field cannot be saved until it names its
+ *  backend, so opening it starts at the list too. */
+const needsBackendPick = computed(() =>
+  props.provider === null
+  || (props.provider.protocol === 'private' && !props.provider.backend),
+)
+
+const canGoBack = computed(() => view.value === 'form' && needsBackendPick.value && officialBackends.value.length > 0)
 
 const title = computed(() => {
   if (view.value === 'pick') return t('settings.items.providerOfficialPickTitle')
@@ -247,9 +269,13 @@ const canSave = computed(() => {
   return true
 })
 
-/** Bulk binding is found by backend, so it only exists for a saved row that
- *  names one (every token does; a custom endpoint does not). */
-const canApply = computed(() => props.provider !== null && (props.provider.backend ?? '') !== '')
+/** Bulk binding is found by backend AND skips the per-agent config-write
+ *  consent, so it only exists for a saved own-service row: those inject the key
+ *  into the environment, while a native-API token writes a config file and is
+ *  bound from the agent page instead. */
+const canApply = computed(() => props.provider !== null
+  && props.provider.protocol === 'private'
+  && (props.provider.backend ?? '') !== '')
 
 /** Re-seed on every open: the dialog is reused for create and for each row.
  *  `immediate` covers a mount that starts open (the tests mount it that way). */
@@ -260,7 +286,7 @@ watch(
     chosen.value = props.provider?.backend ?? ''
     // Creating always starts at the backend list — even when the catalogue is
     // empty, because the form cannot be filled without one.
-    view.value = props.provider === null ? 'pick' : 'form'
+    view.value = needsBackendPick.value ? 'pick' : 'form'
     error.value = ''
     seed()
   },
@@ -279,9 +305,13 @@ function seed() {
 
 function choose(backend: string) {
   chosen.value = backend
-  draft.name = defaultName.value
-  draft.deployment = ''
-  draft.baseUrl = ''
+  // Adopting an existing row keeps what it already holds; only a new token
+  // starts from the backend's default name.
+  if (props.provider === null) {
+    draft.name = defaultName.value
+    draft.deployment = ''
+    draft.baseUrl = ''
+  }
   view.value = 'form'
 }
 

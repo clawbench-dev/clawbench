@@ -253,7 +253,7 @@ CodeBuddy 官方 Token
 - **自定义模型提供商**：自己填端点 + 密钥。
 - **官方 Token**：厂商发的 Token。点「添加」先从后端目录里选后端（`GET /api/backends` 的 `official_token`），再填名称 / 版本 / 地址 / Token；编辑器就是原 `OwnServiceAccountForm`，改成弹窗（`OfficialTokenDialog.vue`），字段按后端注册表出。
 - 行压成两行：`名称 + 已设置/缺 Key` / `端点 · N 个智能体在用 · N 个模型`（官方 Token 的端点位置换成版本或「官方端点」）。协议和认证方式留在编辑器里 —— 它们是出问题时才改的东西。
-- 「应用到智能体」从保存后的隐藏副作用变成编辑器里的按钮，任何带 backend 的 Token 都能用（原生协议的 Token 也带 backend 了）。
+- 「应用到智能体」从保存后的隐藏副作用变成编辑器里的按钮，只对自己服务（private）的 Token 显示：批量绑定会跳过逐台的「改配置文件」确认，原生协议的 Token 走智能体页绑定。
 - 预设目录降为列表下方一行脚注。
 
 配套的服务端改动：
@@ -261,3 +261,5 @@ CodeBuddy 官方 Token
 - `GET /api/backends` 增加 `official_token` 与 `official_token_protocol`，前端不再持有后端名单。
 - **官方 Token 现在无论什么协议都记 `backend`**（以前只有 private 记）：`validateProviderFields` 允许 `kind=official` 带 backend，并要求该后端确实支持官方 Token；`ProviderEnvSupportedProvider` / `selectableProvider` 按 owner 拒绝绑到别的后端。这同时解决了列表里图标认不出厂商的问题。
 - 官方 Token 改名 / 换版本仍走 `PUT /api/providers/{id}`，`kind` 一并回传。
+- 老数据：`kind` 出现之前的 private 行按协议归到 Token 组，打开时先选后端、保存时 adopt（`backendId` 用 `||` 兜住空值）。
+- 同一后端建第二个 Token 时默认名自动加序号，不撞唯一约束。

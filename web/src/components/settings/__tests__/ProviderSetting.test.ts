@@ -326,6 +326,28 @@ describe('ProviderSetting', () => {
     expect(wrapper.find('.mock-title').text()).toBe('编辑模型提供商')
   })
 
+  it('keeps a private row that predates kind in the token group', async () => {
+    // `kind` only exists since the split. Such a row is still an own-service
+    // credential; the generic form would drop its fields and the save would be
+    // refused for a missing backend.
+    const wrapper = mountSetting([
+      { id: 31, name: '公司旧账号', protocol: 'private', baseUrl: '', authMode: 'auto', hasKey: true, agentCount: 0 },
+    ])
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-group="custom"] .provider-row')).toHaveLength(0)
+    const tokenRow = wrapper.find('[data-group="official"] .provider-row[data-provider-id="31"]')
+    expect(tokenRow.exists()).toBe(true)
+    expect(tokenRow.find('.provider-meta').text()).toContain('官方端点')
+
+    // It cannot be saved until it names a backend, so the editor starts at the
+    // backend list and adopts the choice.
+    await tokenRow.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.mock-title').text()).toBe('添加官方 Token')
+    expect(wrapper.find('[data-backend="codebuddy"]').exists()).toBe(true)
+  })
+
   it('adds an official token by picking its backend first', async () => {
     const wrapper = mountSetting([])
     await flushPromises()
@@ -692,6 +714,27 @@ describe('ProviderSetting', () => {
 
     expect(mockConfirm).not.toHaveBeenCalled()
     expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it('seeds the row that was clicked after a cancelled create', async () => {
+    const wrapper = mountSetting([
+      officialRow({ deployment: 'selfhosted', baseUrl: 'https://cb.example.com' }),
+    ])
+    await flushPromises()
+
+    // Open the create flow, back out, then open an existing row: the dialog is
+    // reused, so the second open must seed from the clicked row, not from the
+    // abandoned create.
+    await wrapper.find('[data-action="provider-official-add"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-action="account-cancel"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.provider-row[data-provider-id="9"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find<HTMLInputElement>('[data-role="account-name"]').element.value).toBe('CodeBuddy 官方 Token')
+    expect(wrapper.find<HTMLSelectElement>('[data-role="account-deployment"]').element.value).toBe('selfhosted')
   })
 
   it('runs the same binding from the editor\'s apply button', async () => {
