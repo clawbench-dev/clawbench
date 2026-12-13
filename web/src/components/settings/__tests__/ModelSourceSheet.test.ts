@@ -165,6 +165,19 @@ describe('ModelSourceSheet', () => {
     expect(bindProvider).toHaveBeenCalledWith(2)
   })
 
+  it('returns to the options after cancelling the inline form', async () => {
+    // No compatible provider for this backend, so the option jumps straight to
+    // the form; cancelling must not land on an empty list that only offers
+    // "new" again.
+    const { wrapper } = mountSheet({ providers: [] })
+
+    await wrapper.find('[data-source="custom"]').trigger('click')
+    expect(wrapper.text()).toContain('新建模型提供商')
+
+    await wrapper.find('.ms-actions .ms-btn').trigger('click')
+    expect(wrapper.text()).toContain('模型来源')
+  })
+
   it('creates a provider inline when none is configured', async () => {
     mockPost.mockResolvedValue({ id: 9 })
     const { wrapper, bindProvider } = mountSheet({ providers: [] })

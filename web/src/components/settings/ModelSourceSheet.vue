@@ -100,7 +100,9 @@
         </label>
         <p v-if="error" class="ms-error" data-role="ms-error">{{ error }}</p>
         <div class="ms-actions">
-          <button type="button" class="ms-btn" :disabled="saving" @click="view = 'custom'">{{ t('common.cancel') }}</button>
+          <!-- Back to the provider list when there is one, otherwise to the
+               three options: the list would be empty and only offer "new". -->
+          <button type="button" class="ms-btn" :disabled="saving" @click="back()">{{ t('common.cancel') }}</button>
           <button type="button" class="ms-btn ms-btn--primary" :disabled="saving || !customFormValid" data-role="ms-provider-save" @click="saveCustom">
             {{ t('settings.items.agentModelSourceSaveUse') }}
           </button>
