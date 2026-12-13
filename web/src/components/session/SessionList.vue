@@ -108,7 +108,7 @@
                          run's identity is the flow, not an agent, so the agent
                          chip below is skipped and this line carries the type. -->
                     <span v-if="row.session.sessionType === 'workflow'" class="session-item-workflow">
-                      <Workflow :size="12" />
+                      <Network :size="12" />
                       {{ t('session.workflowTag') }}
                     </span>
                     <!-- Generation chip, shown from the SECOND generation on.
@@ -352,7 +352,7 @@ import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import { Workflow } from 'lucide-vue-next'
+import { Network } from 'lucide-vue-next'
 import { getRunBySession, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import { buildRunTrack } from '@/components/workflow/runTrack'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'

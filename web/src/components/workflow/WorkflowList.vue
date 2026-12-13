@@ -1,7 +1,7 @@
 <template>
   <div class="workflow-list">
     <div class="panel-head wf-list-header">
-      <Workflow :size="14" class="panel-header-icon" />
+      <Network :size="14" class="panel-header-icon" />
       <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
       <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       <span class="wf-list-spacer" />
@@ -20,7 +20,7 @@
 
     <EmptyState
       v-else-if="items.length === 0"
-      :icon="Workflow"
+      :icon="Network"
       :title="t('workflow.list.empty')"
       :desc="t('workflow.list.emptyDesc')"
     >
@@ -41,7 +41,7 @@
         @click="$emit('open', wf.id)"
       >
         <div class="workflow-card-top">
-          <span class="workflow-card-icon" aria-hidden="true"><Workflow :size="15" /></span>
+          <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
           <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
           <button
             class="workflow-card-more"
@@ -58,7 +58,7 @@
 
         <div class="workflow-card-facts">
           <span class="wf-fact">
-            <Network :size="11" />
+            <Square :size="11" />
             {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
           </span>
           <span v-if="wf.edgeCount" class="wf-fact">
@@ -178,7 +178,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Workflow } from 'lucide-vue-next'
+import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'

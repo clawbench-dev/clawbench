@@ -1,4 +1,4 @@
-import { Workflow } from 'lucide-vue-next'
+import { Network } from 'lucide-vue-next'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 
 /**
@@ -17,10 +17,10 @@ export default {
   group: 'project',
   closable: true,
   settingsCategory: 'workflow',
-  icon: Workflow,
+  icon: Network,
   settingsPage: {
     group: 'dockModules',
-    icon: Workflow,
+    icon: Network,
     kind: 'flat',
   },
   panel: {

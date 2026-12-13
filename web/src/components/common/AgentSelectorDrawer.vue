@@ -5,7 +5,7 @@
            glyph is the same Users mark the session list uses for group
            sessions, so the two surfaces stay one system. Workflow mode reads
            as a flow for the same reason. -->
-      <Workflow v-if="workflowMode" :size="16" class="bs-header-icon" />
+      <Network v-if="workflowMode" :size="16" class="bs-header-icon" />
       <Users v-else-if="groupMode" :size="16" class="bs-header-icon" />
       <Bot v-else :size="16" class="bs-header-icon" />
       <span class="bs-header-title agent-header-title">{{ title }}</span>
@@ -55,7 +55,7 @@
           :disabled="workflowBusy"
           @click="handlePickWorkflow(wf.id)"
         >
-          <span class="wf-pick-icon"><Workflow :size="15" /></span>
+          <span class="wf-pick-icon"><Network :size="15" /></span>
           <span class="wf-pick-main">
             <span class="wf-pick-name">{{ wf.name }}</span>
             <span class="wf-pick-desc">{{ wf.description || t('workflow.list.noDescription') }}</span>
@@ -208,7 +208,7 @@
 
 <script setup lang="ts">
 import { ref, watch, inject, computed } from 'vue'
-import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle, ChevronRight, Workflow } from 'lucide-vue-next'
+import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle, ChevronRight, Network } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
