@@ -207,11 +207,13 @@ env:
 `release.yml` 内部分两段，**发布成败只看第一段**：
 
 - **第一段**：各平台二进制、桌面包、`SHA256SUMS`、`Release Notes` 全部完成，GitHub Release 已经是完整可用的状态。
-- **第二段**：`publish-npm` 的 `needs` 指向第一段的两个收尾 job（`release-notes`、`desktop-checksums`），因此只在 GitHub 发布成功之后才启动；`sync-npmmirror` 跟在它后面，同样属于第二段。
+- **第二段**：`publish-npm` 只 `needs: [release-notes]`，因此只在 GitHub 发布基本成功之后才启动；`sync-npmmirror` 跟在它后面，同样属于第二段。
+
+**`publish-npm` 刻意不等 `desktop-checksums`。** npm 包由该 job 自己下载的各平台二进制与前端产物拼成，和桌面包、`SHA256SUMS` 没有任何关系。而 `desktop-checksums` 需要四个桌面打包 job，任一平台失败它就会 skipped——`needs` 不满足时 `publish-npm` 直接被跳过，`continue-on-error` 根本轮不到生效。v0.154.0（macOS 校验被 SIGPIPE 误判）和 v0.154.1（Windows 校验把整串当一行）两次都是这个形态：桌面包出问题，npm 跟着没发，Windows 用户拿不到 #802 的安装修复。
 
 第二段的两个 job 都带 `continue-on-error: true`：失败时该 job 标红（能看见「npm 没发上」），但整条 run 的结论仍是成功。npm 只是附带渠道，GitHub Release 才是发布本体——不能让镜像抖动或 npm 认证问题把一次成功的发布打成失败。
 
-**代价是整条流水线晚 5–8 分钟结束**（v0.145.0 / v0.147.0 实测）：桌面打包是最后收尾的那一段，`Release Notes` 只要 15 秒。换来的是 npm 不会先于发布结果发出去——否则某个桌面包挂掉时，npm 上会留下一个「GitHub 发布失败但 npm 已有」的版本，而 npm 版本号不可撤销（只能 deprecate）。
+**npm 先于桌面包发出是有意的**：桌面包失败时 npm 仍应发出去，否则修好的客户端代码要等下一次发布才能到达用户。反过来的风险（GitHub 发布失败但 npm 已有）由 `release-notes` 这个前置依赖兜住——它失败时 npm 同样不会发。npm 版本号不可撤销（只能 deprecate），所以这条前置依赖不能去掉。
 
 没有拆成两个 workflow 文件：跨 workflow 要重新解决 tag、ref、artifact 三件事，任何一处接错都表现为「npm 静默没发」，而 v0.110/111/112 连续三个版本没发上 npm 正是这种形态。守护见 `scripts/__tests__/npmPublishIdempotent.test.ts`。
 

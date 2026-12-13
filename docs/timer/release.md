@@ -171,7 +171,7 @@ echo "Run ID: $RUN_ID"
 gh run watch $RUN_ID --exit-status
 ```
 
-流水线分两段：GitHub Release 先完整发完，npm 发布跟在后面。**npm 那一段失败不会让流水线变红**（`publish-npm` / `sync-npmmirror` 带 `continue-on-error`），所以 `gh run watch` 通过不代表 npm 发上了。要确认 npm，单独看这两个 job 的状态：
+流水线分两段：GitHub Release 先发完，npm 发布跟在后面。**npm 那段只等 Release Notes 段，不等桌面包校验**——任一桌面包失败不会再把 npm 饿死；但 npm 那一段自身失败不会让流水线变红（`publish-npm` / `sync-npmmirror` 带 `continue-on-error`），所以 `gh run watch` 通过不代表 npm 发上了。要确认 npm，单独看这两个 job 的状态：
 
 ```bash
 gh run view $RUN_ID --json jobs -q '.jobs[] | select(.name|test("npm")) | "\(.name): \(.conclusion)"'
