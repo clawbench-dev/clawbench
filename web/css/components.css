@@ -928,15 +928,20 @@
    so the components keep only layout (flex/margin) and all shape declarations
    live here. Guard: settingsControls.css.test.ts.
 
-   Sizes align with the `.fbtn` pill language (30px tall) used by the settings
+   Sizes align with the `.fbtn` pill language (24px tall) used by the settings
    buttons; see docs/spec/client/design-guide.md. */
 
-/* iOS-style switch. 44x26 with a 22px thumb: travel = 44 - 22 - 2*2 = 18px. */
+/* iOS-style switch. 32x18 with a 14px thumb: travel = 32 - 14 - 2*2 = 14px.
+   The compact size is deliberate: settings rows carry a lot of information and
+   a 44px switch read as a form control next to a 24px pill. The row itself is
+   the click target (it is `cursor: pointer` and toggles), so the visual control
+   can be smaller than a 44px touch target without making the panel harder to
+   use on a phone. */
 .settings-item__switch {
   position: relative;
   display: inline-block;
-  width: calc(44 * var(--dp));
-  height: calc(26 * var(--dp));
+  width: calc(32 * var(--dp));
+  height: calc(18 * var(--dp));
   cursor: pointer;
 }
 
@@ -960,8 +965,8 @@
   position: absolute;
   top: calc(2 * var(--dp));
   left: calc(2 * var(--dp));
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
   border-radius: 50%;
   background: var(--bg-primary);
   transition: transform var(--duration-slow) ease;
@@ -973,7 +978,7 @@
 }
 
 .settings-item__switch-input:checked + .settings-item__switch-track::after {
-  transform: translateX(calc(18 * var(--dp)));
+  transform: translateX(calc(14 * var(--dp)));
 }
 
 /* A switch that cannot be flipped must look like it, or the row reads as
@@ -996,11 +1001,11 @@
 }
 
 /* Native radio / checkbox ("pick one of three", "pick some of these").
-   Deliberately NOT the 44x26 switch: the shape is the only thing that tells a
+   Deliberately NOT the 32x18 switch: the shape is the only thing that tells a
    two-state toggle apart from a list of choices, so collapsing them into one
-   control would erase that. Sized 18dp to match the boxes already used in
-   ProviderModelsPicker / SettingsItem / GroupMemberPanel
-   (there is no 16 anywhere — do not introduce one).
+   control would erase that. Sized 16dp to sit level with the 24px pill and the
+   32x18 switch — a native tick draws its glyph inside the box, so the same
+   design number reads larger than the switch's thumb.
    EnterpriseLoginSetting used to be on this list because it had its own 38x22
    switch; that copy is gone and it now wears `.settings-item__switch`, so do not
    read its name here as evidence that a settings page wants a box.
@@ -1010,8 +1015,8 @@
    `accent-color` uses the theme token; a hardcoded fallback is not part of any
    theme and glares in the dark ones. */
 .settings-item__choice {
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
   margin: 0;
   flex: none;
   accent-color: var(--accent-color);
@@ -1081,8 +1086,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   font-size: var(--font-size-md);
   color: var(--text-muted);
   background: none;
@@ -1102,7 +1107,7 @@
 }
 
 /* Per-row icon button (a list row's test / delete / gear). One shape for all
-   of them: 30dp square — the same control height as the `.fbtn` pill, so a
+   of them: 24dp square — the same control height as the `.fbtn` pill, so a
    row's icon buttons sit level with its pills — transparent until hovered.
    Mail, model providers and dock plugins each carried their own copy at
    32 / 32 / 26dp: three sizes for the same control.
@@ -1112,8 +1117,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -1153,7 +1158,7 @@
 }
 
 /* Segmented control (pick one of two or three). A joined group of buttons at
-   the shared 30dp control height, active = solid accent. Three settings pages
+   the shared 24dp control height, active = solid accent. Three settings pages
    had grown their own copy (enterprise LDAP/OIDC, provider protocol, wallpaper
    source) with three different active treatments — this is the one shape.
    `--fill` shares the row evenly and ellipsises long labels (the provider
@@ -1170,13 +1175,13 @@
 
 .seg-btn {
   display: block;
-  height: calc(30 * var(--dp));
-  padding: 0 var(--space-6);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-5);
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: var(--font-size-md);
-  line-height: calc(30 * var(--dp));
+  font-size: var(--font-size-sm);
+  line-height: calc(24 * var(--dp));
   text-align: center;
   white-space: nowrap;
   cursor: pointer;
@@ -1770,7 +1775,7 @@
      header — panel/app headers (tasks, notifications, forge, git history,
               file viewer): 28 tall, 6 radius, 10 padding, 5 gap, 14 icon
      bar    — tool strips inside content (file manager, code preview, session
-              header, mail): 26 tall, 6 radius, 8 padding, 4 gap, 15 icon
+              header, mail): 24 tall, 6 radius, 8 padding, 4 gap, 14 icon
 
    Deliberately excluded: the chat composer row (22, follows the input's
    rhythm) and the terminal key strip (32, square — it is a virtual keyboard,
@@ -1793,7 +1798,7 @@
     --ab-btn-radius: var(--radius-sm);
     --ab-btn-pad: calc(8 * var(--dp));
     --ab-btn-gap: calc(4 * var(--dp));
-    --ab-icon-size: calc(15 * var(--dp));
+    --ab-icon-size: calc(14 * var(--dp));
     /* Same floor as the header row — see above. */
     min-width: calc(2 * var(--ab-btn-size) + 8 * var(--dp));
 }

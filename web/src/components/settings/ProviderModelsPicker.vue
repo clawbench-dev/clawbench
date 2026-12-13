@@ -490,8 +490,8 @@ watch(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -552,7 +552,7 @@ watch(
 .models-custom-input {
   flex: 1;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-6);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

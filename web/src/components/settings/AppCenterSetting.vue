@@ -475,8 +475,8 @@ onMounted(() => {
 
 .ac-icon {
   flex: none;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   object-fit: contain;
   border-radius: var(--radius-sm);
 }

@@ -361,21 +361,21 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是弹窗/底部抽屉的**药丸按钮语言**：30px 高、圆角 15px、内边距 `0 var(--space-7)`。变体：`.fbtn-primary`（实心强调色）、`.fbtn-danger`、`.fbtn-warn`、`.fbtn-success`。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是弹窗/底部抽屉的**药丸按钮语言**：24px 高、圆角 12px、内边距 `0 var(--space-5)`。变体：`.fbtn-primary`（实心强调色）、`.fbtn-danger`、`.fbtn-warn`、`.fbtn-success`。
 
 - 次要按钮的边框从**文字色**混出来（`color-mix(--text-secondary 40%)`），不用 `--border-color`——后者在浅色主题上太接近 `--bg-tertiary`，按钮会融进面板。
 - 深色主题下 hover 用 `--text-primary` 提亮而非换灰，否则浅色文字压在同色底上。
 - **复用自 `<a>` 的类必须显式 `border: none`**，图标按钮同理（`components.css:129`）——`<a>` 的 UA 边框不会自己消失。
 - **设置面板内的按钮一律复用 `.fbtn`**（不新建按钮类）：行内动作按钮、编辑器确认按钮、主题重试按钮等。
-  30px 高是设置面板的**控件基准高度**——开关、滑块行、分段按钮都对齐它。
+  24px 高是**全站的控件基准高度**——开关、勾选框、滑块行、分段按钮、输入框都对齐它。
   scoped 块里只留布局（`flex-shrink` / `flex` / `margin`），形状与配色全交给 `.fbtn`。
   **组件若独立使用 `.fbtn`（而非经 ModalDialog 继承），必须自己 `import '@/assets/modal-footer-btn.css'`**，
   不能依赖祖先恰好导入过。
 - **正文里的动作行**（设置卡片里那一排，不是固定高度的页脚）：`display: flex` + `flex-wrap: wrap` + `gap: var(--space-4)`，按钮按文字宽度从左排，主操作在最后、破坏性最后。
   **必须允许换行，且按钮不能 `flex: 1`**：换行是按基础宽度判定的，`flex: 1` 等于 `flex-basis: 0%`，每个按钮都算 0 宽，于是永远挤在一行、顶出右边（手机上智能体详情页的删除按钮就被切掉了）。要撑满就用 `flex: 1 1 auto`。正文行可以纵向长高，所以换行；固定高度的页脚才用横滑（见下）。
   设置页的这套规则由 `settings/__tests__/settingsButtonLanguage.css.test.ts` 钉住。
-- **行内图标按钮**（列表行里的测试 / 删除 / 齿轮）：`.icon-btn`（`css/components.css`，30dp 见方、透明、hover 才出底），破坏性用 `.icon-btn--danger`。不要按页面各写一份 26 / 28 / 32dp 的复制品。
-- **二选一 / 三选一的分段控件**：`.seg` + `.seg-btn`（同样在 `css/components.css`，30dp 高、选中实心强调色），需要平分宽度加 `.seg--fill`（长文案走省略号）。`SegmentedTabs` 是页头那种更小的页签，不要拿它当设置页的分段控件。
+- **行内图标按钮**（列表行里的测试 / 删除 / 齿轮）：`.icon-btn`（`css/components.css`，24dp 见方、透明、hover 才出底），破坏性用 `.icon-btn--danger`。不要按页面各写一份 22 / 26 / 28dp 的复制品。
+- **二选一 / 三选一的分段控件**：`.seg` + `.seg-btn`（同样在 `css/components.css`，24dp 高、选中实心强调色），需要平分宽度加 `.seg--fill`（长文案走省略号）。`SegmentedTabs` 是页头那种更小的页签，不要拿它当设置页的分段控件。
 
 **页签/面板底部的动作条（`*.vue` 里的 footer 动作区）也是同一套药丸按钮**，不要为某个页签另造按钮形状。定时任务的任务详情动作条（`.detail-actions`）与任务表单页脚（`.form-footer`）是基准，会议页签的列表 / 创建 / 加入 / 会议中 / 详情五个页脚照此办理。
 
@@ -430,7 +430,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **颜色五个状态**：平时 `--text-secondary` + 透明底；悬停 `--text-primary` + 12% 文字色底；按下 14% 主题色底（**不缩放**，全仓没有按下缩放动画）；选中（开关亮起）主题色文字 + 14% 主题色底；危险操作用 `is-danger`（`--color-red`，12% 悬停 / 14% 按下）。主题色不能当正文颜色（15 个主题低于 4.5 对比度，最差 1.92），所以只有图标和「这一个主操作」能用。
 - **条自身底色跟随所在面板**（`transparent`），不要铺 `--bg-secondary`：页头和页脚都是被一条发丝线分开的操作区，不是第二种底色。
 - **按钮之间的间距也由 ActionBar 给**（默认 8dp，写在组件里、宿主 CSS 覆盖不了）。宿主不要自己写 `gap`：有一条曾经是 0，按钮底色一亮两个按钮就粘成一个。终端键盘是唯一例外，传 `:gap="0"`。
-- **一行工具条的高度是一个 token**：`--toolbar-row-height`（32dp）+ `--toolbar-btn-size`（26dp）。内容区里和 ActionBar 占同一个位置的手写工具条（代码预览的 meta 行、目录预览 meta 行、邮件阅读页的操作行）必须用 `--toolbar-row-height`，按钮用 `--toolbar-btn-size`（文件管理器多选工具条的按钮同理）。**页头行不是内容工具条**：文件管理器顶栏、邮件栏、统计 / 终端页签条、各下钻页的 header 都是 `--header-height`（36dp），由 `css/components.css` 里 `.col-left .tab-panel :is(...)` 那条共享规则在**两种布局**下统一给高度、纵向内边距 0、底色与发丝线——组件自己再写一个 28/32/34dp 的高度就会在窄屏（没有宽屏 chrome 规则时）和下钻页之间跳变。
+- **一行工具条的高度是一个 token**：`--toolbar-row-height`（30dp）+ `--toolbar-btn-size`（24dp）。内容区里和 ActionBar 占同一个位置的手写工具条（代码预览的 meta 行、目录预览 meta 行、邮件阅读页的操作行）必须用 `--toolbar-row-height`，按钮用 `--toolbar-btn-size`（文件管理器多选工具条的按钮同理）。**页头行不是内容工具条**：文件管理器顶栏、邮件栏、统计 / 终端页签条、各下钻页的 header 都是 `--header-height`（36dp），由 `css/components.css` 里 `.col-left .tab-panel :is(...)` 那条共享规则在**两种布局**下统一给高度、纵向内边距 0、底色与发丝线——组件自己再写一个 28/32/34dp 的高度就会在窄屏（没有宽屏 chrome 规则时）和下钻页之间跳变。
 - `size="custom"` 是给「不是工具条」的行留的（聊天输入区、终端键盘），它们保留自己的几何和配色；其中聊天那条按下态照抄上面那套数值。
 - **条里只放图标按钮**（外加标题/面包屑/计数这类不可点的固定文字项）。图标按钮**一律不带可见文字**——需要说明的动作放 `title`；文字控件不要为了「让人看懂」而塞进条里。文字控件（上下文切换器：仓库徽标、账号/文件夹下拉、分支选择器）放在条**外面**、和条同一行。它们宽度由内容决定，塞进条里有两个后果：被「按钮 = 26/28 方块」的规则压成一个方块（集成面板的仓库名一度只剩一个字母），以及「折叠几个按钮」取决于这段文字今天有多长。既有先例：Git 提交历史的分支选择器、集成面板的仓库徽标、邮件栏的两个选择器，都是「外层一行 = 标题/选择器 + 内层 ActionBar」。
 
@@ -467,7 +467,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 「Settings controls (shared)」段——它们原先在 `SettingsItem.vue` 与 `WallpaperSetting.vue`
 里逐字重复（开关还多出第三份 `.group-panel__switch`），改尺寸要改 2~3 处且漏一处就静默发散。
 
-- 开关 **44×26**（滑块 22px、位移 18px = 44−22−2×2）；滑块宽 **100px**；重置按钮 **26×26**。
+- 开关 **32×18**（滑块 14px、位移 14px = 32−14−2×2）；滑块宽 **100px**；重置按钮 **24×24**。
 - **键盘焦点环由共享表画在 track 上**：`.settings-item__switch-input` 是 `opacity: 0` + 0×0 的
   `v-model` 代理，原生焦点框没有地方落笔。用 `:focus-visible`（**不是** `:focus`，否则鼠标点一下也留一圈）
   给 `-track` 加 `outline` + `outline-offset`。这条以前是免费的——`.persona-check` 是真勾选框，
@@ -480,9 +480,9 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   `input[type=checkbox|radio]` 必须挂 `settings-item__choice` 或 `settings-item__switch-input`，
   没挂就是 UA 的 13px + 3px 外边距，谁都看不出来；②形状级兜底：scoped 块里凡是 `width`+`height`
   的比例撞上共享开关（含旧 38×22）的，一律报错。**18×18 的形状不查**——`.models-check` / `.theme-picker-cell-check`
-  / `.vp-slot-index` / `.appcenter-toggle-icon` 四个合法的 18dp 方块都不是勾选框（也穿不上 `accent-color`），
-  硬拦只会逼下一个人往守卫里加白名单。
-- **已知缺口：`div`/`span` 手画的 18dp 勾选框，两道网都漏。** 模板级只认 `<input>`，形状级只认开关比例；
+  / `.vp-slot-index` / `.appcenter-toggle-icon` 四个合法的 18dp 方块都不是勾选框（比 16dp 勾选框大 2dp，
+  也穿不上 `accent-color`），硬拦只会逼下一个人往守卫里加白名单。
+- **已知缺口：`div`/`span` 手画的 16dp 勾选框，两道网都漏。** 模板级只认 `<input>`，形状级只认开关比例；
   而 `.ent-switch` 已经证明同一双手可以用 `span` 手画开关，这个组合今天没有副本，接受，别写成「已覆盖」。
 - **两条网扫同一份文件集（`filesWithSharedControls()`），这不是洁癖**：`components/settings/` 加上任何已经
   穿了 `.settings-item__switch*` / `__choice` 的 `.vue`（穿了共享控件就得穿齐，`TaskFormPage.vue`、
@@ -496,7 +496,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   证据。今天全仓没有任何原生 `<input>` 用动态 `type`（动态 `:type=` 的地方是 `text`/`password` 切换和
   `<SettingsItem>` 的 prop），所以这个残差没有副本，和上面手画勾选框同一档。
 - **输入框是刻意的例外：保持圆角矩形**（`--radius-sm`），不跟随药丸——否则「可输入」与「可点击」在形状上无法区分。
-  高度仍对齐 30px 基准；**字号不缩**（输入值不得小于其标签，见 `settingsRowTypography.css.test.ts`）。
+  高度仍对齐 24px 基准；**字号不缩**（输入值不得小于其标签，见 `settingsRowTypography.css.test.ts`）。
 - **非设置页也能复用**：任务表单的门控脚本开关（`TaskFormPage.vue`）直接用
   `.settings-item__switch` / `-input` / `-track` 三个类，只在自己的 scoped 块里加
   行布局（`.script-switch-row`），不复制几何；同一文件里的勾选框/单选框直接挂 `.settings-item__choice`。
@@ -506,17 +506,17 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 | 控件 | 用于 | 形状 |
 | --- | --- | --- |
-| `.settings-item__switch` | 真假判断（开 / 关） | 44×26 开关 |
-| `.settings-item__choice` | 多选一、多选（三档模式、勾选清单） | 18dp 原生方框 |
-| `.settings-item__*-input` | 可输入的值 | 30px 高圆角矩形 |
+| `.settings-item__switch` | 真假判断（开 / 关） | 32×18 开关 |
+| `.settings-item__choice` | 多选一、多选（三档模式、勾选清单） | 16dp 原生方框 |
+| `.settings-item__*-input` | 可输入的值 | 24px 高圆角矩形 |
 
-- `.settings-item__choice` 加在原生 `input[type=radio]` / `input[type=checkbox]` 上：**18dp**
-  （仓库既有尺寸，别引入 16）、`margin: 0`（原生自带约 3px 外边距，这是行与行对不齐的第二个来源）、
+- `.settings-item__choice` 加在原生 `input[type=radio]` / `input[type=checkbox]` 上：**16dp**
+  （全站唯一尺寸，别再引入 18 / 15 / 14）、`margin: 0`（原生自带约 3px 外边距，这是行与行对不齐的第二个来源）、
   `accent-color: var(--accent-color)`。
 - **三档（继承 / 全部 / 指定）不能用开关表达**：开关只有两态，硬套会把「继承」藏进二级层。
 - **不要写 `--color-primary` 再兜底十六进制色**（`#007aff` 之类）：那个颜色不属于任何一个主题，
   深色主题下会格外跳。
-- 行内间距 `--space-2`，列表行 / 模式行按 30dp 控件基准（`min-height: calc(30 * var(--dp))`）。
+- 行内间距 `--space-2`，列表行 / 模式行按 24dp 控件基准（`min-height: calc(24 * var(--dp))`）。
 - 守卫 `settingsControls.css.test.ts` 扫 `components/settings/` **加上每一个穿了共享类的 `.vue`**
   （`filesWithSharedControls()`，见上文）：模板级要求每个原生勾选框
   / 单选框挂上共享类（见上一条 ①），scoped 块里任何指向 checkbox / radio 的 selector 只要声明
@@ -979,7 +979,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/chat/__tests__/permissionResultChip.css.test.ts` | 权限审批卡片：label 吸附命令框、按钮一体化、结果芯片（自动批准徽标与「已批准」同规格） |
 | `components/settings/__tests__/settingsHeaderAlignment.css.test.ts` | 设置页头部对齐 |
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
-| `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 30px、scoped 不得重加几何、按钮复用 `.fbtn` |
+| `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
 | `utils/__tests__/codeHighlightStyle.test.ts` | CodeMirror 语法高亮映射全局唯一（不得在组件里重复 `HighlightStyle.define`）、颜色必须来自 CSS 变量 |
 | `components/__tests__/wideDockIconSize.css.test.ts` | 宽屏 dock 图标尺寸 |

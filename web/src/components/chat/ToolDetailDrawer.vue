@@ -1987,8 +1987,8 @@ onUpdated(restoreAskStates)
   /* `display: block` (not inline-flex) + line-height is what lets
      text-overflow: ellipsis actually apply to the label. */
   display: block;
-  height: calc(30 * var(--dp));
-  line-height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
+  line-height: calc(24 * var(--dp));
   padding: 0 var(--space-5);
   text-align: center;
   overflow: hidden;
@@ -2041,7 +2041,7 @@ onUpdated(restoreAskStates)
 :root[data-theme-base="dark"] .tool-detail-header[data-category="permission"] { --tool-accent: #f87171; }
 
 /* Settled-permission status chip. Sized to MATCH the option buttons above it —
-   same 30px height, same --font-size-md / --font-weight-medium as .fbtn. */
+   same 24px height, same --font-size-sm / --font-weight-medium as .fbtn. */
 .tool-detail-body .permission-result {
   /* Child of the column-flex .permission-approval-view: without align-self it
      inherits align-items: stretch, blockifies and becomes a full-width bar. */
@@ -2050,8 +2050,8 @@ onUpdated(restoreAskStates)
   /* The glyph and the label are two children, so they need an explicit gap. */
   align-items: center;
   gap: var(--space-4);
-  height: calc(30 * var(--dp));
-  padding: 0 var(--space-6);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-5);
   border-radius: var(--radius-sm);
   /* Same step down as the option cells above (they use --font-size-sm too), so
      the settled chip and the buttons it replaced stay on one type scale. */

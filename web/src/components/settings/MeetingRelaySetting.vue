@@ -332,24 +332,24 @@ onMounted(async () => {
 .relay-panel__secret {
   position: relative;
   display: flex;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
 }
 .relay-panel__secret > .relay-panel__input {
   flex: 1;
   min-width: 0;
   /* Leave room for the button so a long credential never runs underneath it. */
-  padding-right: calc(38 * var(--dp));
+  padding-right: calc(32 * var(--dp));
 }
 .relay-panel__eye {
   position: absolute;
   top: 50%;
-  right: calc(4 * var(--dp));
+  right: calc(3 * var(--dp));
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -368,7 +368,7 @@ onMounted(async () => {
 
 .relay-panel__input {
   box-sizing: border-box;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-5);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

@@ -920,7 +920,7 @@ defineExpose({ show, forceShow, visible })
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-5);
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
@@ -955,7 +955,7 @@ defineExpose({ show, forceShow, visible })
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-5);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

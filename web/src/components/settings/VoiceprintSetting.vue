@@ -407,7 +407,7 @@ onBeforeUnmount(() => {
    at the same left edge, inset divider like the shared card rows. */
 .vp-item {
   position: relative;
-  padding: 8px 16px;
+  padding: 5px 16px;
 }
 .vp-item:not(:last-child)::after {
   content: '';
@@ -442,13 +442,13 @@ onBeforeUnmount(() => {
 .vp-select {
   flex-shrink: 0;
   max-width: calc(160 * var(--dp));
-  height: calc(30 * var(--dp));
-  padding: 0 var(--space-7);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-5);
   border: 1px solid var(--border-color);
-  border-radius: calc(15 * var(--dp));
+  border-radius: calc(12 * var(--dp));
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 .vp-select:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }

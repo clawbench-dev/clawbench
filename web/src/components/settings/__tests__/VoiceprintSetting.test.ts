@@ -115,28 +115,28 @@ describe('VoiceprintSetting', () => {
     // loading modal-footer-btn.css: the class carried no geometry, so each
     // button was as tall as its own label. The dropdown beside them was a
     // third size again. Pin the import and the dropdown's spec so both stay on
-    // the 30dp / --space-7 / --font-size-md line the pills use.
+    // the 24dp / --space-5 / --font-size-sm line the pills use.
     const src = readWebFile('src/components/settings/VoiceprintSetting.vue')
     expect(src).toContain("import '@/assets/modal-footer-btn.css'")
     const select = src.match(/(?:^|\n)\.vp-select\s*\{([^}]*)\}/)
     expect(select, '.vp-select rule must exist').not.toBeNull()
     const body = select![1]
-    expect(body).toMatch(/height:\s*calc\(30\s*\*\s*var\(--dp\)\)/)
-    expect(body).toMatch(/border-radius:\s*calc\(15\s*\*\s*var\(--dp\)\)/)
-    expect(body).toMatch(/padding:\s*0\s+var\(--space-7\)/)
-    expect(body).toMatch(/font-size:\s*var\(--font-size-md\)/)
+    expect(body).toMatch(/height:\s*calc\(24\s*\*\s*var\(--dp\)\)/)
+    expect(body).toMatch(/border-radius:\s*calc\(12\s*\*\s*var\(--dp\)\)/)
+    expect(body).toMatch(/padding:\s*0\s+var\(--space-5\)/)
+    expect(body).toMatch(/font-size:\s*var\(--font-size-sm\)/)
     // No local height/padding override on any button: the pill governs them.
     expect(src).not.toMatch(/\.fbtn\s*\{/)
   })
 
   it('pads rows like the chat settings rows, measured from the real page', () => {
     // Values taken from a running instance: `.settings-item` in 聊天设置 has
-    // padding 8px 16px inside a card, with the description wrapping beneath at
+    // padding 5px 16px inside a card, with the description wrapping beneath at
     // the same left edge (x=72 for both label and description).
     const css = readWebFile('src/components/settings/VoiceprintSetting.vue')
     const rule = css.match(/(?:^|\n)\.vp-item\s*\{([^}]*)\}/)
     expect(rule, '.vp-item rule must exist').not.toBeNull()
-    expect(rule![1]).toMatch(/padding:\s*8px\s+16px/)
+    expect(rule![1]).toMatch(/padding:\s*5px\s+16px/)
     // The description must be INSIDE the same padded block as the row, not a
     // sibling with its own padding — that is what put it out of line.
     const src = readWebFile('src/components/settings/VoiceprintSetting.vue')

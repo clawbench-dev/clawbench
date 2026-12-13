@@ -70,8 +70,8 @@
        the button size let the whole toolbar change height the moment it was
        swapped in — 8px of jump in the file manager. Row height = button + the
        row's own vertical padding. */
-    --toolbar-btn-size: calc(26 * var(--dp));
-    --toolbar-row-height: calc(32 * var(--dp));
+    --toolbar-btn-size: calc(24 * var(--dp));
+    --toolbar-row-height: calc(30 * var(--dp));
     /* ── Panel body inset. ONE value for every dock panel whose scroll body
        holds cards: the meeting list and a meeting record, tasks, the share
        centre, notifications and the three stats pages.

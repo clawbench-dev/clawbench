@@ -173,8 +173,8 @@ function handleDelete() {
 
 .wt-action-btn {
   flex-shrink: 0;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border: none;
   background: transparent;
   color: var(--text-muted, #999);

@@ -149,7 +149,7 @@ function handleClose() {
 .create-acp-agent__input {
   width: 100%;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-6);
   font-size: var(--font-size-xl);
   border: 1px solid var(--border-color);

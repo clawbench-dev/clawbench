@@ -344,7 +344,7 @@ function onModalClose() {
 .password-dialog__input {
   width: 100%;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   /* Right padding reserves room for the absolutely-positioned eye toggle. */
   padding: 0 calc(40 * var(--dp)) 0 var(--space-6);
   font-size: var(--font-size-xl);

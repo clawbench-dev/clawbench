@@ -135,8 +135,8 @@ function shortDate(dateStr: string) {
 
 .tag-action-btn {
   flex-shrink: 0;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   margin-top: calc(-2 * var(--dp));
   border: none;
   background: transparent;

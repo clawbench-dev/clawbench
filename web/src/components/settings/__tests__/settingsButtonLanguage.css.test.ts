@@ -147,11 +147,11 @@ describe('row icon buttons use the shared primitive', () => {
     expect(src).toMatch(/class="icon-btn/)
   })
 
-  it('defines .icon-btn once, globally, at the 30dp control height', () => {
+  it('defines .icon-btn once, globally, at the 24dp control height', () => {
     const css = stripComments(readWebFile('css/components.css'))
     const decls = ruleFor(css, '.icon-btn')
     expect(decls, '.icon-btn must live in components.css').not.toBeNull()
-    expect(decls).toMatch(/width:\s*calc\(30 \* var\(--dp\)\)/)
+    expect(decls).toMatch(/width:\s*calc\(24 \* var\(--dp\)\)/)
     // The danger tint lives inside a `@media (hover: hover)` block, which the
     // flat rule regex cannot parse — match the selector instead.
     expect(css).toContain('.icon-btn--danger:hover')

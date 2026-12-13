@@ -269,7 +269,7 @@ function handleClose() {
 .mcp-import__name {
   flex: 0 1 calc(160 * var(--dp));
   min-width: calc(90 * var(--dp));
-  height: calc(26 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-3);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
