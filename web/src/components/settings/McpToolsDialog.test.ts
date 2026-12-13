@@ -10,10 +10,10 @@ import { _resetMcpToolsForTesting, useMcpTools } from '@/composables/useMcpTools
  * 保存失败必须让用户看见。
  */
 
-vi.mock('@/components/common/ModalDialog.vue', () => ({
+vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: defineComponent({
-    name: 'ModalDialog',
-    props: ['open', 'title', 'size', 'zIndex', 'fullHeight'],
+    name: 'BottomSheet',
+    props: ['open', 'title', 'size', 'auto', 'maximized', 'closeGuard'],
     emits: ['close'],
     setup(props, { slots, emit }) {
       return () =>

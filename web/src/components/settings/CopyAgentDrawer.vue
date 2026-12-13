@@ -1,12 +1,12 @@
 <template>
-  <!-- Full-viewport dialog. ModalDialog Teleports to <body>, escaping the
+  <!-- Full-viewport drawer. BottomSheet teleports to <body>, escaping the
        settings tab-panel's `isolation: isolate` stacking context — without
        this the inline overlay was trapped below the chat column in
        wide-screen mode and covered by it. -->
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.items.agentCopyTitle')"
-    :z-index="2500"
+    auto
     @close="handleClose"
   >
     <div class="copy-agent-dialog__body">
@@ -37,13 +37,13 @@
         {{ t('settings.items.agentCopyConfirm') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import '@/assets/modal-footer-btn.css'
 
@@ -84,7 +84,10 @@ watch(() => props.open, (open) => {
       id: 'copy-agent-dialog',
       canGoBack: () => true,
       goBack: () => handleClose(),
-      priority: PRIORITY_OVERLAY,
+      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
+      // 0.001`, see drawerStack.ts). Equal priority would be decided by
+      // registration order and the back press could do nothing.
+      priority: PRIORITY_OVERLAY + 0.5,
     })
   } else if (unregisterBack) {
     unregisterBack()

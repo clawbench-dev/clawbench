@@ -11,7 +11,7 @@ vi.mock('@/utils/api', () => ({
 import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
 import { apiPost } from '@/utils/api'
 
-// PasswordChangeDialog renders inside ModalDialog which Teleports its overlay
+// PasswordChangeDialog renders inside BottomSheet which teleports its overlay
 // to <body>, so element lookups must go through document.body — the dialog
 // content is not part of the component's own wrapper tree.
 function $(selector: string): HTMLElement | null {
@@ -77,7 +77,7 @@ afterEach(() => {
   }
   if (host?.parentNode) host.parentNode.removeChild(host)
   host = null
-  document.body.querySelectorAll('.modal-overlay').forEach((el) => el.remove())
+  document.body.querySelectorAll('.bs-overlay').forEach((el) => el.remove())
 })
 
 function mountDialog(extraProps: Record<string, unknown> = {}) {
@@ -108,11 +108,39 @@ async function refresh(wrapper: ReturnType<typeof mount>) {
 }
 
 describe('PasswordChangeDialog', () => {
-  it('renders inside the public ModalDialog (teleported to body)', async () => {
+  it('renders inside the public BottomSheet (teleported to body)', async () => {
     mountDialog()
     await nextTick()
-    expect($('.modal-overlay')).toBeTruthy()
+    expect($('.bs-overlay')).toBeTruthy()
     expect($('.password-dialog__input')).toBeTruthy()
+  })
+
+  // The dialog's own back handler has to outrank BottomSheet's, which registers
+  // at `PRIORITY_OVERLAY + seq * 0.001` (one slot per mounted drawer) *after*
+  // this component's own watcher has already run — BottomSheet is a child, so
+  // its setup runs later. At bare PRIORITY_OVERLAY the two values are equal and
+  // useBackHandler settles ties by registration order, which means the shell
+  // always won and this dialog's "block close while submitting" rule never ran.
+  it('registers its back handler above the shared drawer shell', async () => {
+    const mod = await import('@/composables/useBackHandler')
+    const seen: Array<{ id: string; priority: number }> = []
+    const spy = vi.spyOn(mod, 'registerBackHandler').mockImplementation((h) => {
+      seen.push({ id: h.id, priority: h.priority })
+      return () => {}
+    })
+
+    mountDialog()
+    await nextTick()
+
+    const own = seen.find((h) => h.id === 'password-change-dialog')
+    const shell = seen.find((h) => h.id.startsWith('bs-drawer-'))
+    expect(own).toBeTruthy()
+    expect(shell).toBeTruthy()
+    // Strictly above the shell, and still below the dialog tier (+1) so a real
+    // ModalDialog opened from inside this drawer keeps winning.
+    expect(own!.priority).toBeGreaterThan(shell!.priority)
+    expect(own!.priority).toBeLessThan(mod.PRIORITY_OVERLAY + 1)
+    spy.mockRestore()
   })
 
   it('submit button is disabled initially', () => {
@@ -541,11 +569,11 @@ describe('PasswordChangeDialog', () => {
     const w = mountDialog()!
     await nextTick()
 
-    const overlay = $('.modal-overlay')!
+    const overlay = $('.bs-overlay')!
     overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await nextTick()
 
-    // ModalDialog runs a 250ms leave animation before emitting close
+    // BottomSheet runs a 250ms leave animation before emitting close
     expect(w.emitted('close')).toBeFalsy()
     vi.advanceTimersByTime(250)
     await nextTick()
@@ -563,7 +591,7 @@ describe('PasswordChangeDialog', () => {
     const _ = getState(w).submit()
     await w.vm.$nextTick()
 
-    const overlay = $('.modal-overlay')!
+    const overlay = $('.bs-overlay')!
     overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await nextTick()
 

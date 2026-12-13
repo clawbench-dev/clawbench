@@ -159,9 +159,9 @@ function mountSetting(providers: unknown[], catalog: unknown = {}) {
     global: {
       plugins: [i18n],
       stubs: {
-        // The real dialog teleports to <body>; render it inline so its fields
+        // The real sheet teleports to <body>; render it inline so its fields
         // and buttons stay inside the wrapper.
-        ModalDialog: {
+        BottomSheet: {
           props: ['open', 'title'],
           template: '<div v-if="open" class="mock-dialog"><span class="mock-title">{{ title }}</span><slot name="header" /><slot /><slot name="footer" /></div>',
         },
@@ -218,7 +218,7 @@ async function saveNewCodeBuddyToken(agents: Array<Record<string, unknown>>) {
     global: {
       plugins: [i18n],
       stubs: {
-        ModalDialog: {
+        BottomSheet: {
           props: ['open', 'title'],
           template: '<div v-if="open" class="mock-dialog"><slot /><slot name="footer" /></div>',
         },

@@ -67,7 +67,7 @@ const PANELS: Array<[file: string, why: string]> = [
   ['web/src/components/ProjectDialog.vue', 'project picker'],
   ['web/src/components/settings/ProjectsSetting.vue', 'project registry'],
   ['web/src/components/settings/ProjectDetailSetting.vue', 'project detail'],
-  ['web/src/components/settings/AgentAvatarPicker.vue', 'avatar tile grid'],
+  ['web/src/components/settings/AgentAvatarDrawer.vue', 'avatar tile grid'],
   ['web/src/components/session/SessionTagDialog.vue', 'tag candidates'],
   ['web/src/components/session/SessionShareDialog.vue', 'session share summary'],
   ['web/src/components/file/ShareLinkDialog.vue', 'file share summary'],

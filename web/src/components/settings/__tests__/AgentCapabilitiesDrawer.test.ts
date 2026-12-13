@@ -1,7 +1,7 @@
 import { describe, expect, it, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import AgentCapabilitiesDialog from '@/components/settings/AgentCapabilitiesDialog.vue'
+import AgentCapabilitiesDrawer from '@/components/settings/AgentCapabilitiesDrawer.vue'
 
 const i18n = createI18n({
   legacy: false,
@@ -41,13 +41,13 @@ afterEach(() => {
   wrapper = null
   host?.parentNode?.removeChild(host)
   host = null
-  document.body.querySelectorAll('.modal-overlay').forEach((el) => el.remove())
+  document.body.querySelectorAll('.bs-overlay').forEach((el) => el.remove())
 })
 
 function mountDialog(state: Record<string, unknown> | null, overrides: Record<string, unknown> = {}) {
   host = document.createElement('div')
   document.body.appendChild(host)
-  wrapper = mount(AgentCapabilitiesDialog, {
+  wrapper = mount(AgentCapabilitiesDrawer, {
     props: { open: true, agent: { ...agent, ...overrides }, state },
     attachTo: host,
     global: { plugins: [i18n] },
@@ -59,7 +59,7 @@ function status(key: string): string {
   return document.body.querySelector(`[data-capability="${key}"] .agent-caps__status`)?.textContent?.trim() || ''
 }
 
-describe('AgentCapabilitiesDialog', () => {
+describe('AgentCapabilitiesDrawer', () => {
   it('renders probe-confirmed and unprobed capabilities', () => {
     mountDialog({
       loadSession: true,
@@ -88,7 +88,7 @@ describe('AgentCapabilitiesDialog', () => {
 
   it('emits close from the footer button', () => {
     const w = mountDialog({})
-    const button = document.body.querySelector('.modal-footer .fbtn') as HTMLButtonElement
+    const button = document.body.querySelector('.bs-footer .fbtn') as HTMLButtonElement
     button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(w.emitted('close')).toBeTruthy()
   })

@@ -3,14 +3,14 @@
        every field that can be changed lives here so the list stays a list.
 
        ONE shell, three views (form / preset / models) with a back arrow in the
-       header. The pickers used to be their own ModalDialogs stacked on top of
-       this one: two scrims, two close buttons and two back presses on a phone,
-       plus a form you could no longer see while choosing. Swapping the body
-       keeps a single layer and makes "back" mean "return to the form". -->
-  <ModalDialog
+       header. The pickers used to be their own shells stacked on top of this
+       one: two scrims, two close buttons and two back presses on a phone, plus
+       a form you could no longer see while choosing. Swapping the body keeps a
+       single layer and makes "back" mean "return to the form". -->
+  <BottomSheet
     :open="open"
     :title="dialogTitle"
-    :z-index="2500"
+    auto
     @close="close"
   >
     <template #header>
@@ -20,11 +20,11 @@
         class="provider-back"
         :aria-label="t('common.back')"
         :title="t('common.back')"
-        @click="view = 'form'"
+        @click.stop="view = 'form'"
       >
         <ChevronLeft :size="16" />
       </button>
-      <span class="modal-title">{{ dialogTitle }}</span>
+      <span class="bs-header-title">{{ dialogTitle }}</span>
     </template>
 
     <div v-if="justCreated" class="provider-created" role="status">
@@ -292,7 +292,7 @@
         </button>
       </template>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
@@ -314,7 +314,7 @@ import '@/assets/modal-footer-btn.css'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ProviderPresetPicker, { type PresetOption } from './ProviderPresetPicker.vue'
 import ProviderModelsPicker from './ProviderModelsPicker.vue'
@@ -383,7 +383,7 @@ const { t } = useI18n()
 // have their own panels on the provider page.
 const PROTOCOLS = ['anthropic', 'openai', 'gemini'] as const
 
-/** Which of the three bodies is showing. One ModalDialog, no nesting. */
+/** Which of the three bodies is showing. One sheet, no nesting. */
 const view = ref<'form' | 'preset' | 'models'>('form')
 
 const dialogTitle = computed(() => {
@@ -630,8 +630,13 @@ watch(() => props.justCreated, (created) => {
 }, { immediate: true })
 
 // Android back / edge swipe: inside a picker it returns to the form instead of
-// closing the dialog. `PRIORITY_OVERLAY + 2` outranks ModalDialog's own
-// handler (PRIORITY_OVERLAY + 1), which then only sees the form view.
+// closing the sheet.
+//
+// Priority: BottomSheet registers its own handler at `PRIORITY_OVERLAY +
+// instanceSeq * 0.001` (see drawerStack.ts — the seq is a module-level counter
+// that grows with every drawer mount), so `+ 0.5` outranks this sheet and any
+// drawer opened from inside it, and stays clear of `PRIORITY_OVERLAY + 1` where
+// PopupMenu, DialogOverlay and the remaining ModalDialogs live.
 let unregisterBack: (() => void) | null = null
 watch(() => props.open, (open) => {
   if (open && !unregisterBack) {
@@ -639,7 +644,7 @@ watch(() => props.open, (open) => {
       id: 'provider-form-view',
       canGoBack: () => view.value !== 'form',
       goBack: () => { view.value = 'form' },
-      priority: PRIORITY_OVERLAY + 2,
+      priority: PRIORITY_OVERLAY + 0.5,
     })
   } else if (!open && unregisterBack) {
     unregisterBack()

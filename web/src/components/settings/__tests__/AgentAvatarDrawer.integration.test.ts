@@ -21,7 +21,7 @@ vi.mock('@/composables/useBackHandler', () => ({
   PRIORITY_OVERLAY: 100,
 }))
 
-import AgentAvatarPicker from '@/components/settings/AgentAvatarPicker.vue'
+import AgentAvatarDrawer from '@/components/settings/AgentAvatarDrawer.vue'
 import { AVATAR_STYLES } from '@/utils/avatarPolicy'
 
 let wrappers: VueWrapper[] = []
@@ -31,9 +31,9 @@ afterEach(() => {
   wrappers = []
 })
 
-describe('AgentAvatarPicker (real DiceBear)', () => {
+describe('AgentAvatarDrawer (real DiceBear)', () => {
   it('renders a non-empty data-URI for every style tile', async () => {
-    const w = mount(AgentAvatarPicker, {
+    const w = mount(AgentAvatarDrawer, {
       props: { open: true, agentName: 'CodeBuddy' },
       global: { stubs: { Teleport: true } },
     })
@@ -53,7 +53,7 @@ describe('AgentAvatarPicker (real DiceBear)', () => {
   }, 30000)
 
   it('changing the seed re-renders every tile', async () => {
-    const w = mount(AgentAvatarPicker, {
+    const w = mount(AgentAvatarDrawer, {
       props: { open: true, agentName: 'CodeBuddy' },
       global: { stubs: { Teleport: true } },
     })

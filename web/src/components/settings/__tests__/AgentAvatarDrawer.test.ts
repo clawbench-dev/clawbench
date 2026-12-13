@@ -62,15 +62,15 @@ vi.mock('@/composables/useBackHandler', () => ({
   PRIORITY_OVERLAY: 100,
 }))
 
-import AgentAvatarPicker from '@/components/settings/AgentAvatarPicker.vue'
+import AgentAvatarDrawer from '@/components/settings/AgentAvatarDrawer.vue'
 import { avatarBackgroundFor } from '@/utils/avatarPolicy'
 
 let wrappers: VueWrapper[] = []
 
 function mountPicker(props: Record<string, unknown> = {}) {
-  const w = mount(AgentAvatarPicker, {
+  const w = mount(AgentAvatarDrawer, {
     props: { open: true, agentName: 'CodeBuddy', ...props },
-    // ModalDialog Teleports to <body>; stubbing Teleport keeps the DOM inside
+    // BottomSheet teleports to <body>; stubbing Teleport keeps the DOM inside
     // the wrapper so find() works.
     global: { stubs: { Teleport: true } },
   })
@@ -78,7 +78,7 @@ function mountPicker(props: Record<string, unknown> = {}) {
   return w
 }
 
-describe('AgentAvatarPicker', () => {
+describe('AgentAvatarDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockFileToAvatarDataUri.mockReset()

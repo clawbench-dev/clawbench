@@ -16,11 +16,11 @@ import { type Locator, type Page, expect } from '@playwright/test'
  * - .dock-overflow-item   → overflow popup menu items
  * - .settings-index__row  → category row in settings index
  * - .settings-item        → individual setting item in a category
- * - .modal-dialog         → the dialog container (ModalDialog, teleported to body)
+ * - .bs-panel           → the dialog container (BottomSheet, teleported to body)
  * - .password-dialog__body → password dialog content
  * - .password-dialog__input → password input fields (3: current, new, confirm)
- * - .modal-dialog .fbtn-primary → submit button
- * - .modal-dialog .fbtn   → cancel button
+ * - .bs-panel .fbtn-primary → submit button
+ * - .bs-panel .fbtn   → cancel button
  * - .password-dialog__error → error message display
  */
 export class SettingsPage {
@@ -33,11 +33,12 @@ export class SettingsPage {
 
   constructor(page: Page) {
     this.page = page
-    // The dialog renders through the shared ModalDialog (teleported to <body>),
-    // so its container is `.modal-dialog` — the old bespoke `.password-dialog`
-    // wrapper no longer exists. Anchor on the content class to tell it apart
-    // from other modals.
-    this.passwordDialog = page.locator('.modal-dialog').filter({ has: page.locator('.password-dialog__body') })
+    // The dialog renders through the shared BottomSheet (teleported to <body>),
+    // so its container is `.bs-panel` — the card in wide mode, the bottom sheet
+    // on narrow. (`.modal-dialog` is ModalDialog only; settings no longer uses
+    // it for this one.) Anchor on the content class to tell it apart from the
+    // other sheets.
+    this.passwordDialog = page.locator('.bs-panel').filter({ has: page.locator('.password-dialog__body') })
     this.passwordInputs = this.passwordDialog.locator('.password-dialog__input')
     // The dialog's action buttons use the shared form-button classes:
     // submit carries the primary modifier, cancel is the plain .fbtn.

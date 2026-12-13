@@ -78,9 +78,11 @@ async function openProviders(page: Page): Promise<SettingsPage> {
   return settings
 }
 
-/** The provider dialog, on any of its three views (form / preset / models). */
+/** The provider dialog, on any of its three views (form / preset / models).
+ *  Rendered through the shared BottomSheet, so the container is `.bs-panel`
+ *  (centered card on wide screens, bottom sheet on narrow). */
 function providerDialog(page: Page) {
-  return page.locator('.modal-dialog').filter({ has: page.locator('.provider-form, [data-role="models-picker"], [data-role="preset-picker"]') })
+  return page.locator('.bs-panel').filter({ has: page.locator('.provider-form, [data-role="models-picker"], [data-role="preset-picker"]') })
 }
 
 /** Fill the create dialog and submit it. Leaves the dialog open either way:

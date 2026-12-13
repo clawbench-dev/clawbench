@@ -1,8 +1,8 @@
 <template>
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.sttEnhanceTitle')"
-    :z-index="2500"
+    auto
     @close="emit('close')"
   >
     <div class="stt-enh" :class="{ 'stt-enh--loading': loading }">
@@ -62,14 +62,14 @@
         {{ t('common.close') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, FileText, Info, Loader2, RefreshCw } from 'lucide-vue-next'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import type { STTEnhancementView } from '@/utils/sttEnhancement'
@@ -147,7 +147,7 @@ watch(
 </script>
 
 <style scoped>
-/* .modal-body has no padding of its own (see modal-card.css) — this is it. */
+/* .bs-body has no padding of its own (see BottomSheet) — this is it. */
 .stt-enh {
   padding: var(--space-6, 12px) var(--space-8, 20px) var(--space-8, 20px);
   display: flex;

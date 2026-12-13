@@ -25,13 +25,13 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-// ModalDialog Teleports to <body>; stub it to a plain wrapper so the form can be
+// BottomSheet teleports to <body>; stub it to a plain wrapper so the form can be
 // asserted in place (and so the real component's back-handler registration,
 // which needs a live overlay stack, stays out of this test).
-vi.mock('@/components/common/ModalDialog.vue', () => ({
+vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: {
-    name: 'ModalDialog',
-    props: ['open', 'title', 'zIndex', 'maxWidth'],
+    name: 'BottomSheet',
+    props: ['open', 'title', 'auto', 'size', 'maximized'],
     template: '<div v-if="open" class="modal-stub"><slot /><slot name="footer" /></div>',
   },
 }))

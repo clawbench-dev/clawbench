@@ -1,9 +1,9 @@
 <template>
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.items.agentAvatarTitle')"
-    :z-index="2500"
     size="wide"
+    maximized
     @close="handleClose"
   >
     <div class="avatar-picker__body">
@@ -122,13 +122,13 @@
         {{ t('settings.items.agentAvatarSave') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { loadAvatarKit, type AvatarKit } from '@/utils/lazyAvatar'
@@ -373,7 +373,10 @@ watch(() => props.open, (open) => {
       id: 'agent-avatar-picker',
       canGoBack: () => true,
       goBack: () => handleClose(),
-      priority: PRIORITY_OVERLAY,
+      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
+      // 0.001`, see drawerStack.ts). Equal priority would be decided by
+      // registration order and the back press could do nothing.
+      priority: PRIORITY_OVERLAY + 0.5,
     })
     void initLib()
   } else if (unregisterBack) {

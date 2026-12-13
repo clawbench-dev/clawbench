@@ -39,7 +39,7 @@ function mountDialog(existingNames: string[] = [], errorMessage?: string, busy =
     props: { open: true, existingNames, errorMessage, busy },
     global: {
       plugins: [i18n],
-      // ModalDialog teleports to <body>; keep the DOM inside the wrapper.
+      // BottomSheet teleports to <body>; keep the DOM inside the wrapper.
       stubs: { Teleport: true },
     },
   })

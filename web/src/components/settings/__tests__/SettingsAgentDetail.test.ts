@@ -385,12 +385,12 @@ describe('SettingsAgentDetail', () => {
 
     expect(mockLoadAgents).toHaveBeenCalledWith(true)
 
-    const dialog = wrapper.findComponent({ name: 'AgentCapabilitiesDialog' })
+    const dialog = wrapper.findComponent({ name: 'AgentCapabilitiesDrawer' })
     expect(dialog.exists()).toBe(true)
     expect(dialog.props('open')).toBe(true)
 
-    // Probe-confirmed bits render as supported / unsupported; the modal is
-    // teleported to <body>, so query there. The fork bit must come from the
+    // Probe-confirmed bits render as supported / unsupported; the drawer is
+    // to <body>, so query there. The fork bit must come from the
     // refreshed snapshot, not the stale one the page started with.
     expect(document.body.querySelector('[data-capability="fork"] .agent-caps__status')?.textContent).toContain('Supported')
     expect(document.body.querySelector('[data-capability="delete"] .agent-caps__status')?.textContent).toContain('Not supported')
@@ -447,11 +447,11 @@ describe('SettingsAgentDetail', () => {
     const wrapper = mountDetail()
     expect(wrapper.find('.settings-agent-detail__avatar-row').exists()).toBe(true)
 
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
     expect(picker.props('open')).toBe(false)
 
     await wrapper.find('.settings-agent-detail__avatar-btn').trigger('click')
-    expect(wrapper.findComponent({ name: 'AgentAvatarPicker' }).props('open')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentAvatarDrawer' }).props('open')).toBe(true)
   })
 
   // ─── Identity card leads the page ──────────────
@@ -520,7 +520,7 @@ describe('SettingsAgentDetail', () => {
 
   it('saves a new avatar and its provenance in one patch', async () => {
     const wrapper = mountDetail()
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
 
     const svg = '<svg viewBox="0 0 2 2"><rect width="2" height="2"/></svg>'
     await picker.vm.$emit('saved', { avatar: svg, style: 'bottts', seed: 'CodeBuddy' })
@@ -532,12 +532,12 @@ describe('SettingsAgentDetail', () => {
       })
     })
     // Dialog closes after a successful save.
-    expect(wrapper.findComponent({ name: 'AgentAvatarPicker' }).props('open')).toBe(false)
+    expect(wrapper.findComponent({ name: 'AgentAvatarDrawer' }).props('open')).toBe(false)
   })
 
   it('clears the avatar by saving an empty spec', async () => {
     const wrapper = mountDetail({ avatar: '<svg/>' })
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
     await picker.vm.$emit('saved', { avatar: '', style: '', seed: '' })
     await vi.waitFor(() => {
       expect(mockPatchAgentFields).toHaveBeenCalledWith('test-agent', {
@@ -1210,14 +1210,14 @@ describe('SettingsAgentDetail', () => {
       // Open the copy dialog, then simulate a 409 name collision.
       vm.$.setupState.startCopy()
       await wrapper.vm.$nextTick()
-      expect(wrapper.findComponent({ name: 'CopyAgentDialog' }).props('open')).toBe(true)
+      expect(wrapper.findComponent({ name: 'CopyAgentDrawer' }).props('open')).toBe(true)
 
       const err = Object.assign(new Error('taken'), { msgKey: 'AgentNameTaken' })
       mockDuplicateAgent.mockRejectedValueOnce(err)
       await vm.$.setupState.handleCopyConfirmed('Test Agent (Copy)')
       await wrapper.vm.$nextTick()
 
-      const dialog = wrapper.findComponent({ name: 'CopyAgentDialog' })
+      const dialog = wrapper.findComponent({ name: 'CopyAgentDrawer' })
       expect(dialog.props('open')).toBe(true)
       expect(dialog.props('errorMessage')).toBe('An agent with this name already exists')
       // A collision is not a generic failure toast.
@@ -1237,7 +1237,7 @@ describe('SettingsAgentDetail', () => {
       await wrapper.vm.$nextTick()
 
       expect(mockDuplicateAgent).toHaveBeenCalledWith('test-agent', 'Test Agent (Copy)')
-      expect(wrapper.findComponent({ name: 'CopyAgentDialog' }).props('open')).toBe(false)
+      expect(wrapper.findComponent({ name: 'CopyAgentDrawer' }).props('open')).toBe(false)
     })
 
     it('navigates to the new agent after a successful copy', async () => {
@@ -1768,7 +1768,7 @@ describe('SettingsAgentDetail — AI backend card', () => {
       url.includes('switch-backend') ? Promise.resolve({}) : refreshPending)
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
     await flushPromises()
 
     // The switch landed; the probe is still in flight, so the rows that show
@@ -1793,7 +1793,7 @@ describe('SettingsAgentDetail — AI backend card', () => {
     mockApiPost.mockResolvedValue({})
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
     await flushPromises()
 
     expect(mockApiPost).toHaveBeenCalledTimes(1)

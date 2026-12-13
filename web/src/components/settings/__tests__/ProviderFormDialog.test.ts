@@ -102,7 +102,7 @@ function mountDialog(props: Record<string, unknown> = {}) {
     global: {
       plugins: [i18n],
       stubs: {
-        ModalDialog: {
+        BottomSheet: {
           props: ['open', 'title'],
           template: '<div v-if="open" class="mock-dialog"><span class="mock-title">{{ title }}</span><slot name="header" /><slot /><slot name="footer" /></div>',
         },

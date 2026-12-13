@@ -19,18 +19,18 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-// ModalDialog Teleports to <body>; stub it to a plain wrapper so the list can be
+// BottomSheet teleports to <body>; stub it to a plain wrapper so the list can be
 // asserted in place (and so the real component's back-handler registration,
 // which needs a live overlay stack, stays out of this test).
-vi.mock('@/components/common/ModalDialog.vue', () => ({
+vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: {
-    name: 'ModalDialog',
-    props: ['open', 'title', 'zIndex'],
-    template: '<div v-if="open" class="modal-stub"><slot /><slot name="footer" /></div>',
+    name: 'BottomSheet',
+    props: ['open', 'title', 'auto'],
+    template: '<div v-if="open" class="sheet-stub"><slot /><slot name="footer" /></div>',
   },
 }))
 
-import SwitchBackendDialog from '../SwitchBackendDialog.vue'
+import SwitchBackendDrawer from '../SwitchBackendDrawer.vue'
 
 const CATALOG = [
   { id: 'claude', name: 'Claude Code', specialty: 'Anthropic 编码智能体', default_cmd: 'claude --acp' },
@@ -38,12 +38,12 @@ const CATALOG = [
 ]
 
 function mountDialog(props: Partial<{ open: boolean; currentBackend: string }> = {}) {
-  return mount(SwitchBackendDialog, {
+  return mount(SwitchBackendDrawer, {
     props: { open: true, currentBackend: 'claude', ...props },
   })
 }
 
-describe('SwitchBackendDialog', () => {
+describe('SwitchBackendDrawer', () => {
   beforeEach(() => {
     mockCatalog.value = [...CATALOG]
   })

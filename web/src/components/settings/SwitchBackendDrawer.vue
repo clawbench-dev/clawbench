@@ -1,8 +1,8 @@
 <template>
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.items.agentSwitchBackendTitle')"
-    :z-index="2500"
+    auto
     @close="handleClose"
   >
     <div class="switch-backend-dialog__body">
@@ -55,14 +55,14 @@
         {{ t('settings.items.agentSwitchBackendConfirm') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { useBackendCatalog } from '@/composables/useBackendCatalog'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import '@/assets/modal-footer-btn.css'

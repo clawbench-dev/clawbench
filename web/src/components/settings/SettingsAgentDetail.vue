@@ -320,21 +320,21 @@
         </ul>
       </div>
     </div>
-    <SwitchBackendDialog
+    <SwitchBackendDrawer
       :open="switchBackendOpen"
       :current-backend="agent?.backend ?? ''"
       :error-message="switchBackendError"
       @close="switchBackendOpen = false"
       @confirmed="handleSwitchBackend"
     />
-    <CopyAgentDialog
+    <CopyAgentDrawer
       :open="copying"
       :source-name="agent?.name ?? ''"
       :error-message="copyError"
       @close="copying = false"
       @confirmed="handleCopyConfirmed"
     />
-    <AgentAvatarPicker
+    <AgentAvatarDrawer
       :open="avatarPickerOpen"
       :agent-name="agent?.name ?? ''"
       :current-avatar="agent?.avatar ?? ''"
@@ -363,7 +363,7 @@
     />
     <!-- Read-only capability snapshot. The state is read from the same
          acpStates cache the mode/effort pickers use. -->
-    <AgentCapabilitiesDialog
+    <AgentCapabilitiesDrawer
       :open="capabilitiesOpen"
       :agent="agent ?? null"
       :state="capabilitiesState"
@@ -382,11 +382,11 @@ import AgentMCPDrawer from './AgentMCPDrawer.vue'
 import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
-import CopyAgentDialog from './CopyAgentDialog.vue'
-import SwitchBackendDialog from './SwitchBackendDialog.vue'
-import AgentAvatarPicker from './AgentAvatarPicker.vue'
+import CopyAgentDrawer from './CopyAgentDrawer.vue'
+import SwitchBackendDrawer from './SwitchBackendDrawer.vue'
+import AgentAvatarDrawer from './AgentAvatarDrawer.vue'
 import ModelSourceSheet from './ModelSourceSheet.vue'
-import AgentCapabilitiesDialog from './AgentCapabilitiesDialog.vue'
+import AgentCapabilitiesDrawer from './AgentCapabilitiesDrawer.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'

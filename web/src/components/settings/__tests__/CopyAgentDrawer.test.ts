@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
-import CopyAgentDialog from '@/components/settings/CopyAgentDialog.vue'
+import CopyAgentDrawer from '@/components/settings/CopyAgentDrawer.vue'
 
 const i18n = createI18n({
   legacy: false,
@@ -26,7 +26,7 @@ const i18n = createI18n({
   },
 })
 
-// CopyAgentDialog renders inside ModalDialog which Teleports its overlay to
+// CopyAgentDrawer renders inside BottomSheet which teleports its overlay to
 // <body>, so element lookups must go through document.body — the dialog
 // content is not part of the component's own wrapper tree.
 function $(selector: string): HTMLElement | null {
@@ -48,13 +48,13 @@ afterEach(() => {
   }
   if (host?.parentNode) host.parentNode.removeChild(host)
   host = null
-  document.body.querySelectorAll('.modal-overlay').forEach((el) => el.remove())
+  document.body.querySelectorAll('.bs-overlay').forEach((el) => el.remove())
 })
 
 function mountDialog(sourceName = 'Claude', open = true) {
   host = document.createElement('div')
   document.body.appendChild(host)
-  wrapper = mount(CopyAgentDialog, {
+  wrapper = mount(CopyAgentDrawer, {
     props: { sourceName, open },
     attachTo: host,
     global: { plugins: [i18n] },
@@ -62,7 +62,7 @@ function mountDialog(sourceName = 'Claude', open = true) {
   return wrapper
 }
 
-describe('CopyAgentDialog', () => {
+describe('CopyAgentDrawer', () => {
   it('renders with pre-filled name', async () => {
     const w = mountDialog('Claude')!
     await w.vm.$nextTick()
@@ -106,10 +106,10 @@ describe('CopyAgentDialog', () => {
     vi.useFakeTimers()
     const w = mountDialog()!
     await nextTick()
-    const overlay = $('.modal-overlay')!
+    const overlay = $('.bs-overlay')!
     overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await nextTick()
-    // ModalDialog runs a 250ms leave animation before emitting close
+    // BottomSheet runs a 250ms leave animation before emitting close
     expect(w.emitted('close')).toBeFalsy()
     vi.advanceTimersByTime(250)
     await nextTick()
@@ -127,17 +127,17 @@ describe('CopyAgentDialog', () => {
   it('does not render when open is false', async () => {
     mountDialog('Claude', false)
     await nextTick()
-    expect($('.modal-overlay')).toBeFalsy()
+    expect($('.bs-overlay')).toBeFalsy()
   })
 
   it('pre-fills name when opened after being closed', async () => {
     const w = mountDialog('Claude', false)!
     await nextTick()
-    expect($('.modal-overlay')).toBeFalsy()
+    expect($('.bs-overlay')).toBeFalsy()
 
     await w.setProps({ open: true, sourceName: 'DeepSeek' })
     await nextTick()
-    expect($('.modal-overlay')).toBeTruthy()
+    expect($('.bs-overlay')).toBeTruthy()
     const vm = w.vm as any
     expect(vm.$.setupState.newName).toContain('DeepSeek')
   })

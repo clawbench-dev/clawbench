@@ -9,7 +9,7 @@
        One shell, two views: the backend list (create only) and the form. The
        list is built from the server catalogue, so a backend that starts
        accepting tokens shows up without a client change. -->
-  <ModalDialog :open="open" :title="title" :z-index="2500" @close="close">
+  <BottomSheet :open="open" :title="title" auto @close="close">
     <template #header>
       <button
         v-if="canGoBack"
@@ -17,11 +17,11 @@
         class="ot-back"
         :aria-label="t('common.back')"
         :title="t('common.back')"
-        @click="view = 'pick'"
+        @click.stop="view = 'pick'"
       >
         <ChevronLeft :size="16" />
       </button>
-      <span class="modal-title">{{ title }}</span>
+      <span class="bs-header-title">{{ title }}</span>
     </template>
 
     <div v-if="view === 'pick'" class="ot-body">
@@ -149,7 +149,7 @@
         </button>
       </template>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
@@ -161,7 +161,7 @@ import { apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { deploymentLabel } from '@/utils/providerDeployments'
 import type { BackendInfo } from '@/composables/useBackendCatalog'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import type { ProviderRow } from './ProviderFormDialog.vue'
 

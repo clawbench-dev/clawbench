@@ -109,7 +109,7 @@ function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
   }
 }
 
-const ModalDialogStub = {
+const BottomSheetStub = {
   props: ['open', 'title'],
   template: '<div v-if="open" class="mock-dialog"><span class="mock-title">{{ title }}</span><slot name="header" /><slot /><slot name="footer" /></div>',
 }
@@ -117,7 +117,7 @@ const ModalDialogStub = {
 function mountDialog(provider: ProviderRow | null = null, backend = provider?.backend ?? '', backends = BACKENDS) {
   return mount(OfficialTokenDialog, {
     props: { open: true, provider, backend, backends },
-    global: { plugins: [i18n], stubs: { ModalDialog: ModalDialogStub } },
+    global: { plugins: [i18n], stubs: { BottomSheet: BottomSheetStub } },
   })
 }
 
@@ -387,7 +387,7 @@ describe('OfficialTokenDialog', () => {
         backends: BACKENDS,
         takenNames: ['Claude Code 官方 Token', 'Claude Code 官方 Token 2'],
       },
-      global: { plugins: [i18n], stubs: { ModalDialog: ModalDialogStub } },
+      global: { plugins: [i18n], stubs: { BottomSheet: BottomSheetStub } },
     })
     await choose(wrapper, 'claude')
 

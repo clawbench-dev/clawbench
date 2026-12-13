@@ -1,8 +1,10 @@
 <template>
-  <ModalDialog
+  <!-- Read-only capability table. Same shell as the two sibling per-agent
+       drawers (AgentCapabilityDrawer), which this row sits next to. -->
+  <BottomSheet
     :open="open"
     :title="t('settings.items.agentCapabilitiesTitle')"
-    :z-index="2500"
+    auto
     @close="emit('close')"
   >
     <div class="agent-caps">
@@ -57,13 +59,13 @@
         {{ t('common.close') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import type { AcpState, AgentRecord } from '@/composables/useAgents'
 import '@/assets/modal-footer-btn.css'
 

@@ -540,7 +540,7 @@ function mountCategory(categoryId: string, { deep = false, attach = false, stubs
 }
 
 afterEach(() => {
-  document.body.querySelectorAll('.modal-overlay').forEach((el) => el.remove())
+  document.body.querySelectorAll('.bs-overlay').forEach((el) => el.remove())
 })
 
 /**
@@ -1226,9 +1226,9 @@ describe('SettingsCategory', () => {
       wrapper.vm.$forceUpdate()
       await wrapper.vm.$nextTick()
 
-      // PasswordChangeDialog renders inside ModalDialog, which teleports to
+      // PasswordChangeDialog renders inside BottomSheet, which teleports to
       // <body> — look it up there, not in the component's own subtree.
-      expect(document.body.querySelector('.modal-overlay')).toBeTruthy()
+      expect(document.body.querySelector('.bs-overlay')).toBeTruthy()
       expect(document.body.querySelector('.password-dialog__input')).toBeTruthy()
     })
 
@@ -1241,11 +1241,11 @@ describe('SettingsCategory', () => {
       wrapper.vm.$forceUpdate()
       await wrapper.vm.$nextTick()
 
-      const overlay = document.body.querySelector('.modal-overlay')
+      const overlay = document.body.querySelector('.bs-overlay')
       expect(overlay).toBeTruthy()
 
       // Click the cancel button — PasswordChangeDialog handleClose emits close,
-      // SettingsCategory flips showPasswordDialog to false, and ModalDialog
+      // SettingsCategory flips showPasswordDialog to false, and BottomSheet
       // v-show-hides the overlay. Scoped to THIS overlay: `body .fbtn` also
       // matches pills left behind by earlier `attach: true` mounts, so the
       // first one in the document was not necessarily this dialog's cancel.

@@ -38,7 +38,17 @@ export type BackHandler = {
     priority: number
 }
 
-/** Overlay-level handlers (file overlay, search drawer, etc.) */
+/**
+ * Overlay-level handlers (file overlay, search drawer, etc.)
+ *
+ * The band right above this constant is already spoken for: BottomSheet claims
+ * `PRIORITY_OVERLAY + instanceSeq * 0.001` (one slot per open drawer, see
+ * utils/drawerStack.ts) and ModalDialog / PopupMenu / DialogOverlay sit at
+ * `+ 1`. A component inside a drawer that must intercept the back press before
+ * the drawer closes therefore uses `+ 0.5` — above every drawer, below every
+ * dialog. Registering at bare `PRIORITY_OVERLAY` lands on the same value as the
+ * first drawer and is decided by registration order.
+ */
 export const PRIORITY_OVERLAY = 1000
 
 /** Normal drill-down page handlers (settings, git-history, tasks, browse) */

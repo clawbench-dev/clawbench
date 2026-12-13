@@ -1,12 +1,12 @@
 <template>
-  <!-- Full-viewport dialog. ModalDialog Teleports to <body>, escaping the
+  <!-- Full-viewport drawer. BottomSheet teleports to <body>, escaping the
        settings tab-panel's `isolation: isolate` stacking context — without
        this the inline overlay was trapped below the chat column in
        wide-screen mode and covered by it, no matter the z-index. -->
-  <ModalDialog
+  <BottomSheet
     :open="innerOpen"
     :title="t('settings.changePasswordTitle')"
-    :z-index="2500"
+    auto
     @close="onModalClose"
   >
     <div class="password-dialog__body">
@@ -100,7 +100,7 @@
         <span v-else>{{ t('settings.changePasswordBtn') }}</span>
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
@@ -109,7 +109,7 @@ import { useI18n } from 'vue-i18n'
 import { apiPost } from '@/utils/api'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import '@/assets/modal-footer-btn.css'
 
@@ -159,7 +159,10 @@ watch(() => props.open, (v) => {
       id: 'password-change-dialog',
       canGoBack: () => !submitting.value,
       goBack: () => handleClose(),
-      priority: PRIORITY_OVERLAY,
+      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
+      // 0.001`, see drawerStack.ts). Equal priority would be decided by
+      // registration order and the back press could do nothing.
+      priority: PRIORITY_OVERLAY + 0.5,
     })
   } else if (unregisterBack) {
     unregisterBack()
@@ -305,7 +308,7 @@ function handleClose() {
   emit('close')
 }
 
-/** ModalDialog finished its leave animation and asks to close. Block the
+/** BottomSheet finished its leave animation and asks to close. Block the
  *  close while a submit is in flight (re-open instantly instead). */
 function onModalClose() {
   if (submitting.value) {

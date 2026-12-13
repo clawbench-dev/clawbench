@@ -111,9 +111,9 @@ vi.mock('@/components/settings/CreateAcpAgentDialog.vue', () => ({
   },
 }))
 
-// Mock CopyAgentDialog
-vi.mock('@/components/settings/CopyAgentDialog.vue', () => ({
-  default: { name: 'CopyAgentDialog', template: '<div class="mock-copy-agent-dialog" />' },
+// Mock CopyAgentDrawer
+vi.mock('@/components/settings/CopyAgentDrawer.vue', () => ({
+  default: { name: 'CopyAgentDrawer', template: '<div class="mock-copy-agent-dialog" />' },
 }))
 
 // Mock AgentInstallDialog — the flow under test is the index page's

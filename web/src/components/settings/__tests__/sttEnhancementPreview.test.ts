@@ -12,13 +12,13 @@ import { readWebFile } from '@/testUtils/readWebFile'
  * failure is silent.
  */
 const PANEL = readWebFile('src/components/settings/SettingsGroupPanel.vue')
-const DIALOG = readWebFile('src/components/settings/STTEnhancementDialog.vue')
+const DIALOG = readWebFile('src/components/settings/STTEnhancementDrawer.vue')
 
 describe('STT enhancement preview', () => {
   it('opens from the row that the group panel renders', () => {
     expect(PANEL).toContain("field.key === 'sttEnhancePreview'")
     expect(PANEL).toContain('showSTTEnhancement.value = true')
-    expect(PANEL).toContain('<STTEnhancementDialog')
+    expect(PANEL).toContain('<STTEnhancementDrawer')
   })
 
   it('reads the preview endpoint and can regenerate it', () => {
