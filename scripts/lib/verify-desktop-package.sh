@@ -78,11 +78,17 @@ for pkg in "$@"; do
   # there. v0.154.0's macOS integrated package was rejected this way (the server
   # was in the zip, `printf: write error: Broken pipe` in the log). Match in bash
   # so no pipeline can decide the verdict.
-  matches() { [[ $entries =~ $1 ]]; }
+  #
+  # `$entries` is one blob of newline-separated names, so every pattern has to
+  # anchor on line boundaries (`(^|$'\n')` … `($|$'\n')`). A bare `^…$` anchors
+  # to the whole blob and therefore only matches an archive with exactly one
+  # entry — v0.154.1 shipped that mistake and Windows, whose package has
+  # hundreds of entries, failed with "has no desktop executable".
 
   if [ "$mode" = "executable" ]; then
-    matches '^clawbench-desktop(\.exe)?$' \
-      || die "$(basename "$pkg") has no desktop executable at the archive root"
+    if ! [[ $entries =~ (^|$'\n')clawbench-desktop(\.exe)?($|$'\n') ]]; then
+      die "$(basename "$pkg") has no desktop executable at the archive root"
+    fi
     # Payload artifacts were removed from the product; one reappearing means an
     # old build step is still wired in somewhere.
     if [[ $entries == *payload* ]]; then

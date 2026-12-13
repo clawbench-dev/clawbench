@@ -1549,10 +1549,18 @@ jobs:
         run: gh release upload "${{ github.ref_name }}" desktop-zips/SHA256SUMS --clobber --repo "${{ github.repository }}"
 
   # ── npm：GitHub 发布之后才发的第二段 ──────────────────────────────────
-  # `needs` 指向第一段的两个收尾 job（`release-notes` 覆盖各平台二进制与
-  # docker，`desktop-checksums` 覆盖全部桌面包与 SHA256SUMS），所以 npm 只在
-  # GitHub Release 完整发出去之后才开始。实测两次发布，整条流水线因此晚
-  # 5–8 分钟结束（桌面打包是最后收尾的那段，Release Notes 只要 15 秒）。
+  # `needs: [release-notes]` 覆盖各平台二进制与 docker，所以 npm 只在
+  # GitHub Release 基本发出去之后才开始。
+  #
+  # **刻意不等 `desktop-checksums`。** npm 包只由本任务自己下载的构建产物
+  # （各平台二进制 + 前端）拼出来，跟桌面包、SHA256SUMS 一点关系都没有。
+  # 以前写成 `needs: [release-notes, desktop-checksums]`，而 `desktop-checksums`
+  # 又 needs 四个桌面打包 job：任一平台的桌面包校验失败，npm 就 skipped。
+  # v0.154.0 正是如此——macOS 桌面包校验被 SIGPIPE 误判（见 PR #814），
+  # `Publish to npm` 直接没跑，Windows 用户拿不到 #802 的安装修复。
+  #
+  # 注意 `continue-on-error` 防不住这个：它管的是「本 job 失败不传染别人」，
+  # 管不了「别人失败让本 job 被 skipped」——needs 未满足时 job 根本不启动。
   #
   # `continue-on-error` 让它失败时只标红本 job，不把整条 run 的结论变成
   # 失败——发布成败由 GitHub Release 决定，npm 是附带的第二渠道。反过来
@@ -1563,7 +1571,7 @@ jobs:
   # 版本没发上 npm 正是这种形态。
   publish-npm:
     name: Publish to npm
-    needs: [release-notes, desktop-checksums]
+    needs: [release-notes]
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
@@ -1816,6 +1824,11 @@ jobs:
     # 脚本现在会在超时后重新提交再等，最多 3 轮（见 NPMMIRROR_ATTEMPTS）。
     # 单独成 job：失败只标红这一段，已经发出去的包和整条流水线的结论都不受
     # 影响，重跑这一个 job 就能补齐（脚本本身幂等）。
+    #
+    # `publish-npm` / `publish-sdk` 任一被跳过，`needs` 不满足这里也会被跳过
+    # （v0.154.0 就是 npm 被桌面包卡死后，npmmirror 连着一起 skipped）。这是
+    # 有意的：镜像同步的是 npm 上的包，上游没发就没有可同步的东西，重跑
+    # `Publish to npm` 之后再重跑本 job 即可。
     needs: [publish-npm, publish-sdk]
     continue-on-error: true
     runs-on: ubuntu-latest

@@ -38,7 +38,7 @@ function makeZip(name: string, entries: Record<string, string>): string {
   return out
 }
 
-function runVerify(mode: 'thin' | 'integrated', ...zips: string[]) {
+function runVerify(mode: 'thin' | 'integrated' | 'executable', ...zips: string[]) {
   try {
     return { ok: true, out: execFileSync('bash', [verify, mode, ...zips], { encoding: 'utf8', stdio: 'pipe' }) }
   } catch (err) {
@@ -113,6 +113,38 @@ describe('verify-desktop-package', () => {
     const result = runVerify('integrated', makeZip('int-mac-big', entries))
     expect(result.err ?? '').not.toContain('Broken pipe')
     expect(result.ok).toBe(true)
+  })
+
+  it('finds the executable in a package with many entries', () => {
+    // v0.154.1: the check used `^clawbench-desktop(\.exe)?$`, which in bash
+    // anchors to the whole blob of newline-joined names, not to each line. It
+    // only ever matched a single-entry archive, so the real Windows package
+    // (hundreds of entries) was rejected as "has no desktop executable" and
+    // the npm publish was skipped with it.
+    const entries: Record<string, string> = { ...shellEntries }
+    for (let i = 0; i < 50; i++) entries[`locales/f${i}.pak`] = 'x'
+    const result = runVerify('executable', makeZip('exe-many', entries))
+    expect(result.ok, result.err).toBe(true)
+  })
+
+  it('rejects a package whose executable is not at the archive root', () => {
+    // The name is present, just in the wrong place: a substring match would
+    // pass it, which is why the check is anchored to line boundaries.
+    const nested = runVerify(
+      'executable',
+      makeZip('exe-nested', { 'win-unpacked/clawbench-desktop.exe': 'app', 'resources/app.asar': 'asar' }),
+    )
+    expect(nested.ok).toBe(false)
+    expect(nested.err).toContain('no desktop executable')
+
+    const missing = runVerify('executable', makeZip('exe-missing', { 'resources/app.asar': 'asar' }))
+    expect(missing.ok).toBe(false)
+  })
+
+  it('rejects payload artifacts in the executable package', () => {
+    const dirty = runVerify('executable', makeZip('exe-payload', { ...shellEntries, 'payload/x': 'x' }))
+    expect(dirty.ok).toBe(false)
+    expect(dirty.err).toContain('payload')
   })
 
   it('checks every package it is given, not just the first', () => {

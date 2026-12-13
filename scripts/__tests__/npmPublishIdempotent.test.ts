@@ -117,14 +117,16 @@ describe('release.yml — npm 是第二段，失败不影响发布结论', () =>
     return job!.text
   }
 
-  it('npm 只在整个 GitHub 发布完成之后才开始', () => {
-    // release-notes 与 desktop-checksums 是第一段的两个收尾 job（前者覆盖
-    // 各平台二进制与 docker，后者覆盖全部桌面包与 SHA256SUMS）。npm 依赖
-    // 它们，等于依赖「GitHub Release 已经完整发出去」。
+  it('npm 在 Release Notes 完成之后才开始，但不等桌面包校验', () => {
+    // `release-notes` 覆盖各平台二进制与 docker，npm 包就是由这些产物拼出来的，
+    // 所以它必须在。**但 `desktop-checksums` 不能在这里**：它 needs 四个桌面
+    // 打包 job，任一平台失败它就会 skipped，`needs` 不满足时 npm 直接被跳过，
+    // `continue-on-error` 轮不到生效。v0.154.0（macOS SIGPIPE）和 v0.154.1
+    // （Windows 校验误判）都是这么把 npm 饿死的，见 issue #816。
     expect(
       jobText('publish-npm'),
-      'npm 必须在 GitHub Release 完整发布之后才跑'
-    ).toMatch(/^\s{4}needs:\s*\[release-notes, desktop-checksums\]\s*$/m)
+      'npm 必须等 Release Notes，但不能等桌面包校验'
+    ).toMatch(/^\s{4}needs:\s*\[release-notes\]\s*$/m)
   })
 
   it('npm 失败不把整条流水线打红', () => {
