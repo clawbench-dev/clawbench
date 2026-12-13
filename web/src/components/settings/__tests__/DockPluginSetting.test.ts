@@ -282,13 +282,14 @@ describe('DockPluginSetting', () => {
     }
   })
 
-  it('greys out the three permanent switches and keeps 常驻 as their tooltip', () => {
+  // A switch that cannot do anything is not drawn at all: permanent tabs can
+  // never be hidden, so a greyed-out switch was a dead control. The row keeps
+  // its gear (and its drag handle).
+  it('gives the three permanent tabs no switch at all', () => {
     const wrapper = mountSetting()
     for (const id of ['browse', 'view', 'settings']) {
-      const input = row(wrapper, id).find('input[type="checkbox"]')
-      expect((input.element as HTMLInputElement).disabled, `${id} must be inert`).toBe(true)
-      expect((input.element as HTMLInputElement).checked).toBe(true)
-      expect(row(wrapper, id).find('.plugin-switch').attributes('title')).toBe('常驻')
+      expect(row(wrapper, id).find('input[type="checkbox"]').exists(), `${id} must have no switch`).toBe(false)
+      expect(row(wrapper, id).find('.plugin-switch').exists()).toBe(false)
     }
   })
 
@@ -397,19 +398,19 @@ describe('DockPluginSetting', () => {
     expect((row(wrapper, 'mail').find('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
   })
 
-  it('disables the switch and explains why when the host cannot run the feature', () => {
+  it('hides the switch and explains why when the host cannot run the feature', () => {
     vi.mocked(isDockPluginAvailable).mockReturnValue(false)
     try {
       const wrapper = mountSetting()
-      const input = row(wrapper, 'terminal').find('input[type="checkbox"]')
-      expect((input.element as HTMLInputElement).disabled).toBe(true)
+      expect(row(wrapper, 'terminal').find('input[type="checkbox"]').exists()).toBe(false)
+      expect(row(wrapper, 'terminal').find('.plugin-switch').exists()).toBe(false)
       expect(row(wrapper, 'terminal').find('.plugin-row__reason').text()).toContain('终端')
     } finally {
       vi.mocked(isDockPluginAvailable).mockReturnValue(true)
     }
   })
 
-  it('also greys terminal when the OS has no PTY but the server reports it enabled', () => {
+  it('also hides terminal\'s switch when the OS has no PTY but the server reports it enabled', () => {
     // Windows with `terminal.enabled: true`: the runtime says available, the
     // dock deliberately keeps the tab (its panel shows an "unsupported" state),
     // and only the platform flag reveals that the switch cannot work.
@@ -417,8 +418,7 @@ describe('DockPluginSetting', () => {
     platformSupported.value = false
     try {
       const wrapper = mountSetting()
-      const input = row(wrapper, 'terminal').find('input[type="checkbox"]')
-      expect((input.element as HTMLInputElement).disabled).toBe(true)
+      expect(row(wrapper, 'terminal').find('input[type="checkbox"]').exists()).toBe(false)
       expect(row(wrapper, 'terminal').find('.plugin-row__reason').text()).toContain('终端')
     } finally {
       platformSupported.value = null
@@ -569,11 +569,16 @@ describe('DockPluginSetting', () => {
 // They belong on this page because "should it appear in the left column" is the
 // same question every other switch here answers. The mock owns the list so the
 // component never reaches the network.
-vi.mock('@/composables/useHostApps', async () => {
+vi.mock('@/composables/useHostApps', async (importOriginal) => {
   const { ref } = await import('vue')
+  // Keep the real id helpers (`hostAppTabId` / `hostAppIdFromTabId`): the
+  // manager now puts app entries into the shared order, so it needs the same
+  // `app:<id>` vocabulary the dock uses.
+  const actual = await importOriginal<typeof import('@/composables/useHostApps')>()
   const list = ref<Array<Record<string, unknown>>>([])
   const hidden = ref<Record<string, boolean>>({})
   return {
+    ...actual,
     __hostApps: { list, hidden },
     loadHostApps: vi.fn(async () => {}),
     useHostApps: () => ({
@@ -603,7 +608,7 @@ describe('DockPluginSetting — installed apps', () => {
     hidden.value = {}
   })
 
-  it('lists an installed app with the 应用 chip, no drag handle', async () => {
+  it('lists an installed app with the 应用 chip and a real drag handle', async () => {
     const { list } = await hostAppsMock()
     list.value = [{ id: 'todo-app', name: '待办', kind: 'hosted', runtime: { appId: 'todo-app', state: 'stopped' } }]
 
@@ -612,9 +617,9 @@ describe('DockPluginSetting — installed apps', () => {
     expect(appRow.exists()).toBe(true)
     expect(appRow.text()).toContain('待办')
     expect(appRow.find('[data-dock-surface="app"]').text()).toBe('应用')
-    // 排序只对编译期页签有意义：应用在 `order` 里没有槽位，拖了只会被弹回。
-    expect(appRow.find('.plugin-drag-handle--placeholder').exists()).toBe(true)
-    expect(appRow.find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists()).toBe(false)
+    // 应用和页签共用一份顺序：它在第一组里，和页签一样有拖动手柄。
+    expect(appRow.find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists()).toBe(true)
+    expect(appRow.element.closest('.vdp-stub'), 'app row belongs to the orderable group').not.toBeNull()
   })
 
   it('is enabled by default and the switch hides it without uninstalling', async () => {

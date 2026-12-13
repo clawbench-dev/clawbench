@@ -232,6 +232,19 @@ describe('manual changes', () => {
     expect(order.slice(0, 3)).toEqual(['browse', 'view', 'history'])
   })
 
+  it('gives runtime app ids their slot when they are handed in', () => {
+    const state = useDockPlugins()
+    const ids = [...state.order.value]
+    const at = ids.indexOf('mail')
+    ids.splice(at, 0, 'app:todo')
+    setDockTabOrder(ids, ['app:todo'])
+    // `order` stays plugin-only; the app id lives in the stored order, which is
+    // what the dock and the manager merge against.
+    expect(state.storedOrder.value[at]).toBe('app:todo')
+    expect(state.storedOrder.value).toContain('mail')
+    expect(state.preset.value).toBe('custom')
+  })
+
   it('marks the profile custom without touching visibility or order', () => {
     markDockPresetCustom()
     const state = useDockPlugins()

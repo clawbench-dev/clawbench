@@ -31,160 +31,95 @@
       </div>
     </SettingsCard>
 
-    <SettingsCard :title="t('settings.dockPlugins.listTitle')">
-      <div v-if="!searchActive" class="plugin-intro">{{ t('settings.dockPlugins.description') }}</div>
-      <!-- EVERY TAB row carries a drag handle, permanent tabs included: order is
-           independent of whether an entry can be hidden. A backend-only row
-           gets none: it has no tab and no slot in `order`, so a grip there
-           would only snap back after the drop. -->
+    <!-- Group 1: everything that owns a left-column tab. Tabs and runtime
+         apps share ONE order, so they share one draggable list. -->
+    <SettingsCard v-if="orderedRows.length" :title="t('settings.dockPlugins.tabsGroupTitle')">
+      <div v-if="!searchActive" class="plugin-intro">{{ t('settings.dockPlugins.tabsGroupDesc') }}</div>
       <VueDraggable
-        v-model="localPlugins"
+        v-model="localRows"
         handle=".plugin-drag-handle"
         class="plugin-list"
         @end="onDragEnd"
       >
-        <div
-          v-for="(plugin, index) in localPlugins"
-          :key="plugin.id"
-          class="plugin-row"
-          :class="{ 'is-hidden': !isEnabled(plugin), 'is-first': index === 0, 'is-busy': isSaving(plugin.id) }"
-          :data-dock-plugin="plugin.id"
-          :data-settings-key="plugin.id"
-        >
-          <span
-            v-if="!searchActive && plugin.dockTab !== false"
-            class="plugin-drag-handle"
-            :title="t('settings.dockPlugins.dragHandle')"
-            aria-hidden="true"
-          ><GripVertical :size="16" /></span>
-          <span v-else class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
+        <template v-for="row in localRows" :key="row.id">
+          <DockFeatureRow
+            v-if="row.kind === 'tab'"
+            :plugin="row.plugin"
+            :draggable="!searchActive"
+            :busy="isSaving(row.id)"
+            :enabled="isEnabled(row.plugin)"
+            :has-switch="hasSwitch(row.plugin)"
+            :switch-title="switchLabel(row.plugin)"
+            :reason="blockedReason(row.plugin)"
+            :show-gear="!!row.plugin.settingsCategory && isEnabled(row.plugin)"
+            @toggle="togglePlugin(row.plugin)"
+            @open-settings="openSettings"
+          />
+          <!-- Installed apps are runtime rows, not part of the plugin registry.
+               They are orderable now, so they sit inside the draggable list
+               with a real grip; `order` stores them as `app:<id>`. -->
+          <div
+            v-else
+            class="plugin-row"
+            :class="{ 'is-hidden': isAppHidden(row.app.id) }"
+            :data-dock-plugin="row.id"
+            :data-settings-key="row.id"
+          >
+            <span
+              v-if="!searchActive"
+              class="plugin-drag-handle"
+              :title="t('settings.dockPlugins.dragHandle')"
+              aria-hidden="true"
+            ><GripVertical :size="16" /></span>
+            <span v-else class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
 
-          <div class="plugin-row__main">
-            <div class="plugin-row__text">
-              <!-- Icon and title share the first line; the description is a
-                   separate line underneath, so the two never interleave. -->
-              <div class="plugin-row__title-line">
-                <component :is="iconFor(plugin.id)" :size="16" class="plugin-row__icon" />
-                <span class="plugin-row__name">{{ t(dockTabTitleKey(plugin.id) ?? plugin.titleKey) }}</span>
-                <span class="plugin-chip">{{ t(`settings.dockPlugins.groups.${plugin.group}`) }}</span>
-                <!-- Only features without a left-column tab are labelled. A tab
-                     has its own visible entry in the left column, so marking it
-                     "has a tab" would repeat what the user already sees; what
-                     needs saying is the row that has a switch here but NO tab.
-
-                     Two different labels, because the rows differ: WebDAV is
-                     background-only with a master switch; the app center has no
-                     tab AND no switch (there is nothing to turn off), so its row
-                     is only a way in to its settings page. -->
-                <span
-                  v-if="plugin.dockTab === false"
-                  class="plugin-chip plugin-chip--backend-chip"
-                  data-dock-surface="backend"
-                >{{ t(hasSwitch(plugin) ? 'settings.dockPlugins.surfaceBackend' : 'settings.dockPlugins.surfaceSettingsOnly') }}</span>
-              </div>
-              <div class="plugin-row__desc">{{ t(plugin.descriptionKey) }}</div>
-              <div v-if="blockedReason(plugin)" class="plugin-row__reason">
-                {{ blockedReason(plugin) }}
+            <div class="plugin-row__main">
+              <div class="plugin-row__text">
+                <div class="plugin-row__title-line">
+                  <img
+                    v-if="row.app.icon"
+                    class="plugin-row__app-icon"
+                    :src="row.app.icon"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <Boxes v-else :size="16" class="plugin-row__icon" />
+                  <span class="plugin-row__name">{{ row.app.name }}</span>
+                  <span class="plugin-chip plugin-chip--app-chip" data-dock-surface="app">
+                    {{ t('settings.dockPlugins.surfaceApp') }}
+                  </span>
+                </div>
+                <div class="plugin-row__desc">{{ appDesc(row.app) }}</div>
               </div>
             </div>
-          </div>
 
-          <div class="plugin-row__actions">
-            <button
-              v-if="plugin.settingsCategory && isEnabled(plugin)"
-              type="button"
-              class="icon-btn"
-              :title="t('settings.dockPlugins.openSettings')"
-              :aria-label="t('settings.dockPlugins.openSettings')"
-              @click="openSettings(plugin.settingsCategory)"
-            >
-              <SettingsIcon :size="16" />
-            </button>
-            <label
-              v-if="hasSwitch(plugin)"
-              class="settings-item__switch plugin-switch"
-              :class="{ 'plugin-switch--locked': !plugin.closable || !!blockedReason(plugin) }"
-              :title="switchLabel(plugin)"
-            >
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                :checked="isEnabled(plugin)"
-                :disabled="!plugin.closable || !!blockedReason(plugin) || isSaving(plugin.id) || presetBusy"
-                @change="togglePlugin(plugin)"
-              />
-              <span class="settings-item__switch-track"></span>
-            </label>
+            <div class="plugin-row__actions">
+              <button
+                type="button"
+                class="icon-btn"
+                :title="t('settings.dockPlugins.openAppCenter')"
+                :aria-label="t('settings.dockPlugins.openAppCenter')"
+                @click="openSettings('appcenter')"
+              >
+                <SettingsIcon :size="16" />
+              </button>
+              <label
+                class="settings-item__switch plugin-switch"
+                :title="t('settings.dockPlugins.switchVisible')"
+              >
+                <input
+                  type="checkbox"
+                  class="settings-item__switch-input"
+                  :checked="!isAppHidden(row.app.id)"
+                  @change="toggleApp(row.app.id)"
+                />
+                <span class="settings-item__switch-track"></span>
+              </label>
+            </div>
           </div>
-        </div>
+        </template>
       </VueDraggable>
 
-      <!-- Installed apps: ROWS APPENDED AT RUNTIME, not part of the plugin
-           registry. They belong on this page because "should it show in the
-           left column" is the same question the switches above answer, and one
-           switch per entry must have one home. They get a spacer instead of a
-           drag handle: `order` is the left column's vocabulary of tabs and an
-           app has no slot in it.
-
-           Hidden while a settings search narrows the page: the search index is
-           built from the compile-time registry, so an app row has no hit that
-           could select it. -->
-      <div v-if="!searchActive && appRows.length" class="plugin-apps" data-plugin-apps>
-        <div
-          v-for="app in appRows"
-          :key="app.id"
-          class="plugin-row"
-          :class="{ 'is-hidden': isAppHidden(app.id) }"
-          :data-dock-plugin="`app:${app.id}`"
-          :data-settings-key="`app:${app.id}`"
-        >
-          <span class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
-
-          <div class="plugin-row__main">
-            <div class="plugin-row__text">
-              <div class="plugin-row__title-line">
-                <img
-                  v-if="app.icon"
-                  class="plugin-row__app-icon"
-                  :src="app.icon"
-                  alt=""
-                  aria-hidden="true"
-                />
-                <Boxes v-else :size="16" class="plugin-row__icon" />
-                <span class="plugin-row__name">{{ app.name }}</span>
-                <span class="plugin-chip plugin-chip--app-chip" data-dock-surface="app">
-                  {{ t('settings.dockPlugins.surfaceApp') }}
-                </span>
-              </div>
-              <div class="plugin-row__desc">{{ appDesc(app) }}</div>
-            </div>
-          </div>
-
-          <div class="plugin-row__actions">
-            <button
-              type="button"
-              class="icon-btn"
-              :title="t('settings.dockPlugins.openAppCenter')"
-              :aria-label="t('settings.dockPlugins.openAppCenter')"
-              @click="openSettings('appcenter')"
-            >
-              <SettingsIcon :size="16" />
-            </button>
-            <label
-              class="settings-item__switch plugin-switch"
-              :title="t('settings.dockPlugins.switchVisible')"
-            >
-              <input
-                type="checkbox"
-                class="settings-item__switch-input"
-                :checked="!isAppHidden(app.id)"
-                @change="toggleApp(app.id)"
-              />
-              <span class="settings-item__switch-track"></span>
-            </label>
-          </div>
-        </div>
-      </div>
       <!-- Orphan ids: still in the stored order (`order`), but this build has no
            plugin definition for them (a removed/renamed plugin, or a hand-edited
            value). They render no row in the list above, so without this block
@@ -203,6 +138,29 @@
         </button>
       </div>
     </SettingsCard>
+
+    <!-- Group 2: features with no left-column tab. They have no slot in the
+         order, so they get no grip and live in their own card — mixing them
+         into the draggable list made "why can't this one move?" the question. -->
+    <SettingsCard v-if="backendRows.length" :title="t('settings.dockPlugins.noTabGroupTitle')">
+      <div v-if="!searchActive" class="plugin-intro">{{ t('settings.dockPlugins.noTabGroupDesc') }}</div>
+      <div class="plugin-list">
+        <DockFeatureRow
+          v-for="plugin in backendRows"
+          :key="plugin.id"
+          :plugin="plugin"
+          :draggable="false"
+          :busy="isSaving(plugin.id)"
+          :enabled="isEnabled(plugin)"
+          :has-switch="hasSwitch(plugin)"
+          :switch-title="switchLabel(plugin)"
+          :reason="blockedReason(plugin)"
+          :show-gear="!!plugin.settingsCategory && isEnabled(plugin)"
+          @toggle="togglePlugin(plugin)"
+          @open-settings="openSettings"
+        />
+      </div>
+    </SettingsCard>
   </div>
 </template>
 
@@ -214,14 +172,14 @@ import {
   Briefcase,
   CodeXml,
   Feather,
-  FolderOpen,
   GripVertical,
   Settings as SettingsIcon,
 } from 'lucide-vue-next'
 import { VueDraggable } from 'vue-draggable-plus'
 import SettingsCard from './SettingsCard.vue'
-import { DOCK_BACKEND_ONLY_TABS, DOCK_TAB_BY_ID, dockTabTitleKey, dockTabWithIcon, dockUnavailableReasonKey, isDockPluginAvailable } from '@/composables/dockPluginRuntime'
-import type { DockTabDescriptor, DockTabId, DockFeature } from '@/composables/dockTabs'
+import DockFeatureRow from './DockFeatureRow.vue'
+import { DOCK_BACKEND_ONLY_TABS, DOCK_TAB_BY_ID, dockUnavailableReasonKey, isDockPluginAvailable } from '@/composables/dockPluginRuntime'
+import { mergeDockOrder, type DockTabDescriptor, type DockTabId, type DockFeature } from '@/composables/dockTabs'
 import {
   APPLICABLE_DOCK_PRESETS,
   PRESETS_NEEDING_CONFIRM,
@@ -233,11 +191,12 @@ import {
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isFeatureEnabled } from '@/composables/useFeatureFlags'
 import { useTerminalStatus } from '@/composables/useTerminalStatus'
-import { loadHostApps, useHostApps, type HostApp } from '@/composables/useHostApps'
+import { hostAppIdFromTabId, hostAppTabId, loadHostApps, useHostApps, type HostApp } from '@/composables/useHostApps'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/dock-plugin-rows.css'
 
 const TAG = 'DockPluginSetting'
 
@@ -290,11 +249,12 @@ const { apps: hostApps, isHidden: isAppHidden, setHidden: setAppHidden } = useHo
  * Installed apps, in the list order the server gave (broken ones excluded: a
  * broken app has nothing to show in the left column anyway).
  *
- * Runtime data, deliberately kept OUT of `orderedPlugins`: that list speaks the
- * compile-time registry's vocabulary (`order`, drag, presets) and an app has no
- * slot in any of it.
+ * Runtime data, but orderable: their `app:<id>` entries share the stored order
+ * with the plugin tabs, so the draggable list and `mergeDockOrder` treat both
+ * alike. `appIds` is what the merge needs to give them slots.
  */
 const appRows = computed<HostApp[]>(() => hostApps.value)
+const appIds = computed(() => appRows.value.map((app) => hostAppTabId(app.id)))
 
 function appDesc(app: HostApp): string {
   const kind = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
@@ -313,7 +273,6 @@ onMounted(() => {
 })
 const {
   preset,
-  order,
   storedOrder,
   applyPreset,
   setVisible,
@@ -323,42 +282,49 @@ const {
   markCustom,
 } = useDockPlugins()
 
-/**
- * Every tab, in the user's order, and then the backend-only features.
- *
- * Hidden and switched-off rows stay listed. Backend-only features have a switch
- * here but no tab, so they are not part of `order` (that list is the left
- * column's vocabulary). They are appended in default order after the tabs and
- * get a spacer instead of a drag handle (see the template) — a row with no slot
- * in `order` would be dropped on the floor by the merge and snap back after the
- * drop, which is a promise the product cannot keep.
- */
-const tabRows = computed<DockTabDescriptor[]>(() =>
-  order.value
-    .map((id) => DOCK_TAB_BY_ID.get(id))
-    .filter((tab): tab is DockTabDescriptor => !!tab),
-)
+/** One row in the orderable group: a plugin tab or a runtime app. */
+type ManagerRow =
+  | { kind: 'tab'; id: string; plugin: DockTabDescriptor }
+  | { kind: 'app'; id: string; app: HostApp }
 
-/**
- * Everything the manager renders: the tabs in the user's order, then the
- * backend-only features.
- *
- * Kept as a SEPARATE value from `tabRows` because `order` / `setOrder` /
- * `writeOrder` speak the left column's vocabulary. Feeding a backend-only id
- * into them would persist it as a tab id — it would then be merged as unknown,
- * show up as an orphan, and (worst case) the reset action would silently drop
- * nothing while claiming success.
- *
- * While a settings search is narrowing the page, only the hit rows survive.
- */
 const searchActive = computed(() => props.searchKeys !== undefined)
 const searchKeySet = computed<ReadonlySet<string> | null>(() =>
   props.searchKeys ? new Set(props.searchKeys) : null,
 )
-const orderedPlugins = computed<DockTabDescriptor[]>(() => {
-  const all = [...tabRows.value, ...DOCK_BACKEND_ONLY_TABS]
+
+/**
+ * The orderable group: every left-column entry, in the user's order.
+ *
+ * Tabs and runtime apps share ONE list because they share one order. Backend-
+ * only features are NOT here: they have no slot in `order`, so feeding one in
+ * would persist it as a tab id, show up as an orphan, and make the reset
+ * action lie about what it cleaned up. They render in their own card below.
+ *
+ * While a settings search is narrowing the page, only the hit rows survive —
+ * and apps never do, because the search index is built from the compile-time
+ * registry and an app row has no hit that could select it.
+ */
+const orderedRows = computed<ManagerRow[]>(() => {
+  const apps = new Map(appRows.value.map((app) => [hostAppTabId(app.id), app]))
+  const rows: ManagerRow[] = []
+  for (const id of mergeDockOrder(storedOrder.value, [...apps.keys()])) {
+    const app = apps.get(id)
+    if (app) {
+      rows.push({ kind: 'app', id, app })
+      continue
+    }
+    const tab = DOCK_TAB_BY_ID.get(id)
+    if (tab) rows.push({ kind: 'tab', id, plugin: tab })
+  }
   const wanted = searchKeySet.value
-  return wanted ? all.filter((plugin) => wanted.has(plugin.id)) : all
+  if (!wanted) return rows
+  return rows.filter((row) => row.kind === 'tab' && wanted.has(row.id))
+})
+
+/** The non-orderable group: features without a left-column tab. */
+const backendRows = computed<DockTabDescriptor[]>(() => {
+  const wanted = searchKeySet.value
+  return wanted ? DOCK_BACKEND_ONLY_TABS.filter((tab) => wanted.has(tab.id)) : [...DOCK_BACKEND_ONLY_TABS]
 })
 
 /**
@@ -371,16 +337,22 @@ const orderedPlugins = computed<DockTabDescriptor[]>(() => {
  * tab, and its switch cannot be reached.
  */
 const unknownTabIds = computed<string[]>(() =>
-  [...new Set(storedOrder.value.filter((id) => !DOCK_TAB_BY_ID.has(id as DockTabId)))],
+  [
+    ...new Set(
+      storedOrder.value.filter(
+        (id) => !DOCK_TAB_BY_ID.has(id as DockTabId) && hostAppIdFromTabId(id) === null,
+      ),
+    ),
+  ],
 )
 
 // Local mirror the draggable mutates in place. Synced from the store order so
 // a preset (or any other writer) lands here too.
-const localPlugins = ref<DockTabDescriptor[]>([...orderedPlugins.value])
+const localRows = ref<ManagerRow[]>([...orderedRows.value])
 watch(
-  orderedPlugins,
+  orderedRows,
   (val) => {
-    localPlugins.value = [...val]
+    localRows.value = [...val]
   },
   { deep: true },
 )
@@ -410,60 +382,56 @@ function isEnabled(plugin: DockTabDescriptor): boolean {
 }
 
 /**
+ * The host cannot run this feature right now, independently of its server
+ * switch. Turning it on would not make it work, so this is what decides both
+ * "no switch" and "say why".
+ *
+ * Terminal has two independent ways to be unusable here: the runtime may be
+ * down (`isDockPluginAvailable`) or the OS may not support a PTY at all while
+ * the server still reports the feature as enabled.
+ */
+function unsupportedHere(plugin: DockTabDescriptor): boolean {
+  if (!plugin.capability) return false
+  if (plugin.capability === 'terminal' && platformSupported.value === false) return true
+  return !isDockPluginAvailable(plugin.id)
+}
+
+/**
  * Whether this row gets a switch at all.
  *
- * A backend-only feature with NO server switch (app center) has nothing for a
- * switch to write: `setDockTabVisible` refuses ids that are not tabs and there is
- * no feature key, so the switch would be a control that does nothing when
- * clicked. Not drawing it says the same thing honestly.
- *
- * Permanent tabs keep their inert, greyed switch on purpose — the row shape stays
- * uniform and the tooltip explains why it cannot be turned off.
+ * A control that cannot do anything is not drawn. Permanent tabs can never be
+ * hidden; a host that cannot run the feature has nothing to enable; the app
+ * center has neither a tab nor a master switch. The reason (when there is one)
+ * is still printed under the description, so the row is not silently inert.
  */
 function hasSwitch(plugin: DockTabDescriptor): boolean {
+  if (!plugin.closable) return false
+  if (unsupportedHere(plugin)) return false
   return !(plugin.dockTab === false && !plugin.feature)
 }
 
 /**
- * Tooltip for the switch. The row shows no visible switch label any more —
- * "启用" / "在 Dock 中显示" next to every row was noise, and a permanent row's
- * inert switch still needs its reason on hover.
+ * Tooltip for the switch. The row shows no visible switch label — "启用" /
+ * "在 Dock 中显示" next to every row was noise.
  */
 function switchLabel(plugin: DockTabDescriptor): string {
   // 仅后台功能没有页签，「在 Dock 中显示 / 隐藏」无从谈起：这个开关就是它的
   // 总开关。写「显示」会误导——`setDockTabVisible` 对非页签 id 直接返回，
   // 隐藏那一半永远写不进去。
   if (plugin.dockTab === false) return t('settings.dockPlugins.switchEnable')
-  if (!plugin.closable) return t('settings.dockPlugins.switchPermanent')
   if (plugin.feature) return t('settings.dockPlugins.switchEnable')
   return t('settings.dockPlugins.switchVisible')
 }
 
 /**
- * Why the row cannot be toggled right now.
- *
- * A feature that is switched OFF is not "blocked" — the switch is exactly how
- * the user turns it back on. Only an environmental failure greys the switch
- * out, and then the reason is spelled out under the description.
- *
- * Terminal has two independent ways to be unusable here: the runtime may be
- * down (`isDockPluginAvailable`) or the OS may not support a PTY at all while
- * the server still reports the feature as enabled. Both grey the switch; the
- * dock's own visibility gate is deliberately narrower (it keeps the tab on an
- * unsupported OS so the panel can show its empty state).
+ * Why the row cannot be used here. Printed under the description for every
+ * unsupported feature — including one whose switch is OFF, because there is no
+ * switch left to turn it back on with.
  */
 function blockedReason(plugin: DockTabDescriptor): string {
-  if (!plugin.capability) return ''
-  if (plugin.feature && !featureOn(plugin)) return ''
-  const unsupportedPlatform =
-    plugin.capability === 'terminal' && platformSupported.value === false
-  if (!unsupportedPlatform && isDockPluginAvailable(plugin.id)) return ''
+  if (!unsupportedHere(plugin)) return ''
   const key = dockUnavailableReasonKey(plugin.id)
   return key ? t(key) : t('settings.dockPlugins.unavailable.generic')
-}
-
-function iconFor(id: DockTabId) {
-  return dockTabWithIcon(id)?.icon ?? FolderOpen
 }
 
 function openSettings(category: string | undefined): void {
@@ -471,15 +439,15 @@ function openSettings(category: string | undefined): void {
 }
 
 function onDragEnd(): void {
-  // A filtered page is not an order: `localPlugins` holds a subset, so writing
-  // it back would collapse every other tab into its default slot.
+  // A filtered page is not an order: `localRows` holds a subset, so writing
+  // it back would collapse every other entry into its default slot.
   if (searchActive.value) return
-  // Only the TAB rows are an order (`tabRows`, not `localPlugins`): the
-  // backend-only rows that `localPlugins` also holds have no tab and no slot.
-  setOrder(tabRows.value.map((p) => p.id))
+  // App ids must be handed in: they are not plugins, so without them the merge
+  // drops them and every app snaps back to the end after the drop.
+  setOrder(localRows.value.map((row) => row.id), appIds.value)
   // Re-sync from the store so the rendered order is the merged one (the
   // draggable's local array is authoritative only for this gesture).
-  localPlugins.value = [...orderedPlugins.value]
+  localRows.value = [...orderedRows.value]
 }
 
 /** One consequence line per destructive feature, or '' when it is harmless. */
@@ -555,17 +523,18 @@ async function writeFeature(plugin: DockTabDescriptor, value: boolean): Promise<
  */
 function onResetOrder(): void {
   if (presetBusy.value) return
+  const ids = localRows.value.map((row) => row.id)
   // Everything the manager can see, in the order it shows. `setOrder` merges
   // against the registry, which is what reinserts a tab the local array never
   // held — and what decides the saved value.
-  setOrder(tabRows.value.map((p) => p.id))
+  setOrder(ids, appIds.value)
   // …but that merge compares against the VISIBLE order and short-circuits when
   // they are equal, while the stored value still carries the orphan. Write the
   // visible order itself so the stale id is really gone.
-  if (storedOrder.value.length !== tabRows.value.length) {
-    writeOrder(tabRows.value.map((p) => p.id))
+  if (storedOrder.value.length !== ids.length) {
+    writeOrder(ids)
   }
-  localPlugins.value = [...orderedPlugins.value]
+  localRows.value = [...orderedRows.value]
 }
 
 /** Which preset is in force — or that a preset write is still in flight. */
@@ -728,6 +697,9 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
 }
 
 /* ── Plugin list ── */
+/* Row primitives live in `assets/dock-plugin-rows.css`: the rows are rendered
+   by DockFeatureRow.vue as well, and scoped styles cannot cross that boundary.
+   Only the list container and the intro stay here. */
 
 .plugin-list {
   display: flex;
@@ -739,161 +711,6 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
   font-size: var(--font-size-sm);
   line-height: 1.45;
   color: var(--text-muted);
-}
-
-.plugin-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-7);
-  position: relative;
-}
-
-.plugin-row.is-busy {
-  opacity: var(--opacity-muted);
-}
-
-.plugin-row:not(.is-first) {
-  border-top: 0.5px solid var(--border-color);
-}
-
-.plugin-drag-handle {
-  flex-shrink: 0;
-  /* Fixed width (the icon's own size) so every row's icon stays aligned. */
-  width: var(--icon-size-md);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: grab;
-  color: var(--text-muted);
-  user-select: none;
-}
-
-.plugin-drag-handle:active {
-  cursor: grabbing;
-}
-
-/* 仅后台行没有页签、没有槽位，拖它只会被弹回，所以占位而不是手柄：宽度照旧，
-   否则同一列里图标会错位。 */
-.plugin-drag-handle--placeholder,
-.plugin-drag-handle--placeholder:active {
-  cursor: default;
-}
-
-.plugin-row__main {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.plugin-row__icon {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-}
-
-.plugin-row.is-hidden .plugin-row__icon,
-.plugin-row.is-hidden .plugin-row__name {
-  opacity: var(--opacity-muted);
-}
-
-.plugin-row__text {
-  min-width: 0;
-}
-
-.plugin-row__title-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.plugin-row__name {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.plugin-row__desc {
-  margin-top: calc(1 * var(--dp));
-  font-size: var(--font-size-sm);
-  line-height: 1.35;
-  color: var(--text-muted);
-}
-
-/* Why this row's switch is inert. Same muted tone as the description: it is
-   an explanation, not an error. */
-.plugin-row__reason {
-  margin-top: calc(2 * var(--dp));
-  font-size: var(--font-size-sm);
-  line-height: 1.35;
-  color: var(--text-secondary);
-}
-
-.plugin-chip {
-  flex-shrink: 0;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-}
-
-/* 仅后台标记。不是警告，只是说明"开关在这儿、左栏没有它"，所以用描边而不是
-   第二种底色，抢眼会被读成一个问题。 */
-.plugin-chip--backend-chip {
-  border: 1px dashed var(--border-color);
-  background: transparent;
-}
-
-.plugin-row__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.plugin-switch {
-  flex-shrink: 0;
-}
-
-/* Permanent tabs keep the switch for a uniform row shape, but it is inert and
-   greyed out: there is no way to hide them. Same for a row whose capability is
-   missing on this host. */
-.plugin-switch--locked {
-  cursor: default;
-  opacity: var(--opacity-muted);
-}
-
-.plugin-switch--locked .settings-item__switch-input:checked + .settings-item__switch-track {
-  background: var(--bg-tertiary);
-}
-
-/* 应用行：运行期追加，不是插件清单的一部分，所以单独一层容器——它们不进
-   VueDraggable（`order` 里没有它们的槽位）。 */
-.plugin-apps {
-  display: flex;
-  flex-direction: column;
-}
-
-/* 应用自带图标（data URL），尺寸与其它行的 lucide 图标对齐。 */
-.plugin-row__app-icon {
-  flex-shrink: 0;
-  width: var(--icon-size-md);
-  height: var(--icon-size-md);
-  object-fit: contain;
-  border-radius: var(--radius-xs);
-}
-
-/* 应用标记。与"仅后台"同一套描边样式（都是说明，不是问题），但用强调色区分：
-   这一行的来源是数据，不是编译进去的功能。 */
-.plugin-chip--app-chip {
-  border: 1px solid color-mix(in srgb, var(--accent-color) 35%, transparent);
-  color: var(--accent-color);
-  background: transparent;
 }
 
 /* Orphan ids (in the stored order, no plugin in this build). Deliberately NOT

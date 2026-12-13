@@ -206,16 +206,28 @@ export function isDockTabId(tab: string): tab is DockTabId {
  * A complete array (what the manager writes after a drag) is reproduced
  * verbatim: all ids are mentioned, so all slots are refilled in its order.
  * Unknown and duplicate ids are dropped.
+ *
+ * `extraIds` are orderable entries that do NOT come from the plugin registry —
+ * currently the runtime-installed apps (`app:<id>`). They are appended after
+ * the plugin defaults, so an app installed later lands at the end, and a stored
+ * order that mentions them keeps their slots like any other id. Passing them in
+ * (instead of registering them globally) keeps this module ignorant of runtime
+ * data: the caller already owns the app list.
  */
-export function mergeDockOrder(order: readonly DockTabId[] = []): DockTabId[] {
+export function mergeDockOrder(
+  order: readonly DockTabId[] = [],
+  extraIds: readonly string[] = [],
+): DockTabId[] {
+  const extras = [...new Set(extraIds.filter((id) => !isDockTabId(id)))]
+  const extraSet = new Set(extras)
   const stored: DockTabId[] = []
   const seen = new Set<DockTabId>()
   for (const id of order) {
-    if (!isDockTabId(id) || seen.has(id)) continue
+    if (!(isDockTabId(id) || extraSet.has(id)) || seen.has(id)) continue
     seen.add(id)
     stored.push(id)
   }
-  const defaults = dockTabIdsInDefaultOrder()
+  const defaults = [...dockTabIdsInDefaultOrder(), ...extras]
   if (stored.length === 0) return [...defaults]
   let next = 0
   return defaults.map((id) => (seen.has(id) ? stored[next++] : id))

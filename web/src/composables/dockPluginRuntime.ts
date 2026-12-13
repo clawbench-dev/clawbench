@@ -415,6 +415,12 @@ export interface DockVisibilityOptions {
   unavailable?: ReadonlySet<DockTabId>
   /** User order (any subset of ids; see mergeDockOrder). */
   order?: readonly DockTabId[]
+  /**
+   * Orderable entries that are not plugins — the runtime-installed apps
+   * (`app:<id>`). They take their slots from `order` exactly like tabs, but
+   * carry no manifest: the caller renders them from its own app list.
+   */
+  extraIds?: readonly string[]
 }
 
 const EMPTY_SET: ReadonlySet<DockTabId> = new Set()
@@ -433,12 +439,13 @@ function isUserHidden(id: DockTabId, hidden: ReadonlySet<DockTabId>): boolean {
 }
 
 /**
- * The left dock's visible tabs, in the user's order, with every gate applied.
+ * The left dock's visible entries, in the user's order, with every gate applied.
  *
  * This is the ONE render list: the wide-screen vertical dock, the narrow
  * bottom dock's inline/overflow split and the settings manager all call it, so
- * a tab can never be rendered in one place and missing from another (the
- * original forge bug was exactly that divergence).
+ * an entry can never be rendered in one place and missing from another (the
+ * original forge bug was exactly that divergence). Runtime apps arrive through
+ * `extraIds`: they are orderable like tabs but have no descriptor here.
  *
  * Gates:
  *  - `unavailable` — the host cannot run the feature right now (terminal
@@ -453,5 +460,7 @@ function isUserHidden(id: DockTabId, hidden: ReadonlySet<DockTabId>): boolean {
  */
 export function dockTabs(opts: DockVisibilityOptions = {}): DockTabId[] {
   const hidden = opts.hidden ?? EMPTY_SET
-  return mergeDockOrder(opts.order).filter((id) => !isGated(id, opts) && !isUserHidden(id, hidden))
+  return mergeDockOrder(opts.order, opts.extraIds).filter(
+    (id) => !isGated(id, opts) && !isUserHidden(id, hidden),
+  )
 }
