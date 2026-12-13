@@ -67,6 +67,22 @@ export function drawerZOffset(seq: number) {
   })
 }
 
+/**
+ * Whether ANY drawer is open right now.
+ *
+ * The bottom dock draws a 1px seam on its top edge to separate it from the
+ * content above. A bottom drawer lands exactly on that edge, so the seam ends
+ * up wedged between the drawer and the dock: two near-identical dark surfaces
+ * with a slightly lighter line between them, which reads as a 1px gap (and,
+ * on a high-DPR phone where the line lands between device pixels, as a
+ * visible bright strip). While a drawer covers that edge, the seam has nothing
+ * to separate — the drawer owns the boundary — so it is not drawn at all.
+ *
+ * Reported from a phone screenshot where the gap was plainly visible; the
+ * desktop browser at DPR 1 only rendered it as one faint pixel.
+ */
+export const hasOpenDrawer = computed(() => stack.length > 0)
+
 /** @internal Reset the stack — tests only. */
 export function _resetDrawerStack(): void {
   stack.length = 0

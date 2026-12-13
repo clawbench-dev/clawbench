@@ -304,11 +304,20 @@ export function toggleDockTab(id: DockTabId): void {
  * draggable, so this is normally the complete list; a partial list keeps the
  * unmentioned tabs in their default slots (see mergeDockOrder) rather than
  * dropping them.
+ *
+ * `extraIds` are the runtime app entries the manager also drags. They are not
+ * plugins, so they must be handed in for the merge to give them slots;
+ * otherwise a stored app id would be dropped and the app would snap back to
+ * the end after every drop.
  */
-export function setDockTabOrder(ids: readonly DockTabId[]): void {
-  const next = mergeDockOrder(ids)
+export function setDockTabOrder(
+  ids: readonly string[],
+  extraIds: readonly string[] = [],
+): void {
+  const next = mergeDockOrder(ids, extraIds)
+  const current = mergeDockOrder(order.value, extraIds)
   const same =
-    next.length === orderedIds.value.length && next.every((id, i) => id === orderedIds.value[i])
+    next.length === current.length && next.every((id, i) => id === current[i])
   if (same) return
   order.value = next
   preset.value = 'custom'

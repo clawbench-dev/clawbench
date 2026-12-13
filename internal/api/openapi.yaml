@@ -4477,6 +4477,13 @@ paths:
         原因是群时间线的 `chat_history.agent_id` 存的是**成员行 id**，复制到新会话里
         解析不到成员（会渲染成一整屏无归属的 AI 发言），而成员行本身没有任何历史行可复制。
 
+        **单聊 → 单聊 还有一个后端原生分叉分支**：从末尾分叉（`beforeMessageId` 缺省，
+        或指向最后一条消息）、目标 agent 与源相同、源会话没有在跑、且该 agent 的
+        `session/fork` 已被探针确认时，会调用 agent 自己的分叉。新会话的
+        `external_session_id` 指向 agent 侧的分叉，首轮直接续上，父会话的提示词前缀
+        与服务商缓存仍然有效；消息行仍会复制一份供界面显示。agent 不支持、调用失败、
+        或分叉点在中间时，自动回落到上面的复制 / 背景文本路径，接口行为不变。
+
         注入范围：单聊目标注入一次（首个成功回合后清除）；群聊目标由**每位成员各自**
         在首次发言时收到（以成员自己的 `seen_cursor` 为「已消化」标记）。
 
@@ -9236,7 +9243,7 @@ paths:
       tags: [Providers]
       summary: 列出模型提供商
       description: |
-        返回 `{providers:[...]}`。每项含 `id/name/protocol/baseUrl/authMode/
+        返回 `{providers:[...]}`。每项含 `id/name/protocol/kind/baseUrl/authMode/
         wireApi/presetId/models/defaultModel/hasKey/agentCount/agents`（`agents` 为引用
         该提供商的智能体名称）。**列表不返回 API Key**，只给出 `hasKey`；
         明文密钥只在 `GET /api/providers/{id}?reveal=1` 返回。
@@ -9248,8 +9255,10 @@ paths:
       tags: [Providers]
       summary: 新建模型提供商
       description: |
-        body：`{name, protocol, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel}`。
-        `protocol` 为 `anthropic` / `openai` / `gemini`；`authMode` 为
+        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel}`。
+        `protocol` 为 `anthropic` / `openai` / `gemini`；`kind` 为 `custom`（默认，
+        用户自己配的服务）或 `official`（后端厂商自己的 Token，名字形如
+        `<后端名> 官方 Token`，地址固定）；`authMode` 为
         `auto` / `x-api-key` / `bearer`（省略即 `auto`）；`wireApi` 为
         `responses`（默认）/ `chat`，只影响 codex 托管配置块里的 `wire_api`
         （只提供 `/chat/completions` 的网关须选 `chat`）。名称唯一。
@@ -9309,7 +9318,7 @@ paths:
       tags: [Providers]
       summary: 单个模型提供商
       description: |
-        返回 `{id,name,protocol,baseUrl,authMode,wireApi,presetId,models,
+        返回 `{id,name,protocol,kind,baseUrl,authMode,wireApi,presetId,models,
         defaultModel,hasKey,agentCount,agents}`。
         加 `reveal=1` 时额外返回 `apiKey`（明文）。这是编辑弹窗「查看密钥」的
         唯一来源：鉴权后仍需显式索取，列表与任何写操作的回显都不带密钥。
@@ -9332,7 +9341,7 @@ paths:
       tags: [Providers]
       summary: 更新模型提供商
       description: |
-        部分更新：`name` / `protocol` / `baseUrl` / `apiKey` / `authMode` / `wireApi` /
+        部分更新：`name` / `protocol` / `kind` / `baseUrl` / `apiKey` / `authMode` / `wireApi` /
         `presetId` / `models` / `defaultModel`。
         `apiKey` 省略或为空表示保持不变，`clearApiKey=true` 显式清除。
         改 `protocol` 时若已绑定的智能体不支持新协议，返回 `409`
@@ -9514,9 +9523,11 @@ paths:
         "200":
           description: |
             后端列表，每项含 `id/name/specialty/default_cmd/thinking_effort_levels?/
-            install_cmd?`。`install_cmd` 是后端注册表里内置的安装命令（国内会自动追加
+            install_cmd?/provider_deployments?`。`install_cmd` 是后端注册表里内置的安装命令（国内会自动追加
             npm 镜像源；全局 npm 安装还带 `--prefix`，装进 ClawBench 自己的前缀，
             不需要 root），与 `POST /api/backends/{id}/install` 实际执行的命令**同源**。
+            `provider_deployments` 是该后端自有服务的版本清单（每项 `value` +
+            `needs_endpoint`），只有声明了版本的 CodeBuddy 才返回。
 
   /api/backends/{id}/install:
     post:

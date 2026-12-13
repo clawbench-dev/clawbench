@@ -2,12 +2,12 @@
   <!-- Paste-to-import for people moving MCP configs in from another tool.
        The list is not saved here: the parent merges it with what is already
        configured and does the single whole-array save, so a rejected entry
-       leaves the dialog open with the server's message intact. -->
-  <ModalDialog
+       leaves the sheet open with the server's message intact. -->
+  <BottomSheet
     :open="open"
     :title="t('settings.items.mcpImportTitle')"
-    :z-index="2500"
     size="wide"
+    auto
     @close="handleClose"
   >
     <div class="mcp-import">
@@ -70,14 +70,14 @@
         {{ t('settings.items.mcpImportConfirm', { count: selectedCount }) }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import {
   isValidMcpName,
   parseMcpImport,
@@ -206,7 +206,7 @@ function handleClose() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  /* ModalDialog's body has no inset of its own. */
+  /* BottomSheet's body has no inset of its own. */
   padding: var(--space-5) var(--space-7) var(--space-6);
 }
 .mcp-import__hint {
@@ -269,7 +269,7 @@ function handleClose() {
 .mcp-import__name {
   flex: 0 1 calc(160 * var(--dp));
   min-width: calc(90 * var(--dp));
-  height: calc(26 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-3);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

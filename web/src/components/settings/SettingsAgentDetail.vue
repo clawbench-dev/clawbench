@@ -63,6 +63,7 @@
         <button
           v-else-if="item.type === 'nav'"
           class="settings-agent-detail__nav-row"
+          data-action="agent-sessions"
           @click="emit('openSessions', agentId)"
         >
           <span class="settings-agent-detail__nav-text">
@@ -72,6 +73,65 @@
           <span class="settings-agent-detail__nav-value">
             {{ item.value }}
             <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
+        <!-- Model source: one row, opens the three-way picker. The sheet owns
+             the inline provider/token forms, so this row stays a plain
+             drill-down with the current value. -->
+        <button
+          v-else-if="item.type === 'model-source'"
+          class="settings-agent-detail__model-source-row"
+          data-action="agent-model-source"
+          @click="modelSourceOpen = true"
+        >
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
+        <!-- Capability snapshot: read-only, so it opens a dialog. Same
+             drill-down language as `nav` (which is hardwired to sessions). -->
+        <button
+          v-else-if="item.type === 'capabilities'"
+          class="settings-agent-detail__nav-row"
+          data-action="agent-capabilities"
+          @click="openCapabilities"
+        >
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
+        <!-- Capability rows: MCP policy and the skill whitelist. The checklists
+             used to sit inline in their own cards and made this page very long;
+             the row now carries the state and opens the drawer. -->
+        <button
+          v-else-if="item.type === 'mcp-policy' || item.type === 'skills-policy'"
+          class="settings-agent-detail__nav-row settings-agent-detail__cap-row"
+          :class="{ 'settings-agent-detail__cap-row--muted': item.disabled }"
+          :data-action="item.key"
+          :disabled="item.disabled"
+          @click="openCapabilityRow(item.key)"
+        >
+          <span class="settings-agent-detail__cap-icon">
+            <Plug v-if="item.type === 'mcp-policy'" :size="15" />
+            <Sparkles v-else :size="15" />
+          </span>
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value">
+            {{ item.value }}
+            <ChevronRight v-if="!item.disabled" :size="14" class="settings-agent-detail__nav-chevron" />
           </span>
         </button>
         <!-- Which AI this agent runs on, with the agent's own mark. The switch
@@ -119,20 +179,23 @@
       <AgentToolPolicySection :agent="agent ?? null" />
     </SettingsCard>
 
-    <!-- MCP enable policy. A dedicated block rather than a SettingsItem: the
-         control is a three-way mode plus a per-server checklist, which the
-         generic row types cannot express. Shown for every backend, including
-         the built-in agent, which has its own MCP client. -->
-    <SettingsCard :title="t('settings.items.mcpAgentSection')">
-      <AgentMCPSection :agent="agent ?? null" />
-    </SettingsCard>
-
-    <!-- Per-agent skill whitelist. Which cross-agent skills may be injected
-         into this agent's prompt; its own built-in skills are shown read-only.
-         Shown for every backend: ClawBench does the injecting, not the CLI. -->
-    <SettingsCard :title="t('settings.items.skillsAgentSection')">
-      <AgentSkillsSection :agent="agent ?? null" />
-    </SettingsCard>
+    <!-- MCP policy and the per-agent skill whitelist are drill-down rows in the
+         capability card: both lists are long and were crowding the page. Each
+         opens a drawer built on the same shell (AgentCapabilityDrawer). -->
+    <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agent ?? null" @close="mcpDrawerOpen = false" />
+    <AgentSkillsDrawer
+      :open="skillsDrawerOpen"
+      :builtin="skillBuiltin"
+      :others="skillRows"
+      :project-path="skillsProjectPath"
+      :loaded="skillsLoaded"
+      :loading="skillsLoading"
+      :saving="skillsSaving"
+      :error="skillsError"
+      :selected-count="skillsSelectedCount"
+      @close="skillsDrawerOpen = false"
+      @toggle="toggleSkill"
+    />
 
     <!-- Copy / install / disable / delete on the same row. This page only ever
          shows an agent that IS installed, so the install button is always the
@@ -257,21 +320,21 @@
         </ul>
       </div>
     </div>
-    <SwitchBackendDialog
+    <SwitchBackendDrawer
       :open="switchBackendOpen"
       :current-backend="agent?.backend ?? ''"
       :error-message="switchBackendError"
       @close="switchBackendOpen = false"
       @confirmed="handleSwitchBackend"
     />
-    <CopyAgentDialog
+    <CopyAgentDrawer
       :open="copying"
       :source-name="agent?.name ?? ''"
       :error-message="copyError"
       @close="copying = false"
       @confirmed="handleCopyConfirmed"
     />
-    <AgentAvatarPicker
+    <AgentAvatarDrawer
       :open="avatarPickerOpen"
       :agent-name="agent?.name ?? ''"
       :current-avatar="agent?.avatar ?? ''"
@@ -290,22 +353,40 @@
       @close="installDialogOpen = false"
       @installed="handleInstalled"
     />
+    <ModelSourceSheet
+      :open="modelSourceOpen"
+      :agent="agent ?? null"
+      :providers="providers"
+      :bind-provider="bindProvider"
+      @close="modelSourceOpen = false"
+      @changed="handleModelSourceChanged"
+    />
+    <!-- Read-only capability snapshot. The state is read from the same
+         acpStates cache the mode/effort pickers use. -->
+    <AgentCapabilitiesDrawer
+      :open="capabilitiesOpen"
+      :agent="agent ?? null"
+      :state="capabilitiesState"
+      @close="capabilitiesOpen = false"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
-import AgentMCPSection from './AgentMCPSection.vue'
-import AgentSkillsSection from './AgentSkillsSection.vue'
+import AgentMCPDrawer from './AgentMCPDrawer.vue'
+import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
-import CopyAgentDialog from './CopyAgentDialog.vue'
-import SwitchBackendDialog from './SwitchBackendDialog.vue'
-import AgentAvatarPicker from './AgentAvatarPicker.vue'
+import CopyAgentDrawer from './CopyAgentDrawer.vue'
+import SwitchBackendDrawer from './SwitchBackendDrawer.vue'
+import AgentAvatarDrawer from './AgentAvatarDrawer.vue'
+import ModelSourceSheet from './ModelSourceSheet.vue'
+import AgentCapabilitiesDrawer from './AgentCapabilitiesDrawer.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -313,9 +394,15 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
-import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
+import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecord, type AcpState } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
-import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
+import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useAgentSkills } from '@/composables/useAgentSkills'
+import {
+  enabledMcpCount,
+  mcpServerRows,
+  normalizeMcpMode,
+} from '@/utils/agentCapabilities'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
 import { apiGet, apiPatch, apiPost } from '@/utils/api'
 import { useHostApps } from '@/composables/useHostApps'
@@ -365,6 +452,27 @@ const copying = ref(false)
 const copyError = ref('')
 const avatarPickerOpen = ref(false)
 const installDialogOpen = ref(false)
+// Read-only capability snapshot; the dialog itself owns no state.
+const capabilitiesOpen = ref(false)
+const capabilitiesState = ref<AcpState | null>(null)
+
+/**
+ * Open the capability view with a fresh snapshot.
+ *
+ * The agent list (which carries the capability bits) is loaded once when
+ * settings opens; a probe that runs during a later turn never reaches the open
+ * page. Force a re-read on open so the user does not have to reload the page.
+ */
+async function openCapabilities() {
+  capabilitiesOpen.value = true
+  capabilitiesState.value = getAgentAcpState(props.agentId)
+  try {
+    await loadAgents(true)
+  } catch {
+    // A failed refresh must not block a read-only view; keep the cached copy.
+  }
+  capabilitiesState.value = getAgentAcpState(props.agentId)
+}
 
 /**
  * Model providers the user configured in Settings → Model Providers. Fetched
@@ -383,8 +491,26 @@ interface ProviderOption {
    *  bind first and paste the key later), but every turn fails until it is
    *  filled in, so the option has to say so. */
   hasKey?: boolean
+  /** 'custom' (default) or 'official' (the backend's own token). */
+  kind?: string
 }
 const providers = ref<ProviderOption[]>([])
+const modelSourceOpen = ref(false)
+/** True once a provider list has actually loaded. Before that (or after a
+ *  failed load) an absent binding row means "not known yet", not "deleted". */
+const providersLoaded = ref(false)
+
+async function loadProviders() {
+  try {
+    const data = await apiGet<{ providers: ProviderOption[] }>('/api/providers')
+    providers.value = data.providers ?? []
+  } catch {
+    // The provider picker is optional; the rest of the page still works.
+    providers.value = []
+  } finally {
+    providersLoaded.value = true
+  }
+}
 
 onMounted(async () => {
   await loadAgents(true)
@@ -394,13 +520,7 @@ onMounted(async () => {
   // this, /api/agents now returns the pure CLI list and ACP-only models would
   // be missing when this agent isn't the current session's agent.
   await populateACPStateFromCache(props.agentId)
-  try {
-    const data = await apiGet<{ providers: ProviderOption[] }>('/api/providers')
-    providers.value = data.providers ?? []
-  } catch {
-    // The provider picker is optional; the rest of the page still works.
-    providers.value = []
-  }
+  await loadProviders()
 })
 
 const agent = computed(() => getAgent(props.agentId))
@@ -411,6 +531,59 @@ const sourceAppName = computed(() => {
   const id = agent.value?.sourceApp
   if (!id) return ''
   return hostApps.apps.value.find(a => a.id === id)?.name || id
+})
+
+// The two capability rows are drill-downs; the checklists live in drawers.
+const mcpDrawerOpen = ref(false)
+const skillsDrawerOpen = ref(false)
+const { getServerValue } = useSettingsConfig()
+
+function openCapabilityRow(key: string) {
+  if (key === 'mcp_policy') mcpDrawerOpen.value = true
+  else if (key === 'skills_policy') skillsDrawerOpen.value = true
+}
+
+const mcpServers = computed(() => mcpServerRows(getServerValue('mcp.servers')))
+
+/** One line that answers "what is on" without opening the drawer. */
+const mcpSummary = computed(() => {
+  const a = agent.value
+  if (!a) return ''
+  if (a.mcpUnsupportedBackend === true) return t('settings.items.agentCapabilityMcpUnsupported')
+  if (a.sourceApp) return t('settings.items.agentCapabilityMcpApp')
+  const total = mcpServers.value.length
+  const mode = normalizeMcpMode(a.mcpServers?.mode)
+  if (mode === 'all') return t('settings.items.agentCapabilityMcpAll', { count: total })
+  if (mode === 'none') return t('settings.items.agentCapabilityMcpNone', { count: total })
+  return t('settings.items.agentCapabilityMcpSelected', {
+    count: enabledMcpCount(a, mcpServers.value),
+    total,
+  })
+})
+
+/**
+ * The skill catalogue is loaded here rather than inside the drawer: the row
+ * shows "已启用 N / M", so the total has to exist before the drawer is opened.
+ */
+const {
+  builtin: skillBuiltin,
+  rows: skillRows,
+  projectPath: skillsProjectPath,
+  loaded: skillsLoaded,
+  loading: skillsLoading,
+  saving: skillsSaving,
+  error: skillsError,
+  selectedCount: skillsSelectedCount,
+  toggle: toggleSkill,
+} = useAgentSkills(agent)
+
+const skillsSummary = computed(() => {
+  if (skillsLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!skillsLoaded.value) return ''
+  return t('settings.items.agentCapabilitySkills', {
+    selected: skillsSelectedCount.value,
+    total: skillRows.value.length,
+  })
 })
 
 const switchBackendOpen = ref(false)
@@ -470,7 +643,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -478,40 +651,55 @@ interface AgentItem {
   disabled?: boolean
 }
 
-/**
- * Providers this agent's backend can actually use. A protocol the backend does
- * not read would be a binding that silently does nothing, so it is filtered
- * out — except the currently bound one, which must stay visible for editing.
- */
-const providerOptions = computed(() => {
-  const a = agent.value
-  const allowed = a?.providerProtocols ?? []
-  const keyOnly = a?.providerKeyOnly === true
-  const bound = a?.providerId ?? null
-  return providers.value.filter((p) => {
-    if (p.id === bound) return true
-    // The private protocol is listed by the backends that support it (CodeBuddy),
-    // so a private-protocol provider shows up here like any other protocol.
-    if (allowed.includes(p.protocol)) return true
-    // A key-only backend never reads an endpoint, so a provider WITH one would
-    // be a binding that fails on the next turn; only bare credentials qualify.
-    return keyOnly && !p.baseUrl
-  })
-})
-
-const ACCOUNT_BACKEND_LABELS: Record<string, string> = {
-  codebuddy: 'settings.items.accountNameCodeBuddy',
-  cursor: 'settings.items.accountNameCursor',
-  commandcode: 'settings.items.accountNameCommandCode',
-  antigravity: 'settings.items.accountNameAntigravity',
+/** Current model source: login, a custom provider, the vendor token, or none
+ *  (custom ACP, whose model service lives in its own configuration). */
+function modelSourceOf(a: AgentRecord | undefined): 'login' | 'custom' | 'official' | 'none' {
+  if (!a) return 'none'
+  const s = a.modelSources
+  if (!s || (!s.login && !s.custom && !s.official)) return 'none'
+  if (a.providerId == null) {
+    // The default is login; a backend without it (built-in) falls to custom,
+    // then official. This is the same order the picker uses.
+    return s.login ? 'login' : s.custom ? 'custom' : 'official'
+  }
+  const bound = providers.value.find((p) => p.id === a.providerId)
+  return bound?.kind === 'official' ? 'official' : 'custom'
 }
 
-/** An own-service credential is named after the backend it belongs to; the
- *  three wire protocols are already their own names. */
-function protocolLabel(p: ProviderOption): string {
-  if (p.protocol !== 'private') return p.protocol
-  const key = p.backend ? ACCOUNT_BACKEND_LABELS[p.backend] : ''
-  return key ? t('settings.items.accountLabel', { name: t(key) }) : t('settings.items.providerProtocolPrivate')
+function modelSourceLabel(a: AgentRecord | undefined): string {
+  switch (modelSourceOf(a)) {
+    case 'login': return t('settings.items.agentModelSourceLogin')
+    case 'custom': return t('settings.items.agentModelSourceCustom')
+    case 'official':
+      return t('settings.items.agentModelSourceOfficial', {
+        name: a?.officialTokenName || a?.backend || '',
+      })
+    default: return t('settings.items.agentModelSourceAcp')
+  }
+}
+
+function modelSourceDescription(a: AgentRecord | undefined): string {
+  const bound = a?.providerId != null
+    ? providers.value.find((p) => p.id === a.providerId)
+    : undefined
+  // A binding into a provider whose row is not in the list (the list failed to
+  // load, or it was deleted elsewhere) must not be described as "use a provider
+  // from settings" — the page would be hiding the very thing that is bound.
+  if (a?.providerId != null && !bound && providersLoaded.value) {
+    return t('settings.items.agentModelSourceBindingUnavailable')
+  }
+  switch (modelSourceOf(a)) {
+    case 'login': return t('settings.items.agentModelSourceLoginDesc')
+    case 'custom':
+      return bound
+        ? t('settings.items.agentModelSourceCustomBound', { name: bound.name })
+        : t('settings.items.agentModelSourceCustomDesc')
+    case 'official':
+      return t('settings.items.agentModelSourceOfficialDesc', {
+        name: a?.officialTokenName || a?.backend || '',
+      })
+    default: return t('settings.items.agentModelSourceAcpNote')
+  }
 }
 
 const items = computed<AgentItem[]>(() => {
@@ -640,46 +828,20 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
-  // Model provider: one-click reference to a provider configured in Settings.
-  // Environment backends apply it per process; config-file backends (codex)
-  // ask for consent because they modify a file outside ClawBench.
-  // Key-only backends advertise no protocols yet still take a provider, so the
-  // gate cannot be "has protocols" alone (it hid the picker for cursor).
+  // Model source: one row, three ways to get model credentials. The sheet owns
+  // the choice and the inline forms; this row only shows the current one.
   //
-  // The built-in agent gets NO provider option at all: it calls the endpoint
-  // itself and its model picker already lists every configured provider's
-  // models (issue #753), so the model id — not a binding — decides which
-  // endpoint a turn uses. Offering a binding here would only suggest a
-  // restriction that does not exist.
+  // Not for the built-in agent: its model picker already lists every configured
+  // provider's models (a scoped id), so a separate binding would look like a
+  // restriction that does not exist (issue #753).
   if (!a.builtinBackend) {
-    if ((a.providerProtocols && a.providerProtocols.length > 0) || a.providerKeyOnly) {
-      result.push({
-        key: 'provider_id',
-        label: t('settings.items.agentProvider'),
-        description: t('settings.items.agentProviderHint'),
-        type: 'select',
-        options: [
-          { label: t('settings.items.agentProviderNone'), value: '' },
-          ...providerOptions.value.map((p) => ({
-            // The provider list marks a keyless row in orange; without carrying
-            // that into this picker the user binds it and only finds out on the
-            // next turn ("provider has no API key").
-            label: p.hasKey === false
-              ? `${p.name} · ${protocolLabel(p)} · ${t('settings.items.providerNoKey')}`
-              : `${p.name} · ${protocolLabel(p)}`,
-            value: p.id,
-          })),
-        ],
-        patchField: 'provider_id',
-      })
-    } else {
-      result.push({
-        key: 'provider_id',
-        label: t('settings.items.agentProvider'),
-        description: t('settings.items.agentProviderUnsupported'),
-        type: 'info',
-      })
-    }
+    result.push({
+      key: 'model_source',
+      label: t('settings.items.agentModelSource'),
+      description: modelSourceDescription(a),
+      type: 'model-source',
+      value: modelSourceLabel(a),
+    })
   }
 
   // Preferred Thinking Effort
@@ -791,6 +953,43 @@ const items = computed<AgentItem[]>(() => {
       patchField: editable ? 'acp_command' : undefined,
     })
   }
+
+  // Capability snapshot: which session/transport capabilities the backend
+  // actually has. Read-only, so it opens a dialog instead of an inline control;
+  // the row uses the same drill-down language as the session count.
+  result.push({
+    key: 'capabilities',
+    label: t('settings.items.agentCapabilities'),
+    description: t('settings.items.agentCapabilitiesDesc'),
+    type: 'capabilities',
+    value: t('settings.items.agentCapabilitiesView'),
+  })
+
+  // -- Capability section: the two per-agent checklists. They used to be their
+  // own cards with the full lists inline; both are now drill-down rows, so the
+  // page states the outcome and the drawer does the picking.
+  result.push({ key: 'header-capability', label: t('settings.items.agentSectionCapability'), type: 'header' })
+
+  result.push({
+    key: 'mcp_policy',
+    label: t('settings.items.mcpAgentSection'),
+    description: agent.value?.mcpUnsupportedBackend === true
+      ? t('settings.items.mcpAgentUnsupported')
+      : agent.value?.sourceApp
+        ? t('settings.items.agentCapabilityMcpAppDesc', { app: sourceAppName.value })
+        : t('settings.items.agentCapabilityMcpDesc'),
+    type: 'mcp-policy',
+    value: mcpSummary.value,
+    disabled: agent.value?.mcpUnsupportedBackend === true,
+  })
+
+  result.push({
+    key: 'skills_policy',
+    label: t('settings.items.skillsAgentSection'),
+    description: t('settings.items.agentCapabilitySkillsDesc'),
+    type: 'skills-policy',
+    value: skillsSummary.value,
+  })
 
   // -- Usage preference section: how this agent behaves when it is picked,
   // nothing about the AI that runs it.
@@ -911,6 +1110,50 @@ function getItemValue(item: AgentItem): unknown {
   }
 }
 
+/**
+ * Bind an agent to a provider (or clear it). Shared by the model-source sheet:
+ * a config-file backend needs explicit consent, and the request must carry
+ * confirm_config_write in the same call.
+ */
+async function bindProvider(providerId: number | null): Promise<boolean> {
+  const a = getAgent(props.agentId)
+  const selected = providerId === null ? undefined : providers.value.find((p) => p.id === providerId)
+  // The private protocol never writes a config file: the backend injects the
+  // credential through the environment, so the consent prompt would describe a
+  // file that never appears.
+  const writesConfigDir = a?.providerConfigDirBackend && selected?.protocol !== 'private'
+  let confirmWrite = false
+  if (providerId !== null && (a?.providerConfigBackend || writesConfigDir)) {
+    const key = a?.providerConfigDirBackend
+      ? 'settings.items.agentProviderConsentDir'
+      : 'settings.items.agentProviderConsent'
+    const ok = await dialog.confirm(t(key, { files: a?.providerConfigPath ?? '' }), { dangerous: true })
+    if (!ok) return false
+    confirmWrite = true
+  }
+  try {
+    await apiPatch('/api/agents', {
+      id: props.agentId,
+      provider_id: providerId,
+      ...(confirmWrite ? { confirm_config_write: true } : {}),
+    })
+    await loadAgents(true)
+    await loadProviders()
+    return true
+  } catch (err) {
+    // Actionable, localized reason: which agents conflict on the protocol, why
+    // the provider is invalid, or that the summary model already uses it.
+    const reason = err instanceof Error && err.message ? err.message : t('settings.saveFailed')
+    toast.show(reason, { icon: 'warning', type: 'error', duration: 3000 })
+    return false
+  }
+}
+
+async function handleModelSourceChanged() {
+  await loadAgents(true)
+  await loadProviders()
+}
+
 async function handleUpdate(item: AgentItem, value: unknown) {
   // Handle set-as-default toggle
   if (item.key === 'is_default_agent') {
@@ -956,52 +1199,6 @@ async function handleUpdate(item: AgentItem, value: unknown) {
       await patchAgentField(props.agentId, 'preferred_config_options', current)
     } catch {
       toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    }
-    return
-  }
-
-  // Provider binding has its own path: a config-file backend needs explicit
-  // consent, and the request must carry confirm_config_write in the same call.
-  if (item.patchField === 'provider_id') {
-    const a = getAgent(props.agentId)
-    const providerId = value === '' || value === null || value === undefined ? null : Number(value)
-    // A credential-only provider (no endpoint, e.g. CodeBuddy's own account
-    // token) writes no config file at all: the server injects the credential
-    // through the environment, so the consent prompt would describe a file that
-    // never appears.
-    const selected = providerId === null ? undefined : providers.value.find((p) => p.id === providerId)
-    // The private protocol never writes a config file: the backend injects the
-    // credential through the environment, so the consent prompt would describe a
-    // file that never appears.
-    const writesConfigDir = a?.providerConfigDirBackend && selected?.protocol !== 'private'
-    let confirmWrite = false
-    if (providerId !== null && (a?.providerConfigBackend || writesConfigDir)) {
-      // Two different kinds of write, and they must not share one sentence:
-      // the shared-file path edits the user's own file (and backs it up), while
-      // the per-agent directory path stays inside ClawBench's data dir but may
-      // have to store the key in clear text. Saying "your file will be backed
-      // up" there would describe something that never happens.
-      const key = a?.providerConfigDirBackend
-        ? 'settings.items.agentProviderConsentDir'
-        : 'settings.items.agentProviderConsent'
-      const ok = await dialog.confirm(t(key, { files: a?.providerConfigPath ?? '' }), { dangerous: true })
-      if (!ok) return
-      confirmWrite = true
-    }
-    try {
-      await apiPatch('/api/agents', {
-        id: props.agentId,
-        provider_id: providerId,
-        ...(confirmWrite ? { confirm_config_write: true } : {}),
-      })
-      await loadAgents(true)
-    } catch (err) {
-      // This path is refused with an actionable, localized reason: which agents
-      // conflict on the protocol, why the provider is invalid, or that the
-      // summary model already uses it. Collapsing that into "save failed"
-      // leaves the user with no idea which provider to pick instead.
-      const reason = err instanceof Error && err.message ? err.message : t('settings.saveFailed')
-      toast.show(reason, { icon: 'warning', type: 'error', duration: 3000 })
     }
     return
   }
@@ -1256,7 +1453,8 @@ async function handleDelete() {
    A real <button> (it navigates), so the UA button look has to be reset
    completely — background, border, font, text-align, padding. It mirrors the
    avatar row's geometry so it sits flush with the other card rows. */
-.settings-agent-detail__nav-row {
+.settings-agent-detail__nav-row,
+.settings-agent-detail__model-source-row {
   display: flex;
   align-items: center;
   gap: var(--space-6);
@@ -1272,7 +1470,8 @@ async function handleDelete() {
   position: relative;
 }
 
-.settings-agent-detail__nav-row::after {
+.settings-agent-detail__nav-row::after,
+.settings-agent-detail__model-source-row::after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -1282,15 +1481,48 @@ async function handleDelete() {
   background: var(--border-color);
 }
 
+/* Capability drill-down rows (MCP policy / skills). Same geometry as the other
+   nav rows, plus a small icon tile so the pair reads as one group. */
+.settings-agent-detail__cap-row {
+  gap: var(--space-4);
+}
+.settings-agent-detail__cap-icon {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: calc(7 * var(--dp));
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+.settings-agent-detail__cap-row--muted .settings-agent-detail__cap-icon {
+  opacity: 0.6;
+}
+.settings-agent-detail__cap-row--muted .settings-agent-detail__nav-label {
+  color: var(--text-muted);
+}
+.settings-agent-detail__cap-row:disabled {
+  cursor: default;
+}
+.settings-agent-detail__cap-row:disabled:active {
+  background: transparent;
+}
+
 /* Which AI this agent runs on. Same geometry, surface and hairline as the
    SettingsItem rows it sits between, plus a mark and a button the generic row
-   cannot express. */
+   cannot express.
+   Transparent, not --bg-primary: inside a settings card every row drops its own
+   surface (see SettingsCard.vue's `.settings-card__body :deep(.settings-item)`),
+   and this hand-written row sits between those. Painting --bg-primary here made
+   it the one row in the card with a different shade. */
 .settings-agent-detail__backend-row {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-6) var(--space-7);
-  background: var(--bg-primary);
+  background: transparent;
   position: relative;
 }
 
@@ -1319,19 +1551,21 @@ async function handleDelete() {
   flex: 0 0 auto;
 }
 
-/* Stand-in for the backend-reported rows while a switch is being synced. */
+/* Stand-in for the backend-reported rows while a switch is being synced.
+   Transparent for the same reason as the row above. */
 .settings-agent-detail__sync-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-6) var(--space-7);
-  background: var(--bg-primary);
+  background: transparent;
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   position: relative;
 }
 
-.settings-agent-detail__nav-row:active {
+.settings-agent-detail__nav-row:active,
+.settings-agent-detail__model-source-row:active {
   background: var(--bg-tertiary);
 }
 

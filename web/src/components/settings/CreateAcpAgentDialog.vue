@@ -1,11 +1,11 @@
 <template>
-  <!-- Full-viewport dialog, same Teleport rationale as CopyAgentDialog: the
+  <!-- Full-viewport drawer, same Teleport rationale as CopyAgentDrawer: the
        settings tab panel establishes `isolation: isolate`, so an inline
        overlay would be trapped under the chat column in wide-screen mode. -->
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.items.agentCreateAcpTitle')"
-    :z-index="2500"
+    auto
     @close="handleClose"
   >
     <div class="create-acp-agent__body">
@@ -50,13 +50,13 @@
         {{ t('settings.items.agentCreateAcpConfirm') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import '@/assets/modal-footer-btn.css'
 
@@ -100,7 +100,10 @@ watch(() => props.open, (open) => {
       id: 'create-acp-agent-dialog',
       canGoBack: () => true,
       goBack: () => handleClose(),
-      priority: PRIORITY_OVERLAY,
+      // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
+      // 0.001`, see drawerStack.ts). Equal priority would be decided by
+      // registration order and the back press could do nothing.
+      priority: PRIORITY_OVERLAY + 0.5,
     })
   } else if (unregisterBack) {
     unregisterBack()
@@ -149,7 +152,7 @@ function handleClose() {
 .create-acp-agent__input {
   width: 100%;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-6);
   font-size: var(--font-size-xl);
   border: 1px solid var(--border-color);

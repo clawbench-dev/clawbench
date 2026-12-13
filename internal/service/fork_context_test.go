@@ -591,3 +591,38 @@ func TestBuildForkContext_DropsAssistantWhenBudgetTight(t *testing.T) {
 	assert.Contains(t, out, "omitted", "the dropped assistant entry is disclosed")
 	assert.LessOrEqual(t, utf8.RuneCountInString(out), 400)
 }
+
+// ============================================================================
+// Preset constructors — one definition shared by every injection path
+// ============================================================================
+
+// Every fork/move path must use the same preset. This pins the values so a
+// future edit cannot re-inline a slightly different envelope in one caller.
+func TestForkInjectionOptions_SharedPreset(t *testing.T) {
+	base := forkInjectionOptions(0)
+	assert.Equal(t, forkBackgroundHeader, base.Header)
+	assert.Equal(t, forkBackgroundFooter, base.Footer)
+	assert.True(t, base.CapitalizeRoles)
+	assert.True(t, base.PlainTextFallback)
+	assert.Equal(t, model.ChatForkContextBudget, base.BudgetChars)
+	assert.Zero(t, base.CutoffID)
+	assert.False(t, base.IncludeStreaming)
+
+	withCutoff := forkInjectionOptions(42)
+	assert.Equal(t, int64(42), withCutoff.CutoffID)
+	withCutoff.CutoffID = 0
+	assert.Equal(t, base, withCutoff, "cutoff must be the only difference")
+
+	btw := btwInjectionOptions(false)
+	assert.Equal(t, btwHeader, btw.Header)
+	assert.Equal(t, btwFooter, btw.Footer)
+	assert.Equal(t, btwContextBudgetChars, btw.BudgetChars)
+	assert.True(t, btw.IncludeStreaming)
+	assert.Equal(t, base.CapitalizeRoles, btw.CapitalizeRoles)
+	assert.Equal(t, base.PlainTextFallback, btw.PlainTextFallback)
+	assert.Zero(t, btw.CutoffID)
+
+	group := btwInjectionOptions(true)
+	assert.Equal(t, btwGroupHeader, group.Header)
+	assert.Equal(t, btw.Footer, group.Footer)
+}

@@ -35,7 +35,9 @@ func init() {
 		ID: "trae",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 traecli login",
-			ID:        "trae", Backend: "trae", DefaultCmd: "traecli", Name: "TRAE",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "trae", Backend: "trae", DefaultCmd: "traecli", Name: "TRAE",
 			Specialty:  "字节 TRAE 企业版编码智能体",
 			AcpCommand: TraeACPCommand,
 			// initialize advertises loadSession:true (measured), so the
@@ -67,7 +69,8 @@ func init() {
 		// ("Requires TRAECLI_PERSONAL_ACCESS_TOKEN to be set before starting
 		// TRAE CLI") — storing it here saves the user from exporting it by hand.
 		ProviderEnv: &model.ProviderEnvSpec{
-			KeyOnly: "TRAECLI_PERSONAL_ACCESS_TOKEN",
+			KeyOnly:       "TRAECLI_PERSONAL_ACCESS_TOKEN",
+			OwnServiceEnv: "TRAECLI_PERSONAL_ACCESS_TOKEN",
 		},
 		// Fallback orphan recognition for crashed `traecli acp serve` processes.
 		// Derived from the assumed launch shape, not verified.

@@ -91,6 +91,7 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 			acp_config_options = '', acp_extra_config_options = '{}',
 			acp_mcp_http = 0, acp_mcp_sse = 0,
 			acp_delete_session_probed = 0, acp_delete_session_confirmed = 0,
+			acp_fork_session_probed = 0, acp_fork_session_confirmed = 0,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		backend, acpCommand, providerArg, agent.ID,
@@ -126,6 +127,9 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	if agent.SupportsACP() {
 		ai.GetACPConnManager().CloseConnsByAgentID(agent.ID)
 	}
+	// The transaction cleared the persisted fork capability; drop the in-process
+	// "already probed" guard too, or the new backend would never be probed.
+	ai.ResetForkProbe(agent.ID)
 
 	updated := model.UpdateAgent(agent.ID, func(a *model.Agent) {
 		a.Backend = backend

@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"clawbench/internal/store"
@@ -864,4 +865,42 @@ func TestForkSession_TitleSourceIsPlaceholder(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "placeholder", source,
 		"a fork title is inherited, not chosen — it must stay replaceable")
+}
+
+// ---------- Fork context: all entry points render the same history ----------
+
+// The fork block and the /btw block are produced by two different entry points
+// but must render the same history; only the envelope differs. If a future edit
+// re-inlines the options in one of them, this comparison catches the drift.
+func TestForkContextEntryPoints_RenderTheSameHistory(t *testing.T) {
+	setupDB(t)
+
+	sessID := helperCreateSession(t, "/project", "claude", "Original")
+	_, err := service.AddChatMessage("/project", "claude", sessID, "user", "Hello AI", nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/project", "claude", sessID, "assistant", "Hi there!", nil, false, "")
+	require.NoError(t, err)
+
+	const (
+		forkHeader    = "[Below is the conversation history from before this session. Continue based on this context.]\n\n"
+		forkFooter    = "[End of conversation history. Now answer the user's new question.]\n\n"
+		btwChatHeader = "[Below is the current conversation between the user and the AI coding agent. Use it as background to answer the user's side question.]\n\n"
+		btwChatFooter = "[End of conversation history. Now answer the user's side question.]\n\n"
+	)
+
+	forkOut := service.BuildForkContext(sessID)
+	require.NotEmpty(t, forkOut)
+	require.True(t, strings.HasPrefix(forkOut, forkHeader), "fork block must carry the fork envelope")
+	require.True(t, strings.HasSuffix(forkOut, forkFooter))
+
+	btwOut := service.BuildBtwContext(sessID)
+	require.NotEmpty(t, btwOut)
+	require.True(t, strings.HasPrefix(btwOut, btwChatHeader), "/btw must carry its own envelope")
+	require.True(t, strings.HasSuffix(btwOut, btwChatFooter))
+
+	forkBody := strings.TrimSuffix(strings.TrimPrefix(forkOut, forkHeader), forkFooter)
+	btwBody := strings.TrimSuffix(strings.TrimPrefix(btwOut, btwChatHeader), btwChatFooter)
+	assert.Equal(t, forkBody, btwBody, "the two entry points must render the same history")
+	assert.Contains(t, forkBody, "User: Hello AI")
+	assert.Contains(t, forkBody, "Assistant: Hi there!")
 }

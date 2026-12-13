@@ -686,7 +686,7 @@ onMounted(() => {
  */
 .mcp-input {
   box-sizing: border-box;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-6);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

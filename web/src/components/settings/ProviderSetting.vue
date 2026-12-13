@@ -2,64 +2,46 @@
   <!-- Global model-provider list. A provider is one endpoint + credential;
        agents reference it from their own settings page, so a key rotation is
        one edit here instead of one edit per agent. Creating and editing happen
-       in ProviderFormDialog — this page only ever shows what is configured. -->
+       in the two dialogs — this page only ever shows what is configured. -->
   <div class="provider-setting">
-    <!-- Two audiences, one page: ordinary endpoints share the generic list and
-         form, while an own-service account (CodeBuddy / Cursor / Command Code /
-         Antigravity) needs a field the generic form cannot express — which
-         backend it belongs to, plus CodeBuddy's service edition and the address
-         its enterprise editions live at. One tab per backend keeps every panel
-         specific without teaching the generic form about any of them. -->
-    <div class="provider-tabs" role="tablist">
-      <button
-        type="button"
-        class="provider-tab"
-        :class="{ 'provider-tab--on': tab === 'general' }"
-        role="tab"
-        :aria-selected="tab === 'general'"
-        data-tab="general"
-        @click="tab = 'general'"
-      >
-        {{ t('settings.items.providerTabGeneral') }}
-      </button>
-      <button
-        v-for="b in ACCOUNT_BACKENDS"
-        :key="b"
-        type="button"
-        class="provider-tab"
-        :class="{ 'provider-tab--on': tab === b }"
-        role="tab"
-        :aria-selected="tab === b"
-        :data-tab="b"
-        @click="tab = b"
-      >
-        {{ t(ACCOUNT_BACKEND_LABELS[b]) }}
-      </button>
-    </div>
+    <!-- One list, two groups: a provider is either an endpoint you fill in
+         yourself or a token the vendor issued. Those are the only two kinds, and
+         they are the same two the agent's model-source picker offers — a third
+         axis (which vendor it belongs to) used to be a tab per backend, which
+         does not scale past the handful that ship today and made the same row
+         appear both in the list and in a per-backend panel. -->
+    <p class="provider-hint">{{ description || t('settings.items.providerDesc') }}</p>
 
-    <template v-if="tab === 'general'">
-      <!-- The description and the primary action share one row: "add" used to sit
-           alone on its own line under a four-line paragraph, which cost a whole
-           screenful before the first provider. -->
-      <div class="provider-head">
-        <p class="provider-hint">{{ description || t('settings.items.providerDesc') }}</p>
-        <button class="fbtn fbtn-primary provider-add" data-action="provider-add" @click="openCreate">
-          <Plus :size="14" />
-          {{ t('settings.items.providerAdd') }}
+    <section
+      v-for="g in groups"
+      :key="g.key"
+      class="provider-group"
+      :data-group="g.key"
+    >
+      <div class="provider-group-head">
+        <h3 class="provider-group-title">{{ g.title }}</h3>
+        <span class="provider-group-count">{{ g.items.length }}</span>
+        <button
+          type="button"
+          class="provider-group-add"
+          :data-action="g.addAction"
+          :aria-label="g.addLabel"
+          @click="g.key === 'custom' ? openCreate() : openOfficialCreate()"
+        >
+          <Plus :size="12" />
+          {{ t('settings.items.providerGroupAdd') }}
         </button>
       </div>
 
-      <div v-if="providers.length === 0" class="provider-empty">
-        {{ t('settings.items.providerEmpty') }}
-      </div>
+      <div v-if="g.items.length === 0" class="provider-empty">{{ g.empty }}</div>
 
       <div v-else class="provider-list">
-        <!-- The whole row opens the editor. The two things you do *to* a provider
-             without opening it (test, delete) are compact icon buttons on the
-             right; three full-width pills per card read as a toolbar and pushed
-             the information they belong to out of view. -->
+        <!-- The whole row opens the editor. The two things you do *to* a
+             provider without opening it (test, delete) are compact icon buttons
+             on the right; three full-width pills per card read as a toolbar and
+             pushed the information they belong to out of view. -->
         <div
-          v-for="p in providers"
+          v-for="p in g.items"
           :key="p.id"
           class="provider-row"
           :data-provider-id="p.id"
@@ -78,9 +60,7 @@
                 {{ p.hasKey ? t('settings.items.providerKeySet') : t('settings.items.providerNoKey') }}
               </span>
             </div>
-            <div class="provider-meta">{{ metaLine(p) }}</div>
-            <div class="provider-summary">{{ p.baseUrl || t('settings.items.providerNoBaseUrl') }}</div>
-            <div class="provider-detail">{{ detailLine(p) }}</div>
+            <div class="provider-meta">{{ rowMeta(p) }}</div>
             <div
               v-if="testResults[p.id]"
               class="provider-test-result"
@@ -116,42 +96,33 @@
           </div>
         </div>
       </div>
+    </section>
 
-      <!-- Catalogue state is bookkeeping, not a setting: it moved below the list
-           so it stops competing with the providers themselves. -->
-      <div class="provider-catalog">
-        <span class="provider-catalog-text">
-          {{ catalogFetchedAt
-            ? t('settings.items.providerCatalogUpdated', { date: catalogDate, count: catalogCount })
-            : t('settings.items.providerCatalogMissing') }}
-          <span v-if="catalogStale" class="provider-catalog-stale">{{ t('settings.items.providerCatalogStale') }}</span>
-        </span>
-        <button
-          type="button"
-          class="icon-btn"
-          :disabled="refreshingCatalog"
-          :title="t('settings.items.providerCatalogRefresh')"
-          :aria-label="t('settings.items.providerCatalogRefresh')"
-          @click="refreshCatalog"
-        >
-          <component :is="refreshingCatalog ? Loader2 : RefreshCw" :size="13" :class="{ 'provider-spin': refreshingCatalog }" />
-        </button>
-      </div>
+    <!-- Catalogue state is bookkeeping, not a setting: it sits below the list
+         so it stops competing with the providers themselves. -->
+    <div class="provider-catalog">
+      <span class="provider-catalog-text">
+        {{ catalogFetchedAt
+          ? t('settings.items.providerCatalogUpdated', { date: catalogDate, count: catalogCount })
+          : t('settings.items.providerCatalogMissing') }}
+        <span v-if="catalogStale" class="provider-catalog-stale">{{ t('settings.items.providerCatalogStale') }}</span>
+      </span>
+      <button
+        type="button"
+        class="icon-btn"
+        :disabled="refreshingCatalog"
+        :title="t('settings.items.providerCatalogRefresh')"
+        :aria-label="t('settings.items.providerCatalogRefresh')"
+        @click="refreshCatalog"
+      >
+        <component :is="refreshingCatalog ? Loader2 : RefreshCw" :size="13" :class="{ 'provider-spin': refreshingCatalog }" />
+      </button>
+    </div>
 
-      <div v-if="error" class="provider-error">
-        <AlertCircle :size="13" />
-        <span>{{ error }}</span>
-      </div>
-    </template>
-
-    <OwnServiceAccountForm
-      v-else
-      :backend="tab"
-      :providers="providers"
-      :selected-id="accountId"
-      @saved="onAccountSaved"
-      @apply="onAccountApply"
-    />
+    <div v-if="error" class="provider-error">
+      <AlertCircle :size="13" />
+      <span>{{ error }}</span>
+    </div>
 
     <ProviderFormDialog
       :open="formOpen"
@@ -162,6 +133,17 @@
       :just-created="justCreated"
       @close="closeForm"
       @submit="saveDraft"
+    />
+
+    <OfficialTokenDialog
+      :open="officialOpen"
+      :provider="officialProvider"
+      :backend="officialBackend"
+      :backends="backendCatalog"
+      :taken-names="takenNames"
+      @close="closeOfficial"
+      @saved="onOfficialSaved"
+      @apply="onOfficialApply"
     />
   </div>
 </template>
@@ -174,12 +156,14 @@ import '@/assets/modal-footer-btn.css'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
 import { useDialog } from '@/composables/useDialog'
 import { useAgents } from '@/composables/useAgents'
+import { useBackendCatalog } from '@/composables/useBackendCatalog'
 import { useToast } from '@/composables/useToast'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ProviderFormDialog, { type ProviderFormValue, type ProviderRow } from './ProviderFormDialog.vue'
-import OwnServiceAccountForm from './OwnServiceAccountForm.vue'
+import OfficialTokenDialog from './OfficialTokenDialog.vue'
 import type { PresetOption } from './ProviderPresetPicker.vue'
 import { rememberProviderNames } from '@/utils/providerNames'
+import { deploymentLabel } from '@/utils/providerDeployments'
 import { appLog } from '@/utils/appLog'
 
 defineProps<{ description?: string }>()
@@ -187,29 +171,13 @@ defineProps<{ description?: string }>()
 const { t } = useI18n()
 const { confirm } = useDialog()
 const { agents, loadAgents } = useAgents()
+const { backends: backendCatalog, load: loadBackendCatalog } = useBackendCatalog()
 const toast = useToast()
 
 const providers = ref<ProviderRow[]>([])
-/** Backends whose credential is for their OWN service: the generic form cannot
- *  say which one a row belongs to, so each gets its own panel. */
-const ACCOUNT_BACKENDS = ['codebuddy', 'cursor', 'commandcode', 'antigravity'] as const
-type AccountBackend = (typeof ACCOUNT_BACKENDS)[number]
-const ACCOUNT_BACKEND_LABELS: Record<AccountBackend, string> = {
-  codebuddy: 'settings.items.accountNameCodeBuddy',
-  cursor: 'settings.items.accountNameCursor',
-  commandcode: 'settings.items.accountNameCommandCode',
-  antigravity: 'settings.items.accountNameAntigravity',
-}
-
-function isAccountBackend(value: string): value is AccountBackend {
-  return (ACCOUNT_BACKENDS as readonly string[]).includes(value)
-}
-
-/** Which half of the page is showing. Own-service rows belong to a backend
- *  panel: the generic form would drop their backend and (CodeBuddy's) edition. */
-const tab = ref<'general' | AccountBackend>('general')
-/** Row an account panel should open (set when a private row is clicked). */
-const accountId = ref<number | null>(null)
+/** Existing names, so a second token for the same backend does not start on a
+ *  name the unique constraint will reject. */
+const takenNames = computed(() => providers.value.map((p) => p.name))
 const presets = ref<PresetOption[]>([])
 const saving = ref(false)
 /** List-level failures (load / delete / catalogue). Form failures live in
@@ -223,6 +191,42 @@ const editingProvider = ref<ProviderRow | null>(null)
 const justCreated = ref(false)
 const testingId = ref<number | null>(null)
 const testResults = ref<Record<number, { ok: boolean; message: string }>>({})
+
+/** Official-token editor. `officialProvider` is the row being edited (null =
+ *  creating); `officialBackend` tells the dialog whose editions to show. */
+const officialOpen = ref(false)
+const officialProvider = ref<ProviderRow | null>(null)
+const officialBackend = ref('')
+
+/** The two kinds of credential, in the words the agent's model-source picker
+ *  uses. Anything not marked official is a custom endpoint (the column defaults
+ *  to custom, so rows predating the split land here). */
+const groups = computed(() => [
+  {
+    key: 'custom' as const,
+    title: t('settings.items.agentModelSourceCustom'),
+    items: providers.value.filter((p) => !isTokenRow(p)),
+    empty: t('settings.items.providerEmptyCustom'),
+    addAction: 'provider-add',
+    addLabel: t('settings.items.providerAdd'),
+  },
+  {
+    key: 'official' as const,
+    title: t('settings.items.providerGroupOfficial'),
+    items: providers.value.filter(isTokenRow),
+    empty: t('settings.items.providerEmptyOfficial'),
+    addAction: 'provider-official-add',
+    addLabel: t('settings.items.providerGroupOfficialAdd'),
+  },
+])
+
+/** A row is a vendor token when it says so, or when it is an own-service
+ *  credential. `kind` only exists since the split: a private-protocol row
+ *  created before it is still a token, and the generic form would drop the
+ *  fields it cannot show (the server then refuses the save). */
+function isTokenRow(p: ProviderRow): boolean {
+  return p.kind === 'official' || p.protocol === 'private'
+}
 
 // Authoritative catalogue state (models.dev snapshot).
 const catalogFetchedAt = ref('')
@@ -260,45 +264,38 @@ async function loadPresets() {
 
 /** A provider created by hand carries no `presetId`; its display name still
  *  names the brand, and `resolveProviderIconId` folds "Moonshot AI" onto the
- *  same family slug the catalogue uses. */
+ *  same family slug the catalogue uses. An official token names its backend
+ *  instead — the name has "官方 Token" appended and would fall through to the
+ *  initial letter on its own. */
 function iconIdFor(p: ProviderRow): string {
+  if (isTokenRow(p) && p.backend) return p.backend
   return p.presetId || p.name
 }
 
-function authLabel(mode: string): string {
-  return !mode || mode === 'auto' ? t('settings.items.providerAuthAutoShort') : mode
-}
-
-/** One muted line under the name: how it authenticates and who depends on it. */
-function metaLine(p: ProviderRow): string {
-  // The private protocol has no auth mode of its own: the backend injects its
-  // fixed credential variable, so showing "auto" there would be noise.
-  const parts = [protocolLabel(p)]
-  if (p.protocol !== 'private') parts.push(authLabel(p.authMode))
-  if (p.agentCount > 0) parts.push(t('settings.items.providerUsedBy', { count: p.agentCount }))
-  return parts.join(' · ')
-}
-
-/** An own-service credential is named after the backend it belongs to; the
- *  three wire protocols are already their own names. */
-function protocolLabel(p: ProviderRow): string {
-  if (p.protocol !== 'private') return p.protocol
-  const key = p.backend ? ACCOUNT_BACKEND_LABELS[p.backend as AccountBackend] : ''
-  return key ? t('settings.items.accountLabel', { name: t(key) }) : t('settings.items.providerProtocolPrivate')
-}
-
-/** One muted line under the endpoint: what this provider offers and who uses
- *  it. Kept as a single joined string so it wraps as prose on a phone instead
- *  of stacking three separate rows per provider. */
-function detailLine(p: ProviderRow): string {
-  const models = p.models ?? []
-  const parts = [
-    models.length > 0
-      ? t('settings.items.providerModelCount', { count: models.length })
-      : t('settings.items.providerNoModels'),
-  ]
-  if (p.defaultModel) parts.push(t('settings.items.providerDefaultModelValue', { model: p.defaultModel }))
-  if (p.agents?.length) parts.push(t('settings.items.providerAgentsValue', { agents: p.agents.join(', ') }))
+/** One muted line under the name: where it points and who depends on it. The
+ *  protocol and auth mode live in the editor — they are what you change when
+ *  something is wrong, not what you scan the list for. */
+function rowMeta(p: ProviderRow): string {
+  const parts: string[] = []
+  if (isTokenRow(p)) {
+    // An own-service edition names the service; a token that rides the vendor's
+    // own API has no address of its own, so it says where it points instead of
+    // "no endpoint".
+    parts.push(p.deployment
+      ? deploymentLabel(p.deployment, t)
+      : (p.baseUrl || t('settings.items.providerOfficialEndpoint')))
+  } else {
+    parts.push(p.baseUrl || t('settings.items.providerNoBaseUrl'))
+  }
+  parts.push(p.agentCount > 0
+    ? t('settings.items.providerUsedBy', { count: p.agentCount })
+    : t('settings.items.providerUnused'))
+  if (!isTokenRow(p)) {
+    const count = p.models?.length ?? 0
+    parts.push(count > 0
+      ? t('settings.items.providerModelCount', { count })
+      : t('settings.items.providerNoModels'))
+  }
   return parts.join(' · ')
 }
 
@@ -309,13 +306,19 @@ function openCreate() {
   formOpen.value = true
 }
 
+function openOfficialCreate() {
+  officialProvider.value = null
+  officialBackend.value = ''
+  officialOpen.value = true
+}
+
+/** An official token carries fields the generic form does not know about, and
+ *  its save would clear them; a private-protocol row is always one. */
 function openEdit(p: ProviderRow) {
-  // An own-service row carries fields the generic form does not know about, and
-  // its save would clear them. Hand it to the panel that owns them. A row with
-  // no backend predates the split; the panel it lands in adopts it on save.
-  if (p.protocol === 'private') {
-    accountId.value = p.id
-    tab.value = isAccountBackend(p.backend ?? '') ? (p.backend as AccountBackend) : 'codebuddy'
+  if (isTokenRow(p)) {
+    officialProvider.value = p
+    officialBackend.value = p.backend ?? ''
+    officialOpen.value = true
     return
   }
   editingProvider.value = p
@@ -324,35 +327,48 @@ function openEdit(p: ProviderRow) {
   formOpen.value = true
 }
 
-/** Keep the just-saved account selected, then refresh the shared list. */
-async function onAccountSaved(id: number) {
-  accountId.value = id
+function closeOfficial() {
+  officialOpen.value = false
+  officialProvider.value = null
+  officialBackend.value = ''
+}
+
+/** Refresh the list, then offer to point the backend's agents at the token. */
+async function onOfficialSaved(id: number) {
+  closeOfficial()
   await loadProviders()
   await offerApplyToAgents(id)
 }
 
-/** The account panel's own "apply" button: same flow, but the user explicitly
- *  asked for it, so "nothing to do" must say so instead of staying silent. */
-function onAccountApply(id: number) {
+/** The dialog's own "apply" button: same flow, but the user explicitly asked
+ *  for it, so "nothing to do" must say so instead of staying silent. */
+function onOfficialApply(id: number) {
   void offerApplyToAgents(id, { interactive: true })
 }
 
 /**
- * After an own-service account is saved, every agent of that backend is very
- * likely meant to run on it — that account is usually why the user came to this
+ * After an own-service token is saved, every agent of that backend is very
+ * likely meant to run on it — that token is usually why the user came to this
  * page at all. Ask once, then bind them all, instead of making the user repeat
  * the same provider pick in each agent's settings page.
  *
- * Only agents not already on this provider are counted, so re-saving an account
+ * Only agents not already on this provider are counted, so re-saving a token
  * that everything already uses stays silent. The binding is refused per agent
  * with a reason (ownership, protocol, consent); those reasons are surfaced
  * rather than collapsed into one "save failed".
  */
 async function offerApplyToAgents(providerId: number, opts: { interactive?: boolean } = {}) {
   const provider = providers.value.find((p) => p.id === providerId)
-  if (!provider || provider.protocol !== 'private' || !provider.backend) return
-  const label = ACCOUNT_BACKEND_LABELS[provider.backend as AccountBackend]
-  const backendName = label ? t(label) : provider.backend
+  if (!provider || provider.protocol !== 'private') return
+  if (!provider.backend) {
+    // Bulk binding is found by backend, so a row without one has nothing to act
+    // on; the editor asks for the backend first, and the user is standing there.
+    if (opts.interactive) {
+      toast.show(t('settings.items.accountApplyNoBackend'), { icon: 'info', type: 'info' })
+    }
+    return
+  }
+  const backendName = backendCatalog.value.find((b) => b.id === provider.backend)?.name ?? provider.backend
   // A keyless row can still be saved (the form only requires a key when
   // creating), but binding agents to it makes every turn fail with "provider
   // has no API key" — so it gets no offer.
@@ -397,9 +413,8 @@ async function offerApplyToAgents(providerId: number, opts: { interactive?: bool
   await Promise.all([loadAgents(true), loadProviders()])
 
   if (failures.length > 0) {
-    // The list-level error banner only renders on the general tab, and the user
-    // is standing on an account tab here — the toast is the only place this is
-    // visible.
+    // The list-level error banner sits below the list, possibly off-screen on a
+    // phone — the toast is the reliable place for this one.
     toast.show(t('settings.items.accountApplyFailed', { count: failures.length, reason: failures[0] }), {
       icon: 'warning',
       type: 'error',
@@ -503,6 +518,7 @@ async function removeProvider(p: ProviderRow) {
   try {
     await apiDelete(`/api/providers/${p.id}${bound ? '?detachAgents=1' : ''}`)
     if (editingProvider.value?.id === p.id) closeForm()
+    if (officialProvider.value?.id === p.id) closeOfficial()
     delete testResults.value[p.id]
     // A detach cleared provider_id on the bound agents; every agent picker and
     // the "used by N agents" line read these two lists.
@@ -572,6 +588,7 @@ onMounted(() => {
   void loadProviders()
   void loadPresets()
   void loadCatalog()
+  void loadBackendCatalog()
 })
 </script>
 
@@ -585,60 +602,64 @@ onMounted(() => {
   padding: var(--space-6) var(--space-7);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-}
-.provider-tabs {
-  display: flex;
-  gap: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-color);
-  /* Five tabs do not fit a phone; scrolling beats wrapping into two rows. */
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.provider-tabs::-webkit-scrollbar {
-  display: none;
-}
-.provider-tab {
-  flex: none;
-}
-.provider-tab {
-  padding: calc(4 * var(--dp)) var(--space-4);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--font-size-md);
-  font-family: inherit;
-  cursor: pointer;
-}
-.provider-tab:hover {
-  color: var(--text-primary);
-}
-.provider-tab--on {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-weight: var(--font-weight-semibold);
-}
-.provider-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
+  gap: var(--space-6);
 }
 .provider-hint {
-  flex: 1;
-  min-width: 0;
   margin: 0;
   color: var(--text-muted);
   font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
 }
-.provider-add {
-  flex-shrink: 0;
+.provider-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.provider-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-color);
+}
+.provider-group-title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+.provider-group-count {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+  padding: 0 var(--space-3);
+  line-height: calc(16 * var(--dp));
+}
+/* A text action, not a second primary button: adding is the only thing to do
+   in an empty group, and two filled buttons per screen competed with the rows. */
+.provider-group-add {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent-color);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.provider-group-add:hover {
+  background: var(--bg-hover);
 }
 .provider-empty {
   color: var(--text-muted);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
+  padding: var(--space-5);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
 }
 .provider-list {
   display: flex;
@@ -648,7 +669,7 @@ onMounted(() => {
 /* A row is a surface you can tap, not a card with a toolbar under it. */
 .provider-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
   border: 1px solid var(--border-color);
@@ -666,7 +687,7 @@ onMounted(() => {
 .provider-row-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   flex: 1;
   min-width: 0;
 }
@@ -675,6 +696,7 @@ onMounted(() => {
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
+  min-width: 0;
 }
 .provider-name {
   border: none;
@@ -718,16 +740,6 @@ onMounted(() => {
 }
 .provider-meta {
   font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-.provider-summary {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  word-break: break-all;
-}
-.provider-detail {
-  font-size: var(--font-size-sm);
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -742,6 +754,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-color);
   font-size: var(--font-size-xs);
   color: var(--text-hint);
   line-height: var(--line-height-normal);

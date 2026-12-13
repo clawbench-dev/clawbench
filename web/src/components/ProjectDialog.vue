@@ -388,8 +388,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--toolbar-btn-size, calc(26 * var(--dp)));
-  height: var(--toolbar-btn-size, calc(26 * var(--dp)));
+  width: var(--toolbar-btn-size, calc(24 * var(--dp)));
+  height: var(--toolbar-btn-size, calc(24 * var(--dp)));
   margin-left: auto;
   padding: 0;
   border: none;

@@ -1459,6 +1459,50 @@ describe('usePortForward', () => {
         })
     })
 
+    describe('unregisterAllPorts', () => {
+        it('deletes every registered port and reports how many went', async () => {
+            mockApiGet.mockResolvedValue({
+                ports: [
+                    { port: 3000, localPort: 3000, host: '', name: 'A', protocol: 'http', active: true, enabled: true },
+                    { port: 5173, localPort: 5173, host: '', name: 'B', protocol: 'http', active: true, enabled: true },
+                ],
+            })
+            mockApiDelete.mockResolvedValue({})
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { loadPorts, unregisterAllPorts } = usePortForward()
+            await loadPorts()
+
+            const removed = await unregisterAllPorts()
+
+            expect(removed).toBe(2)
+            expect(mockApiDelete).toHaveBeenCalledWith('/api/proxy/ports?port=3000')
+            expect(mockApiDelete).toHaveBeenCalledWith('/api/proxy/ports?port=5173')
+        })
+
+        it('keeps going after one failure and reports the failure', async () => {
+            // One refused DELETE must not abandon the remaining mappings: the
+            // user asked for "all", and stopping halfway leaves a state that
+            // matches neither the request nor the previous state.
+            mockApiGet.mockResolvedValue({
+                ports: [
+                    { port: 3000, localPort: 3000, host: '', name: 'A', protocol: 'http', active: true, enabled: true },
+                    { port: 5173, localPort: 5173, host: '', name: 'B', protocol: 'http', active: true, enabled: true },
+                ],
+            })
+            mockApiDelete.mockImplementation((url: string) => (
+                url.includes('3000') ? Promise.reject(new Error('boom')) : Promise.resolve({})
+            ))
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { loadPorts, unregisterAllPorts } = usePortForward()
+            await loadPorts()
+
+            await expect(unregisterAllPorts()).rejects.toThrow('1/2 failed')
+            expect(mockApiDelete).toHaveBeenCalledWith('/api/proxy/ports?port=5173')
+        })
+    })
+
     describe('native bind failures', () => {
         it('reports a failure when the host has no addForwardedPort method', async () => {
             // A missing bridge method used to be returned as success, leaving a

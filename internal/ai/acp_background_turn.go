@@ -62,6 +62,10 @@ type backgroundTurn struct {
 	// Idempotent; nil before the watchdog is armed (e.g. a consumer-registered
 	// adoption that failed).
 	stopStallWatchdog func()
+	// started is when the turn was adopted. It is the fallback origin for the
+	// turn's backstop (BackgroundTurnBackstop), used only until the turn
+	// produces its first frame.
+	started time.Time
 }
 
 // stopWatchdog releases this turn's watchdog if one was armed. Safe on a turn
@@ -139,13 +143,19 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 	// An adopted turn is announced and then streamed with no Prompt() call in
 	// flight, so nothing else bounds it: without this an agent that announces a
 	// background drain and then goes quiet leaves the turn open until the
-	// service layer's backstop deadline (backgroundTurnTimeout, 30m) expires.
+	// service layer's backstop (no frames at all for backgroundTurnQuietTimeout)
+	// closes it.
 	//
 	// The judge is unchanged (isStalled): model progress, an in-flight tool and
 	// a pending elicitation all suppress it, so a long build or a permission
 	// prompt inside a background turn is still protected. Only the timing source
 	// is new — reset here, so a stale timestamp from the previous turn cannot
 	// fire immediately.
+	//
+	// That suppression is exactly why this watchdog is not enough on its own: a
+	// turn sitting inside one tool call (a CI wait) is never "stalled" by this
+	// judge. The service-layer backstop covers that shape by measuring silence
+	// in the stream instead. The two are deliberate complements, not duplicates.
 	conn.TouchModelProgress()
 	stopWatchdog := conn.startStallWatchdog(context.Background(), func() {
 		c.terminateStalledBackgroundTurn(acpSessionID, turn)
@@ -156,11 +166,20 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 	// happened, the turn is no longer registered — release the watchdog now
 	// rather than leaving it to fire against a route that is gone.
 	c.mu.Lock()
-	if cur, registered := c.backgroundTurns[acpSessionID]; registered && cur == turn {
+	if box, registered := c.backgroundTurns[acpSessionID]; registered && box.Turn() == turn {
 		turn.stopStallWatchdog = stopWatchdog
 	} else {
 		stopWatchdog()
 	}
+	// Start this turn's activity clock.
+	//
+	// The activity this turn produces (model output, tool calls, a permission
+	// prompt awaiting the user) is a HEARTBEAT, not a substitute for the
+	// no-progress judgement: the watchdog runs the same isStalled check a user
+	// turn gets, so a turn that announces and then goes silent is still closed.
+	// What it no longer does is measure the turn's age — see
+	// ACPConn.TouchBackgroundTurnActivity.
+	conn.TouchBackgroundTurnActivity()
 	c.mu.Unlock()
 
 	// end is idempotent: the consumer calls it when it finishes, and the
@@ -175,6 +194,74 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 	}()
 }
 
+// BackgroundTurnBackstop reports how far past its quiet window an adopted turn
+// has gone without a single frame: negative while it is still alive, otherwise
+// how overdue it is.
+//
+// The service layer's consumer polls this with its own quiet window and ends the
+// turn when the answer is >= 0. What it replaces is a flat cap on the turn's whole
+// duration, which killed exactly the healthy long runs: a CodeBuddy background
+// drain waiting on a CI pipeline spent 17 minutes inside one tool call and was
+// cut at the 30-minute mark while it was working perfectly.
+//
+// Measuring silence rather than age is the point:
+//   - a CI wait, a long build, an agent that keeps talking: frames keep coming,
+//     so it never fires;
+//   - a turn that dies mid-tool (the shape the stall watchdog deliberately
+//     cannot see, because a tool in flight always suppresses it): silent, so it
+//     fires;
+//   - backgroundTaskQuiet: the agent running a task in the background gets a
+//     longer silence allowance, because its silence there is expected and the
+//     result arrives as an unsolicited turn when the task finishes.
+//
+// Sessions with no adopted turn return a large negative value, so a caller that
+// runs on a user turn's stream (a group member has no adoption of its own) is
+// never capped by this.
+func BackgroundTurnBackstop(sessionID string, quiet, backgroundTaskQuiet time.Duration) time.Duration {
+	if quiet <= 0 {
+		return -time.Duration(1<<62 - 1)
+	}
+	conn := GetACPConnManager().GetConn(sessionID)
+	if conn == nil {
+		return -time.Duration(1<<62 - 1)
+	}
+	start, ok := conn.adoptedTurnStarted()
+	if !ok {
+		return -time.Duration(1<<62 - 1)
+	}
+	// Note the ORDER: the window is chosen by the CURRENT background-task state,
+	// and the activity clock never writes that state. Reading the clock first
+	// and the state afterwards would let a concurrent update flip the flag
+	// between them and answer the opposite question ("is the task running?" when
+	// the clock was measured for "is it silent?"), which is not a rule anyone
+	// wrote.
+	if backgroundTaskQuiet > quiet && conn.backgroundTasksRunning.Load() {
+		quiet = backgroundTaskQuiet
+	}
+	return conn.backgroundTurnActivitySince(start, quiet)
+}
+
+// adoptedTurnStarted reports when this session's adopted turn began.
+//
+// It reads the boxed turns through backgroundTurnsSnapshot rather than taking
+// the client lock, so the backstop's periodic call cannot block the SDK's
+// notification goroutine (which holds that lock while routing frames). Per-box
+// leaf locks are the same pattern the rest of the adoption code uses.
+func (c *ACPConn) adoptedTurnStarted() (time.Time, bool) {
+	c.mu.Lock()
+	client := c.client
+	c.mu.Unlock()
+	if client == nil {
+		return time.Time{}, false
+	}
+	for _, box := range client.backgroundTurnsSnapshot() {
+		if started, ok := box.started(); ok {
+			return started, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // terminateStalledBackgroundTurn closes an adopted turn whose agent stopped
 // producing anything.
 //
@@ -185,9 +272,9 @@ func (c *ClawBenchACPClient) adoptBackgroundTurn(acpSessionID, requestID string)
 // conversation to finish a bubble.
 func (c *ClawBenchACPClient) terminateStalledBackgroundTurn(acpSessionID string, turn *backgroundTurn) {
 	c.mu.Lock()
-	cur, ok := c.backgroundTurns[acpSessionID]
+	box, ok := c.backgroundTurns[acpSessionID]
 	route, routed := c.sessionRoutes[acpSessionID]
-	owned := ok && routed && cur == turn && route == turn.route
+	owned := ok && routed && box.Turn() == turn && route == turn.route
 	if owned {
 		// Retire the entry so a late session_end cannot deliver a second
 		// terminal. The ROUTE stays until the consumer releases it.
@@ -223,12 +310,12 @@ func (c *ClawBenchACPClient) beginBackgroundTurn(acpSessionID, requestID string)
 			"acp_sid", acpSessionID, "request_id", requestID)
 		return nil, false
 	}
-	turn := &backgroundTurn{ch: ch, route: ch, requestID: requestID}
+	turn := &backgroundTurn{ch: ch, route: ch, requestID: requestID, started: time.Now()}
 	c.sessionRoutes[acpSessionID] = ch
 	if c.backgroundTurns == nil {
-		c.backgroundTurns = make(map[string]*backgroundTurn)
+		c.backgroundTurns = make(map[string]*adoptedTurnBox)
 	}
-	c.backgroundTurns[acpSessionID] = turn
+	c.backgroundTurns[acpSessionID] = &adoptedTurnBox{box: [1]*backgroundTurn{turn}}
 	c.debouncers[acpSessionID] = newToolCallDebouncer(ch, c.connRef)
 	// Mirror RegisterSession: a tool_call always precedes its permission
 	// request within the same turn, so entries from an earlier turn are dead
@@ -256,7 +343,7 @@ func (c *ClawBenchACPClient) releaseBackgroundRoute(acpSessionID string, turn *b
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cur, ok := c.backgroundTurns[acpSessionID]; ok && cur == turn {
+	if box, ok := c.backgroundTurns[acpSessionID]; ok && box.Turn() == turn {
 		delete(c.backgroundTurns, acpSessionID)
 	}
 	route, routed := c.sessionRoutes[acpSessionID]
@@ -268,6 +355,51 @@ func (c *ClawBenchACPClient) releaseBackgroundRoute(acpSessionID string, turn *b
 		deb.flushAll()
 		delete(c.debouncers, acpSessionID)
 	}
+}
+
+// backgroundTurnsSnapshot copies the per-session turn boxes so the caller can
+// read their leaf locks without holding c.mu.
+func (c *ClawBenchACPClient) backgroundTurnsSnapshot() []*adoptedTurnBox {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*adoptedTurnBox, 0, len(c.backgroundTurns))
+	for _, box := range c.backgroundTurns {
+		out = append(out, box)
+	}
+	return out
+}
+
+// adoptedTurnBox boxes one adopted turn.
+//
+// It exists so the backstop (which polls from its own goroutine) can read the
+// turn's start time under a leaf lock instead of c.mu — taking c.mu on a timer
+// would block the SDK's notification goroutine, which holds that lock while
+// routing frames.
+//
+// Only readers OUTSIDE c.mu (the backstop, via started) take the box's lock;
+// code that already holds c.mu goes straight to the turn through Turn(), which
+// is a plain field read.
+type adoptedTurnBox struct {
+	mu  sync.Mutex
+	box [1]*backgroundTurn
+}
+
+// Turn returns the boxed turn. The pointer is immutable once constructed (the
+// adopt path only runs before it is published), so it needs no lock; the box is
+// still used as the stable identity compared elsewhere.
+func (b *adoptedTurnBox) Turn() *backgroundTurn {
+	return b.box[0]
+}
+
+// started reports when the boxed adopted turn began, or false when the session
+// has no adoption in flight.
+func (b *adoptedTurnBox) started() (time.Time, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.box[0] == nil || b.box[0].started.IsZero() {
+		return time.Time{}, false
+	}
+	return b.box[0].started, true
 }
 
 // backgroundTurnEndWait bounds the fallback that waits for room in a full
@@ -290,7 +422,11 @@ func (c *ClawBenchACPClient) closeBackgroundTurnOnSessionEnd(acpSessionID string
 
 func (c *ClawBenchACPClient) finishBackgroundTurn(acpSessionID, requestID, state, summary string) bool {
 	c.mu.Lock()
-	turn, ok := c.backgroundTurns[acpSessionID]
+	box, ok := c.backgroundTurns[acpSessionID]
+	var turn *backgroundTurn
+	if ok {
+		turn = box.Turn()
+	}
 	route, routed := c.sessionRoutes[acpSessionID]
 	// Ownership check: a user turn may have replaced the route (RegisterSession)
 	// while this background turn was still being consumed. Its session_end must

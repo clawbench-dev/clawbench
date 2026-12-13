@@ -32,6 +32,7 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
+	"clawbench/internal/skill"
 )
 
 // BackendID is the backend/agent id. It is also the BackendSpec.ID, so a fresh
@@ -65,6 +66,13 @@ func init() {
 			// loads it. Getting this wrong in the true direction would leave
 			// the agent with no skills at all.
 			AutoLoadsNativeSkills: false,
+			// This backend DOES ship its own skill tools (skill_list /
+			// skill_read, see internal/agentcore/tools/skill.go). They read a
+			// skill by NAME and ignore the work-dir fence, so the prompt must
+			// point at them rather than at the SKILL.md path — an agent told to
+			// fetch the path with `read` loses every skill the user ticked the
+			// moment the file tools are confined.
+			HostsSkillTools: true,
 			// Legacy SSE is not implemented by our client: it needs a
 			// server-to-client event stream and a separate message endpoint.
 			// Declaring it here disables the option in the settings page instead
@@ -419,6 +427,15 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		HistoryMessageIDs: replay.IDs,
 		SessionID:         req.SessionID,
 		WorkDir:           req.WorkDir,
+		// The skills this agent may use, for skill_list / skill_read. Resolved
+		// from the request's project so a project-scoped skill is visible to the
+		// turn that is actually inside that project.
+		//
+		// This is the same set the injected system-prompt table is built from
+		// (service.AppendSkillsSection), which is what makes the two agree: the
+		// table names them, these tools open them. Deriving it any other way
+		// would let the model be told about a skill it cannot read.
+		Skills: skillLookupFor(agent.ID, req.ProjectPath),
 		// The session mode narrows the agent's grant; it never widens it. An
 		// empty mode (background task, older client) leaves the grant as-is.
 		Policy:         policy,
@@ -437,6 +454,24 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		PriorSummary: req.PriorSummary,
 		Summarize:    summarizer(client, window),
 	}, nil
+}
+
+// skillLookupFor builds the lookup the skill tools read from.
+//
+// It reuses InjectedForProject — the SAME call service.AppendSkillsSection makes
+// for the system-prompt table — so the two cannot disagree: every skill the
+// model is told about is one skill_read can open, and nothing else is reachable.
+//
+// The lookup runs per call rather than being resolved once, so a skill installed
+// or git-synced mid-turn is readable immediately (the registry rescans when a
+// source root changed).
+func skillLookupFor(agentID, projectPath string) tools.SkillLookup {
+	if agentID == "" {
+		return nil
+	}
+	return func() []skill.Skill {
+		return skill.Global().InjectedForProject(agentID, projectPath)
+	}
 }
 
 // summarizer builds the function that compacts older turns.

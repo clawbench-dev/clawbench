@@ -148,6 +148,15 @@ type ProviderEnvSpec struct {
 	// backend's own service to talk to. A provider's Deployment overrides the
 	// default in OwnServiceExtra; empty Deployment keeps the default.
 	OwnServiceEditionEnv string
+	// OwnServiceDeployments lists the editions of the backend's own service a
+	// provider may choose, in display order. "" is the default hosted edition.
+	//
+	// This is display metadata for the account form: the VALUES are the
+	// backend's own (CodeBuddy's internal / ioa / cloudhosted / selfhosted) and
+	// the wire switch is OwnServiceEditionEnv. Declaring the list here means a
+	// second backend with editions does not have to edit a Vue file, and the
+	// form renders whatever the backend declares instead of naming one.
+	OwnServiceDeployments []string
 	// OwnServiceEndpoint marks backends whose own service address is defined by
 	// the customer (CodeBuddy's dedicated / self-hosted editions). Only then may
 	// a private provider carry a BaseURL — the address is handed to the CLI by
@@ -342,6 +351,12 @@ func ProviderEnvSupportedProvider(backendID string, p *Provider) bool {
 	// elsewhere would look fine and fail on the first turn (a rejected token),
 	// so it is refused here.
 	if p.Protocol == ProviderProtocolPrivate && p.Backend != "" && p.Backend != backendID {
+		return false
+	}
+	// A vendor token is the same story from the other side: it was issued for
+	// that backend's service, so a different backend can only use it as a plain
+	// key against an endpoint it was never meant for.
+	if p.Kind == ProviderKindOfficial && p.Backend != "" && p.Backend != backendID {
 		return false
 	}
 	// An own-service provider carrying an address only makes sense where the
@@ -553,6 +568,32 @@ func ProviderSupportsDeployment(backendID string) bool {
 	return ok && spec.OwnServiceEditionEnv != ""
 }
 
+// ProviderDeploymentOption is one edition a backend's own service offers, in
+// the form the settings UI renders. NeedsEndpoint comes from the shared rule
+// (DeploymentNeedsEndpoint) so the client does not repeat it.
+type ProviderDeploymentOption struct {
+	Value         string `json:"value"`
+	NeedsEndpoint bool   `json:"needs_endpoint"`
+}
+
+// ProviderDeployments returns the editions backendID declares, in display
+// order, or nil when it has no edition concept.
+//
+// The list is meaningless without the wire switch, so a spec that lists
+// editions but declares no OwnServiceEditionEnv is treated as having none: a
+// picker whose choice never reaches the process is worse than no picker.
+func ProviderDeployments(backendID string) []ProviderDeploymentOption {
+	spec, ok := providerEnvSpec(backendID)
+	if !ok || spec.OwnServiceEditionEnv == "" || len(spec.OwnServiceDeployments) == 0 {
+		return nil
+	}
+	out := make([]ProviderDeploymentOption, 0, len(spec.OwnServiceDeployments))
+	for _, v := range spec.OwnServiceDeployments {
+		out = append(out, ProviderDeploymentOption{Value: v, NeedsEndpoint: DeploymentNeedsEndpoint(v)})
+	}
+	return out
+}
+
 // ProviderOwnServiceMode reports whether this provider means the backend's own
 // official service: the private protocol, for a backend that declares
 // OwnServiceEnv. That mode bypasses the config-directory writer (whose file
@@ -727,6 +768,21 @@ func SupportedProtocols(backendID string) []string {
 		out = append(out, ProviderProtocolPrivate)
 	}
 	return dedupeSorted(out)
+}
+
+// BackendSupportsCustomProvider reports whether a provider with an address and
+// a key can be bound (a custom provider). A private-only backend (cursor,
+// commandcode, kiro, trae) does not qualify: its address is fixed, and its
+// credential is the official-token source instead. The built-in agent counts
+// because it calls the endpoint itself.
+func BackendSupportsCustomProvider(backendID string) bool {
+	for _, p := range SupportedProtocols(backendID) {
+		if p != ProviderProtocolPrivate {
+			return true
+		}
+	}
+	spec := FindSpecByBackend(backendID)
+	return spec != nil && spec.Builtin
 }
 
 // ProviderMethods lists the delivery channels this backend declares, in a
@@ -1301,6 +1357,9 @@ func selectableProvider(backendID string, spec ProviderEnvSpec, p *Provider) boo
 		// An own-service credential belongs to one backend's service. Only that
 		// backend may use it, and only when the provider names it.
 		return p.Backend != "" && p.Backend == backendID
+	}
+	if p.Kind == ProviderKindOfficial && p.Backend != "" && p.Backend != backendID {
+		return false
 	}
 	if !providerEnvSupportsProtocol(spec, p.Protocol) {
 		return false

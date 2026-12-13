@@ -25,10 +25,43 @@ import (
 // events. The result is an ordinary assistant message in the timeline, so the
 // frontend needs no special case.
 
-// backgroundTurnTimeout bounds an adopted turn. It normally ends on the agent's
-// own session_end frame; this is only the backstop that keeps a missed terminal
-// from leaving a bubble streaming forever. It matches the interactive turn cap.
-const backgroundTurnTimeout = 30 * time.Minute
+// backgroundTurnQuietTimeout bounds an adopted turn by SILENCE, not by age.
+//
+// It used to be a flat 30-minute cap on the whole turn, and that cap ended the
+// turns that were working: a CodeBuddy background drain waiting on a CI pipeline
+// spent 17 minutes inside one tool call and was killed at the cap, mid-work, with
+// "AI response timed out (30 min)" (message 86249).
+//
+// The turn is now ended when it stops producing frames for this long. Every
+// frame either side produces counts, so a long CI wait, a long build or a long
+// model turn all keep it alive; a turn whose agent died mid-tool goes quiet and
+// is closed. A turn running a background task of its own gets the longer
+// allowance below.
+//
+// Budgets measured in silence also stay comparable between environments: part of
+// this window is the agent's own silence tolerance, which is configured on its
+// side and cannot be read from here.
+const backgroundTurnQuietTimeout = 30 * time.Minute
+
+// backgroundTurnQuietTimeoutWithTask relaxes the quiet window while the agent
+// has a background task of its own running. That silence is expected — the
+// agent is deliberately waiting for the task — and the task's result arrives as
+// an unsolicited turn of its own when it finishes. The window is only widened,
+// never removed: a turn whose process died while a task was registered must
+// still be closed.
+const backgroundTurnQuietTimeoutWithTask = 2 * time.Hour
+
+// backgroundTurnBackstopInterval is how often the backstop re-reads the turn's
+// activity. It only decides how late the close is, never whether one happens.
+const backgroundTurnBackstopInterval = 10 * time.Second
+
+// backgroundTurnBackstop reports how overdue an adopted turn is, negative while
+// it is still alive. A var so tests can shrink the window instead of waiting.
+var backgroundTurnBackstop = func(sessionID string) time.Duration {
+	return ai.BackgroundTurnBackstop(
+		sessionID, backgroundTurnQuietTimeout, backgroundTurnQuietTimeoutWithTask,
+	)
+}
 
 // RunBackgroundTurn consumes an agent-initiated turn and writes it into the
 // session timeline.
@@ -91,7 +124,7 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, backgroundTurnTimeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Mirror the interactive terminal path: retire the runner without emitting
 	// its "completed" here, because the terminal block below emits it only when
@@ -107,6 +140,12 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 		SetSessionRunning(claimID, false, true)
 	}
 	defer retire()
+
+	// One goroutine enforces the backstop for this turn; see the constants above.
+	// It runs for the turn's whole lifetime — including the wait for the first
+	// frame, because a turn that never starts is exactly the case the old flat
+	// cap covered.
+	go watchBackgroundTurnBackstop(ctx, sessionID, cancel)
 
 	// Wait for the turn's first frame before creating anything: a turn that
 	// produces nothing at all (the agent announces and closes immediately) must
@@ -183,6 +222,37 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	slog.Info("background turn: finished",
 		"session", sessionID, "msg_id", msgID,
 		"cancel_reason", result.CancelReason, "empty", result.Empty)
+}
+
+// watchBackgroundTurnBackstop cancels the adopted turn once the agent has been
+// silent past the quiet window, and returns when the turn ends for any reason.
+//
+// Cancelling (rather than killing the agent process) is deliberate: the process
+// is shared with the user's conversation. The turn then unwinds through the
+// ordinary cancelled path, so the bubble closes and the session is freed.
+func watchBackgroundTurnBackstop(ctx context.Context, sessionID string, cancel context.CancelFunc) {
+	// Checked often enough that a test-scale window is honored, cheap enough to
+	// ignore: one map lookup and two atomic reads per tick.
+	ticker := time.NewTicker(backgroundTurnBackstopInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			overdue := backgroundTurnBackstop(sessionID)
+			if overdue < 0 {
+				continue
+			}
+			slog.Warn("background turn: no frames past the quiet window, ending it",
+				"session", sessionID,
+				"overdue", overdue.String(),
+				"quiet_window", backgroundTurnQuietTimeout.String(),
+				"quiet_window_with_task", backgroundTurnQuietTimeoutWithTask.String())
+			cancel()
+			return
+		}
+	}
 }
 
 // awaitFirstBackgroundEvent blocks until the adopted turn produces its first

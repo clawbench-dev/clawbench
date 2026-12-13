@@ -289,7 +289,7 @@ describe('MCPSetting', () => {
 // container, and `flex` means different things on each axis. A bare
 // `flex: 1` on the shared `.mcp-input` class therefore collapses the height:
 // in the column container it becomes `flex-basis: 0%` on the VERTICAL axis,
-// which overrides `height: 30px`. Measured in a real browser before the fix:
+// which overrides the explicit height. Measured in a real browser before the fix:
 // computed height 30px, rendered box 17px — the text fields looked shorter
 // than the select next to them.
 //
@@ -320,10 +320,10 @@ describe('MCPSetting layout guard', () => {
     expect(/(^|[\s;])flex\s*:/.test(body), '.mcp-input must not set `flex`').toBe(false)
     expect(/(^|[\s;])flex-basis\s*:/.test(body)).toBe(false)
     // height is the thing being protected. Expressed in design px now, so it
-    // scales with the rest of the UI; the invariant is the 30, not the unit.
+    // scales with the rest of the UI; the invariant is the 24, not the unit.
     expect(
-      /height\s*:\s*calc\(\s*30\s*\*\s*var\(--dp\)\s*\)/.test(body),
-      '.mcp-input must keep a 30 design-px height',
+      /height\s*:\s*calc\(\s*24\s*\*\s*var\(--dp\)\s*\)/.test(body),
+      '.mcp-input must keep a 24 design-px height',
     ).toBe(true)
   })
 

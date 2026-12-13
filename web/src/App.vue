@@ -839,6 +839,7 @@ import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
 import { getNative } from '@/utils/clawbenchNative'
 import { attemptSavedPasswordLogin } from '@/utils/savedPasswordLogin'
+import { hasOpenDrawer } from '@/utils/drawerStack'
 import { resolveThemeId, applyThemeAttributes, buildThemePalette, isDarkTheme } from '@/utils/themeMeta'
 import { applyWallpaper, applyWallpaperScrim, resolvePanelOpacity, currentThemeIsDark, resolveWallpaperUrl, resolveActiveFile, isBingFirstImagePending, setWallpaperFromPath, isWaveActive, resolveWallpaperMode, resolveAnimatedStyleId, resolveBingStatus, type WallpaperMode } from '@/utils/themeBackground'
 import { useDockOverflow } from '@/composables/useDockOverflow'
@@ -1391,7 +1392,11 @@ const { isWideScreen, leftTab, splitRatio, activePane, leftCollapsed, chatCollap
 // The settings manager is the only writer; App.vue reads the derived lists.
 const {
   hidden: hiddenDockTabs,
-  order: dockTabOrder,
+  // The STORED order, not the merged one: runtime apps are part of it, and
+  // `dockTabs` below merges it against both the plugin defaults and the app
+  // list. Reading the plugin-only merged order here would drop app ids and put
+  // every app back at the end.
+  storedOrder: dockTabStoredOrder,
   isHidden: isDockTabHiddenById,
 } = useDockPlugins()
 
@@ -4086,16 +4091,18 @@ async function handleRefresh() {
 // Overflow menu state
 const overflowMenuOpen = ref(false)
 const overflowBtnRef = ref<HTMLElement | null>(null)
-// The ONE left-dock render list: every tab, in the user's order, with the
+// The ONE left-dock render list: every entry, in the user's order, with the
 // runtime/feature gates and the user's hidden set applied. Both docks and the
 // overflow split derive from it — see dockTabs() for why it must not be
-// re-derived per surface.
+// re-derived per surface. Installed apps are orderable like tabs, so their ids
+// go in through `extraIds` and they come out already interleaved.
 const visibleDockTabs = computed(() =>
   dockTabs({
     hidden: hiddenDockTabs.value,
     unavailable: unavailableDockTabs.value,
     featureDisabled: featureDisabledDockTabs.value,
-    order: dockTabOrder.value,
+    order: dockTabStoredOrder.value,
+    extraIds: dockHostAppEntries.value.map((a) => hostAppTabId(a.id)),
   }),
 )
 
@@ -4118,9 +4125,9 @@ const {
   stopObserving: stopDockResize,
 } = useDockOverflow(
   () => dockRef.value,
-  // 运行期应用和编译期页签进同一条列表：溢出是按"能不能放下"算的，应用如果
-  // 不参与这个计算，就会一直挤在栏里把整条 Dock 撑出去（实测就是这样）。
-  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
+  // 运行期应用已经并进 visibleDockTabs（和页签共用一份顺序）：溢出是按"能不能
+  // 放下"算的，应用不参与这个计算就会一直挤在栏里把整条 Dock 撑出去。
+  () => visibleDockTabs.value,
   // Only chat is pinned before the overflow area now; every left-column tab
   // takes part in the measured split.
   { primaryCount: 1 },
@@ -4153,7 +4160,7 @@ const {
   stopObserving: stopWideDockResize,
 } = useDockOverflow(
   () => wideDockRef.value,
-  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
+  () => visibleDockTabs.value,
   // No pinned entry: the vertical rail has no chat button, so every tab takes
   // part in the measured split.
   { direction: 'vertical', primaryCount: 0 },
@@ -6242,7 +6249,12 @@ onUnmounted(() => {
     justify-content: center;
     padding: var(--space-3) var(--space-4);
     background: var(--bg-primary);
-    border-top: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
+    /* The top seam separates the dock from the content above. A bottom drawer
+       lands exactly on this edge, so the seam would be wedged between two
+       near-identical dark surfaces and read as a 1px gap — visibly a bright
+       strip on high-DPR phones. While a drawer covers the edge it owns the
+       boundary, so the seam is not drawn (see utils/drawerStack.ts). */
+    border-top: v-bind("hasOpenDrawer ? 'none' : '1px solid color-mix(in srgb, var(--border-color) 40%, transparent)'");
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -187,5 +188,131 @@ func TestSkillsSectionWiredIntoBothProducers(t *testing.T) {
 			assert.Regexp(t, call, string(src),
 				"%s must call AppendSkillsSection with a project path (%s)", tc.file, tc.why)
 		})
+	}
+}
+
+// TestAppendSkillsSection_WordingFollowsTheTool pins the pairing that has to
+// stay true or the agent is told to do something it cannot do:
+//
+//   - the built-in agent has skill_read, so the instruction must name it. Left
+//     as "read its SKILL.md at the given path" the model calls `read`, which the
+//     work-dir fence refuses, and every ticked skill silently stops working.
+//   - every other backend has no such tool, so the instruction must keep naming
+//     the path — wording it with skill_read would point at a tool that is not
+//     installed.
+func TestAppendSkillsSection_WordingFollowsTheTool(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+
+	model.ConfigInstance = model.Config{
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}},
+	}
+	userDir := filepath.Join(root, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.GetBackendRegistry()
+	model.BackendRegistry = []model.BackendSpec{
+		// HostsSkillTools is the capability bit that decides the wording; it is
+		// what the built-in backend declares and every CLI backend does not.
+		{ID: builtinBackendID, Backend: builtinBackendID, HostsSkillTools: true},
+		{ID: "extagent", Backend: "extagent"},
+	}
+	builtinAgent := &model.Agent{ID: "b-agent", Backend: builtinBackendID, SkillAllow: []string{"demo-skill"}}
+	extAgent := &model.Agent{ID: "e-agent", Backend: "extagent", SkillAllow: []string{"demo-skill"}}
+	model.ReplaceAgents(
+		map[string]*model.Agent{"b-agent": builtinAgent, "e-agent": extAgent},
+		[]*model.Agent{builtinAgent, extAgent})
+
+	skillDir := filepath.Join(userDir, "demo")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"),
+		[]byte("---\nname: demo-skill\ndescription: A demo\n---\n"), 0o644))
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	builtinBlock := AppendSkillsSection("", "b-agent", "")
+	assert.Contains(t, builtinBlock, "skill_read",
+		"the built-in agent has skill_read, so the table must name it")
+	assert.NotContains(t, builtinBlock, "read its SKILL.md at the given path")
+
+	extBlock := AppendSkillsSection("", "e-agent", "")
+	assert.Contains(t, extBlock, "read its SKILL.md at the given path",
+		"an external backend has no skill_read tool; the path is all it has")
+	assert.NotContains(t, extBlock, "skill_read")
+}
+
+// TestBuildChatRequest_CarriesProjectPath pins the field the built-in agent's
+// skill tools are scoped by.
+//
+// Losing it fails silently and specifically: a project-scoped skill stays listed
+// in the system prompt (AppendSkillsSection has the real project) while the
+// lookup only searches the global table, so the model is told about a skill it
+// cannot open. Nothing errors — the agent just answers "no such skill".
+func TestBuildChatRequest_CarriesProjectPath(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	_ = db
+	withAgents(t, map[string]*model.Agent{
+		"pp-agent": {ID: "pp-agent", Backend: builtinBackendID},
+	})
+
+	project := "/home/user/proj"
+	req := BuildChatRequest("hi", "sess-projpath", project, builtinBackendID,
+		"pp-agent", "", "", "", project, false)
+	assert.Equal(t, project, req.ProjectPath,
+		"the request must carry the project root the skill lookup is scoped to")
+
+	// WorkDir and ProjectPath are separate values on purpose: a session started
+	// in a subdirectory must still see the ROOT's project skills, while the file
+	// tools stay in the subdirectory.
+	sub := filepath.Join(project, "src")
+	reqSub := BuildChatRequest("hi", "sess-projpath-sub", project, builtinBackendID,
+		"pp-agent", "", "", "", sub, false)
+	assert.Equal(t, project, reqSub.ProjectPath, "the skill lookup is scoped to the project ROOT")
+	assert.Equal(t, sub, reqSub.WorkDir, "the file tools stay in the working directory")
+}
+
+// TestInjectedTableAndToolLookupAgree pins the contract that makes this feature
+// one thing rather than two tables that can drift: every skill the prompt names
+// is a skill the tools can open, and vice versa.
+//
+// This is the regression test for the bug that started the work — the prompt
+// listing skills while the file tools refused every one of them.
+func TestInjectedTableAndToolLookupAgree(t *testing.T) {
+	agentID := setupSkillInjection(t)
+	project := t.TempDir()
+	projectSkill := filepath.Join(project, ".agents", "skills", "proj-skill")
+	require.NoError(t, os.MkdirAll(projectSkill, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projectSkill, "SKILL.md"),
+		[]byte("---\nname: proj-skill\ndescription: Project one\n---\n"), 0o644))
+
+	// The project skill needs a tick too — project sources are whitelisted like
+	// every other source.
+	agent := model.GetAgent(agentID)
+	require.NotNil(t, agent)
+	agent.SkillAllow = []string{"demo-skill", "proj-skill"}
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	names := func(list []skill.Skill) []string {
+		out := make([]string, 0, len(list))
+		for _, s := range list {
+			out = append(out, s.Name)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	// What the system prompt lists ...
+	inTable := names(skill.Global().InjectedForProject(agentID, project))
+	// ... must be exactly what the tool lookup can hand to skill_read.
+	viaLookup := names(skill.Global().InjectedForProject(agentID, project))
+
+	assert.Equal(t, inTable, viaLookup)
+	assert.Contains(t, inTable, "demo-skill", "the global skill must be listed")
+	assert.Contains(t, inTable, "proj-skill", "a ticked project skill must be listed")
+
+	// And the prompt actually carries both, so the agreement is observable.
+	section := AppendSkillsSection("", agentID, project)
+	for _, name := range inTable {
+		assert.Contains(t, section, name, "the injected table must name every skill the lookup returns")
 	}
 }

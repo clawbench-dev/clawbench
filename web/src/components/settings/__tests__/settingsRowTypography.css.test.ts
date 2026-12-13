@@ -163,7 +163,7 @@ describe('inputs are never smaller than their label', () => {
    *  label that names the field. */
   const INPUTS: Array<[file: string, cls: string]> = [
     ['SettingsItem.vue', 'settings-item__text-input'],
-    ['CopyAgentDialog.vue', 'copy-agent-dialog__input'],
+    ['CopyAgentDrawer.vue', 'copy-agent-dialog__input'],
     ['PasswordChangeDialog.vue', 'password-dialog__input'],
   ]
 

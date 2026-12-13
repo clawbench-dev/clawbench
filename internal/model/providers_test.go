@@ -293,3 +293,18 @@ func TestDeploymentNeedsEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// The kind separates a user-configured service from the backend's own token.
+// Legacy rows (empty kind) must normalize to custom so they keep working.
+func TestProviderKindNormalization(t *testing.T) {
+	p := Provider{Name: "Legacy", Protocol: ProviderProtocolAnthropic}.Normalized()
+	if p.Kind != ProviderKindCustom {
+		t.Fatalf("empty kind normalized to %q, want %q", p.Kind, ProviderKindCustom)
+	}
+	if !ValidProviderKind(ProviderKindOfficial) || !ValidProviderKind(ProviderKindCustom) || !ValidProviderKind("") {
+		t.Fatal("the two declared kinds and the empty legacy value must be valid")
+	}
+	if ValidProviderKind("bogus") {
+		t.Fatal("an unknown kind must be rejected")
+	}
+}

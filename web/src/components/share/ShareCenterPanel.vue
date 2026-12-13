@@ -903,9 +903,10 @@ watch(
   width: 100%;
 }
 
-/* The shared .fbtn pill, sized for an inline action row rather than a footer. */
+/* The shared .fbtn pill, sized for an inline action row rather than a footer.
+   Height is NOT restated: it is the shared control height (24dp), and a local
+   copy would silently keep the old size after the next density change. */
 .share-actions :deep(.fbtn) {
-  height: calc(30 * var(--dp));
   font-size: var(--font-size-sm);
 }
 </style>

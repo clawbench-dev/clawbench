@@ -7,7 +7,7 @@
 
 const backendDisplayNames: Record<string, string> = {
   claude: 'Claude',
-  codebuddy: 'Codebuddy',
+  codebuddy: 'CodeBuddy',
   opencode: 'OpenCode',
   codex: 'Codex',
   qoder: 'Qoder',
@@ -15,6 +15,7 @@ const backendDisplayNames: Record<string, string> = {
   kimi: 'Kimi',
   mimo: 'MiMo-Code',
   pi: 'Pi',
+  omp: 'OMP',
   dsh: 'DeepSeek Harness',
   grok: 'Grok',
   antigravity: 'Antigravity',

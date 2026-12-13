@@ -396,7 +396,7 @@ const SIZE_ALIASES: Record<string, string> = {
  *
  * Sizes are no longer bare `px` — they are `calc(N * var(--dp))` so the control
  * scales with the root font size. The invariant this file protects is the
- * design size (a 44×26 switch, a 100px slider, a 30px field), which must hold
+ * design size (a 32×18 switch, a 100px slider, a 24px field), which must hold
  * whatever expression wraps it. Accepts both spellings so a deliberately
  * literal value (a pill radius, a hairline) can be asserted the same way.
  *
@@ -457,7 +457,7 @@ function declaresProp(decls: string, prop: string): boolean {
 const SHARED_CONTROLS = [
   'settings-item__switch',
   'settings-item__switch-track',
-  // The `<input>` is the 0x0 transparent proxy behind the 44x26 track: a scoped
+  // The `<input>` is the 0x0 transparent proxy behind the 32x18 track: a scoped
   // `width: 44px` there silently grows the click target without moving the
   // visual, so it is a shape this sheet owns too. It is in the list for the
   // OTHER reason as well: it wears the shared switch's name, so the proportion
@@ -595,16 +595,16 @@ describe('settings controls are defined once, globally', () => {
 })
 
 describe('settings controls are sized to the .fbtn control height', () => {
-  it('the switch is 44x26 with a 22px thumb travelling 18px', () => {
+  it('the switch is 32x18 with a 14px thumb travelling 14px', () => {
     const sw = baseRule(componentsCss, 'settings-item__switch')!
-    expect(px(sw, 'width')).toBe(44)
-    expect(px(sw, 'height')).toBe(26)
+    expect(px(sw, 'width')).toBe(32)
+    expect(px(sw, 'height')).toBe(18)
 
     const thumb = componentsCss.match(
       /\.settings-item__switch-track::after\s*\{([^}]*)\}/,
     )![1]
-    expect(px(thumb, 'width')).toBe(22)
-    expect(px(thumb, 'height')).toBe(22)
+    expect(px(thumb, 'width')).toBe(14)
+    expect(px(thumb, 'height')).toBe(14)
     // Travel must match width - thumb - 2*gap, or the knob over/undershoots.
     // The offset is a --dp multiple now, so read the design number out of it.
     const checked = componentsCss.match(
@@ -614,15 +614,15 @@ describe('settings controls are sized to the .fbtn control height', () => {
       checked.match(/translateX\(calc\((-?[\d.]+) \* var\(--dp\)\)\)/)?.[1]
       ?? checked.match(/translateX\((-?[\d.]+)px\)/)?.[1],
     )
-    expect(travel).toBe(44 - 22 - 2 * 2)
+    expect(travel).toBe(32 - 14 - 2 * 2)
   })
 
   it('the slider is 100px wide', () => {
     expect(px(baseRule(componentsCss, 'settings-item__slider')!, 'width')).toBe(100)
   })
 
-  it('inputs are 30px tall and stay RECTANGULAR, not pill-shaped', () => {
-    // 30px matches the .fbtn button height; --radius-sm keeps a field visually
+  it('inputs are 24px tall and stay RECTANGULAR, not pill-shaped', () => {
+    // 24px matches the .fbtn button height; --radius-sm keeps a field visually
     // distinct from a clickable pill button. Inputs are single-definition (they
     // were never duplicated), so they live in the component, not the shared
     // sheet — this asserts the size wherever they are declared.
@@ -630,7 +630,7 @@ describe('settings controls are sized to the .fbtn control height', () => {
       baseRule(componentsCss, 'settings-item__number-input') ??
       baseRule(styleBlocks(readWebFile(`${SETTINGS_DIR}/SettingsItem.vue`)), 'settings-item__number-input')
     expect(input, 'the number-input rule must exist').not.toBeNull()
-    expect(px(input!, 'height')).toBe(30)
+    expect(px(input!, 'height')).toBe(24)
     expect(input!).toContain('border-radius: var(--radius-sm);')
     expect(input!, 'an input must not use the pill radius').not.toContain('--radius-full')
   })
@@ -788,14 +788,13 @@ describe('native tick boxes are sized once, in the shared sheet', () => {
     ).toEqual([])
   })
 
-  it('.settings-item__choice is 18dp, flush at margin 0, themed accent', () => {
-    // 18 is the size the repo already uses everywhere else
-    // (ProviderModelsPicker / SettingsItem / GroupMemberPanel /
-    // EnterpriseLoginSetting). The UA default was 13px — nobody chose it.
+  it('.settings-item__choice is 16dp, flush at margin 0, themed accent', () => {
+    // 16 sits level with the 24dp pill and the 32x18 switch. The UA default was
+    // 13px — nobody chose it — and the old shared size was 18.
     const rule = baseRule(componentsCss, 'settings-item__choice')
     expect(rule, `.settings-item__choice must exist in ${SHARED_CSS}`).not.toBeNull()
-    expect(px(rule!, 'width')).toBe(18)
-    expect(px(rule!, 'height')).toBe(18)
+    expect(px(rule!, 'width')).toBe(16)
+    expect(px(rule!, 'height')).toBe(16)
     // Native ticks carry ~3px of UA margin; leaving it in is what made rows
     // drift against their neighbours.
     expect(rule!).toMatch(/(?:^|;)\s*margin:\s*0\s*;/)
@@ -880,8 +879,8 @@ describe('native tick boxes are sized once, in the shared sheet', () => {
     }
     expect(
       offenders,
-      `a native tick/radio must wear .settings-item__choice (18dp box) or ` +
-        `.settings-item__switch-input (44x26 switch). Unclassed, it is the 13px UA default ` +
+      `a native tick/radio must wear .settings-item__choice (16dp box) or ` +
+        `.settings-item__switch-input (32x18 switch). Unclassed, it is the 13px UA default ` +
         `with ~3px of UA margin, and it drifts against every control around it:\n${offenders.join('\n')}`,
     ).toEqual([])
   })
@@ -893,7 +892,7 @@ describe('native tick boxes are sized once, in the shared sheet', () => {
    * it away. Proportions are read from the shared sheet, so this stays right if
    * the switch is ever resized.
    *
-   * Only the SWITCH is shape-matched. An 18dp square is not evidence of a
+   * Only the SWITCH is shape-matched. A 16dp square is not evidence of a
    * checkbox: this repo has four legitimate 18dp squares that are not controls
    * (`.models-check` and `.theme-picker-cell-check` draw a tick, `.vp-slot-index`
    * is a numbered badge, `.appcenter-toggle-icon` is an icon — an `<img>`), and

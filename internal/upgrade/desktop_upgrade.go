@@ -116,12 +116,12 @@ type DesktopLatestResult struct {
 	// server is a dev build with no matching release (Downloads is then empty).
 	Tag string `json:"tag"`
 	// ClientVersion is the version of the desktop package these URLs actually
-	// ship. It equals Version for an ordinary release, and the previous
-	// release's version when this release reused that build untouched (see
-	// release.yml's client-guard job). The installer keys the side-by-side
-	// install directory off it: installing a v0.129 app under app-0.130 makes
-	// app.getVersion() disagree with the pointer, and the startup handoff then
-	// deletes the pointer, silently reverting the upgrade.
+	// ship. Every release rebuilds the clients, so it always equals Version;
+	// the field stays on the wire because installed shells read it and name the
+	// side-by-side install directory after it (a missing value falls back to
+	// Version in the shell). Naming a directory for a different version than
+	// the app reports makes the startup handoff delete the pointer and silently
+	// revert the upgrade.
 	ClientVersion string `json:"clientVersion"`
 	// Protocol is the client/server compatibility number (see
 	// internal/version/client_protocol.txt). The desktop gate compares it with
@@ -162,7 +162,7 @@ func FetchDesktopLatest() (*DesktopLatestResult, error) {
 	res := &DesktopLatestResult{
 		Version:       v,
 		Tag:           tag,
-		ClientVersion: version.GetClientBuildVersion(),
+		ClientVersion: version.Get(),
 		Protocol:      version.ClientProtocol,
 		Downloads:     map[string][]string{},
 	}

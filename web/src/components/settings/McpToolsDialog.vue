@@ -1,10 +1,10 @@
 <template>
-  <ModalDialog
+  <BottomSheet
     :open="open"
     :title="t('settings.items.mcpToolsTitle')"
     size="narrow"
-    :z-index="2600"
-    full-height
+    maximized
+    auto
     @close="emit('close')"
   >
     <div class="mcp-tools">
@@ -89,14 +89,14 @@
         {{ t('common.save') }}
       </button>
     </template>
-  </ModalDialog>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
-import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import { useMcpTools, type McpTool, type McpToolGroup } from '@/composables/useMcpTools'
 import '@/assets/modal-footer-btn.css'
 

@@ -45,6 +45,7 @@ type providerResponse struct {
 	WireAPI      string   `json:"wireApi"`
 	Deployment   string   `json:"deployment,omitempty"`
 	Backend      string   `json:"backend,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
 	HasKey       bool     `json:"hasKey"`
 	AgentCount   int      `json:"agentCount"`
 	Agents       []string `json:"agents,omitempty"`
@@ -73,6 +74,7 @@ func toProviderResponse(p *model.Provider, usage map[int64]int, agents []string)
 		WireAPI:      p.WireAPI,
 		Deployment:   p.Deployment,
 		Backend:      p.Backend,
+		Kind:         p.Kind,
 		HasKey:       p.APIKey != "",
 		AgentCount:   usage[p.ID],
 		Agents:       agents,
@@ -130,6 +132,7 @@ type providerCreateRequest struct {
 	WireAPI      string   `json:"wireApi"`
 	Deployment   string   `json:"deployment"`
 	Backend      string   `json:"backend"`
+	Kind         string   `json:"kind"`
 }
 
 func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +152,7 @@ func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
 		WireAPI:      req.WireAPI,
 		Deployment:   req.Deployment,
 		Backend:      req.Backend,
+		Kind:         req.Kind,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -233,6 +237,7 @@ type providerUpdateRequest struct {
 	WireAPI      *string   `json:"wireApi"`
 	Deployment   *string   `json:"deployment"`
 	Backend      *string   `json:"backend"`
+	Kind         *string   `json:"kind"`
 	ClearAPIKey  bool      `json:"clearApiKey"`
 }
 
@@ -253,6 +258,7 @@ func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 		WireAPI:      req.WireAPI,
 		Deployment:   req.Deployment,
 		Backend:      req.Backend,
+		Kind:         req.Kind,
 		ClearAPIKey:  req.ClearAPIKey,
 	})
 	if err != nil {

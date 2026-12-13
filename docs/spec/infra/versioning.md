@@ -59,7 +59,7 @@ CI 构建的就是 release tag，distance 本就是 0，所以两条路径在 re
 
 必须用 `git tag --sort=-v:refname`（版本序）。**字典序会把 `v0.99.1` 排在 `v0.100.0` 之后**，让前者拿到更大的 versionCode。
 
-**只认本体标签**：Go 子模块的 SDK 用 `sdk/go/vX.Y.Z` 打标签，同样是 `v` 开头。`git describe` 只看"最近的标签"不分前缀，SDK 标签一旦落在本体标签之后的提交上，版本号就会变成 `sdk/go/v0.149.0-64-g…`，构建、发布与 Android 的 versionName 一起错。因此所有取版本的地方都带 `--match 'v[0-9]*'`（`build.sh`、两个工作流、`android/app/build.gradle`、`desktop` 的打包脚本）；`version-code.sh` 本来就带。
+**只认本体标签**：`git describe` 只看"最近的标签"不分前缀，一旦有别的 `v` 开头的标签（Go 子模块的 `sdk/go/vX.Y.Z` 曾是这样一个，2026-12-16 已随 Go SDK 删除）落在本体标签之后的提交上，版本号就会变成 `sdk/go/v0.149.0-64-g…`，构建、发布与 Android 的 versionName 一起错。因此所有取版本的地方都带 `--match 'v[0-9]*'`（`build.sh`、两个工作流、`android/app/build.gradle`、`desktop` 的打包脚本）；`version-code.sh` 本来就带。这条限定与 SDK 是否存在无关，留着防下一个子模块标签。
 
 ### 失败行为
 
@@ -159,17 +159,17 @@ versionName 参与的下游判断：
   - **Android**：`VersionCompare.shouldShowMismatch(app, server, clientProtocol, serverProtocol)`；**桌面端**：`desktop/src/shared/version.ts` 的 `shouldGateClient`，`evaluateGate` 据此决定是否抬遮罩，未打包的开发壳仍豁免。
   - 三端版本比较语义仍同源：`internal/version/compare.go`、`web/src/utils/version.ts`、`android/.../VersionCompare.java`、`desktop/src/shared/version.ts`（仅用于老版本回退与文案方向）。
 
-## 客户端产物复用（release 不再每次都编客户端）
+## 客户端构建与协议号（release 每次都编客户端）
 
-APK 与桌面端都是薄壳（Web UI 由服务端下发），一次普通发布两者都没变。`release.yml` 的 `client-guard` job（`scripts/lib/client-guard.mjs`）因此决定「编还是搬」：
+APK 与桌面端都是薄壳（Web UI 由服务端下发），但它们**每次发布都重新编译**。复用上一个 Release 的产物只省下约 2 分钟，而那段时间从来不在关键路径上（npm 镜像同步比客户端 job 晚十分钟以上结束）；代价是版本号说假话（v0.154.0 的 APK 装出来是 0.153）和两次发错包（v0.152.0、v0.153.0 的「瘦包」里带着服务端）。
 
-- 比较上一个 release tag 与本次 tag：`android/`、`desktop/` 任一有改动 → 该客户端重编；都没动 → **复用上个 Release 的产物**：下载 → 改名挂到新 Release → 同名 artifact 交给下游（Go 二进制照常 embed APK，`/api/apk` 不受影响）。
-- **协议号 +1 → 两端都重编**（号码编进壳里，旧壳按定义不兼容）。
-- **上一个 release 还不认识协议号 → 两端都重编**。否则老壳仍按版本比较，会「下载 → 仍不匹配 → 再下载」死循环。
-- **复用失败**（资产缺失 / 下载损坏）→ 回退成真编译，不让 release 静默缺件。
+`release.yml` 的 `client-guard` job（`scripts/lib/client-guard.mjs`）只负责**协议号纪律**：
+
 - **契约文件改坏了但协议号没变 → release 直接失败**。契约文件清单在 `client-guard.mjs` 的 `CONTRACT_PATHS`（共享桥接接口、`/api/health` handler、桌面 preload、Android 桥）。宁可卡一次发布，也不发出一对互不兼容的客户端与服务端。
   - **唯一例外是共享桥接接口可以「只增不改」**（`web/src/utils/clawbenchNative.ts`）：老壳没有新方法，页面用 `?.` 降级即可。`bridgeBreakingChanges` 只在**删掉成员**、**把可选成员改成必选**、**新增必选成员**时判为破坏；返回类型放宽（`Promise<void>` → `void | Promise<void>`）不算——调用方本来就在 `await`。接口解析不出来时按破坏处理（失败要吵，不能静默放行）。其余契约文件仍是「碰了就要求 +1」。
-- 桌面端 `/api/desktop/latest` 因此新增 `clientVersion`：复用发布时它是被复用那个构建的版本，安装目录按它命名。用服务端版本命名会让 `app.getVersion()` 与指针版本不一致，启动交接随即删掉指针并静默回退升级。
+- 协议号本身是 `internal/version/client_protocol.txt`，编进每个壳；客户端判定兼容性用它而不是版本号（见 [Android](../client/android-integration.md) / [桌面端](../client/desktop-client.md)）。
+- APK 构建完会回读 `aapt2 dump badging` 的 `versionName`，必须等于本次 tag，否则 release 失败——版本号只由编译期决定，文件名不作数。
+- `/api/desktop/latest` 的 `clientVersion` 现在恒等于本次发布的版本（`version.Get()`）。字段保留是因为老壳会读它并按它命名侧装目录，缺失时才回落到 `version`。
 
 
 ## 发布资产文件名

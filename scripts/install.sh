@@ -111,10 +111,10 @@ uninstall() {
     if rm -rf "$CLAWBENCH_HOME" 2>/dev/null; then
       ok "已删除安装目录 $CLAWBENCH_HOME"
     else
-      warn "删不掉 $CLAWBENCH_HOME，请手动执行：rm -rf \"$CLAWBENCH_HOME\""
+      warn "删不掉 ${CLAWBENCH_HOME}，请手动执行：rm -rf \"$CLAWBENCH_HOME\""
     fi
   else
-    info "安装目录不存在（$CLAWBENCH_HOME），跳过"
+    info "安装目录不存在（${CLAWBENCH_HOME}），跳过"
   fi
 
   # 只删我们自己写的那个标记块（开始行、两行说明/export、结束行），rc 里的
@@ -156,7 +156,7 @@ uninstall() {
       if printf '%s\n' "$filtered" >"$rc" 2>/dev/null; then
         ok "已从 $rc 移除 PATH 标记块"
       else
-        warn "改不了 $rc，请手动删除其中 >>> clawbench installer >>> 到 <<< clawbench installer <<< 之间的内容"
+        warn "改不了 ${rc}，请手动删除其中 >>> clawbench installer >>> 到 <<< clawbench installer <<< 之间的内容"
       fi
     else
       warn "读取 $rc 失败，请手动删除其中 >>> clawbench installer >>> 到 <<< clawbench installer <<< 之间的内容"
@@ -169,7 +169,7 @@ uninstall() {
   # 绝对路径；npm 自己在 install 时会尝试删它，但那只在包还在的时候就生效了。
   local npm_link="$HOME/.npm/_lib/node_modules/$NPM_PACKAGE"
   if [ -L "$npm_link" ]; then
-    rm -f "$npm_link" 2>/dev/null || warn "删不掉 $npm_link，可以手动删除"
+    rm -f "$npm_link" 2>/dev/null || warn "删不掉 ${npm_link}，可以手动删除"
   fi
 
   cat <<EOF
@@ -374,7 +374,7 @@ NODE_READY=0
 
 if [ -x "$NODE_DIR/bin/node" ]; then
   if bundled_version="$(node -v 2>&1)"; then
-    info "已有本脚本装的 Node.js $bundled_version，直接使用"
+    info "已有本脚本装的 Node.js ${bundled_version}，直接使用"
     NODE_READY=1
   else
     node_runtime_error "$bundled_version"
@@ -384,10 +384,10 @@ elif command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   # 下面的分支会当成「没有可用的 Node」另装一份，所以不需要它的 stderr。
   current="$(node -v 2>/dev/null || echo '')"
   if [ "$(major_of "$current")" -ge "$NODE_MIN_MAJOR" ]; then
-    ok "已安装 Node.js $current，直接使用"
+    ok "已安装 Node.js ${current}，直接使用"
     NODE_READY=1
   else
-    info "已安装 Node.js $current，低于 $NODE_MIN_MAJOR，另装一份"
+    info "已安装 Node.js ${current}，低于 ${NODE_MIN_MAJOR}，另装一份"
   fi
 fi
 
@@ -414,7 +414,7 @@ if [ "$NODE_READY" = 0 ]; then
   # 目录名和文件名都带 v（index.json 里的 "version" 也带，但 pick_latest_lts
   # 去掉过前缀，所以这里必须补回来）。少了这个 v 两个源都是 404。
   file="node-v$version-$OS-$ARCH.tar.gz"
-  info "下载 Node.js $version（$OS-$ARCH）"
+  info "下载 Node.js ${version}（$OS-${ARCH}）"
 
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp" "$index_file"' EXIT
@@ -491,7 +491,7 @@ npm install -g "$NPM_SPEC" \
   --no-audit
 
 CLAWBENCH_BIN="$NPM_PREFIX/bin/clawbench"
-[ -x "$CLAWBENCH_BIN" ] || die "npm 跑完了但没找到 $CLAWBENCH_BIN，请把上面的输出发出来"
+[ -x "$CLAWBENCH_BIN" ] || die "npm 跑完了但没找到 ${CLAWBENCH_BIN}，请把上面的输出发出来"
 
 export PATH="$NPM_PREFIX/bin:$PATH"
 # stderr 必须一起收：平台包缺失、动态库缺失时，真正的原因（"Cannot find module
@@ -532,7 +532,7 @@ dir_writable() {
 }
 
 if [ -f "$RC" ] && grep -qF "$RC_MARKER" "$RC" 2>/dev/null; then
-  info "PATH 已经配置过（$RC）"
+  info "PATH 已经配置过（${RC}）"
 elif { [ -e "$RC" ] && [ -w "$RC" ]; } || { [ ! -e "$RC" ] && dir_writable "$(dirname "$RC")"; }; then
   if {
     printf '\n# %s\n' "$RC_MARKER"
@@ -542,11 +542,11 @@ elif { [ -e "$RC" ] && [ -w "$RC" ]; } || { [ ! -e "$RC" ] && dir_writable "$(di
   } >>"$RC" 2>/dev/null; then
     ok "已写入 $RC"
   else
-    warn "写不进 $RC（权限或只读文件系统），请手动把下面这行加到 $RC："
+    warn "写不进 ${RC}（权限或只读文件系统），请手动把下面这行加到 ${RC}："
     printf '\n    %s\n\n' "$MANUAL_PATH_LINE" >&2
   fi
 else
-  warn "$RC 不可写（权限或只读文件系统），没有改它。请手动把下面这行加到 $RC："
+  warn "$RC 不可写（权限或只读文件系统），没有改它。请手动把下面这行加到 ${RC}："
   printf '\n    %s\n\n' "$MANUAL_PATH_LINE" >&2
 fi
 

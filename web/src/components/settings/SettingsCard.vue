@@ -42,7 +42,7 @@ defineProps<{
   gap: var(--space-3);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-  padding: calc(5 * var(--dp)) var(--space-7);
+  padding: calc(4 * var(--dp)) var(--space-7);
   text-transform: uppercase;
   letter-spacing: calc(0.5 * var(--dp));
   font-weight: var(--font-weight-medium);
@@ -64,10 +64,12 @@ defineProps<{
   flex-shrink: 0;
 }
 
-/* Inside the card, items become transparent rows with an inset divider */
+/* Inside the card, items become transparent rows with an inset divider.
+   5dp vertical padding + the 24dp control = a 34dp row; the 30dp baseline
+   this used to match was the pill height, so the padding shrinks with it. */
 .settings-card__body :deep(.settings-item) {
   background: transparent;
-  padding: var(--space-4) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-7);
 }
 .settings-card__body :deep(.settings-item::after) {
   left: calc(16 * var(--dp));

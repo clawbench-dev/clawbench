@@ -1,0 +1,154 @@
+/*
+ * Row primitives for 功能编排 (settings → 功能编排).
+ *
+ * The page draws two groups and each row lives in a child component, so the
+ * markup and the CSS must have one source: `DockFeatureRow.vue` and the
+ * runtime-app row in `DockPluginSetting.vue` share these rules. Scoped styles
+ * cannot cross that boundary, hence a shared, unscoped file — same pattern as
+ * `meeting-form.css` for the meeting forms.
+ *
+ * Class names are page-specific (`plugin-*`), so nothing leaks into other
+ * surfaces.
+ */
+
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-7);
+  position: relative;
+}
+
+.plugin-row.is-busy {
+  opacity: var(--opacity-muted);
+}
+
+.plugin-row + .plugin-row {
+  border-top: 0.5px solid var(--border-color);
+}
+
+.plugin-drag-handle {
+  flex-shrink: 0;
+  /* Fixed width (the icon's own size) so every row's icon stays aligned. */
+  width: var(--icon-size-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.plugin-drag-handle:active {
+  cursor: grabbing;
+}
+
+/* 没有页签的行没有槽位，拖它只会被弹回，所以占位而不是手柄：宽度照旧，
+   否则同一列里图标会错位。 */
+.plugin-drag-handle--placeholder,
+.plugin-drag-handle--placeholder:active {
+  cursor: default;
+}
+
+.plugin-row__main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plugin-row__icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.plugin-row.is-hidden .plugin-row__icon,
+.plugin-row.is-hidden .plugin-row__name {
+  opacity: var(--opacity-muted);
+}
+
+.plugin-row__text {
+  min-width: 0;
+}
+
+.plugin-row__title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.plugin-row__name {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.plugin-row__desc {
+  margin-top: calc(1 * var(--dp));
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+/* Why this row cannot be used here. Same muted tone as the description: it is
+   an explanation, not an error. */
+.plugin-row__reason {
+  margin-top: calc(2 * var(--dp));
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.plugin-chip {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+/* 仅后台标记。不是警告，只是说明"开关在这儿、左栏没有它"，所以用描边而不是
+   第二种底色，抢眼会被读成一个问题。 */
+.plugin-chip--backend-chip {
+  border: 1px dashed var(--border-color);
+  background: transparent;
+}
+
+/* 应用标记。与"仅后台"同一套描边样式（都是说明，不是问题），但用强调色区分：
+   这一行的来源是数据，不是编译进去的功能。 */
+.plugin-chip--app-chip {
+  border: 1px solid color-mix(in srgb, var(--accent-color) 35%, transparent);
+  color: var(--accent-color);
+  background: transparent;
+}
+
+/* 应用自带图标（data URL），尺寸与其它行的 lucide 图标对齐。 */
+.plugin-row__app-icon {
+  flex-shrink: 0;
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+}
+
+.plugin-row__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.plugin-switch {
+  flex-shrink: 0;
+}
+
+/* A write is in flight: the switch waits, but its shape does not change. */
+.plugin-switch--locked {
+  cursor: default;
+  opacity: var(--opacity-muted);
+}

@@ -38,7 +38,7 @@
 
 1. [快速开始](quickstart.md) — 十分钟做一个能跑的最小应用
 2. [应用清单](manifest.md) — `manifest.json` 每个字段、能力怎么声明、图标
-3. [后端（Go SDK）](backend-go.md) — 装包、起服务、调平台能力
+3. [后端（自己的 HTTP 服务）](backend-go.md) — 起服务、调平台能力、服务端注意事项
 4. [页面（前端 SDK）](frontend.md) — 装包、调能力、调自己的接口、调外部服务、语音输入
 5. [打包与安装](package-and-install.md) — 目录怎么放、怎么启动、出问题看哪里
 6. [给聊天加一张卡片](cards.md) — 标签、模块契约、用户动作
@@ -61,6 +61,8 @@ cp -r hosted-apps-dev/todo-app ~/.clawbench/apps/
 
 ## 版本对应关系
 
-**SDK 的版本号等于平台版本号。** 平台是 v0.150.0，就用 `sdk/go@v0.150.0` 和 `@xulongzhe/clawbench-app-sdk@0.150.0`。两者不匹配时不要硬凑，先升级平台或换对应版本的 SDK。
+**前端 SDK 的版本号等于平台版本号。** 平台是 v0.150.0，就用 `@xulongzhe/clawbench-app-sdk@0.150.0`。不匹配时不要硬凑，先升级平台或换对应版本的 SDK。
+
+应用后端没有 SDK，不受这条约束（见 [后端（自己的 HTTP 服务）](backend-go.md)）。
 
 平台版本在「设置 → 关于」里看。

@@ -15,14 +15,25 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "codebuddy",
 		Spec: model.BackendSpec{
-			LoginHint: "运行 codebuddy login",
-			ID:        "codebuddy", Backend: "codebuddy", DefaultCmd: "codebuddy", Name: "Codebuddy", Specialty: "全栈开发助手",
+			// The CLI has no `login` subcommand (`codebuddy --help` lists
+			// config/mcp/... only); `codebuddy login` would be taken as a prompt
+			// and open a session. Sign-in lives in the TUI as `/login`, or in
+			// CODEBUDDY_API_KEY for headless use.
+			LoginHint: "运行 codebuddy，在 TUI 里输入 /login（或设置 CODEBUDDY_API_KEY）",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "codebuddy", Backend: "codebuddy", DefaultCmd: "codebuddy", Name: "CodeBuddy", Specialty: "全栈开发助手",
 			ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
 			AcpCommand:           "codebuddy --acp",
 			// CodeBuddy genuinely supports session/load (verified by integration
 			// test: the RPC succeeds and restores conversation context). Set true
 			// so ServeACPLoadSession allows resuming CodeBuddy sessions.
 			ACPLoadSession: true,
+			// CodeBuddy implements session/delete but advertises no
+			// sessionCapabilities at all (issue #707). Without this flag the
+			// delete probe would be skipped (it is gated on the advertisement
+			// for every other backend) and permanent delete would stay off.
+			ACPDeleteSession: true,
 			// A background task (run_in_background Bash, a detached sub-agent)
 			// keeps running after the turn returned end_turn; the CLI then opens
 			// a new turn on its own (background_drain) and only announces it at
@@ -145,6 +156,16 @@ func init() {
 			// rejects the token. A provider may pick another edition (see
 			// Provider.Deployment) — the env builder overrides this entry.
 			OwnServiceEditionEnv: "CODEBUDDY_INTERNET_ENVIRONMENT",
+			// The editions the account form offers. "" is the hosted service
+			// every account used before the control existed; the dedicated and
+			// self-hosted ones are the two that need a company domain.
+			OwnServiceDeployments: []string{
+				"",
+				model.ProviderDeploymentInternal,
+				model.ProviderDeploymentIOA,
+				model.ProviderDeploymentCloudhosted,
+				model.ProviderDeploymentSelfhosted,
+			},
 			OwnServiceExtra: map[string]string{
 				"CODEBUDDY_INTERNET_ENVIRONMENT": "cloudhosted",
 			},

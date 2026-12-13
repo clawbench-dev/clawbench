@@ -79,7 +79,7 @@ func adoptTurnWithWatchdog(t *testing.T) (*ClawBenchACPClient, adoptedTurn) {
 
 	if err := client.SessionUpdate(context.Background(), acp.SessionNotification{
 		SessionId: "acp-bg",
-		Update:    unsolicitedTurnUpdate("cli-req-bg", "background_drain"),
+		Update:    unsolicitedTurnUpdate("cli-req-bg"),
 	}); err != nil {
 		t.Fatalf("SessionUpdate(announcement): %v", err)
 	}

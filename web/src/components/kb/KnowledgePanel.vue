@@ -2000,8 +2000,8 @@ defineExpose({
   align-items: center;
   justify-content: center;
   flex: none;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: var(--radius-sm);
   color: var(--accent-color);
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
@@ -2093,8 +2093,8 @@ defineExpose({
   align-items: center;
   justify-content: center;
   flex: none;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: calc(9 * var(--dp));
   color: var(--accent-color);
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
@@ -2289,7 +2289,7 @@ defineExpose({
 }
 
 .kb-select {
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-2);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
@@ -2814,7 +2814,7 @@ defineExpose({
 .kb-seg-btn {
   flex: 1;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-2);
   border: 0;
   border-radius: calc(var(--radius-sm) - 1px);

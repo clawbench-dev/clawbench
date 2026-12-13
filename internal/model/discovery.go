@@ -21,6 +21,13 @@ type BackendSpec struct {
 	ThinkingEffortLevels []string // supported thinking effort levels, e.g. ["low","medium","high"]; nil = not supported
 	AcpCommand           string   // ACP spawn command for acp-stdio transport, e.g. "kimi --acp"; empty = no ACP support
 	ACPLoadSession       bool     // whether the ACP agent truly supports LoadSession (overrides ACP Initialize report)
+	// ACPDeleteSession marks an agent that implements session/delete WITHOUT
+	// advertising it. The delete probe exists because CodeBuddy does exactly
+	// that (issue #707); for every other agent the probe is skipped when the
+	// advertisement is absent, because sending the method to an agent that does
+	// not implement it can kill its process (measured on mimo, which answers
+	// -32601 and then dies).
+	ACPDeleteSession bool
 	// ACPMCPHTTPUnadvertised marks a backend that accepts HTTP MCP servers in
 	// session/new, session/load and session/resume but does NOT advertise
 	// mcpCapabilities.http in its InitializeResponse (e.g. agy acp 1.5.x).
@@ -72,7 +79,19 @@ type BackendSpec struct {
 	// agent's in-memory follow-up, and the result never arrives. The sweep
 	// therefore keeps such a connection alive for a much longer grace period.
 	ACPUnsolicitedTurns bool
-	InstallCmd          string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
+	// ContextWindow is the context window (in tokens) to assume for a backend
+	// whose adapter reports token counts but NEVER a window. Zero means "no
+	// assumption": the context chip stays empty until the agent reports a real
+	// window.
+	//
+	// Measured on Qoder (issue #790): its adapter sends no usage_update at all,
+	// so without an assumption the chip would show a used number and no size.
+	// 200k matches the CLI's own transcript math (context_usage_ratio =
+	// input_tokens / 200000) and its default model's window. This is a
+	// per-backend fact, so it lives in the backend's Spec instead of a switch in
+	// the shared prompt path.
+	ContextWindow int
+	InstallCmd    string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
 	// LoginCmd is the command the user must run once in a terminal to sign this
 	// agent in, e.g. "cmdc login". Empty = the backend does not gate sessions on
 	// a sign-in, or it advertises its own instruction. Used only to render the
@@ -91,7 +110,18 @@ type BackendSpec struct {
 	// never keep its own backend-id → hint table. Empty = this backend does not
 	// gate sessions on a sign-in.
 	LoginHint string
-	SortOrder int // display/registration order for deterministic BackendRegistry ordering
+	// OfficialToken marks a backend that accepts its own vendor-issued token
+	// (CodeBuddy's account token, Claude's ANTHROPIC_API_KEY, Cursor's
+	// CURSOR_API_KEY). It is the third model source next to a custom provider
+	// and an agent-side login.
+	//
+	// This is a DECLARATION, not something derived from ProviderEnv: the same
+	// environment variable can carry a BYOK key (a custom provider) or the
+	// vendor's own key (this bit), and the two mean different things to the
+	// user. Only set it after verifying the backend actually accepts its own
+	// token — an unverified bit would offer a field that does nothing.
+	OfficialToken bool
+	SortOrder     int // display/registration order for deterministic BackendRegistry ordering
 	// HideTerminalCapability suppresses the ACP Terminal capability for agents
 	// whose own background-task registry cannot see host-created terminals
 	// (CodeBuddy: every TaskOutput would answer "Background task not found").
@@ -125,6 +155,19 @@ type BackendSpec struct {
 	// binary/package for "SKILL.md" or "available_skills", and confirm the
 	// transport ClawBench uses (an agent's ACP command) shares that code path.
 	AutoLoadsNativeSkills bool
+	// HostsSkillTools is true when the backend ships skill_list / skill_read, so
+	// the prompt must tell the model to open a skill BY NAME with that tool
+	// instead of fetching the SKILL.md path with its file tools.
+	//
+	// Those tools ignore the work-dir fence, which is what makes a ticked skill
+	// readable in a sandboxed turn. Naming the wrong access method for a backend
+	// is silent: the model follows the instruction it was given, the sandbox
+	// refuses the path, and every ticked skill stops working.
+	//
+	// True only for the built-in agent today (internal/agentcore/tools/skill.go).
+	// An external CLI's file tools are its own, so for those the path stays the
+	// only way in and this must stay false.
+	HostsSkillTools bool
 
 	// Builtin marks a backend whose tools are implemented by ClawBench itself
 	// rather than by an external CLI. Such a backend has no install command, no
@@ -317,6 +360,74 @@ func BackendLoginCmd(backend string) string {
 		return ""
 	}
 	return spec.LoginCmd
+}
+
+// BackendContextWindow returns the context window assumed for a backend that
+// never reports one (BackendSpec.ContextWindow), or 0 when nothing is assumed.
+//
+// Callers must treat 0 as "unknown", not as an empty window: a real window seen
+// on the wire always wins over this assumption.
+func BackendContextWindow(backend string) int {
+	spec := FindSpecByBackend(backend)
+	if spec == nil {
+		return 0
+	}
+	return spec.ContextWindow
+}
+
+// BackendSupportsOfficialToken reports whether the backend accepts its own
+// vendor-issued token (BackendSpec.OfficialToken).
+func BackendSupportsOfficialToken(backend string) bool {
+	spec := FindSpecByBackend(backend)
+	return spec != nil && spec.OfficialToken
+}
+
+// BackendOfficialTokenName is the backend's display name, used by the client
+// to build the localized label ("<name> 官方 Token" / "<name> official token").
+// Empty when the backend has no official token.
+//
+// Only the name travels from the server: the "官方 Token" wording is a
+// translation, so it belongs in the client's locale files, not in Go source.
+func BackendOfficialTokenName(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil || !spec.OfficialToken {
+		return ""
+	}
+	return spec.Name
+}
+
+// BackendOfficialTokenProtocol is the provider protocol an official-token row
+// is stored under.
+//
+// A backend with its own service (CodeBuddy, Cursor) stores it as a private
+// provider tied to that backend. A backend whose official token is its native
+// API key (Claude, Grok) stores it under that wire protocol with no endpoint.
+// Empty means the backend has no official token.
+func BackendOfficialTokenProtocol(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil || !spec.OfficialToken {
+		return ""
+	}
+	if ProviderSupportsOwnService(backend) {
+		return ProviderProtocolPrivate
+	}
+	pe, ok := providerEnvSpec(backend)
+	if !ok {
+		return ""
+	}
+	for _, row := range []struct {
+		protocol string
+		env      *ProtocolEnv
+	}{
+		{ProviderProtocolAnthropic, pe.Anthropic},
+		{ProviderProtocolOpenAI, pe.OpenAI},
+		{ProviderProtocolGemini, pe.Gemini},
+	} {
+		if row.env != nil && (row.env.APIKey != "" || row.env.AuthToken != "") {
+			return row.protocol
+		}
+	}
+	return ""
 }
 
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected

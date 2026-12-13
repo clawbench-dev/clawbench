@@ -4,10 +4,11 @@ import { getBackendDisplayName } from '@/utils/backendNames'
 describe('getBackendDisplayName', () => {
   it('returns display names for known backends', () => {
     expect(getBackendDisplayName('claude')).toBe('Claude')
-    expect(getBackendDisplayName('codebuddy')).toBe('Codebuddy')
+    expect(getBackendDisplayName('codebuddy')).toBe('CodeBuddy')
     expect(getBackendDisplayName('opencode')).toBe('OpenCode')
     expect(getBackendDisplayName('dsh')).toBe('DeepSeek Harness')
     expect(getBackendDisplayName('hermes')).toBe('Hermes Agent')
+    expect(getBackendDisplayName('omp')).toBe('OMP')
     expect(getBackendDisplayName('cursor')).toBe('Cursor')
     expect(getBackendDisplayName('commandcode')).toBe('Command Code')
     expect(getBackendDisplayName('openclaw')).toBe('OpenClaw')

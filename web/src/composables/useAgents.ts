@@ -75,7 +75,7 @@ export function registerIdentityUpdaters(opts: {
 }
 
 // Singleton state — shared across the whole app
-interface AgentRecord {
+export interface AgentRecord {
   id: string
   name: string
   backend: string
@@ -177,6 +177,11 @@ interface AgentRecord {
    */
   skillAllow?: string[]
   /**
+   * Which of the global MCP servers this agent may use. Absent mode means
+   * "all" (the server's zero value), never "none".
+   */
+  mcpServers?: { mode?: string; names?: string[] }
+  /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system
    * prompt (built-in backend only). Absent / false means "inject".
    */
@@ -216,6 +221,12 @@ interface AgentRecord {
   /** Backend takes only a credential (no endpoint slot): any provider without
    *  a base_url is a valid binding even though providerProtocols is empty. */
   providerKeyOnly?: boolean
+  /** Three-way model-source capability of this agent's backend. */
+  modelSources?: { login: boolean; custom: boolean; official: boolean }
+  /** User-facing name of the vendor token, e.g. "CodeBuddy 官方 Token". */
+  officialTokenName?: string
+  /** Provider protocol an official-token row is stored under. */
+  officialTokenProtocol?: string
   /** True when the provider is applied by editing the CLI's config file (needs consent). */
   providerConfigBackend?: boolean
   /** True when the backend gets a private config DIRECTORY per agent instead of
@@ -275,7 +286,7 @@ const agentsLoaded = ref(false)
 let acpStatesCache: Record<string, Record<string, unknown>> = {}
 
 // Type for nested ACP state access (used by loadAgents and populateACPStateFromCache)
-interface AcpState {
+export interface AcpState {
   modeState?: { availableModes?: Array<{ id: string; name: string }>; currentModeId?: string }
   thinkingEffortState?: { availableLevels?: Array<{ id: string; name: string }>; currentId?: string }
   commands?: Array<{ name: string; description: string; inputHint?: string }>
@@ -286,6 +297,17 @@ interface AcpState {
   }
   planState?: { entries?: Array<Record<string, unknown>> }
   loadSession?: boolean
+  listSessions?: boolean
+  /** Probe-confirmed: the agent's own session/fork works. */
+  forkSession?: boolean
+  /** Whether the fork probe has answered (distinguishes false from "not measured"). */
+  forkSessionProbed?: boolean
+  /** Probe-confirmed: the agent's session/delete works. */
+  deleteSession?: boolean
+  deleteSessionProbed?: boolean
+  /** MCP transports the agent accepts. stdio is mandatory and not advertised. */
+  mcpHTTP?: boolean
+  mcpSSE?: boolean
   /** Agent-declared generic options for the agent's default model (issue #746). */
   configOptions?: Array<{
     configId: string
@@ -608,6 +630,15 @@ export function getAgentThinkingEffortLevelsIncludingACP(agentId: string): strin
 export function agentCanResume(agentId: string): boolean {
     const state = acpStatesCache[agentId] as AcpState | undefined
     return !!state?.loadSession
+}
+
+/**
+ * Raw ACP capability snapshot for an agent (null when the backend has not
+ * reported one, e.g. the built-in agent). The capabilities view renders this
+ * as-is; callers must not infer support from an absent field.
+ */
+export function getAgentAcpState(agentId: string): AcpState | null {
+    return (acpStatesCache[agentId] as AcpState | undefined) ?? null
 }
 
 /** Check if an agent supports thinking effort selection (has levels defined). */

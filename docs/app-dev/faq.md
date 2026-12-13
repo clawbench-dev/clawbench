@@ -19,15 +19,15 @@
 纯前端应用还有一条：它没有后端，`request` 调不通（会返回"这个应用没有后端"）。
 `invoke` 两种应用的页面都能用。
 
-## `go get` 找不到包
+## 要装 Go SDK 吗
 
-- 版本号写错：SDK 版本要跟平台版本一致，比如 `@v0.150.0`。
-- 当前平台版本还没有对应 SDK：等下一次发布，或升级平台。
-- 网络问题：国内可以加镜像
+不用。ClawBench 以前有一个 Go SDK（`sdk/go`），已经删掉了。
 
-  ```bash
-  GOPROXY=https://mirrors.aliyun.com/goproxy/ go get github.com/clawbench-dev/clawbench/sdk/go@v0.150.0
-  ```
+应用后端就是一个普通 HTTP 服务：读 `APP_PORT` 起服务、调用平台时带上那几个请求头，
+用标准库写几十行就够。写法见 [后端（自己的 HTTP 服务）](backend-go.md)，完整例子是
+[`hosted-apps-dev/todo-app`](../../hosted-apps-dev/todo-app/main.go)。
+
+前端（应用页面）仍然用 npm 包 `@xulongzhe/clawbench-app-sdk`。
 
 ## 启动时报 `APP_PORT is not set`
 

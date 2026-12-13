@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
@@ -44,6 +44,9 @@ const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields,
   mockApplyRefreshedACPState: vi.fn(),
 }))
 
+// Raw capability snapshot the capabilities dialog reads. Mutable per test.
+const mockAcpState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }))
+
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   // Keep the real module (createI18n etc.) so shared shells that import the
@@ -64,6 +67,10 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentProjectOnlyDesc': 'Visible only in the current project',
         'settings.items.agentCannotScopeDefault': 'The default agent cannot be limited to one project',
         'settings.items.agentSectionIdentity': 'Identity',
+        'settings.items.agentModelSource': 'Model source',
+        'settings.items.agentModelSourceBindingUnavailable': 'The bound provider is gone',
+        'settings.items.agentModelSourceCustom': 'Custom',
+        'settings.items.agentModelSourceCustomDesc': 'Use a provider',
         'settings.items.agentName': 'Name',
         'settings.items.agentSpecialty': 'Specialty',
         'settings.items.agentSectionPreference': 'Preference',
@@ -81,6 +88,35 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentTaskCountLabel': 'Tasks',
         'settings.items.agentTaskCountDesc': 'Tasks using this agent',
         'settings.items.agentTaskCount': `${params?.count ?? 0} tasks`,
+        'settings.items.agentCapabilities': 'Capabilities',
+        'settings.items.agentCapabilitiesDesc': 'See backend capabilities',
+        'settings.items.agentCapabilitiesView': 'View',
+        'settings.items.agentCapabilitiesTitle': 'AI backend capabilities',
+        'settings.items.agentCapabilitiesIntro': 'Intro',
+        'settings.items.agentCapabilitiesBackend': 'Backend',
+        'settings.items.agentCapabilitiesCommand': 'ACP command',
+        'settings.items.agentCapabilitiesSession': 'Session capabilities',
+        'settings.items.agentCapabilitiesTransport': 'MCP transports',
+        'settings.items.agentCapabilitiesLoad': 'Load existing sessions',
+        'settings.items.agentCapabilitiesList': 'List sessions',
+        'settings.items.agentCapabilitiesFork': 'Fork sessions',
+        'settings.items.agentCapabilitiesDelete': 'Delete sessions',
+        'settings.items.agentCapabilitiesSupported': 'Supported',
+        'settings.items.agentCapabilitiesUnsupported': 'Not supported',
+        'settings.items.agentCapabilitiesUnprobed': 'Not probed',
+        'settings.items.agentCapabilitiesBuiltin': 'Built-in agent has none',
+        'settings.items.agentSectionCapability': 'Capabilities',
+        'settings.items.agentCapabilityMcpDesc': 'Which global MCP services this agent may use',
+        'settings.items.agentCapabilityMcpAppDesc': 'Provided by the app "{app}"',
+        'settings.items.agentCapabilityMcpUnsupported': 'Not supported',
+        'settings.items.agentCapabilityMcpApp': 'Managed by the app',
+        'settings.items.agentCapabilityMcpAll': `All · ${params?.count ?? 0}`,
+        'settings.items.agentCapabilityMcpNone': `None · ${params?.count ?? 0}`,
+        'settings.items.agentCapabilityMcpSelected': `Selected ${params?.count ?? 0} of ${params?.total ?? 0}`,
+        'settings.items.agentCapabilitySkillsDesc': 'Ticked skills are written into the prompt',
+        'settings.items.agentCapabilitySkills': `${params?.selected ?? 0} of ${params?.total ?? 0} enabled`,
+        'settings.items.agentCapabilitySkillsLoading': 'Loading…',
+        'common.close': 'Close',
         'settings.items.agentAcpCommand': 'ACP Command',
         'settings.items.agentReinstall': 'Reinstall / Upgrade',
         'settings.items.agentReinstallHint': 'Runs the install command again to overwrite the installed CLI with the latest version; also the way to repair a broken one',
@@ -156,6 +192,9 @@ vi.mock('@/composables/useAgents', async () => {
       // useAgents() return value; tests opt in per case.
       canRefreshAgentState: mockCanRefreshAgentState,
     }),
+    // The capabilities dialog imports this as a module-level export, not from
+    // useAgents().
+    getAgentAcpState: () => mockAcpState.value,
     populateACPStateFromCache: mockPopulateACPStateFromCache,
     // The shared refresh action applies the answer through these two.
     applyRefreshedModelList: mockApplyRefreshedModelList,
@@ -172,9 +211,10 @@ vi.mock('@/composables/useAgents', async () => {
 vi.mock('@/composables/useSettingsConfig', () => ({
   patchAgentField: mockPatchAgentField,
   patchAgentFields: mockPatchAgentFields,
-  // AgentMCPSection reads the global server list and the agent patch helper
-  // through the composable. Keep the mock total: a partial mock makes the
-  // component's setup throw, which fails EVERY test in this file.
+  // The page (MCP summary row) and the MCP drawer read the global server list
+  // and the agent patch helper through the composable. Keep the mock total: a
+  // partial mock makes the component's setup throw, which fails EVERY test in
+  // this file.
   useSettingsConfig: () => ({
     getServerValue: mockGetServerValue,
     patchAgentField: mockPatchAgentField,
@@ -283,6 +323,22 @@ describe('SettingsAgentDetail', () => {
     // needs it opts in explicitly.
     mockCanRefreshAgentState.mockReturnValue(false)
     mockApiPost.mockReset()
+    mockAcpState.value = null
+    mockLoadAgents.mockResolvedValue(undefined)
+    // The MCP summary row reads the global server list; start each test with
+    // none configured (the built-in server still shows up).
+    mockGetServerValue.mockReturnValue(undefined)
+    // The page owns the skill catalogue fetch (useAgentSkills). Answer it with
+    // an empty catalogue here so page-level tests stay off the network; the
+    // catalogue's own behaviour is covered by useAgentSkills.test.ts.
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ builtin: [], others: [], project_path: '' }),
+    })))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('renders SettingsItem children for a basic CLI agent', () => {
@@ -292,15 +348,110 @@ describe('SettingsAgentDetail', () => {
     expect(items.length).toBeGreaterThan(0)
   })
 
+  it('renders the capabilities entry and refreshes the snapshot when opened', async () => {
+    // The page loaded a stale snapshot: fork not probed yet.
+    mockAcpState.value = {
+      loadSession: true,
+      listSessions: true,
+      forkSession: false,
+      forkSessionProbed: false,
+      deleteSession: false,
+      deleteSessionProbed: true,
+      mcpHTTP: true,
+      mcpSSE: false,
+    }
+    // Opening the dialog forces a fresh /api/agents read; simulate the probe
+    // having settled in the meantime.
+    mockLoadAgents.mockImplementation(async () => {
+      mockAcpState.value = {
+        loadSession: true,
+        listSessions: true,
+        forkSession: true,
+        forkSessionProbed: true,
+        deleteSession: false,
+        deleteSessionProbed: true,
+        mcpHTTP: true,
+        mcpSSE: false,
+      }
+    })
+
+    const wrapper = mountDetail()
+    await flushPromises()
+
+    const row = wrapper.find('[data-action="agent-capabilities"]')
+    expect(row.exists()).toBe(true)
+    await row.trigger('click')
+    await flushPromises()
+
+    expect(mockLoadAgents).toHaveBeenCalledWith(true)
+
+    const dialog = wrapper.findComponent({ name: 'AgentCapabilitiesDrawer' })
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('open')).toBe(true)
+
+    // Probe-confirmed bits render as supported / unsupported; the drawer is
+    // to <body>, so query there. The fork bit must come from the
+    // refreshed snapshot, not the stale one the page started with.
+    expect(document.body.querySelector('[data-capability="fork"] .agent-caps__status')?.textContent).toContain('Supported')
+    expect(document.body.querySelector('[data-capability="delete"] .agent-caps__status')?.textContent).toContain('Not supported')
+    expect(document.body.querySelector('[data-capability="mcp-sse"] .agent-caps__status')?.textContent).toContain('Not supported')
+
+    wrapper.unmount()
+  })
+
+  // ─── Capability card (MCP policy + skill whitelist) ──────────────
+  // Both lists used to be inline cards. They are now two drill-down rows whose
+  // values have to agree with the drawers, so the page-level wiring gets its
+  // own assertions (the drawer contents are covered by their own tests).
+  it('disables the MCP row for a backend that has no MCP client', () => {
+    const wrapper = mountDetail({ mcpUnsupportedBackend: true })
+    const row = wrapper.find('[data-action="mcp_policy"]')
+    expect(row.exists()).toBe(true)
+    expect(row.attributes('disabled')).toBeDefined()
+    expect(row.classes()).toContain('settings-agent-detail__cap-row--muted')
+    // A disabled row must not advertise a drill-down.
+    expect(row.find('.settings-agent-detail__nav-chevron').exists()).toBe(false)
+    expect(row.text()).toContain('Not supported')
+  })
+
+  it('summarises the MCP policy and the loaded skill catalogue', async () => {
+    mockGetServerValue.mockReturnValue([{ name: 'x', transport: 'stdio' }])
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        builtin: [],
+        others: [
+          { name: 'a', description: '', path: '/a', source_kind: 'user', source_label: 'u' },
+          { name: 'b', description: '', path: '/b', source_kind: 'user', source_label: 'u' },
+        ],
+        project_path: '',
+      }),
+    })))
+    const wrapper = mountDetail({
+      mcpServers: { mode: 'selected', names: ['x'] },
+      skillAllow: ['a'],
+    })
+    await flushPromises()
+
+    // x + built-in clawbench, one of them selected.
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('Selected 1 of 2')
+    expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
+
+    await wrapper.find('[data-action="mcp_policy"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentMCPDrawer' }).props('open')).toBe(true)
+    await wrapper.find('[data-action="skills_policy"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentSkillsDrawer' }).props('open')).toBe(true)
+  })
+
   it('renders the avatar row and opens the picker on change', async () => {
     const wrapper = mountDetail()
     expect(wrapper.find('.settings-agent-detail__avatar-row').exists()).toBe(true)
 
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
     expect(picker.props('open')).toBe(false)
 
     await wrapper.find('.settings-agent-detail__avatar-btn').trigger('click')
-    expect(wrapper.findComponent({ name: 'AgentAvatarPicker' }).props('open')).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentAvatarDrawer' }).props('open')).toBe(true)
   })
 
   // ─── Identity card leads the page ──────────────
@@ -369,7 +520,7 @@ describe('SettingsAgentDetail', () => {
 
   it('saves a new avatar and its provenance in one patch', async () => {
     const wrapper = mountDetail()
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
 
     const svg = '<svg viewBox="0 0 2 2"><rect width="2" height="2"/></svg>'
     await picker.vm.$emit('saved', { avatar: svg, style: 'bottts', seed: 'CodeBuddy' })
@@ -381,12 +532,12 @@ describe('SettingsAgentDetail', () => {
       })
     })
     // Dialog closes after a successful save.
-    expect(wrapper.findComponent({ name: 'AgentAvatarPicker' }).props('open')).toBe(false)
+    expect(wrapper.findComponent({ name: 'AgentAvatarDrawer' }).props('open')).toBe(false)
   })
 
   it('clears the avatar by saving an empty spec', async () => {
     const wrapper = mountDetail({ avatar: '<svg/>' })
-    const picker = wrapper.findComponent({ name: 'AgentAvatarPicker' })
+    const picker = wrapper.findComponent({ name: 'AgentAvatarDrawer' })
     await picker.vm.$emit('saved', { avatar: '', style: '', seed: '' })
     await vi.waitFor(() => {
       expect(mockPatchAgentFields).toHaveBeenCalledWith('test-agent', {
@@ -780,7 +931,7 @@ describe('SettingsAgentDetail', () => {
         .map(s => s.props('modelValue') as string)
     }
     function sessionRowText(wrapper: ReturnType<typeof mountDetail>): string {
-      return wrapper.find('.settings-agent-detail__nav-value').text()
+      return wrapper.find('[data-action="agent-sessions"] .settings-agent-detail__nav-value').text()
     }
 
     it('renders session and task counts from the agent record', () => {
@@ -799,7 +950,7 @@ describe('SettingsAgentDetail', () => {
     // see WHICH conversations is exactly what the issue reported.
     it('emits openSessions with the agent id when the session row is clicked', async () => {
       const wrapper = mountDetail({ sessionCount: 4 })
-      await wrapper.find('.settings-agent-detail__nav-row').trigger('click')
+      await wrapper.find('[data-action="agent-sessions"]').trigger('click')
       expect(wrapper.emitted('openSessions')).toBeTruthy()
       expect(wrapper.emitted('openSessions')![0]).toEqual(['test-agent'])
     })
@@ -1059,14 +1210,14 @@ describe('SettingsAgentDetail', () => {
       // Open the copy dialog, then simulate a 409 name collision.
       vm.$.setupState.startCopy()
       await wrapper.vm.$nextTick()
-      expect(wrapper.findComponent({ name: 'CopyAgentDialog' }).props('open')).toBe(true)
+      expect(wrapper.findComponent({ name: 'CopyAgentDrawer' }).props('open')).toBe(true)
 
       const err = Object.assign(new Error('taken'), { msgKey: 'AgentNameTaken' })
       mockDuplicateAgent.mockRejectedValueOnce(err)
       await vm.$.setupState.handleCopyConfirmed('Test Agent (Copy)')
       await wrapper.vm.$nextTick()
 
-      const dialog = wrapper.findComponent({ name: 'CopyAgentDialog' })
+      const dialog = wrapper.findComponent({ name: 'CopyAgentDrawer' })
       expect(dialog.props('open')).toBe(true)
       expect(dialog.props('errorMessage')).toBe('An agent with this name already exists')
       // A collision is not a generic failure toast.
@@ -1086,7 +1237,7 @@ describe('SettingsAgentDetail', () => {
       await wrapper.vm.$nextTick()
 
       expect(mockDuplicateAgent).toHaveBeenCalledWith('test-agent', 'Test Agent (Copy)')
-      expect(wrapper.findComponent({ name: 'CopyAgentDialog' }).props('open')).toBe(false)
+      expect(wrapper.findComponent({ name: 'CopyAgentDrawer' }).props('open')).toBe(false)
     })
 
     it('navigates to the new agent after a successful copy', async () => {
@@ -1299,24 +1450,40 @@ describe('SettingsAgentDetail', () => {
   // configured provider's models), so a binding would only look like a
   // restriction that does not exist. The row must not render at all — not even
   // the "unsupported" info row (issue #753).
-  it('hides the model-provider row for the built-in agent', () => {
+  // A provider whose row is missing from the list (the request failed, or it
+  // was deleted elsewhere) must not be described as "pick one in settings": the
+  // bound thing would be invisible.
+  it('says the bound provider is gone instead of offering a new one', async () => {
+    mockApiGet.mockResolvedValue({ providers: [] })
+    const wrapper = mountDetail({
+      providerId: 99,
+      modelSources: { login: true, custom: true, official: false },
+    })
+    await flushPromises()
+
+    // The row is its own element (not a SettingsItem), so read the rendered text.
+    const desc = wrapper.find('[data-action="agent-model-source"] .settings-agent-detail__nav-desc')
+    expect(desc.text()).toBe('The bound provider is gone')
+  })
+
+  it('hides the model-source row for the built-in agent', () => {
     const wrapper = mountDetail({
       builtinBackend: true,
       providerProtocols: ['anthropic', 'openai'],
       providerKeyOnly: false,
     })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeUndefined()
+    // Assert the row itself: the old label no longer exists anywhere, so
+    // looking it up would pass no matter what the page renders.
+    expect(wrapper.find('[data-action="agent-model-source"]').exists()).toBe(false)
   })
 
 
   /** Emit a new value on the model-provider select row. */
   async function bindProvider(wrapper: ReturnType<typeof mountDetail>, value: unknown) {
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item, 'the provider row must render for a backend with protocols').toBeDefined()
-    item!.vm.$emit('update:model-value', value)
+    const sheet = wrapper.findComponent({ name: 'ModelSourceSheet' })
+    expect(sheet.exists(), 'the model-source sheet must render').toBe(true)
+    const bind = sheet.props('bindProvider') as (id: number | null) => Promise<boolean>
+    await bind(value === '' || value == null ? null : Number(value))
     await flushPromises()
   }
 
@@ -1396,27 +1563,6 @@ describe('SettingsAgentDetail', () => {
     )
   })
 
-  it('marks a provider with no stored key in the binding picker', async () => {
-    // A keyless provider is still bindable (the user may paste the key after
-    // binding), but every turn fails until it is filled in — so the option has
-    // to say so, exactly like the orange badge on the provider list.
-    mockApiGet.mockResolvedValue({
-      providers: [
-        { id: 5, name: 'Ready', protocol: 'anthropic', baseUrl: 'https://a', hasKey: true },
-        { id: 6, name: 'Bare', protocol: 'anthropic', baseUrl: 'https://b', hasKey: false },
-      ],
-    })
-    const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
-    await flushPromises()
-
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeDefined()
-    const options = item!.props('options') as { label: string; value: unknown }[]
-    expect(options.find((o) => o.value === 6)?.label).toContain('No key')
-    expect(options.find((o) => o.value === 5)?.label).not.toContain('No key')
-  })
-
   it('falls back to the generic message when the refusal carries no text', async () => {
     mockApiPatch.mockRejectedValue(new Error(''))
     const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
@@ -1426,40 +1572,7 @@ describe('SettingsAgentDetail', () => {
     expect(mockToastShow).toHaveBeenCalledWith('Save failed', expect.objectContaining({ type: 'error' }))
   })
 
-  // ─── Credential-only provider (CodeBuddy account token) ─────────────
-
-  /** The provider row's rendered options. */
-  function providerOptionsOf(wrapper: ReturnType<typeof mountDetail>) {
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'settings.items.agentProvider')
-    expect(item).toBeDefined()
-    return item!.props('options') as { label: string; value: unknown }[]
-  }
-
   const tokenProvider = { id: 7, name: 'CodeBuddy Token', protocol: 'private', baseUrl: '', hasKey: true }
-  const endpointProvider = { id: 8, name: 'GW', protocol: 'anthropic', baseUrl: 'https://gw', hasKey: true }
-
-  it('offers a private-protocol provider to a backend that lists it', async () => {
-    mockApiGet.mockResolvedValue({ providers: [tokenProvider, endpointProvider] })
-    const wrapper = mountDetail({
-      backend: 'codebuddy',
-      providerProtocols: ['openai', 'private'],
-    })
-    await flushPromises()
-
-    const values = providerOptionsOf(wrapper).map((o) => o.value)
-    expect(values).toContain(7)
-    // The endpoint provider is anthropic-protocol and this backend speaks openai.
-    expect(values).not.toContain(8)
-  })
-
-  it('hides a private-protocol provider from a backend that does not list it', async () => {
-    mockApiGet.mockResolvedValue({ providers: [tokenProvider] })
-    const wrapper = mountDetail({ backend: 'claude', providerProtocols: ['openai'] })
-    await flushPromises()
-
-    expect(providerOptionsOf(wrapper).map((o) => o.value)).not.toContain(7)
-  })
 
   it('binds a credential-only provider without asking about a config file', async () => {
     mockApiGet.mockResolvedValue({ providers: [tokenProvider] })
@@ -1655,7 +1768,7 @@ describe('SettingsAgentDetail — AI backend card', () => {
       url.includes('switch-backend') ? Promise.resolve({}) : refreshPending)
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
     await flushPromises()
 
     // The switch landed; the probe is still in flight, so the rows that show
@@ -1680,7 +1793,7 @@ describe('SettingsAgentDetail — AI backend card', () => {
     mockApiPost.mockResolvedValue({})
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
     await flushPromises()
 
     expect(mockApiPost).toHaveBeenCalledTimes(1)

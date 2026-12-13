@@ -105,7 +105,9 @@ func WithKBQuery(query string) ChatRequestOption {
 // agent's default. That ordering is why a queued message now honors the model
 // the user selected in the session, instead of silently reverting to the
 // agent default.
-func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest { //nolint:gocyclo // request assembly: every branch is a distinct compatibility rule
+//
+//nolint:gocyclo,gocognit // request assembly: every branch is a distinct compatibility rule
+func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest {
 	agentID = ResolveAgentID(sessionID, agentID)
 
 	// An explicit per-request pick always describes the model being sent right
@@ -194,8 +196,18 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// other history.
 	var forkContext string
 	forkResume := resume
+	forkFallbackOnly := false
 	if !builtinHistoryEnabled(backendName) {
 		forkContext, forkResume = resolveForkInjection(sessionID, backendName, agentID, resume, isACP, resolvedExtID)
+		// A backend-native fork resumes the agent's own session, so the happy
+		// path needs no text. Carry the rendered history as a FALLBACK anyway:
+		// if the agent has lost the fork by this turn, the ACP layer starts a
+		// fresh session and only then prepends it (see
+		// ChatRequest.ForkContextOnFreshSession).
+		if forkContext == "" && IsBackendForkPending(sessionID) {
+			forkContext = BuildForkContext(sessionID)
+			forkFallbackOnly = true
+		}
 	}
 	if forkContext != "" {
 		resume = forkResume
@@ -299,24 +311,26 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	prompt = prependCardNotices(prompt, sessionID)
 
 	req := ai.ChatRequest{
-		Prompt:                 prompt,
-		SessionID:              effectiveSessionID,
-		ClawbenchSessionID:     sessionID,
-		WorkDir:                fileDir,
-		SystemPrompt:           systemPrompt,
-		Model:                  agentModel,
-		AgentID:                agentID,
-		ThinkingEffort:         effectiveThinkingEffort,
-		Mode:                   effectiveMode,
-		ConfigOptions:          resolveConfigOptionPicks(sessionID, agentID, agentModel),
-		Resume:                 resume,
-		HasAttachments:         hasAttachments,
-		AssistantMessageCount:  GetAssistantMessageCount(sessionID),
-		HasConversationHistory: hasConversationHistory,
-		ForkContext:            forkContext,
-		KBRefs:                 kbRefs,
-		Compacted:              compacted,
-		Files:                  reqOpts.turnFiles,
+		Prompt:                    prompt,
+		SessionID:                 effectiveSessionID,
+		ClawbenchSessionID:        sessionID,
+		WorkDir:                   fileDir,
+		ProjectPath:               projectPath,
+		SystemPrompt:              systemPrompt,
+		Model:                     agentModel,
+		AgentID:                   agentID,
+		ThinkingEffort:            effectiveThinkingEffort,
+		Mode:                      effectiveMode,
+		ConfigOptions:             resolveConfigOptionPicks(sessionID, agentID, agentModel),
+		Resume:                    resume,
+		HasAttachments:            hasAttachments,
+		AssistantMessageCount:     GetAssistantMessageCount(sessionID),
+		HasConversationHistory:    hasConversationHistory,
+		ForkContext:               forkContext,
+		ForkContextOnFreshSession: forkFallbackOnly,
+		KBRefs:                    kbRefs,
+		Compacted:                 compacted,
+		Files:                     reqOpts.turnFiles,
 	}
 
 	// Self-hosted backends replay the conversation from our own history: they
@@ -711,16 +725,9 @@ func storedForkBackground(sessionID string) (string, bool) {
 // This is the queued-message / task-engine path, so it must render history the
 // same way a direct send does: the explicit envelope tells the model what it is
 // looking at, and the capitalised role names are what the model expects. The
-// rendering, priority selection and budget enforcement live in fork_context.go
-// so this path cannot drift from the handler path again.
+// preset lives in fork_context.go so this path cannot drift from the others.
 func BuildForkContext(sessionID string) string {
-	return BuildForkContextWithOptions(sessionID, ForkContextOptions{
-		Header:            "[Below is the conversation history from before this session. Continue based on this context.]\n\n",
-		Footer:            "[End of conversation history. Now answer the user's new question.]\n\n",
-		CapitalizeRoles:   true,
-		PlainTextFallback: true,
-		BudgetChars:       model.ChatForkContextBudget,
-	})
+	return BuildForkContextWithOptions(sessionID, forkInjectionOptions(0))
 }
 
 // extractMessageParts renders a message's blocks for fork-context injection:

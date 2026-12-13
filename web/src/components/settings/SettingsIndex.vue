@@ -161,10 +161,24 @@ const groupDefs = [
     ],
   },
   {
-    // Model capability is its own top-level group, and it leads the agent
-    // group: every agent setting below depends on a model/engine being
-    // configured first (provider credentials, the shared embedding service,
-    // speech synthesis and recognition).
+    // 智能体 is the SECOND group, ahead of 模型: configuring an agent (which
+    // backend it runs, its model, its prompt) is the first thing a new user
+    // does, and the model group is where those choices are looked up rather
+    // than where the work starts.
+    id: 'aiChat',
+    items: [
+      // 身份 first: the nickname and self-description are the context every
+      // agent sees, and they are not specific to chat or group chat.
+      { id: 'identity', icon: UserRound },
+      { id: 'agents', icon: Bot },
+      { id: 'skills', icon: Wand2 },
+      { id: 'mcp', icon: Plug },
+    ],
+  },
+  {
+    // Model capability is its own top-level group: every agent setting depends
+    // on a model/engine being configured (provider credentials, the shared
+    // embedding service, speech synthesis and recognition).
     id: 'modelCapability',
     items: [
       { id: 'providers', icon: Boxes },
@@ -175,17 +189,6 @@ const groupDefs = [
       { id: 'tts', icon: Volume2 },
       { id: 'stt', icon: Mic },
       { id: 'voiceprint', icon: Fingerprint },
-    ],
-  },
-  {
-    id: 'aiChat',
-    items: [
-      // 身份 first: the nickname and self-description are the context every
-      // agent sees, and they are not specific to chat or group chat.
-      { id: 'identity', icon: UserRound },
-      { id: 'agents', icon: Bot },
-      { id: 'skills', icon: Wand2 },
-      { id: 'mcp', icon: Plug },
     ],
   },
   {

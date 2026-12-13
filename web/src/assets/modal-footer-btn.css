@@ -4,7 +4,7 @@
  * All popup-style surfaces (ModalDialog footer, BottomSheet footer, custom
  * teleport dialogs) previously each re-declared their own button CSS. This
  * file is the single source for the "pill" footer-button language used across
- * those surfaces (30px tall, radius 15). Loaded by the base components
+ * those surfaces (24px tall, radius 12). Loaded by the base components
  * (ModalDialog / BottomSheet); individual consumers just use `.fbtn`.
  *
  * Colour families:
@@ -23,13 +23,13 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  height: calc(30 * var(--dp));
-  padding: 0 var(--space-7);
-  border-radius: calc(15 * var(--dp));
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-5);
+  border-radius: calc(12 * var(--dp));
   border: 1px solid color-mix(in srgb, var(--text-secondary, #4b5563) 40%, transparent);
   background: var(--bg-tertiary, #f1f3f5);
   color: var(--text-secondary, #4b5563);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
   /* Footer bars scroll horizontally instead of wrapping; a pill must keep its

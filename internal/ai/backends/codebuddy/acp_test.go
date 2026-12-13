@@ -23,7 +23,7 @@ func TestCodebuddyBackendPlugin_SpecFields(t *testing.T) {
 	assert.Equal(t, "codebuddy", plugin.Spec.ID)
 	assert.Equal(t, "codebuddy", plugin.Spec.Backend)
 	assert.Equal(t, "codebuddy", plugin.Spec.DefaultCmd)
-	assert.Equal(t, "Codebuddy", plugin.Spec.Name)
+	assert.Equal(t, "CodeBuddy", plugin.Spec.Name)
 	assert.NotEmpty(t, plugin.Spec.ThinkingEffortLevels)
 	assert.Equal(t, "codebuddy --acp", plugin.Spec.AcpCommand)
 	assert.True(t, plugin.Spec.ACPLoadSession, "codebuddy should support LoadSession (verified by integration test)")

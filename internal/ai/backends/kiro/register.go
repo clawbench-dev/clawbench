@@ -21,7 +21,9 @@ func init() {
 		ID: "kiro",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 kiro-cli login",
-			ID:        "kiro", Backend: "kiro", DefaultCmd: "kiro-cli", Name: "Kiro", Specialty: "AWS Kiro 编码代理",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "kiro", Backend: "kiro", DefaultCmd: "kiro-cli", Name: "Kiro", Specialty: "AWS Kiro 编码代理",
 			AcpCommand: "kiro-cli acp --agent-engine=v3",
 			// Measured on 3.5.0: the authenticated handshake reports
 			// loadSession=true, so the explicit acp-load endpoint works. This
@@ -71,10 +73,11 @@ func init() {
 		// ACCOUNT key, not a BYOK credential — the endpoint cannot be changed,
 		// the harness always talks to Kiro's own service.
 		//
-		// No OwnServiceEnv on purpose: that field only matters for the
-		// "private" protocol (ProviderOwnServiceMode), and Kiro has no
-		// endpoint/edition concept to hide, so it would only add a second,
-		// meaningless entry to the provider picker.
+		// OwnServiceEnv makes the credential storable as a private provider tied
+		// to Kiro (the "Kiro 官方 Token" model source). Kiro has no endpoint or
+		// edition, so the row is just the credential; the private protocol is
+		// the only way to say "this token belongs to Kiro" and keep it from
+		// being bound to another backend.
 		//
 		// Kiro's session/new returns configOptions
 		// {id:"autopilot", currentValue:"on"} — on = "Agent executes tools
@@ -91,7 +94,8 @@ func init() {
 		// session — a fresh session is back to "on". There is no settings key,
 		// CLI flag or env var, so InitialConfigOptions is the only lever.
 		ProviderEnv: &model.ProviderEnvSpec{
-			KeyOnly: "KIRO_API_KEY",
+			KeyOnly:       "KIRO_API_KEY",
+			OwnServiceEnv: "KIRO_API_KEY",
 		},
 		// Every new session starts Supervised. The host applies this right
 		// after session/new and only when the agent advertised the option (an

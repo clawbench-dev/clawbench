@@ -23,6 +23,11 @@ func init() {
 			// must not inject them again.
 			NativeSkillsDirs:      []string{".qoder/skills", ".agents/skills"},
 			AutoLoadsNativeSkills: true,
+			// Qoder's ACP adapter never sends usage_update (issue #790), so the
+			// context chip would have a used number and no size. 200k matches
+			// the CLI's own transcript math (context_usage_ratio =
+			// input_tokens / 200000) and its default model's window.
+			ContextWindow: 200000,
 			// Sessions are gated on a signed-in account: without one,
 			// session/new answers -32000 AUTH_REQUIRED. Naming the login
 			// command here renders that as an actionable instruction instead

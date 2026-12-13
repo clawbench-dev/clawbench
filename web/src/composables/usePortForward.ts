@@ -735,6 +735,37 @@ export function usePortForward() {
     await Promise.all([loadPorts(true), loadSSHInfo()])
   }
 
+  /**
+   * Remove every registered mapping.
+   *
+   * Sequential on purpose: each unregisterPort() tears down this device's
+   * native listener and then reloads the list, and on Android every bridge call
+   * crosses the JSBridge — firing them all at once would flood it (the same
+   * reason refreshLocalReachability probes one port at a time). The list is
+   * captured up front so the reloads inside unregisterPort cannot change what
+   * is being iterated, and a single failure does not abandon the rest.
+   */
+  async function unregisterAllPorts(): Promise<number> {
+    const localPorts = ports.value.map(p => p.localPort)
+    let removed = 0
+    let failed = 0
+    for (const localPort of localPorts) {
+      try {
+        await unregisterPort(localPort)
+        removed++
+      } catch (e) {
+        failed++
+        appLog.w(TAG, `unregister all: port ${localPort} failed`, e)
+      }
+    }
+    if (failed > 0) {
+      // Some deletions went through, so surface the partial result rather than
+      // a bare "failed": the list has genuinely changed.
+      throw new Error(`${failed}/${localPorts.length} failed`)
+    }
+    return removed
+  }
+
   async function detectPorts() {
     scanning.value = true
     scanError.value = ''
@@ -1519,6 +1550,7 @@ export function usePortForward() {
     registerPort,
     updatePort,
     unregisterPort,
+    unregisterAllPorts,
     setPortEnabled,
     detectPorts,
     openScanDrawer,

@@ -1113,7 +1113,7 @@ function confirmEdit() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-6) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-7);
   min-height: 0;
   cursor: pointer;
   gap: var(--space-2);
@@ -1384,14 +1384,14 @@ function confirmEdit() {
   flex: 0 1 9em;
 }
 
-/* 30px tall to match the .fbtn buttons in the same rows, but kept
+/* 24px tall to match the .fbtn buttons in the same rows, but kept
    RECTANGULAR (--radius-sm) so a field never reads as a pill button. Font
    size is not reduced — a value must not render smaller than its label. */
 .settings-item__number-input,
 .settings-item__text-input {
   flex: 1;
   min-width: 0;
-  height: calc(30 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-6);
   font-size: var(--font-size-lg);
   border: 1px solid var(--border-color);

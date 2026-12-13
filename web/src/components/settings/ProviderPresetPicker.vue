@@ -161,8 +161,8 @@ function choose(preset: PresetOption | null) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: var(--radius-sm);
   color: var(--text-muted);
   background: transparent;

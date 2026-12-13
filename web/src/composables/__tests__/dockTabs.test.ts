@@ -115,6 +115,38 @@ describe('mergeDockOrder', () => {
   })
 })
 
+describe('mergeDockOrder with runtime entries', () => {
+  const APPS = ['app:todo', 'app:ledger']
+
+  it('appends apps after the plugin defaults when nothing is stored', () => {
+    const merged = mergeDockOrder([], APPS)
+    expect(merged.slice(-2)).toEqual(APPS)
+    expect(merged).toHaveLength(dockTabIdsInDefaultOrder().length + 2)
+  })
+
+  it('reproduces a complete order that interleaves apps and tabs', () => {
+    const stored = [...dockTabIdsInDefaultOrder()]
+    stored.splice(stored.indexOf('mail'), 0, 'app:todo')
+    stored.push('app:ledger')
+    expect(mergeDockOrder(stored, APPS)).toEqual(stored)
+  })
+
+  it('drops app ids that are no longer installed', () => {
+    const merged = mergeDockOrder(['app:gone', 'mail'], APPS)
+    expect(merged).not.toContain('app:gone')
+    expect(merged.slice(-2)).toEqual(APPS)
+  })
+
+  it('lets dockTabs render an app in the user order', () => {
+    const order = [...dockTabIdsInDefaultOrder()]
+    order.unshift('app:todo')
+    const result = dockTabs({ order, extraIds: APPS })
+    expect(result[0]).toBe('app:todo')
+    // The unmentioned app keeps its default slot at the end.
+    expect(result.at(-1)).toBe('app:ledger')
+  })
+})
+
 describe('dockTabs gates', () => {
   it('hides tabs whose server feature is switched off', () => {
     const featureDisabled = new Set<DockTabId>(['forge', 'share'])

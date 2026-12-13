@@ -30,6 +30,23 @@ func setupProvidersDB(t *testing.T) {
 		_ = db.Close()
 		model.ReplaceProviders(nil)
 	})
+
+	// The provider validator asks the backend capability table whether an owner
+	// accepts a vendor token (validateProviderFields -> BackendSupportsOfficialToken).
+	// That table is normally populated from the backend plugin packages, which this
+	// package must not import, so without this the table is empty and every
+	// official-token row is rejected with "backend has no official token" — the
+	// tests would then be asserting against an empty world rather than the rule.
+	//
+	// Only the two properties under test are declared: which backends take a
+	// vendor token, and which store it as an own-service (private) credential.
+	// Not parallel: SetBackendRegistryForTest swaps a package-level value.
+	t.Cleanup(model.SetBackendRegistryForTest([]model.BackendSpec{
+		{Backend: "claude", Name: "Claude", OfficialToken: true},
+		{Backend: "grok", Name: "Grok", OfficialToken: true},
+		{Backend: "codebuddy", Name: "CodeBuddy", OfficialToken: true},
+		{Backend: "qoder", Name: "Qoder", OfficialToken: false},
+	}))
 }
 
 func TestProviderCRUDRoundTrip(t *testing.T) {
@@ -894,4 +911,71 @@ func TestProviderDeploymentRules(t *testing.T) {
 			assert.Equal(t, tc.field, fieldErr.Field)
 		})
 	}
+}
+
+// An official-token row is stored in the same table as a custom provider; the
+// kind is what tells them apart, so it must survive the round trip.
+func TestProviderKindRoundTrip(t *testing.T) {
+	setupProvidersDB(t)
+
+	created, err := service.CreateProvider(model.Provider{
+		Name:     "Claude 官方 Token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-ant",
+		Kind:     model.ProviderKindOfficial,
+		Backend:  "claude",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.ProviderKindOfficial, created.Kind)
+
+	got, err := service.GetProvider(created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ProviderKindOfficial, got.Kind)
+	assert.Equal(t, "sk-ant", got.APIKey)
+}
+
+// A vendor token names the backend that issued it even when it keeps the
+// vendor's native protocol; any other provider naming a backend is a mistake
+// (the backend would be ignored, and the row would bind anywhere).
+func TestProviderBackendOwnershipValidation(t *testing.T) {
+	setupProvidersDB(t)
+
+	official, err := service.CreateProvider(model.Provider{
+		Name:     "Claude 官方 Token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-ant",
+		Kind:     model.ProviderKindOfficial,
+		Backend:  "claude",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "claude", official.Backend)
+
+	// The owner must actually accept tokens.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Not a token backend",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Kind:     model.ProviderKindOfficial,
+		Backend:  "qoder",
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
+
+	// A vendor token without an owner would be an ordinary key any backend
+	// could bind; it is refused rather than saved as a half-token.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Orphan token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Kind:     model.ProviderKindOfficial,
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
+
+	// A custom endpoint belongs to no backend.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Custom names a backend",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Backend:  "claude",
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
 }

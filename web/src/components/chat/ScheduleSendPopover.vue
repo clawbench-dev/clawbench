@@ -352,7 +352,7 @@ function confirm() {
   font-size: var(--font-size-sm);
   font-family: inherit;
   text-align: center;
-  min-height: calc(30 * var(--dp));
+  min-height: calc(24 * var(--dp));
   /* Numbers only — no spinner arrows even if a browser decides to render them. */
   -moz-appearance: textfield;
 }
@@ -375,7 +375,7 @@ function confirm() {
   color: var(--text-primary);
   font-size: var(--font-size-sm);
   font-family: inherit;
-  min-height: calc(30 * var(--dp));
+  min-height: calc(24 * var(--dp));
 }
 
 .schedule-input {
@@ -390,7 +390,7 @@ function confirm() {
   font-family: inherit;
   /* iOS renders the native control with its own inner padding; without this the
      text sits slightly above the box's vertical centre. */
-  min-height: calc(30 * var(--dp));
+  min-height: calc(24 * var(--dp));
 }
 
 .schedule-preview {

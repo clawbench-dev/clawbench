@@ -11,8 +11,8 @@ import { join } from 'node:path'
  * `[data-theme-base="dark"]` override). That diverged from the rest of the app
  * in two ways:
  *
- *  1. **Shape** — dialog footers use the `.fbtn` pill language: 30px tall,
- *     radius 15, neutral / `.fbtn-primary` / `.fbtn-danger` variants. The two
+ *  1. **Shape** — dialog footers use the `.fbtn` pill language: 24px tall,
+ *     radius 12, neutral / `.fbtn-primary` / `.fbtn-danger` variants. The two
  *     `.dlg-btn` copies were the last bespoke footer-button implementations.
  *  2. **Colour** — `#d32f2f` matches no theme token, so the destructive button
  *     ignored all 36 themes' own reds. The convention (see GitTagList.vue,

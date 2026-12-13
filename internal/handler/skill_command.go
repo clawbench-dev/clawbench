@@ -3,6 +3,8 @@ package handler
 import (
 	"strings"
 
+	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
 )
 
@@ -33,6 +35,18 @@ import (
 //
 // Placeholders: {{SKILL_NAME}}, {{SKILL_PATH}}
 const skillInjectTemplate = `[The user explicitly selected the skill "{{SKILL_NAME}}" for this request. Read its SKILL.md at the path below and follow its instructions.]
+
+Skill: {{SKILL_NAME}}
+SKILL.md: {{SKILL_PATH}}
+`
+
+// skillInjectTemplateTool is the same instruction for the built-in agent, which
+// has the skill_read tool. The path is still shown (it identifies the file) but
+// the model is told to open it BY NAME: following the path with `read` is
+// exactly what the work-dir fence refuses.
+//
+// Placeholders: {{SKILL_NAME}}, {{SKILL_PATH}}
+const skillInjectTemplateTool = `[The user explicitly selected the skill "{{SKILL_NAME}}" for this request. Read it with the skill_read tool (name "{{SKILL_NAME}}") and follow its instructions.]
 
 Skill: {{SKILL_NAME}}
 SKILL.md: {{SKILL_PATH}}
@@ -107,7 +121,10 @@ func skillRefCandidates(msg string) []string {
 //
 // A repeated reference is injected once: asking for the same skill twice adds
 // no instruction, only prompt weight.
-func processSkillCommand(rawMsg, projectPath string) string {
+//
+// hasSkillTool selects the wording: true for the built-in agent, whose
+// skill_read tool can open the file regardless of the work-dir fence.
+func processSkillCommand(rawMsg, projectPath string, hasSkillTool bool) string {
 	var blocks []string
 	seen := make(map[string]bool)
 	for _, name := range skillRefCandidates(rawMsg) {
@@ -120,7 +137,7 @@ func processSkillCommand(rawMsg, projectPath string) string {
 			continue
 		}
 		seen[key] = true
-		blocks = append(blocks, renderSkillInjection(s))
+		blocks = append(blocks, renderSkillInjection(s, hasSkillTool))
 	}
 	if len(blocks) == 0 {
 		return rawMsg
@@ -128,10 +145,32 @@ func processSkillCommand(rawMsg, projectPath string) string {
 	return strings.Join(blocks, "\n")
 }
 
-// renderSkillInjection fills skillInjectTemplate for one resolved skill.
-func renderSkillInjection(s skill.Skill) string {
-	tmpl := strings.ReplaceAll(skillInjectTemplate, "{{SKILL_NAME}}", promptLine(s.Name))
+// renderSkillInjection fills the template for one resolved skill.
+func renderSkillInjection(s skill.Skill, hasSkillTool bool) string {
+	tmpl := skillInjectTemplate
+	if hasSkillTool {
+		tmpl = skillInjectTemplateTool
+	}
+	tmpl = strings.ReplaceAll(tmpl, "{{SKILL_NAME}}", promptLine(s.Name))
 	return strings.ReplaceAll(tmpl, "{{SKILL_PATH}}", promptLine(s.Path))
+}
+
+// agentReadsSkillsByTool reports whether agentID's backend opens skills with the
+// built-in skill_read tool rather than a plain file read.
+//
+// Same bit the system-prompt table reads (model.BackendSpec.HostsSkillTools), so
+// the automatic table and the "#name" injection cannot describe two different
+// ways of opening the same skill.
+func agentReadsSkillsByTool(agentID string) bool {
+	if agentID == "" {
+		return false
+	}
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return false
+	}
+	spec := model.FindSpecByBackend(agent.Backend)
+	return spec != nil && spec.HostsSkillTools
 }
 
 // promptLine neutralizes a value for single-line interpolation into a prompt:
@@ -142,15 +181,35 @@ func promptLine(s string) string {
 }
 
 // RenderSkillInjection exposes processSkillCommand to the service layer, which
-// needs it to inject "#skill" references into a GROUP's host prompt. The
-// orchestrator lives in internal/service and cannot import handler (cycle), so
-// main.go wires this function into service.SetRenderGroupCommandFn.
+// needs it to inject "#skill" references into a GROUP's host prompt and into
+// the non-HTTP launch/drain path (idle-session enqueue, queue reaper, IM push,
+// restart resume). The orchestrator lives in internal/service and cannot import
+// handler (cycle), so main.go wires this function into
+// service.SetRenderGroupCommandFn.
 //
 // Same contract as directly: a message with no resolvable skill is returned
-// unchanged (the caller treats "unchanged" as "no injection"). sessionID is
-// accepted to match the service-side function signature and is unused — skills
-// are global / project-scoped, never session-scoped.
+// unchanged (the caller treats "unchanged" as "no injection").
+//
+// sessionID IS used, unlike before: these paths never see the agent id
+// otherwise, and whether the wording names skill_read depends on it. Hard-coding
+// false here left every built-in-agent turn on these paths still telling the
+// model to fetch a path with `read` — the exact instruction the sandbox refuses.
 func RenderSkillInjection(rawMsg, projectPath, sessionID string) (string, error) {
-	_ = sessionID
-	return processSkillCommand(rawMsg, projectPath), nil
+	return processSkillCommand(rawMsg, projectPath, sessionReadsSkillsByTool(sessionID)), nil
+}
+
+// sessionReadsSkillsByTool is agentReadsSkillsByTool for a caller that only has
+// the session id. An unknown session falls back to the default agent, which is
+// the same fallback the turn itself will use to pick its backend.
+//
+// The readiness check is not decoration: this seam is otherwise pure text
+// handling, and it is now reached during startup (restart resume) as well as
+// from unit tests that never open a database. Reporting "no skill tools" is the
+// safe answer there — the wording falls back to the path, which works for every
+// backend, whereas a panic would take the whole turn down.
+func sessionReadsSkillsByTool(sessionID string) bool {
+	if sessionID == "" || !service.AgentLookupReady() {
+		return false
+	}
+	return agentReadsSkillsByTool(service.ResolveAgentID(sessionID, ""))
 }

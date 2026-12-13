@@ -21,9 +21,9 @@ import (
 // are served by the server and are therefore always the same version as the
 // server.
 //
-// While the number is unchanged, a release may ship the previous release's APK
-// and desktop package untouched (see the client-guard job in release.yml) and
-// the two gates keep accepting them regardless of the version string.
+// The gates compare this number instead of version strings, so a shell built
+// for an older release keeps working against a newer server as long as the
+// contract did not change.
 //
 //go:embed client_protocol.txt
 var clientProtocolFile string
@@ -43,27 +43,4 @@ func parseClientProtocol(raw string) int {
 		panic(fmt.Sprintf("internal/version/client_protocol.txt must contain a positive integer, got %q", raw))
 	}
 	return n
-}
-
-// ClientBuildVersion is the version of the APK/desktop package this server
-// ships, when it differs from the server's own version.
-//
-// A release that did not touch the clients reuses the previous release's
-// artifacts (see release.yml's client-guard job). Those binaries still carry
-// their ORIGINAL version, and the desktop installer keys the side-by-side
-// install directory off this value — installing a v0.129 app under app-0.130
-// makes app.getVersion() disagree with the pointer, and the startup handoff
-// then DELETES the pointer, silently reverting the upgrade.
-//
-// Injected with -ldflags "-X ...ClientBuildVersion=<tag>". Empty means "the
-// client was built for this release", i.e. same as Get().
-var ClientBuildVersion = ""
-
-// GetClientBuildVersion returns the version of the client build this server
-// serves, falling back to the server version for ordinary (rebuilt) releases.
-func GetClientBuildVersion() string {
-	if ClientBuildVersion != "" {
-		return ClientBuildVersion
-	}
-	return Get()
 }

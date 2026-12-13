@@ -247,8 +247,8 @@ describe('one toolbar row height', () => {
   const vars = stripComments(readWebFile('css/variables.css'))
 
   it('declares the row tokens once', () => {
-    expect(vars, 'button size token').toMatch(/--toolbar-btn-size:\s*calc\(26 \* var\(--dp\)\)/)
-    expect(vars, 'row height token').toMatch(/--toolbar-row-height:\s*calc\(32 \* var\(--dp\)\)/)
+    expect(vars, 'button size token').toMatch(/--toolbar-btn-size:\s*calc\(24 \* var\(--dp\)\)/)
+    expect(vars, 'row height token').toMatch(/--toolbar-row-height:\s*calc\(30 \* var\(--dp\)\)/)
   })
 
   it('has the bar-size ActionBar take its button size from the token', () => {

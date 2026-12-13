@@ -97,7 +97,7 @@ type ClawBenchACPClient struct {
 	// terminal handler can tell "this route belongs to a turn the agent started"
 	// from "this route belongs to the user's turn": only the former may be
 	// closed by the agent's session_end frame.
-	backgroundTurns map[string]*backgroundTurn
+	backgroundTurns map[string]*adoptedTurnBox
 
 	// replayEndSeen records whether CodeBuddy's explicit "history replay end"
 	// marker arrived during the current LoadSession replay. CodeBuddy brackets
@@ -137,7 +137,7 @@ func NewClawBenchACPClient() *ClawBenchACPClient {
 		toolInputs:          make(map[string]string),
 		subagentByTitle:     make(map[string]string),
 		subagentByChild:     make(map[string]string),
-		backgroundTurns:     make(map[string]*backgroundTurn),
+		backgroundTurns:     make(map[string]*adoptedTurnBox),
 	}
 }
 
@@ -160,8 +160,9 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 	// A user turn is taking the session over. Close out any agent-initiated turn
 	// still being adopted: its route is about to be replaced, so it would never
 	// see another frame and would hang until its backstop timeout.
-	if turn, adopted := c.backgroundTurns[acpSessionID]; adopted {
+	if box, adopted := c.backgroundTurns[acpSessionID]; adopted {
 		delete(c.backgroundTurns, acpSessionID)
+		turn := box.Turn()
 		if c.connRef != nil {
 			c.connRef.clearAdoptedTurnRequestID(turn.requestID)
 		}
@@ -399,17 +400,27 @@ func (c *ClawBenchACPClient) MergeCommandsFromScan(pluginCmds []AvailableCommand
 // goroutine, and RPCs like NewSession hold conn.mu while waiting for queued
 // notifications to be processed. Taking conn.mu here would deadlock.
 //
-// Two distinct signals: every notification refreshes connection liveness
-// (idle sweep), but only model-driven ones refresh the stall watchdog's
-// progress clock. Housekeeping notifications arrive on the agent's own
-// schedule and must not mask a turn whose model has stopped producing.
-func (c *ClawBenchACPClient) touchConnActivity(u acp.SessionUpdate) {
-	if c.connRef == nil {
+// Three distinct signals: every notification refreshes connection liveness
+// (idle sweep), only model-driven ones refresh the stall watchdog's progress
+// clock, and every frame that was actually sent to a stream refreshes the
+// adopted turn's activity clock.
+//
+// Why the third is broader: backgroundTurnActivitySince measures the stream's
+// silence, so its rule is "any frame rules". Reading it as "nothing the MODEL
+// said" instead is precisely the mistake that let a 17-minute CI wait look idle
+// — that stretch was all tool frames. Housekeeping notifications that reach no
+// stream (AvailableCommandsUpdate and friends) still refresh liveness only, so
+// they cannot mask a hung turn either.
+func touchConnActivity(conn *ACPConn, u acp.SessionUpdate, reachesStream bool) {
+	if conn == nil {
 		return
 	}
-	c.connRef.TouchSessionUpdate()
+	conn.TouchSessionUpdate()
 	if isModelProgressUpdate(u) {
-		c.connRef.TouchModelProgress()
+		conn.TouchModelProgress()
+	}
+	if reachesStream {
+		conn.TouchBackgroundTurnActivity()
 	}
 }
 
@@ -445,7 +456,7 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 		c.mergeAndSyncCommands(n.Update.AvailableCommandsUpdate.AvailableCommands)
 	}
 
-	c.touchConnActivity(n.Update)
+	touchConnActivity(c.connRef, n.Update, !c.IsLoadSessionActive())
 
 	// During LoadSession replay, collect messages in buffer instead of
 	// routing to WS stream channels. The load handler reads them after

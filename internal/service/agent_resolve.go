@@ -1,6 +1,9 @@
 package service
 
-import "clawbench/internal/model"
+import (
+	"clawbench/internal/model"
+	"clawbench/internal/store"
+)
 
 // ResolveAgentID picks the agent ID for one turn, in priority order:
 //
@@ -26,4 +29,19 @@ func ResolveAgentID(sessionID, requested string) string {
 		}
 	}
 	return model.GetDefaultAgentID()
+}
+
+// AgentLookupReady reports whether the session/agent lookups above can run.
+//
+// Callers outside this package (the handler's skill-injection seam) have to ask
+// BEFORE calling ResolveAgentID: that function and GetSessionAgentID read the
+// read pool unconditionally, so they are only safe once it exists. The seam is
+// otherwise pure text handling and is reached during startup resume and from
+// unit tests that never open a database, where the honest answer is "no agent
+// information available" rather than a panic.
+//
+// Lives here rather than in the handler so the handler keeps no direct
+// dependency on internal/store (pinned by internal/archguard).
+func AgentLookupReady() bool {
+	return store.ReadDBReady()
 }

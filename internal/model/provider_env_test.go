@@ -5,6 +5,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func providerForTest(protocol, baseURL, key, auth string) *Provider {
@@ -786,6 +789,39 @@ func TestProviderCapabilityPredicates(t *testing.T) {
 	if ProviderSupportsDeployment("no-such-backend") {
 		t.Error("an unknown backend offers no editions")
 	}
+}
+
+// The account form renders whatever editions a backend declares, and whether an
+// edition needs a company domain comes from the shared rule — neither is a
+// backend-name branch in the client.
+func TestProviderDeployments(t *testing.T) {
+	registerTestSpec(t, "test-deployments", ProviderEnvSpec{
+		OwnServiceEnv:        "FAKE_TOKEN",
+		OwnServiceEditionEnv: "FAKE_EDITION",
+		OwnServiceDeployments: []string{
+			"",
+			ProviderDeploymentInternal,
+			ProviderDeploymentCloudhosted,
+		},
+	})
+
+	got := ProviderDeployments("test-deployments")
+	require.Len(t, got, 3)
+	assert.Equal(t, ProviderDeploymentOption{Value: "", NeedsEndpoint: false}, got[0])
+	assert.Equal(t, ProviderDeploymentOption{Value: ProviderDeploymentInternal, NeedsEndpoint: false}, got[1])
+	assert.Equal(t, ProviderDeploymentOption{Value: ProviderDeploymentCloudhosted, NeedsEndpoint: true}, got[2])
+
+	assert.Nil(t, ProviderDeployments("no-such-backend"))
+	assert.Nil(t, ProviderDeployments("fake-capability"),
+		"a backend that declares no editions returns nothing")
+
+	// Editions without the wire switch would be a picker whose choice never
+	// reaches the process.
+	registerTestSpec(t, "test-deployments-no-switch", ProviderEnvSpec{
+		OwnServiceEnv:         "FAKE_TOKEN",
+		OwnServiceDeployments: []string{"", ProviderDeploymentInternal},
+	})
+	assert.Nil(t, ProviderDeployments("test-deployments-no-switch"))
 }
 
 // ModelEnv exists for backends that resolve the model BEFORE a session exists

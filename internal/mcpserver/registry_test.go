@@ -68,8 +68,10 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 39（不含已删除的 ping 验证工具）。
-	require.Len(t, registered, 39)
+	// 业务工具数量固定为 38（不含已删除的 ping 验证工具，也不含已删除的
+	// list_skills —— 它把每个技能的绝对路径发给任意智能体，使每智能体的技能
+	// 白名单形同虚设，见 TestListSkillsToolIsGone）。
+	require.Len(t, registered, 38)
 }
 
 func TestCatalogShape(t *testing.T) {

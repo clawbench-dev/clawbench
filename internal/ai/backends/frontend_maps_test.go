@@ -34,13 +34,24 @@ func TestFrontendMapsCoverEveryBackend(t *testing.T) {
 		checked++
 		// A map entry is `<indent>id: value` with the id optionally quoted.
 		entry := regexp.MustCompile(`(?m)^\s+'?` + regexp.QuoteMeta(id) + `'?:`)
-		if !entry.MatchString(names) {
-			t.Errorf("backend %q has no entry in web/src/utils/backendNames.ts — "+
-				"the UI would show the raw id instead of a display name", id)
-		}
 		if !entry.MatchString(icons) {
 			t.Errorf("backend %q has no entry in web/src/utils/agentIcons.ts — "+
 				"the UI would fall back to an initial letter", id)
+		}
+
+		// The display name is duplicated (BackendSpec.Name and this map), so the
+		// test pins the VALUE, not just the presence: a rename on one side used to
+		// drift silently until the two surfaces disagreed about the product's name.
+		nameEntry := regexp.MustCompile(`(?m)^\s+'?` + regexp.QuoteMeta(id) + `'?:\s*'([^']*)'`)
+		m := nameEntry.FindStringSubmatch(names)
+		if m == nil {
+			t.Errorf("backend %q has no entry in web/src/utils/backendNames.ts — "+
+				"the UI would show the raw id instead of a display name", id)
+			continue
+		}
+		if m[1] != p.Spec.Name {
+			t.Errorf("backend %q is named %q in web/src/utils/backendNames.ts but %q in "+
+				"BackendSpec.Name — the two surfaces must agree", id, m[1], p.Spec.Name)
 		}
 	}
 	if checked < 20 {

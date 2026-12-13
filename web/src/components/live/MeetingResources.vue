@@ -464,8 +464,8 @@ function metaFor(item: MeetingResourceItem): string {
 .res-head__icon {
   display: grid;
   place-items: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
@@ -521,8 +521,8 @@ function metaFor(item: MeetingResourceItem): string {
 .res-share-icon {
   display: grid;
   place-items: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
@@ -632,8 +632,8 @@ function metaFor(item: MeetingResourceItem): string {
 .res-icon {
   display: grid;
   place-items: center;
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary);

@@ -433,9 +433,21 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 				}
 			}
 		}
+		// providers.kind: custom (a service the user configured) vs official
+		// (the backend vendor's own token, shown as "<Backend> 官方 Token").
+		// Existing private rows are own-service credentials, so they are
+		// official; everything else stays custom.
+		var hasProviderKind int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('providers') WHERE name='kind'").Scan(&hasProviderKind)
+		if hasProviderKind == 0 {
+			if _, err := store.WriteExec("ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'custom'"); err != nil {
+				return fmt.Errorf("failed to add providers.kind: %w", err)
+			}
+			if _, err := store.WriteExec("UPDATE providers SET kind = 'official' WHERE protocol = 'private' AND backend != ''"); err != nil {
+				return fmt.Errorf("failed to backfill providers.kind: %w", err)
+			}
+		}
 	}
-
-	// Pre-migration: make sure file_shares carries project_id before createTables
 	// indexes it. A database can hold file_shares WITHOUT any project-scoped
 	// chat table (an install that only ever used file sharing), in which case the
 	// projects migration above does not run and CREATE TABLE IF NOT EXISTS leaves
@@ -2553,6 +2565,22 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// "probed" is stored separately so a probe that could not reach the agent
 	// never masquerades as "the method is unavailable".
 	for _, col := range []string{"acp_delete_session_probed", "acp_delete_session_confirmed"} {
+		var has int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
+		if has == 0 {
+			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
+				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
+			}
+		}
+	}
+
+	// Migrate: persist the probe result for session/fork. sessionCapabilities.fork
+	// is an UNSTABLE field that agents omit while implementing the method (and
+	// sometimes advertise without implementing it), so the advertisement alone
+	// cannot answer it. The answer is cached per AGENT, so it must survive a
+	// restart — otherwise every launch re-probes and the cost-aware callers see
+	// "unknown" until the first session runs.
+	for _, col := range []string{"acp_fork_session_probed", "acp_fork_session_confirmed"} {
 		var has int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
 		if has == 0 {

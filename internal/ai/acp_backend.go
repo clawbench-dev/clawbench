@@ -317,14 +317,18 @@ func (b *ACPBackend) ExecuteStream(ctx context.Context, req ChatRequest) (<-chan
 			// the remedy is the user's, and auto-continue must not re-send it.
 			// OpenCode answers this over ACP as -32603 whose data carries
 			// errorName=provider.quota (verified against 2.2.6).
-			forwardACPEvent(ch, StreamEvent{
+			warn := StreamEvent{
 				Type:        "warning",
 				Content:     acpErrorText(err),
 				Reason:      promptErrorReason(err),
 				ErrorCode:   acpErrCode,
 				HTTPStatus:  acpHTTPStatus,
 				ErrorSource: "agent",
-			})
+			}
+			if warn.Reason == ReasonAuthRequired {
+				acpAuthFields(&warn, b.agent)
+			}
+			forwardACPEvent(ch, warn)
 			forwardACPEvent(ch, StreamEvent{Type: "done"})
 			return
 		}
@@ -537,7 +541,33 @@ func promptErrorReason(err error) string {
 	if isACPQuotaError(err) {
 		return ReasonQuotaExhausted
 	}
+	if isACPAuthError(err) {
+		return ReasonAuthRequired
+	}
 	return ReasonRequestFailed
+}
+
+// isACPAuthError reports whether a prompt error means the agent has no usable
+// credential. Some agents start the session happily and only fail at request
+// time, so there is no -32000 to catch: oh-my-pi answers -32603 with the
+// provider's own "401 invalid api key" text (and usually an httpStatus of 401
+// in the error data). Without this the banner would show a raw provider blob
+// and offer a retry that cannot possibly work.
+func isACPAuthError(err error) bool {
+	if _, httpStatus := acpErrorDetails(err); httpStatus == 401 {
+		return true
+	}
+	return isAuthErrorText(acpErrorText(err))
+}
+
+// acpAuthFields copies the backend's sign-in affordance onto an auth event, so a
+// prompt-time auth failure gets the same "copy the login command" banner as a
+// connection-time AUTH_REQUIRED.
+func acpAuthFields(evt *StreamEvent, agent *model.Agent) {
+	evt.LoginCmd = acpLoginCommand(agent)
+	evt.LoginHint = acpLoginHint(agent)
+	evt.Backend = agent.Backend
+	evt.LoginQR = acpLoginQRSupported(agent)
 }
 
 // isACPQuotaError reports whether a prompt error means the account is out of

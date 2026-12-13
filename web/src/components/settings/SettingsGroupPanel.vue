@@ -298,7 +298,7 @@
     <!-- What the recogniser would receive for this project. Lives here, not in
          SettingsCategory: the STT rows are rendered by this panel, so a click
          never reaches the category's own handler. -->
-    <STTEnhancementDialog :open="showSTTEnhancement" @close="showSTTEnhancement = false" />
+    <STTEnhancementDrawer :open="showSTTEnhancement" @close="showSTTEnhancement = false" />
   </div>
 </template>
 
@@ -335,7 +335,7 @@ import WeChatLoginPanel from './WeChatLoginPanel.vue'
 import WebhookTemplateEditor from './WebhookTemplateEditor.vue'
 import DingTalkLoginPanel from './DingTalkLoginPanel.vue'
 import FeishuLoginPanel from './FeishuLoginPanel.vue'
-import STTEnhancementDialog from './STTEnhancementDialog.vue'
+import STTEnhancementDrawer from './STTEnhancementDrawer.vue'
 import NativeNotificationStatus from './NativeNotificationStatus.vue'
 import { appLog } from '@/utils/appLog'
 

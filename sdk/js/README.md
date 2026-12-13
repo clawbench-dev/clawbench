@@ -56,7 +56,21 @@ getClient(): ClawbenchClient
 - `requestStream`：流式调应用自己的接口（带后台的应用才需要）。
 - `upload`：把一张图片传给平台（需要 `file.upload` 能力）。按内容哈希命名、落到项目的 `.clawbench/uploads/`，返回 `{ path, name, size, deduped }`；只接受 PNG / JPEG / GIF / WebP，单张上限 2MB。
 - `injectChat`：把文字和/或图片放进聊天输入框，**不发送**。`files` 是 `upload` 返回的路径。
-- `getContext` / `onContext`：拿宿主环境（`theme`、`themeBase`、`themeValue`、`locale`、`uiScale`）。`getContext` 同步返回缓存；`onContext` 注册即回调一次，返回取消订阅函数。
+- `getContext` / `onContext`：拿宿主环境（`theme`、`themeBase`、`themeValue`、`locale`、`uiScale`）。`getContext` 同步返回缓存；`onContext` 注册即回调一次，返回取消订阅函数。`theme` 是解析后的主题 id（如 `gruvbox-dark`），`themeBase` 只是 `dark` / `light`。
+
+页面和主界面在同一个文档里，主题**只能写在应用自己的根容器上**：
+
+```js
+window.clawbench.onContext((ctx) => {
+  const root = document.querySelector('.app')
+  if (!root) return
+  root.dataset.theme = ctx.themeBase // 'dark' | 'light'
+  root.style.colorScheme = ctx.themeBase
+})
+```
+
+不要写 `document.documentElement.dataset.theme = ctx.themeBase`：`documentElement` 是主界面的根，
+这样会把平台的主题 id 覆写成 `dark`，整套配色失效，而且卸载应用也不会恢复，只能重启。
 
 失败会抛出 `Error`，带 `status`（HTTP 状态码）和 `body`。
 
@@ -67,7 +81,7 @@ getClient(): ClawbenchClient
 ## 链接
 
 - 仓库：<https://github.com/clawbench-dev/clawbench>
-- 应用开发文档（含 Go SDK）：<https://github.com/clawbench-dev/clawbench/tree/main/sdk>
+- 应用开发文档：<https://github.com/clawbench-dev/clawbench/tree/main/docs/app-dev>
 
 ## 许可证
 

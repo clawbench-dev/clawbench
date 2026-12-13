@@ -10,8 +10,13 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "claude",
 		Spec: model.BackendSpec{
-			LoginHint: "运行 claude 登录（TUI 里输入 /login）",
-			ID:        "claude", Backend: "claude", DefaultCmd: "claude", Name: "Claude", Specialty: "代码编写与推理",
+			// Claude Code has no bare `claude login`; the terminal command is
+			// `claude auth login` (verified on 2.1.310), and `/login` works inside
+			// the TUI.
+			LoginHint: "运行 claude auth login（或 TUI 里输入 /login）",
+			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
+			OfficialToken: true,
+			ID:            "claude", Backend: "claude", DefaultCmd: "claude", Name: "Claude", Specialty: "代码编写与推理",
 			ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh", "max"},
 			AcpCommand:           "npx -y @agentclientprotocol/claude-agent-acp@latest",
 			ACPLoadSession:       true,

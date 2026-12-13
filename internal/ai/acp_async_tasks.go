@@ -192,8 +192,12 @@ func (c *ClawBenchACPClient) onBackgroundEvent(sid string, value any) {
 	e, _ := value.(map[string]any)
 	id, _ := e["id"].(string)
 	state, _ := e["state"].(string)
-	if id == "" {
-		return
+	if c.connRef != nil {
+		// The card this event becomes lands in the session's stream, so it is a
+		// frame like any other. Count it, or a turn waiting on a background task
+		// would look silent for as long as the task runs — see
+		// backgroundTurnActivitySince.
+		c.connRef.TouchBackgroundTurnActivity()
 	}
 	switch state {
 	case "started", "completed", "failed", "stopped":

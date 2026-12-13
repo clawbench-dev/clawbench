@@ -59,11 +59,12 @@ var forkToolInputStripKeys = []string{
 // zero value is a valid "unbounded, lowercase roles, no header/footer" config
 // once BudgetChars falls back to the default.
 type ForkContextOptions struct {
-	// Header and Footer wrap the injected history. The handler path uses both
-	// to bracket the block; the service (task engine) path uses neither.
+	// Header and Footer wrap the injected history. Every injection path sets
+	// them; forkInjectionOptions is the single preset that decides their value.
 	Header, Footer string
 	// CapitalizeRoles renders "User"/"Assistant" instead of the raw lowercase
-	// role. The handler path capitalizes; the service path does not.
+	// role. Every current injection path sets it; the zero value keeps the raw
+	// role and exists for unit tests of the renderer.
 	CapitalizeRoles bool
 	// PlainTextFallback recovers text from content that is not a
 	// {"blocks":[...]} wrapper via ExtractPlainText. Without it such messages
@@ -84,6 +85,32 @@ type ForkContextOptions struct {
 	// message of a forked session must only see completed history. The group
 	// renderer honors it too (a group turn writes a streaming row per member).
 	IncludeStreaming bool
+}
+
+// forkBackgroundHeader/Footer bracket the history injected into a forked or
+// moved session. One definition: the direct-send path, the copy-based fork and
+// the task-engine path all render the same block, and the ACP replay stripper
+// in internal/handler recognizes this exact prefix.
+const (
+	forkBackgroundHeader = "[Below is the conversation history from before this session. Continue based on this context.]\n\n"
+	forkBackgroundFooter = "[End of conversation history. Now answer the user's new question.]\n\n"
+)
+
+// forkInjectionOptions is the preset every fork/move path uses.
+//
+// cutoff (>0) keeps only messages up to the fork point; 0 means "the whole
+// timeline" (the copy-based path already truncated the rows it renders).
+// Keeping this in one place is what stops the direct-send, task-engine and
+// /btw paths from drifting apart again.
+func forkInjectionOptions(cutoff int64) ForkContextOptions {
+	return ForkContextOptions{
+		Header:            forkBackgroundHeader,
+		Footer:            forkBackgroundFooter,
+		CapitalizeRoles:   true,
+		PlainTextFallback: true,
+		BudgetChars:       model.ChatForkContextBudget,
+		CutoffID:          cutoff,
+	}
 }
 
 // ForkContextMessage is one rendered history entry: a role label and its body.

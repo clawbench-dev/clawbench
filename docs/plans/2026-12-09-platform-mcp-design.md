@@ -244,15 +244,23 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 | 智能体 | 4 | `list_agents`、`get_agent` | 一 |
 | Git | 5 | `git_log`、`git_diff`、`git_status` | 一 |
 | 文件 | 5 | `read_file`、`list_dir`、`search_in_files` | 一 |
-| 技能 | 2 | `list_skills` | 一 |
+| 技能 | 2 | ~~`list_skills`~~（**已删除**） | 一 |
 | 任务写入 | 2 | `create_task`、`update_task` | 二 |
 | 邮件写入 | 4 | `draft_email`、`send_email`、`archive_email` | 二 |
 | 知识库写入 | 3 | `create_collection`、`import_doc` | 二 |
 | 智能体写入 | 2 | `create_agent`、`update_agent` | 二 |
 | Git 写入 | 4 | `git_checkout`、`git_pull` | 二 |
+
 | 文件写入 | 3 | `write_file`、`rename_file` | 二 |
 | 配置 | 6 | 见上一节的成对工具 | 三 |
 | 删除类 | 5 | `delete_task`、`delete_agent`、`delete_email`、`delete_file`、`delete_doc` | 三 |
+
+> **`list_skills` 已从方案中删除（2026-12-13）。** 它把每个已发现技能的
+> name/description/**绝对路径**原样发给每一个智能体，等于让「智能体 → 技能」
+> 白名单失效：智能体看得到全部技能，就能按路径读到没给它勾的那些。技能的自动
+> 清单与读取改由内置智能体的 `skill_list` / `skill_read` 提供（遵守白名单），
+> 人看的列表仍是设置页技能页与 `GET /api/skills`。其余技能来源工具
+> （`update_skill_dirs` / `update_skill_repos` / `refresh_skills`）保留。
 
 **设计原则：一个工具一次答完。** 查询类工具应该直接返回用户要的答案（比如「上周每项目花费」），而不是返回一堆原料让模型自己再算。这是解决「慢」的关键，也是这批工具与现在那批接口清单最本质的区别。
 

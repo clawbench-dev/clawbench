@@ -10,7 +10,6 @@ import {
   bridgeBreakingChanges,
   bridgeMembers,
   contractViolation,
-  decideClientBuild,
   healthBreakingChanges,
   healthFields,
   parseProtocol,
@@ -18,25 +17,6 @@ import {
   preloadBridgeMembers,
   previousTag,
 } from '../lib/client-guard.mjs'
-
-/**
- * The decision table for "rebuild the clients or reuse the previous release".
- *
- * Every case here is a way the release can silently ship an incompatible pair:
- * reusing a build that predates the protocol, skipping a rebuild after the
- * shell changed, or shipping the previous APK when the contract moved.
- */
-
-const decide = (over: Record<string, unknown> = {}) =>
-  decideClientBuild({
-    prevTag: 'v0.129.0',
-    prevHasProtocol: true,
-    androidChanged: [],
-    desktopChanged: [],
-    protocolBumped: false,
-    tag: 'v0.130.0',
-    ...over,
-  })
 
 /** Read a repo file from either the repo root or a worktree one level down. */
 function repoFile(rel: string): string {
@@ -46,55 +26,6 @@ function repoFile(rel: string): string {
   }
   throw new Error(`${rel} not found from cwd: ${process.cwd()}`)
 }
-
-describe('decideClientBuild', () => {
-  it('reuses both clients when nothing under android/ or desktop/ changed', () => {
-    const d = decide()
-    expect(d.androidChanged).toBe(false)
-    expect(d.desktopChanged).toBe(false)
-    expect(d.androidSource).toBe('v0.129.0')
-    expect(d.desktopSource).toBe('v0.129.0')
-  })
-
-  it('rebuilds only the client whose sources changed', () => {
-    const android = decide({ androidChanged: ['android/app/build.gradle'] })
-    expect(android.androidChanged).toBe(true)
-    expect(android.androidSource).toBe('v0.130.0')
-    expect(android.desktopChanged).toBe(false)
-
-    const desktop = decide({ desktopChanged: ['desktop/src/main/bridge.ts'] })
-    expect(desktop.desktopChanged).toBe(true)
-    expect(desktop.desktopSource).toBe('v0.130.0')
-    expect(desktop.androidChanged).toBe(false)
-  })
-
-  it('always rebuilds on the first release', () => {
-    // There is no previous artifact to copy.
-    const d = decide({ prevTag: '', prevHasProtocol: false })
-    expect(d.androidChanged).toBe(true)
-    expect(d.desktopChanged).toBe(true)
-    expect(d.reason).toContain('first')
-  })
-
-  it('rebuilds when the previous release predates the protocol', () => {
-    // The killer case: a pre-protocol shell gates on version equality. Handing
-    // it this release's reused artifact makes it download, still see a version
-    // mismatch, and loop forever.
-    const d = decide({ prevHasProtocol: false })
-    expect(d.androidChanged).toBe(true)
-    expect(d.desktopChanged).toBe(true)
-    expect(d.reason).toContain('predates')
-  })
-
-  it('rebuilds both when the protocol number was bumped', () => {
-    // The number is compiled into each shell, so a bump means every existing
-    // shell is incompatible by definition.
-    const d = decide({ protocolBumped: true })
-    expect(d.androidChanged).toBe(true)
-    expect(d.desktopChanged).toBe(true)
-    expect(d.reason).toContain('protocol')
-  })
-})
 
 describe('contractViolation', () => {
   it('fails when a contract file broke and the protocol stayed put', () => {
@@ -428,48 +359,61 @@ describe('previousTag', () => {
 
 describe('release workflow wiring', () => {
   /**
-   * The script is only half the feature: the workflow has to consult it and
-   * actually skip the heavy steps. These are source guards because the failure
-   * mode is invisible — the release stays green and simply rebuilds everything
-   * (or, worse, reuses an artifact while the rebuild branch is what runs).
+   * These are source guards: the failure mode is invisible. A release that
+   * quietly reuses the previous artifact stays green and ships a stale version
+   * number (issue #820) or the wrong package (v0.152.0, v0.153.0).
    */
   const yml = repoFile('.github/workflows/release.yml')
-  const reuseScript = repoFile('scripts/lib/reuse-client-artifact.sh')
 
-  it('defines the client-guard job and exports what downstream jobs need', () => {
+  /** One job's text, from its header to the next top-level job. */
+  function jobBlock(name: string): string {
+    const start = yml.indexOf(`\n  ${name}:\n`)
+    expect(start, `job ${name} not found`).toBeGreaterThan(-1)
+    const rest = yml.slice(start + 1)
+    const next = rest.search(/\n  [a-z0-9-]+:\n/)
+    return next === -1 ? rest : rest.slice(0, next + 1)
+  }
+
+  it('runs the protocol guard and exports its result', () => {
     expect(yml).toMatch(/^ {2}client-guard:$/m)
-    expect(yml).toMatch(/^ {6}android_changed: \$\{\{ steps\.guard\.outputs\.android_changed \}\}$/m)
-    expect(yml).toMatch(/^ {6}desktop_changed: \$\{\{ steps\.guard\.outputs\.desktop_changed \}\}$/m)
     expect(yml).toMatch(/node scripts\/lib\/client-guard\.mjs/)
+    expect(yml).toMatch(/^ {6}protocol: \$\{\{ steps\.guard\.outputs\.protocol \}\}$/m)
   })
 
-  it('gates the APK build on the guard and has a reuse branch', () => {
+  it('builds the APK on every release and never reuses an old one', () => {
+    // The APK's versionName/versionCode are compiled in, so a copied file
+    // installs as the previous release. The build step must not be gated, and
+    // nothing may download a previous artifact.
     expect(yml).toMatch(/needs: \[client-guard\]/)
-    expect(yml).toContain('NEEDS_BUILD=${{ needs.client-guard.outputs.android_changed }}')
-    expect(yml).toContain('reuse-client-artifact.sh apk')
-    expect(reuseScript).toContain('gh release download')
-    // The reuse branch must be able to fall back to a real build.
-    expect(yml).toContain('NEEDS_BUILD=true')
+    expect(yml).not.toContain('reuse-client-artifact')
+    expect(yml).not.toMatch(/NEEDS_BUILD/)
+    // No conditional gate of any kind on the build steps: a future rewrite that
+    // keys an `if:` off some other output would reintroduce the same silent
+    // "ship the previous build" failure.
+    expect(jobBlock('build-android')).not.toMatch(/^\s+if:/m)
+    expect(yml).toMatch(/^ {6}- name: Build release APK$/m)
+    // And the built file is read back, so a stale version fails the release
+    // instead of reaching users.
+    expect(yml).toMatch(/name: Verify the APK reports this release/)
   })
 
-  it('gates every desktop build on the guard', () => {
+  it('builds every desktop package on every release', () => {
     const desktopJobs = yml.match(/^ {2}build-desktop-[a-z0-9-]+:$/gm) ?? []
     expect(desktopJobs.length).toBeGreaterThanOrEqual(4)
-    // Each desktop job must consult the shared output; a job that ignores it
-    // rebuilds silently and the release looks fine, just slow.
-    const desktopBlocks = yml.split(/^ {2}build-desktop-[a-z0-9-]+:$/m).slice(1)
-    for (const block of desktopBlocks) {
-      expect(block).toMatch(/NEEDS_BUILD=\$\{\{ needs\.client-guard\.outputs\.desktop_changed \}\}/)
-      expect(block).toContain('reuse-client-artifact.sh desktop')
+    for (const header of desktopJobs) {
+      const block = jobBlock(header.trim().slice(0, -1))
+      expect(block).not.toContain('reuse-client-artifact')
+      expect(block).not.toMatch(/NEEDS_BUILD/)
+      expect(block).not.toMatch(/^\s+if:/m)
+      expect(block).toMatch(/^ {6}- name: Build desktop \(/m)
     }
   })
 
-  it('passes the reused client version to the Go binaries', () => {
-    // The desktop installer keys its side-by-side directory off this value; a
-    // release that reuses v0.129 must say so, or the startup handoff deletes
-    // the pointer and reverts the upgrade.
-    expect(yml).toContain('clawbench/internal/version.ClientBuildVersion')
-    expect(yml).toMatch(/needs\.client-guard\.outputs\.desktop_source/)
+  it('reports the served client version as the server version', () => {
+    // Without reuse the download always IS this release's build, so the
+    // response must not carry a separately injected client version any more.
+    expect(yml).not.toContain('ClientBuildVersion')
+    expect(repoFile('internal/upgrade/desktop_upgrade.go')).toContain('ClientVersion: version.Get(),')
   })
 
   it('keeps the cross-version bridge names spelled as the previous shell has them', () => {

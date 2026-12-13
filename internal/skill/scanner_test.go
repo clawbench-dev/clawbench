@@ -373,14 +373,14 @@ func TestScanDir_RespectsDepthLimit(t *testing.T) {
 
 func TestBuildSystemPromptSection(t *testing.T) {
 	t.Run("nil and empty produce nothing", func(t *testing.T) {
-		assert.Empty(t, BuildSystemPromptSection(nil))
-		assert.Empty(t, BuildSystemPromptSection([]Skill{}))
+		assert.Empty(t, BuildSystemPromptSection(nil, false))
+		assert.Empty(t, BuildSystemPromptSection([]Skill{}, false))
 	})
 
 	t.Run("renders name, description and path", func(t *testing.T) {
 		got := BuildSystemPromptSection([]Skill{
 			{Name: "mmx-cli", Description: "MiniMax CLI", Path: "/home/u/.qoder/skills/mmx-cli/SKILL.md"},
-		})
+		}, false)
 		assert.Contains(t, got, "Skills")
 		assert.Contains(t, got, "mmx-cli")
 		assert.Contains(t, got, "MiniMax CLI")
@@ -392,7 +392,7 @@ func TestBuildSystemPromptSection(t *testing.T) {
 	t.Run("escapes table-breaking characters", func(t *testing.T) {
 		got := BuildSystemPromptSection([]Skill{
 			{Name: "docx", Description: "Create | edit | read", Path: "/p/a\\b/SKILL.md"},
-		})
+		}, false)
 		assert.Contains(t, got, `Create \| edit \| read`)
 		assert.Contains(t, got, `/p/a\\b/SKILL.md`)
 	})
@@ -494,13 +494,13 @@ func TestScanDir_RootSkillIsNotNameChecked(t *testing.T) {
 // is capped.
 func TestBuildSystemPromptSection_TruncatesDescription(t *testing.T) {
 	long := strings.Repeat("长", maxInjectedDescription+50)
-	section := BuildSystemPromptSection([]Skill{{Name: "long", Description: long, Path: "/p/SKILL.md"}})
+	section := BuildSystemPromptSection([]Skill{{Name: "long", Description: long, Path: "/p/SKILL.md"}}, false)
 
 	assert.NotContains(t, section, long, "the full description must not reach the prompt")
 	assert.Contains(t, section, strings.Repeat("长", maxInjectedDescription)+"…")
 
 	// A description within the cap is untouched.
-	short := BuildSystemPromptSection([]Skill{{Name: "short", Description: "ok", Path: "/p/SKILL.md"}})
+	short := BuildSystemPromptSection([]Skill{{Name: "short", Description: "ok", Path: "/p/SKILL.md"}}, false)
 	assert.Contains(t, short, "| ok |")
 }
 

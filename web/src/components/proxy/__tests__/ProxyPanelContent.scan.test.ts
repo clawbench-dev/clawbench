@@ -62,6 +62,7 @@ vi.mock('@/composables/usePortForward.ts', () => ({
     registerPort: vi.fn(),
     updatePort: vi.fn(),
     unregisterPort: vi.fn(),
+    unregisterAllPorts: vi.fn(),
     setPortEnabled: vi.fn(),
     detectPorts: vi.fn(),
     rescanPorts: mockRescanPorts,
@@ -122,7 +123,7 @@ vi.mock('lucide-vue-next', () => {
     Cable: stub('i-cable'),
     Server: stub('i-server'),
     CircleAlert: stub('i-circle-alert'),
-    Settings: stub('i-settings'),
+    Settings: stub('i-settings'), Trash2: stub('i-trash'),
   }
 })
 

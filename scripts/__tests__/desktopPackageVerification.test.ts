@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, cpSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -8,10 +8,10 @@ import { join, resolve } from 'node:path'
  * The desktop packages published by a release, and the one property that keeps
  * failing: which of them is allowed to carry the server.
  *
- * Both checks here exist because a dirty package already shipped twice —
- * v0.152.0 put the server inside the thin Windows/Linux builds, and v0.153.0
- * reused that package verbatim because the reuse step only looked at the
- * FILE NAME, never at the contents.
+ * The check exists because a dirty package already shipped twice — v0.152.0
+ * put the server inside the thin Windows/Linux builds, and v0.153.0 carried it
+ * forward. The release now verifies both variants on every build, so the
+ * property is checked where it is produced.
  *
  * These tests build real archives and run the real scripts. A source guard
  * ("the script contains the word server/") would not have caught either
@@ -20,7 +20,6 @@ import { join, resolve } from 'node:path'
 
 const repo = resolve(__dirname, '..', '..')
 const verify = join(repo, 'scripts', 'lib', 'verify-desktop-package.sh')
-const reuse = join(repo, 'scripts', 'lib', 'reuse-client-artifact.sh')
 
 let work: string
 
@@ -175,123 +174,5 @@ describe('verify-desktop-package', () => {
     const good = makeZip('multi-good', shellEntries)
     const dirty = makeZip('multi-dirty', { ...shellEntries, 'server/clawbench.exe': 'srv' })
     expect(runVerify('thin', [good, dirty]).ok).toBe(false)
-  })
-})
-
-describe('reuse-client-artifact', () => {
-  /**
-   * Stand in for `gh release download`, which the script calls. It copies the
-   * prepared assets into `--dir`; everything else about the script is real.
-   */
-  function fakeGh(assets: Record<string, string>): string {
-    const bin = join(work, 'bin')
-    const store = join(work, 'assets')
-    mkdirSync(bin, { recursive: true })
-    rmSync(store, { recursive: true, force: true })
-    mkdirSync(store, { recursive: true })
-    for (const [name, zip] of Object.entries(assets)) cpSync(zip, join(store, name))
-
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh
-dir=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --dir) dir="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cp "${store}"/*.zip "$dir"/ 2>/dev/null
-exit 0
-`,
-      { mode: 0o755 },
-    )
-    return `${bin}:${process.env.PATH}`
-  }
-
-  function runReuse(path: string, dest: string) {
-    try {
-      const out = execFileSync('bash', [reuse, 'desktop', 'base', 'v1.0.0', dest], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-        env: { ...process.env, PATH: path },
-      })
-      return { ok: true, out }
-    } catch (err) {
-      const e = err as { status: number; stderr: string }
-      return { ok: false, status: e.status, err: e.stderr }
-    }
-  }
-
-  it('picks the thin package even though the integrated one matches the glob', () => {
-    const path = fakeGh({
-      'base-v1.0.0.zip': makeZip('r-thin', shellEntries),
-      'base-local-v1.0.0.zip': makeZip('r-int', { ...shellEntries, 'server/clawbench.exe': 'srv' }),
-    })
-    const dest = join(work, 'picked-thin.zip')
-    const result = runReuse(path, dest)
-    expect(result.ok).toBe(true)
-    // The right file, not merely "a file".
-    const names = execFileSync('python3', ['-c', 'import sys,zipfile;print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', dest], {
-      encoding: 'utf8',
-    })
-    expect(names).not.toContain('server/')
-  })
-
-  it('refuses to reuse a thin package that already carries a server', () => {
-    // v0.152.0's actual state: the published thin package was dirty. Reusing it
-    // again is how v0.153.0 shipped a 232MB "thin" package.
-    const path = fakeGh({
-      'base-v1.0.0.zip': makeZip('r-dirty', { ...shellEntries, 'server/clawbench.exe': 'srv' }),
-      'base-local-v1.0.0.zip': makeZip('r-int2', { ...shellEntries, 'server/clawbench.exe': 'srv' }),
-    })
-    const result = runReuse(path, join(work, 'never.zip'))
-    // Non-zero is what makes the workflow fall back to a real build; a silent
-    // success here is exactly the bug.
-    expect(result.ok).toBe(false)
-    expect(result.err).toContain('no thin package')
-  })
-
-  it('refuses when the only candidate is corrupt', () => {
-    const bin = join(work, 'bin-corrupt')
-    const store = join(work, 'assets-corrupt')
-    mkdirSync(bin, { recursive: true })
-    mkdirSync(store, { recursive: true })
-    writeFileSync(join(store, 'base-v1.0.0.zip'), '<html>proxy error</html>')
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh
-dir=""
-while [ $# -gt 0 ]; do case "$1" in --dir) dir="$2"; shift 2 ;; *) shift ;; esac; done
-cp "${store}"/*.zip "$dir"/
-exit 0
-`,
-      { mode: 0o755 },
-    )
-    const result = runReuse(`${bin}:${process.env.PATH}`, join(work, 'never2.zip'))
-    expect(result.ok).toBe(false)
-    expect(result.err).toContain('not a zip archive')
-  })
-})
-
-describe('release workflow', () => {
-  const yml = readFileSync(join(repo, '.github', 'workflows', 'release.yml'), 'utf8')
-
-  it('verifies the thin package on every platform', () => {
-    // macOS had no thin check at all, and Windows/Linux only asserted that the
-    // integrated package was fine — so nothing stood between a dirty build and
-    // a published thin package.
-    const thinCalls = yml.match(/verify-desktop-package\.sh thin/g) ?? []
-    expect(thinCalls.length).toBeGreaterThanOrEqual(3)
-    expect(yml).toMatch(/verify-desktop-package\.sh integrated/)
-  })
-
-  it('runs the Windows verification on a shell that has the tools', () => {
-    // `pwsh` has no python3 and the Git Bash image has no `unzip`; the shared
-    // checker needs the former. Asserting the shell is cheaper than debugging a
-    // red release.
-    const block = yml.split('- name: Verify packages (Windows)')[1]?.split('- name:')[0] ?? ''
-    expect(block).toContain('shell: bash')
-    expect(block).toContain('verify-desktop-package.sh thin')
   })
 })

@@ -14,12 +14,28 @@ import (
 
 // probeConnForTest returns a live-looking connection whose raw channel is the
 // given hook, so the probe can be exercised without an agent process.
+//
+// Backend "codebuddy" is used because the probe is gated on the advertisement
+// and CodeBuddy is the one backend that implements delete without advertising
+// it (ACPDeleteSession). Without that flag refreshDeleteSessionCapability
+// skips the probe entirely.
 func probeConnForTest(t *testing.T, hook func(ctx context.Context, method string, params any) (json.RawMessage, error)) *ACPConn {
 	t.Helper()
-	conn := newACPConn(&model.Agent{ID: "delete-probe"}, "delete-probe")
+	conn := newACPConn(&model.Agent{ID: "delete-probe", Backend: "codebuddy"}, "delete-probe")
 	conn.SetAliveForTest()
 	conn.SetRawCallFnForTest(hook)
 	return conn
+}
+
+// withCodeBuddyDeleteFlag makes the delete probe treat the "codebuddy" backend
+// as one that implements session/delete without advertising it. The ai test
+// binary does not import the backend packages (import cycle), so the real
+// BackendSpec lookup would find nothing.
+func withCodeBuddyDeleteFlag(t *testing.T) {
+	t.Helper()
+	t.Cleanup(SetBackendDeleteWithoutAdvertisingForTest(func(backend string) bool {
+		return backend == "codebuddy"
+	}))
 }
 
 // CodeBuddy implements session/delete without advertising it: the only way to
@@ -70,6 +86,7 @@ func TestProbeDeleteSession_TransportFailureIsNotAnAnswer(t *testing.T) {
 // End to end: the probe result lands in the registry and is what the
 // permanent-delete path reads — even though the advertisement said nothing.
 func TestRefreshDeleteSessionCapability_CodeBuddyGetsDeleteSessionTrue(t *testing.T) {
+	withCodeBuddyDeleteFlag(t)
 	resetGlobalRegistryForTest(t)
 	reg := GetAgentCapabilityRegistry()
 
@@ -96,6 +113,7 @@ func TestRefreshDeleteSessionCapability_CodeBuddyGetsDeleteSessionTrue(t *testin
 // An agent that really does not support the call must stay false — no false
 // positives from the probe.
 func TestRefreshDeleteSessionCapability_UnsupportedStaysFalse(t *testing.T) {
+	withCodeBuddyDeleteFlag(t)
 	resetGlobalRegistryForTest(t)
 	reg := GetAgentCapabilityRegistry()
 
@@ -107,6 +125,28 @@ func TestRefreshDeleteSessionCapability_UnsupportedStaysFalse(t *testing.T) {
 	require.Eventually(t, func() bool { return !reg.DeleteSessionProbePending("plain-agent") },
 		time.Second, 10*time.Millisecond, "the probe must record its answer")
 	assert.False(t, reg.GetDeleteSession("plain-agent"))
+}
+
+// An agent that neither advertises session/delete nor is known to implement it
+// without advertising must NOT be probed: sending the method can kill its
+// process (measured on mimo, which answers -32601 and then dies with an empty
+// stderr, taking the session's first turn with it).
+func TestRefreshDeleteSessionCapability_SkipsUnadvertisedNonCodeBuddy(t *testing.T) {
+	resetGlobalRegistryForTest(t)
+	reg := GetAgentCapabilityRegistry()
+	reg.UpdateDeleteSession("mimo-like", false)
+
+	conn := newACPConn(&model.Agent{ID: "mimo-like", Backend: "mimo"}, "mimo-like")
+	conn.SetAliveForTest()
+	conn.SetRawCallFnForTest(func(_ context.Context, _ string, _ any) (json.RawMessage, error) {
+		t.Fatal("an agent without session/delete must not be probed")
+		return nil, nil
+	})
+
+	refreshDeleteSessionCapability(context.Background(), conn, "mimo-like")
+	assert.True(t, reg.DeleteSessionProbePending("mimo-like"),
+		"skipping the probe must not record an answer")
+	assert.False(t, reg.GetDeleteSession("mimo-like"))
 }
 
 // The probe is agent-level (not session-level): a persisted result is picked up
@@ -303,6 +343,7 @@ func TestRefreshDeleteSessionCapability_NoAgentOrConnIsNoop(t *testing.T) {
 // A transport failure answers nothing, so nothing is recorded: the registry
 // keeps waiting for a real answer instead of caching "unsupported".
 func TestRefreshDeleteSessionCapability_UnansweredRecordsNothing(t *testing.T) {
+	withCodeBuddyDeleteFlag(t)
 	resetGlobalRegistryForTest(t)
 	reg := GetAgentCapabilityRegistry()
 	reg.UpdateDeleteSession("flaky", false)

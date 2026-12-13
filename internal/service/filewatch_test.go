@@ -37,7 +37,34 @@ func setupFileWatcher(t *testing.T) *FileWatcher {
 }
 
 // collectEvents reads events from a channel with timeout.
+// eventWaitCap bounds how long collectEvents will wait for the requested number
+// of events. It is a CEILING, not a deadline: the call returns as soon as it has
+// what it asked for, so a healthy run is bounded by the work itself and this
+// only decides how long a genuinely missing event takes to report.
+//
+// It has to clear the debounce window with real margin rather than a small
+// multiple of it. Events are forwarded by a time.AfterFunc(watchDebounceMs), and
+// a timer promises to fire AT LEAST that late — under a loaded CI runner the
+// goroutine can be scheduled well after 200 ms. The previous 500 ms budget made
+// these tests pass on an idle machine and fail on macOS with the whole suite
+// running (TestHandleFsEvent_DirRemove, same commit green on a rerun). Since the
+// wait is only paid when something is actually wrong, the margin is free.
+const eventWaitCap = 5 * time.Second
+
+// noEventWait is the deliberate observation window for a negative assertion: how
+// long the test watches for an event it expects NOT to arrive. It stays short on
+// purpose — it is the cost of every such test — and it only has to clear the
+// debounce window (200 ms) plus scheduling room, which 300 ms does. These calls
+// are the only ones that pay a fixed wait; every positive expectation passes 0
+// and returns the moment its event lands.
+const noEventWait = 300 * time.Millisecond
+
+// collectEvents gathers up to count events from ch, returning early once it has
+// them. Pass a timeout to override eventWaitCap; 0 means "use the cap".
 func collectEvents(ch <-chan WatchEvent, count int, timeout time.Duration) []WatchEvent {
+	if timeout <= 0 {
+		timeout = eventWaitCap
+	}
 	var events []WatchEvent
 	deadline := time.After(timeout)
 	for len(events) < count {
@@ -327,7 +354,7 @@ func TestHandleFsEvent_DirCreate(t *testing.T) {
 		Op:   fsnotify.Create,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type)
 	assert.Equal(t, dir, events[0].Path)
@@ -345,7 +372,7 @@ func TestHandleFsEvent_DirRemove(t *testing.T) {
 		Op:   fsnotify.Remove,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type)
 }
@@ -362,7 +389,7 @@ func TestHandleFsEvent_DirRename(t *testing.T) {
 		Op:   fsnotify.Rename,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type)
 }
@@ -380,7 +407,7 @@ func TestHandleFsEvent_DirWriteIgnored(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Len(t, events, 0, "dir Write should not trigger dir_change")
 }
 
@@ -399,7 +426,7 @@ func TestHandleFsEvent_FileWrite(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 	assert.Equal(t, file, events[0].Path)
@@ -419,7 +446,7 @@ func TestHandleFsEvent_FileCreate(t *testing.T) {
 		Op:   fsnotify.Create,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 }
@@ -439,7 +466,7 @@ func TestHandleFsEvent_FileRename(t *testing.T) {
 		Op:   fsnotify.Rename,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 }
@@ -460,7 +487,7 @@ func TestHandleFsEvent_FileRemove(t *testing.T) {
 		Op:   fsnotify.Remove,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 	assert.Equal(t, file, events[0].Path)
@@ -479,7 +506,7 @@ func TestHandleFsEvent_UnrelatedPath(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Len(t, events, 0, "unrelated path should not trigger event")
 }
 
@@ -497,7 +524,7 @@ func TestHandleFsEvent_DirAndFileSamePath(t *testing.T) {
 		Op:   fsnotify.Create,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type, "file match takes priority when dir and file are the same path")
 }
@@ -518,7 +545,7 @@ func TestHandleFsEvent_FileChangeOverridesDirChange(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 }
@@ -540,7 +567,7 @@ func TestHandleFsEvent_SiblingFileGivesDirChange(t *testing.T) {
 		Op:   fsnotify.Create,
 	})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type)
 }
@@ -562,8 +589,8 @@ func TestHandleFsEvent_MultipleClients(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events1 := collectEvents(ch1, 1, 500*time.Millisecond)
-	events2 := collectEvents(ch2, 1, 500*time.Millisecond)
+	events1 := collectEvents(ch1, 1, noEventWait)
+	events2 := collectEvents(ch2, 1, 0)
 	assert.Len(t, events1, 1)
 	assert.Len(t, events2, 1)
 	assert.Equal(t, "file_change", events1[0].Type)
@@ -612,7 +639,7 @@ func TestDebounce_Coalescing(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Should only receive 1 coalesced event
-	events := collectEvents(ch, 10, 300*time.Millisecond)
+	events := collectEvents(ch, 10, noEventWait)
 	assert.Len(t, events, 1, "rapid events should be coalesced into one")
 	assert.Equal(t, "dir_change", events[0].Type)
 }
@@ -637,7 +664,7 @@ func TestDebounce_DifferentEventTypesNotCoalesced(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events := collectEvents(ch, 2, 500*time.Millisecond)
+	events := collectEvents(ch, 2, 0)
 	assert.Len(t, events, 2)
 
 	types := map[string]bool{}
@@ -769,7 +796,7 @@ func TestUpdateWatch_RearmsWatchAfterDirRecreated(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(img, []byte("v2"), 0o644))
 
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	require.Len(t, events, 1, "the re-armed watch must deliver the change")
 	assert.Equal(t, "file_change", events[0].Type)
 }
@@ -848,7 +875,7 @@ func TestHandleFsEvent_MediaFileChange(t *testing.T) {
 
 	fw.handleFsEvent(fsnotify.Event{Name: img, Op: fsnotify.Write})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	require.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 	assert.Equal(t, img, events[0].Path)
@@ -868,7 +895,7 @@ func TestHandleFsEvent_MediaFileAtomicReplace(t *testing.T) {
 
 	fw.handleFsEvent(fsnotify.Event{Name: img, Op: fsnotify.Create})
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	require.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 }
@@ -890,7 +917,7 @@ func TestHandleFsEvent_TwoMediaFilesGetSeparateEvents(t *testing.T) {
 	fw.handleFsEvent(fsnotify.Event{Name: imgA, Op: fsnotify.Write})
 	fw.handleFsEvent(fsnotify.Event{Name: imgB, Op: fsnotify.Write})
 
-	events := collectEvents(ch, 2, 1*time.Second)
+	events := collectEvents(ch, 2, 0)
 	require.Len(t, events, 2, "each changed media file must produce its own event")
 
 	paths := map[string]bool{}
@@ -918,7 +945,7 @@ func TestHandleFsEvent_UnregisteredSiblingInMediaDirIgnored(t *testing.T) {
 
 	fw.handleFsEvent(fsnotify.Event{Name: other, Op: fsnotify.Write})
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Empty(t, events, "an unregistered sibling must not trigger an event")
 }
 
@@ -938,7 +965,7 @@ func TestHandleFsEvent_MediaDirDoesNotTriggerDirChange(t *testing.T) {
 	// Create an unrelated child in the media directory.
 	fw.handleFsEvent(fsnotify.Event{Name: filepath.Join(dir, "new.txt"), Op: fsnotify.Create})
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Empty(t, events, "a media parent directory must not emit dir_change")
 }
 
@@ -993,7 +1020,7 @@ func TestFireDebouncedEvent(t *testing.T) {
 
 	fw.fireDebouncedEvent("c1", key)
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	assert.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type)
 	assert.Equal(t, dir, events[0].Path)
@@ -1073,7 +1100,7 @@ func TestFileWatcher_RealDirChangeEvent(t *testing.T) {
 	err := os.WriteFile(newFile, []byte("test"), 0o644)
 	assert.NoError(t, err)
 
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	if assert.Len(t, events, 1) {
 		assert.Equal(t, "dir_change", events[0].Type)
 	}
@@ -1097,7 +1124,7 @@ func TestFileWatcher_RealFileWriteEvent(t *testing.T) {
 	err = os.WriteFile(file, []byte("modified"), 0o644)
 	assert.NoError(t, err)
 
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	if assert.Len(t, events, 1) {
 		assert.Equal(t, "file_change", events[0].Type)
 	}
@@ -1124,7 +1151,7 @@ func TestFileWatcher_DebounceRealEvents(t *testing.T) {
 	// Wait for debounce to settle
 	time.Sleep(500 * time.Millisecond)
 
-	events := collectEvents(ch, 10, 300*time.Millisecond)
+	events := collectEvents(ch, 10, noEventWait)
 	// Should get at most a few events, not 5 separate ones
 	assert.LessOrEqual(t, len(events), 3, "rapid writes should be debounced")
 }
@@ -1146,8 +1173,8 @@ func TestFileWatcher_MultipleClientsRealEvents(t *testing.T) {
 	// Modify the file
 	_ = os.WriteFile(file, []byte("world"), 0o644)
 
-	events1 := collectEvents(ch1, 1, 2*time.Second)
-	events2 := collectEvents(ch2, 1, 2*time.Second)
+	events1 := collectEvents(ch1, 1, noEventWait)
+	events2 := collectEvents(ch2, 1, 0)
 
 	assert.Len(t, events1, 1)
 	assert.Len(t, events2, 1)
@@ -1175,7 +1202,7 @@ func TestFileWatcher_UpdateWatchSwitchesFile(t *testing.T) {
 	// Modify file2 — should trigger file_change
 	_ = os.WriteFile(file2, []byte("b-modified"), 0o644)
 
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	if assert.Len(t, events, 1) {
 		assert.Equal(t, "file_change", events[0].Type)
 		assert.Equal(t, file2, events[0].Path)
@@ -1330,7 +1357,7 @@ func TestUpdateWatch_FlushesPendingEventForStillWatchedFile(t *testing.T) {
 	// Re-target: the SAME file stays watched (e.g. only the media list changed).
 	fw.UpdateWatch("c1", dir, file, filepath.Join(dir, "img.png"))
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	if assert.Len(t, events, 1, "pending file_change for a still-watched file must be flushed, not dropped") {
 		assert.Equal(t, "file_change", events[0].Type)
 		assert.Equal(t, file, events[0].Path)
@@ -1362,7 +1389,7 @@ func TestUpdateWatch_DropsPendingEventForNoLongerWatchedFile(t *testing.T) {
 
 	fw.UpdateWatch("c1", dir, other)
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Empty(t, events, "an event for an unwatched path must not be delivered")
 }
 
@@ -1384,7 +1411,7 @@ func TestUpdateWatch_DropsPendingDirChangeWhenDirUnchangedButNotRetargeted(t *te
 	// Re-target with the same browsed dir (a media-list-only update).
 	fw.UpdateWatch("c1", dir, "", filepath.Join(dir, "img.png"))
 
-	events := collectEvents(ch, 1, 500*time.Millisecond)
+	events := collectEvents(ch, 1, 0)
 	if assert.Len(t, events, 1, "pending dir_change for the still-browsed dir must be flushed") {
 		assert.Equal(t, "dir_change", events[0].Type)
 	}
@@ -1407,7 +1434,7 @@ func TestUpdateWatch_DropsPendingDirChangeWhenDirChanges(t *testing.T) {
 	// Navigate away — the pending listing change is for the OLD dir.
 	fw.UpdateWatch("c1", newDir, "")
 
-	events := collectEvents(ch, 1, 300*time.Millisecond)
+	events := collectEvents(ch, 1, noEventWait)
 	assert.Empty(t, events, "a pending dir_change for the previous directory must be dropped")
 }
 
@@ -1429,9 +1456,9 @@ func TestUpdateWatch_FlushDoesNotLeakToOtherClients(t *testing.T) {
 
 	fw.UpdateWatch("c1", dir, file)
 
-	events1 := collectEvents(ch1, 1, 500*time.Millisecond)
+	events1 := collectEvents(ch1, 1, noEventWait)
 	assert.Len(t, events1, 1, "c1's flushed event must be delivered")
-	events2 := collectEvents(ch2, 1, 200*time.Millisecond)
+	events2 := collectEvents(ch2, 1, noEventWait)
 	assert.Empty(t, events2, "c2 must not receive c1's flushed event")
 }
 
@@ -1473,7 +1500,7 @@ func TestFileWatcher_RealEventSurvivesInWindowRetarget(t *testing.T) {
 	// Drain for a fixed window instead of stopping at the first event: the
 	// atomic write also creates the temp file, which produces a dir_change for
 	// the browsed directory, and map iteration order decides which lands first.
-	events := collectEvents(ch, 10, 2*time.Second)
+	events := collectEvents(ch, 10, noEventWait)
 	found := false
 	for _, e := range events {
 		if e.Type == "file_change" && e.Path == file {
@@ -1550,7 +1577,7 @@ func TestEventLoop_RepairsDroppedDirectoryWatch(t *testing.T) {
 
 	// A file created after the repair is reported again.
 	require.NoError(t, os.WriteFile(file, []byte("v1"), 0o644))
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	require.Len(t, events, 1)
 	assert.Equal(t, "file_change", events[0].Type)
 	assert.Equal(t, file, events[0].Path)
@@ -1568,7 +1595,7 @@ func TestRepairWatches_LeavesHealthyWatchAlone(t *testing.T) {
 	fw.repairWatches()
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644))
-	events := collectEvents(ch, 1, 2*time.Second)
+	events := collectEvents(ch, 1, 0)
 	require.Len(t, events, 1)
 	assert.Equal(t, "dir_change", events[0].Type, "a healthy watch still reports exactly one event")
 }

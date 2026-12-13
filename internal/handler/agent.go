@@ -344,6 +344,31 @@ type acpState struct {
 	Plan          *ai.PlanState          `json:"planState,omitempty"`
 	LoadSession   bool                   `json:"loadSession"`
 	ListSessions  bool                   `json:"listSessions"`
+	// ForkSession is whether session/fork is CONFIRMED by the probe (not just
+	// advertised). ForkSessionProbed distinguishes "known false" from "not
+	// measured yet", so the UI can say which one it is.
+	ForkSession       bool `json:"forkSession"`
+	ForkSessionProbed bool `json:"forkSessionProbed"`
+	// DeleteSession follows the same rule: the advertisement alone is not the
+	// answer (CodeBuddy implements it without advertising).
+	DeleteSession       bool `json:"deleteSession"`
+	DeleteSessionProbed bool `json:"deleteSessionProbed"`
+	// MCP transports the agent accepts. stdio is mandatory and not advertised.
+	McpHTTP bool `json:"mcpHTTP"`
+	McpSSE  bool `json:"mcpSSE"`
+}
+
+// fillRuntimeCapabilities copies the runtime ACP capability bits the client's
+// "capabilities" view shows. Load/List come from the handshake; fork/delete are
+// probe-confirmed; MCP transports are the effective advertised set.
+func fillRuntimeCapabilities(s *acpState, reg *ai.AgentCapabilityRegistry, agentID string) {
+	s.ForkSession = reg.GetForkSession(agentID)
+	s.ForkSessionProbed = reg.GetForkSessionProbed(agentID)
+	s.DeleteSession = reg.GetDeleteSession(agentID)
+	s.DeleteSessionProbed = reg.GetDeleteSessionProbed(agentID)
+	mcp := reg.GetMCPCapabilities(agentID)
+	s.McpHTTP = mcp.HTTP
+	s.McpSSE = mcp.SSE
 }
 
 // resolveAgentModelLists fills in each agent's ACP state and replaces the
@@ -415,7 +440,11 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 		// but don't actually support it.
 		spec := model.FindSpecByBackend(a.Backend)
 		loadSession := spec != nil && spec.ACPLoadSession
-		s := &acpState{LoadSession: loadSession, ListSessions: reg.GetListSessions(a.ID)}
+		s := &acpState{
+			LoadSession:  loadSession,
+			ListSessions: reg.GetListSessions(a.ID),
+		}
+		fillRuntimeCapabilities(s, reg, a.ID)
 
 		agentCap := reg.Get(a.ID)
 		if agentCap == nil || !agentCap.HasData() {
@@ -436,6 +465,7 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 		}
 
 		s.Mode = reg.GetModeState(a.ID, "")
+		fillRuntimeCapabilities(s, reg, a.ID)
 		// Levels are per MODEL (issue #637). Resolve them against the agent's
 		// DEFAULT model: it is what the settings picker configures, and it is
 		// deterministic — the live "current model" is whichever connection
@@ -1998,6 +2028,18 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// hold merged values (pre-scanned plugin commands) that the probe did not
 	// produce.
 	state := map[string]any{jsonCommands: res.Commands}
+	// The capability bits are agent-level and may have been settled by the
+	// probe this refresh just ran (or by a turn since the page loaded). Without
+	// them the refresh button updated models/modes only, and the capabilities
+	// view kept showing the stale snapshot until a full page reload.
+	caps := &acpState{}
+	fillRuntimeCapabilities(caps, ai.GetAgentCapabilityRegistry(), agent.ID)
+	state["forkSession"] = caps.ForkSession
+	state["forkSessionProbed"] = caps.ForkSessionProbed
+	state["deleteSession"] = caps.DeleteSession
+	state["deleteSessionProbed"] = caps.DeleteSessionProbed
+	state["mcpHTTP"] = caps.McpHTTP
+	state["mcpSSE"] = caps.McpSSE
 	if len(res.Modes) > 0 {
 		state["modeState"] = map[string]any{
 			"currentModeId":  res.CurrentModeID,
@@ -2737,6 +2779,19 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 		DefaultCmd           string   `json:"default_cmd"`
 		ThinkingEffortLevels []string `json:"thinking_effort_levels,omitempty"`
 		InstallCmd           string   `json:"install_cmd,omitempty"`
+		// ProviderDeployments are the editions this backend's own service
+		// offers, for the account form. Absent when the backend has no edition
+		// concept, which is every backend except CodeBuddy.
+		ProviderDeployments []model.ProviderDeploymentOption `json:"provider_deployments,omitempty"`
+		// OfficialToken says the backend accepts a vendor-issued token as a
+		// model source. The provider page builds its "add official token"
+		// backend list from this, so a new backend needs no client change.
+		OfficialToken bool `json:"official_token,omitempty"`
+		// OfficialTokenProtocol is the wire protocol such a token speaks:
+		// "private" when the backend has its own credential variable, else the
+		// backend's native protocol. The client cannot derive it — it is the
+		// same rule the model-source sheet gets per agent.
+		OfficialTokenProtocol string `json:"official_token_protocol,omitempty"`
 	}
 
 	backends := make([]backendInfo, 0, len(model.GetBackendRegistry()))
@@ -2745,12 +2800,15 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 			continue // skip non-CLI backends (e.g. mock)
 		}
 		backends = append(backends, backendInfo{
-			ID:                   spec.ID,
-			Name:                 spec.Name,
-			Specialty:            spec.Specialty,
-			DefaultCmd:           spec.DefaultCmd,
-			ThinkingEffortLevels: spec.ThinkingEffortLevels,
-			InstallCmd:           platform.WithManagedNpmPrefix(spec.InstallCmd),
+			ID:                    spec.ID,
+			Name:                  spec.Name,
+			Specialty:             spec.Specialty,
+			DefaultCmd:            spec.DefaultCmd,
+			ThinkingEffortLevels:  spec.ThinkingEffortLevels,
+			InstallCmd:            platform.WithManagedNpmPrefix(spec.InstallCmd),
+			ProviderDeployments:   model.ProviderDeployments(spec.Backend),
+			OfficialToken:         spec.OfficialToken,
+			OfficialTokenProtocol: model.BackendOfficialTokenProtocol(spec.Backend),
 		})
 	}
 

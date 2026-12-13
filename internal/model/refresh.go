@@ -662,6 +662,13 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 			agent.SupportsQRLogin = spec.QRLoginCmd != ""
 			agent.LoginHint = spec.LoginHint
 			agent.LoginCmd = spec.LoginCmd
+			agent.ModelSources = AgentModelSources{
+				Login:    spec.LoginHint != "" || spec.LoginCmd != "" || spec.QRLoginCmd != "",
+				Custom:   BackendSupportsCustomProvider(agent.Backend),
+				Official: spec.OfficialToken,
+			}
+			agent.OfficialTokenName = BackendOfficialTokenName(agent.Backend)
+			agent.OfficialTokenProtocol = BackendOfficialTokenProtocol(agent.Backend)
 			agent.BackendHasSpec = true
 			agent.BuiltinBackend = spec.Builtin
 			if len(agent.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {

@@ -39,52 +39,6 @@ type skillRepoView struct {
 	LastError string `json:"last_error,omitempty" jsonschema:"最近一次同步失败的原因"`
 }
 
-// skillView 是已发现的一个技能。
-type skillView struct {
-	Name         string   `json:"name" jsonschema:"技能名（#名字 用它触发）"`
-	Description  string   `json:"description" jsonschema:"技能说明"`
-	SourceLabel  string   `json:"source_label" jsonschema:"来源：用户目录、Git 仓库或某个智能体自带"`
-	Path         string   `json:"path" jsonschema:"SKILL.md 的路径"`
-	NameMismatch bool     `json:"name_mismatch,omitempty" jsonschema:"目录名与技能名不一致时无法用 #名字 触发"`
-	ShadowedBy   string   `json:"shadowed_by,omitempty" jsonschema:"同名技能里真正生效的那份的路径"`
-	Backends     []string `json:"backends,omitempty" jsonschema:"这个技能所在的原生目录属于哪些后端"`
-}
-
-// skippedSkillView 是看起来像技能但加载失败的目录。
-type skippedSkillView struct {
-	Path   string `json:"path" jsonschema:"SKILL.md 路径"`
-	Reason string `json:"reason" jsonschema:"失败原因代码"`
-}
-
-// ListSkillsResult 是 list_skills 的返回值。
-type ListSkillsResult struct {
-	Skills       []skillView        `json:"skills" jsonschema:"已发现的技能"`
-	Count        int                `json:"count" jsonschema:"技能数量"`
-	Dirs         []string           `json:"dirs" jsonschema:"全局用户技能目录"`
-	ProjectDirs  []string           `json:"project_dirs,omitempty" jsonschema:"只对当前项目生效的技能目录"`
-	Repos        []skillRepoView    `json:"repos" jsonschema:"全局 Git 技能仓库"`
-	ProjectRepos []skillRepoView    `json:"project_repos,omitempty" jsonschema:"只对当前项目生效的 Git 技能仓库"`
-	Skipped      []skippedSkillView `json:"skipped,omitempty" jsonschema:"加载失败的技能目录"`
-	RefreshHours int                `json:"refresh_hours" jsonschema:"自动同步间隔（小时）"`
-	LastError    string             `json:"last_error,omitempty" jsonschema:"最近一次同步的全局错误"`
-	LastSyncAt   int64              `json:"last_sync_at,omitempty" jsonschema:"最近一次同步时间（Unix 秒）"`
-	ProjectPath  string             `json:"project_path,omitempty" jsonschema:"当前项目路径；为空表示没有项目作用域"`
-}
-
-// skillsListWire 是 GET /api/skills 的原始响应，只取工具需要的字段。
-type skillsListWire struct {
-	Dirs         []string           `json:"dirs"`
-	ProjectDirs  []string           `json:"project_dirs"`
-	Repos        []skillRepoView    `json:"repos"`
-	ProjectRepos []skillRepoView    `json:"project_repos"`
-	Skills       []skillView        `json:"skills"`
-	Skipped      []skippedSkillView `json:"skipped"`
-	RefreshHours int                `json:"refresh_hours"`
-	LastError    string             `json:"last_error"`
-	LastSyncAt   int64              `json:"last_sync_at"`
-	ProjectPath  string             `json:"project_path"`
-}
-
 // skillRepoInput 是一个待写入的仓库。
 //
 // 刻意不接受 token：令牌一旦作为工具参数传进来就会留在聊天记录里，违反
@@ -122,39 +76,9 @@ type RefreshSkillsResult struct {
 }
 
 func toolsSkills(srv *mcp.Server, gw *Gateway) {
-	toolListSkills(srv, gw)
 	toolUpdateSkillDirs(srv, gw)
 	toolUpdateSkillRepos(srv, gw)
 	toolRefreshSkills(srv, gw)
-}
-
-func toolListSkills(srv *mcp.Server, gw *Gateway) {
-	addTool(srv, &mcp.Tool{
-		Name: "list_skills",
-		Description: "List discovered skills (name, description, source, path) plus the configured skill directories and " +
-			"Git repositories, for both global and current-project scope. Repository tokens are never returned; " +
-			"only whether one is stored.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
-		var wire skillsListWire
-		if err := gw.Get(ctx, "/api/skills", &wire); err != nil {
-			return nil, nil, err
-		}
-		out := ListSkillsResult{
-			Skills:       wire.Skills,
-			Count:        len(wire.Skills),
-			Dirs:         wire.Dirs,
-			ProjectDirs:  wire.ProjectDirs,
-			Repos:        wire.Repos,
-			ProjectRepos: wire.ProjectRepos,
-			Skipped:      wire.Skipped,
-			RefreshHours: wire.RefreshHours,
-			LastError:    wire.LastError,
-			LastSyncAt:   wire.LastSyncAt,
-			ProjectPath:  wire.ProjectPath,
-		}
-		res, err := textResult(out)
-		return res, nil, err
-	})
 }
 
 func toolUpdateSkillDirs(srv *mcp.Server, gw *Gateway) {
@@ -162,8 +86,9 @@ func toolUpdateSkillDirs(srv *mcp.Server, gw *Gateway) {
 		Name: "update_skill_dirs",
 		Description: "Replace the skill directory list for one scope (global or the current project). The list is a full " +
 			"replacement: directories not included are removed. Global entries must be absolute paths; project entries " +
-			"may be relative to the project root. Pass only list_skills' dirs (global) or project_dirs (project); " +
-			"mixing the two changes their scope. Read list_skills first. " +
+			"may be relative to the project root. Each scope is a SEPARATE list: a global call replaces only the " +
+			"global list, a project call only the current project's. The authoritative current values are shown in " +
+			"Settings > Skills. " +
 			"Requires UI confirmation for the project scope (403 = declined, 409 = timed out/away).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args UpdateSkillDirsArgs) (*mcp.CallToolResult, any, error) {
 		scope, err := normalizeSkillScope(args.Scope)
@@ -216,8 +141,8 @@ func toolUpdateSkillRepos(srv *mcp.Server, gw *Gateway) {
 		Description: "Replace the Git skill repository list for one scope (global or the current project). The list is a " +
 			"full replacement: repositories not included are removed. Private-repo tokens are NOT accepted here (they " +
 			"would end up in the conversation); ask the user to set the token in Settings > Skills. Existing tokens " +
-			"are kept by URL. Pass only list_skills' repos (global) or project_repos (project); mixing the two " +
-			"changes their scope. Read list_skills first. " +
+			"are kept by URL. Each scope is a SEPARATE list: a global call replaces only the global list, a project " +
+			"call only the current project's. The authoritative current values are shown in Settings > Skills. " +
 			"Requires UI confirmation for the project scope (403 = declined, 409 = timed out/away).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args UpdateSkillReposArgs) (*mcp.CallToolResult, any, error) {
 		scope, err := normalizeSkillScope(args.Scope)
@@ -269,7 +194,7 @@ func toolRefreshSkills(srv *mcp.Server, gw *Gateway) {
 		Name: "refresh_skills",
 		Description: "Reload skills. With rescan=true it only re-reads local directories (fast, no network); otherwise it " +
 			"pulls the configured Git repositories, which can take a while. A single failing repository is reported " +
-			"per URL and does not fail the others. Afterwards use list_skills to see the result.",
+			"per URL and does not fail the others. The result reports the skill count it found.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args RefreshSkillsArgs) (*mcp.CallToolResult, any, error) {
 		scope, err := normalizeSkillScope(args.Scope)
 		if err != nil {
@@ -306,7 +231,7 @@ func syncSkills(ctx context.Context, gw *Gateway, scope string) (*mcp.CallToolRe
 	}
 	if err := gw.Post(ctx, path, nil, &out); err != nil {
 		// 同步可能仍在后台继续（服务端不依赖本次请求存活），别让模型以为全废了。
-		return nil, nil, fmt.Errorf("触发技能同步失败（服务端可能仍在后台继续，稍后用 list_skills 确认）: %w", err)
+		return nil, nil, fmt.Errorf("触发技能同步失败（服务端可能仍在后台继续，稍后到设置页的技能列表确认）: %w", err)
 	}
 	res, err := textResult(RefreshSkillsResult{Mode: "sync", OK: out.OK, SkillCount: out.SkillCount, Errors: out.Errors})
 	return res, nil, err
