@@ -341,8 +341,9 @@
     /**
      * 订阅宿主环境变化。注册时如果已经有值，会立刻回调一次；返回取消订阅的函数。
      *
-     * 主题切换、语言切换、界面缩放调整都会触发；页面通常只需要
-     * `document.documentElement.dataset.theme = ctx.themeBase`。
+     * 主题切换、语言切换、界面缩放调整都会触发。页面通常只需要把 `ctx.themeBase`
+     * 写到**自己的根容器**上（如 `root.dataset.theme = ctx.themeBase`）；不要写
+     * `documentElement`——那是主界面的根，会改掉整个 ClawBench 的主题。
      */
     onContext: function (fn) {
       if (typeof fn !== 'function') return function () {}
