@@ -147,11 +147,11 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 35 category rows', () => {
+  it('renders 36 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(35)
+    expect(rows.length).toBe(36)
   })
 
   it('shows the client page inside the system group in a native shell', async () => {
@@ -217,19 +217,15 @@ describe('SettingsIndex', () => {
     // 项目与外观 (2): 项目, 外观.
     // 智能体 (4): 身份, 智能体, 技能, MCP.
     // 模型 (5): 模型提供商, 文本嵌入, 语音朗读, 语音识别, 声纹.
-    // 功能 (21): 功能编排, then the right-pane chat's three pages (聊天会话,
+    // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
-    //   then 消息推送 and 用量监控 (features with a page but no dock entry).
+    //   then 消息推送, 用量监控 and 自我提升 (features with a page but no dock entry).
     // 系统 (3): 调试, 安全, 关于. The 客户端 page is omitted here because this
     // suite runs in a plain browser (no native shell), where every row on that
     // page is hidden — it would lead to an empty page.
-    expect(perCard).toEqual([2, 4, 5, 21, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(35)
-  })
-
-  // The dock tab, the meeting list header and the quote chip all draw
-  // MEETING_ICON (utils/meetingIcon). This row used to hard-code a second,
-  // unrelated meeting glyph, so the settings page and the tab it configures
+    expect(perCard).toEqual([2, 4, 5, 22, 3])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(36)
+nd the tab it configures
   // showed different pictures for the same feature. Compare the rendered SVG
   // against the shared constant instead of naming an icon: the assertion must
   // survive a future change of MEETING_ICON and still catch a local override.
@@ -267,7 +263,7 @@ describe('SettingsIndex', () => {
       'providers', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
-      'terminal', 'stats', 'mail', 'kb', 'meeting', 'share',
+      'terminal', 'stats', 'mail', 'kb', 'selfimprove', 'meeting', 'share',
       'webdav', 'portForward',
       'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
@@ -320,7 +316,7 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
     // Gone, not merely hidden: it does not count towards the row total either.
-    expect(wrapper.findAll('.settings-index__row')).toHaveLength(34)
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(35)
     expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
   })
 
@@ -659,7 +655,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(35)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(36)
   })
 })
 

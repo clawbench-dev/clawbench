@@ -13248,6 +13248,171 @@ paths:
         "202": { description: 已开始，进度通过 GET 查询 }
         "503": { description: 分人模型尚未下载 }
 
+  # ── Self-improve ─────────────────────────────────────────────────────────
+  /api/self-improve/status:
+    get:
+      tags: [SelfImprove]
+      summary: 自我提升的汇总状态（角标与面板头部）
+      operationId: selfImproveStatus
+      parameters:
+        - name: project_id
+          in: query
+          description: 项目整数 id；缺省 0 表示只看全局
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 待审/已同意/已拒绝计数、上次整理结果、下次运行时间
+  /api/self-improve/suggestions:
+    get:
+      tags: [SelfImprove]
+      summary: 按状态列出建议
+      operationId: selfImproveSuggestions
+      parameters:
+        - name: status
+          in: query
+          description: pending / agreed / rejected；缺省为全部
+          schema:
+            type: string
+            enum: [pending, agreed, rejected]
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 建议列表
+  /api/self-improve/suggestions/{id}/decision:
+    post:
+      tags: [SelfImprove]
+      summary: 采纳 / 拒绝 / 撤回 / 永久删除 / 取消采纳
+      operationId: selfImproveDecide
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                decision:
+                  type: string
+                  enum: [accept, reject, unreject, delete, cancel]
+      responses:
+        "200":
+          description: 更新后的建议
+        "409":
+          description: 状态不允许该操作
+  /api/self-improve/apply:
+    post:
+      tags: [SelfImprove]
+      summary: 把已同意的建议写进技能（串行，可能耗时）
+      operationId: selfImproveApply
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: integer
+      responses:
+        "200":
+          description: 已写入条数与逐条失败原因
+  /api/self-improve/run:
+    post:
+      tags: [SelfImprove]
+      summary: 立刻跑一次整理（后台执行，轮询 status）
+      operationId: selfImproveRun
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: integer
+      responses:
+        "200":
+          description: 已开始
+        "409":
+          description: 已有整理在进行
+  /api/self-improve/history:
+    get:
+      tags: [SelfImprove]
+      summary: 按技能分组的改动历史
+      operationId: selfImproveHistory
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 每个托管技能的时间线
+  /api/self-improve/history/{skill}:
+    get:
+      tags: [SelfImprove]
+      summary: 某一版的全文与相对上一版的差异
+      operationId: selfImproveHistoryVersion
+      parameters:
+        - name: skill
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 版本内容、上一版内容与逐行差异
+  /api/self-improve/history/revert:
+    post:
+      tags: [SelfImprove]
+      summary: 把整个技能退回到某一版
+      operationId: selfImproveRevert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skill:
+                  type: string
+                version:
+                  type: string
+                projectId:
+                  type: integer
+      responses:
+        "200":
+          description: 已退回
+  /api/self-improve/skills:
+    get:
+      tags: [SelfImprove]
+      summary: 托管技能列表（技能页归属标记）
+      operationId: selfImproveSkills
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 托管技能
+
 components:
   securitySchemes:
     cookieAuth:

@@ -1034,6 +1034,10 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // Fields live in `plugins/kb/settings.ts` — see PLUGIN_SETTINGS below.
   kb: [],
   notifications: [],
+  // Self-improvement renders a whole custom page (it owns an "advanced"
+  // section and a save-whole-block flow), so there are no flat rows here —
+  // the empty list only registers the category the plugin points at.
+  selfimprove: [],
   // Fields live in `plugins/proxy/settings.ts` — see PLUGIN_SETTINGS below.
   portForward: [],
 }

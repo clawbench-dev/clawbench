@@ -101,6 +101,12 @@ type Source struct {
 	// AppID is the installed app that ships this skill (SourceApp only). It
 	// decides which app's agents may receive it once the app declares agents.
 	AppID string
+	// Managed marks a skill owned by the self-improvement loop
+	// ({DataDir}/self-improve/skills/...). Managed skills are injected
+	// regardless of the agent's per-skill whitelist: they are the user's
+	// standing rules, curated by the loop, not an optional install. They are
+	// also the ONLY skills the loop may ever write.
+	Managed bool
 }
 
 // Key returns the registry map key for this source. It is stable across scans

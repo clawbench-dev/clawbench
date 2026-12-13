@@ -25,6 +25,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
   'stats',
   'mail',
   'kb',
+  'selfimprove',
   'live',
   'share',
   'proxy',

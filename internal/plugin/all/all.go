@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/plugin/mail"
 	"clawbench/internal/plugin/notifications"
+	"clawbench/internal/plugin/selfimprove"
 	"clawbench/internal/plugin/share"
 	"clawbench/internal/plugin/stats"
 	"clawbench/internal/plugin/tasks"
@@ -35,4 +36,5 @@ func RegisterAll(port int) {
 	notifications.Register()
 	stats.Register()
 	webdav.Register()
+	selfimprove.Register()
 }

@@ -314,9 +314,13 @@ type Config struct {
 	Tasks              TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
 	Share              ShareConfig      `yaml:"share"`       // Share-link master switch
 	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
-	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
-	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
-	WebDAV             WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
+	// SelfImprove controls the nightly "turn notes -> skill suggestions" loop.
+	// It is a top-level block rather than part of SkillsConfig because it
+	// governs BEHAVIOR (when to run, what may be written), not skill discovery.
+	SelfImprove SelfImproveConfig `yaml:"self_improve"`
+	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
+	Drawio      DrawioConfig      `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV      WebDAVConfig      `yaml:"webdav"`      // WebDAV share of one server-side directory
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -327,6 +331,73 @@ type Config struct {
 	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
+}
+
+// SelfImproveConfig is the configuration of the skill self-improvement loop.
+//
+// Zero value = everything off, following the project-wide rule that a missing
+// block must never silently start writing files. Defaults for the tuning fields
+// live in internal/plugin/config/selfimprove.go (the single place a feature's
+// defaults are applied), not here.
+type SelfImproveConfig struct {
+	// Enabled is the master switch. Off by default: this feature edits skills,
+	// so it must be an explicit opt-in.
+	Enabled bool `yaml:"enabled"`
+
+	// Interval is how often the nightly pass runs ("24h"). Kept as a duration
+	// string so "every 12 hours" needs no new field.
+	Interval string `yaml:"interval"`
+	// At is the local wall-clock start time ("03:00"). Night runs may be
+	// cheaper (off-peak pricing / self-hosted electricity) and avoid disturbing
+	// the user; it is not required to be at night.
+	At string `yaml:"at"`
+	// MaxDuration bounds one pass ("30m"); the pass stops where it is.
+	MaxDuration string `yaml:"max_duration"`
+	// CatchUp runs a missed pass (e.g. the machine was off) at the next start.
+	CatchUp bool `yaml:"catch_up"`
+
+	// ProviderID / Model select the cheap model used for the pass. Nil/empty
+	// falls back to the shared AI-summary model, which is the natural "cheap
+	// model" already configured for this install.
+	ProviderID *int64 `yaml:"provider_id,omitempty"`
+	Model      string `yaml:"model"`
+
+	// MaxInputTokens caps how many draft tokens are fed in one pass. 0 derives
+	// it from the model's context window (75%, capped at 600k).
+	MaxInputTokens int `yaml:"max_input_tokens"`
+	// MaxSkillWrites caps how many suggestions one pass may produce.
+	MaxSkillWrites int `yaml:"max_skill_writes"`
+	// MinDrafts skips the pass entirely below this many drafts: two notes are
+	// not a pattern, and a model asked to find rules in two notes invents them.
+	MinDrafts int `yaml:"min_drafts"`
+
+	// Permission switches. All default false (fail closed).
+	AllowCreateSkill  bool `yaml:"allow_create_skill"`
+	AllowEditAgentsMD bool `yaml:"allow_edit_agents_md"`
+	AllowCrossProject bool `yaml:"allow_cross_project"`
+	// AllowPromoteGlobal lets the pass PROPOSE promoting a project rule to
+	// global; the user still confirms. PromoteMinProjects is the number of
+	// distinct projects that must independently produce the rule first.
+	AllowPromoteGlobal bool `yaml:"allow_promote_global"`
+	PromoteMinProjects int  `yaml:"promote_min_projects"`
+
+	// Injection switches for the session system prompt.
+	InjectManagedOnly bool `yaml:"inject_managed_only"`
+	InjectPinned      bool `yaml:"inject_pinned"`
+	LogReads          bool `yaml:"log_reads"`
+
+	// ApplyOnTimer writes the agreed backlog before the nightly analysis.
+	// Order is fixed (old debt first) and is deliberately not configurable:
+	// mixing this pass's new suggestions with last pass's backlog makes the
+	// list impossible to reason about.
+	ApplyOnTimer bool `yaml:"apply_on_timer"`
+
+	// History retention. Both limits apply; whichever is reached first wins.
+	HistoryKeepVersions int `yaml:"history_keep_versions"`
+	HistoryKeepDays     int `yaml:"history_keep_days"`
+	// RejectedKeep is a COUNT, not a duration: the problem is a list too long
+	// to scan, not records that are too old.
+	RejectedKeep int `yaml:"rejected_keep"`
 }
 
 // ShellEnvConfig controls whether agent processes inherit the variables the

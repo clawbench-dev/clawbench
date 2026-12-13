@@ -1417,3 +1417,16 @@ func TestMarketSkillsAreScanned(t *testing.T) {
 		t.Fatal("EnsureFresh did not notice a new source directory under the market root")
 	}
 }
+
+// Managed skills (the self-improvement loop's own tree) are injected without
+// the per-agent whitelist: a rule the user just approved must apply, and asking
+// them to also tick it per agent would make the approval a no-op.
+func TestFilterByAllow_ManagedBypassesWhitelist(t *testing.T) {
+	skills := []Skill{
+		{Name: "managed-rule", Source: Source{Kind: SourceUserDir, Label: "self-improve", Managed: true}},
+		{Name: "user-rule", Source: Source{Kind: SourceUserDir, Label: "user dir"}},
+	}
+	got := filterByAllow(skills, map[string]bool{}, &model.Agent{ID: "a"})
+	require.Len(t, got, 1)
+	assert.Equal(t, "managed-rule", got[0].Name)
+}

@@ -165,10 +165,10 @@ describe('DockPluginSetting', () => {
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(14)
+    expect(DOCK_TABS).toHaveLength(15)
     // 应用中心 has no tab any more: its settings page is the only way in.
     expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'appcenter'])
-    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(16)
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(17)
   })
 
   // A settings-search hit hands over the plugin ids to narrow to (issue #691:

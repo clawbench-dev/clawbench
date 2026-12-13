@@ -127,6 +127,9 @@ port_forward:
   enabled: false
 rag:
   enabled: false
+self_improve:
+  enabled: true
+  min_drafts: 3
 `)
 
   // 3. Create .clawbench dir so DB is created in our temp dir

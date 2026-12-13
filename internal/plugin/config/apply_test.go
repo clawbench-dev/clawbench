@@ -13,9 +13,9 @@ import (
 
 func TestAll_ContainsEveryFeatureAndIsOrdered(t *testing.T) {
 	all := All()
-	require.Len(t, all, 7)
-	assert.Equal(t, []string{"forge", "kb", "mail", "share", "tasks", "terminal", "webdav"},
-		[]string{all[0].ID, all[1].ID, all[2].ID, all[3].ID, all[4].ID, all[5].ID, all[6].ID})
+	require.Len(t, all, 8)
+	assert.Equal(t, []string{"forge", "kb", "mail", "share", "tasks", "terminal", "webdav", "self_improve"},
+		[]string{all[0].ID, all[1].ID, all[2].ID, all[3].ID, all[4].ID, all[5].ID, all[6].ID, all[7].ID})
 }
 
 func TestByID(t *testing.T) {

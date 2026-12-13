@@ -450,6 +450,7 @@ type configResponse struct {
 	WebDAV                configWebDAV         `json:"webdav"`
 	GitHistory            configGitHistory     `json:"git_history"`
 	UsageMeter            configUsageMeter     `json:"usage_meter"`
+	SelfImprove           configSelfImprove    `json:"self_improve"`
 	MCP                   configMCP            `json:"mcp"`
 	ShellEnv              configShellEnv       `json:"shell_env"`
 	Drawio                configDrawio         `json:"drawio"`
@@ -559,6 +560,35 @@ type configUsageMeter struct {
 }
 
 // configShellEnv exposes the agent process environment switch.
+// configSelfImprove is the self-improvement loop's configuration as sent to
+// the client. It mirrors model.SelfImproveConfig field for field: the settings
+// page edits a whole block, so a missing key reads as "off/zero" there and a
+// missing row here would silently disable a feature the user turned on.
+type configSelfImprove struct {
+	Enabled             bool   `json:"enabled"`
+	Interval            string `json:"interval"`
+	At                  string `json:"at"`
+	MaxDuration         string `json:"max_duration"`
+	CatchUp             bool   `json:"catch_up"`
+	ProviderID          *int64 `json:"provider_id"`
+	Model               string `json:"model"`
+	MaxInputTokens      int    `json:"max_input_tokens"`
+	MaxSkillWrites      int    `json:"max_skill_writes"`
+	MinDrafts           int    `json:"min_drafts"`
+	AllowCreateSkill    bool   `json:"allow_create_skill"`
+	AllowEditAgentsMD   bool   `json:"allow_edit_agents_md"`
+	AllowCrossProject   bool   `json:"allow_cross_project"`
+	AllowPromoteGlobal  bool   `json:"allow_promote_global"`
+	PromoteMinProjects  int    `json:"promote_min_projects"`
+	InjectManagedOnly   bool   `json:"inject_managed_only"`
+	InjectPinned        bool   `json:"inject_pinned"`
+	LogReads            bool   `json:"log_reads"`
+	ApplyOnTimer        bool   `json:"apply_on_timer"`
+	HistoryKeepVersions int    `json:"history_keep_versions"`
+	HistoryKeepDays     int    `json:"history_keep_days"`
+	RejectedKeep        int    `json:"rejected_keep"`
+}
+
 type configShellEnv struct {
 	Inherit bool `json:"inherit"`
 }
@@ -1851,6 +1881,30 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			Metric:     cfg.UsageMeter.Metric,
 			AgentIDs:   cfg.UsageMeter.AgentIDs,
 			Quota:      cfg.UsageMeter.Quota,
+		},
+		SelfImprove: configSelfImprove{
+			Enabled:             cfg.SelfImprove.Enabled,
+			Interval:            cfg.SelfImprove.Interval,
+			At:                  cfg.SelfImprove.At,
+			MaxDuration:         cfg.SelfImprove.MaxDuration,
+			CatchUp:             cfg.SelfImprove.CatchUp,
+			ProviderID:          cfg.SelfImprove.ProviderID,
+			Model:               cfg.SelfImprove.Model,
+			MaxInputTokens:      cfg.SelfImprove.MaxInputTokens,
+			MaxSkillWrites:      cfg.SelfImprove.MaxSkillWrites,
+			MinDrafts:           cfg.SelfImprove.MinDrafts,
+			AllowCreateSkill:    cfg.SelfImprove.AllowCreateSkill,
+			AllowEditAgentsMD:   cfg.SelfImprove.AllowEditAgentsMD,
+			AllowCrossProject:   cfg.SelfImprove.AllowCrossProject,
+			AllowPromoteGlobal:  cfg.SelfImprove.AllowPromoteGlobal,
+			PromoteMinProjects:  cfg.SelfImprove.PromoteMinProjects,
+			InjectManagedOnly:   cfg.SelfImprove.InjectManagedOnly,
+			InjectPinned:        cfg.SelfImprove.InjectPinned,
+			LogReads:            cfg.SelfImprove.LogReads,
+			ApplyOnTimer:        cfg.SelfImprove.ApplyOnTimer,
+			HistoryKeepVersions: cfg.SelfImprove.HistoryKeepVersions,
+			HistoryKeepDays:     cfg.SelfImprove.HistoryKeepDays,
+			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
 		},
 	}
 

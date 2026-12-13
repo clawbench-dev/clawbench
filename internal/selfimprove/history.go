@@ -1,0 +1,222 @@
+package selfimprove
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"clawbench/internal/model"
+)
+
+// Version history is a directory of plain-text snapshots plus a JSON sidecar.
+// No git, no database: these are a handful of small text files, and git's
+// branches/locks would add failure modes for nothing.
+//
+//	{DataDir}/self-improve/history/global/<skill>/<id>.md + <id>.json
+//	{DataDir}/self-improve/history/p<id>/<skill>/<id>.md + <id>.json
+//
+// Every apply stores the RESULTING content (kind=apply). A revert stores the
+// current content first (kind=revert-backup) and then the restored content
+// (kind=revert), so undoing an undo is still possible. Snapshots are taken
+// before the file is replaced, and the write itself is atomic, so a crash
+// leaves either the old or the new file — never a half one.
+
+func historyDir(scope Scope, projectID int64, skillName string) string {
+	if model.DataDir == "" || !managedSkillNameRE.MatchString(skillName) {
+		return ""
+	}
+	root := filepath.Join(model.DataDir, "self-improve", "history")
+	if scope == ScopeGlobal {
+		return filepath.Join(root, "global", skillName)
+	}
+	return filepath.Join(root, fmt.Sprintf("p%d", projectID), skillName)
+}
+
+// Snapshot stores one version and its sidecar. Caller must hold storeMu when
+// this is part of an apply/revert (the exported helpers below do).
+func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, kind, suggestionID string) (Version, error) {
+	dir := historyDir(scope, projectID, skillName)
+	if dir == "" {
+		return Version{}, errors.New("history directory not available")
+	}
+	now := time.Now()
+	v := Version{
+		ID:           NewID(now),
+		Skill:        skillName,
+		Scope:        scope,
+		ProjectID:    projectID,
+		At:           now,
+		Summary:      strings.TrimSpace(summary),
+		Kind:         kind,
+		SuggestionID: suggestionID,
+	}
+	meta, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return Version{}, err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, v.ID+".md"), []byte(content)); err != nil {
+		return Version{}, err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, v.ID+".json"), meta); err != nil {
+		return Version{}, err
+	}
+	return v, nil
+}
+
+// Snapshot is snapshotLocked with the package lock taken.
+func Snapshot(scope Scope, projectID int64, skillName, content, summary, kind, suggestionID string) (Version, error) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	return snapshotLocked(scope, projectID, skillName, content, summary, kind, suggestionID)
+}
+
+// ListVersions returns the skill's snapshots, newest first. Corrupt sidecars are
+// skipped rather than failing the whole history: one bad file must not hide
+// every other version.
+func ListVersions(scope Scope, projectID int64, skillName string) ([]Version, error) {
+	dir := historyDir(scope, projectID, skillName)
+	if dir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := make([]Version, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		data, readErr := os.ReadFile(filepath.Join(dir, e.Name()))
+		if readErr != nil {
+			continue
+		}
+		var v Version
+		if json.Unmarshal(data, &v) != nil || v.ID == "" {
+			continue
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At.Equal(out[j].At) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].At.After(out[j].At)
+	})
+	return out, nil
+}
+
+// ReadVersion returns one version's metadata and content.
+func ReadVersion(scope Scope, projectID int64, skillName, id string) (Version, string, error) {
+	dir := historyDir(scope, projectID, skillName)
+	if dir == "" {
+		return Version{}, "", errors.New("history directory not available")
+	}
+	if strings.ContainsAny(id, `/\`) || id == "" {
+		return Version{}, "", errors.New("invalid version id")
+	}
+	meta, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil {
+		return Version{}, "", err
+	}
+	var v Version
+	if err := json.Unmarshal(meta, &v); err != nil {
+		return Version{}, "", err
+	}
+	content, err := os.ReadFile(filepath.Join(dir, id+".md"))
+	if err != nil {
+		return Version{}, "", err
+	}
+	return v, string(content), nil
+}
+
+// PreviousVersion returns the version immediately BEFORE id in time order (the
+// one the "what changed" diff compares against). ok=false for the oldest.
+func PreviousVersion(scope Scope, projectID int64, skillName, id string) (Version, bool) {
+	versions, err := ListVersions(scope, projectID, skillName)
+	if err != nil {
+		return Version{}, false
+	}
+	// ListVersions is newest first; walk from the end so "previous" means the
+	// next older entry.
+	for i := len(versions) - 1; i >= 0; i-- {
+		if versions[i].ID == id && i+1 < len(versions) {
+			return versions[i+1], true
+		}
+	}
+	return Version{}, false
+}
+
+// PruneHistory enforces both retention limits. Whichever is reached first wins
+// (design 5.1b): 20 versions OR 30 days.
+func PruneHistory(scope Scope, projectID int64, skillName string, keepVersions, keepDays int) error {
+	dir := historyDir(scope, projectID, skillName)
+	if dir == "" {
+		return nil
+	}
+	versions, err := ListVersions(scope, projectID, skillName)
+	if err != nil {
+		return err
+	}
+	if keepVersions <= 0 {
+		keepVersions = 20
+	}
+	if keepDays <= 0 {
+		keepDays = 30
+	}
+	cutoff := time.Now().AddDate(0, 0, -keepDays)
+	for i, v := range versions {
+		tooMany := i >= keepVersions
+		tooOld := v.At.Before(cutoff)
+		if !tooMany && !tooOld {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, v.ID+".md"))
+		_ = os.Remove(filepath.Join(dir, v.ID+".json"))
+	}
+	return nil
+}
+
+// Revert restores one whole skill to a past version.
+//
+// Whole-file, not one suggestion: this is the disaster-recovery path. The
+// current content is snapshotted first, so the revert itself can be undone.
+func Revert(scope Scope, projectID int64, skillName, versionID string) (Version, error) {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	target, targetContent, err := ReadVersion(scope, projectID, skillName, versionID)
+	if err != nil {
+		return Version{}, err
+	}
+	path, current, err := ReadManagedSkill(scope, projectID, skillName)
+	if err != nil {
+		return Version{}, err
+	}
+	if current == targetContent {
+		return Version{}, errors.New("this version is already the current content")
+	}
+	if _, err := snapshotLocked(scope, projectID, skillName, current, "回退前自动保存", "revert-backup", ""); err != nil {
+		return Version{}, err
+	}
+	if err := writeFileAtomic(path, []byte(targetContent)); err != nil {
+		return Version{}, err
+	}
+	summary := fmt.Sprintf("你手工回退到 %s 那一版", target.At.Local().Format("01-02 15:04"))
+	v, err := snapshotLocked(scope, projectID, skillName, targetContent, summary, "revert", "")
+	if err != nil {
+		return Version{}, err
+	}
+	_ = PruneHistory(scope, projectID, skillName,
+		model.ConfigInstance.SelfImprove.HistoryKeepVersions,
+		model.ConfigInstance.SelfImprove.HistoryKeepDays)
+	return v, nil
+}

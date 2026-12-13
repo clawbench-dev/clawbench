@@ -76,6 +76,7 @@ var all = []*Feature{
 	Tasks,
 	Terminal,
 	WebDAV,
+	SelfImprove,
 }
 
 // All 返回全部功能的配置声明，顺序与 all 一致。

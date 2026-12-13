@@ -1,0 +1,104 @@
+package selfimprove
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"clawbench/internal/summarize"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeSummarizer answers every one-shot question with a canned edit operation.
+// It implements the same unexported interface AskAboutContext looks for, which
+// is the point: the test exercises the real apply path, not a bypass.
+type fakeSummarizer struct {
+	reply string
+}
+
+func (f *fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
+func (f *fakeSummarizer) DoAskPass(context.Context, string, string, string, int) (string, error) {
+	return f.reply, nil
+}
+
+func TestApplyAgreed_WritesAndSnapshots(t *testing.T) {
+	useTempDataDir(t)
+	// Seed a managed skill and an agreed suggestion.
+	if _, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n## 测试\n\n- 跑测试前先评估成本\n"); err != nil {
+		t.Fatal(err)
+	}
+	sg := Suggestion{
+		ID: "sg-apply", ProjectID: 4, Scope: ScopeProject, Skill: "dev",
+		Section: "测试", Problem: "没写测试文件放哪", Desired: "单元测试文件放在代码旁边",
+		Evidence: "12/13 对话", Confidence: ConfidenceFact, Status: StatusAgreed,
+		CreatedAt: time.Now(),
+	}
+	require.NoError(t, SaveSuggestion(sg))
+
+	// Inject a fake model that returns one insert_after operation.
+	withFakeSummarizer(t, `{"action":"insert_after","anchor":"- 跑测试前先评估成本","content":"- 单元测试文件放在代码旁边"}`)
+
+	applied, failed := ApplyAgreed(context.Background(), 4)
+	require.Empty(t, failed)
+	assert.Equal(t, 1, applied)
+
+	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "- 跑测试前先评估成本\n- 单元测试文件放在代码旁边")
+
+	got, ok, err := GetSuggestion("sg-apply")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, StatusApplied, got.Status)
+	assert.NotEmpty(t, got.VersionID)
+
+	versions, err := ListVersions(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.NotEmpty(t, versions)
+	assert.Equal(t, "apply", versions[0].Kind)
+}
+
+func TestApplyAgreed_FailureKeepsAgreed(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n- 旧规则\n")
+	require.NoError(t, err)
+	require.NoError(t, SaveSuggestion(Suggestion{
+		ID: "sg-bad", ProjectID: 4, Scope: ScopeProject, Skill: "dev",
+		Section: "测试", Problem: "x", Desired: "y", Evidence: "z",
+		Status: StatusAgreed, CreatedAt: time.Now(),
+	}))
+
+	// The anchor does not exist -> the write must fail, the record must stay
+	// agreed with a visible error, and the file must be untouched.
+	withFakeSummarizer(t, `{"action":"insert_after","anchor":"不存在的锚点","content":"- 新规则"}`)
+	applied, failed := ApplyAgreed(context.Background(), 4)
+	assert.Equal(t, 0, applied)
+	require.Len(t, failed, 1)
+
+	got, ok, err := GetSuggestion("sg-bad")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, StatusAgreed, got.Status)
+	assert.NotEmpty(t, got.Error)
+
+	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.NotContains(t, content, "- 新规则")
+}
+
+func withFakeSummarizer(t *testing.T, reply string) {
+	t.Helper()
+	old := summarizerFactory
+	summarizerFactory = func() (summarize.Summarizer, string) {
+		return &fakeSummarizer{reply: reply}, "fake-model"
+	}
+	t.Cleanup(func() { summarizerFactory = old })
+}
+
+// The fake must also satisfy what AskAboutContext needs; the compile-time check
+// lives here so a signature drift is caught by `go test`, not at runtime.
+var _ interface {
+	DoAskPass(context.Context, string, string, string, int) (string, error)
+} = (*fakeSummarizer)(nil)

@@ -904,3 +904,63 @@ ClawBench 开发约定（本项目）        最近改动 12/14    [退回上一
 | Hermes `background_review` | 它**每轮**复盘、批量与实时不分；本方案改为**夜间批量 + 暂存待批**，且只改托管技能 |
 | `self-improvement` 技能 | 它只往 Markdown 追加日志，靠 AI 自觉；本方案有真实的暂存、备份、边界、回查 |
 | 现有 `internal/skill` | 只读扫描；本方案在其上新增受控的提议层（写入仍由用户点头触发） |
+
+---
+
+## 12. 实现记录（2026-12-13 落地）
+
+本节记录落地时定下的、与上文措辞不完全一致的口径。改代码前先看这里，避免按旧措辞改错。
+
+### 12.1 代码位置
+
+| 层 | 位置 |
+|----|------|
+| 存储 / 整理 / 写入 / 调度 | `internal/selfimprove/`（新包，只依赖 model / skill / summarize） |
+| HTTP 与插件注册 | `internal/plugin/selfimprove/` |
+| 配置声明与默认值 | `internal/plugin/config/selfimprove.go`、`model.SelfImproveConfig` |
+| 回合钩子 | `internal/service/session_executor.go` 的 `Finalize` 末尾（仅交互回合） |
+| 托管技能扫描 | `internal/skill/registry.go`，`Source.Managed` |
+| 前端页签 / 面板 / 设置 | `web/src/plugins/selfimprove/`、`web/src/components/selfimprove/`、`Settings/SelfImproveSetting.vue` |
+| E2E | `e2e/specs/self-improve.spec.ts` |
+
+### 12.2 托管技能怎么被看见
+
+`{DataDir}/self-improve/skills/{global,p<id>}/` 被扫描成 **`SourceUserDir` 优先级 + `Source.Managed=true`**：
+- 优先级高于工作区里的同名技能（用户审过的规则不能被仓库里的副本盖掉）；
+- `Managed` 让它们**绕过每个智能体的技能白名单**——刚批准的规则不该再要求用户去勾一次；
+- 会话提示词仍然是「目录 + 路径」，模型自己读正文。
+
+### 12.3 历史快照存的是「写完之后的样子」
+
+设计 5.1b 写的是「写入前存一份」。实现上：
+- 每次成功写入后存**新内容**（kind=`apply`），时间线才是「这个技能变成什么样」；
+- 第一次写入时额外存一份**写之前**的内容（kind=`initial`）；
+- 回退前先存当前内容（kind=`revert-backup`），再存恢复后的内容（kind=`revert`）；
+- 写入本身是原子替换，失败时原文件不变，所以不需要靠快照兜底。
+
+### 12.4 「内置智能体写入」的实现边界
+
+写入是**进程内**完成的：重读目标技能 → 让模型返回一个结构化编辑操作（`insert_after` / `replace` / `append` + 逐字 anchor）→ 校验 anchor 唯一 → 只改那一段。它不是完整的 agent 工具循环，但满足设计要的三条：进程内、只碰托管目录、写入前重读。这样可单测、可回退，也不会把 shell 或通用写文件能力暴露给后台。
+
+### 12.5 三个配置项的准确语义
+
+| 项 | 落地语义 |
+|----|---------|
+| `inject_managed_only` | **只影响夜间整理**：整理时只把托管技能给模型看；关掉会附一份其它技能的名字+简介作参考。它**不改会话的技能表**——默认 true 却过滤会话技能会把用户已有的技能藏起来，是破坏性的 |
+| `inject_pinned` | 会话提示词里点名托管技能，并要求直接遵守（不靠模型自己去读正文） |
+| `log_reads` | 整理时把读过的托管技能名写进日志 |
+| `allow_edit_agents_md` | **预留**：当前只改托管技能，不碰 AGENTS.md；设置页文案已如实说明 |
+| `promote_min_projects` | **预留**：当前不统计跨项目复现次数；全局建议仍需用户逐条确认 |
+
+### 12.6 界面分工的最终形态
+
+- 自我提升页签：待审 / 已同意 / 已拒绝 / 历史；**不含设置**。
+- 设置 → 自我提升：全部配置项（常用四项露出，其余进「高级」）。
+- 技能页：只加「自我提升托管」归属 badge；改动历史与退回留在自我提升页签的历史里（技能列表项本身不可展开，另做抽屉会改列表结构，收益不大）。
+
+### 12.7 已知未做
+
+- 技能页的独立「改动历史抽屉」（见 12.6）。
+- 跨项目复现计数（`promote_min_projects`）。
+- 「同一轮再跑」的能力位：当前对所有后端都只记原料（fail closed），没有启用任何后端。
+- 历史页末区「没写进去的」单独分组：已拒绝页签已能看，暂不重复。
