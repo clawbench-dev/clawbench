@@ -26,6 +26,12 @@ export interface BackendInfo {
   install_cmd?: string
   /** Absent for every backend whose own service has no edition concept. */
   provider_deployments?: ProviderDeploymentOption[]
+  /** True when the backend accepts a vendor-issued token as a model source.
+   *  The provider page builds its "add official token" list from this. */
+  official_token?: boolean
+  /** Protocol such a token is stored with: `private` for a backend that has its
+   *  own credential variable, otherwise the backend's native protocol. */
+  official_token_protocol?: string
 }
 
 const TAG = 'BackendCatalog'

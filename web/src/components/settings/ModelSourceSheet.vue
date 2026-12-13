@@ -377,7 +377,10 @@ async function saveOfficial() {
     const row = officialRow.value
     const protocol = row?.protocol || props.agent?.officialTokenProtocol || ''
     if (!protocol) throw new Error(t('settings.items.agentModelSourceUnsupportedOfficial'))
-    const backend = protocol === 'private' ? (row?.backend || props.agent?.backend || '') : ''
+    // The token belongs to the agent's backend even when it keeps that
+    // backend's native protocol: the server uses the owner to refuse binding it
+    // to a different backend.
+    const backend = row?.backend || props.agent?.backend || ''
     const payload = {
       name: row?.name || officialLabel.value,
       protocol,

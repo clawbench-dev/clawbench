@@ -2753,6 +2753,15 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 		// offers, for the account form. Absent when the backend has no edition
 		// concept, which is every backend except CodeBuddy.
 		ProviderDeployments []model.ProviderDeploymentOption `json:"provider_deployments,omitempty"`
+		// OfficialToken says the backend accepts a vendor-issued token as a
+		// model source. The provider page builds its "add official token"
+		// backend list from this, so a new backend needs no client change.
+		OfficialToken bool `json:"official_token,omitempty"`
+		// OfficialTokenProtocol is the wire protocol such a token speaks:
+		// "private" when the backend has its own credential variable, else the
+		// backend's native protocol. The client cannot derive it — it is the
+		// same rule the model-source sheet gets per agent.
+		OfficialTokenProtocol string `json:"official_token_protocol,omitempty"`
 	}
 
 	backends := make([]backendInfo, 0, len(model.GetBackendRegistry()))
@@ -2761,13 +2770,15 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 			continue // skip non-CLI backends (e.g. mock)
 		}
 		backends = append(backends, backendInfo{
-			ID:                   spec.ID,
-			Name:                 spec.Name,
-			Specialty:            spec.Specialty,
-			DefaultCmd:           spec.DefaultCmd,
-			ThinkingEffortLevels: spec.ThinkingEffortLevels,
-			InstallCmd:           platform.WithManagedNpmPrefix(spec.InstallCmd),
-			ProviderDeployments:  model.ProviderDeployments(spec.Backend),
+			ID:                    spec.ID,
+			Name:                  spec.Name,
+			Specialty:             spec.Specialty,
+			DefaultCmd:            spec.DefaultCmd,
+			ThinkingEffortLevels:  spec.ThinkingEffortLevels,
+			InstallCmd:            platform.WithManagedNpmPrefix(spec.InstallCmd),
+			ProviderDeployments:   model.ProviderDeployments(spec.Backend),
+			OfficialToken:         spec.OfficialToken,
+			OfficialTokenProtocol: model.BackendOfficialTokenProtocol(spec.Backend),
 		})
 	}
 

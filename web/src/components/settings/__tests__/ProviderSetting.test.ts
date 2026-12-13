@@ -44,38 +44,20 @@ const i18n = createI18n({
       settings: {
         items: {
           providerDesc: '模型提供商',
-          providerTabGeneral: '通用',
-          accountLabel: '{name} 账号',
-          accountKeyOnlyHint: '{name} 只需要密钥',
-          accountNameCodeBuddy: 'CodeBuddy',
-          accountNameCursor: 'Cursor',
-          accountNameCommandCode: 'Command Code',
-          accountNameAntigravity: 'Antigravity',
-          providerKeyHide: '隐藏密钥',
-          providerKeyReveal: '查看密钥',
-          codebuddyFormHint: 'CodeBuddy 账号说明',
-          codebuddyProtocolType: '协议类型',
-          codebuddyDeploymentHint: '版本说明',
-          codebuddyDeploymentPublic: '公有云账号',
-          codebuddyDeploymentInternal: '中国版',
-          codebuddyDeploymentIOA: 'iOA 版',
-          codebuddyDeploymentDedicated: '专享版（企业域名）',
-          codebuddyDeploymentSelfHosted: '私有化部署（企业域名）',
-          codebuddyDomain: '企业域名',
-          codebuddyDomainPlaceholder: 'https://your-company.example.com',
-          codebuddyDomainHint: '域名说明',
-          codebuddyKeyKeep: '已保存，留空表示不修改',
-          codebuddySaved: '已保存',
-          accountApplyTitle: '切换智能体到新提供商',
-          accountApplyMessage: '要把现有的 {count} 个 {backend} 智能体都改用「{provider}」吗？',
-          accountApplyConfirm: '全部切换',
-          accountApplyCancel: '暂不',
-          accountApplyDone: '已把 {count} 个智能体切换到「{provider}」',
-          accountApplyFailed: '{count} 个智能体切换失败：{reason}',
-          accountApplyButton: '应用到现有智能体',
-          accountApplyNone: '所有 {backend} 智能体都已经在用这个账号了',
-          accountApplyNoKey: '这个账号还没有密钥，先填好密钥再切换',
-          providerEmpty: '还没有配置模型提供商',
+          agentModelSourceCustom: '自定义模型提供商',
+          providerGroupOfficial: '官方 Token',
+          providerEmptyCustom: '还没有自定义提供商',
+          providerEmptyOfficial: '还没有官方 Token',
+          providerUnused: '没有智能体在用',
+          providerOfficialEndpoint: '官方端点',
+          providerOfficialPickTitle: '添加官方 Token',
+          providerOfficialPickHint: '选一个后端',
+          providerOfficialNoBackends: '后端目录还没加载出来',
+          providerOfficialAddTitle: '添加官方 Token',
+          providerOfficialEditTitle: '编辑官方 Token',
+          providerOfficialEnterpriseHint: '企业版要填地址',
+          providerOfficialFixedEndpointHint: '只需要 Token',
+          agentModelSourceOfficial: '{name} 官方 Token',
           providerName: '名称',
           providerNamePlaceholder: '例如 MiniMax',
           providerProtocol: '协议',
@@ -87,6 +69,8 @@ const i18n = createI18n({
           providerKeyKeep: '留空表示不修改',
           providerKeyStateSaved: '已保存',
           providerKeyStateMissing: '未配置',
+          providerKeyReveal: '查看密钥',
+          providerKeyHide: '隐藏密钥',
           providerClearKey: '清除已保存的密钥',
           providerClearKeyPending: '保存后将删除已保存的密钥',
           providerUndo: '撤销',
@@ -97,8 +81,6 @@ const i18n = createI18n({
           providerModelCount: '{count} 个模型',
           providerNoModels: '未选择模型',
           providerDefaultModelValue: '默认 {model}',
-          providerAgentsValue: '智能体 {agents}',
-          providerAuthAutoShort: '自动认证',
           providerAuthAuto: '自动（推荐）',
           providerAuthUnsupported: '「{mode}」不适用于 {protocol}',
           providerPresetPlaceholder: '从预设选择',
@@ -133,11 +115,32 @@ const i18n = createI18n({
           providerTestHint: '诊断',
           providerTestOk: '连接正常，返回 {count} 个模型',
           providerTestFailed: '连接失败',
-          providerCatalogUpdated: '权威模型目录：{date} · {count} 个供应商',
-          providerCatalogMissing: '尚未获取权威模型目录',
+          providerCatalogUpdated: '预设目录：{date} 更新 · {count} 个厂商',
+          providerCatalogMissing: '还没有预设目录',
           providerCatalogStale: '（可能已过期）',
           providerCatalogRefresh: '刷新目录',
           providerCatalogRefreshing: '刷新中',
+          accountApplyTitle: '切换智能体到新提供商',
+          accountApplyMessage: '要把现有的 {count} 个 {backend} 智能体都改用「{provider}」吗？',
+          accountApplyConfirm: '全部切换',
+          accountApplyCancel: '暂不',
+          accountApplyDone: '已把 {count} 个智能体切换到「{provider}」',
+          accountApplyFailed: '{count} 个智能体切换失败：{reason}',
+          accountApplyButton: '应用到现有智能体',
+          accountApplyNone: '所有 {backend} 智能体都已经在用这个账号了',
+          accountApplyNoKey: '这个账号还没有密钥，先填好密钥再切换',
+          accountAdd: '添加账号',
+          codebuddyProtocolType: '协议类型',
+          codebuddyDeploymentHint: '版本说明',
+          codebuddyDeploymentPublic: '公有云账号',
+          codebuddyDeploymentInternal: '中国版',
+          codebuddyDeploymentIOA: 'iOA 版',
+          codebuddyDeploymentDedicated: '专享版（企业域名）',
+          codebuddyDeploymentSelfHosted: '私有化部署（企业域名）',
+          codebuddyDomain: '企业域名',
+          codebuddyDomainPlaceholder: 'https://your-company.example.com',
+          codebuddyDomainHint: '域名说明',
+          codebuddyKeyKeep: '已保存，留空表示不修改',
         },
       },
     },
@@ -176,13 +179,27 @@ function openCreate(wrapper: ReturnType<typeof mountSetting>) {
   return wrapper.find('[data-action="provider-add"]').trigger('click')
 }
 
-/** Create the CodeBuddy account through its own tab, with `agents` already in
- *  the store, and return the mounted page once the save has settled. */
-async function saveNewCodeBuddyAccount(agents: Array<Record<string, unknown>>) {
+function customRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1, name: 'MiniMax', protocol: 'anthropic', baseUrl: 'https://api.minimax.io/anthropic',
+    authMode: 'auto', hasKey: true, agentCount: 0, ...overrides,
+  }
+}
+
+function officialRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 9, name: 'CodeBuddy 官方 Token', kind: 'official', protocol: 'private', backend: 'codebuddy',
+    baseUrl: '', authMode: 'auto', hasKey: true, agentCount: 0, ...overrides,
+  }
+}
+
+/** Create the CodeBuddy token through the picker, with `agents` already in the
+ *  store, and return the mounted page once the save has settled. */
+async function saveNewCodeBuddyToken(agents: Array<Record<string, unknown>>) {
   mockAgents.value = agents
   const created = {
-    id: 12, name: '公司 CodeBuddy', protocol: 'private', backend: 'codebuddy', baseUrl: '',
-    deployment: '', authMode: 'auto', hasKey: true, agentCount: 0,
+    id: 12, name: '公司 CodeBuddy', kind: 'official', protocol: 'private', backend: 'codebuddy',
+    baseUrl: '', deployment: '', authMode: 'auto', hasKey: true, agentCount: 0,
   }
   let list: unknown[] = []
   mockGet.mockImplementation((url: string) => {
@@ -202,14 +219,17 @@ async function saveNewCodeBuddyAccount(agents: Array<Record<string, unknown>>) {
       stubs: {
         ModalDialog: {
           props: ['open', 'title'],
-          template: '<div v-if="open" class="mock-dialog"><slot /></div>',
+          template: '<div v-if="open" class="mock-dialog"><slot /><slot name="footer" /></div>',
         },
       },
     },
   })
   await flushPromises()
 
-  await wrapper.find('[data-tab="codebuddy"]').trigger('click')
+  await wrapper.find('[data-action="provider-official-add"]').trigger('click')
+  await flushPromises()
+  await wrapper.find('[data-backend="codebuddy"]').trigger('click')
+  await flushPromises()
   await wrapper.find('[data-role="account-name"]').setValue('公司 CodeBuddy')
   await wrapper.find('[data-role="account-key"]').setValue('ck-1')
   await wrapper.find('[data-action="account-save"]').trigger('click')
@@ -226,233 +246,159 @@ describe('ProviderSetting', () => {
     mockPut.mockResolvedValue({})
     mockPatch.mockResolvedValue({})
     mockDelete.mockResolvedValue(undefined)
-    // The account form's edition list comes from GET /api/backends; without it
-    // the picker is hidden and the CodeBuddy cases cannot type an edition.
+    // The official-token editor's backend list and edition picker come from
+    // GET /api/backends; without it there is nothing to pick.
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({
-        backends: [{
-          id: 'codebuddy',
-          name: 'Codebuddy',
-          specialty: '',
-          default_cmd: 'codebuddy',
-          provider_deployments: [
-            { value: '', needs_endpoint: false },
-            { value: 'internal', needs_endpoint: false },
-            { value: 'ioa', needs_endpoint: false },
-            { value: 'cloudhosted', needs_endpoint: true },
-            { value: 'selfhosted', needs_endpoint: true },
-          ],
-        }],
+        backends: [
+          {
+            id: 'codebuddy',
+            name: 'CodeBuddy',
+            specialty: '',
+            default_cmd: 'codebuddy',
+            official_token: true,
+            official_token_protocol: 'private',
+            provider_deployments: [
+              { value: '', needs_endpoint: false },
+              { value: 'internal', needs_endpoint: false },
+              { value: 'ioa', needs_endpoint: false },
+              { value: 'cloudhosted', needs_endpoint: true },
+              { value: 'selfhosted', needs_endpoint: true },
+            ],
+          },
+          {
+            id: 'claude',
+            name: 'Claude Code',
+            specialty: '',
+            default_cmd: 'claude',
+            official_token: true,
+            official_token_protocol: 'anthropic',
+          },
+          { id: 'qoder', name: 'Qoder', specialty: '', default_cmd: 'qoder' },
+        ],
       }),
     })))
   })
 
-  it('keeps the saved CodeBuddy account selected and confirms the save', async () => {
-    const created = {
-      id: 12, name: '公司 CodeBuddy', protocol: 'private', baseUrl: 'https://cb.example.com',
-      deployment: 'selfhosted', authMode: 'auto', hasKey: true, agentCount: 0,
-    }
-    let list = [] as unknown[]
-    mockGet.mockImplementation((url: string) => {
-      if (url === '/api/providers') return Promise.resolve({ providers: list })
-      if (url === '/api/providers/presets') return Promise.resolve({ presets: [] })
-      if (url === '/api/catalog') return Promise.resolve({})
-      return Promise.resolve({})
-    })
-    mockPost.mockImplementation((url: string) => {
-      if (url === '/api/providers') { list = [created]; return Promise.resolve(created) }
-      return Promise.resolve({})
-    })
-
-    const wrapper = mount(ProviderSetting, {
-      global: {
-        plugins: [i18n],
-        stubs: {
-          ModalDialog: {
-            props: ['open', 'title'],
-            template: '<div v-if="open" class="mock-dialog"><slot /></div>',
-          },
-        },
-      },
-    })
-    await flushPromises()
-
-    await wrapper.find('[data-tab="codebuddy"]').trigger('click')
-    await wrapper.find('[data-role="account-name"]').setValue('公司 CodeBuddy')
-    await wrapper.find('[data-role="account-deployment"]').setValue('selfhosted')
-    await wrapper.find('[data-role="account-domain"]').setValue('https://cb.example.com')
-    await wrapper.find('[data-role="account-key"]').setValue('ck-1')
-    await wrapper.find('[data-action="account-save"]').trigger('click')
-    await flushPromises()
-
-    expect(mockPost).toHaveBeenCalledWith('/api/providers', expect.objectContaining({ protocol: 'private', deployment: 'selfhosted' }))
-    // The form must keep showing the row it just created (not fall back to a
-    // blank "add" form) and say so.
-    expect(wrapper.find<HTMLInputElement>('[data-role="account-name"]').element.value).toBe('公司 CodeBuddy')
-    expect(wrapper.find('[data-role="account-saved"]').exists()).toBe(true)
-  })
-
-  it('offers to move every agent of the backend onto the freshly saved account', async () => {
-    const wrapper = await saveNewCodeBuddyAccount([
-      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
-      { id: 'cb-2', name: 'Reviewer', backend: 'codebuddy', providerId: 3 },
-      { id: 'cu-1', name: 'Cursor', backend: 'cursor', providerId: null },
-    ])
-
-    // One question, naming how many agents and which account — not a silent
-    // change, and not one prompt per agent.
-    expect(mockConfirm).toHaveBeenCalledTimes(1)
-    expect(mockConfirm.mock.calls[0][0]).toContain('2 个 CodeBuddy')
-    expect(mockConfirm.mock.calls[0][0]).toContain('公司 CodeBuddy')
-
-    // Both CodeBuddy agents switch; the Cursor agent and the already-bound one
-    // are left alone.
-    expect(mockPatch).toHaveBeenCalledTimes(2)
-    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-1', provider_id: 12 })
-    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-2', provider_id: 12 })
-    expect(mockPatch).not.toHaveBeenCalledWith('/api/agents', expect.objectContaining({ id: 'cu-1' }))
-    // The agent list and the provider's "used by N" line are both stale now.
-    expect(mockLoadAgents).toHaveBeenCalledWith(true)
-    expect(mockGet).toHaveBeenCalledWith('/api/providers')
-    expect(wrapper.find('[data-role="account-saved"]').exists()).toBe(true)
-  })
-
-  it('leaves the agents alone when the switch is declined', async () => {
-    mockConfirm.mockResolvedValue(false)
-    await saveNewCodeBuddyAccount([
-      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
-    ])
-
-    expect(mockConfirm).toHaveBeenCalledTimes(1)
-    expect(mockPatch).not.toHaveBeenCalled()
-  })
-
-  it('does not ask when every agent of the backend already uses the account', async () => {
-    await saveNewCodeBuddyAccount([
-      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: 12 },
-    ])
-
-    expect(mockConfirm).not.toHaveBeenCalled()
-    expect(mockPatch).not.toHaveBeenCalled()
-  })
-
-  it('runs the same binding from the account panel\'s apply button', async () => {
-    mockAgents.value = [
-      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
-    ]
+  it('groups the list by what the credential is, not by vendor', async () => {
     const wrapper = mountSetting([
-      { id: 9, name: 'CodeBuddy', protocol: 'private', backend: 'codebuddy', baseUrl: '', authMode: 'auto', hasKey: true, agentCount: 0 },
+      customRow(),
+      officialRow(),
     ])
     await flushPromises()
 
-    await wrapper.find('[data-tab="codebuddy"]').trigger('click')
-    await wrapper.find('[data-action="account-apply"]').trigger('click')
-    await flushPromises()
+    // No per-backend tabs: the only two kinds are "your endpoint" and "their
+    // token", and they are the same two the agent's picker names.
+    expect(wrapper.find('.provider-tab').exists()).toBe(false)
+    expect(wrapper.find('[data-group="custom"]').text()).toContain('自定义模型提供商')
+    expect(wrapper.find('[data-group="official"]').text()).toContain('官方 Token')
 
-    expect(mockConfirm).toHaveBeenCalledTimes(1)
-    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-1', provider_id: 9 })
+    expect(wrapper.findAll('[data-group="custom"] .provider-row')).toHaveLength(1)
+    expect(wrapper.findAll('[data-group="official"] .provider-row')).toHaveLength(1)
+    expect(wrapper.find('[data-group="official"] .provider-row').text()).toContain('CodeBuddy 官方 Token')
   })
 
-  it('routes an own-service row to its backend tab instead of the generic dialog', async () => {
-    const wrapper = mountSetting([
-      { id: 9, name: 'CodeBuddy', protocol: 'private', backend: 'codebuddy', baseUrl: '', authMode: 'auto', hasKey: true, agentCount: 1 },
-    ])
+  it('keeps an add entry in each group, empty or not', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+
+    expect(wrapper.find('[data-group="custom"] .provider-empty').text()).toContain('还没有自定义提供商')
+    expect(wrapper.find('[data-group="official"] .provider-empty').text()).toContain('还没有官方 Token')
+    expect(wrapper.find('[data-action="provider-add"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="provider-official-add"]').exists()).toBe(true)
+  })
+
+  it('opens the official editor for an official row and the generic form otherwise', async () => {
+    const wrapper = mountSetting([customRow(), officialRow()])
     await flushPromises()
 
     await wrapper.find('.provider-row[data-provider-id="9"]').trigger('click')
-
+    await flushPromises()
     // The generic form cannot express the owner backend (or the edition and
-    // enterprise address), and its save would clear them — so this row belongs
-    // to the panel of the backend it names.
-    expect(wrapper.find('[data-tab="codebuddy"]').classes()).toContain('provider-tab--on')
-    expect(wrapper.find('.mock-dialog').exists()).toBe(false)
-    expect(wrapper.find('[data-role="account-name"]').exists()).toBe(true)
+    // enterprise address), and its save would clear them.
+    expect(wrapper.find('.mock-title').text()).toBe('编辑官方 Token')
+    expect(wrapper.find('.provider-preset-trigger').exists()).toBe(false)
+
+    await wrapper.find('[data-action="account-cancel"]').trigger('click')
+    await wrapper.find('.provider-row[data-provider-id="1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.mock-title').text()).toBe('编辑模型提供商')
   })
 
-  it('routes each account to its own backend tab', async () => {
+  it('adds an official token by picking its backend first', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+
+    await wrapper.find('[data-action="provider-official-add"]').trigger('click')
+    await flushPromises()
+
+    // The picker comes from the backend catalogue: a backend without the
+    // capability is not offered, so the client carries no list of its own.
+    expect(wrapper.find('[data-backend="codebuddy"]').exists()).toBe(true)
+    expect(wrapper.find('[data-backend="claude"]').exists()).toBe(true)
+    expect(wrapper.find('[data-backend="qoder"]').exists()).toBe(false)
+  })
+
+  it('shows where a provider points and who uses it, and nothing else', async () => {
     const wrapper = mountSetting([
-      { id: 9, name: 'Cursor key', protocol: 'private', backend: 'cursor', baseUrl: '', authMode: 'auto', hasKey: true, agentCount: 1 },
+      customRow({ agentCount: 2, models: ['MiniMax-M2', 'MiniMax-M3'], defaultModel: 'MiniMax-M2', agents: ['Writer', 'Reviewer'] }),
+    ])
+    await flushPromises()
+    const row = wrapper.find('.provider-row[data-provider-id="1"]')
+
+    expect(row.text()).toContain('MiniMax')
+    expect(row.find('.provider-meta').text()).toBe(
+      'https://api.minimax.io/anthropic · 2 个智能体在用 · 2 个模型',
+    )
+    expect(row.text()).toContain('已配置密钥')
+    // Protocol and auth mode belong to the editor: they are what you change
+    // when something is wrong, not what you scan for. The endpoint is the
+    // identity, so a protocol is only visible as part of the URL.
+    expect(row.find('.provider-meta').text()).not.toContain(' · anthropic')
+    expect(row.text()).not.toContain('自动认证')
+    expect(row.text()).not.toContain('默认 MiniMax-M2')
+    // The brand tile is what makes a long list scannable.
+    expect(row.find('.provider-icon-tile').exists()).toBe(true)
+  })
+
+  it('says so when a provider has no endpoint, no models or no users', async () => {
+    const wrapper = mountSetting([
+      customRow({ id: 2, name: 'Bare', baseUrl: '', hasKey: false, agentCount: 0, models: [] }),
+    ])
+    await flushPromises()
+    const row = wrapper.find('.provider-row[data-provider-id="2"]')
+
+    expect(row.text()).toContain('未设置端点')
+    expect(row.text()).toContain('未选择模型')
+    expect(row.text()).toContain('没有智能体在用')
+    expect(row.text()).toContain('未配置密钥')
+  })
+
+  it('names an official token by its edition, or by the official endpoint', async () => {
+    const wrapper = mountSetting([
+      officialRow({ id: 9, deployment: 'selfhosted', baseUrl: 'https://cb.example.com', agentCount: 1 }),
+      officialRow({ id: 10, name: 'Claude Code 官方 Token', protocol: 'anthropic', backend: '' }),
     ])
     await flushPromises()
 
-    await wrapper.find('.provider-row[data-provider-id="9"]').trigger('click')
+    const enterprise = wrapper.find('.provider-row[data-provider-id="9"]')
+    expect(enterprise.text()).toContain('私有化部署（企业域名）')
+    expect(enterprise.text()).toContain('1 个智能体在用')
+    // A token has no curated model list of its own.
+    expect(enterprise.text()).not.toContain('个模型')
 
-    expect(wrapper.find('[data-tab="cursor"]').classes()).toContain('provider-tab--on')
-    // Cursor has nothing beyond the key, so no edition control appears.
-    expect(wrapper.find('[data-role="account-deployment"]').exists()).toBe(false)
-  })
-
-  it('keeps the general list reachable through its own tab', async () => {
-    const wrapper = mountSetting([])
-    await flushPromises()
-
-    expect(wrapper.find('[data-tab="general"]').classes()).toContain('provider-tab--on')
-    // One tab per own-service backend, so every account type has a home.
-    for (const backend of ['codebuddy', 'cursor', 'commandcode', 'antigravity']) {
-      expect(wrapper.find(`[data-tab="${backend}"]`).exists()).toBe(true)
-    }
-
-    await wrapper.find('[data-tab="cursor"]').trigger('click')
-    expect(wrapper.find('.provider-add').exists()).toBe(false)
-
-    await wrapper.find('[data-tab="general"]').trigger('click')
-    expect(wrapper.find('.provider-add').exists()).toBe(true)
-  })
-
-  it('renders the empty hint and the key state of each row', async () => {
-    const wrapper = mountSetting([])
-    await flushPromises()
-    expect(wrapper.text()).toContain('还没有配置模型提供商')
+    const native = wrapper.find('.provider-row[data-provider-id="10"]')
+    expect(native.text()).toContain('官方端点')
   })
 
   it('never renders a stored key, only the "key set" badge', async () => {
-    const wrapper = mountSetting([
-      { id: 1, name: 'MiniMax', protocol: 'anthropic', baseUrl: 'https://api.minimax.io/anthropic', authMode: 'auto', hasKey: true, agentCount: 2 },
-    ])
+    const wrapper = mountSetting([customRow({ agentCount: 2 })])
     await flushPromises()
     expect(wrapper.text()).toContain('MiniMax')
     expect(wrapper.text()).toContain('已配置密钥')
     expect(wrapper.text()).toContain('2 个智能体在用')
     expect(wrapper.html()).not.toContain('sk-')
-  })
-
-  it('shows the whole configured provider on its card', async () => {
-    const wrapper = mountSetting([
-      {
-        id: 1, name: 'MiniMax', protocol: 'anthropic', baseUrl: 'https://api.minimax.io/anthropic',
-        authMode: 'bearer', presetId: 'minimax', models: ['MiniMax-M2', 'MiniMax-M3'],
-        defaultModel: 'MiniMax-M2', hasKey: true, agentCount: 1, agents: ['Writer'],
-      },
-    ])
-    await flushPromises()
-    const row = wrapper.find('.provider-row[data-provider-id="1"]')
-
-    // A card is only "complete" if it answers: where does it point, how does it
-    // authenticate, what can it serve, what is the default, and who uses it.
-    expect(row.text()).toContain('MiniMax')
-    expect(row.text()).toContain('anthropic')
-    expect(row.text()).toContain('bearer')
-    expect(row.text()).toContain('https://api.minimax.io/anthropic')
-    expect(row.text()).toContain('2 个模型')
-    expect(row.text()).toContain('默认 MiniMax-M2')
-    expect(row.text()).toContain('智能体 Writer')
-    expect(row.text()).toContain('已配置密钥')
-    expect(row.text()).toContain('1 个智能体在用')
-    // The brand tile is what makes a long list scannable.
-    expect(row.find('.provider-icon-tile').exists()).toBe(true)
-  })
-
-  it('says so when a provider has no models picked yet', async () => {
-    const wrapper = mountSetting([
-      { id: 2, name: 'Bare', protocol: 'openai', baseUrl: '', authMode: 'auto', hasKey: false, agentCount: 0, models: [] },
-    ])
-    await flushPromises()
-    const row = wrapper.find('.provider-row[data-provider-id="2"]')
-    expect(row.text()).toContain('未设置端点')
-    expect(row.text()).toContain('未选择模型')
-    expect(row.text()).toContain('自动认证')
-    expect(row.text()).toContain('未配置密钥')
   })
 
   it('keeps the configuration form out of the list until it is opened', async () => {
@@ -554,7 +500,7 @@ describe('ProviderSetting', () => {
     // Assert the rendered sentence, not the digit: the date ("2026-…") already
     // contains a 2, so `toContain('2')` passed even when the count was 0.
     const catalog = wrapper.find('.provider-catalog-text')
-    expect(catalog.text()).toContain('2 个供应商')
+    expect(catalog.text()).toContain('2 个厂商')
     const refresh = wrapper.find('.provider-catalog .icon-btn')
     expect(refresh.exists()).toBe(true)
 
@@ -701,5 +647,66 @@ describe('ProviderSetting', () => {
     await wrapper.find('.provider-row[data-provider-id="5"] [data-action="provider-test"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.mock-dialog').exists()).toBe(false)
+  })
+
+  it('offers to move every agent of the backend onto the freshly saved token', async () => {
+    const wrapper = await saveNewCodeBuddyToken([
+      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
+      { id: 'cb-2', name: 'Reviewer', backend: 'codebuddy', providerId: 3 },
+      { id: 'cu-1', name: 'Cursor', backend: 'cursor', providerId: null },
+    ])
+
+    // One question, naming how many agents and which token — not a silent
+    // change, and not one prompt per agent.
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(mockConfirm.mock.calls[0][0]).toContain('2 个 CodeBuddy')
+    expect(mockConfirm.mock.calls[0][0]).toContain('公司 CodeBuddy')
+
+    // Both CodeBuddy agents switch; the Cursor agent and the already-bound one
+    // are left alone.
+    expect(mockPatch).toHaveBeenCalledTimes(2)
+    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-1', provider_id: 12 })
+    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-2', provider_id: 12 })
+    expect(mockPatch).not.toHaveBeenCalledWith('/api/agents', expect.objectContaining({ id: 'cu-1' }))
+    // The agent list and the token's "used by N" line are both stale now.
+    expect(mockLoadAgents).toHaveBeenCalledWith(true)
+    expect(mockGet).toHaveBeenCalledWith('/api/providers')
+    // The editor closed on save; the new row is what the page shows.
+    expect(wrapper.find('.mock-dialog').exists()).toBe(false)
+  })
+
+  it('leaves the agents alone when the switch is declined', async () => {
+    mockConfirm.mockResolvedValue(false)
+    await saveNewCodeBuddyToken([
+      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
+    ])
+
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it('does not ask when every agent of the backend already uses the token', async () => {
+    await saveNewCodeBuddyToken([
+      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: 12 },
+    ])
+
+    expect(mockConfirm).not.toHaveBeenCalled()
+    expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it('runs the same binding from the editor\'s apply button', async () => {
+    mockAgents.value = [
+      { id: 'cb-1', name: 'Writer', backend: 'codebuddy', providerId: null },
+    ]
+    const wrapper = mountSetting([officialRow()])
+    await flushPromises()
+
+    await wrapper.find('.provider-row[data-provider-id="9"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-action="account-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(mockPatch).toHaveBeenCalledWith('/api/agents', { id: 'cb-1', provider_id: 9 })
   })
 })

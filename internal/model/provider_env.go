@@ -353,6 +353,12 @@ func ProviderEnvSupportedProvider(backendID string, p *Provider) bool {
 	if p.Protocol == ProviderProtocolPrivate && p.Backend != "" && p.Backend != backendID {
 		return false
 	}
+	// A vendor token is the same story from the other side: it was issued for
+	// that backend's service, so a different backend can only use it as a plain
+	// key against an endpoint it was never meant for.
+	if p.Kind == ProviderKindOfficial && p.Backend != "" && p.Backend != backendID {
+		return false
+	}
 	// An own-service provider carrying an address only makes sense where the
 	// backend can actually use one. Everywhere else the address would be
 	// dropped and the request would still go to the default host.
@@ -1351,6 +1357,9 @@ func selectableProvider(backendID string, spec ProviderEnvSpec, p *Provider) boo
 		// An own-service credential belongs to one backend's service. Only that
 		// backend may use it, and only when the provider names it.
 		return p.Backend != "" && p.Backend == backendID
+	}
+	if p.Kind == ProviderKindOfficial && p.Backend != "" && p.Backend != backendID {
+		return false
 	}
 	if !providerEnvSupportsProtocol(spec, p.Protocol) {
 		return false

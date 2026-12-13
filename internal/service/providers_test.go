@@ -915,3 +915,39 @@ func TestProviderKindRoundTrip(t *testing.T) {
 	assert.Equal(t, model.ProviderKindOfficial, got.Kind)
 	assert.Equal(t, "sk-ant", got.APIKey)
 }
+
+// A vendor token names the backend that issued it even when it keeps the
+// vendor's native protocol; any other provider naming a backend is a mistake
+// (the backend would be ignored, and the row would bind anywhere).
+func TestProviderBackendOwnershipValidation(t *testing.T) {
+	setupProvidersDB(t)
+
+	official, err := service.CreateProvider(model.Provider{
+		Name:     "Claude 官方 Token",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-ant",
+		Kind:     model.ProviderKindOfficial,
+		Backend:  "claude",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "claude", official.Backend)
+
+	// The owner must actually accept tokens.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Not a token backend",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Kind:     model.ProviderKindOfficial,
+		Backend:  "qoder",
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
+
+	// A custom endpoint belongs to no backend.
+	_, err = service.CreateProvider(model.Provider{
+		Name:     "Custom names a backend",
+		Protocol: model.ProviderProtocolAnthropic,
+		APIKey:   "sk-x",
+		Backend:  "claude",
+	})
+	assert.ErrorIs(t, err, service.ErrProviderInvalid)
+}

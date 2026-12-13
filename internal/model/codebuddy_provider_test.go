@@ -226,3 +226,28 @@ func TestProviderEnvSupportedProvider_OwnServiceOwner(t *testing.T) {
 		t.Fatal("the env builder must refuse a foreign credential instead of injecting it")
 	}
 }
+
+// A vendor token keeps the vendor's native protocol, so the protocol slot alone
+// would let it bind to any backend that speaks that protocol. The owner is what
+// stops it: the token only works against the service that issued it.
+func TestProviderEnvSupportedProvider_OfficialTokenOwner(t *testing.T) {
+	p := &Provider{
+		ID: 1, Name: "Claude official", Protocol: ProviderProtocolAnthropic,
+		APIKey: "k", Kind: ProviderKindOfficial, Backend: "claude",
+	}
+	if !ProviderEnvSupportedProvider("claude", p) {
+		t.Fatal("a token must bind to the backend that issued it")
+	}
+	if ProviderEnvSupportedProvider("copilot", p) {
+		t.Fatal("a vendor token must not bind to a different backend")
+	}
+	// A custom provider names no owner and stays usable wherever its protocol
+	// fits.
+	custom := &Provider{
+		ID: 2, Name: "Gateway", Protocol: ProviderProtocolAnthropic,
+		APIKey: "k", Kind: ProviderKindCustom, BaseURL: "https://gw.example.com",
+	}
+	if !ProviderEnvSupportedProvider("copilot", custom) {
+		t.Fatal("a custom endpoint must stay usable across backends")
+	}
+}

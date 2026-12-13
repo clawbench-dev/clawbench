@@ -241,5 +241,23 @@ CodeBuddy 官方 Token
 - 官方 Token 的标题在**前端**拼：服务端只下发后端显示名（`officialTokenName`）和协议（`officialTokenProtocol`），`<name> 官方 Token` 走语言文件，避免 Go 里出现用户可见中文。
 - 目前只把已验证的后端标成 `OfficialToken: true`：CodeBuddy、Claude、Cursor、Command Code、Kiro、TRAE、Antigravity、Grok、DeepSeek Harness。Codex / Kimi / Qwen / MiMo / Pi / OMP / ZCode / Hermes / OpenCode 仍是 false，等探针确认后再开。
 - Kiro / TRAE 补了 `OwnServiceEnv`，官方 Token 才能存成 private 行并绑定到正确的后端。
-- 官方 Token 行在「设置 › 模型提供商」的通用列表里隐藏；目前通过智能体详情页的弹层编辑，还没有单独的删除入口（后续可加「清除 Token」）。
+- 官方 Token 行**不再从「设置 › 模型提供商」里隐藏**，而是单独成组（见下节）；列表里能改、能删、能测。
 - `providers.kind` 迁移：现有 private 且带 backend 的行标为 official，其余 custom；老 `provider_id` 绑定仍按自定义提供商显示。
+
+## 提供商面板重做（同日）
+
+原来的页签（通用 / CodeBuddy / Cursor / Command Code / Antigravity）把两件事混在一页：同一个 provider 在通用列表里是一行，点进去却跳到另一个页签的表单；页签只认一个账号（有第一个之后「添加」就没了）；官方 Token 被过滤出列表后，没有页签的后端（Claude / Grok / Kiro / TRAE / DSH）建出来的 Token 无处可看、无处可删。
+
+改成**一个列表、两个分组**，分组轴就是凭据是谁发的，和智能体页的叫法一致：
+
+- **自定义模型提供商**：自己填端点 + 密钥。
+- **官方 Token**：厂商发的 Token。点「添加」先从后端目录里选后端（`GET /api/backends` 的 `official_token`），再填名称 / 版本 / 地址 / Token；编辑器就是原 `OwnServiceAccountForm`，改成弹窗（`OfficialTokenDialog.vue`），字段按后端注册表出。
+- 行压成两行：`名称 + 已设置/缺 Key` / `端点 · N 个智能体在用 · N 个模型`（官方 Token 的端点位置换成版本或「官方端点」）。协议和认证方式留在编辑器里 —— 它们是出问题时才改的东西。
+- 「应用到智能体」从保存后的隐藏副作用变成编辑器里的按钮，任何带 backend 的 Token 都能用（原生协议的 Token 也带 backend 了）。
+- 预设目录降为列表下方一行脚注。
+
+配套的服务端改动：
+
+- `GET /api/backends` 增加 `official_token` 与 `official_token_protocol`，前端不再持有后端名单。
+- **官方 Token 现在无论什么协议都记 `backend`**（以前只有 private 记）：`validateProviderFields` 允许 `kind=official` 带 backend，并要求该后端确实支持官方 Token；`ProviderEnvSupportedProvider` / `selectableProvider` 按 owner 拒绝绑到别的后端。这同时解决了列表里图标认不出厂商的问题。
+- 官方 Token 改名 / 换版本仍走 `PUT /api/providers/{id}`，`kind` 一并回传。

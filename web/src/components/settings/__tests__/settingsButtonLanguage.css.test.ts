@@ -79,7 +79,6 @@ const ACTION_ROWS: Array<[file: string, selector: string]> = [
   ['MCPSetting.vue', '.mcp-add-actions'],
   ['MeetingRelaySetting.vue', '.relay-panel__actions'],
   ['NotificationsSetting.vue', '.notifications-actions'],
-  ['OwnServiceAccountForm.vue', '.oa-actions'],
   ['ProjectDetailSetting.vue', '.project-detail__actions'],
   ['TlsCertPanel.vue', '.tls-panel__actions'],
   ['VoiceprintSetting.vue', '.vp-slot-actions'],

@@ -335,6 +335,50 @@ func TestServeBackends_CarriesProviderDeployments(t *testing.T) {
 	}
 }
 
+// The provider page offers "add official token" only for backends that accept
+// one, and it needs the protocol to store the row with — both come from here so
+// the client never carries its own backend list.
+func TestServeBackends_CarriesOfficialTokenCapability(t *testing.T) {
+	req := newRequest(t, http.MethodGet, "/api/backends", nil)
+	w := callHandler(ServeBackends, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Backends []struct {
+			ID                    string `json:"id"`
+			OfficialToken         bool   `json:"official_token"`
+			OfficialTokenProtocol string `json:"official_token_protocol"`
+		} `json:"backends"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	byID := make(map[string]struct {
+		OfficialToken         bool   `json:"official_token"`
+		OfficialTokenProtocol string `json:"official_token_protocol"`
+	}, len(resp.Backends))
+	for _, b := range resp.Backends {
+		byID[b.ID] = struct {
+			OfficialToken         bool   `json:"official_token"`
+			OfficialTokenProtocol string `json:"official_token_protocol"`
+		}{b.OfficialToken, b.OfficialTokenProtocol}
+	}
+
+	// An own-service backend stores the token as a private-protocol row.
+	cb := byID["codebuddy"]
+	assert.True(t, cb.OfficialToken)
+	assert.Equal(t, model.ProviderProtocolPrivate, cb.OfficialTokenProtocol)
+
+	// A backend whose token rides its native API keeps that protocol.
+	claude := byID["claude"]
+	assert.True(t, claude.OfficialToken)
+	assert.Equal(t, model.ProviderProtocolAnthropic, claude.OfficialTokenProtocol)
+
+	// A backend without an official token says so, and names no protocol.
+	qoder := byID["qoder"]
+	assert.False(t, qoder.OfficialToken)
+	assert.Empty(t, qoder.OfficialTokenProtocol)
+}
+
 // ── first-session auto probe ────────────────────────────────────────────────
 // The whole point: a session created for an agent that has never reported its
 // capabilities starts the probe, so the pickers are not empty.

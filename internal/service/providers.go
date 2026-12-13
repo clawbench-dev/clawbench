@@ -586,12 +586,24 @@ func validateProviderFields(p model.Provider) error {
 		if err := validatePrivateProvider(p); err != nil {
 			return err
 		}
-	} else if p.Backend != "" {
-		return &ProviderFieldError{Field: fieldBackend, Reason: "only the private protocol belongs to a backend"}
-	} else if !model.ProtocolSupportsAuthMode(p.Protocol, p.AuthMode) {
-		return &ProviderFieldError{
-			Field:  "authMode",
-			Reason: fmt.Sprintf("no backend supports %s auth for the %s protocol", p.AuthMode, p.Protocol),
+	} else {
+		// A vendor token keeps the vendor's native protocol (a Claude token is an
+		// ordinary anthropic provider) but still belongs to that backend: it only
+		// works against the vendor's own service, so binding it elsewhere would
+		// fail every turn. Any other provider naming a backend is a mistake.
+		if p.Backend != "" {
+			if p.Kind != model.ProviderKindOfficial {
+				return &ProviderFieldError{Field: fieldBackend, Reason: "only the private protocol belongs to a backend"}
+			}
+			if !model.BackendSupportsOfficialToken(p.Backend) {
+				return &ProviderFieldError{Field: fieldBackend, Reason: fmt.Sprintf("backend %q has no official token", p.Backend)}
+			}
+		}
+		if !model.ProtocolSupportsAuthMode(p.Protocol, p.AuthMode) {
+			return &ProviderFieldError{
+				Field:  "authMode",
+				Reason: fmt.Sprintf("no backend supports %s auth for the %s protocol", p.AuthMode, p.Protocol),
+			}
 		}
 	}
 	if !model.ValidWireAPI(p.WireAPI) {
