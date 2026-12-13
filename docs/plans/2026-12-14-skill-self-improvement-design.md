@@ -964,3 +964,23 @@ ClawBench 开发约定（本项目）        最近改动 12/14    [退回上一
 - 跨项目复现计数（`promote_min_projects`）。
 - 「同一轮再跑」的能力位：当前对所有后端都只记原料（fail closed），没有启用任何后端。
 - 历史页末区「没写进去的」单独分组：已拒绝页签已能看，暂不重复。
+
+### 12.8 生产库副本的真实 E2E（2026-12-13 补跑）
+
+`e2e/specs/prod-self-improve.spec.ts` + `e2e/fixtures/prod-auth.fixture.ts` + `e2e/playwright-prod.config.ts` 是一套**不启停服务**的演练：数据库是生产 `ClawBench.db` 的在线备份（`sqlite3 .backup`），项目、会话、技能、提供商都是真实数据；配置是生产 `config.yaml` 的副本。
+
+准备步骤：
+
+1. `sqlite3 ~/.clawbench/ClawBench.db ".backup /tmp/clawbench-prod-e2e/ClawBench.db"`（在线备份，不要直接 cp 正在写的库）；
+2. 复制 `config/config.yaml`，只改：`password`、`port`、`tls.cert_dir: ""`、`ssh.enabled: false`、`frp.enabled: false`、`port_forward.enabled: false`、`proxy.enabled: false`、`push_mode: disabled`、`self_improve.enabled: true`；
+3. **必须加 `chat.auto_continue_enabled: false`**（见下面的坑）；
+4. `./clawbench --port 20556 --data-dir /tmp/clawbench-prod-e2e`；
+5. `E2E_BASE_URL=http://127.0.0.1:20556 E2E_PASSWORD=... npx playwright test prod-self-improve.spec.ts --config e2e/playwright-prod.config.ts`。
+
+**坑（实测踩到）**：生产库备份里可能有一轮正在跑的会话（`streaming=1`）。副本启动时，「重启恢复」会把它当成被重启打断的回合，**自动续跑并派生一个真智能体**——它的 cwd 是真实项目目录，会真的执行命令。第一次演练时就这样把当前这轮对话恢复成了第二个 agent。防护：
+
+- 副本配置里 `chat.auto_continue_enabled: false`（`startRestartResume` 会直接跳过）；
+- 启动前 `UPDATE chat_history SET streaming=0 WHERE streaming<>0;`；
+- 看到日志出现 `restart resume: resuming interrupted sessions` 立刻停服务，不要让它跑。
+
+演练覆盖：真实项目作用域计数、采纳/撤回、历史与上一版 diff、整份回退、设置页读回真实配置、技能页托管 badge。**真实模型写入**单独手动验证过一次（provider 6 / deepseek-v4.1-flash）：点「应用」后模型把规则写成「单元测试文件放在被测代码旁边，不要集中到单独的 test 目录」，历史新增一条 apply，diff 正确。自动 spec 默认不点应用，避免每次跑都消耗真实额度。
