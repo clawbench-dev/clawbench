@@ -120,21 +120,25 @@ Rules:
 // the question, just without context.
 func BuildBtwContext(sessionID string) string {
 	if IsGroupSession(sessionID) {
-		return RenderGroupForkContext(sessionID, 0, ForkContextOptions{
-			Header:           btwGroupHeader,
-			Footer:           btwFooter,
-			BudgetChars:      btwContextBudgetChars,
-			IncludeStreaming: true,
-		})
+		return RenderGroupForkContext(sessionID, 0, btwInjectionOptions(true))
 	}
-	return BuildForkContextWithOptions(sessionID, ForkContextOptions{
-		Header:            btwHeader,
-		Footer:            btwFooter,
-		CapitalizeRoles:   true,
-		PlainTextFallback: true,
-		BudgetChars:       btwContextBudgetChars,
-		IncludeStreaming:  true,
-	})
+	return BuildForkContextWithOptions(sessionID, btwInjectionOptions(false))
+}
+
+// btwInjectionOptions starts from the shared fork preset and changes only what
+// /btw genuinely differs in: its own envelope, its smaller budget, and the
+// in-flight reply (the question is asked while the agent is still writing).
+func btwInjectionOptions(group bool) ForkContextOptions {
+	o := forkInjectionOptions(0)
+	if group {
+		o.Header = btwGroupHeader
+	} else {
+		o.Header = btwHeader
+	}
+	o.Footer = btwFooter
+	o.BudgetChars = btwContextBudgetChars
+	o.IncludeStreaming = true
+	return o
 }
 
 const (

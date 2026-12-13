@@ -155,18 +155,8 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	}
 
 	// 7. Max session count check
-	if model.SessionMaxCount > 0 {
-		var count int
-		err = store.ReadDB().QueryRow(
-			"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ? AND archived = 0 AND session_type IN ("+store.VisibleSessionTypeInClause+")",
-			sessProjectID,
-		).Scan(&count)
-		if err != nil {
-			return "", false, err
-		}
-		if count >= model.SessionMaxCount {
-			return "", false, fmt.Errorf("session limit reached (%d/%d)", count, model.SessionMaxCount)
-		}
+	if err := checkSessionLimitByProjectID(sessProjectID); err != nil {
+		return "", false, err
 	}
 
 	// 8. Create new chat session
@@ -204,53 +194,11 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 		slog.String("agent", agentID),
 		slog.Int64("execution", execID))
 
-	// 9. Copy chat_history (only streaming=0)
-	// NOTE: We intentionally do NOT copy created_at. The Go SQLite driver (modernc.org/sqlite)
-	// converts DATETIME columns to ISO 8601 UTC format (e.g. "2026-05-29T01:59:53Z") when reading,
-	// but CURRENT_TIMESTAMP produces "YYYY-MM-DD HH:MM:SS" local format. Writing the ISO format
-	// back would break string-based time comparisons (e.g. unread count query uses
-	// h.created_at > s2.last_read_at). Instead, we let the database assign CURRENT_TIMESTAMP,
-	// which guarantees format consistency. Message ordering relies on auto-increment id, not created_at.
-	rows, err := store.ReadDB().Query(
-		"SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id",
-		sourceSessionID,
-	)
+	// 9. Copy chat_history (only streaming=0) and its detail tables.
+	// created_at is deliberately not copied — see copySessionMessages.
+	idMap, err := copySessionMessages(sourceSessionID, newSessionID, 0)
 	if err != nil {
-		return "", false, fmt.Errorf("failed to query source messages: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	type sourceMsg struct {
-		id        int64
-		projectID int64
-		role      string
-		content   string
-		preview   string
-		files     sql.NullString
-		backend   string
-		agentID   string
-	}
-	var messages []sourceMsg
-	for rows.Next() {
-		var m sourceMsg
-		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID); err != nil {
-			return "", false, fmt.Errorf("failed to scan source message: %w", err)
-		}
-		messages = append(messages, m)
-	}
-
-	// Insert messages and build the old -> new id mapping for detail rows.
-	idMap := make(map[int64]int64)
-	for _, m := range messages {
-		result, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
-			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID,
-		)
-		if err != nil {
-			return "", false, fmt.Errorf("failed to copy message %d: %w", m.id, err)
-		}
-		newID, _ := result.LastInsertId()
-		idMap[m.id] = newID
+		return "", false, err
 	}
 
 	if err := copySessionDetailTables(idMap, sourceSessionID, newSessionID); err != nil {
@@ -489,30 +437,17 @@ func resolveForkCutPoint(sourceSessionID string, beforeMessageID int64, sourceIs
 // rows skipped); a single-chat source reuses the existing renderer with the
 // fork-point cutoff applied.
 func renderForkBackground(sourceSessionID string, sourceIsGroup bool, cutoff int64) string {
-	opts := ForkContextOptions{
-		Header:            forkBackgroundHeader,
-		Footer:            forkBackgroundFooter,
-		CapitalizeRoles:   true,
-		PlainTextFallback: true,
-		BudgetChars:       model.ChatForkContextBudget,
-		CutoffID:          cutoff,
-	}
+	opts := forkInjectionOptions(cutoff)
 	if sourceIsGroup {
 		return RenderGroupForkContext(sourceSessionID, cutoff, opts)
 	}
 	return BuildForkContextWithOptions(sourceSessionID, opts)
 }
 
-const (
-	forkBackgroundHeader = "[Below is the conversation history from before this session. Continue based on this context.]\n\n"
-	forkBackgroundFooter = "[End of conversation history. Now answer the user's new question.]\n\n"
-)
-
-// forkChatWithCopiedMessages is the original fork path: copy the source's
-// messages and detail rows into a new single-chat session.
-func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string, cutBeforeID int64) (string, error) {
-	// sort_order stays at its default 0 so the fork lands at the top of the
-	// manual order (#492) via the updated_at DESC tiebreak.
+// insertForkedSessionRow creates the chat_sessions row shared by both fork
+// paths. sort_order stays at its default 0 so the fork lands at the top of the
+// manual order (#492) via the updated_at DESC tiebreak.
+func insertForkedSessionRow(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string) (string, error) {
 	newSessionID := generateSessionID()
 	_, err := store.WriteExec(
 		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, source_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'chat', ?)",
@@ -531,6 +466,16 @@ func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agent
 	// Inherit the agent's auto-approve default like CreateSession does, so a
 	// forked session matches a freshly created one for the same agent.
 	applyAgentAutoApproveDefault(newSessionID, agentID)
+	return newSessionID, nil
+}
+
+// forkChatWithCopiedMessages is the original fork path: copy the source's
+// messages and detail rows into a new single-chat session.
+func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string, cutBeforeID int64) (string, error) {
+	newSessionID, err := insertForkedSessionRow(req, projectID, backend, agentID, agentSource, modelName)
+	if err != nil {
+		return "", err
+	}
 	slog.Info("session forked",
 		slog.String("session", newSessionID),
 		slog.String("source_session", req.SourceSessionID),
@@ -551,16 +496,10 @@ func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agent
 // carries the source timeline as background instead (used when the source is a
 // group).
 func forkChatWithBackground(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName, background string) (string, error) {
-	newSessionID := generateSessionID()
-	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, source_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'chat', ?)",
-		newSessionID, projectID, backend, req.Title, agentID, agentSource, modelName, req.SourceSessionID,
-	)
+	newSessionID, err := insertForkedSessionRow(req, projectID, backend, agentID, agentSource, modelName)
 	if err != nil {
-		return "", fmt.Errorf("failed to create forked session: %w", err)
+		return "", err
 	}
-	markSessionTitlePlaceholder(newSessionID)
-	applyAgentAutoApproveDefault(newSessionID, agentID)
 	SetForkContext(newSessionID, background)
 	slog.Info("session forked with background history",
 		slog.String("session", newSessionID),
@@ -580,6 +519,15 @@ func checkSessionLimit(projectPath string) error {
 	if idErr != nil {
 		return idErr
 	}
+	return checkSessionLimitByProjectID(projectID)
+}
+
+// checkSessionLimitByProjectID is the id-based form, for callers that already
+// resolved the project (ContinueFromExecution reads it from the source session).
+func checkSessionLimitByProjectID(projectID int64) error {
+	if model.SessionMaxCount <= 0 {
+		return nil
+	}
 	var count int
 	err := store.ReadDB().QueryRow(
 		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ? AND archived = 0 AND session_type IN ("+store.VisibleSessionTypeInClause+")",
@@ -597,6 +545,14 @@ func checkSessionLimit(projectPath string) error {
 // copySessionMessages copies non-streaming messages from sourceSessionID to newSessionID.
 // If beforeMessageID > 0, only messages with id <= beforeMessageID are copied.
 // Returns a map from old message IDs to new message IDs.
+//
+// created_at is deliberately NOT copied. The Go SQLite driver (modernc.org/sqlite)
+// converts DATETIME columns to ISO 8601 UTC format (e.g. "2026-05-29T01:59:53Z")
+// when reading, but CURRENT_TIMESTAMP produces "YYYY-MM-DD HH:MM:SS" local
+// format. Writing the ISO format back would break string-based time comparisons
+// (e.g. the unread count query uses h.created_at > s2.last_read_at). Letting the
+// database assign CURRENT_TIMESTAMP guarantees format consistency; message
+// ordering relies on the auto-increment id, not created_at.
 func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID int64) (map[int64]int64, error) {
 	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0"
 	args := []any{sourceSessionID}

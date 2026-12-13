@@ -712,16 +712,9 @@ func storedForkBackground(sessionID string) (string, bool) {
 // This is the queued-message / task-engine path, so it must render history the
 // same way a direct send does: the explicit envelope tells the model what it is
 // looking at, and the capitalised role names are what the model expects. The
-// rendering, priority selection and budget enforcement live in fork_context.go
-// so this path cannot drift from the handler path again.
+// preset lives in fork_context.go so this path cannot drift from the others.
 func BuildForkContext(sessionID string) string {
-	return BuildForkContextWithOptions(sessionID, ForkContextOptions{
-		Header:            "[Below is the conversation history from before this session. Continue based on this context.]\n\n",
-		Footer:            "[End of conversation history. Now answer the user's new question.]\n\n",
-		CapitalizeRoles:   true,
-		PlainTextFallback: true,
-		BudgetChars:       model.ChatForkContextBudget,
-	})
+	return BuildForkContextWithOptions(sessionID, forkInjectionOptions(0))
 }
 
 // extractMessageParts renders a message's blocks for fork-context injection:
