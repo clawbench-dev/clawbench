@@ -1,36 +1,18 @@
 #!/usr/bin/env node
 /**
- * Decide whether this release has to rebuild the Android APK and the desktop
- * packages, or can reuse the previous release's artifacts.
+ * Enforce the client<->server protocol-bump discipline.
  *
  * Why this exists
  * ---------------
  * The APK and the desktop shell are thin wrappers: they load the web UI from
- * the server, so a normal release changes neither. Rebuilding them every time
- * costs five jobs (Android + four desktop platforms, macOS building twice) for
- * byte-identical output.
+ * the server. They therefore stay compatible across releases as long as the
+ * contract they depend on (the native bridge, the startup/upgrade endpoints)
+ * did not change — which is what `internal/version/client_protocol.txt` records.
  *
- * What makes reuse SAFE is the client protocol number
- * (`internal/version/client_protocol.txt`): both gates compare it instead of
- * comparing version strings, so a shell built for an older release keeps
- * working against a newer server as long as the contract did not change.
- *
- * What this script decides
- * ------------------------
- *   - `android_changed` / `desktop_changed`: did anything under `android/` or
- *     `desktop/` change since the previous release? Any change rebuilds, even a
- *     cosmetic one — a shell fix that never ships is worse than a slow release.
- *   - a protocol bump forces BOTH to rebuild (the number is compiled into each
- *     shell, so a bump means the old shells are incompatible by definition).
- *   - the FIRST release after the guard was introduced, and any release whose
- *     predecessor predates `client_protocol.txt`, forces both: the previous
- *     artifacts cannot understand the protocol, so shipping them would leave
- *     existing installs stuck in a download loop.
- *
- * It also enforces the protocol-bump discipline: if a file on the shell<->server
- * contract changed in a way a stale shell cannot survive, and the number did
- * not move, the release FAILS. That is deliberate — the alternative is shipping
- * an incompatible pair and finding out from users.
+ * A change to a contract file without bumping that number means an installed
+ * shell is incompatible with the server it will talk to, and the release FAILS
+ * here. That is deliberate: the alternative is shipping an incompatible pair and
+ * finding out from users.
  *
  * The exception is the TypeScript bridge interface (and the desktop preload
  * object implementing it) and the `/api/health` response, which may GROW: an
@@ -38,10 +20,13 @@
  * member or making one mandatory still fails (see `bridgeBreakingChanges` and
  * `healthBreakingChanges`).
  *
+ * The clients themselves are rebuilt on every release. Reusing the previous
+ * release's artifacts was removed: it saved a couple of minutes that were never
+ * on the critical path, and it shipped stale version numbers (the APK reported
+ * the previous release) and, twice, the wrong package.
+ *
  * Outputs (written to $GITHUB_OUTPUT when present, always printed):
- *   prev_tag, protocol,
- *   android_changed, desktop_changed,
- *   android_source, desktop_source   (tag whose artifact this release ships)
+ *   prev_tag, protocol
  */
 
 import { execFileSync } from 'node:child_process'
@@ -75,10 +60,6 @@ export const CONTRACT_PATHS = [
  */
 export const HEALTH_CONTRACT_PATH = 'internal/handler/health.go'
 
-/** Paths whose change forces a rebuild of the respective client. */
-export const ANDROID_PATHS = ['android']
-export const DESKTOP_PATHS = ['desktop']
-
 /**
  * Parse a protocol file's contents.
  *
@@ -90,46 +71,6 @@ export function parseProtocol(raw) {
   if (!/^[0-9]+$/.test(trimmed)) return null
   const n = Number(trimmed)
   return n > 0 ? n : null
-}
-
-/**
- * Pure decision: what has to be rebuilt for this release?
- *
- * @param {object} input
- * @param {boolean} input.prevHasProtocol  the previous release's client understood the protocol
- * @param {string[]} input.androidChanged  changed paths under android/ (empty = unchanged)
- * @param {string[]} input.desktopChanged  changed paths under desktop/
- * @param {boolean} input.protocolBumped   client_protocol.txt changed since the previous release
- * @param {string} input.tag               the release being cut
- * @param {string} input.prevTag           the previous release, or '' when this is the first
- */
-export function decideClientBuild(input) {
-  const first = !input.prevTag
-  // A previous release that predates the protocol field cannot be reused: its
-  // shell still gates on version equality, so it would download this release's
-  // artifact, still see a version mismatch, and loop.
-  const forced = first || !input.prevHasProtocol || input.protocolBumped
-
-  const androidChanged = forced || input.androidChanged.length > 0
-  const desktopChanged = forced || input.desktopChanged.length > 0
-
-  return {
-    androidChanged,
-    desktopChanged,
-    // The tag whose artifact this release ships: the current one when the
-    // client is rebuilt, the previous one when it is reused.
-    androidSource: androidChanged ? input.tag : input.prevTag,
-    desktopSource: desktopChanged ? input.tag : input.prevTag,
-    reason: first
-      ? 'first release'
-      : !input.prevHasProtocol
-        ? 'previous release predates the client protocol'
-        : input.protocolBumped
-          ? 'client protocol bumped'
-          : androidChanged || desktopChanged
-            ? 'client sources changed'
-            : 'clients unchanged',
-  }
 }
 
 /**
@@ -351,7 +292,7 @@ export function healthBreakingChanges(prevSource, nextSource) {
 export function contractViolation(input) {
   if (input.breakingContractPaths.length === 0) return false
   // No previous number means the guard is being introduced by this very
-  // release; the rebuild is forced instead (see decideClientBuild).
+  // release; there is nothing to compare against.
   if (input.prevProtocol === null) return false
   return input.prevProtocol === input.protocol
 }
@@ -420,8 +361,6 @@ function main() {
   const prevProtocolRaw = prevTag ? fileAt(prevTag, PROTOCOL_FILE) : null
   const prevProtocol = parseProtocol(prevProtocolRaw)
 
-  const androidChanged = prevTag ? changedPaths(prevTag, tag, ANDROID_PATHS) : []
-  const desktopChanged = prevTag ? changedPaths(prevTag, tag, DESKTOP_PATHS) : []
   const contractChanged = prevTag ? changedPaths(prevTag, tag, CONTRACT_PATHS) : []
 
   // Split the changed contract files into "a stale shell can still live with
@@ -466,15 +405,6 @@ function main() {
 
   const protocolBumped = prevProtocol !== null && prevProtocol !== currentProtocol
 
-  const decision = decideClientBuild({
-    prevTag,
-    prevHasProtocol: prevProtocol !== null,
-    androidChanged,
-    desktopChanged,
-    protocolBumped,
-    tag,
-  })
-
   if (contractViolation({ breakingContractPaths, prevProtocol, protocol: currentProtocol })) {
     console.error(
       [
@@ -499,10 +429,6 @@ function main() {
   const outputs = {
     prev_tag: prevTag,
     protocol: String(currentProtocol),
-    android_changed: String(decision.androidChanged),
-    desktop_changed: String(decision.desktopChanged),
-    android_source: decision.androidSource,
-    desktop_source: decision.desktopSource,
   }
 
   if (process.env.GITHUB_OUTPUT) {
@@ -513,14 +439,11 @@ function main() {
   }
 
   console.log(`client-guard: ${tag} (previous ${prevTag || 'none'})`)
-  console.log(`  reason:          ${decision.reason}`)
   console.log(`  protocol:        ${currentProtocol}${protocolBumped ? ` (bumped from ${prevProtocol})` : ''}`)
-  console.log(`  android:         ${decision.androidChanged ? 'build' : `reuse ${decision.androidSource}`}`)
   if (contractChanged.length > 0) {
     const verdict = breakingContractPaths.length > 0 ? 'breaking' : 'additive only'
     console.log(`  contract:        ${verdict} (${contractChanged.join(', ')})`)
   }
-  console.log(`  desktop:         ${decision.desktopChanged ? 'build' : `reuse ${decision.desktopSource}`}`)
 }
 
 // Only run when executed directly, so the exported helpers stay testable.

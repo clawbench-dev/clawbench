@@ -39,27 +39,3 @@ func TestParseClientProtocol(t *testing.T) {
 		}()
 	}
 }
-
-func TestGetClientBuildVersion_FallsBackToServerVersion(t *testing.T) {
-	origVersion, origClient := Version, ClientBuildVersion
-	defer func() { Version, ClientBuildVersion = origVersion, origClient }()
-
-	Version = "v0.130.0"
-	ClientBuildVersion = ""
-	if got := GetClientBuildVersion(); got != "v0.130.0" {
-		t.Errorf("GetClientBuildVersion() = %q, want the server version", got)
-	}
-}
-
-func TestGetClientBuildVersion_UsesInjectedVersion(t *testing.T) {
-	// A release that reused the previous client build must report THAT build's
-	// version, because the installer keys the side-by-side directory off it.
-	origVersion, origClient := Version, ClientBuildVersion
-	defer func() { Version, ClientBuildVersion = origVersion, origClient }()
-
-	Version = "v0.130.0"
-	ClientBuildVersion = "v0.129.0"
-	if got := GetClientBuildVersion(); got != "v0.129.0" {
-		t.Errorf("GetClientBuildVersion() = %q, want the injected client version", got)
-	}
-}

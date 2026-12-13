@@ -69,7 +69,7 @@ npm test                                # Vitest
 - **主进程没有 `document.cookie`**，必须经 `clientLog.getCookieHeaderForUrl(url)` 取**全部**适用 Cookie（只取 session 名会缺 `clawbench_project` → 403）。
 - **悬浮胶囊拖动由主进程驱动**，不能用 `-webkit-app-region: drag`（会把拖拽区交给 OS 当标题栏，DOM 收不到 click）。
 - **通知只在「窗口可见且未最小化」时抑制**，刻意不看焦点；判定必须在主进程做。
-- **协议号只在破坏性契约变更时 +1**。`release.yml` 的 `client-guard` 靠这个语义决定「编还是搬」；**契约文件改了但协议号没变 → release 直接失败**。
+- **协议号只在破坏性契约变更时 +1**。`release.yml` 的 `client-guard` 靠它判定兼容性（客户端每次发布都重新编译，不再复用旧产物）；**契约文件改了但协议号没变 → release 直接失败**。
 - **`APP_USER_MODEL_ID` 必须与 `electron-builder.yml` 的 `appId` 一致**，漂移会让 Windows 通知静默消失。**不能改 `productName`**（会挪 userData 目录、丢配置）。
 
 **桌面壳 ≠ 手机 App 模式**：两者都经原生桥识别为原生环境，但省电策略相反——Android 退到后台会被挂起，故隐藏时断开 WebSocket；桌面窗口只是最小化、进程仍在跑，断开 WS 等于自断通知来源。门控写成 `isAppMode && !isDesktopApp`，漏一层就让最小化后的推送静默失效。

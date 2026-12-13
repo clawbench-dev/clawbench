@@ -162,7 +162,7 @@ func FetchDesktopLatest() (*DesktopLatestResult, error) {
 	res := &DesktopLatestResult{
 		Version:       v,
 		Tag:           tag,
-		ClientVersion: version.GetClientBuildVersion(),
+		ClientVersion: version.Get(),
 		Protocol:      version.ClientProtocol,
 		Downloads:     map[string][]string{},
 	}
