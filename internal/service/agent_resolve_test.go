@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -67,17 +68,22 @@ func TestResolveAgentID(t *testing.T) {
 }
 
 // TestAgentLookupReady is the guard the handler's skill-injection seam calls
-// before ResolveAgentID. It pins the one thing that matters: it answers for the
-// CURRENT state of the read pool, so a caller that runs before the database
-// exists (startup resume, a unit test) gets false instead of panicking on a nil
-// pool — which is what happened when the seam read the pool directly.
+// before ResolveAgentID. It answers for the CURRENT state of the read pool, so a
+// caller that runs before the database exists (startup resume, a unit test) gets
+// false instead of panicking on a nil pool — which is what happened when the
+// seam read store's pool directly.
+//
+// Deliberately asserts only the positive direction. "Not ready" cannot be
+// asserted here: the read pool is process-global and other tests in this
+// binary install and restore their own handles, so whether it is nil at the
+// moment this test starts depends on test order — an assertion on it passes
+// alone and fails in the full run (it did). The seam's own behavior on a nil
+// pool is covered where it is observable: the handler's tests never open a
+// database and read the path wording.
 func TestAgentLookupReady(t *testing.T) {
-	// No database installed at all: the honest answer is "no agent information",
-	// and the caller falls back to the wording every backend understands.
-	assert.False(t, AgentLookupReady(), "no database must report not-ready, not panic")
-
 	db := setupTestDBForSessionCommand(t)
-	defer func() { _ = db.Close() }()
+	t.Cleanup(store.SetDBForTest(db, db))
+	t.Cleanup(func() { _ = db.Close() })
 
-	assert.True(t, AgentLookupReady(), "an open read pool must report ready")
+	assert.True(t, AgentLookupReady(), "an installed read pool must report ready")
 }
