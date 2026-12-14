@@ -96,6 +96,22 @@ describe('screenshot picker document', () => {
     expect(html).not.toContain('window.innerHeight - p.y - 8')
   })
 
+  it('keeps the toolbar compact', () => {
+    // The picker sits on top of the user's screen; a 40px-tall bar hides more
+    // of the picture than it needs to.
+    expect(html).toMatch(/#bar button \{[^}]*height: 24px/)
+    expect(html).toMatch(/#bar svg \{[^}]*width: 14px/)
+    expect(html).toMatch(/\.swatch \{[^}]*width: 14px/)
+  })
+
+  it('lets a placed text annotation be dragged', () => {
+    expect(html).toContain('function textAt(')
+    expect(html).toContain('function moveText(')
+    expect(html).toContain("mode = 'textMoving'")
+    // The hit box must use the same font as the painted text.
+    expect(html).toContain('function textFont(')
+  })
+
   it('uses icon-only action buttons', () => {
     for (const action of ['copy', 'save', 'pin', 'cancel']) {
       const button = new RegExp(
