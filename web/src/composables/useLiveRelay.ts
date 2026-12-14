@@ -126,6 +126,10 @@ export async function openRelay(
 
   for (let i = 0; i < attempts.length; i++) {
     const attempt = attempts[i]
+    // Handlers belong to this attempt only: disconnect() during a failed
+    // attempt fires Disconnected/TrackUnsubscribed, which must not be mistaken
+    // for the chosen room dropping (that would fail the meeting).
+    let alive = true
     const room = new Room({
       // Screen content is the main picture; without this the adaptive stream
       // logic treats a mostly-static desktop as "not visible" and pauses it.
@@ -137,9 +141,11 @@ export async function openRelay(
     })
 
     room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant) => {
+      if (!alive) return
       handlers.onTrack?.(track.mediaStreamTrack, pub.source, participant.identity)
     })
     room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+      if (!alive) return
       handlers.onTrackGone?.(track.mediaStreamTrack)
     })
     // `participantIdentity` is the packet's own sender id, and it is present even
@@ -159,16 +165,20 @@ export async function openRelay(
         _encryption?: unknown,
         participantIdentity?: string,
       ) => {
+        if (!alive) return
         handlers.onData?.(payload, participant?.identity ?? participantIdentity ?? '')
       },
     )
     room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      if (!alive) return
       handlers.onActiveSpeakers?.(speakers.map((p) => p.identity))
     })
     room.on(RoomEvent.Disconnected, (reason?: unknown) => {
+      if (!alive) return
       handlers.onDisconnected?.(String(reason ?? 'disconnected'))
     })
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
+      if (!alive) return
       if (state === ConnectionState.Disconnected) handlers.onDisconnected?.('connection-state')
     })
 
@@ -183,6 +193,7 @@ export async function openRelay(
       return room
     } catch (e) {
       lastError = e
+      alive = false
       appLog.w(TAG, `relay attempt failed (${attempt.label})`, e)
       try {
         room.disconnect()

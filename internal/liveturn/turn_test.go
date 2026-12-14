@@ -159,3 +159,51 @@ func TestDefaultServerLifecycle(t *testing.T) {
 	_, ok = IssueForMeeting("m1")
 	assert.False(t, ok)
 }
+
+func TestStopFreesPortForImmediateRebind(t *testing.T) {
+	port := freePort(t)
+	first := NewServer(Config{Host: "127.0.0.1", Port: port})
+	require.True(t, first.Start().Running)
+	first.Stop()
+
+	second := NewServer(Config{Host: "127.0.0.1", Port: port})
+	t.Cleanup(second.Stop)
+	st := second.Start()
+	require.True(t, st.Running, st.Error)
+	assert.Equal(t, port, st.Port)
+}
+
+func TestServerRejectsWrongCredentialThroughTURNListener(t *testing.T) {
+	port := freePort(t)
+	s := NewServer(Config{
+		Host:       "127.0.0.1",
+		Port:       port,
+		PublicHost: "127.0.0.1",
+		ValidToken: func(tok string) bool { return tok == "meeting-token" },
+	})
+	t.Cleanup(s.Stop)
+	require.True(t, s.Start().Running)
+
+	cred, ok := s.Issue("meeting-token")
+	require.True(t, ok)
+
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	client, err := turn.NewClient(&turn.ClientConfig{
+		Conn:           turn.NewSTUNConn(conn),
+		STUNServerAddr: addr,
+		TURNServerAddr: addr,
+		Username:       cred.Username,
+		Password:       "definitely-wrong",
+		Realm:          Realm,
+	})
+	require.NoError(t, err)
+	require.NoError(t, client.Listen())
+	defer client.Close()
+
+	_, err = client.Allocate()
+	assert.Error(t, err, "a wrong password must not get a relay allocation")
+}

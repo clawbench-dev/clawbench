@@ -260,6 +260,8 @@ interface PublisherPeer {
   pendingIce: RTCIceCandidateInit[]
   /** Which transport attempt this connection was built for. */
   attempt: 'tcp' | 'udp'
+  /** How many transport rebuilds this viewer's connection has already had. */
+  rebuilds: number
 }
 
 let ws: WebSocket | null = null
@@ -2360,6 +2362,10 @@ export function useLiveShare() {
     } catch (e) {
       appLog.d(TAG, 'peer transport stats unavailable', viewerId, e)
     }
+    // A fallback may have rebuilt this viewer's connection while getStats() was
+    // in flight; the old attempt must not overwrite the new one's status.
+    const current = peers.get(viewerId)
+    if (!current || current.pc !== pc) return
     const protocol = detected.protocol !== 'unknown' ? detected.protocol : attempt
     updateViewer(viewerId, {
       transport: protocol,
@@ -2396,6 +2402,7 @@ export function useLiveShare() {
       attached: false,
       pendingIce: [],
       attempt: attempt.label,
+      rebuilds: existing ? existing.rebuilds + 1 : 0,
     }
 
     // Control bus. The viewer's offer carries it (an answer cannot introduce an
@@ -2418,6 +2425,10 @@ export function useLiveShare() {
         // the server to say that this viewer is actually sharing.
         p.screenTrack = ev.track
         ev.track.addEventListener('ended', () => {
+          // An old connection closed by a transport fallback fires `ended` too;
+          // only the current peer's picture may clear the relayed screen.
+          const current = peers.get(viewerId)
+          if (!current || current.pc !== pc) return
           if (screenSharer.value === viewerId) clearRemoteScreen()
         })
         if (screenSharer.value === viewerId) onRemoteScreen(viewerId, ev.track)
@@ -2592,8 +2603,21 @@ export function useLiveShare() {
     if (restart || (attemptLabel && attemptLabel !== peer.attempt)) {
       const label = attemptLabel ?? peerAttempts()[0].label
       const old = peer
+      // Only a genuinely new attempt rebuilds the connection, and only as many
+      // times as the attempt list allows (one fallback today): a viewer spamming
+      // `restart` must not be able to make the publisher rebuild PeerConnections
+      // continuously.
+      const maxRebuilds = peerAttempts().length - 1
+      if (label === old.attempt || old.rebuilds >= maxRebuilds) {
+        appLog.w(TAG, 'ignoring duplicate transport rebuild request', viewerId, label)
+        return
+      }
       peer = createPeerConnection(viewerId, attemptConfigFor(label), old)
       peers.set(viewerId, peer)
+      // The old connection's audio/screen hooks belong to it alone. Detach them
+      // before closing; the new offer re-attaches them from the new PC.
+      mixer?.detachRemote(viewerId)
+      useLiveNotes().removeViewer(viewerId)
       try {
         old.pc.close()
       } catch {

@@ -204,8 +204,9 @@ func (s *Server) authenticate(username, realm string) ([]byte, bool) {
 	if !ok || token == "" {
 		return nil, false
 	}
+	now := time.Now().Unix()
 	exp, err := strconv.ParseInt(expRaw, 10, 64)
-	if err != nil || exp < time.Now().Unix() {
+	if err != nil || exp < now || exp > now+int64(CredentialTTL/time.Second)+60 {
 		return nil, false
 	}
 	if s.cfg.ValidToken != nil && !s.cfg.ValidToken(token) {
@@ -250,6 +251,7 @@ func (s *Server) relayIP() net.IP {
 	if ip := firstLocalIPv4(); ip != nil {
 		return ip
 	}
+	slog.Warn("liveturn: no reachable local IPv4; relayed candidates will point at loopback — set live.public_host")
 	return net.ParseIP("127.0.0.1")
 }
 

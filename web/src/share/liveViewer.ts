@@ -878,6 +878,7 @@ export class LiveViewer {
     this.attemptTimer = setTimeout(() => {
       this.attemptTimer = null
       if (this.pc !== pc || this.peerConnected) return
+      if (this._state === 'failed' || this._state === 'ended' || this._state === 'idle') return
       appLog.w(TAG, `transport attempt ${this.currentAttemptLabel} timed out`)
       this.fallbackAttempt('timeout')
     }, timeout)
@@ -1143,6 +1144,7 @@ export class LiveViewer {
       this.setState('negotiating')
     } catch (e) {
       appLog.e(TAG, 'createOffer failed', e)
+      this.clearAttemptTimer()
       this.setState('failed', { reason: 'offer' })
     }
   }

@@ -1051,12 +1051,16 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		// Informational: the join already happened when the socket attached.
 
 	case liveshare.CtrlOffer:
+		attempt := strings.ToLower(strings.TrimSpace(ctl.Attempt))
+		if attempt != liveshare.TransportTCP && attempt != liveshare.TransportUDP {
+			attempt = ""
+		}
 		room.SendToPublisher(liveshare.PublisherMessage{
 			Type:     liveshare.MsgOffer,
 			ViewerID: viewer.ID,
 			SDP:      ctl.SDP,
-			Attempt:  ctl.Attempt,
-			Restart:  ctl.Restart,
+			Attempt:  attempt,
+			Restart:  ctl.Restart && attempt != "",
 		})
 
 	case liveshare.CtrlICE:
@@ -1128,12 +1132,15 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		if mode != liveshare.TransportTCP && mode != liveshare.TransportUDP {
 			return
 		}
-		viewer.SetTransport(mode, ctl.Relayed, ctl.Fallback)
+		// Only the TCP attempt goes through the relay; a UDP claim of "relayed"
+		// would make the status chip say something that cannot happen.
+		relayed := mode == liveshare.TransportTCP
+		viewer.SetTransport(mode, relayed, ctl.Fallback)
 		room.SendToPublisher(liveshare.PublisherMessage{
 			Type:      liveshare.MsgViewerTransport,
 			ViewerID:  viewer.ID,
 			Transport: mode,
-			Relayed:   ctl.Relayed,
+			Relayed:   relayed,
 			Fallback:  ctl.Fallback,
 		})
 	}
