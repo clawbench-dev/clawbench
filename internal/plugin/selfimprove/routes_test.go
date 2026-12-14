@@ -104,3 +104,96 @@ func TestServeHistory_Revert(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, content, "- 旧规则")
 }
+
+func TestServeMemory_EditAndArchive(t *testing.T) {
+	useTempDataDir(t)
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope:     core.ScopeProject,
+		ProjectID: 4,
+		Kind:      core.MemoryFact,
+		Subject:   "产物目录",
+		Content:   "产物必须叫 .clawbench-web/。",
+		Sources:   []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: time.Now()}},
+	}, time.Now())
+	require.NoError(t, err)
+
+	// List: global empty, project has the entry.
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=4", nil)
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var list struct {
+		Global  []core.MemoryEntry `json:"global"`
+		Project []core.MemoryEntry `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	assert.Empty(t, list.Global)
+	require.Len(t, list.Project, 1)
+	id := list.Project[0].ID
+
+	// PATCH with no subject keeps the existing topic.
+	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/memory/"+id+"?project_id=4",
+		strings.NewReader(`{"content":"产物必须叫 .clawbench-web/，别用通用名。"}`))
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	got := memoryByID(t, core.ScopeProject, 4, id)
+	assert.Equal(t, "产物目录", got.Subject)
+	assert.Contains(t, got.Content, "别用通用名")
+
+	// DELETE archives instead of purging.
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=4", nil)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, memoryByID(t, core.ScopeProject, 4, id).Archived())
+}
+
+func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
+	useTempDataDir(t)
+	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/nope", nil)
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func memoryByID(t *testing.T, scope core.Scope, projectID int64, id string) core.MemoryEntry {
+	t.Helper()
+	list, err := core.ListMemory(scope, projectID)
+	require.NoError(t, err)
+	for _, e := range list {
+		if e.ID == id {
+			return e
+		}
+	}
+	require.FailNow(t, "memory not found", id)
+	return core.MemoryEntry{}
+}
+
+func TestServeMemoryCheckup_ReportsLiveEntries(t *testing.T) {
+	useTempDataDir(t)
+	save := func(scope core.Scope, pid int64, subject string) {
+		_, _, err := core.UpsertMemory(core.MemoryEntry{
+			Scope: scope, ProjectID: pid, Kind: core.MemoryFact, Subject: subject,
+			Content: subject + " 的说明。",
+			Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: time.Now()}},
+		}, time.Now())
+		require.NoError(t, err)
+	}
+	save(core.ScopeGlobal, 0, "全局约定")
+	save(core.ScopeProject, 9, "项目约定")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/checkup?project_id=9", nil)
+	w := httptest.NewRecorder()
+	ServeMemoryCheckup(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var rep core.Checkup
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
+	assert.False(t, rep.At.IsZero())
+	assert.Equal(t, 1, rep.Global.Live)
+	assert.Equal(t, 1, rep.Project.Live)
+	// Empty hint slices must be [] on the wire, not null.
+	assert.NotContains(t, w.Body.String(), `"stale":null`)
+	assert.NotContains(t, w.Body.String(), `"mergeHints":null`)
+}

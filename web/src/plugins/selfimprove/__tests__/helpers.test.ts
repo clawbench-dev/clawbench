@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import {
+  actionKey,
+  actionShowsReplacement,
   bulkAcceptIds,
   defaultChecked,
   diffLineClass,
+  filterByType,
+  groupMemories,
+  isStale,
+  memoryKindKey,
+  memoryScopeKey,
   pendingRows,
   previousVersionOf,
+  suggestionAction,
+  suggestionSources,
+  suggestionType,
+  tabCounts,
+  typeBadgeKey,
   versionBadgeKey,
 } from '../helpers'
-import type { SkillHistory, Suggestion } from '../types'
+import type { MemoryEntry, SkillHistory, Suggestion } from '../types'
 
 function suggestion(over: Partial<Suggestion>): Suggestion {
   return {
@@ -106,5 +118,86 @@ describe('历史类型 badge', () => {
     expect(versionBadgeKey('revert')).toBe('selfImprove.history.kind.revert')
     expect(versionBadgeKey('manual')).toBe('selfImprove.history.kind.manual')
     expect(versionBadgeKey('other')).toBe('selfImprove.history.kind.apply')
+  })
+})
+
+function memory(over: Partial<MemoryEntry>): MemoryEntry {
+  return {
+    id: 'm1', scope: 'project', kind: 'fact', subject: '测试运行方式', content: '用 npx vitest',
+    sources: [], confidence: 'fact', status: 'applied', version: 1, confirmed_count: 0,
+    created_at: '2026-12-14T03:10:00Z', updated_at: '2026-12-14T03:10:00Z',
+    ...over,
+  }
+}
+
+describe('建议的类型与动作', () => {
+  it('缺 type 的旧记录按技能处理，缺 action 的按新增处理', () => {
+    expect(suggestionType(suggestion({}))).toBe('skill')
+    expect(suggestionType(suggestion({ type: 'memory' }))).toBe('memory')
+    expect(suggestionAction(suggestion({}))).toBe('add')
+    expect(suggestionAction(suggestion({ type: 'memory', action: 'revise' }))).toBe('revise')
+  })
+
+  it('只有修订和合并需要摆出「旧 → 新」', () => {
+    expect(actionShowsReplacement('revise')).toBe(true)
+    expect(actionShowsReplacement('merge')).toBe(true)
+    expect(actionShowsReplacement('add')).toBe(false)
+    expect(actionShowsReplacement('promote')).toBe(false)
+    expect(actionShowsReplacement('archive')).toBe(false)
+  })
+
+  it('徽标文案键相互独立', () => {
+    expect(typeBadgeKey('memory')).toBe('selfImprove.type.memory')
+    expect(actionKey('revise')).toBe('selfImprove.action.revise')
+    expect(memoryKindKey('environment')).toBe('selfImprove.memory.kind.environment')
+    expect(memoryScopeKey('project')).toBe('selfImprove.scope.project')
+  })
+})
+
+describe('类型筛选', () => {
+  const items = [
+    suggestion({ id: 's1' }),
+    suggestion({ id: 's2', type: 'skill' }),
+    suggestion({ id: 'm1', type: 'memory', status: 'agreed' }),
+  ]
+
+  it('全部不过滤；只看记忆/只看技能按 type 分', () => {
+    expect(filterByType(items, 'all').map((s) => s.id)).toEqual(['s1', 's2', 'm1'])
+    expect(filterByType(items, 'skill').map((s) => s.id)).toEqual(['s1', 's2'])
+    expect(filterByType(items, 'memory').map((s) => s.id)).toEqual(['m1'])
+  })
+
+  it('胶囊计数按筛选后的行算', () => {
+    expect(tabCounts(items)).toEqual({ pending: 2, agreed: 1, rejected: 0 })
+    expect(tabCounts(filterByType(items, 'memory'))).toEqual({ pending: 0, agreed: 1, rejected: 0 })
+  })
+})
+
+describe('依据来源', () => {
+  it('记忆建议用单条 memorySource，技能建议用 sources 列表', () => {
+    const src = { session_id: 'a', message_id: 1, quote: 'q' }
+    expect(suggestionSources(suggestion({ type: 'memory', memorySource: src }))).toEqual([src])
+    expect(suggestionSources(suggestion({ sources: [src] }))).toEqual([src])
+    expect(suggestionSources(suggestion({}))).toEqual([])
+  })
+})
+
+describe('记忆分组与过期', () => {
+  it('全局在前、本项目在后', () => {
+    const g = groupMemories([
+      memory({ id: 'p1' }),
+      memory({ id: 'g1', scope: 'global' }),
+      memory({ id: 'p2' }),
+    ])
+    expect(g.global.map((m) => m.id)).toEqual(['g1'])
+    expect(g.project.map((m) => m.id)).toEqual(['p1', 'p2'])
+  })
+
+  it('90 天没确认才算久未确认，按最后确认时间算', () => {
+    const now = new Date('2026-12-14T00:00:00Z').getTime()
+    expect(isStale(memory({ last_confirmed_at: '2026-12-01T00:00:00Z' }), now)).toBe(false)
+    expect(isStale(memory({ last_confirmed_at: '2026-09-01T00:00:00Z' }), now)).toBe(true)
+    // Never confirmed ⇒ fall back to when it was applied.
+    expect(isStale(memory({ applied_at: '2026-08-01T00:00:00Z', last_confirmed_at: null }), now)).toBe(true)
   })
 })

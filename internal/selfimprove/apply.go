@@ -30,6 +30,10 @@ type ApplyFailure struct {
 func ApplyAgreed(ctx context.Context, projectID int64) (int, []ApplyFailure) {
 	defaultManager.applyMu.Lock()
 	defer defaultManager.applyMu.Unlock()
+	// Memory writes hold memoryMu for the whole batch so the scope snapshot
+	// inside UpsertMemory sees no half-applied sibling from another goroutine.
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
 
 	agreed, err := ListSuggestions(projectID, StatusAgreed)
 	if err != nil {
@@ -45,6 +49,19 @@ func ApplyAgreed(ctx context.Context, projectID int64) (int, []ApplyFailure) {
 	applied := 0
 	var failed []ApplyFailure
 	for _, sg := range agreed {
+		if sg.Type == SuggestionMemory {
+			// Memory entries are files under memory/, not skill text: no model,
+			// no anchor. A memory apply is a store write plus a snapshot.
+			if err := applyMemory(sg); err != nil {
+				sg.Status = StatusAgreed
+				sg.Error = err.Error()
+				_ = SaveSuggestion(sg)
+				failed = append(failed, ApplyFailure{ID: sg.ID, Error: err.Error()})
+				continue
+			}
+			applied++
+			continue
+		}
 		sg.Status = StatusWriting
 		sg.Error = ""
 		if err := SaveSuggestion(sg); err != nil {
@@ -67,11 +84,69 @@ func ApplyAgreed(ctx context.Context, projectID int64) (int, []ApplyFailure) {
 // a brand-new skill is mechanical (frontmatter + one rule), so it does not.
 func needsModel(list []Suggestion) bool {
 	for _, s := range list {
+		if s.Type == SuggestionMemory {
+			continue
+		}
 		if !s.NewSkill {
 			return true
 		}
 	}
 	return false
+}
+
+// applyMemory writes one memory suggestion (design 9.3). Caller holds memoryMu.
+//
+//   - add: a new subject; a subject that already became live is treated as a
+//     confirmation instead of a second entry.
+//   - revise: same subject, new content; the preset rule replaces the old
+//     entry (the old content is already in the scope snapshot).
+//   - merge: fold the listed entries into MemoryKeep.
+//   - promote: write the entry into the global scope (design 8.7).
+func applyMemory(sg Suggestion) error {
+	now := time.Now()
+	if sg.Memory == nil {
+		return errors.New("记忆建议缺少内容")
+	}
+	scope := sg.Scope
+	projectID := scopeOf(scope, sg.ProjectID)
+	if sg.MemorySource == nil {
+		return errors.New("记忆建议缺少来源")
+	}
+	src := *sg.MemorySource
+
+	switch sg.Action {
+	case SuggestionAction(memMerge):
+		if sg.MemoryKeep == "" || len(sg.MemoryDrop) == 0 {
+			return errors.New("合并建议缺少保留条目")
+		}
+		if err := mergeMemoryLocked(scope, projectID, sg.MemoryKeep, sg.MemoryDrop, now); err != nil {
+			return err
+		}
+	case SuggestionAction(memRevise), SuggestionAction(memPromote), SuggestionAction(memAdd), "":
+		entry := MemoryEntry{
+			Scope:      scope,
+			ProjectID:  projectID,
+			Kind:       sg.Memory.Kind,
+			Subject:    sg.Memory.Subject,
+			Content:    sg.Memory.Content,
+			Confidence: sg.Confidence,
+			Sources:    []MemorySource{src},
+		}
+		if entry.Confidence == "" {
+			entry.Confidence = ConfidenceFact
+		}
+		if _, _, err := upsertMemoryLocked(entry, now); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("未知的记忆动作 %q", sg.Action)
+	}
+
+	sg.Status = StatusApplied
+	applied := now
+	sg.AppliedAt = &applied
+	sg.Error = ""
+	return SaveSuggestion(sg)
 }
 
 func applyOne(ctx context.Context, sg Suggestion, s summarize.Summarizer) error {
@@ -85,34 +160,9 @@ func applyOne(ctx context.Context, sg Suggestion, s summarize.Summarizer) error 
 		return fmt.Errorf("读不到目标技能：%w", err)
 	}
 
-	var next string
-	if sg.NewSkill {
-		if !cfg.AllowCreateSkill {
-			return errors.New("当前设置不允许新建技能")
-		}
-		body := "## " + sg.Section + "\n\n- " + sg.Desired
-		if _, err := CreateManagedSkill(sg.Scope, sg.ProjectID, sg.Skill, sg.NewSkillDescription, body); err != nil {
-			return err
-		}
-		path, next, err = ReadManagedSkill(sg.Scope, sg.ProjectID, sg.Skill)
-		if err != nil {
-			return err
-		}
-	} else {
-		if s == nil {
-			return errors.New("没有可用的模型")
-		}
-		op, err := requestEdit(ctx, s, current, sg)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(op.Content) == "" {
-			return errors.New("模型认为技能里已经有这条规则，未做改动；请确认后取消采纳")
-		}
-		next, err = ApplyEditOp(current, op)
-		if err != nil {
-			return fmt.Errorf("无法安全地落到文件：%w", err)
-		}
+	path, next, err := produceSkillContent(ctx, s, cfg, sg, path, current)
+	if err != nil {
+		return err
 	}
 
 	// First write ever: keep the pre-edit state so the user can go back past
@@ -144,6 +194,40 @@ func applyOne(ctx context.Context, sg Suggestion, s summarize.Summarizer) error 
 	// rescan.
 	skill.Global().Invalidate()
 	return nil
+}
+
+// produceSkillContent computes the file's next content: a brand-new skill is
+// mechanical, an edit asks the writer model for one anchored operation.
+func produceSkillContent(ctx context.Context, s summarize.Summarizer, cfg model.SelfImproveConfig, sg Suggestion, path, current string) (string, string, error) {
+	if !sg.NewSkill {
+		if s == nil {
+			return path, "", errors.New("没有可用的模型")
+		}
+		op, err := requestEdit(ctx, s, current, sg)
+		if err != nil {
+			return path, "", err
+		}
+		if strings.TrimSpace(op.Content) == "" {
+			return path, "", errors.New("模型认为技能里已经有这条规则，未做改动；请确认后取消采纳")
+		}
+		next, err := ApplyEditOp(current, op)
+		if err != nil {
+			return path, "", fmt.Errorf("无法安全地落到文件：%w", err)
+		}
+		return path, next, nil
+	}
+	if !cfg.AllowCreateSkill {
+		return path, "", errors.New("当前设置不允许新建技能")
+	}
+	body := "## " + sg.Section + "\n\n- " + sg.Desired
+	if _, err := CreateManagedSkill(sg.Scope, sg.ProjectID, sg.Skill, sg.NewSkillDescription, body); err != nil {
+		return path, "", err
+	}
+	newPath, next, err := ReadManagedSkill(sg.Scope, sg.ProjectID, sg.Skill)
+	if err != nil {
+		return path, "", err
+	}
+	return newPath, next, nil
 }
 
 func requestEdit(ctx context.Context, s summarize.Summarizer, current string, sg Suggestion) (EditOp, error) {

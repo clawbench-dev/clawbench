@@ -15,12 +15,15 @@
  * one thing the user will notice.
  */
 import { computed, readonly, ref } from 'vue'
-import { apiGet, apiPost } from '@/utils/api'
+import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import type {
   ApplyResult,
   DecisionKind,
   LastRun,
+  MemoryCheckup,
+  MemoryEntry,
+  RunNowResult,
   SelfImproveStatus,
   SkillHistory,
   Suggestion,
@@ -37,6 +40,18 @@ const POLL_MS = 60_000
 const APPLY_TIMEOUT_MS = 120_000
 /** Reverting rewrites one file and takes a snapshot first — give it a margin. */
 const REVERT_TIMEOUT_MS = 30_000
+/**
+ * A manual pass reads up to `max_sessions_per_run` archived sessions, one model
+ * call each — minutes, not seconds. The request itself returns immediately
+ * (202), so this only has to cover the usual network margin.
+ */
+const RUN_TIMEOUT_MS = 30_000
+/** How often the manual-run watcher asks the server whether the pass ended. */
+const RUN_POLL_MS = 2_000
+/** Gap before the watcher's FIRST status read; see `watchRun`. */
+const RUN_FIRST_POLL_MS = 300
+/** Give up after this long; the server still bounds the pass by max_duration. */
+const RUN_WATCH_MS = 35 * 60_000
 
 export const DEFAULT_STATUS: SelfImproveStatus = {
   enabled: false,
@@ -52,6 +67,7 @@ export const DEFAULT_STATUS: SelfImproveStatus = {
 const status = ref<SelfImproveStatus>({ ...DEFAULT_STATUS })
 const statusLoaded = ref(false)
 
+
 /**
  * The active project root, adopted from the panel.
  *
@@ -65,7 +81,19 @@ let timer: ReturnType<typeof setInterval> | null = null
 let inFlight = false
 let inFlightRefresh: Promise<SelfImproveStatus> = Promise.resolve(status.value)
 
+/**
+ * Manual-run watcher. `runNow()` flips the local flag IMMEDIATELY instead of
+ * waiting for the next status poll: a 2s poll interval against a 60s badge
+ * poll means the button would otherwise sit idle for up to a minute after a
+ * click that already started the pass.
+ */
+const manualRunning = ref(false)
+let watchToken = 0
+let watchTimer: ReturnType<typeof setTimeout> | null = null
+
 export const pending = computed(() => status.value.pending)
+/** True while today's pass is in progress, whether it started here or on the timer. */
+export const running = computed(() => manualRunning.value || status.value.running)
 
 /** Append the project scope to any `/api/self-improve/...` URL. */
 function withProject(path: string): string {
@@ -94,8 +122,7 @@ export async function refreshStatus(): Promise<SelfImproveStatus> {
   inFlight = true
   inFlightRefresh = (async () => {
     try {
-      const data = await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status'))
-      status.value = { ...DEFAULT_STATUS, ...data, lastRun: { ...DEFAULT_STATUS.lastRun, ...(data.lastRun ?? {}) } }
+      status.value = adopt(await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status')))
       statusLoaded.value = true
     } catch (e) {
       // A badge is not worth an error toast; keep the last known value.
@@ -106,6 +133,16 @@ export async function refreshStatus(): Promise<SelfImproveStatus> {
     return status.value
   })()
   return inFlightRefresh
+}
+
+/** A server response over the current defaults, nested `lastRun` included. */
+function adopt(data: Partial<SelfImproveStatus>): SelfImproveStatus {
+  return {
+    ...DEFAULT_STATUS,
+    ...status.value,
+    ...data,
+    lastRun: { ...DEFAULT_STATUS.lastRun, ...status.value.lastRun, ...(data.lastRun ?? {}) },
+  }
 }
 
 /** Idempotent: every mount site may call it. */
@@ -166,6 +203,121 @@ export async function revertSkill(skill: string, version: string): Promise<void>
   )
 }
 
+// ── Memory ─────────────────────────────────────────────────────────────────
+
+/**
+ * Every stored memory for the active project plus globals (design 7.11).
+ *
+ * The server returns both scopes INCLUDING archived / merged entries — "delete"
+ * is an archive and the list has to be able to show what is there. Filtering
+ * to what is injected is `isLiveMemory` at the display layer, so the raw list
+ * stays lossless.
+ */
+export async function fetchMemories(): Promise<MemoryEntry[]> {
+  const data = await apiGet<{ global?: MemoryEntry[]; project?: MemoryEntry[] }>(
+    withProject('/api/self-improve/memory'),
+  )
+  return [...(Array.isArray(data.global) ? data.global : []), ...(Array.isArray(data.project) ? data.project : [])]
+}
+
+/** Edit one entry's text (and optionally its subject). Bumps its version. */
+export async function updateMemory(id: string, patch: { content?: string; subject?: string }): Promise<MemoryEntry> {
+  // Scope goes in the QUERY, like every other endpoint: the server ignores a
+  // projectPath in the body, and without it the cookie decides — which points
+  // at whatever project the browser last opened.
+  return apiPatch<MemoryEntry>(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}`), patch)
+}
+
+/**
+ * Remove (archive) one entry — it leaves injection but stays in history, which
+ * is why the UI asks first. The server scopes by the query (`project_path`),
+ * not the body.
+ */
+export async function deleteMemory(id: string): Promise<void> {
+  await apiDelete(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}`))
+}
+
+/** The weekly checkup: stale / merge / promote hints plus per-scope counts. */
+export async function fetchCheckup(): Promise<MemoryCheckup> {
+  const data = await apiGet<MemoryCheckup>(withProject('/api/self-improve/memory/checkup'))
+  return {
+    at: data.at ?? null,
+    global: data.global,
+    project: data.project,
+    stale: Array.isArray(data.stale) ? data.stale : [],
+    mergeHints: Array.isArray(data.mergeHints) ? data.mergeHints : [],
+    promoteHints: Array.isArray(data.promoteHints) ? data.promoteHints : [],
+  }
+}
+
+// ── Manual run ─────────────────────────────────────────────────────────────
+
+/**
+ * Start one pass now and wait until it ends.
+ *
+ * The server returns as soon as the pass is started (a pass takes minutes), so
+ * this polls `status` until `running` flips back. `added` is derived from the
+ * run state the pass just wrote (`suggestions` = how many it produced), which
+ * is what "新增 N 条 / 没有新建议" reports. A failed pass resolves too — with
+ * `run.status === 'failed'` and the server's reason — rather than rejecting:
+ * "the run crashed" is the result the caller must display, not an exception.
+ */
+export async function runNow(): Promise<RunNowResult> {
+  const before = status.value.lastRun?.at ?? null
+  manualRunning.value = true
+  const token = ++watchToken
+  try {
+    await apiPost(
+      '/api/self-improve/run',
+      { projectPath: projectRoot },
+      { timeoutMs: RUN_TIMEOUT_MS },
+    )
+    return await watchRun(token, before)
+  } catch (e) {
+    manualRunning.value = false
+    throw e
+  }
+}
+
+function watchRun(token: number, beforeAt: string | null): Promise<RunNowResult> {
+  const startedAt = Date.now()
+  return new Promise((resolve, reject) => {
+    const tick = async (): Promise<void> => {
+      if (token !== watchToken) {
+        // Superseded (reset, or a second click) — the newer watcher owns the flag.
+        resolve({ run: status.value.lastRun, added: 0 })
+        return
+      }
+      try {
+        const next = adopt(await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status')))
+        status.value = next
+        statusLoaded.value = true
+        // The pass may not have flipped `running` yet on the very first tick
+        // (RunNow spawns a goroutine); only trust `false` once the run state
+        // moved past the previous pass.
+        const finished = !next.running && (next.lastRun.at ?? null) !== beforeAt
+        if (finished) {
+          manualRunning.value = false
+          resolve({ run: next.lastRun, added: next.lastRun.suggestions })
+          return
+        }
+      } catch (e) {
+        appLog.d(TAG, 'run watch poll failed', e)
+      }
+      if (Date.now() - startedAt > RUN_WATCH_MS) {
+        manualRunning.value = false
+        reject(new Error('run did not finish in time'))
+        return
+      }
+      watchTimer = setTimeout(() => void tick(), RUN_POLL_MS)
+    }
+    // The server starts the pass in a goroutine, so an immediate read still
+    // says `running: false` with LAST night's state — which would read as
+    // "finished". Wait a beat before the first read.
+    watchTimer = setTimeout(() => void tick(), RUN_FIRST_POLL_MS)
+  })
+}
+
 /**
  * Whether the last nightly pass should be surfaced as a problem.
  *
@@ -181,6 +333,7 @@ export function useSelfImprove() {
     status: readonly(status),
     statusLoaded: readonly(statusLoaded),
     pending,
+    running,
     refreshStatus,
   }
 }
@@ -188,6 +341,12 @@ export function useSelfImprove() {
 /** Test hook: reset module state between cases. */
 export function _resetSelfImproveStore(): void {
   stopSelfImprovePolling()
+  watchToken++
+  if (watchTimer !== null) {
+    clearTimeout(watchTimer)
+    watchTimer = null
+  }
+  manualRunning.value = false
   status.value = { ...DEFAULT_STATUS }
   statusLoaded.value = false
   projectRoot = ''

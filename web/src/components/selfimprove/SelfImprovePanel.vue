@@ -41,7 +41,32 @@
 
         <LastRunLine :run="status.lastRun" />
 
-        <!-- Four status capsules. `.seg` is the shared segmented control, the
+        <!-- 「现在处理一遍」：手动触发一次整理 (design 10)。运行中显示秒表并禁
+             用；结束后面板顶部给出这次的结果（新增 N 条 / 没有新建议 / 失败原因），
+             而不是只让「上次整理」那行悄悄变一下。 -->
+        <div class="si-runbar">
+          <button
+            class="fbtn si-runbar__btn"
+            type="button"
+            :disabled="!status.enabled || !status.modelConfigured || running"
+            :title="!status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
+            data-action="run-now"
+            @click="startRun"
+          >
+            <component :is="running ? LoaderCircle : Play" :size="13" :class="{ 'si-spin': running }" />
+            <span v-if="running" class="si-runbar__label" data-run-elapsed>
+              {{ t('selfImprove.run.running', { s: runElapsed }) }}
+            </span>
+            <span v-else class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
+          </button>
+          <span v-if="runNotice" class="si-runbar__notice" :class="`is-${runNotice.tone}`" data-run-notice>
+            <AlertCircle v-if="runNotice.tone === 'error'" :size="12" />
+            <CheckCircle2 v-else :size="12" />
+            {{ runNotice.text }}
+          </span>
+        </div>
+
+        <!-- Five status capsules. `.seg` is the shared segmented control, the
              same one the drawer toolbars use — no bespoke button row. -->
         <div class="si-tabs" role="tablist">
           <div class="seg si-seg">
@@ -59,9 +84,28 @@
           </div>
         </div>
 
+        <!-- 类型筛选：只作用于待审/已同意/已拒绝（记忆页签有自己的分组）。
+             `.seg` 还是同一个共享控件，只是小一档。 -->
+        <div
+          v-if="showTypeFilter"
+          class="seg si-typefilter"
+          role="group"
+          :aria-label="t('selfImprove.filter.label')"
+        >
+          <button
+            v-for="f in typeFilters"
+            :key="f.id"
+            type="button"
+            class="seg-btn"
+            :class="{ active: typeFilter === f.id }"
+            :data-filter="f.id"
+            @click="typeFilter = f.id"
+          >{{ f.label }}</button>
+        </div>
+
         <!-- ── 待审 ── -->
         <section v-if="activeTab === 'pending'" class="si-section">
-          <div v-if="pendingItems.length" class="si-bulkbar">
+          <div v-if="visiblePending.length" class="si-bulkbar">
             <label class="si-check-all">
               <input
                 type="checkbox"
@@ -84,10 +128,10 @@
             </button>
           </div>
 
-          <PanelSkeleton v-if="loading && !pendingItems.length" variant="list" :rows="5" :meta="true" :label="t('selfImprove.loading')" />
+          <PanelSkeleton v-if="loading && !visiblePending.length" variant="list" :rows="5" :meta="true" :label="t('selfImprove.loading')" />
 
           <EmptyState
-            v-else-if="!pendingItems.length"
+            v-else-if="!visiblePending.length"
             :icon="CheckCircle2"
             :title="t('selfImprove.pending.empty')"
             :desc="t('selfImprove.pending.emptyHint')"
@@ -95,11 +139,12 @@
 
           <ul v-else class="si-list">
             <li
-              v-for="s in pendingItems"
+              v-for="s in visiblePending"
               :key="s.id"
               class="si-card"
               :class="{ 'is-open': expanded.has(s.id) }"
               :data-suggestion-id="s.id"
+              :data-suggestion-type="suggestionType(s)"
             >
               <div class="si-card__head" @click="toggleExpand(s.id)">
                 <input
@@ -111,9 +156,10 @@
                   @change="toggleCheck(s.id)"
                 />
                 <span v-else class="si-card__check-placeholder"></span>
+                <TypeBadges :suggestion="s" />
                 <span class="si-card__title">
-                  <span class="si-card__skill">{{ s.skill }}</span>
-                  <span class="si-card__brief">{{ s.section }} · {{ s.problem }}</span>
+                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
+                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
                 </span>
                 <span v-if="s.confidence === 'guess'" class="si-badge is-warn" :title="t('selfImprove.guessHint')">
                   {{ t('selfImprove.guess') }}
@@ -127,19 +173,75 @@
               </div>
 
               <div v-if="expanded.has(s.id)" class="si-card__detail">
-                <dl class="si-detail">
+                <template v-if="suggestionType(s) === 'memory'">
+                  <!-- 修订/合并必须把「旧 → 新」摆出来：不摆就会被当成新增，
+                       用户采纳后才发现替换掉了原来那条 (design 8.3 / 8.10)。 -->
+                  <div
+                    v-if="actionShowsReplacement(suggestionAction(s)) && s.replaces"
+                    class="si-replace"
+                    data-replace-block
+                  >
+                    <div class="si-replace__row is-old">
+                      <span class="si-replace__tag">{{ t('selfImprove.field.old') }}</span>
+                      <span class="si-replace__text">{{ s.replaces.content }}</span>
+                    </div>
+                    <div class="si-replace__arrow">{{ t('selfImprove.field.replacedBy') }}</div>
+                    <div class="si-replace__row is-new">
+                      <span class="si-replace__tag">{{ t('selfImprove.field.new') }}</span>
+                      <span class="si-replace__text">{{ memoryText(s) }}</span>
+                    </div>
+                  </div>
+
+                  <dl class="si-detail">
+                    <dt>{{ t('selfImprove.field.subject') }}</dt>
+                    <dd>{{ cardTitle(s) || '—' }}</dd>
+                    <dt>{{ t('selfImprove.field.kind') }}</dt>
+                    <dd>{{ t(memoryKindKey(memoryKindOf(s))) }}</dd>
+                    <dt v-if="!actionShowsReplacement(suggestionAction(s))">{{ t('selfImprove.field.content') }}</dt>
+                    <dd v-if="!actionShowsReplacement(suggestionAction(s))">{{ memoryText(s) }}</dd>
+                    <template v-if="s.problem">
+                      <dt>{{ t('selfImprove.field.problem') }}</dt>
+                      <dd>{{ s.problem }}</dd>
+                    </template>
+                  </dl>
+                  <p class="si-detail__note">{{ t('selfImprove.memory.injectNote') }}</p>
+                </template>
+
+                <dl v-else class="si-detail">
                   <dt>{{ t('selfImprove.field.section') }}</dt>
                   <dd>{{ s.section }}</dd>
                   <dt>{{ t('selfImprove.field.problem') }}</dt>
                   <dd>{{ s.problem }}</dd>
                   <dt>{{ t('selfImprove.field.desired') }}</dt>
                   <dd>{{ s.desired }}</dd>
-                  <template v-if="s.evidence">
-                    <dt>{{ t('selfImprove.field.evidence') }}</dt>
-                    <dd class="si-detail__evidence">{{ s.evidence }}</dd>
-                  </template>
                 </dl>
-                <p class="si-detail__note">{{ t('selfImprove.field.writeNote') }}</p>
+                <p v-if="suggestionType(s) !== 'memory'" class="si-detail__note">{{ t('selfImprove.field.writeNote') }}</p>
+
+                <!-- 依据：原话摘录 + 来源会话；会话没了就标「会话已删除」，
+                     不给跳转（点进去一无所获比不给入口更糟）。 -->
+                <details v-if="s.evidence || suggestionSources(s).length" class="si-evidence" data-evidence>
+                  <summary class="si-evidence__summary">{{ t('selfImprove.field.evidence') }}</summary>
+                  <p v-if="s.evidence" class="si-evidence__quote">{{ s.evidence }}</p>
+                  <ul v-if="suggestionSources(s).length" class="si-evidence__sources">
+                    <li
+                      v-for="(src, i) in suggestionSources(s)"
+                      :key="src.session_id + '/' + src.message_id + '/' + i"
+                      class="si-evidence__source"
+                    >
+                      <span v-if="src.sessionExists === false" class="si-badge" data-source-deleted>
+                        {{ t('selfImprove.evidence.sessionDeleted') }}
+                      </span>
+                      <button
+                        v-else
+                        class="si-linkbtn"
+                        type="button"
+                        data-action="open-source"
+                        @click="openSource(src.session_id)"
+                      >{{ t('selfImprove.evidence.openSession') }}</button>
+                      <span class="si-evidence__quote">{{ src.quote }}</span>
+                    </li>
+                  </ul>
+                </details>
                 <div v-if="s.error" class="si-error-line">{{ s.error }}</div>
 
                 <div v-if="s.status === 'pending'" class="si-card__actions">
@@ -171,13 +273,13 @@
         <section v-else-if="activeTab === 'agreed'" class="si-section">
           <div class="si-applybar">
             <div class="si-applybar__text">
-              <span class="si-applybar__count">{{ t('selfImprove.agreed.count', { n: agreedItems.length }) }}</span>
+              <span class="si-applybar__count">{{ t('selfImprove.agreed.count', { n: visibleAgreed.length }) }}</span>
               <span class="si-applybar__hint">{{ t('selfImprove.agreed.hint') }}</span>
             </div>
             <button
               class="fbtn fbtn-primary si-applybar__btn"
               type="button"
-              :disabled="!status.enabled || applying || agreedItems.length === 0"
+              :disabled="!status.enabled || applying || visibleAgreed.length === 0"
               data-action="apply"
               @click="applyNow"
             >
@@ -192,18 +294,25 @@
           </div>
 
           <EmptyState
-            v-if="!agreedItems.length && !(loading && !statusLoaded)"
+            v-if="!visibleAgreed.length && !(loading && !statusLoaded)"
             :icon="Inbox"
             :title="t('selfImprove.agreed.empty')"
             :desc="t('selfImprove.agreed.emptyHint')"
           />
 
           <ul v-else class="si-list">
-            <li v-for="s in agreedItems" :key="s.id" class="si-card is-flat" :data-suggestion-id="s.id">
+            <li
+              v-for="s in visibleAgreed"
+              :key="s.id"
+              class="si-card is-flat"
+              :data-suggestion-id="s.id"
+              :data-suggestion-type="suggestionType(s)"
+            >
               <div class="si-card__head is-static">
+                <TypeBadges :suggestion="s" />
                 <span class="si-card__title">
-                  <span class="si-card__skill">{{ s.skill }}</span>
-                  <span class="si-card__brief">{{ s.section }} · {{ s.problem }}</span>
+                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
+                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
                 </span>
                 <span class="si-badge is-ok">
                   <Check :size="11" />
@@ -243,18 +352,25 @@
           <p class="si-note">{{ t('selfImprove.rejected.note') }}</p>
 
           <EmptyState
-            v-if="!rejectedItems.length && !(loading && !statusLoaded)"
+            v-if="!visibleRejected.length && !(loading && !statusLoaded)"
             :icon="Trash2"
             :title="t('selfImprove.rejected.empty')"
             :desc="t('selfImprove.rejected.emptyHint')"
           />
 
           <ul v-else class="si-list">
-            <li v-for="s in rejectedItems" :key="s.id" class="si-card is-flat" :data-suggestion-id="s.id">
+            <li
+              v-for="s in visibleRejected"
+              :key="s.id"
+              class="si-card is-flat"
+              :data-suggestion-id="s.id"
+              :data-suggestion-type="suggestionType(s)"
+            >
               <div class="si-card__head is-static">
+                <TypeBadges :suggestion="s" />
                 <span class="si-card__title">
-                  <span class="si-card__skill">{{ s.skill }}</span>
-                  <span class="si-card__brief">{{ s.section }} · {{ s.problem }}</span>
+                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
+                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
                 </span>
                 <span class="si-card__date">{{ formatRelativeTime(s.createdAt) }}</span>
               </div>
@@ -281,6 +397,140 @@
               </div>
             </li>
           </ul>
+        </section>
+
+        <!-- ── 记忆 ── -->
+        <section v-else-if="activeTab === 'memory'" class="si-section">
+          <div class="si-membar">
+            <div class="si-membar__text">
+              <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
+              <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
+            </div>
+            <button
+              class="fbtn si-membar__btn"
+              type="button"
+              data-action="open-checkup"
+              @click="openCheckup"
+            >{{ t('selfImprove.memory.checkup.title') }}</button>
+          </div>
+
+          <!-- 体检：久未确认 / 可合并 / 可升全局 三类提示 + 统计。
+               只出提示，不改内容，所以入口是按钮不是开关。 -->
+          <div v-if="checkupOpen" class="si-checkup" data-checkup>
+            <div v-if="checkupLoading" class="si-version__loading">
+              <LoaderCircle :size="14" class="si-spin" /> {{ t('selfImprove.loading') }}
+            </div>
+            <div v-else-if="checkupError" class="si-error-line">{{ checkupError }}</div>
+            <template v-else-if="checkup">
+              <p class="si-checkup__at">
+                {{ checkup.at ? t('selfImprove.memory.checkup.at', { at: formatDateTime(checkup.at) }) : t('selfImprove.memory.checkup.never') }}
+              </p>
+              <!-- Counts are per scope on the wire; the card shows one line per
+                   scope so "全局 30 / 本项目 12" reads without mental addition. -->
+              <ul class="si-checkup__stats">
+                <li>{{ t('selfImprove.memory.checkup.statGlobal', { n: checkup.global?.total ?? 0 }) }}</li>
+                <li>{{ t('selfImprove.memory.checkup.statProject', { n: checkup.project?.total ?? 0 }) }}</li>
+                <li>{{ t('selfImprove.memory.checkup.statStale', { n: (checkup.global?.stale ?? 0) + (checkup.project?.stale ?? 0) }) }}</li>
+                <li>{{ t('selfImprove.memory.checkup.statArchived', { n: (checkup.global?.archived ?? 0) + (checkup.project?.archived ?? 0) }) }}</li>
+              </ul>
+              <p v-if="!checkupGroups.some((g) => g.rows.length)" class="si-note">{{ t('selfImprove.memory.checkup.none') }}</p>
+              <div v-for="group in checkupGroups" v-else :key="group.type" class="si-checkup__group" :data-checkup-type="group.type">
+                <div v-if="group.rows.length" class="si-checkup__group-head">
+                  <span class="si-badge si-badge--action">{{ t(`selfImprove.memory.checkup.type.${group.type}`) }}</span>
+                  <span class="si-checkup__group-n">{{ group.rows.length }}</span>
+                </div>
+                <ul v-if="group.rows.length" class="si-checkup__items">
+                  <li v-for="(row, i) in group.rows" :key="i">{{ row }}</li>
+                </ul>
+              </div>
+            </template>
+          </div>
+
+          <EmptyState
+            v-if="!memoryList.length && !(loading && !statusLoaded)"
+            :icon="Brain"
+            :title="t('selfImprove.memory.empty')"
+            :desc="t('selfImprove.memory.emptyHint')"
+          />
+
+          <template v-else>
+            <div v-for="group in memoryGroups" :key="group.scope" class="si-memgroup" :data-memory-scope="group.scope">
+              <h3 class="si-memgroup__title">
+                <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
+                {{ t(memoryScopeKey(group.scope)) }}
+                <span class="si-memgroup__count">{{ group.items.length }}</span>
+              </h3>
+              <ul class="si-list">
+                <li v-for="m in group.items" :key="m.id" class="si-card si-memory" :data-memory-id="m.id">
+                  <div class="si-card__head is-static">
+                    <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
+                    <span class="si-card__title">
+                      <span class="si-card__skill">{{ m.subject }}</span>
+                      <span class="si-card__brief">{{ m.content }}</span>
+                    </span>
+                    <span v-if="isStale(m)" class="si-badge is-warn" :title="t('selfImprove.memory.staleHint')">
+                      {{ t('selfImprove.memory.stale') }}
+                    </span>
+                  </div>
+                  <div class="si-memory__meta">
+                    <span>{{ t('selfImprove.memory.confirmed', { n: m.confirmed_count }) }}</span>
+                    <span>·</span>
+                    <span>
+                      {{ t('selfImprove.memory.lastConfirmed', {
+                        at: formatRelativeTime(m.last_confirmed_at || m.applied_at || m.created_at),
+                      }) }}
+                    </span>
+                    <span>·</span>
+                    <span>{{ t('selfImprove.memory.sources', { n: m.sources?.length ?? 0 }) }}</span>
+                  </div>
+
+                  <div v-if="editingMemory === m.id" class="si-memory__edit">
+                    <textarea
+                      v-model="editDraft"
+                      class="si-memory__input"
+                      rows="2"
+                      :maxlength="200"
+                      data-memory-edit-input
+                    ></textarea>
+                    <div class="si-card__actions">
+                      <button
+                        class="fbtn fbtn-primary"
+                        type="button"
+                        :disabled="savingMemory || !editDraft.trim() || editDraft.trim() === m.content"
+                        data-action="save-memory"
+                        @click="saveMemory(m)"
+                      >{{ t('common.save') }}</button>
+                      <button class="fbtn" type="button" data-action="cancel-edit-memory" @click="cancelEditMemory">
+                        {{ t('common.cancel') }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-else class="si-card__actions">
+                    <button
+                      class="fbtn"
+                      type="button"
+                      :disabled="savingMemory"
+                      data-action="edit-memory"
+                      @click="startEditMemory(m)"
+                    >
+                      <Pencil :size="13" /> {{ t('selfImprove.memory.edit') }}
+                    </button>
+                    <button
+                      class="fbtn"
+                      type="button"
+                      :disabled="savingMemory"
+                      data-action="delete-memory"
+                      @click="removeMemory(m)"
+                    >
+                      <Trash2 :size="13" /> {{ t('selfImprove.memory.delete') }}
+                    </button>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </template>
+
+          <p class="si-note si-note--foot">{{ t('selfImprove.memory.privacy') }}</p>
         </section>
 
         <!-- ── 历史 ── -->
@@ -414,43 +664,66 @@ import { useI18n } from 'vue-i18n'
 import {
   Sparkles, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
   Folder, Globe, RotateCcw, LoaderCircle, UploadCloud, AlertCircle,
+  Brain, Play, Pencil,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
+import TypeBadges from './TypeBadges.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
+import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import {
   applyAgreed,
   decideSuggestion,
+  deleteMemory,
+  fetchCheckup,
   fetchHistory,
+  fetchMemories,
   fetchSuggestions,
   fetchVersion,
   refreshStatus,
   revertSkill,
+  runNow,
   setSelfImproveProjectRoot,
+  updateMemory,
   useSelfImprove,
 } from '@/plugins/selfimprove/store'
 import type {
   ApplyResult,
   DecisionKind,
+  MemoryCheckup,
+  MemoryEntry,
+  RunNowResult,
   SkillHistory,
   Suggestion,
   VersionDetail,
 } from '@/plugins/selfimprove/types'
+import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
+  actionShowsReplacement,
   bulkAcceptIds,
   defaultChecked,
   diffLineClass,
+  filterByType,
+  groupMemories,
+  isStale,
+  memoryKindKey,
+  memoryScopeKey,
   previousVersionOf,
+  suggestionAction,
+  suggestionSources,
+  suggestionType,
+  tabCounts,
   versionBadgeKey,
   type PanelTab,
   type RevertTarget,
+  type TypeFilter,
 } from '@/plugins/selfimprove/helpers'
 
 const props = defineProps<{ active?: boolean }>()
@@ -459,7 +732,7 @@ const emit = defineEmits<{ 'open-settings': [] }>()
 const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
-const { status, statusLoaded } = useSelfImprove()
+const { status, statusLoaded, running } = useSelfImprove()
 const TAG = 'SelfImprove'
 
 const activeTab = ref<PanelTab>('pending')
@@ -469,10 +742,82 @@ const loadError = ref('')
 // Three lists are kept side by side: the segmented tabs switch instantly and
 // the badge/status counts come from the same response, so re-fetching on every
 // tab click would make the panel flicker for no reason.
-const pendingItems = ref<Suggestion[]>([])
-const agreedItems = ref<Suggestion[]>([])
-const rejectedItems = ref<Suggestion[]>([])
+const pendingRaw = ref<Suggestion[]>([])
+const agreedRaw = ref<Suggestion[]>([])
+const rejectedRaw = ref<Suggestion[]>([])
 const historyList = ref<SkillHistory[]>([])
+const memoryRaw = ref<MemoryEntry[]>([])
+
+// ── Manual run ─────────────────────────────────────────────────────────────
+const runElapsed = ref('')
+const runNotice = ref<{ text: string; tone: 'ok' | 'error' } | null>(null)
+let runTicker: ReturnType<typeof setInterval> | null = null
+
+// ── Memory tab ─────────────────────────────────────────────────────────────
+const editingMemory = ref('')
+const editDraft = ref('')
+const savingMemory = ref(false)
+const checkupOpen = ref(false)
+const checkup = ref<MemoryCheckup | null>(null)
+const checkupLoading = ref(false)
+const checkupError = ref('')
+
+/** 全部 / 只看记忆 / 只看技能 — only meaningful when both kinds exist. */
+const typeFilter = ref<TypeFilter>('all')
+const typeFilters = computed<{ id: TypeFilter; label: string }[]>(() => [
+  { id: 'all', label: t('selfImprove.filter.all') },
+  { id: 'memory', label: t('selfImprove.filter.memory') },
+  { id: 'skill', label: t('selfImprove.filter.skill') },
+])
+// The type filter narrows what each status tab shows. `counts` is computed
+// from the same filtered rows, so the capsule number and the list can never
+// disagree.
+const pendingItems = computed(() => filterByType(pendingRaw.value, typeFilter.value))
+const agreedItems = computed(() => filterByType(agreedRaw.value, typeFilter.value))
+const rejectedItems = computed(() => filterByType(rejectedRaw.value, typeFilter.value))
+const allSuggestionRows = computed(() => [...pendingItems.value, ...agreedItems.value, ...rejectedItems.value])
+const counts = computed(() => tabCounts(allSuggestionRows.value))
+const hasBothTypes = computed(() => {
+  let memory = false
+  let skill = false
+  for (const s of allSuggestionRows.value) {
+    if (suggestionType(s) === 'memory') memory = true
+    else skill = true
+    if (memory && skill) return true
+  }
+  return false
+})
+const showTypeFilter = computed(
+  () => hasBothTypes.value && activeTab.value !== 'memory' && activeTab.value !== 'history',
+)
+
+/** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
+const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
+const memoryGroups = computed(() => {
+  const g = groupMemories(liveMemories.value)
+  return [
+    ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
+    ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
+  ]
+})
+const memoryList = computed(() => liveMemories.value)
+
+/** The checkup's three hint groups, ready to render. */
+const checkupGroups = computed(() => {
+  const c = checkup.value
+  if (!c) return []
+  return [
+    { type: 'stale', rows: (c.stale ?? []).map((e) => `${e.subject} — ${e.content}`) },
+    {
+      type: 'mergeable',
+      rows: (c.mergeHints ?? []).map((h) => `${h.subject} × ${h.ids.length}${h.reason ? ' · ' + h.reason : ''}`),
+    },
+    {
+      type: 'promotable',
+      rows: (c.promoteHints ?? []).map((h) => `${h.subject}${h.reason ? ' · ' + h.reason : ''}`),
+    },
+  ]
+})
 
 const checked = reactive(new Set<string>())
 const expanded = reactive(new Set<string>())
@@ -488,19 +833,50 @@ const versionLoading = ref(false)
 const versionError = ref('')
 const versionView = ref<'diff' | 'full'>('diff')
 
+// 五个胶囊：待审 / 已同意 / 已拒绝 / 记忆 / 历史 (design 10). Counts follow the
+// type filter so the number always matches the rows below it.
 const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
-  { id: 'pending', label: t('selfImprove.tab.pending', { n: status.value.pending }) },
-  { id: 'agreed', label: t('selfImprove.tab.agreed', { n: status.value.agreed }) },
-  { id: 'rejected', label: t('selfImprove.tab.rejected', { n: status.value.rejected }) },
+  { id: 'pending', label: t('selfImprove.tab.pending', { n: counts.value.pending }) },
+  { id: 'agreed', label: t('selfImprove.tab.agreed', { n: counts.value.agreed }) },
+  { id: 'rejected', label: t('selfImprove.tab.rejected', { n: counts.value.rejected }) },
+  { id: 'memory', label: t('selfImprove.tab.memory', { n: memoryRaw.value.length }) },
   { id: 'history', label: t('selfImprove.tab.history') },
 ])
 
-const pendingCount = computed(() => pendingItems.value.filter((s) => s.status === 'pending').length)
+function cardTitle(s: Suggestion): string {
+  if (suggestionType(s) === 'memory') {
+    // A merge keeps one of several entries: name it by the subject that survives.
+    return s.memory?.subject || s.replaces?.subject || memoryText(s)
+  }
+  return s.skill
+}
+
+function cardBrief(s: Suggestion): string {
+  if (suggestionType(s) === 'memory') {
+    return actionShowsReplacement(suggestionAction(s)) ? s.problem || memoryText(s) : memoryText(s)
+  }
+  return `${s.section} · ${s.problem}`
+}
+
+/** The one-sentence statement of a memory suggestion. */
+function memoryText(s: Suggestion): string {
+  return s.memory?.content || s.desired || ''
+}
+
+function memoryKindOf(s: Suggestion): MemoryEntry['kind'] {
+  return s.memory?.kind || s.replaces?.kind || 'fact'
+}
+
+const pendingCount = computed(() => visiblePending.value.filter((s) => s.status === 'pending').length)
+const identity = useSessionIdentity()
+const visiblePending = pendingItems
+const visibleAgreed = agreedItems
+const visibleRejected = rejectedItems
 const allBulkChecked = computed(
-  () => pendingCount.value > 0 && bulkAcceptIds(pendingItems.value, checked).length === pendingCount.value,
+  () => pendingCount.value > 0 && bulkAcceptIds(visiblePending.value, checked).length === pendingCount.value,
 )
 const someBulkChecked = computed(
-  () => !allBulkChecked.value && bulkAcceptIds(pendingItems.value, checked).length > 0,
+  () => !allBulkChecked.value && bulkAcceptIds(visiblePending.value, checked).length > 0,
 )
 
 interface HistoryGroup extends SkillHistory {
@@ -520,16 +896,18 @@ async function loadAll(silent = false): Promise<void> {
   loadError.value = ''
   try {
     if (!statusLoaded.value) await refreshStatus()
-    const [p, a, r, h] = await Promise.all([
+    const [p, a, r, h, m] = await Promise.all([
       fetchSuggestions('pending'),
       fetchSuggestions('agreed'),
       fetchSuggestions('rejected'),
       fetchHistory(),
+      fetchMemories(),
     ])
-    pendingItems.value = p
-    agreedItems.value = a
-    rejectedItems.value = r
+    pendingRaw.value = p
+    agreedRaw.value = a
+    rejectedRaw.value = r
     historyList.value = h
+    memoryRaw.value = m
     // New pending rows default to "fact ticked, guess not".
     checked.clear()
     for (const s of p) if (defaultChecked(s)) checked.add(s.id)
@@ -561,9 +939,11 @@ function toggleCheck(id: string): void {
 
 function toggleAll(e: Event): void {
   const on = (e.target as HTMLInputElement).checked
+  // "全选" means the rows on screen: with a type filter on, ticking rows the
+  // filter hid would silently accept suggestions the user cannot see.
   checked.clear()
   if (on) {
-    for (const s of pendingItems.value) if (defaultChecked(s)) checked.add(s.id)
+    for (const s of visiblePending.value) if (defaultChecked(s)) checked.add(s.id)
   }
 }
 
@@ -581,7 +961,7 @@ async function decide(s: Suggestion, decision: DecisionKind): Promise<void> {
 }
 
 async function acceptChecked(): Promise<void> {
-  const ids = bulkAcceptIds(pendingItems.value, checked)
+  const ids = bulkAcceptIds(visiblePending.value, checked)
   if (!ids.length) return
   applying.value = true
   try {
@@ -617,7 +997,7 @@ function failedFor(id: string): string {
 
 /** "skill · section" for a failed id, falling back to the id itself. */
 function failedLabel(id: string): string {
-  const row = agreedItems.value.find((s) => s.id === id)
+  const row = agreedRaw.value.find((s) => s.id === id)
   return row ? `${row.skill} · ${row.section}` : id
 }
 
@@ -640,6 +1020,133 @@ async function applyNow(): Promise<void> {
   } finally {
     applying.value = false
   }
+}
+
+// ── Manual run ─────────────────────────────────────────────────────────────
+
+/**
+ * 「现在处理一遍」. The store flips `running` before the request leaves, so the
+ * button turns into a stopwatch immediately; when it resolves the notice says
+ * what the pass did — including "the pass failed and here is why", which must
+ * not look like "nothing new to learn".
+ */
+async function startRun(): Promise<void> {
+  if (running.value) return
+  runNotice.value = null
+  startTicker()
+  try {
+    const result: RunNowResult = await runNow()
+    const run = result.run
+    if (run.status === 'failed') {
+      runNotice.value = {
+        tone: 'error',
+        text: t('selfImprove.run.failed', { error: run.error || t('selfImprove.lastRun.unknownError') }),
+      }
+    } else if (result.added > 0) {
+      runNotice.value = { tone: 'ok', text: t('selfImprove.run.added', { n: result.added }) }
+    } else {
+      runNotice.value = { tone: 'ok', text: t('selfImprove.run.none') }
+    }
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'manual run failed', e)
+    runNotice.value = {
+      tone: 'error',
+      text: t('selfImprove.run.failed', { error: e instanceof Error ? e.message : String(e) }),
+    }
+  } finally {
+    stopTicker()
+  }
+}
+
+function startTicker(): void {
+  const t0 = Date.now()
+  runElapsed.value = '0:00'
+  stopTicker()
+  runTicker = setInterval(() => {
+    const sec = Math.floor((Date.now() - t0) / 1000)
+    runElapsed.value = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
+  }, 500)
+}
+
+function stopTicker(): void {
+  if (runTicker !== null) {
+    clearInterval(runTicker)
+    runTicker = null
+  }
+}
+
+// ── Memory tab ─────────────────────────────────────────────────────────────
+
+function startEditMemory(m: MemoryEntry): void {
+  editingMemory.value = m.id
+  editDraft.value = m.content
+}
+
+function cancelEditMemory(): void {
+  editingMemory.value = ''
+  editDraft.value = ''
+}
+
+async function saveMemory(m: MemoryEntry): Promise<void> {
+  const content = editDraft.value.trim()
+  if (!content || content === m.content) return
+  savingMemory.value = true
+  try {
+    await updateMemory(m.id, { content })
+    toast.show(t('selfImprove.memory.saved'), { icon: 'success', type: 'success' })
+    cancelEditMemory()
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'update memory failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
+
+/** Delete is an archive and the confirmation says so (design 8.6). */
+async function removeMemory(m: MemoryEntry): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.memory.deleteConfirm', { subject: m.subject }), {
+    title: t('selfImprove.memory.delete'),
+    confirmText: t('selfImprove.memory.delete'),
+    dangerous: true,
+  })
+  if (!ok) return
+  savingMemory.value = true
+  try {
+    await deleteMemory(m.id)
+    toast.show(t('selfImprove.memory.deleted'), { icon: 'success', type: 'success' })
+    if (editingMemory.value === m.id) cancelEditMemory()
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'delete memory failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
+
+async function openCheckup(): Promise<void> {
+  checkupOpen.value = !checkupOpen.value
+  if (!checkupOpen.value || checkup.value) return
+  checkupLoading.value = true
+  checkupError.value = ''
+  try {
+    checkup.value = await fetchCheckup()
+  } catch (e) {
+    appLog.w(TAG, 'checkup failed', e)
+    checkupError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    checkupLoading.value = false
+  }
+}
+
+/** Jump to the session a piece of evidence came from. */
+function openSource(sessionId: string): void {
+  if (!sessionId) return
+  void identity.switchSession(sessionId)
+  identity.openChatPanel()
 }
 
 // ── History ────────────────────────────────────────────────────────────────
@@ -1118,6 +1625,276 @@ onMounted(() => {
 .si-failed__error {
   color: var(--color-red);
   word-break: break-word;
+}
+
+/* ── Manual run ──────────────────────────────────────────── */
+.si-runbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.si-runbar__btn {
+  flex-shrink: 0;
+}
+
+/* The stopwatch must not make the button jump every second. */
+.si-runbar__label {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.si-runbar__notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.si-runbar__notice.is-error {
+  color: var(--color-red);
+}
+
+/* ── Type filter ─────────────────────────────────────────── */
+.si-typefilter {
+  align-self: flex-start;
+  width: auto;
+}
+
+/* ── Replacement (旧 → 新) ───────────────────────────────── */
+.si-replace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+
+.si-replace__row {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+}
+
+.si-replace__row.is-old {
+  background: var(--diff-del-bg);
+  box-shadow: inset 3px 0 0 var(--diff-del-accent);
+  color: var(--text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+.si-replace__row.is-new {
+  background: var(--diff-add-bg);
+  box-shadow: inset 3px 0 0 var(--diff-add-accent);
+  color: var(--text-primary);
+}
+
+.si-replace__tag {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-replace__text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.si-replace__arrow {
+  padding-left: var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+/* ── Evidence ────────────────────────────────────────────── */
+.si-evidence {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.si-evidence__summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.si-evidence__quote {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-color);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.si-evidence__sources {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.si-evidence__source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.si-evidence__source .si-evidence__quote {
+  margin: 0;
+  border-left: none;
+  padding-left: 0;
+}
+
+.si-linkbtn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: var(--font-size-xs);
+  color: var(--accent-color);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── Memory tab ──────────────────────────────────────────── */
+.si-membar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.si-membar__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.si-membar__count {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.si-membar__hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-membar__btn {
+  flex-shrink: 0;
+}
+
+.si-checkup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  font-size: var(--font-size-sm);
+}
+
+.si-checkup__at {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-checkup__stats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.si-checkup__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.si-checkup__group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.si-checkup__group-n {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-memgroup__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
+}
+
+.si-memgroup__count {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+
+.si-memory__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-memory__edit {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.si-memory__input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.si-memory__input:focus {
+  outline: none;
+  border-color: var(--accent-color);
 }
 
 /* ── History ─────────────────────────────────────────────── */

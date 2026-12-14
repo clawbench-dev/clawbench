@@ -2,13 +2,15 @@
 //
 // It is deliberately a leaf package: it imports model, skill and summarize,
 // never service/handler/plugin. The HTTP surface lives in
-// internal/plugin/selfimprove; the turn-end draft hook is called from
-// internal/service.
+// internal/plugin/selfimprove; the nightly scheduler calls RunNow from
+// internal/service's startup path.
 //
-// The loop is: a turn records a raw draft (cheap, no model call), a nightly job
-// asks a cheap model to turn drafts into INTENT suggestions (never a diff), the
-// user accepts/rejects them, and only an explicit "apply" (or the timer) asks
-// the in-process writer to re-read the target skill and patch one segment.
+// The loop is: a nightly job reads archived / soft-deleted sessions one by one
+// and asks a cheap model to turn each into INTENT suggestions (never a diff) —
+// skills ("how to do it") and memories ("what is true"). The user accepts or
+// rejects them, and only an explicit "apply" (or the timer) writes: skills go
+// through the in-process writer that re-reads the target and patches one
+// segment, memories go through memory_store.
 // Every write is preceded by a full-file snapshot so it can be reverted.
 package selfimprove
 
@@ -48,20 +50,50 @@ const (
 	ConfidenceGuess Confidence = "guess"
 )
 
+// SuggestionType tells the review UI (and the applier) which half of the loop
+// a record belongs to. Empty in old records means "skill": that is all the
+// queue held before memory existed.
+type SuggestionType string
+
+const (
+	SuggestionSkill  SuggestionType = "skill"
+	SuggestionMemory SuggestionType = "memory"
+)
+
+// SuggestionAction is what applying a record will do to its target.
+//
+//   - skill: "add" only today (write a rule into the skill).
+//   - memory add / revise / merge / promote: see design 8.1 and 8.7.
+type SuggestionAction string
+
 // Suggestion is one intent-level proposal. It says which skill, which section,
 // what is wrong, and what it should become — never "change line N", because a
 // line number stops being true the moment anyone edits the file.
+//
+// Memory suggestions reuse the same queue (design 7.11: "建议相关接口不变，靠
+// type 字段区分"), carrying Memory instead of the skill fields.
 type Suggestion struct {
-	ID         string     `json:"id"`
-	ProjectID  int64      `json:"projectId"`
-	Scope      Scope      `json:"scope"`
-	Skill      string     `json:"skill"`
-	Section    string     `json:"section"`
-	Problem    string     `json:"problem"`
-	Desired    string     `json:"desired"`
-	Evidence   string     `json:"evidence"`
-	Confidence Confidence `json:"confidence"`
-	Status     Status     `json:"status"`
+	ID        string           `json:"id"`
+	ProjectID int64            `json:"projectId"`
+	Scope     Scope            `json:"scope"`
+	Type      SuggestionType   `json:"type,omitempty"`
+	Action    SuggestionAction `json:"action,omitempty"`
+	// Memory is set when Type == memory: subject / kind / content to write.
+	Memory *MemoryProposal `json:"memory,omitempty"`
+	// MemorySource is the message this memory was learned from.
+	MemorySource *MemorySource `json:"memorySource,omitempty"`
+	// MemoryID is the existing entry a revise touches ("" for an add).
+	MemoryID string `json:"memoryId,omitempty"`
+	// Replaces is the existing entry a revise/merge/promote will change, so
+	// the card can show "old → new" without a second lookup.
+	Replaces   *MemoryEntry `json:"replaces,omitempty"`
+	Skill      string       `json:"skill"`
+	Section    string       `json:"section"`
+	Problem    string       `json:"problem"`
+	Desired    string       `json:"desired"`
+	Evidence   string       `json:"evidence"`
+	Confidence Confidence   `json:"confidence"`
+	Status     Status       `json:"status"`
 	// RejectReason is filled when the user rejects; it is shown in the
 	// "rejected" list so the user can decide whether to undo.
 	RejectReason string     `json:"rejectReason,omitempty"`
@@ -78,22 +110,18 @@ type Suggestion struct {
 	// becomes the new skill's frontmatter description.
 	NewSkill            bool   `json:"newSkill,omitempty"`
 	NewSkillDescription string `json:"newSkillDescription,omitempty"`
+	// MemoryKeep is set on a merge: the entry whose content survives.
+	MemoryKeep string `json:"memoryKeep,omitempty"`
+	// MemoryDrop lists the entries a merge folds into MemoryKeep.
+	MemoryDrop []string `json:"memoryDrop,omitempty"`
 }
 
-// Draft is the raw material recorded at the end of a turn. It carries no
-// conclusion: judging "is this worth a rule" at the moment the words were said
-// is too close to the event (design 3.1).
-type Draft struct {
-	At        time.Time `json:"at"`
-	ProjectID int64     `json:"projectId"`
-	SessionID string    `json:"sessionId,omitempty"`
-	Agent     string    `json:"agent,omitempty"`
-	User      string    `json:"user,omitempty"`
-	Assistant string    `json:"assistant,omitempty"`
-	// Tools lists tool names that ran, with a short status suffix when they
-	// failed ("bash:error"). It is raw material, not a conclusion.
-	Tools   []string `json:"tools,omitempty"`
-	Outcome string   `json:"outcome,omitempty"` // ok | cancelled | error
+// MemoryProposal is the memory payload of a suggestion. It mirrors the subset
+// of MemoryEntry a candidate carries before it is written.
+type MemoryProposal struct {
+	Kind    MemoryKind `json:"kind"`
+	Subject string     `json:"subject"`
+	Content string     `json:"content"`
 }
 
 // RunState is the outcome of the last nightly pass, surfaced in the UI so a
@@ -102,18 +130,27 @@ type RunState struct {
 	At          *time.Time `json:"at,omitempty"`
 	Status      string     `json:"status"` // ok | failed | running | never
 	Suggestions int        `json:"suggestions"`
-	Applied     int        `json:"applied"`
-	Error       string     `json:"error,omitempty"`
-	DurationMs  int64      `json:"durationMs,omitempty"`
+	// Sessions / FailedSessions / Memory count the pass over conversations.
+	Sessions       int    `json:"sessions,omitempty"`
+	FailedSessions int    `json:"failedSessions,omitempty"`
+	Memories       int    `json:"memories,omitempty"`
+	Applied        int    `json:"applied"`
+	Error          string `json:"error,omitempty"`
+	DurationMs     int64  `json:"durationMs,omitempty"`
 }
 
 // Summary is the aggregate the dock badge and the panel header read.
 type Summary struct {
-	Enabled         bool       `json:"enabled"`
-	Running         bool       `json:"running"`
-	Pending         int        `json:"pending"`
-	Agreed          int        `json:"agreed"`
-	Rejected        int        `json:"rejected"`
+	Enabled  bool `json:"enabled"`
+	Running  bool `json:"running"`
+	Pending  int  `json:"pending"`
+	Agreed   int  `json:"agreed"`
+	Rejected int  `json:"rejected"`
+	// PendingMemory / PendingSkill split Pending by type for the filter.
+	PendingMemory int `json:"pendingMemory"`
+	PendingSkill  int `json:"pendingSkill"`
+	// Memories is how many memory entries are live (injected) right now.
+	Memories        int        `json:"memories"`
 	LastRun         RunState   `json:"lastRun"`
 	ModelConfigured bool       `json:"modelConfigured"`
 	Model           string     `json:"model,omitempty"`

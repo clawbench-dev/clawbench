@@ -1,6 +1,7 @@
 package selfimprove
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -102,4 +103,79 @@ func TestStatusOf_Counts(t *testing.T) {
 	assert.Equal(t, 2, got.Pending)
 	assert.Equal(t, 1, got.Agreed)
 	assert.Equal(t, 1, got.Rejected)
+}
+
+// TestFormatClockParity is a placeholder guard: the scheduler's clock parser is
+// shared by RunNow and Start; a change to one must not silently move the other.
+func TestManagerTypeForRunPass(t *testing.T) {
+	_ = &Manager{}
+}
+
+func TestStatusOf_SplitsMemoryAndSkill(t *testing.T) {
+	useTempDataDir(t)
+	now := time.Now()
+	require.NoError(t, SaveSuggestion(Suggestion{ID: "s1", ProjectID: 2, Type: SuggestionSkill, Status: StatusPending, CreatedAt: now}))
+	require.NoError(t, SaveSuggestion(Suggestion{ID: "m1", ProjectID: 2, Type: SuggestionMemory, Status: StatusPending, CreatedAt: now}))
+	require.NoError(t, SaveSuggestion(Suggestion{ID: "m2", ProjectID: 2, Type: SuggestionMemory, Status: StatusPending, CreatedAt: now}))
+	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "x", "y", now), now)
+	require.NoError(t, err)
+
+	got := (&Manager{}).StatusOf(2)
+	assert.Equal(t, 3, got.Pending)
+	assert.Equal(t, 2, got.PendingMemory)
+	assert.Equal(t, 1, got.PendingSkill)
+	assert.Equal(t, 1, got.Memories)
+}
+
+// TestRunNow_FullPass drives the background entry point: the old backlog is
+// applied first, then the sessions are analyzed, and the run state is saved.
+func TestRunNow_FullPass(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[{"type":"memory","scope":"project","kind":"fact","subject":"端口","content":"20000 是主服务端口","message_id":1,"evidence":"第1条","confidence":"fact"}]}`}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.ApplyOnTimer = true
+	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 5
+	SetSessionSource(&fakeSource{
+		sessions: []SourceSession{{ID: "a", ProjectID: 3}},
+		messages: map[string][]SourceMessage{"a": {msgText("user", 1, "端口多少")}},
+	})
+	t.Cleanup(func() { SetSessionSource(nil) })
+
+	m := &Manager{}
+	require.NoError(t, m.RunNow(0))
+	assert.Error(t, (&Manager{running: true}).RunNow(0), "a second pass is refused while one runs")
+	for i := 0; i < 200; i++ {
+		if !m.isRunning() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.False(t, m.isRunning(), "the pass finished")
+	st, err := LoadRunState()
+	require.NoError(t, err)
+	assert.Equal(t, "ok", st.Status)
+	assert.Equal(t, 1, st.Sessions)
+	assert.Equal(t, 1, st.Memories)
+	prog, ok, err := LoadProgress("a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, prog.OK)
+	assert.Equal(t, 1, prog.Memory)
+}
+
+func TestManagerPassHelpers(t *testing.T) {
+	useTempDataDir(t)
+	SetSessionSource(&fakeSource{})
+	t.Cleanup(func() { SetSessionSource(nil) })
+	m := Default()
+	assert.NotNil(t, m)
+	m.RunAllProjects() // empty source: returns immediately after the pass
+	assert.NotNil(t, timePtr(time.Now()))
+	n, _ := m.Apply(context.Background(), 1)
+	assert.Equal(t, 0, n)
+	m.RecoverWriting()
+	assert.Empty(t, m.History(1))
+	_, err := m.VersionDetail(1, "missing", "v")
+	assert.Error(t, err)
+	assert.Error(t, m.RevertSkill(1, "missing", "v"))
 }

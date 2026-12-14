@@ -1,7 +1,6 @@
 package selfimprove
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -38,11 +37,11 @@ func Root() string {
 }
 
 func suggestionsDir() string { return filepath.Join(Root(), "suggestions") }
-func draftsDir() string      { return filepath.Join(Root(), "drafts") }
 func stateFile() string      { return filepath.Join(Root(), "state.json") }
 
-// EnsureDirs 创建根、建议、草稿三个目录。三处都要建：建议与草稿由不同
-// 入口写入，任何一个缺失都会让对应的写入在启动后第一次落空。
+// EnsureDirs 创建根、建议、进度、记忆、技能四个目录。它们由不同入口写入
+// （建议与记忆来自夜间整理，技能来自应用器），任何一个缺失都会让对应的写入
+// 在启动后第一次落空。
 func EnsureDirs() error {
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -50,7 +49,7 @@ func EnsureDirs() error {
 	if root == "" {
 		return errors.New("selfimprove: data dir not resolved")
 	}
-	for _, d := range []string{root, suggestionsDir(), draftsDir()} {
+	for _, d := range []string{root, suggestionsDir(), processedDir(), memoryDir(), ManagedSkillsRoot()} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return fmt.Errorf("selfimprove: create %s: %w", d, err)
 		}
@@ -96,21 +95,27 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		discardTemp(f, tmp)
 		return err
 	}
 	// Sync 后再 rename：否则断电后可能看到新名字指向空内容。
 	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		discardTemp(f, tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// discardTemp closes and removes a half-written temp file after a failed write.
+// The close/remove errors are irrelevant: the caller already has the real error
+// and is about to return it.
+func discardTemp(f *os.File, tmp string) {
+	_ = f.Close()
+	_ = os.Remove(tmp)
 }
 
 // SaveSuggestion 全量覆盖写入一条建议（调用方负责带上 id）。
@@ -270,95 +275,6 @@ func RecoverWriting() error {
 		}
 	}
 	return nil
-}
-
-func draftDirFor(projectID int64) string {
-	return filepath.Join(draftsDir(), fmt.Sprintf("p%d", projectID))
-}
-
-// AppendDraft 把一条草稿追加到当天的 jsonl。草稿是高频写入的原始材料，
-// 一条一个文件会让目录爆炸；jsonl 追加天然是"追加到末尾"的原子写（单次
-// 小写入），无需整文件重写。
-func AppendDraft(d Draft) error {
-	at := d.At
-	if at.IsZero() {
-		at = time.Now()
-		d.At = at
-	}
-	line, err := json.Marshal(d)
-	if err != nil {
-		return fmt.Errorf("selfimprove: encode draft: %w", err)
-	}
-	dir := draftDirFor(d.ProjectID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("selfimprove: create draft dir: %w", err)
-	}
-	path := filepath.Join(dir, at.UTC().Format("2006-01-02")+".jsonl")
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
-	if err != nil {
-		return fmt.Errorf("selfimprove: open draft file: %w", err)
-	}
-	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("selfimprove: append draft: %w", err)
-	}
-	// 草稿可以重录，但一轮结束就丢了它意味着这轮对话从没发生过，因此这里
-	// 也 Sync；频率是一次回合一次，成本可接受。
-	return f.Sync()
-}
-
-// ReadDrafts 读取某项目 since 之后（含）的草稿，按时间升序。按文件名
-// （日期）先跳过明显过旧的文件，避免夜间任务把整个历史全扫一遍。坏行
-// 逐行跳过：jsonl 被截断时只该丢最后半行，不该丢整个文件。
-func ReadDrafts(projectID int64, since time.Time) ([]Draft, error) {
-	dir := draftDirFor(projectID)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("selfimprove: list drafts: %w", err)
-	}
-	sinceDay := since.UTC().Format("2006-01-02")
-	var out []Draft
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".jsonl") {
-			continue
-		}
-		// 文件名即当天日期，早于 since 所在日期的文件整天都在 since 之前。
-		if !since.IsZero() && name[:len(name)-len(".jsonl")] < sinceDay {
-			continue
-		}
-		f, err := os.Open(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		sc := bufio.NewScanner(f)
-		// 单行草稿可能含整段回复，默认 64KB 不够。
-		sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
-		for sc.Scan() {
-			line := sc.Bytes()
-			if len(strings.TrimSpace(string(line))) == 0 {
-				continue
-			}
-			var d Draft
-			if err := json.Unmarshal(line, &d); err != nil {
-				continue
-			}
-			if !since.IsZero() && d.At.Before(since) {
-				continue
-			}
-			out = append(out, d)
-		}
-		f.Close()
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
-	return out, nil
 }
 
 // SaveRunState 保存最近一次夜间任务的结果，供 UI 显示"上次跑成什么样"。

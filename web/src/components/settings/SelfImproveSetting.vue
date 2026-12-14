@@ -80,15 +80,15 @@
         @update:model-value="(v) => saveNumber('max_skill_writes', v)"
       />
       <SettingsItem
-        :label="t('settings.items.selfImproveMinDrafts')"
-        setting-key="self_improve.min_drafts"
+        :label="t('settings.items.selfImproveMaxSessions')"
+        setting-key="self_improve.max_sessions_per_run"
         type="number"
-        :model-value="cfg.min_drafts"
+        :model-value="cfg.max_sessions_per_run"
         :min="1"
-        :max="100"
+        :max="200"
         :disabled="saving"
-        :description="t('settings.items.selfImproveMinDraftsDesc')"
-        @update:model-value="(v) => saveNumber('min_drafts', v)"
+        :description="t('settings.items.selfImproveMaxSessionsDesc')"
+        @update:model-value="(v) => saveNumber('max_sessions_per_run', v)"
       />
       <SettingsItem
         :label="t('settings.items.selfImproveMaxDuration')"
@@ -112,15 +112,6 @@
         :disabled="saving"
         :description="t('settings.items.selfImproveAllowCreateDesc')"
         @update:model-value="(v) => save('allow_create_skill', !!v)"
-      />
-      <SettingsItem
-        :label="t('settings.items.selfImproveAllowEditAgents')"
-        setting-key="self_improve.allow_edit_agents_md"
-        type="switch"
-        :model-value="cfg.allow_edit_agents_md"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveAllowEditAgentsDesc')"
-        @update:model-value="(v) => save('allow_edit_agents_md', !!v)"
       />
       <SettingsItem
         :label="t('settings.items.selfImproveAllowCross')"
@@ -150,6 +141,52 @@
         :disabled="saving"
         :description="t('settings.items.selfImprovePromoteMinDesc')"
         @update:model-value="(v) => saveNumber('promote_min_projects', v)"
+      />
+    </SettingsCard>
+
+    <!-- 记忆：会随每轮提示词发给模型，注入上限是硬约束，写清楚 -->
+    <SettingsCard :title="t('settings.items.selfImproveMemorySection')">
+      <SettingsItem
+        :label="t('settings.items.selfImproveMemoryInject')"
+        setting-key="self_improve.memory_inject_enabled"
+        type="switch"
+        :model-value="cfg.memory_inject_enabled"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveMemoryInjectDesc')"
+        @update:model-value="(v) => save('memory_inject_enabled', !!v)"
+      />
+      <SettingsItem
+        :label="t('settings.items.selfImproveMemoryLimit')"
+        setting-key="self_improve.memory_inject_limit"
+        type="number"
+        :model-value="cfg.memory_inject_limit"
+        :min="100"
+        :max="20000"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveMemoryLimitDesc')"
+        @update:model-value="(v) => saveNumber('memory_inject_limit', v)"
+      />
+      <SettingsItem
+        :label="t('settings.items.selfImproveMemoryMaxEntries')"
+        setting-key="self_improve.memory_max_entries"
+        type="number"
+        :model-value="cfg.memory_max_entries"
+        :min="10"
+        :max="1000"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveMemoryMaxEntriesDesc')"
+        @update:model-value="(v) => saveNumber('memory_max_entries', v)"
+      />
+      <SettingsItem
+        :label="t('settings.items.selfImproveMemoryCheckupDays')"
+        setting-key="self_improve.memory_checkup_days"
+        type="number"
+        :model-value="cfg.memory_checkup_days"
+        :min="1"
+        :max="90"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveMemoryCheckupDaysDesc')"
+        @update:model-value="(v) => saveNumber('memory_checkup_days', v)"
       />
     </SettingsCard>
 
@@ -297,9 +334,8 @@ const DEFAULTS: Block = {
   model: '',
   max_input_tokens: 0,
   max_skill_writes: 5,
-  min_drafts: 3,
+  max_sessions_per_run: 20,
   allow_create_skill: false,
-  allow_edit_agents_md: false,
   allow_cross_project: false,
   allow_promote_global: false,
   promote_min_projects: 2,
@@ -310,6 +346,10 @@ const DEFAULTS: Block = {
   history_keep_versions: 20,
   history_keep_days: 30,
   rejected_keep: 200,
+  memory_inject_enabled: true,
+  memory_inject_limit: 1500,
+  memory_max_entries: 100,
+  memory_checkup_days: 7,
 }
 
 /** Local copy of the block; the row controls bind here, saves go back to the server. */

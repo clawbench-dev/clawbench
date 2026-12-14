@@ -15,11 +15,19 @@ import (
 // It implements the same unexported interface AskAboutContext looks for, which
 // is the point: the test exercises the real apply path, not a bypass.
 type fakeSummarizer struct {
-	reply string
+	reply   string
+	err     error
+	context string
+	calls   int
 }
 
 func (f *fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
-func (f *fakeSummarizer) DoAskPass(context.Context, string, string, string, int) (string, error) {
+func (f *fakeSummarizer) DoAskPass(_ context.Context, _, contextBlock, _ string, _ int) (string, error) {
+	f.calls++
+	f.context = contextBlock
+	if f.err != nil {
+		return "", f.err
+	}
 	return f.reply, nil
 }
 

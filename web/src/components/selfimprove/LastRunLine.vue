@@ -43,7 +43,12 @@ const line = computed<Line | null>(() => {
   return {
     tone: 'ok',
     icon: CheckCircle2,
-    text: t('selfImprove.lastRun.ok', { at: formatDateTime(run.at as string), n: run.suggestions }),
+    // 「处理了 N 个归档会话，提出 M 条」(design 10). The session count is
+    // absent on records written before the per-session pass; fall back to the
+    // old wording rather than printing a fake 0.
+    text: typeof run.sessions === 'number'
+      ? t('selfImprove.lastRun.done', { n: run.sessions, m: run.suggestions })
+      : t('selfImprove.lastRun.ok', { at: formatDateTime(run.at as string), n: run.suggestions }),
     status: 'ok',
   }
 })

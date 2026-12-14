@@ -13,15 +13,72 @@ export type DecisionKind = 'accept' | 'reject' | 'unreject' | 'delete' | 'cancel
 export type RunStatus = 'ok' | 'failed' | 'running' | 'never'
 export type VersionKind = 'apply' | 'revert' | 'manual'
 
+/**
+ * What a suggestion produces: a memory ("what is true") or a skill edit ("how
+ * to do something") — design 3.1. Older records predate the field; the panel
+ * treats a missing value as "skill" so they keep rendering unchanged.
+ */
+export type SuggestionType = 'skill' | 'memory'
+
+/**
+ * How a memory suggestion acts on the store — design 8.1. It is shown as its
+ * own badge because a revise/merge read as "new" otherwise (design 8.10).
+ */
+export type MemoryAction = 'add' | 'revise' | 'merge' | 'promote' | 'archive'
+
+export type MemoryScope = 'global' | 'project'
+export type MemoryKind = 'preference' | 'fact' | 'environment'
+export type MemoryStatus = 'pending' | 'agreed' | 'applied' | 'superseded' | 'deleted'
+
+/**
+ * One "where it was confirmed" pointer (design 7.2). Field names are
+ * snake_case on the wire because they live in the memory file, which the user
+ * may read by hand — `internal/selfimprove/memory_store.go` owns that shape.
+ */
+export interface MemorySource {
+  session_id: string
+  message_id: number
+  quote: string
+  at?: string
+  /** False when the session (or message) is gone; the UI then offers no jump. */
+  sessionExists?: boolean
+}
+
+/** The memory payload of a suggestion (mirrors `MemoryProposal`). */
+export interface MemoryProposal {
+  kind: MemoryKind
+  subject: string
+  content: string
+}
+
 export interface Suggestion {
   id: string
   projectId: number
   scope: SuggestionScope
+  /** Defaults to `skill` on the wire for pre-memory records. */
+  type?: SuggestionType
+  /** Defaults to `add` on the wire. */
+  action?: MemoryAction
   skill: string
   section: string
   problem: string
   desired: string
+  /** Shown verbatim in the 「依据」 section (may quote several messages). */
   evidence: string
+  /** Memory suggestions only: what to write (kind / subject / sentence). */
+  memory?: MemoryProposal
+  /** Memory suggestions only: the message it was learned from. */
+  memorySource?: MemorySource
+  /** The existing entry a revise touches ("" for an add). */
+  memoryId?: string
+  /** Revise/merge/promote: the entry being replaced, so the card can show 旧 → 新. */
+  replaces?: MemoryEntry
+  /** Merge only: the entry whose content survives. */
+  memoryKeep?: string
+  /** Merge only: the entries folded into `memoryKeep`. */
+  memoryDrop?: string[]
+  /** Skill suggestions: every message the evidence points at (design 10). */
+  sources?: MemorySource[]
   confidence: SuggestionConfidence
   status: SuggestionStatus
   rejectReason?: string
@@ -39,6 +96,63 @@ export interface LastRun {
   applied: number
   error?: string
   durationMs?: number
+  /** Archived/soft-deleted sessions this pass read (design 6.7). */
+  sessions?: number
+  /** Sessions that failed and were skipped; the pass still counts as ok. */
+  failedSessions?: number
+  /** How many of `suggestions` were memories. */
+  memories?: number
+}
+
+/** One stored memory entry (design 7.2, `MemoryEntry` in memory_store.go). */
+export interface MemoryEntry {
+  id: string
+  scope: MemoryScope
+  project_id?: number
+  kind: MemoryKind
+  /** Stable short topic; same scope + same subject = same entry. */
+  subject: string
+  content: string
+  sources: MemorySource[]
+  confidence: SuggestionConfidence
+  status: MemoryStatus
+  version: number
+  confirmed_count: number
+  last_confirmed_at?: string | null
+  merged_into?: string
+  archived_at?: string | null
+  created_at: string
+  updated_at: string
+  applied_at?: string | null
+}
+
+/** Live = injected: applied, not merged, not archived (design 7.6). */
+export function isLiveMemory(e: MemoryEntry): boolean {
+  return e.status === 'applied' && !e.merged_into && !e.archived_at
+}
+
+/** Counts for one scope in the checkup report (`MemoryCounts` in Go). */
+export interface MemoryCounts {
+  total: number
+  /** Injected right now. */
+  live: number
+  pending: number
+  merged: number
+  archived: number
+  stale: number
+}
+
+/**
+ * The weekly checkup (design 8.8). It is advisory only: the lists are the
+ * entries themselves, shown as "这些可以整理一下", nothing is changed.
+ */
+export interface MemoryCheckup {
+  at?: string | null
+  global?: MemoryCounts
+  project?: MemoryCounts
+  stale?: MemoryEntry[]
+  mergeHints?: { subject: string; ids: string[]; reason: string }[]
+  promoteHints?: { subject: string; projectId: number; ids: string[]; reason: string }[]
 }
 
 export interface SelfImproveStatus {
@@ -52,6 +166,19 @@ export interface SelfImproveStatus {
   model?: string
   managedSkills: number
   nextRunAt?: string | null
+  /** Pending split by type, so the type filter can show its own numbers. */
+  pendingMemory?: number
+  pendingSkill?: number
+  /** Live (injected) memory entries right now: global + this project. */
+  memories?: number
+}
+
+/** Result of a manual 「现在处理一遍」: what the run that just finished did. */
+export interface RunNowResult {
+  /** The run's final state. */
+  run: LastRun
+  /** Suggestions created by this run (0 ⇒ "nothing new"). */
+  added: number
 }
 
 export interface HistoryVersion {

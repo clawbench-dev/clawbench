@@ -1,0 +1,651 @@
+package selfimprove
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Memory entries are the "what is true" half of the loop: user preferences,
+// fixed project facts, and environment capabilities. They are injected into
+// every system prompt, so they must stay few and exact.
+//
+// Storage (design 7.12):
+//
+//	{DataDir}/self-improve/memory/global.json
+//	{DataDir}/self-improve/memory/p<id>.json
+//	{DataDir}/self-improve/memory/global.md   (human-readable render)
+//	{DataDir}/self-improve/memory/p<id>.md
+
+// MemoryKind is one of the three kinds from design 7.1.
+type MemoryKind string
+
+const (
+	MemoryPreference  MemoryKind = "preference"
+	MemoryFact        MemoryKind = "fact"
+	MemoryEnvironment MemoryKind = "environment"
+)
+
+// MemoryStatus mirrors the skill suggestion lifecycle, with "superseded" for
+// an entry replaced by a newer one and "deleted" for a user removal.
+type MemoryStatus string
+
+const (
+	MemoryPending    MemoryStatus = "pending"
+	MemoryAgreed     MemoryStatus = "agreed"
+	MemoryWriting    MemoryStatus = "writing"
+	MemoryApplied    MemoryStatus = "applied"
+	MemorySuperseded MemoryStatus = "superseded"
+	MemoryDeleted    MemoryStatus = "deleted"
+)
+
+// MemoryAction is what applying a pending memory suggestion will do.
+type MemoryAction string
+
+const (
+	MemoryActionAdd     MemoryAction = "add"
+	MemoryActionRevise  MemoryAction = "revise"
+	MemoryActionMerge   MemoryAction = "merge"
+	MemoryActionPromote MemoryAction = "promote"
+)
+
+// MemorySource points at the message a memory was learned from.
+type MemorySource struct {
+	SessionID string    `json:"session_id"`
+	MessageID int64     `json:"message_id"`
+	Quote     string    `json:"quote"`
+	At        time.Time `json:"at"`
+}
+
+// MemoryEntry is one stored memory (design 7.2).
+type MemoryEntry struct {
+	ID        string     `json:"id"`
+	Scope     Scope      `json:"scope"`
+	ProjectID int64      `json:"project_id,omitempty"`
+	Kind      MemoryKind `json:"kind"`
+	// Subject is a stable short topic. Same scope + same subject = same entry;
+	// a new statement replaces the old one (design 7.3).
+	Subject    string         `json:"subject"`
+	Content    string         `json:"content"`
+	Sources    []MemorySource `json:"sources"`
+	Confidence Confidence     `json:"confidence"`
+	// Status is "applied" for live entries; pending entries live in the
+	// suggestion queue, not here.
+	Status MemoryStatus `json:"status"`
+	// Version increments on every content change.
+	Version         int        `json:"version"`
+	ConfirmedCount  int        `json:"confirmed_count"`
+	LastConfirmedAt *time.Time `json:"last_confirmed_at,omitempty"`
+	MergedInto      string     `json:"merged_into,omitempty"`
+	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	AppliedAt       *time.Time `json:"applied_at,omitempty"`
+}
+
+// Archived reports whether the entry has left injection.
+func (e MemoryEntry) Archived() bool { return e.ArchivedAt != nil }
+
+// Live reports whether the entry participates in injection: applied, not
+// merged, not archived.
+func (e MemoryEntry) Live() bool {
+	return e.Status == MemoryApplied && e.MergedInto == "" && e.ArchivedAt == nil
+}
+
+// StaleBefore reports whether the entry has not been confirmed since cutoff
+// (design 8.5: 90 days without confirmation = "久未确认", shown, not touched).
+func (e MemoryEntry) StaleBefore(cutoff time.Time) bool {
+	at := e.CreatedAt
+	if e.LastConfirmedAt != nil {
+		at = *e.LastConfirmedAt
+	}
+	return at.Before(cutoff)
+}
+
+// ErrMemoryNotFound is returned by the entry-level operations when no entry
+// with that id exists in the scope. The route layer maps it to 404; a bare
+// string comparison would break the day the message changes.
+var ErrMemoryNotFound = errors.New("selfimprove: memory not found")
+
+var memoryMu sync.RWMutex
+
+func memoryDir() string { return filepath.Join(Root(), "memory") }
+
+// scopeOf turns a suggestion's (scope, projectId) pair into the project id the
+// memory store keys on: global entries always live under 0.
+func scopeOf(scope Scope, projectID int64) int64 {
+	if scope == ScopeGlobal {
+		return 0
+	}
+	return projectID
+}
+
+func memoryFile(scope Scope, projectID int64) (string, error) {
+	if Root() == "" {
+		return "", errors.New("selfimprove: data dir not resolved")
+	}
+	if scope == ScopeGlobal {
+		return filepath.Join(memoryDir(), "global.json"), nil
+	}
+	if projectID <= 0 {
+		return "", fmt.Errorf("selfimprove: project memory needs a project id")
+	}
+	return filepath.Join(memoryDir(), fmt.Sprintf("p%d.json", projectID)), nil
+}
+
+// loadMemoryLocked reads one scope's entries. Missing file = empty list.
+func loadMemoryLocked(scope Scope, projectID int64) ([]MemoryEntry, error) {
+	path, err := memoryFile(scope, projectID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("selfimprove: read memory: %w", err)
+	}
+	var list []MemoryEntry
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, fmt.Errorf("selfimprove: decode memory %s: %w", path, err)
+	}
+	return list, nil
+}
+
+// saveMemoryLocked writes entries and refreshes the .md mirror. Caller holds
+// memoryMu for writing (and storeMu where a snapshot is involved).
+func saveMemoryLocked(scope Scope, projectID int64, list []MemoryEntry) error {
+	path, err := memoryFile(scope, projectID)
+	if err != nil {
+		return err
+	}
+	if list == nil {
+		list = []MemoryEntry{}
+	}
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return fmt.Errorf("selfimprove: encode memory: %w", err)
+	}
+	if err := writeFileAtomic(path, data); err != nil {
+		return err
+	}
+	md := renderMemoryMarkdown(list)
+	return writeFileAtomic(strings.TrimSuffix(path, ".json")+".md", []byte(md))
+}
+
+// ListMemory returns one scope's entries (all statuses). projectID is ignored
+// for global.
+func ListMemory(scope Scope, projectID int64) ([]MemoryEntry, error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	return loadMemoryLocked(scope, projectID)
+}
+
+// ListLiveMemory returns the injectable entries for a project: globals plus the
+// project's own, applied and neither merged nor archived.
+func ListLiveMemory(projectID int64) (global, project []MemoryEntry) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	g, _ := loadMemoryLocked(ScopeGlobal, 0)
+	for _, e := range g {
+		if e.Live() {
+			global = append(global, e)
+		}
+	}
+	if projectID > 0 {
+		p, _ := loadMemoryLocked(ScopeProject, projectID)
+		for _, e := range p {
+			if e.Live() {
+				project = append(project, e)
+			}
+		}
+	}
+	return global, project
+}
+
+// FindLiveBySubject returns the live entry in the same scope with the same
+// subject (case/space-insensitive), or false.
+func findLiveBySubject(list []MemoryEntry, subject string) (int, bool) {
+	key := subjectKey(subject)
+	for i, e := range list {
+		if !e.Archived() && e.MergedInto == "" && e.Status == MemoryApplied && subjectKey(e.Subject) == key {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+func subjectKey(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+}
+
+func fallbackMemoryID(now time.Time) string {
+	return fmt.Sprintf("mem-%s-%04x", now.Format("20060102"), now.Nanosecond()%0x10000)
+}
+
+// UpsertMemory writes one entry into its scope. Same subject replaces (old
+// version recorded through replaced), different subject appends; the write is
+// preceded by a snapshot of the scope. It returns the stored entry and the
+// previous content when this was a replacement.
+//
+// Caller must NOT hold memoryMu or storeMu.
+func UpsertMemory(entry MemoryEntry, now time.Time) (stored MemoryEntry, replaced *MemoryEntry, err error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	return upsertMemoryLocked(entry, now)
+}
+
+// upsertMemoryLocked is UpsertMemory for callers already holding memoryMu.
+func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, replaced *MemoryEntry, err error) {
+	if entry.Subject == "" || entry.Content == "" {
+		return MemoryEntry{}, nil, errors.New("selfimprove: memory subject and content are required")
+	}
+	if len(entry.Sources) == 0 {
+		return MemoryEntry{}, nil, errors.New("selfimprove: memory needs at least one source")
+	}
+	if entry.Kind == "" {
+		entry.Kind = MemoryFact
+	}
+	entry.Status = MemoryApplied
+	if entry.ID == "" {
+		entry.ID = NewMemoryID(now)
+	}
+	if entry.Confidence == "" {
+		entry.Confidence = ConfidenceFact
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = now
+	}
+	entry.UpdatedAt = now
+	applied := now
+	entry.AppliedAt = &applied
+
+	list, err := loadMemoryLocked(entry.Scope, entry.ProjectID)
+	if err != nil {
+		return MemoryEntry{}, nil, err
+	}
+	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list, "应用记忆", "apply", ""); err != nil {
+		return MemoryEntry{}, nil, err
+	}
+
+	if i, ok := findLiveBySubject(list, entry.Subject); ok {
+		old := list[i]
+		prev := old
+		entry.ID = old.ID
+		entry.CreatedAt = old.CreatedAt
+		entry.Version = old.Version + 1
+		entry.ConfirmedCount = old.ConfirmedCount
+		entry.LastConfirmedAt = old.LastConfirmedAt
+		// Keep prior sources; the new evidence is appended.
+		entry.Sources = append(append([]MemorySource{}, old.Sources...), entry.Sources...)
+		list[i] = entry
+		replaced = &prev
+	} else {
+		if entry.Version == 0 {
+			entry.Version = 1
+		}
+		list = append(list, entry)
+	}
+	if err := saveMemoryLocked(entry.Scope, entry.ProjectID, list); err != nil {
+		return MemoryEntry{}, nil, err
+	}
+	return entry, replaced, nil
+}
+
+// RedactMemoryText drops a candidate whose text carries a secret or personal
+// identifier (design 7.9). The server applies this again after the model: a
+// model can quote a key back at us even though the prompt forbade it. The
+// returned reason names the pattern that matched, for the log.
+func RedactMemoryText(s string) (reason string, hit bool) {
+	for _, p := range sensitivePatterns {
+		if p.re.MatchString(s) {
+			return p.name, true
+		}
+	}
+	return "", false
+}
+
+// MergeMemory marks the loser entries as merged into winner. Used only after a
+// user-approved merge suggestion.
+func MergeMemory(scope Scope, projectID int64, winnerID string, loserIDs []string, now time.Time) error {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	return mergeMemoryLocked(scope, projectID, winnerID, loserIDs, now)
+}
+
+// mergeMemoryLocked is MergeMemory for callers already holding memoryMu.
+func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs []string, now time.Time) error {
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return err
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "合并记忆", "merge", ""); err != nil {
+		return err
+	}
+	win := false
+	for _, e := range list {
+		if e.ID == winnerID && e.ArchivedAt == nil {
+			win = true
+		}
+	}
+	if !win {
+		return errors.New("selfimprove: merge target not found")
+	}
+	losers := make(map[string]bool, len(loserIDs))
+	for _, id := range loserIDs {
+		losers[id] = true
+	}
+	for i := range list {
+		if losers[list[i].ID] && list[i].ID != winnerID {
+			list[i].MergedInto = winnerID
+			list[i].UpdatedAt = now
+		}
+	}
+	return saveMemoryLocked(scope, projectID, list)
+}
+
+// ArchiveMemory takes one entry out of injection. Archiving is not deletion:
+// the entry stays in the list and can be restored.
+func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return err
+	}
+	idx := -1
+	for i := range list {
+		if list[i].ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return ErrMemoryNotFound
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "归档记忆", "archive", ""); err != nil {
+		return err
+	}
+	at := now
+	list[idx].ArchivedAt = &at
+	list[idx].UpdatedAt = now
+	list[idx].Status = MemoryDeleted
+	return saveMemoryLocked(scope, projectID, list)
+}
+
+// RestoreMemory undoes an archive.
+func RestoreMemory(scope Scope, projectID int64, id string, now time.Time) error {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			list[i].ArchivedAt = nil
+			list[i].Status = MemoryApplied
+			list[i].UpdatedAt = now
+			return saveMemoryLocked(scope, projectID, list)
+		}
+	}
+	return ErrMemoryNotFound
+}
+
+// EditMemory is the user's manual change of content (or subject). It always
+// goes through history so it can be reverted.
+func EditMemory(scope Scope, projectID int64, id, subject, content string, now time.Time) (MemoryEntry, error) {
+	subject = strings.TrimSpace(subject)
+	content = strings.TrimSpace(content)
+	if subject == "" || content == "" {
+		return MemoryEntry{}, errors.New("selfimprove: subject and content cannot be empty")
+	}
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return MemoryEntry{}, err
+	}
+	idx := -1
+	for i := range list {
+		if list[i].ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return MemoryEntry{}, ErrMemoryNotFound
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "手动修改", "manual", ""); err != nil {
+		return MemoryEntry{}, err
+	}
+	list[idx].Subject = subject
+	list[idx].Content = content
+	list[idx].Version++
+	list[idx].UpdatedAt = now
+	if err := saveMemoryLocked(scope, projectID, list); err != nil {
+		return MemoryEntry{}, err
+	}
+	return list[idx], nil
+}
+
+// RevertMemoryScope restores a whole scope to a snapshot version. It is the
+// v1 rollback granularity (design 7.7): whole scope, not one entry.
+func RevertMemoryScope(scope Scope, projectID int64, versionID string, now time.Time) error {
+	entries, err := ReadMemoryVersion(scope, projectID, versionID)
+	if err != nil {
+		return err
+	}
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	current, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return err
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, current, "回退前自动保存", "revert-backup", ""); err != nil {
+		return err
+	}
+	_ = now
+	return saveMemoryLocked(scope, projectID, entries)
+}
+
+// NewMemoryID builds a memory id from the date plus 4 hex chars, matching the
+// design's "mem-20261214-1a2b" shape. It is an identifier, not a hash of
+// anything secret: the suffix just has to differ between calls in one day.
+func NewMemoryID(now time.Time) string {
+	b := make([]byte, 2)
+	if _, err := rand.Read(b); err != nil {
+		// The random source being unavailable is the only reason to fall back.
+		return fallbackMemoryID(now)
+	}
+	return "mem-" + now.Format("20060102") + "-" + hex.EncodeToString(b)
+}
+
+// MemoryCounts is the per-scope statistics the checkup reports.
+type MemoryCounts struct {
+	Total    int `json:"total"`
+	Live     int `json:"live"`
+	Pending  int `json:"pending"`
+	Merged   int `json:"merged"`
+	Archived int `json:"archived"`
+	Stale    int `json:"stale"`
+}
+
+// CountMemory stats one scope.
+func CountMemory(scope Scope, projectID int64, staleBefore time.Time) MemoryCounts {
+	list, _ := ListMemory(scope, projectID)
+	var c MemoryCounts
+	for _, e := range list {
+		c.Total++
+		switch {
+		case e.MergedInto != "":
+			c.Merged++
+		case e.ArchivedAt != nil:
+			c.Archived++
+		case e.Status == MemoryPending:
+			c.Pending++
+		case e.Status == MemoryApplied:
+			c.Live++
+			if e.StaleBefore(staleBefore) {
+				c.Stale++
+			}
+		}
+	}
+	return c
+}
+
+// sortedByInjectOrder is the injection ordering: preference > fact >
+// environment; within a kind, newest confirmation first, then most confirmed.
+func sortedByInjectOrder(list []MemoryEntry) []MemoryEntry {
+	rank := func(k MemoryKind) int {
+		switch k {
+		case MemoryPreference:
+			return 0
+		case MemoryFact:
+			return 1
+		default:
+			return 2
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		ri, rj := rank(list[i].Kind), rank(list[j].Kind)
+		if ri != rj {
+			return ri < rj
+		}
+		ti, tj := confirmedAt(list[i]), confirmedAt(list[j])
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return list[i].ConfirmedCount > list[j].ConfirmedCount
+	})
+	return list
+}
+
+func confirmedAt(e MemoryEntry) time.Time {
+	if e.LastConfirmedAt != nil {
+		return *e.LastConfirmedAt
+	}
+	return e.CreatedAt
+}
+
+func kindLabel(k MemoryKind) string {
+	switch k {
+	case MemoryPreference:
+		return "偏好"
+	case MemoryFact:
+		return "事实"
+	default:
+		return "环境"
+	}
+}
+
+// RenderMemorySection renders the two scopes into an injectable block.
+//
+// Rules (design 7.6): only live entries; each scope capped at limit runes,
+// dropping whole lines from the end (never half a line); preferences are
+// dropped last, so a non-preference line is preferred for eviction.
+// limit <= 0 falls back to the configured limit; both 0 means "no cap" only
+// when explicitly unlimited is impossible, so we use the config default.
+func RenderMemorySection(global, project []MemoryEntry, limit int) string {
+	g, p := fitMemoryLines(global, limit), fitMemoryLines(project, limit)
+	if len(g) == 0 && len(p) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## 已确认的记忆（直接遵守）\n\n")
+	if len(g) > 0 {
+		b.WriteString("### 全局\n")
+		for _, l := range g {
+			b.WriteString(l)
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+	if len(p) > 0 {
+		b.WriteString("### 本项目\n")
+		for _, l := range p {
+			b.WriteString(l)
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// fitMemoryLines renders entries in inject order and drops whole lines from the
+// end until the block fits within limit runes. Non-preferences are evicted
+// first: within the same kind the order is already "weakest last", but a
+// preference that ranks after a fact must still survive a fact.
+func fitMemoryLines(entries []MemoryEntry, limit int) []string {
+	ordered := sortedByInjectOrder(liveOnly(entries))
+	if len(ordered) == 0 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 1500
+	}
+	lines := make([]string, len(ordered))
+	total := 0
+	for i, e := range ordered {
+		lines[i] = "- [" + kindLabel(e.Kind) + "] " + strings.TrimSpace(e.Content)
+		total += len([]rune(lines[i])) + 1
+	}
+	// Evict from the end; preferences only once nothing else is left. Both
+	// slices are edited in step so "kind" stays aligned with "line".
+	for total > limit {
+		drop := -1
+		for i := len(lines) - 1; i >= 0; i-- {
+			if ordered[i].Kind != MemoryPreference {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			drop = len(lines) - 1
+		}
+		total -= len([]rune(lines[drop])) + 1
+		lines = append(lines[:drop], lines[drop+1:]...)
+		ordered = append(ordered[:drop], ordered[drop+1:]...)
+	}
+	return lines
+}
+
+// renderMemoryMarkdown is the human-readable mirror of one scope file.
+func renderMemoryMarkdown(list []MemoryEntry) string {
+	var b strings.Builder
+	b.WriteString("# 记忆\n\n")
+	if len(list) == 0 {
+		b.WriteString("（暂无）\n")
+		return b.String()
+	}
+	for _, e := range sortedByInjectOrder(liveOnly(list)) {
+		b.WriteString("- [")
+		b.WriteString(kindLabel(e.Kind))
+		b.WriteString("] **")
+		b.WriteString(e.Subject)
+		b.WriteString("**：")
+		b.WriteString(e.Content)
+		if e.ConfirmedCount > 0 {
+			fmt.Fprintf(&b, "（确认 %d 次）", e.ConfirmedCount)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func liveOnly(list []MemoryEntry) []MemoryEntry {
+	out := make([]MemoryEntry, 0, len(list))
+	for _, e := range list {
+		if e.Live() {
+			out = append(out, e)
+		}
+	}
+	return out
+}

@@ -13327,7 +13327,8 @@ paths:
   /api/self-improve/run:
     post:
       tags: [SelfImprove]
-      summary: 立刻跑一次整理（后台执行，轮询 status）
+      summary: 处理当前项目的待处理会话（后台执行，轮询 status）
+      description: 读取已归档 / 已软删除的单聊会话，逐个交给整理模型产出记忆与技能建议；结果一律先待审。
       operationId: selfImproveRun
       requestBody:
         content:
@@ -13412,6 +13413,96 @@ paths:
       responses:
         "200":
           description: 托管技能
+  /api/self-improve/memory:
+    get:
+      tags: [SelfImprove]
+      summary: 已确认的记忆（全局 + 当前项目，含归档可恢复的）
+      operationId: selfImproveMemory
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          description: 项目路径；缺省时取 clawbench_project cookie
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "两份列表，形如 {global: [...], project: [...]}"
+  /api/self-improve/memory/checkup:
+    get:
+      tags: [SelfImprove]
+      summary: 记忆体检（只出提示，不改内容）
+      description: 返回久未确认（stale）、可合并（mergeHints）、可升全局（promoteHints）三类提示与两个作用域的计数。
+      operationId: selfImproveMemoryCheckup
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 形如 {at, global, project, projectId, stale, mergeHints, promoteHints}
+  /api/self-improve/memory/{id}:
+    patch:
+      tags: [SelfImprove]
+      summary: 手动改一条记忆的内容或主题
+      operationId: selfImproveUpdateMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                  description: 一句陈述；为空会被拒绝
+                subject:
+                  type: string
+                  description: 可选；缺省保留原主题
+      responses:
+        "200":
+          description: 修改后的记忆条目
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 内容或主题为空
+    delete:
+      tags: [SelfImprove]
+      summary: 归档一条记忆（移出注入，可恢复）
+      operationId: selfImproveDeleteMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已归档
+        "404":
+          description: 这条记忆不存在
 
 components:
   securitySchemes:

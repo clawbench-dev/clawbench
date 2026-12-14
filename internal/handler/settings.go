@@ -574,9 +574,7 @@ type configSelfImprove struct {
 	Model               string `json:"model"`
 	MaxInputTokens      int    `json:"max_input_tokens"`
 	MaxSkillWrites      int    `json:"max_skill_writes"`
-	MinDrafts           int    `json:"min_drafts"`
 	AllowCreateSkill    bool   `json:"allow_create_skill"`
-	AllowEditAgentsMD   bool   `json:"allow_edit_agents_md"`
 	AllowCrossProject   bool   `json:"allow_cross_project"`
 	AllowPromoteGlobal  bool   `json:"allow_promote_global"`
 	PromoteMinProjects  int    `json:"promote_min_projects"`
@@ -587,6 +585,11 @@ type configSelfImprove struct {
 	HistoryKeepVersions int    `json:"history_keep_versions"`
 	HistoryKeepDays     int    `json:"history_keep_days"`
 	RejectedKeep        int    `json:"rejected_keep"`
+	MaxSessionsPerRun   int    `json:"max_sessions_per_run"`
+	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
+	MemoryInjectLimit   int    `json:"memory_inject_limit"`
+	MemoryMaxEntries    int    `json:"memory_max_entries"`
+	MemoryCheckupDays   int    `json:"memory_checkup_days"`
 }
 
 type configShellEnv struct {
@@ -1892,9 +1895,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			Model:               cfg.SelfImprove.Model,
 			MaxInputTokens:      cfg.SelfImprove.MaxInputTokens,
 			MaxSkillWrites:      cfg.SelfImprove.MaxSkillWrites,
-			MinDrafts:           cfg.SelfImprove.MinDrafts,
 			AllowCreateSkill:    cfg.SelfImprove.AllowCreateSkill,
-			AllowEditAgentsMD:   cfg.SelfImprove.AllowEditAgentsMD,
 			AllowCrossProject:   cfg.SelfImprove.AllowCrossProject,
 			AllowPromoteGlobal:  cfg.SelfImprove.AllowPromoteGlobal,
 			PromoteMinProjects:  cfg.SelfImprove.PromoteMinProjects,
@@ -1905,6 +1906,11 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			HistoryKeepVersions: cfg.SelfImprove.HistoryKeepVersions,
 			HistoryKeepDays:     cfg.SelfImprove.HistoryKeepDays,
 			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
+			MaxSessionsPerRun:   cfg.SelfImprove.MaxSessionsPerRun,
+			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
+			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
+			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
+			MemoryCheckupDays:   cfg.SelfImprove.MemoryCheckupDays,
 		},
 	}
 

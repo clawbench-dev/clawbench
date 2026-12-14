@@ -220,3 +220,126 @@ func Revert(scope Scope, projectID int64, skillName, versionID string) (Version,
 		model.ConfigInstance.SelfImprove.HistoryKeepDays)
 	return v, nil
 }
+
+// Memory snapshots reuse the same directory tree and diff as skills:
+//
+//	{DataDir}/self-improve/history/memory/global/<id>.json + <id>.meta.json
+//	{DataDir}/self-improve/history/memory/p<id>/<id>.json + <id>.meta.json
+//
+// A snapshot is the whole scope (a JSON array of entries), not one entry:
+// v1 rolls back per scope, so the unit of history must match the unit of
+// rollback. The sidecar stores the entry count as Summary and the action as
+// Kind so the history tab can reuse its timeline view.
+
+func memoryHistoryDir(scope Scope, projectID int64) string {
+	root := Root()
+	if root == "" {
+		return ""
+	}
+	base := filepath.Join(root, "history", "memory")
+	if scope == ScopeGlobal {
+		return filepath.Join(base, "global")
+	}
+	if projectID <= 0 {
+		return ""
+	}
+	return filepath.Join(base, fmt.Sprintf("p%d", projectID))
+}
+
+// memoryHistoryFile is the path of one memory snapshot's content file.
+func memoryHistoryFile(scope Scope, projectID int64, id string) (string, error) {
+	dir := memoryHistoryDir(scope, projectID)
+	if dir == "" {
+		return "", errors.New("memory history directory not available")
+	}
+	if id == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return "", errors.New("invalid version id")
+	}
+	return filepath.Join(dir, id+".json"), nil
+}
+
+// snapshotMemoryScopeLocked stores the scope's current entries. Caller holds
+// memoryMu (and that is enough: memory files are only written under it).
+func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry, summary, kind, suggestionID string) error {
+	dir := memoryHistoryDir(scope, projectID)
+	if dir == "" {
+		return errors.New("memory history directory not available")
+	}
+	now := time.Now()
+	v := Version{
+		ID:           NewID(now),
+		Skill:        "memory",
+		Scope:        scope,
+		ProjectID:    projectID,
+		At:           now,
+		Summary:      fmt.Sprintf("%s（%d 条）", strings.TrimSpace(summary), len(list)),
+		Kind:         kind,
+		SuggestionID: suggestionID,
+	}
+	if list == nil {
+		list = []MemoryEntry{}
+	}
+	content, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	meta, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, v.ID+".json"), content); err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, v.ID+".meta.json"), meta)
+}
+
+// ListMemoryVersions returns one scope's memory snapshots, newest first.
+func ListMemoryVersions(scope Scope, projectID int64) []Version {
+	dir := memoryHistoryDir(scope, projectID)
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]Version, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var v Version
+		if json.Unmarshal(data, &v) != nil || v.ID == "" {
+			continue
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At.Equal(out[j].At) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].At.After(out[j].At)
+	})
+	return out
+}
+
+// ReadMemoryVersion returns one snapshot's metadata and entries.
+func ReadMemoryVersion(scope Scope, projectID int64, id string) ([]MemoryEntry, error) {
+	path, err := memoryHistoryFile(scope, projectID, id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var list []MemoryEntry
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}

@@ -34,8 +34,15 @@ func Register() {
 			"GET /api/self-improve/history",
 			"GET /api/self-improve/history/",
 			"GET /api/self-improve/skills",
+			"GET /api/self-improve/memory",
+			// A subtree, so editing or archiving an entry (PATCH/DELETE) stays
+			// gated while the list and the checkup report stay readable.
+			"GET /api/self-improve/memory/",
 		},
 		Start: func(_ model.Config) {
+			// The database reader must be installed before the scheduler can
+			// fire a pass; without it the core package has no sessions to read.
+			InstallSource()
 			core.Default().RecoverWriting()
 			core.Default().Start()
 		},

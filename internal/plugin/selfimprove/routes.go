@@ -1,9 +1,11 @@
 package selfimprove
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"clawbench/internal/httpx"
 	"clawbench/internal/middleware"
@@ -22,6 +24,9 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/history", ServeHistory)
 	m.Auth("/api/self-improve/history/", ServeHistoryAction)
 	m.Auth("/api/self-improve/skills", ServeSkills)
+	m.Auth("/api/self-improve/memory", ServeMemory)
+	m.Auth("/api/self-improve/memory/checkup", ServeMemoryCheckup)
+	m.Auth("/api/self-improve/memory/", ServeMemoryAction)
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
@@ -137,8 +142,11 @@ func ServeApply(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"applied": applied, "failed": failed})
 }
 
-// ServeRun starts one pass in the background. The UI polls status; the call
-// itself returns immediately because a pass can take minutes.
+// ServeRun starts one pass in the background: a pass reads this project's
+// pending archived / soft-deleted sessions, one model call each, and turns them
+// into memory and skill suggestions (all pending until the user decides). The
+// UI polls status; the call itself returns immediately because a pass can take
+// minutes.
 func ServeRun(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
@@ -245,4 +253,156 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 		items = []core.ManagedSkill{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ServeMemory lists the confirmed memories for the memory tab: global first,
+// then the current project's.
+//
+// Every entry is returned, including archived ones and entries replaced by a
+// newer version: "delete" in the UI is an archive, so the list has to show what
+// can be restored. The client filters by status/archived_at.
+func ServeMemory(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	pid := projectID(r)
+	global, err := core.ListMemory(core.ScopeGlobal, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	project := []core.MemoryEntry{}
+	if pid > 0 {
+		project, err = core.ListMemory(core.ScopeProject, pid)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if global == nil {
+		global = []core.MemoryEntry{}
+	}
+	if project == nil {
+		project = []core.MemoryEntry{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
+}
+
+// ServeMemoryAction edits or archives one memory entry:
+//   - PATCH  /api/self-improve/memory/{id}  {"content":"...","subject":"..."}
+//   - DELETE /api/self-improve/memory/{id}
+//
+// Delete is an archive, not a purge (design 8.6): the entry leaves injection
+// and can be restored. An id that exists in neither scope answers 404.
+func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
+		return
+	}
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/"), "/")
+	if id == "" || strings.Contains(id, "/") {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	pid := projectID(r)
+	scope, projectIDForScope, current, ok, err := findMemory(id, pid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		return
+	}
+
+	now := time.Now()
+	if r.Method == http.MethodDelete {
+		if err := core.ArchiveMemory(scope, projectIDForScope, id, now); err != nil {
+			writeMemoryErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	var body struct {
+		Content string `json:"content"`
+		Subject string `json:"subject"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	// Subject is optional: the edit form only exposes the sentence. An empty
+	// subject keeps the current one so a content-only edit cannot silently
+	// create a second entry under a blank topic.
+	subject := strings.TrimSpace(body.Subject)
+	if subject == "" {
+		subject = current.Subject
+	}
+	updated, err := core.EditMemory(scope, projectIDForScope, id, subject, body.Content, now)
+	if err != nil {
+		writeMemoryErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// findMemory locates an entry id across the two scopes visible to this project.
+// The UI edits by id alone, not by scope, and an id is globally unique.
+func findMemory(id string, pid int64) (core.Scope, int64, core.MemoryEntry, bool, error) {
+	global, err := core.ListMemory(core.ScopeGlobal, 0)
+	if err != nil {
+		return "", 0, core.MemoryEntry{}, false, err
+	}
+	for _, e := range global {
+		if e.ID == id {
+			return core.ScopeGlobal, 0, e, true, nil
+		}
+	}
+	if pid > 0 {
+		project, err := core.ListMemory(core.ScopeProject, pid)
+		if err != nil {
+			return "", 0, core.MemoryEntry{}, false, err
+		}
+		for _, e := range project {
+			if e.ID == id {
+				return core.ScopeProject, pid, e, true, nil
+			}
+		}
+	}
+	return "", 0, core.MemoryEntry{}, false, nil
+}
+
+// writeMemoryErr maps a memory edit/archive failure: a vanished entry is 404
+// (the UI may be showing a list another tab changed), anything else — an empty
+// content or subject — is a client error the form should point at.
+func writeMemoryErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, core.ErrMemoryNotFound) {
+		writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		return
+	}
+	writeErr(w, http.StatusConflict, err.Error())
+}
+
+// ServeMemoryCheckup runs the weekly health report on demand: stale entries,
+// possible merges and possible global promotions, plus per-scope counts. It
+// only reports; nothing is changed.
+func ServeMemoryCheckup(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	rep, err := core.RunAndSaveCheckup(projectID(r), time.Now())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rep.Stale == nil {
+		rep.Stale = []core.MemoryEntry{}
+	}
+	if rep.MergeHints == nil {
+		rep.MergeHints = []core.MergeHint{}
+	}
+	if rep.PromoteHints == nil {
+		rep.PromoteHints = []core.PromoteHint{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, rep)
 }

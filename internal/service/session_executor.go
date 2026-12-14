@@ -13,7 +13,6 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
-	"clawbench/internal/selfimprove"
 	"clawbench/internal/ws"
 
 	"github.com/google/uuid"
@@ -2327,27 +2326,6 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// Stream is fully persisted — stop tracking it for graceful shutdown flushes.
 	// RunWithChannel may already have unregistered on its own exit; no-op there.
 	e.unregisterActiveStream()
-
-	// Record a raw note for the nightly self-improvement pass. This is
-	// deliberately fire-and-forget: the feature is off by default, a note is
-	// just an appended line, and a failure here must never affect a turn that
-	// already succeeded.
-	//
-	// Only a real user<->assistant turn counts: a scheduled task's output is
-	// machinery, and a group member's speech is the host's instruction (its
-	// SpeakerID is set), not something the user said.
-	if e.cfg.Mode == ModeInteractive && e.cfg.SpeakerID == "" && !e.cfg.ChatRequest.ScheduledExecution {
-		if pid, ok, err := store.ProjectIDByPath(e.cfg.ProjectPath); err == nil && ok {
-			outcome := "ok"
-			switch {
-			case result.CancelReason != "":
-				outcome = "cancelled"
-			case result.Err != nil:
-				outcome = "error"
-			}
-			selfimprove.RecordTurn(pid, e.cfg.SessionID, e.cfg.AgentID, e.cfg.ChatRequest.Prompt, blocks, outcome)
-		}
-	}
 
 	ft.done(result.CancelReason, len(blocks))
 

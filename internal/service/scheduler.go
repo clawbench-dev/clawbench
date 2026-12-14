@@ -1558,6 +1558,9 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// BuildChatRequest, so the cross-agent skill table must be appended here
 	// too — otherwise a task would run without the skills a chat turn sees.
 	systemPrompt = AppendSkillsSection(systemPrompt, task.AgentID, projectPath)
+	// Confirmed memories, same as a chat turn: a task that forgets what a chat
+	// remembers is the drift this call exists to prevent.
+	systemPrompt = AppendMemorySection(systemPrompt, projectPath)
 	// Replace {{PROJECT_PATH}} per-request with the actual project path for this task
 	if projectPath != "" {
 		systemPrompt = strings.ReplaceAll(systemPrompt, "{{PROJECT_PATH}}", projectPath)

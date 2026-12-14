@@ -15,7 +15,7 @@ import (
 
 // Manager owns the transient state of the loop: whether a pass is running, the
 // serial apply lock, and the scheduler's stop channel. The durable state
-// (suggestions, drafts, snapshots) lives in the store.
+// (suggestions, progress, memories, snapshots) lives in the store.
 type Manager struct {
 	// applyMu serializes writes. Never hold it while waiting on a model call
 	// from another path; only ApplyAgreed takes it.
@@ -39,7 +39,19 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 	state, _ := LoadRunState()
 	_, modelName := summarizerFactory()
 	managed, _ := ListManagedSkills(projectID)
+	pendingMemory, pendingSkill := 0, 0
+	for _, sg := range mustListSuggestions(projectID, StatusPending) {
+		if sg.Type == SuggestionMemory {
+			pendingMemory++
+		} else {
+			pendingSkill++
+		}
+	}
+	global, project := ListLiveMemory(projectID)
 	out := Summary{
+		PendingMemory:   pendingMemory,
+		PendingSkill:    pendingSkill,
+		Memories:        len(global) + len(project),
 		Enabled:         model.ConfigInstance.SelfImprove.Enabled,
 		Pending:         counts[StatusPending],
 		Agreed:          counts[StatusAgreed],
@@ -126,9 +138,11 @@ func (m *Manager) Apply(ctx context.Context, projectID int64) (int, []ApplyFailu
 }
 
 // RunNow starts one pass in the background: apply the old backlog first (if
-// configured), then analyze this period's drafts. Order is fixed: mixing the
-// new suggestions with last pass's backlog makes the list impossible to reason
-// about (design 3.5c).
+// configured), then walk this run's pending sessions.
+//
+// projectID <= 0 means every project. Order is fixed — old debt first — because
+// mixing this pass's new suggestions with last pass's backlog makes the list
+// impossible to reason about (design 9.4).
 func (m *Manager) RunNow(projectID int64) error {
 	m.stateMu.Lock()
 	if m.running {
@@ -154,53 +168,179 @@ func (m *Manager) RunNow(projectID int64) error {
 
 		started := time.Now()
 		applied := 0
-		created := 0
-		var runErr error
 		if cfg.ApplyOnTimer {
 			applied, _ = m.Apply(ctx, projectID)
 		}
-		created, runErr = AnalyzeProject(ctx, projectID)
-		state := RunState{
-			At:          &started,
-			Status:      "ok",
-			Suggestions: created,
-			Applied:     applied,
-			DurationMs:  time.Since(started).Milliseconds(),
-		}
-		if runErr != nil {
-			state.Status = "failed"
-			state.Error = runErr.Error()
-			slog.Warn("self-improve: pass failed", slog.String("err", runErr.Error()))
-		}
+		state := m.runPass(ctx, projectID, started)
+		state.Applied = applied
 		_ = SaveRunState(state)
 	}()
 	return nil
 }
 
-// RunAllProjects is the scheduled entry point: it walks every project that has
-// drafts and runs the same apply-then-analyze pass.
+// runStatus values saved in state.json and shown in the panel.
+const (
+	runStatusOK      = "ok"
+	runStatusFailed  = "failed"
+	runStatusRunning = "running"
+	runStatusNever   = "never"
+)
+
+// runPass walks the pending sessions one by one. One session failing is
+// recorded in its progress file and skipped: a single bad conversation must not
+// cost the whole night's pass (design 6.7).
+func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Time) RunState {
+	state := RunState{At: &started, Status: runStatusOK}
+	src := DefaultSource()
+	if src == nil {
+		state.Status = runStatusFailed
+		state.Error = "没有可用的会话来源（数据库未就绪）"
+		return state
+	}
+	cfg := model.ConfigInstance.SelfImprove
+	todo, err := pendingWork(src, projectID, cfg.MaxSessionsPerRun)
+	if err != nil {
+		state.Status = runStatusFailed
+		state.Error = err.Error()
+		slog.Warn("self-improve: list sessions failed", slog.String("err", err.Error()))
+		return state
+	}
+	for _, s := range todo {
+		if ctx.Err() != nil {
+			state.Status = runStatusFailed
+			state.Error = "整理超时，剩下的留到下次"
+			break
+		}
+		state.Sessions++
+		prog := processSession(ctx, src, s, &state)
+		if saveErr := SaveProgress(prog); saveErr != nil {
+			slog.Warn("self-improve: save progress failed",
+				slog.String("session", s.ID), slog.String("err", saveErr.Error()))
+		}
+	}
+	if state.Sessions > 0 && state.FailedSessions == state.Sessions {
+		state.Status = runStatusFailed
+		if state.Error == "" {
+			state.Error = "这一批会话全部处理失败"
+		}
+	}
+	state.DurationMs = time.Since(started).Milliseconds()
+
+	// Weekly checkup rides on the same pass (design 8.8); it only produces
+	// hints. It never fails the pass.
+	if CheckupDue(time.Now()) {
+		if rep, err := RunAndSaveCheckup(projectID, time.Now()); err == nil && rep != nil {
+			slog.Info("self-improve: memory checkup",
+				slog.Int("stale", len(rep.Stale)),
+				slog.Int("mergeHints", len(rep.MergeHints)),
+				slog.Int("promoteHints", len(rep.PromoteHints)))
+		}
+	}
+	return state
+}
+
+// pendingWork lists the sessions this pass should read: never processed, failed
+// last time (retry), or with messages past the recorded cursor. The cap is
+// applied here, after filtering.
+//
+// The source orders by retention deadline (oldest first) and cannot filter by
+// "already processed": that fact lives in our own progress files, not in the
+// database, so ListPending always returns the same oldest rows. A small
+// overscan would starve every later session forever once the oldest ones are
+// done (the first 100 are all processed -> nothing left to do). So ask for a
+// window big enough to reach past the processed backlog — a few thousand small
+// json reads a night is cheap next to one model call.
+func pendingWork(src SessionSource, projectID int64, limit int) ([]SourceSession, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	overscan := limit * 20
+	if overscan < 2000 {
+		overscan = 2000
+	}
+	if overscan > maxPendingScan {
+		overscan = maxPendingScan
+	}
+	sessions, err := src.ListPending(projectID, overscan)
+	if err != nil {
+		return nil, err
+	}
+	if len(sessions) >= overscan {
+		// The backlog is larger than one scan: processed sessions at the head
+		// of the list may still hide unprocessed ones past the window.
+		slog.Info("self-improve: pending window is full, older sessions may be skipped this pass",
+			slog.Int("scanned", len(sessions)), slog.Int("window", overscan))
+	}
+	var todo []SourceSession
+	for _, s := range sessions {
+		if hasNewWork(src, s.ID) {
+			todo = append(todo, s)
+		}
+	}
+	if len(todo) > limit {
+		todo = todo[:limit]
+	}
+	return todo, nil
+}
+
+// maxPendingScan bounds the per-pass scan. It is far above any plausible
+// archived-session backlog on a single install; past it the pass would spend
+// more time reading progress files than analyzing.
+const maxPendingScan = 5000
+
+// hasNewWork reports whether a session is unprocessed, failed before, or got
+// messages after its cursor.
+func hasNewWork(src SessionSource, sessionID string) bool {
+	prog, ok, _ := LoadProgress(sessionID)
+	if !ok || !prog.OK {
+		return true
+	}
+	msgs, err := src.ReadMessages(sessionID)
+	if err != nil || len(msgs) == 0 {
+		return false
+	}
+	return msgs[len(msgs)-1].ID > prog.LastMessageID
+}
+
+// processSession reads and analyzes one session, records its progress and adds
+// to the pass totals. The returned progress is always saved by the caller, so a
+// failure is never retried forever without a trace.
+func processSession(ctx context.Context, src SessionSource, s SourceSession, state *RunState) SessionProgress {
+	prog := SessionProgress{SessionID: s.ID, ProjectID: s.ProjectID, Processed: time.Now()}
+	msgs, err := src.ReadMessages(s.ID)
+	if len(msgs) > 0 {
+		prog.LastMessageID = msgs[len(msgs)-1].ID
+	}
+	prog.Messages = len(msgs)
+	if err == nil {
+		var res SessionResult
+		res, err = AnalyzeSession(ctx, src, s)
+		prog.Proposed = res.Memory + res.Skills
+		prog.Memory = res.Memory
+		prog.Skills = res.Skills
+		state.Suggestions += res.Skills
+		state.Memories += res.Memory
+	}
+	prog.OK = err == nil
+	if err != nil {
+		prog.Error = err.Error()
+		state.FailedSessions++
+		slog.Info("self-improve: session skipped",
+			slog.String("session", s.ID), slog.String("err", err.Error()))
+	}
+	return prog
+}
+
+// RunAllProjects is the scheduled entry point.
 func (m *Manager) RunAllProjects() {
-	// Project 0 is always included: a global-scope suggestion can be accepted
-	// without any new draft, and the timer is the only thing that would ever
-	// write it. Without this, "agreed but never applied" would be permanent for
-	// global skills on an idle install.
-	projects := append([]int64{0}, draftProjectIDs()...)
-	for _, id := range projects {
-		if err := m.RunNow(id); err != nil {
-			slog.Info("self-improve: skip project", slog.Int64("project", id), slog.String("err", err.Error()))
-			continue
-		}
-		// RunNow is async; wait for it before starting the next project so two
-		// projects cannot run two model passes at once.
-		for {
-			m.stateMu.Lock()
-			running := m.running
-			m.stateMu.Unlock()
-			if !running {
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
+	if err := m.RunNow(0); err != nil {
+		slog.Info("self-improve: scheduled pass skipped", slog.String("err", err.Error()))
+		return
+	}
+	// RunNow is async; wait for it so the scheduler computes the next slot only
+	// after this pass really finished.
+	for m.isRunning() {
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 
@@ -285,6 +425,18 @@ func (m *Manager) RecoverWriting() {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+// isRunning reports whether a pass is in flight (RunAllProjects waits on it).
+func (m *Manager) isRunning() bool {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	return m.running
+}
+
+func mustListSuggestions(projectID int64, status Status) []Suggestion {
+	list, _ := ListSuggestions(projectID, status)
+	return list
+}
 
 // nextRunTime computes the next scheduled pass.
 //

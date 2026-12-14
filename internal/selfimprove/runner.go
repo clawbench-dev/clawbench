@@ -6,10 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,117 +39,234 @@ func runSummarizer() (summarize.Summarizer, string) {
 	return s, asc.SummaryModel()
 }
 
-// AnalyzeProject turns the project's drafts into intent suggestions.
+// SessionResult is what one session produced.
+type SessionResult struct {
+	Skills int
+	Memory int
+}
+
+// AnalyzeSession reads one archived (or soft-deleted) session and turns it into
+// intent suggestions: skills ("how to do it") and memories ("what is true") in
+// ONE model call.
 //
-// It writes ONLY suggestion records; no skill file is touched here. That is the
-// write gate: the user reviews the intent first.
-func AnalyzeProject(ctx context.Context, projectID int64) (int, error) {
+// It writes ONLY records into the review queue. No skill file and no memory is
+// touched here: that is the write gate, the user reviews the intent first.
+func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSession) (SessionResult, error) {
 	cfg := model.ConfigInstance.SelfImprove
 	s, modelName := summarizerFactory()
 	if s == nil {
-		return 0, errors.New("没有可用的模型：请先在设置里绑定共享摘要模型，或为自我提升单独指定模型")
+		return SessionResult{}, errors.New("没有可用的模型：请先在设置里绑定共享摘要模型，或为自我提升单独指定模型")
 	}
 	if modelName == "" {
 		modelName = cfg.Model
 	}
 
-	last, _ := LoadRunState()
-	since := time.Now().AddDate(0, 0, -7)
-	if last.At != nil {
-		since = last.At.Add(-time.Hour)
-	}
-	drafts, err := ReadDrafts(projectID, since)
+	msgs, err := src.ReadMessages(session.ID)
 	if err != nil {
-		return 0, err
+		return SessionResult{}, fmt.Errorf("读取会话失败: %w", err)
 	}
-	if len(drafts) < cfg.MinDrafts {
-		return 0, nil
+	transcript := truncateSessionMessages(msgs)
+	if len(transcript) == 0 {
+		return SessionResult{}, nil
 	}
-
-	skills, err := ListManagedSkills(projectID)
+	skills, err := ListManagedSkills(session.ProjectID)
 	if err != nil {
-		return 0, err
+		return SessionResult{}, err
 	}
-	if len(skills) == 0 && !cfg.AllowCreateSkill {
-		return 0, errors.New("还没有托管技能；请先允许新建，或在技能目录里放一个技能")
-	}
+	existingMem := allVisibleMemory(session.ProjectID)
+	contextBlock := buildSessionContext(session, transcript, skills, otherSkillsOf(cfg, skills), existingMem)
 
-	var otherSkills []skill.Skill
-	if !cfg.InjectManagedOnly {
-		// With the switch off, the model also sees what OTHER skills exist. It
-		// still cannot edit them; the list only stops it from re-proposing a
-		// rule that already lives in a skill the loop does not own.
-		managedNames := make(map[string]bool, len(skills))
-		for _, s := range skills {
-			managedNames[s.Name] = true
-		}
-		for _, s := range skill.Global().All() {
-			if !managedNames[s.Name] {
-				otherSkills = append(otherSkills, s)
-			}
-		}
-	}
-	contextBlock := buildAnalysisContext(drafts, skills, otherSkills)
-	// Bound the payload. A configured cap is authoritative; 0 derives a safe
-	// ceiling from the design's 600k-token limit (~4 runes/token for Chinese).
-	// Without any bound, a month of drafts would be sent whole and the provider
-	// would reject it after paying for the upload.
+	// max_input_tokens caps ONE session (design 14). 0 derives a safe ceiling
+	// from the design's ~4 runes/token estimate for Chinese.
 	limitRunes := cfg.MaxInputTokens * 4
 	if limitRunes <= 0 {
-		limitRunes = 600_000 * 4
+		limitRunes = 30_000
 	}
-	if len([]rune(contextBlock)) > limitRunes {
+	if n := len([]rune(contextBlock)); n > limitRunes {
 		contextBlock = string([]rune(contextBlock)[:limitRunes])
 	}
-	raw, err := summarize.AskAboutContext(ctx, s, analysisSystemPrompt, contextBlock, analysisQuestion, 4096)
+	raw, err := summarize.AskAboutContext(ctx, s, sessionSystemPrompt(cfg), contextBlock, sessionQuestion, 4096)
 	if err != nil {
-		return 0, fmt.Errorf("模型调用失败: %w", err)
+		return SessionResult{}, fmt.Errorf("模型调用失败: %w", err)
 	}
-	proposed, err := parseProposals(raw)
+	items, err := parseItems(raw)
 	if err != nil {
-		return 0, err
+		return SessionResult{}, err
 	}
 
-	existing, _ := ListSuggestions(projectID, "")
-	seen := make(map[string]bool, len(existing))
-	for _, e := range existing {
-		seen[dedupeKey(e.Skill, e.Section, e.Desired)] = true
+	q := &queueWriter{
+		session:    session,
+		skills:     skills,
+		existing:   existingMem,
+		cfg:        cfg,
+		seenSkill:  existingSkillKeys(session.ProjectID),
+		seenMemory: queuedMemorySubjects(session.ProjectID),
 	}
-
-	created := 0
-	for _, p := range proposed {
-		if created >= cfg.MaxSkillWrites {
-			break
-		}
-		sg, ok := normalizeProposal(p, projectID, skills, cfg)
-		if !ok {
-			continue
-		}
-		key := dedupeKey(sg.Skill, sg.Section, sg.Desired)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		sg.ID = NewID(time.Now())
-		sg.Status = StatusPending
-		sg.CreatedAt = time.Now()
-		if err := SaveSuggestion(sg); err != nil {
-			return created, err
-		}
-		created++
+	res, err := q.write(items)
+	if err != nil {
+		return res, err
 	}
 
 	// Rejected records are a memory of "do not propose this again"; keep the
 	// list bounded by count, not age (design 6.7).
 	_ = PruneRejected(cfg.RejectedKeep)
 
-	slog.Info("self-improve: analysis finished",
-		slog.Int64("project", projectID),
+	slog.Info("self-improve: session analyzed",
+		slog.String("session", session.ID),
+		slog.Int64("project", session.ProjectID),
 		slog.String("model", modelName),
-		slog.Int("drafts", len(drafts)),
-		slog.Int("proposed", len(proposed)),
-		slog.Int("created", created))
-	return created, nil
+		slog.Int("messages", len(msgs)),
+		slog.Int("proposed", len(items)),
+		slog.Int("created", res.Skills+res.Memory),
+		slog.Int("memory", res.Memory),
+		slog.Int("skills", res.Skills))
+	return res, nil
+}
+
+// otherSkillsOf lists skills the loop cannot edit but must not re-propose rules
+// from. Empty when inject_managed_only is on.
+func otherSkillsOf(cfg model.SelfImproveConfig, skills []ManagedSkill) []skill.Skill {
+	if cfg.InjectManagedOnly {
+		return nil
+	}
+	managedNames := make(map[string]bool, len(skills))
+	for _, s := range skills {
+		managedNames[s.Name] = true
+	}
+	var out []skill.Skill
+	for _, s := range skill.Global().All() {
+		if !managedNames[s.Name] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func allVisibleMemory(projectID int64) []MemoryEntry {
+	out := mustListGlobalMemory()
+	return append(out, mustListProjectMemory(projectID)...)
+}
+
+func queuedMemorySubjects(projectID int64) map[string]bool {
+	seen := map[string]bool{}
+	list, _ := ListSuggestions(projectID, "")
+	for _, e := range list {
+		if e.Type == SuggestionMemory && e.Memory != nil {
+			seen[subjectKey(e.Memory.Subject)] = true
+		}
+	}
+	return seen
+}
+
+// queueWriter turns parsed items into queue records. It carries the per-session
+// dedupe state and the budget so the loop body stays flat.
+type queueWriter struct {
+	session    SourceSession
+	skills     []ManagedSkill
+	existing   []MemoryEntry
+	cfg        model.SelfImproveConfig
+	seenSkill  map[string]bool
+	seenMemory map[string]bool
+}
+
+// write records up to MaxSkillWrites findings. The budget is SHARED by memories
+// and skills ("一个会话最多 N 条", design 6.5); a confirmation uses none of it.
+func (q *queueWriter) write(items []item) (SessionResult, error) {
+	var res SessionResult
+	created := 0
+	for _, it := range items {
+		if created >= q.cfg.MaxSkillWrites {
+			break
+		}
+		var err error
+		switch it.Type {
+		case "skill":
+			ok, e := q.writeSkill(it)
+			err = e
+			if ok {
+				created++
+				res.Skills++
+			}
+		case "memory":
+			ok, proposed, e := q.writeMemory(it)
+			err = e
+			if ok {
+				res.Memory++
+				if proposed {
+					created++
+				}
+			}
+		}
+		if err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+func (q *queueWriter) writeSkill(it item) (bool, error) {
+	sg, ok := normalizeProposal(it.proposal(), q.session.ProjectID, q.skills, nil)
+	if !ok {
+		return false, nil
+	}
+	key := dedupeKey(sg.Skill, sg.Section, sg.Desired)
+	if q.seenSkill[key] {
+		return false, nil
+	}
+	q.seenSkill[key] = true
+	sg.ID = NewID(time.Now())
+	sg.Type = SuggestionSkill
+	sg.Status = StatusPending
+	sg.CreatedAt = time.Now()
+	return true, SaveSuggestion(sg)
+}
+
+// writeMemory returns (accepted, proposed, err). A confirmation is accepted but
+// proposes nothing: it touches metadata and never enters the queue (design
+// 8.2), and it must not consume the per-session budget.
+func (q *queueWriter) writeMemory(it item) (bool, bool, error) {
+	sg, ok := normalizeMemoryItem(it, q.session, q.existing, q.cfg)
+	if !ok {
+		return false, false, nil
+	}
+	key := subjectKey(sg.Memory.Subject)
+	if q.seenMemory[key] {
+		return false, false, nil
+	}
+	q.seenMemory[key] = true
+	if sg.Action != SuggestionAction(memConfirm) {
+		sg.ID = NewID(time.Now())
+		sg.Type = SuggestionMemory
+		sg.Status = StatusPending
+		sg.CreatedAt = time.Now()
+		return true, true, SaveSuggestion(sg)
+	}
+	if err := ConfirmMemory(sg.Scope, scopeOf(sg.Scope, q.session.ProjectID), sg.MemoryID, *sg.MemorySource, time.Now()); err != nil {
+		slog.Warn("self-improve: confirm memory failed", slog.String("err", err.Error()))
+	}
+	return true, false, nil
+}
+
+func mustListProjectMemory(projectID int64) []MemoryEntry {
+	p, _ := ListMemory(ScopeProject, projectID)
+	return p
+}
+
+func mustListGlobalMemory() []MemoryEntry {
+	g, _ := ListMemory(ScopeGlobal, 0)
+	return g
+}
+
+func existingSkillKeys(projectID int64) map[string]bool {
+	existing, _ := ListSuggestions(projectID, "")
+	out := make(map[string]bool, len(existing))
+	for _, e := range existing {
+		if e.Type == SuggestionMemory {
+			continue
+		}
+		out[dedupeKey(e.Skill, e.Section, e.Desired)] = true
+	}
+	return out
 }
 
 type proposal struct {
@@ -170,7 +283,38 @@ type proposal struct {
 	} `json:"newSkill"`
 }
 
-func parseProposals(raw string) ([]proposal, error) {
+// item is one entry of the model's {"items":[...]} reply. Skills and memories
+// share the envelope; unused fields stay empty.
+type item struct {
+	Type       string `json:"type"`
+	Action     string `json:"action"`
+	Skill      string `json:"skill"`
+	Scope      string `json:"scope"`
+	Section    string `json:"section"`
+	Problem    string `json:"problem"`
+	Desired    string `json:"desired"`
+	Subject    string `json:"subject"`
+	Kind       string `json:"kind"`
+	Content    string `json:"content"`
+	Evidence   string `json:"evidence"`
+	Quote      string `json:"quote"`
+	MessageID  int64  `json:"message_id"`
+	Confidence string `json:"confidence"`
+}
+
+func (it item) proposal() proposal {
+	return proposal{
+		Skill:      it.Skill,
+		Scope:      it.Scope,
+		Section:    it.Section,
+		Problem:    it.Problem,
+		Desired:    it.Desired,
+		Evidence:   it.Evidence,
+		Confidence: it.Confidence,
+	}
+}
+
+func parseItems(raw string) ([]item, error) {
 	text := strings.TrimSpace(raw)
 	// Models sometimes wrap JSON in a fence despite being told not to.
 	if i := strings.Index(text, "{"); i >= 0 {
@@ -179,37 +323,136 @@ func parseProposals(raw string) ([]proposal, error) {
 		}
 	}
 	var envelope struct {
-		Suggestions []proposal `json:"suggestions"`
+		Items []item `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
 		return nil, fmt.Errorf("模型返回的不是约定的 JSON: %w", err)
 	}
-	return envelope.Suggestions, nil
+	return envelope.Items, nil
 }
 
-// normalizeProposal enforces the writing rules that keep suggestions usable:
-// non-empty fields, bounded length, evidence required, and project scope by
-// default (design 8.5: upgrading to global is a user decision).
-func normalizeProposal(p proposal, projectID int64, skills []ManagedSkill, cfg model.SelfImproveConfig) (Suggestion, bool) {
+// normalizeMemoryItem validates one memory candidate (design 6.5, 6.6, 7.9)
+// and decides what applying it will do.
+//
+// Returns ok=false for anything that must not reach the queue: empty fields, a
+// guess without a pointer, sensitive content, or a subject already queued.
+func normalizeMemoryItem(it item, session SourceSession, existing []MemoryEntry, cfg model.SelfImproveConfig) (Suggestion, bool) {
+	subject, content, confidence, ok := validateMemoryFields(it, session.ID)
+	if !ok {
+		return Suggestion{}, false
+	}
+	evidence := strings.TrimSpace(it.Evidence)
+
+	scope := ScopeProject
+	if it.Scope == string(ScopeGlobal) && cfg.AllowCrossProject && cfg.AllowPromoteGlobal {
+		scope = ScopeGlobal
+	}
+	candidate := candidateMemory{
+		Scope:      string(scope),
+		Kind:       it.Kind,
+		Subject:    subject,
+		Content:    content,
+		Evidence:   evidence,
+		Quote:      truncateRunes(strings.TrimSpace(it.Quote), 200),
+		Confidence: string(confidence),
+	}
+	// Compare against the entries of the candidate's own scope.
+	var sameScope []MemoryEntry
+	for _, e := range existing {
+		if e.Scope == scope {
+			sameScope = append(sameScope, e)
+		}
+	}
+	decision := DecideMemory(candidate, sameScope)
+
+	src := &MemorySource{
+		SessionID: session.ID,
+		MessageID: it.MessageID,
+		Quote:     candidate.Quote,
+		At:        time.Now(),
+	}
+	sg := Suggestion{
+		ProjectID:    session.ProjectID,
+		Scope:        scope,
+		Evidence:     truncateRunes(evidence, 500),
+		Confidence:   confidence,
+		MemorySource: src,
+		Memory: &MemoryProposal{
+			Kind:    decision.entry.Kind,
+			Subject: decision.entry.Subject,
+			Content: decision.entry.Content,
+		},
+	}
+	switch decision.outcome {
+	case memConfirm:
+		sg.Action = SuggestionAction(memConfirm)
+		sg.MemoryID = decision.entry.ID
+	case memRevise:
+		// decision.entry is the candidate (new content); the stored entry with
+		// the old content is Replaces, so the card can show "old → new".
+		sg.Action = SuggestionAction(memRevise)
+		sg.MemoryID = decision.entry.ID
+		old := oldEntryByID(existing, decision.entry.ID)
+		sg.Replaces = &old
+	case memAdd:
+		sg.Action = SuggestionAction(memAdd)
+	default:
+		return Suggestion{}, false
+	}
+	return sg, true
+}
+
+// validateMemoryFields enforces the memory half of design 6.5/7.9: required
+// fields, the 80-rune sentence cap, a real confidence value, "a guess alone is
+// not a finding", and server-side redaction of secrets.
+func validateMemoryFields(it item, sessionID string) (subject, content string, confidence Confidence, ok bool) {
+	subject = strings.TrimSpace(it.Subject)
+	content = strings.TrimSpace(it.Content)
+	evidence := strings.TrimSpace(it.Evidence)
+	if subject == "" || content == "" || evidence == "" {
+		return "", "", "", false
+	}
+	if len([]rune(content)) > 80 {
+		content = truncateRunes(content, 80)
+	}
+	confidence = Confidence(strings.TrimSpace(it.Confidence))
+	if confidence != ConfidenceFact && confidence != ConfidenceGuess {
+		confidence = ConfidenceGuess
+	}
+	// A guess with no message pointer is "看着合理但站不住". Either it names the
+	// message it came from, or it is dropped.
+	if confidence == ConfidenceGuess && it.MessageID <= 0 {
+		return "", "", "", false
+	}
+	// Server-side redaction runs regardless of what the model claimed.
+	if pat, hit := RedactMemoryText(subject + "\n" + content + "\n" + evidence); hit {
+		LogDiscardedMemory(sessionID, pat)
+		return "", "", "", false
+	}
+	return subject, content, confidence, true
+}
+
+func oldEntryByID(list []MemoryEntry, id string) MemoryEntry {
+	for _, e := range list {
+		if e.ID == id {
+			return e
+		}
+	}
+	return MemoryEntry{ID: id}
+}
+
+// normalizeProposal enforces the writing rules that keep skill suggestions
+// usable: non-empty fields, bounded length, evidence required, and project
+// scope by default (design 8.5: upgrading to global is a user decision).
+// already is every suggestion on file for the project; a desired rule that is
+// already queued under any status is not proposed again.
+func normalizeProposal(p proposal, projectID int64, skills []ManagedSkill, _ []Suggestion) (Suggestion, bool) {
+	cfg := model.ConfigInstance.SelfImprove
 	skillName := strings.TrimSpace(p.Skill)
 	if p.NewSkill != nil {
 		skillName = strings.TrimSpace(p.NewSkill.Name)
 	}
-	if !managedSkillNameRE.MatchString(skillName) {
-		return Suggestion{}, false
-	}
-	if p.NewSkill == nil {
-		found := false
-		for _, s := range skills {
-			if s.Name == skillName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return Suggestion{}, false
-		}
-	} else if !cfg.AllowCreateSkill {
+	if !skillTargetAllowed(skillName, p.NewSkill != nil, skills, cfg.AllowCreateSkill) {
 		return Suggestion{}, false
 	}
 
@@ -240,6 +483,8 @@ func normalizeProposal(p proposal, projectID int64, skills []ManagedSkill, cfg m
 	return Suggestion{
 		ProjectID:           projectID,
 		Scope:               scope,
+		Type:                SuggestionSkill,
+		Action:              "add",
 		Skill:               skillName,
 		Section:             truncateRunes(section, 80),
 		Problem:             truncateRunes(problem, 500),
@@ -251,6 +496,23 @@ func normalizeProposal(p proposal, projectID int64, skills []ManagedSkill, cfg m
 	}, true
 }
 
+// skillTargetAllowed checks the name and the edit permission: an existing
+// managed skill is always editable, a new one only with allow_create_skill.
+func skillTargetAllowed(name string, isNew bool, skills []ManagedSkill, allowCreate bool) bool {
+	if !managedSkillNameRE.MatchString(name) {
+		return false
+	}
+	if isNew {
+		return allowCreate
+	}
+	for _, s := range skills {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func dedupeKey(skill, section, desired string) string {
 	norm := func(s string) string {
 		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
@@ -258,8 +520,27 @@ func dedupeKey(skill, section, desired string) string {
 	return norm(skill) + "\x00" + norm(section) + "\x00" + norm(desired)
 }
 
-func buildAnalysisContext(drafts []Draft, skills []ManagedSkill, otherSkills []skill.Skill) string {
+func buildSessionContext(session SourceSession, transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry) string {
 	var b strings.Builder
+	if len(memory) > 0 {
+		b.WriteString("## 已有的记忆（同作用域同主题视为同一条，新内容会替换旧的）\n\n")
+		for _, e := range sortedByInjectOrder(liveOnly(memory)) {
+			scope := "本项目"
+			if e.Scope == ScopeGlobal {
+				scope = "全局"
+			}
+			b.WriteString("- [")
+			b.WriteString(scope)
+			b.WriteString("·")
+			b.WriteString(kindLabel(e.Kind))
+			b.WriteString("] 主题：")
+			b.WriteString(e.Subject)
+			b.WriteString("；内容：")
+			b.WriteString(e.Content)
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("## 托管技能（只能改这些）\n\n")
 	readNames := make([]string, 0, len(skills))
 	for _, s := range skills {
@@ -296,75 +577,55 @@ func buildAnalysisContext(drafts []Draft, skills []ManagedSkill, otherSkills []s
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("## 最近的对话笔记\n\n")
-	for _, d := range drafts {
-		b.WriteString("[")
-		b.WriteString(d.At.Local().Format("01-02 15:04"))
-		b.WriteString("] 会话 ")
-		b.WriteString(d.SessionID)
-		if d.Outcome != "" {
-			b.WriteString(" · 结果 ")
-			b.WriteString(d.Outcome)
-		}
-		b.WriteString("\n用户：")
-		b.WriteString(d.User)
-		if d.Assistant != "" {
-			b.WriteString("\n助手：")
-			b.WriteString(truncateRunes(d.Assistant, 1200))
-		}
-		if len(d.Tools) > 0 {
-			b.WriteString("\n工具：")
-			b.WriteString(strings.Join(d.Tools, ", "))
-		}
-		b.WriteString("\n\n")
+	b.WriteString("## 这一段对话\n\n")
+	for _, l := range transcript {
+		b.WriteString(l)
+		b.WriteString("\n")
 	}
 	return b.String()
 }
 
-// draftProjectIDs lists projects that have at least one draft file.
-func draftProjectIDs() []int64 {
-	root := Root()
-	if root == "" {
-		return nil
+// sessionSystemPrompt is the analysis brief. The two rules that matter most are
+// "memory = what is true, skill = how to do it, when both fit use skill" and
+// "evidence must point at a message id".
+func sessionSystemPrompt(cfg model.SelfImproveConfig) string {
+	globalAllowed := cfg.AllowCrossProject && cfg.AllowPromoteGlobal
+	scopeRule := `关于项目级还是全局：
+- 说这个代码库的事（产物目录、测试怎么跑、目录结构）→ project。
+- 说这个人本人的偏好（别堆术语、先给结论、回答别太长）→ global。
+- 拿不准的一律 project：错放全局会污染所有项目，代价大得多。`
+	if !globalAllowed {
+		scopeRule += "\n- 当前设置只允许 project。"
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "drafts"))
-	if err != nil {
-		return nil
-	}
-	var out []int64
-	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "p") {
-			continue
-		}
-		id, err := strconv.ParseInt(strings.TrimPrefix(e.Name(), "p"), 10, 64)
-		if err == nil && id > 0 {
-			out = append(out, id)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
+	return `你在读一段已经结束的对话，判断里面有没有值得长期留下的东西。只输出 JSON，不要解释，不要 Markdown 代码块。格式：
+{"items":[
+  {"type":"skill","skill":"技能目录名","scope":"project","section":"哪一块","problem":"现在缺什么或错在哪","desired":"该补上的一句规则","evidence":"第几条消息、说了什么","confidence":"fact"},
+  {"type":"memory","scope":"project","kind":"preference|fact|environment","subject":"稳定的短主题","content":"一句陈述，不超过 80 字","message_id":168,"quote":"用户原话的一小段","evidence":"第几条消息、说了什么","confidence":"fact"}
+]}
+
+两类东西的分界：
+- 记忆回答"是什么"：用户的偏好、项目的固定事实、这台机器/这套环境具备什么。一句话陈述，没有步骤。
+- 技能回答"怎么做"：遇到某类任务时的做法、顺序、注意事项。有动作、有条件。
+- 同一条两边都能放时，写进技能。
+
+记忆的规矩：
+1. kind 只能是 preference（用户怎么沟通/做事）、fact（项目固定约定）、environment（环境具备什么）。
+2. subject 是一个稳定的短主题（如"前端产物目录""测试运行方式""沟通偏好"）。上面如果列了已有的记忆，优先复用已有主题；同作用域同主题视为同一条。
+3. 不记：临时状态（今天在改什么）、环境故障（没装命令、没配密钥、路径不对）、对工具的评价（"某工具不能用"）。故障和评价会变成以后拒绝干活的理由。
+4. 这句话要脱离这段对话也成立，不要写 PR 号、issue 号、日期、用户的原始引述。
+5. 绝不记密钥、密码、token、私钥、身份证/手机号/住址这类内容。
+
+技能的规矩：
+1. 首选改进已有技能，技能里已经写过的不要重复提。
+2. desired 必须是一句能直接当规则用的话，动词开头。
+3. 绝不要记录：对工具的负面结论、环境问题、重试就好的一次性错误、没跑通却包装成流程的东西、PR/issue 号与日期。
+
+共同的规矩：
+- evidence 必须能指到具体是哪条消息（用 [#数字] 里的数字）、说了什么。指不到就不要提。
+- 区分事实和推断：确实发生过的写 "fact"；只是觉得大概如此、证据薄的写 "guess" 并在 evidence 里说明。
+- 宁可少提，不要凑数。没有值得记的就返回 {"items":[]}。
+
+` + scopeRule
 }
 
-const analysisSystemPrompt = `你是技能库的维护者。你的工作不是写总结，而是判断：这批对话笔记里，有没有哪一条值得变成某个技能里的一句规则。
-
-只输出 JSON，不要解释，不要 Markdown 代码块。格式：
-{"suggestions":[{"skill":"技能目录名","scope":"project","section":"哪一块","problem":"现在缺什么或错在哪","desired":"该补上的一句规则","evidence":"依据：哪天的哪轮对话、说了什么","confidence":"fact"}]}
-
-写建议的规矩：
-1. 首选改进已有技能。只有确实没有同类技能时，才用 "newSkill":{"name":"...","description":"..."} 新建；名字必须是一类事（如 "frontend-conventions"），不能是今天这个 bug。
-2. section 写清是哪一块（构建/测试/发布/沟通方式…）。
-3. problem 写清现在缺什么或哪句说反了，不要写 "需要完善"。
-4. desired 必须是一句能直接当规则用的话，动词开头。
-5. evidence 必须能指到具体的一轮对话或用户原话。指不到就不要提。
-6. 区分事实和推断：确实发生过的写 "fact"；只是你觉得大概如此、没有直接证据的写 "guess"，并且 evidence 里说明依据薄弱。
-7. 绝不要记录：对工具的负面结论（"某工具不能用"）、环境问题（没装命令/没配密钥）、重试就好了的一次性错误、没跑通却被包装成流程的东西、PR/issue 号与日期。
-8. 同一个教训只提一条。技能里已经写过的，不要重复提。
-9. 宁可少提，不要凑数。一晚一条真的，胜过十条掺水的；没有值得记的就返回 {"suggestions":[]}。
-
-关于项目级还是全局：
-- 说这个代码库的事（用 pnpm、测试怎么跑、目录结构）→ project。
-- 说这个人本人的偏好（别堆术语、先给结论、回答别太长）→ global。
-- 拿不准的一律 project：错放全局会污染所有项目，代价大得多。
-- 只有 allow_cross_project 打开时才允许 global，否则一律 project。`
-
-const analysisQuestion = `请根据上面的托管技能和对话笔记，给出建议。记住：只输出 JSON。`
+const sessionQuestion = `请根据上面的已有记忆、托管技能和这段对话，给出建议。记住：只输出 JSON。`
