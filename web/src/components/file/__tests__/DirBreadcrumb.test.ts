@@ -716,4 +716,16 @@ describe('DirBreadcrumb — 长路径自动滚到末尾', () => {
     await flushPromises()
     expect(readScrollLeft()).toBe(0)
   })
+
+  it('路径值没变时不打扰用户已手动滚到的位置', async () => {
+    const wrapper = mountPicker({ path: '/home/user/projects/deep' })
+    await flushPromises()
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    // 用户手动滚到左边，想回头看前面的层级。
+    const readScrollLeft = setScrollGeometry(el, 50, 900, 300)
+    // 父组件重渲染但 path 值没变：不该把视口抢回最右。
+    await wrapper.setProps({ path: '/home/user/projects/deep' })
+    await flushPromises()
+    expect(readScrollLeft()).toBe(50)
+  })
 })
