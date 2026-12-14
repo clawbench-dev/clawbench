@@ -4029,22 +4029,24 @@ describe('compact tool calls', () => {
     expect(wrapper.find('.chat-run-body .content-blocks-nested').exists()).toBe(true)
   })
 
-  it('shows the failure glyph alone when exactly one step failed', async () => {
-    // "✕ ×1" was two marks for one fact, and the little × read as a second,
-    // differently-shaped cross behind the glyph. One failure = the glyph.
+  it('always shows the count, "×1" included, when a step failed', async () => {
+    // A bare glyph left "one step failed" and "every step failed" looking the
+    // same. The badge counts what failed, so the number is always there; the
+    // single case only drops the × 's left margin so glyph + "×1" still read
+    // as one compact badge.
     const wrapper = mountBlocks({
       blocks: [tool('Read', 't1'), tool('Bash', 't2', { status: 'error' })],
     })
     await nextTick()
     const row = wrapper.find('[data-tool-group]')
     expect(row.attributes('data-tool-failed')).toBe('1')
-    // Glyph on the right — no "1 failed" sentence, no second red status icon,
-    // and no "×1" either.
+    // Glyph on the right — no "1 failed" sentence, no second red status icon.
     const verdict = row.find('.tool-group-verdict')
     expect(verdict.classes()).toContain('tool-group-failed')
     expect(verdict.find('.tool-error-icon').exists()).toBe(true)
-    expect(verdict.find('.verdict-x').exists()).toBe(false)
-    expect(verdict.find('.verdict-n').exists()).toBe(false)
+    expect(verdict.find('.verdict-x').text()).toBe('×')
+    expect(verdict.find('.verdict-x').classes()).toContain('verdict-x-one')
+    expect(verdict.find('.verdict-n').text()).toBe('1')
     // The count still reaches the tooltip and the spoken label.
     expect(verdict.attributes('title')).toBe('1 failed')
     expect(row.text()).not.toContain('failed')
@@ -4062,6 +4064,7 @@ describe('compact tool calls', () => {
     await nextTick()
     const verdict = wrapper.find('.tool-group-verdict')
     expect(verdict.find('.verdict-x').text()).toBe('×')
+    expect(verdict.find('.verdict-x').classes()).not.toContain('verdict-x-one')
     expect(verdict.find('.verdict-n').text()).toBe('2')
   })
 
@@ -4171,8 +4174,9 @@ describe('compact tool calls', () => {
     const verdict = row.find('.tool-group-verdict')
     expect(verdict.exists()).toBe(true)
     expect(verdict.classes()).toContain('tool-group-failed')
-    expect(verdict.find('.verdict-x').exists()).toBe(false)
-    expect(verdict.find('.verdict-n').exists()).toBe(false)
+    expect(verdict.find('.verdict-x').text()).toBe('×')
+    expect(verdict.find('.verdict-x').classes()).toContain('verdict-x-one')
+    expect(verdict.find('.verdict-n').text()).toBe('1')
     expect(verdict.attributes('title')).toBe('1 failed')
     // …and the ring is still there, next to it.
     expect(row.find('.tool-spinner').exists()).toBe(true)
@@ -4189,8 +4193,9 @@ describe('compact tool calls', () => {
     await nextTick()
     const row = wrapper.find('[data-tool-group]')
     expect(row.find('.tool-group-interrupted .tool-warn').exists()).toBe(true)
-    // Same rule as failures: a single interruption is the glyph alone.
-    expect(row.find('.tool-group-interrupted .verdict-n').exists()).toBe(false)
+    // Same rule as failures: the count is always there, "×1" included.
+    expect(row.find('.tool-group-interrupted .verdict-x').classes()).toContain('verdict-x-one')
+    expect(row.find('.tool-group-interrupted .verdict-n').text()).toBe('1')
     expect(row.find('.tool-spinner').exists()).toBe(true)
   })
 

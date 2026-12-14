@@ -77,20 +77,19 @@
                  A failure or an interruption carries its own count instead of a
                  sentence ("2 次失败"): the glyph already says what happened, so
                  the number is all that is missing.
-                 The "×N" suffix only appears for N ≥ 2. With exactly one the
-                 glyph IS the whole message, and "✕×1" read as two marks for one
-                 fact — the small × after the glyph looked like a second,
-                 differently-shaped cross. -->
+                 The count is ALWAYS shown, "×1" included: the badge counts what
+                 failed inside the run, so a bare glyph left "1 个失败" and
+                 "全跑了但都失败" looking identical. The single-count case drops the
+                 × 's left margin instead, so the glyph + "×1" still read as one
+                 compact badge rather than two separate marks. -->
             <span
               v-if="group.failedCount > 0"
               class="tool-group-verdict tool-group-failed"
               :title="t('chat.contentBlocks.toolGroupFailed', { count: group.failedCount })"
             >
               <XCircle :size="14" color="#ef4444" class="tool-error-icon" />
-              <template v-if="group.failedCount > 1">
-                <span class="verdict-x">×</span>
-                <span class="verdict-n">{{ group.failedCount }}</span>
-              </template>
+              <span class="verdict-x" :class="{ 'verdict-x-one': group.failedCount === 1 }">×</span>
+              <span class="verdict-n">{{ group.failedCount }}</span>
             </span>
             <span
               v-else-if="(group.interruptedCount || 0) > 0"
@@ -98,10 +97,8 @@
               :title="t('chat.contentBlocks.toolGroupInterrupted', { count: group.interruptedCount })"
             >
               <CircleSlash :size="14" color="#f59e0b" class="tool-warn" />
-              <template v-if="(group.interruptedCount || 0) > 1">
-                <span class="verdict-x">×</span>
-                <span class="verdict-n">{{ group.interruptedCount }}</span>
-              </template>
+              <span class="verdict-x" :class="{ 'verdict-x-one': group.interruptedCount === 1 }">×</span>
+              <span class="verdict-n">{{ group.interruptedCount }}</span>
             </span>
             <!-- Running: the ring sits in the same right-hand slot as every
                  other verdict, so the row's left and right edges stay put as it
@@ -3552,6 +3549,12 @@ onUnmounted(() => {
 .tool-group-verdict .verdict-n {
   font-size: var(--font-size-xs);
   color: inherit;
+}
+
+/* "×1" only: one failure stays a single compact unit, so the glyph and the
+   count read as one badge instead of two. */
+.tool-group-verdict .verdict-x-one {
+  margin-left: 0;
 }
 
 /* The × belongs to the verdict's colour, just a step back from the number. */
