@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { extractBlocks, computeMarkdownDiff, computeCharDiff, offscreenExtractBlocks, charDiffToLines, contentToDiffLines, contentToDiffLinesWithCtx, isDiffBlock, extractBlockElements, computeCodeDiffMarkers, diffMarkers, diffDrawerVisible, diffDrawer, diffDrawerMarker, diffOldContent, diffOldFilePath, openDiffDrawer, closeDiffDrawer, clearDiffMarkers } from '@/composables/useMarkdownDiff'
+import { extractBlocks, computeMarkdownDiff, computeCharDiff, offscreenExtractBlocks, charDiffToLines, contentToDiffLines, contentToDiffLinesWithCtx, diffContentLines, isDiffBlock, extractBlockElements, computeCodeDiffMarkers, diffMarkers, diffDrawerVisible, diffDrawer, diffDrawerMarker, diffOldContent, diffOldFilePath, openDiffDrawer, closeDiffDrawer, clearDiffMarkers } from '@/composables/useMarkdownDiff'
 import { onTabSwitch, resetTabDrawerState } from '@/composables/useTabDrawer'
 import { _setWideScreenForTest, resetWideScreenState } from '@/composables/useWideScreenLayout'
 
@@ -433,6 +433,39 @@ describe('contentToDiffLinesWithCtx', () => {
     expect(lines.some(l => l.content === 'b2')).toBe(true)
     expect(lines.some(l => l.content === 'd2')).toBe(true)
   })
+
+  it('produces identical output whether the full diff is passed in or recomputed', () => {
+    // The precomputed-diff parameter is the fix for the 7-second freeze: the
+    // caller diffs the whole file once and slices it per marker. It must not
+    // change a single line of what comes out.
+    const cases: Array<[string, string, number[], number]> = [
+      [oldContent, newContent, [10], 3],
+      [oldContent, newContent, [1], 3],
+      [oldContent, newContent, [20], 0],
+      ['a\nb\nc', 'a\nb2\nc', [2], 3],
+      ['a\nb\nc\nd', 'a\nb', [2], 2],
+      ['gone1\ngone2\nkeep', 'keep', [1], 3],
+      ['', 'a\nb\nc', [1], 1],
+      ['a\nb\nc', '', [1], 1],
+      ['a\n\nb\n\nc', 'a\n\nb\n\nc', [1, 3], 2],
+      ['a\nb\nc', 'x\ny\nz', [1, 2, 3], 3],
+    ]
+    for (const [oldC, newC, centres, ctx] of cases) {
+      const recomputed = contentToDiffLinesWithCtx(oldC, newC, centres, ctx)
+      const reused = contentToDiffLinesWithCtx(oldC, newC, centres, ctx, diffContentLines(oldC, newC))
+      expect(reused, `${oldC.slice(0, 12)}… / centres ${centres}`).toEqual(recomputed)
+    }
+  })
+})
+
+describe('diffContentLines', () => {
+  it('diffs whole documents at line level (shared single-pass helper)', () => {
+    const lines = diffContentLines('a\nb\nc', 'a\nb2\nc')
+    expect(lines.map(l => l.type)).toEqual(['ctx', 'del', 'add', 'ctx'])
+    expect(lines[1].content).toBe('b')
+    expect(lines[2].content).toBe('b2')
+    expect(diffContentLines('', '')).toEqual([])
+  })
 })
 
 describe('isDiffBlock', () => {
@@ -740,6 +773,65 @@ describe('computeCodeDiffMarkers', () => {
     }
     const markers = computeCodeDiffMarkers(lineDiff, 'same', 'same')
     expect(markers).toHaveLength(0)
+  })
+
+  it('diffs the whole file once, not once per marker', () => {
+    // Regression for the 7-second main-thread freeze: a rewritten file has one
+    // marker per change block, and each marker used to re-run a full Myers diff
+    // of both whole files just to slice ~10 lines around itself. On a 905-line
+    // file that was ~36 ms × hundreds of blocks.
+    //
+    // The observable contract is that marker count does NOT drive the amount of
+    // full-file diffing. A 600-line file where every third line changed yields
+    // ~200 markers; the old code did 200 full diffs (~7 s), the fixed code does
+    // one. Assert on time with a generous bound so the test pins the algorithm
+    // (O(1) diffs) rather than the machine's speed.
+    const n = 600
+    const oldLines = Array.from({ length: n }, (_, i) => `line ${i + 1} original content`)
+    const newLines = oldLines.map((l, i) => (i % 3 === 0 ? `NEW ${i} ${l}` : l))
+    const oldContent = oldLines.join('\n')
+    const newContent = newLines.join('\n')
+    const lineDiff: import('@/utils/diffUtils.ts').LineDiff = {
+      deletedInOld: [],
+      addedInNew: [],
+      deletedChars: new Map(),
+      addedChars: new Map(),
+      modifiedPairs: oldLines
+        .map((l, i) => (newLines[i] !== l ? [i + 1, i + 1] as [number, number] : null))
+        .filter((p): p is [number, number] => p !== null),
+    }
+
+    const started = performance.now()
+    const markers = computeCodeDiffMarkers(lineDiff, oldContent, newContent)
+    const elapsed = performance.now() - started
+
+    expect(markers.length).toBeGreaterThan(100)
+    expect(elapsed, `${markers.length} markers took ${elapsed.toFixed(0)} ms`).toBeLessThan(1000)
+  })
+
+  it('reuses one whole-file diff, so marker diffLines are still correct', () => {
+    // The perf fix must not change what a marker shows: each marker still gets
+    // its own context window sliced out of the shared full-file diff.
+    const lineDiff: import('@/utils/diffUtils.ts').LineDiff = {
+      deletedInOld: [],
+      addedInNew: [],
+      deletedChars: new Map(),
+      addedChars: new Map(),
+      modifiedPairs: [[2, 2]],
+    }
+    const markers = computeCodeDiffMarkers(lineDiff, 'a\nb\nc\nd\ne', 'a\nB\nc\nd\ne')
+    const mod = markers.find(m => m.type === 'modified')
+    expect(mod).toBeTruthy()
+    expect(mod!.lineNumbers).toEqual([2])
+    const contents = (mod!.diffLines || []).map(l => l.content)
+    expect(contents).toContain('B')
+    expect(contents).toContain('b')
+    // Context neighbours come from the shared diff, with line numbers intact.
+    const ctxA = (mod!.diffLines || []).find(l => l.content === 'a')
+    expect(ctxA).toBeTruthy()
+    expect(ctxA!.type).toBe('ctx')
+    expect(ctxA!.oldLine).toBe(1)
+    expect(ctxA!.newLine).toBe(1)
   })
 })
 
