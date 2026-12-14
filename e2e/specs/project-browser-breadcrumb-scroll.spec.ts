@@ -19,9 +19,10 @@ test.describe('项目选择弹窗：长路径自动滚到末尾', () => {
   let deepDir = ''
 
   test.beforeAll(() => {
-    // 在仓库根（即 E2E 默认项目）下造一条足够深的目录链，确保路径总宽度超过
-    // 弹窗宽度；放仓库内是为了稳落在「允许访问」的路径范围内。
-    baseDir = mkdtempSync(join(process.cwd(), '.e2e-breadcrumb-'))
+    // 在系统临时目录下造一条足够深的目录链，确保路径总宽度超过弹窗宽度。
+    // 不放仓库根：那里不在 .gitignore 里，测试被中断时残留目录会弄脏工作区；
+    // 浏览接口按根路径校验（Unix 为 /，Windows 为盘符），临时目录同样可访问。
+    baseDir = mkdtempSync(join(tmpdir(), 'clawbench-breadcrumb-scroll-'))
     const parts: string[] = []
     for (let i = 1; i <= DEPTH; i++) parts.push(`level-${String(i).padStart(2, '0')}`)
     deepDir = join(baseDir, ...parts)
