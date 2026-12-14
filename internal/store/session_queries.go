@@ -195,7 +195,8 @@ func GetRecentSessions(projectPath string, limit int, archiveFilter, typeFilter,
 	query := `SELECT s.id, s.title, s.backend, COALESCE(p.path, ''), s.archived, s.created_at, s.session_type
 		FROM chat_sessions s
 		LEFT JOIN projects p ON p.id = s.project_id
-		WHERE s.session_type IN (` + sqlPlaceholders(len(sessionTypes)) + `)`
+		WHERE s.session_type IN (` + sqlPlaceholders(len(sessionTypes)) + `)
+		  AND s.deleted_at IS NULL`
 	args := make([]interface{}, 0, len(sessionTypes))
 	for _, t := range sessionTypes {
 		args = append(args, t)
@@ -312,7 +313,8 @@ func SearchSessionsByTitle(projectPath string, terms []string, limit int, archiv
 	query := `SELECT s.id, s.title, s.backend, COALESCE(p.path, ''), s.archived, s.created_at, s.session_type
 		FROM chat_sessions s
 		LEFT JOIN projects p ON p.id = s.project_id
-		WHERE s.session_type IN (` + sqlPlaceholders(len(sessionTypes)) + `)`
+		WHERE s.session_type IN (` + sqlPlaceholders(len(sessionTypes)) + `)
+		  AND s.deleted_at IS NULL`
 	args := make([]interface{}, 0, len(sessionTypes))
 	for _, t := range sessionTypes {
 		args = append(args, t)
@@ -556,19 +558,18 @@ func MessageIndexCounts() (total int, indexed int, err error) {
 	return
 }
 
-// GetExpiredArchivedSessions returns session IDs of archived sessions
-// whose updated_at (set to archive time) is older than the cutoff.
+// GetExpiredDeletedSessions returns session IDs of soft-deleted sessions
+// whose deleted_at is older than the cutoff. Archived sessions (archived=1,
+// deleted_at NULL) are never returned: archive is permanent.
 //
 //nolint:errcheck,noctx // legacy query moved from service; rationale documented at the call site
-func GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
+func GetExpiredDeletedSessions(cutoff time.Time) ([]string, error) {
 	// Exclude hidden group member rows (session_type='group_member'). A disabled
 	// member keeps its row and must be retained: its past speech in the group
-	// timeline is attributed by its row id (decision #48). Legacy databases may
-	// still hold archived=1 member rows (the pre-disable "removed" representation),
-	// which the one-time conversion turns into disabled=1 — but this filter must not
-	// depend on that migration having run, or enabling ArchiveRetention would
-	// hard-delete the row and orphan the attribution.
-	rows, err := dbRead.Query("SELECT id FROM chat_sessions WHERE archived = 1 AND session_type != ? AND updated_at < ?", SessionTypeGroupMember, cutoff)
+	// timeline is attributed by its row id (decision #48). Member rows are never
+	// soft-deleted on their own — deleting a group sets deleted_at on the group
+	// row, and PurgeDeletedData cascades the member rows with it.
+	rows, err := dbRead.Query("SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND deleted_at < ? AND session_type != ?", cutoff, SessionTypeGroupMember)
 	if err != nil {
 		return nil, err
 	}
@@ -585,9 +586,9 @@ func GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// PurgeArchivedData hard-deletes archived sessions and their associated data.
-// Deletes in order: chat_tool_calls → tts_summaries →
-// chat_history → task_executions → chat_sessions.
+// PurgeDeletedData hard-deletes soft-deleted sessions and their associated data.
+// Deletes in order: chat_tool_calls → tts_summaries → chat_history →
+// task_executions → chat_sessions.
 // Returns counts of purged sessions and messages.
 //
 // chat_metadata (the usage ledger) is deliberately left untouched — see
@@ -595,7 +596,7 @@ func GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
 // usage history for purged sessions remains queryable.
 //
 //nolint:errcheck,noctx // legacy query moved from service; rationale documented at the call site
-func PurgeArchivedData(sessionIDs []string) (sessionsPurged int64, messagesPurged int64, err error) {
+func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged int64, err error) {
 	if len(sessionIDs) == 0 {
 		return 0, 0, nil
 	}
@@ -660,10 +661,19 @@ func PurgeArchivedData(sessionIDs []string) (sessionsPurged int64, messagesPurge
 	// Delete /btw side questions for purged sessions (no FK to chat_sessions).
 	_, _ = tx.Exec("DELETE FROM btw_questions WHERE session_id IN ("+placeholders+")", args...)
 
+	// Undelivered queued messages have no FK either; the drain loop never runs
+	// for a deleted session, so they would survive forever.
+	_, _ = tx.Exec("DELETE FROM queued_messages WHERE session_id IN ("+placeholders+")", args...)
+
+	// Pending scheduled messages for a conversation that is about to disappear
+	// would only fail at delivery time; drop them with the session (mirrors
+	// HardDeleteSession).
+	_, _ = tx.Exec("DELETE FROM scheduled_messages WHERE session_id IN ("+placeholders+")", args...)
+
 	// Cascade a group's member rows (session_type 'group_member', group_id =
 	// the group) BEFORE the group row itself, mirroring HardDeleteSession
 	// (decision #48). Without this the member rows become permanent orphans:
-	// the parent row is gone, and GetExpiredArchivedSessions deliberately
+	// the parent row is gone, and GetExpiredDeletedSessions deliberately
 	// excludes member rows, so they can never be reaped by a later pass.
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE session_type = ? AND group_id IN ("+placeholders+")", append([]any{SessionTypeGroupMember}, args...)...)
 
@@ -672,8 +682,10 @@ func PurgeArchivedData(sessionIDs []string) (sessionsPurged int64, messagesPurge
 	// id, and this path was missed).
 	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id IN ("+placeholders+")", args...)
 
-	// Delete the session records
-	result, err = tx.Exec("DELETE FROM chat_sessions WHERE id IN ("+placeholders+") AND archived = 1", args...)
+	// Delete the session records. The deleted_at guard keeps an ID that was
+	// re-used or restored between the query and this transaction from being
+	// physically removed by mistake.
+	result, err = tx.Exec("DELETE FROM chat_sessions WHERE id IN ("+placeholders+") AND deleted_at IS NOT NULL", args...)
 	if err != nil {
 		return 0, 0, err
 	}

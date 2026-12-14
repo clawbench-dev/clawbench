@@ -25,7 +25,8 @@ RAG：同一数据库文件，独立连接池
 | external_session_id | TEXT | | `''` | 外部 CLI 会话 ID |
 | session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见） |
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
-| archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled` |
+| archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
+| deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
 | disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是智能体全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
 | removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一智能体会创建新实例 |
 | last_read_at | DATETIME | | — | 最后阅读时间 |
@@ -44,7 +45,7 @@ RAG：同一数据库文件，独立连接池
 
 UNIQUE：`(backend, id)`
 
-索引：`idx_sessions_group(group_id, session_type)`、`idx_sessions_order(session_type, project_id, archived, pinned DESC, sort_order ASC, created_at DESC, id DESC)`、`idx_sessions_project_backend(project_id, backend)`、`idx_sessions_source_session(source_session_id) WHERE source_session_id IS NOT NULL`、`idx_sessions_type(session_type, project_id, archived)`
+索引：`idx_sessions_group(group_id, session_type)`、`idx_sessions_order(session_type, project_id, archived, pinned DESC, sort_order ASC, created_at DESC, id DESC)`、`idx_sessions_project_backend(project_id, backend)`、`idx_sessions_source_session(source_session_id) WHERE source_session_id IS NOT NULL`、`idx_sessions_type(session_type, project_id, archived)`、`idx_sessions_deleted_at(deleted_at)`
 
 > 列表默认排序为 `pinned DESC, sort_order ASC, created_at DESC, id DESC`（`idx_sessions_order` 就是为这个 ORDER BY 建的覆盖索引，缺它就要 filesort）。配置项 `chat.session_sort_recent` 开启后，时间列改为 `updated_at DESC`（最后活动优先，需要 filesort，属可选项）。
 
@@ -331,7 +332,7 @@ UNIQUE：`(message_id)`
 | files | TEXT | | — | 附件 JSON（`FileEntry` 数组，到点原样投递） |
 | send_at | INTEGER | NOT NULL | — | 计划发送时间（Unix 秒） |
 | status | TEXT | NOT NULL | `'pending'` | `pending` / `sending` / `sent` / `cancelled` / `failed` |
-| error | TEXT | NOT NULL | `''` | 原因码：`cancelled_by_user` / `session_missing` / `session_archived` / `expired` / `deliver_failed` |
+| error | TEXT | NOT NULL | `''` | 原因码：`cancelled_by_user` / `session_missing` / `session_archived` / `session_deleted` / `expired` / `deliver_failed` |
 | created_at | INTEGER | NOT NULL | `0` | 创建时间（Unix 秒） |
 | sent_at | INTEGER | NOT NULL | `0` | 投递成功时间（Unix 秒），未成功为 0 |
 
@@ -1259,6 +1260,7 @@ erDiagram
         TEXT session_type
         TEXT group_id
         INTEGER archived
+        DATETIME deleted_at
         DATETIME last_read_at
         DATETIME awaiting_user_at
         DATETIME created_at

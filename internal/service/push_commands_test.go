@@ -42,6 +42,7 @@ func setupTestDBForPushCommands(t *testing.T) func() {
 			session_type TEXT NOT NULL DEFAULT 'chat',
 			group_id TEXT NOT NULL DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			sort_order INTEGER NOT NULL DEFAULT 0,
 			title_source TEXT NOT NULL DEFAULT '',
 			auto_approve INTEGER NOT NULL DEFAULT 0,

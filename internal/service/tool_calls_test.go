@@ -356,6 +356,7 @@ CREATE TABLE chat_sessions (
 			session_type TEXT NOT NULL DEFAULT 'chat',
 			group_id TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			last_read_at DATETIME,
 			awaiting_user_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,

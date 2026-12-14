@@ -385,7 +385,7 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 		// Restore the session
 		_, err = store.WriteExecContext(
 			r.Context(),
-			"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+			"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
 			req.SessionID,
 		)
 		if err != nil {

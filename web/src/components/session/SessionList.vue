@@ -288,7 +288,7 @@
         <div class="context-menu-divider" />
         <div class="context-menu-item danger" @click.stop="destroyFromMenu(contextMenu.sessionId)">
           <Trash2 :size="14" />
-          {{ t('common.remove') }}
+          {{ t('chat.actions.destroySession') }}
         </div>
       </div>
       <!-- Full-viewport click-catcher: one tap/click anywhere dismisses the menu. -->
@@ -1079,7 +1079,7 @@ async function destroyFromMenu(sessionId) {
   const isRunning = props.runningSessionIds.has(sessionId)
   const confirmed = await dialog.confirm(
     t(isRunning ? 'session.confirmDestroyRunning' : 'session.confirmDestroy', { title }),
-    { confirmText: t('common.remove'), title: t('common.remove'), dangerous: true }
+    { confirmText: t('chat.actions.destroySession'), title: t('chat.actions.destroySession'), dangerous: true }
   )
   if (confirmed) emit('destroy', sessionId)
 }

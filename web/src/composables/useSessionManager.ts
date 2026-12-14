@@ -537,7 +537,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     clearAskStatesByPrefix(askSessionPrefix(archivedId))
   }
 
-  /** Hard-delete (physically destroy) a specific session — irreversible. */
+  /** Delete a specific session — it leaves the list immediately and cannot be recovered. */
   async function destroySession(sessionId: string) {
     // Same reasoning as archiveSession: destroying another session must not tear
     // down the stream of the one the user is watching.
@@ -552,7 +552,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     await destroySessionCore(sessionId)
   }
 
-  /** Hard-delete (physically destroy) the current session — irreversible. */
+  /** Delete the current session — it leaves the list immediately and cannot be recovered. */
   async function destroyCurrentSession(deleteDraft: (id: string) => void) {
     const destroyedId = identity.currentSessionId.value
     if (!destroyedId) return

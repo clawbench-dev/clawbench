@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			model TEXT NOT NULL DEFAULT '',
 			transport TEXT NOT NULL DEFAULT '',
 			auto_approve INTEGER NOT NULL DEFAULT 0,
-			archived INTEGER NOT NULL DEFAULT 0
+			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME
 		)`,
 		`CREATE TABLE IF NOT EXISTS chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

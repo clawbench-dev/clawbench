@@ -583,14 +583,14 @@ func TestPersist_RAGSearchLimit(t *testing.T) {
 	assert.Equal(t, 10, getNestedValue(cfg, "rag.search_limit"))
 }
 
-func TestPersist_RAGRetentionDays(t *testing.T) {
+func TestPersist_SessionDeletedRetentionDays(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
 
 	model.ConfigInstance = model.Config{}
 
-	cfg := patchAndReadConfig(t, `{"rag":{"retention_days":30}}`)
-	assert.Equal(t, 30, getNestedValue(cfg, "rag.retention_days"))
+	cfg := patchAndReadConfig(t, `{"session":{"deleted_retention_days":3}}`)
+	assert.Equal(t, 3, getNestedValue(cfg, "session.deleted_retention_days"))
 }
 
 // ─── Port Forward section ──────────────────────────────────────

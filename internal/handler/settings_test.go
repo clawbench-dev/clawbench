@@ -57,7 +57,6 @@ func TestServeConfig_Get(t *testing.T) {
 	cfg.RAG.Model = "bge-m3"
 	cfg.RAG.ChunkSize = 512
 	cfg.RAG.SearchLimit = 20
-	cfg.RAG.RetentionDays = 30
 	cfg.PortForward.Enabled = true
 	cfg.PortForward.Port = 20001
 	cfg.Summarize.TTSBackend = "simple"
@@ -2692,7 +2691,7 @@ func TestServeConfigPatch_RAGFields(t *testing.T) {
 	cfg := model.Config{}
 	model.ConfigInstance = cfg
 
-	body := `{"rag":{"vector_enabled":false,"base_url":"http://localhost:11434","model":"bge-m3","api_key":"valid-full-key","chunk_size":256,"batch_size":25,"search_limit":10,"search_pool_size":100,"retention_days":60}}`
+	body := `{"rag":{"vector_enabled":false,"base_url":"http://localhost:11434","model":"bge-m3","api_key":"valid-full-key","chunk_size":256,"batch_size":25,"search_limit":10,"search_pool_size":100}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -2707,7 +2706,6 @@ func TestServeConfigPatch_RAGFields(t *testing.T) {
 	assert.Equal(t, 25, model.ConfigInstance.RAG.BatchSize)
 	assert.Equal(t, 10, model.ConfigInstance.RAG.SearchLimit)
 	assert.Equal(t, 100, model.ConfigInstance.RAG.SearchPoolSize)
-	assert.Equal(t, 60, model.ConfigInstance.RAG.RetentionDays)
 }
 
 // --- serveConfigGet: RAG API key masking ---

@@ -410,17 +410,16 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.chatRestartResumeWindow', descriptionKey: 'settings.items.chatRestartResumeWindowDesc', key: 'chat.restart_resume_window_minutes', type: 'number', source: 'server', min: 0, disableUnless: { key: 'chat.auto_continue_enabled', value: true }, sectionHeader: 'settings.items.autoContinueSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatAutoRenameEnabled', descriptionKey: 'settings.items.chatAutoRenameEnabledDesc', key: 'chat.auto_rename_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.autoRenameSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', disableUnless: { key: 'chat.auto_rename_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.autoRenameSectionHeader' } },
-    // 删除会话：永久删除时是否连智能体端会话一起删。和「归档留存」分开一组——归档可逆、
-    // 删除不可逆，两件事不该挤在同一个标题下。
+    // 删除会话：删除是软删除，到期后由后台物理清理。和「归档」分开——归档永久保留、
+    // 删除会在保留期后消失，两件事不该挤在同一个标题下。
     { type: 'item', spec: { labelKey: 'settings.items.destroyAcpSession', descriptionKey: 'settings.items.destroyAcpSessionDesc', key: 'session.delete_acp_on_destroy', type: 'switch', source: 'server', sectionHeader: 'settings.items.destroySessionSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.archiveRetentionEnabled', descriptionKey: 'settings.items.archiveRetentionEnabledDesc', key: 'session.archive_retention_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.archiveRetentionSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.archiveRetentionDays', descriptionKey: 'settings.items.archiveRetentionDaysDesc', key: 'session.archive_retention_days', type: 'number', source: 'server', min: 0, disableUnless: { key: 'session.archive_retention_enabled', value: true }, sectionHeader: 'settings.items.archiveRetentionSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.deletedRetentionEnabled', descriptionKey: 'settings.items.deletedRetentionEnabledDesc', key: 'session.deleted_retention_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.deletedRetentionSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.deletedRetentionDays', descriptionKey: 'settings.items.deletedRetentionDaysDesc', key: 'session.deleted_retention_days', type: 'number', source: 'server', min: 0, disableUnless: { key: 'session.deleted_retention_enabled', value: true }, sectionHeader: 'settings.items.deletedRetentionSectionHeader' } },
     // ── 会话搜索与索引 ──
-    // These four shape how sessions are indexed and how many hits a search
+    // These three shape how sessions are indexed and how many hits a search
     // returns — session-retrieval behaviour, which is why they sit here rather
     // than on the RAG page. The embedding service they call is configured on
     // the RAG page and shared with the knowledge base.
-    { type: 'item', spec: { labelKey: 'settings.items.ragRetentionDays', descriptionKey: 'settings.items.ragRetentionDaysDesc', key: 'rag.retention_days', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragSearchLimit', descriptionKey: 'settings.items.ragSearchLimitDesc', key: 'rag.search_limit', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragSearchPoolSize', descriptionKey: 'settings.items.ragSearchPoolSizeDesc', key: 'rag.search_pool_size', type: 'number', source: 'server', disableUnless: { key: 'rag.vector_enabled', value: true }, sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragBatchSize', descriptionKey: 'settings.items.ragBatchSizeDesc', key: 'rag.batch_size', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },

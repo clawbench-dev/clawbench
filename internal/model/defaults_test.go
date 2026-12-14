@@ -734,9 +734,6 @@ func TestApplyDefaults_RAGDefaults(t *testing.T) {
 	if cfg.RAG.SearchLimit != 100 {
 		t.Errorf("RAG.SearchLimit = %d, want 100", cfg.RAG.SearchLimit)
 	}
-	if cfg.RAG.RetentionDays != 90 {
-		t.Errorf("RAG.RetentionDays = %d, want 90", cfg.RAG.RetentionDays)
-	}
 	if !cfg.RAG.VectorEnabled {
 		t.Error("RAG.VectorEnabled should default to true when absent from config")
 	}
@@ -1333,38 +1330,60 @@ func TestApplyDefaults_ZeroMeansOff_NotRewritten(t *testing.T) {
 	// nonzero default. 0 must now survive ApplyDefaults.
 	cfg := Config{}
 	cfg.Chat.SystemPromptInterval = 0
-	cfg.Session.ArchiveRetentionDays = 0
-	ApplyDefaults(&cfg, nil)
+	cfg.Session.DeletedRetentionDays = 0
+	ApplyDefaults(&cfg, map[string]bool{"session.deleted_retention_days": true})
 	if cfg.Chat.SystemPromptInterval != 0 {
 		t.Errorf("explicit SystemPromptInterval=0 rewritten to %d, want 0", cfg.Chat.SystemPromptInterval)
 	}
-	if cfg.Session.ArchiveRetentionDays != 0 {
-		t.Errorf("explicit ArchiveRetentionDays=0 rewritten to %d, want 0", cfg.Session.ArchiveRetentionDays)
+	if cfg.Session.DeletedRetentionDays != 0 {
+		t.Errorf("explicit DeletedRetentionDays=0 rewritten to %d, want 0", cfg.Session.DeletedRetentionDays)
 	}
 
 	// Explicit nonzero values are preserved as-is.
 	cfg = Config{}
 	cfg.Chat.SystemPromptInterval = 3
-	cfg.Session.ArchiveRetentionDays = 90
-	ApplyDefaults(&cfg, nil)
+	cfg.Session.DeletedRetentionDays = 90
+	ApplyDefaults(&cfg, map[string]bool{"session.deleted_retention_days": true})
 	if cfg.Chat.SystemPromptInterval != 3 {
 		t.Errorf("explicit SystemPromptInterval=3 rewritten to %d, want 3", cfg.Chat.SystemPromptInterval)
 	}
-	if cfg.Session.ArchiveRetentionDays != 90 {
-		t.Errorf("explicit ArchiveRetentionDays=90 rewritten to %d, want 90", cfg.Session.ArchiveRetentionDays)
+	if cfg.Session.DeletedRetentionDays != 90 {
+		t.Errorf("explicit DeletedRetentionDays=90 rewritten to %d, want 90", cfg.Session.DeletedRetentionDays)
 	}
 
 	// Negative (only possible via hand-edited yaml) clamps to 0, not to a
 	// nonzero default.
 	cfg = Config{}
 	cfg.Chat.SystemPromptInterval = -1
-	cfg.Session.ArchiveRetentionDays = -7
-	ApplyDefaults(&cfg, nil)
+	cfg.Session.DeletedRetentionDays = -7
+	ApplyDefaults(&cfg, map[string]bool{"session.deleted_retention_days": true})
 	if cfg.Chat.SystemPromptInterval != 0 {
 		t.Errorf("negative SystemPromptInterval=%d, want clamp to 0", cfg.Chat.SystemPromptInterval)
 	}
-	if cfg.Session.ArchiveRetentionDays != 0 {
-		t.Errorf("negative ArchiveRetentionDays=%d, want clamp to 0", cfg.Session.ArchiveRetentionDays)
+	if cfg.Session.DeletedRetentionDays != 0 {
+		t.Errorf("negative DeletedRetentionDays=%d, want clamp to 0", cfg.Session.DeletedRetentionDays)
+	}
+}
+
+// TestApplyDefaults_DeletedRetentionDefaults pins the new default: deletion is
+// a soft delete, so its purge must run out of the box (7 days) — otherwise
+// deleted rows accumulate forever.
+func TestApplyDefaults_DeletedRetentionDefaults(t *testing.T) {
+	setupTestBinDir(t)
+	cfg := Config{}
+	ApplyDefaults(&cfg, nil)
+	if !cfg.Session.DeletedRetentionEnabled {
+		t.Error("DeletedRetentionEnabled should default to true")
+	}
+	if cfg.Session.DeletedRetentionDays != 7 {
+		t.Errorf("DeletedRetentionDays = %d, want 7", cfg.Session.DeletedRetentionDays)
+	}
+
+	// Explicit false must survive (presence map).
+	cfg = Config{}
+	ApplyDefaults(&cfg, map[string]bool{"session.deleted_retention_enabled": true})
+	if cfg.Session.DeletedRetentionEnabled {
+		t.Error("explicit deleted_retention_enabled=false was rewritten to true")
 	}
 }
 

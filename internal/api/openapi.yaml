@@ -4328,7 +4328,8 @@ paths:
       tags: [Sessions]
       summary: 归档会话
       description: |
-        归档后会话从列表中消失。归档成功（含「空会话直接硬删」分支）会向所有
+        归档后会话从列表中消失，但消息保留、可被会话搜索找回，且**永久保留**
+        （不会被自动清理）。归档成功（含「空会话直接硬删」分支）会向所有
         已连接的客户端广播 `session_removed` 事件，让其他设备收起仍打开着的该
         会话并刷新列表。
 
@@ -4355,21 +4356,27 @@ paths:
   /api/ai/session/destroy:
     delete:
       tags: [Sessions]
-      summary: 销毁会话（不可逆）
+      summary: 删除会话（软删除）
       description: |
-        物理删除会话及其全部数据（chat_history、tool_calls、raw_responses、
-        会话记录），正在运行的会话会先被取消。执行历史（task_executions）**不删除**，
-        只把其 `session_id` 置空：这些行属于任务，删掉会让任务页凭空少一截记录。
+        删除是**软删除**：会话立刻从列表和搜索结果中消失、不能恢复，但数据库
+        行与消息会保留到 `session.deleted_retention_days`（默认 7 天）到期后，
+        由后台清理任务物理删除。删除请求本身会立即取消正在运行的会话、关闭
+        ACP 连接（按 `session.delete_acp_on_destroy` 决定是否让智能体删除自己的
+        会话）、清理该会话的 RAG 索引、撤销分享链接、解绑定时任务、清掉标签关联
+        并取消待投递的定时消息。
+
+        执行历史（task_executions）**不删除**，只把其 `session_id` 置空：这些行
+        属于任务，删掉会让任务页凭空少一截记录。
 
         与其它会话接口一致，**要求已选定项目**（`clawbench_project` cookie
         非空），否则返回 `403` 且不删除任何数据。
 
         返回值里的 `sessionCount` 是**调用方当前项目**的会话数。
 
-        销毁成功会向所有已连接的客户端广播 `session_removed` 事件，`project_path`
-        取被销毁会话自身所属项目（删除前读取），而不是调用方的 cookie。
+        删除成功会向所有已连接的客户端广播 `session_removed` 事件，`project_path`
+        取被删除会话自身所属项目（删除前读取），而不是调用方的 cookie。
 
-        与归档一致：被销毁的是项目里最后一个会话时，服务端创建接替它的新会话，
+        与归档一致：被删除的是项目里最后一个会话时，服务端创建接替它的新会话，
         通过 `replacementSessionId` 返回，客户端直接切过去。
         若该会话是定时任务的执行目标（「会话内执行」模式），首次请求会被拒绝并返回
         409（`code=SessionUsedByTasks`，`taskNames` 为受影响的 task 名列表）——

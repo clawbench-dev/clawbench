@@ -2469,7 +2469,7 @@ func ReorderSessions(projectPath string, ids []string) error {
 // Sets archived=1 on the session record and updates updated_at so it serves as the archive timestamp.
 // Messages in chat_history are NOT archived — session-level archiving is sufficient
 // since all message queries are scoped to sessions, and archived sessions are excluded.
-// Data remains for RAG search but is hidden from UI; purged by cleanup worker after retention period.
+// Data remains for RAG search but is hidden from UI, and is kept forever.
 func ArchiveSession(projectPath, backend, sessionID string) error {
 	// Archive the session record, update timestamp to mark archive time.
 	// backend param kept for API compatibility but not used in WHERE —
@@ -2479,7 +2479,10 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 	if idErr != nil {
 		return idErr
 	}
-	_, err := store.WriteExec("UPDATE chat_sessions SET archived = 1, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?", projectID, sessionID)
+	// deleted_at = NULL: archive and delete share the archived flag, so an
+	// archive must explicitly clear a stale deletion marker (e.g. a session
+	// deleted and then restored by an older build).
+	_, err := store.WriteExec("UPDATE chat_sessions SET archived = 1, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?", projectID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -2489,6 +2492,60 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 	if cancelErr := CancelPendingScheduledMessages(sessionID, ScheduledReasonSessionArchived); cancelErr != nil {
 		slog.Warn("archive: failed to cancel scheduled messages",
 			slog.String("session", sessionID), slog.String("error", cancelErr.Error()))
+	}
+	return nil
+}
+
+// DeleteSession soft-deletes a chat session: it disappears from the session
+// list, from search, and cannot be resumed, but the rows stay in the database
+// until the cleanup worker physically removes them after the retention period.
+//
+// It reuses the archived flag (so every "visible session" query hides the row
+// without a second predicate) and records the deletion time in deleted_at,
+// which is what the cleanup worker ages out. Archive is the same flag with
+// deleted_at NULL and is kept forever.
+func DeleteSession(projectPath, sessionID string) error {
+	projectID, idErr := store.ProjectIDForPath(projectPath)
+	if idErr != nil {
+		return idErr
+	}
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return err
+	}
+	defer store.WriteUnlock()
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(
+		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?",
+		projectID, sessionID,
+	); err != nil {
+		return err
+	}
+	// A task bound to this conversation ("in-chat" mode) must not keep pointing
+	// at a deleted session for the whole retention window — clear it now so the
+	// next run falls back to standalone execution.
+	_, _ = tx.Exec("UPDATE scheduled_tasks SET target_session_id = '' WHERE target_session_id = ?", sessionID)
+	// The share link is a frozen copy of the messages being deleted; leaving it
+	// readable for the retention window would defeat the deletion.
+	_, _ = tx.Exec("DELETE FROM session_shares WHERE session_id = ?", sessionID)
+	// Tag links have no FK to chat_sessions, and the tag's session count counts
+	// links regardless of visibility — drop them now instead of inflating the
+	// count until the purge.
+	_, _ = tx.Exec("DELETE FROM session_tag_links WHERE session_id = ?", sessionID)
+	// Undelivered queued messages belong to this conversation; the drain loop
+	// only ever runs for visible sessions, so they would linger forever.
+	_, _ = tx.Exec("DELETE FROM queued_messages WHERE session_id = ?", sessionID)
+	// A deleted conversation cannot accept new messages either; cancel its
+	// waiting timed messages in the same transaction (calling the helper here
+	// would re-lock the write mutex and deadlock).
+	_, _ = tx.Exec(
+		`UPDATE scheduled_messages SET status = ?, error = ?
+		  WHERE session_id = ? AND status = ?`,
+		ScheduledStatusCancelled, ScheduledReasonSessionDeleted, sessionID, ScheduledStatusPending,
+	)
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	return nil
 }

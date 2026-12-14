@@ -46,6 +46,7 @@ func setupTestDBForBuiltinHistory(t *testing.T) {
 			title_source TEXT NOT NULL DEFAULT '',
 			context_state TEXT NOT NULL DEFAULT '{}',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			disabled INTEGER NOT NULL DEFAULT 0,
 			removed INTEGER NOT NULL DEFAULT 0,
 			pinned INTEGER NOT NULL DEFAULT 0,

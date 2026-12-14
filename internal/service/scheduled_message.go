@@ -40,6 +40,7 @@ const (
 	ScheduledReasonCancelledByUser = "cancelled_by_user"
 	ScheduledReasonSessionMissing  = "session_missing"
 	ScheduledReasonSessionArchived = "session_archived"
+	ScheduledReasonSessionDeleted  = "session_deleted"
 	ScheduledReasonExpired         = "expired"
 	ScheduledReasonDeliverFailed   = "deliver_failed"
 )

@@ -814,10 +814,10 @@ describe('settingsFieldMap', () => {
     expect(cfg.requiredFields).toBeUndefined()
     expect(cfg.hasConnectivityTest).toBeUndefined()
 
-    // The four session-retrieval knobs moved to 会话管理. Leaving a copy here
+    // The session-retrieval knobs moved to 会话管理. Leaving a copy here
     // would give the same server key two edit surfaces.
     const keys = cfg.commonFields.map(f => f.key)
-    for (const moved of ['rag.retention_days', 'rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
+    for (const moved of ['rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
       expect(keys, `${moved} must not stay on the session-index page`).not.toContain(moved)
     }
   })
@@ -1709,10 +1709,9 @@ describe('chat and session management are separate pages', () => {
       'chat.auto_continue_max_retries',
       'chat.restart_resume_window_minutes',
       'chat.auto_rename_enabled',
-      'session.archive_retention_enabled',
-      'session.archive_retention_days',
+      'session.deleted_retention_enabled',
+      'session.deleted_retention_days',
       // search & indexing
-      'rag.retention_days',
       'rag.search_limit',
       'rag.search_pool_size',
       'rag.batch_size',
@@ -1765,7 +1764,7 @@ describe('RAG split', () => {
     const sessionKeys = categoryItems.sessions
       .filter(e => e.type === 'item')
       .map(e => (e as { type: 'item'; spec: ItemSpec }).spec.key)
-    for (const moved of ['rag.retention_days', 'rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
+    for (const moved of ['rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
       expect(sessionKeys).toContain(moved)
     }
   })

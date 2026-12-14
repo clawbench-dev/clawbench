@@ -1511,8 +1511,8 @@ export function useChatSession(options: UseChatSessionOptions) {
     }
   }
 
-  // Hard-delete (physically destroy) a session and all its associated data.
-  // Unlike ArchiveSession, this is irreversible.
+  // Delete a session. The server soft-deletes it (hidden from lists and search,
+  // not recoverable) and purges the rows after the retention period.
   async function destroySession(sessionId: string) {
     if (pendingSessionOps.value.has(sessionId)) return
     pendingSessionOps.value.add(sessionId)

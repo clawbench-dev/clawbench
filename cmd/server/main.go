@@ -1627,12 +1627,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// path, so a large PDF never blocks the upload response.
 	kb.StartIndexer()
 
-	// Start cleanup worker for archived data
-	rag.StartCleanupWorker(cfg.RAG)
+	// Session deletion cleanup (soft delete → physical purge) is started below.
 
-	// Start session archive cleanup worker. It purges RAG chunks for expired
-	// sessions directly through internal/rag (no callback indirection): the
-	// service↔rag import cycle that once required injection is gone.
+	// Start the session delete cleanup worker. It physically removes sessions
+	// the user deleted once their retention period expires (delete itself is a
+	// soft delete). It purges RAG chunks directly through internal/rag (no
+	// callback indirection): the service↔rag import cycle that once required
+	// injection is gone.
 	service.StartSessionCleanupWorker(cfg)
 
 	// Start upload retention cleanup. Off by default: it deletes files, so it
@@ -2515,7 +2516,7 @@ func hotReloadReconfigure(port int) {
 	// handler.applyPluginDisableEffects).
 	syncPluginLifecycle(cfg)
 
-	// --- Session cleanup: reconfigure archive retention worker ---
+	// --- Session cleanup: reconfigure deleted-session retention worker ---
 	service.ReconfigureSessionCleanup(cfg)
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---

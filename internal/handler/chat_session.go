@@ -631,10 +631,13 @@ func archiveEmptySessionHardDelete(w http.ResponseWriter, r *http.Request, proje
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
 }
 
-// DestroySession handles DELETE for physically removing a session and all its data.
-// Unlike ArchiveSession, this irreversibly removes the session
-// from the database — chat_history, tool_calls, raw_responses, task_executions, and
-// the session record itself.
+// DestroySession handles DELETE for deleting a session. Delete is a soft
+// delete: the conversation disappears from the list, from search and cannot be
+// resumed, but its rows stay in the database until the cleanup worker removes
+// them after the retention period (default 7 days). The agent connection and
+// its native transcript are torn down immediately — the user asked for the
+// conversation to be gone, and the retention window is only a grace period
+// before the database rows are physically purged.
 func DestroySession(w http.ResponseWriter, r *http.Request) {
 	projectPath, ok := requireProject(w, r)
 	if !ok {
@@ -701,16 +704,18 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	}
 	teardownGroupMemberConns(sessionID, deleteNative)
 
-	// Delete RAG chunks for this session before hard-deleting session data.
+	// Delete RAG chunks for this session now, not at purge time: the user
+	// expects a deleted conversation to vanish from search immediately. The
+	// cleanup worker only removes the remaining database rows later.
 	// Best-effort — if RAG is not initialized, this is a no-op.
 	if chunksDeleted, err := service.PurgeRAGChunksBySessionIDs([]string{sessionID}); err != nil {
-		slog.Warn("failed to delete RAG chunks for destroyed session", "session_id", sessionID, "err", err)
+		slog.Warn("failed to delete RAG chunks for deleted session", "session_id", sessionID, "err", err)
 	} else if chunksDeleted > 0 {
-		slog.Info("deleted RAG chunks for destroyed session", "session_id", sessionID, "chunks", chunksDeleted)
+		slog.Info("deleted RAG chunks for deleted session", "session_id", sessionID, "chunks", chunksDeleted)
 	}
 
-	if err := service.HardDeleteSession(sessionID); err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to destroy session")))
+	if err := service.DeleteSession(removedProject, sessionID); err != nil {
+		model.WriteError(w, model.Internal(fmt.Errorf("failed to delete session")))
 		return
 	}
 

@@ -50,6 +50,7 @@ func setupMoveTest(t *testing.T) (srcPath, dstPath string, srcID, dstID int64) {
 			session_type TEXT NOT NULL DEFAULT 'chat',
 			sort_order INTEGER NOT NULL DEFAULT 0,
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			external_session_id TEXT DEFAULT '',
 			context_state TEXT DEFAULT '',
 			group_id TEXT DEFAULT NULL,

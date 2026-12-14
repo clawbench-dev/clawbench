@@ -13,26 +13,31 @@ import (
 // sessionCleanupSvc defines the interface for session cleanup operations.
 // This allows testing without a real database connection.
 type sessionCleanupSvc interface {
-	GetExpiredArchivedSessions(cutoff time.Time) ([]string, error)
-	PurgeArchivedData(sessionIDs []string) (sessionsPurged, messagesPurged int64, err error)
+	GetExpiredDeletedSessions(cutoff time.Time) ([]string, error)
+	PurgeDeletedData(sessionIDs []string) (sessionsPurged, messagesPurged int64, err error)
 }
 
 // realSessionCleanupSvc implements sessionCleanupSvc using the real service package.
 type realSessionCleanupSvc struct{}
 
-func (r *realSessionCleanupSvc) GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
-	return store.GetExpiredArchivedSessions(cutoff)
+func (r *realSessionCleanupSvc) GetExpiredDeletedSessions(cutoff time.Time) ([]string, error) {
+	return store.GetExpiredDeletedSessions(cutoff)
 }
 
-func (r *realSessionCleanupSvc) PurgeArchivedData(sessionIDs []string) (int64, int64, error) {
-	return store.PurgeArchivedData(sessionIDs)
+func (r *realSessionCleanupSvc) PurgeDeletedData(sessionIDs []string) (int64, int64, error) {
+	return store.PurgeDeletedData(sessionIDs)
 }
 
-// SessionCleanupWorker periodically purges archived sessions that have exceeded
-// the configured retention period. When ArchiveRetentionEnabled is true and
-// ArchiveRetentionDays > 0, it finds all archived sessions whose updated_at
-// (set to archive time) is older than the cutoff and hard-deletes them along
-// with all associated data (messages, tool calls, raw responses, task executions).
+// SessionCleanupWorker periodically hard-deletes soft-deleted sessions that
+// have exceeded the configured retention period. Delete is a soft delete (the
+// row is marked archived + deleted_at), so this worker is the only place that
+// physically removes a user-deleted conversation. When DeletedRetentionEnabled
+// is true and DeletedRetentionDays > 0, it finds every session whose deleted_at
+// is older than the cutoff and removes it together with all associated data
+// (messages, tool calls, raw responses, task executions).
+//
+// Archived sessions (archived=1, deleted_at NULL) are never touched — archive
+// is permanent.
 type SessionCleanupWorker struct {
 	cfg      model.Config
 	svc      sessionCleanupSvc // abstracted service layer for testability
@@ -87,8 +92,8 @@ func (w *SessionCleanupWorker) Start() {
 	go w.run()
 	slog.Info(
 		"session cleanup worker started",
-		slog.Bool("archive_retention_enabled", w.cfg.Session.ArchiveRetentionEnabled),
-		slog.Int("archive_retention_days", w.cfg.Session.ArchiveRetentionDays),
+		slog.Bool("deleted_retention_enabled", w.cfg.Session.DeletedRetentionEnabled),
+		slog.Int("deleted_retention_days", w.cfg.Session.DeletedRetentionDays),
 	)
 }
 
@@ -138,18 +143,18 @@ func (w *SessionCleanupWorker) run() {
 
 // cleanup performs one purge cycle.
 func (w *SessionCleanupWorker) cleanup() {
-	if !w.cfg.Session.ArchiveRetentionEnabled {
-		slog.Debug("session cleanup: archive retention disabled, skipping")
+	if !w.cfg.Session.DeletedRetentionEnabled {
+		slog.Debug("session cleanup: deleted retention disabled, skipping")
 		return
 	}
-	if w.cfg.Session.ArchiveRetentionDays <= 0 {
-		slog.Debug("session cleanup: archive retention days is 0 (keep forever), skipping")
+	if w.cfg.Session.DeletedRetentionDays <= 0 {
+		slog.Debug("session cleanup: deleted retention days is 0 (keep forever), skipping")
 		return
 	}
 
-	cutoff := time.Now().AddDate(0, 0, -w.cfg.Session.ArchiveRetentionDays)
+	cutoff := time.Now().AddDate(0, 0, -w.cfg.Session.DeletedRetentionDays)
 
-	sessionIDs, err := w.svc.GetExpiredArchivedSessions(cutoff)
+	sessionIDs, err := w.svc.GetExpiredDeletedSessions(cutoff)
 	if err != nil {
 		slog.Error("session cleanup: failed to query expired sessions", slog.String("err", err.Error()))
 		return
@@ -167,18 +172,18 @@ func (w *SessionCleanupWorker) cleanup() {
 	}
 
 	// Purge session data (chat_tool_calls, chat_history, task_executions, chat_sessions)
-	sessionsPurged, messagesPurged, err := w.svc.PurgeArchivedData(sessionIDs)
+	sessionsPurged, messagesPurged, err := w.svc.PurgeDeletedData(sessionIDs)
 	if err != nil {
 		slog.Error("session cleanup: failed to purge session data", slog.String("err", err.Error()))
 		return
 	}
 
 	slog.Info(
-		"session cleanup: purged expired archived sessions",
+		"session cleanup: purged expired deleted sessions",
 		slog.Int64("sessions", sessionsPurged),
 		slog.Int64("messages", messagesPurged),
 		slog.Int64("chunks", chunksPurged),
-		slog.Int("retention_days", w.cfg.Session.ArchiveRetentionDays),
+		slog.Int("retention_days", w.cfg.Session.DeletedRetentionDays),
 	)
 }
 

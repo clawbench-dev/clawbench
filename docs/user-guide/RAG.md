@@ -77,7 +77,6 @@ rag:
   batch_size: 50
   search_limit: 100
   search_pool_size: 20
-  retention_days: 90
 ```
 
 | 参数 | 默认值 | 说明 |
@@ -91,7 +90,6 @@ rag:
 | `batch_size` | `50` | 每轮处理的消息数（热生效） |
 | `search_limit` | `100` | 默认结果数 |
 | `search_pool_size` | `20` | 各检索源参与 RRF 融合的候选数 |
-| `retention_days` | `90` | 软删除数据保留天数；`0` 表示永久保留 |
 
 `ollama_base_url` 和 `ollama_model` 仅作为旧配置兼容项保留，新配置应使用 `base_url` 和 `model`。
 
@@ -122,7 +120,7 @@ curl -H 'X-ClawBench-AI-Token: <token>' 'http://localhost:20000/api/rag/session?
 
 ## 删除与维护
 
-删除会话时先做软删除。Cleanup Worker 按 `retention_days` 清理过期会话对应的 RAG 分块、原始响应、聊天消息和会话记录。删除 `<data-dir>/ClawBench.db` 会同时移除聊天与 RAG 数据，操作前应先备份。
+删除会话时，该会话的 RAG 分块会**立即**删除，所以它马上从搜索结果里消失。会话记录本身是软删除，`SessionCleanupWorker` 按 `session.deleted_retention_days`（默认 7 天）到期后再物理删除消息和会话行；归档会话不参与清理。删除 `<data-dir>/ClawBench.db` 会同时移除聊天与 RAG 数据，操作前应先备份。
 
 排障时检查：
 

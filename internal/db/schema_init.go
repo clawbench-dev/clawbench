@@ -708,6 +708,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			session_type TEXT NOT NULL DEFAULT 'chat',
 			group_id TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			-- deleted_at marks a conversation the user DELETED. Delete is a soft
+			-- delete: the row keeps archived=1 (so every existing "visible
+			-- session" query already hides it) and waits for the cleanup worker
+			-- to hard-delete it after the retention period. Archived sessions
+			-- have archived=1 with deleted_at NULL and are kept forever.
+			deleted_at DATETIME,
 			-- disabled marks a group MEMBER row the user has disabled (禁用): it
 			-- stays a full member — its row, context window and history are
 			-- untouched — but the orchestrator never schedules it to speak.
@@ -2094,6 +2100,24 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN removed INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("failed to add removed column: %w", err)
 		}
+	}
+
+	// Migrate: add chat_sessions.deleted_at — the soft-delete timestamp (see the
+	// DDL comment). Additive and nullable, so existing rows need no backfill:
+	// rows deleted before this column existed are already gone, and archived
+	// rows must stay archived forever, which NULL expresses.
+	var hasDeletedAt int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='deleted_at'").Scan(&hasDeletedAt)
+	if hasDeletedAt == 0 {
+		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN deleted_at DATETIME"); err != nil {
+			return fmt.Errorf("failed to add deleted_at column: %w", err)
+		}
+	}
+	// The index is created here, not in the main DDL block: on an existing
+	// database `CREATE TABLE IF NOT EXISTS` is a no-op, so the index would run
+	// before the ALTER above and fail with "no such column".
+	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_sessions_deleted_at ON chat_sessions(deleted_at)"); err != nil {
+		return fmt.Errorf("failed to create deleted_at index: %w", err)
 	}
 
 	// Migrate: create session tag registry + session↔tag links.

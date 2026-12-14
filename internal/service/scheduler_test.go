@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	title_renamed INTEGER NOT NULL DEFAULT 0,
 	title_source TEXT NOT NULL DEFAULT '',
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	last_read_at DATETIME,
 	awaiting_user_at DATETIME,
@@ -989,9 +990,9 @@ func TestRemoveTask_CascadeDeletesSessions(t *testing.T) {
 	assert.Error(t, err, "hard-deleted task should not be found")
 }
 
-// ---------- PurgeArchivedData cleans task_executions (Task 8) ----------
+// ---------- PurgeDeletedData cleans task_executions (Task 8) ----------
 
-func TestPurgeArchivedData_CleansTaskExecutions(t *testing.T) {
+func TestPurgeDeletedData_CleansTaskExecutions(t *testing.T) {
 	_, cleanup := setupScheduler(t)
 	defer cleanup()
 
@@ -1020,18 +1021,18 @@ func TestPurgeArchivedData_CleansTaskExecutions(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, execCount)
 
-	// Archive the session and set updated_at to old date
-	service.ArchiveSession("/purge-proj", "claude", sessionID)
+	// Delete the session and backdate its deletion time
+	_ = service.DeleteSession("/purge-proj", sessionID)
 	oldTime := time.Now().Add(-100 * 24 * time.Hour) // 100 days ago
-	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = ? WHERE id = ?", oldTime, sessionID)
+	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = ? WHERE id = ?", oldTime, sessionID)
 
 	// Get expired sessions and purge
 	cutoff := time.Now().Add(-90 * 24 * time.Hour)
-	expiredIDs, err := store.GetExpiredArchivedSessions(cutoff)
+	expiredIDs, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Contains(t, expiredIDs, sessionID)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData(expiredIDs)
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData(expiredIDs)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 	assert.True(t, messagesPurged >= 1)

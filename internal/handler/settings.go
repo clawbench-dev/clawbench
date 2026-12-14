@@ -85,8 +85,8 @@ var hotReloadFields = map[string]bool{
 	"chat.session_sort_recent":               true,
 	"language":                               true,
 	"session.max_count":                      true,
-	"session.archive_retention_enabled":      true,
-	"session.archive_retention_days":         true,
+	"session.deleted_retention_enabled":      true,
+	"session.deleted_retention_days":         true,
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -213,7 +213,6 @@ var hotReloadFields = map[string]bool{
 	"rag.batch_size":       true,
 	"rag.search_limit":     true,
 	"rag.search_pool_size": true,
-	"rag.retention_days":   true,
 	// Knowledge base — its own indexer, sharing the RAG embedder settings
 	"kb.enabled":               true,
 	"kb.auto_inject":           true,
@@ -588,8 +587,8 @@ type configUser struct {
 
 type configSession struct {
 	MaxCount                int  `json:"max_count"`
-	ArchiveRetentionEnabled bool `json:"archive_retention_enabled"`
-	ArchiveRetentionDays    int  `json:"archive_retention_days"`
+	DeletedRetentionEnabled bool `json:"deleted_retention_enabled"`
+	DeletedRetentionDays    int  `json:"deleted_retention_days"`
 	DeleteACPOnDestroy      bool `json:"delete_acp_on_destroy"`
 }
 
@@ -745,7 +744,6 @@ type configRAG struct {
 	BatchSize      int    `json:"batch_size"`
 	SearchLimit    int    `json:"search_limit"`
 	SearchPoolSize int    `json:"search_pool_size"`
-	RetentionDays  int    `json:"retention_days"`
 }
 
 type configPortForward struct {
@@ -1297,8 +1295,8 @@ var PatchableConfigPaths = map[string]bool{
 	"chat.session_sort_recent":               true,
 	"language":                               true,
 	"session.max_count":                      true,
-	"session.archive_retention_enabled":      true,
-	"session.archive_retention_days":         true,
+	"session.deleted_retention_enabled":      true,
+	"session.deleted_retention_days":         true,
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -1391,7 +1389,6 @@ var PatchableConfigPaths = map[string]bool{
 	"rag.batch_size":                         true,
 	"rag.search_limit":                       true,
 	"rag.search_pool_size":                   true,
-	"rag.retention_days":                     true,
 	"port_forward.enabled":                   true,
 	"port_forward.port":                      true,
 	"port_forward.allowed_ports":             true,
@@ -1620,8 +1617,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		},
 		Session: configSession{
 			MaxCount:                cfg.Session.MaxCount,
-			ArchiveRetentionEnabled: cfg.Session.ArchiveRetentionEnabled,
-			ArchiveRetentionDays:    cfg.Session.ArchiveRetentionDays,
+			DeletedRetentionEnabled: cfg.Session.DeletedRetentionEnabled,
+			DeletedRetentionDays:    cfg.Session.DeletedRetentionDays,
 			DeleteACPOnDestroy:      cfg.Session.DeleteACPOnDestroy,
 		},
 		RecentProjects: configRecentProjects{
@@ -1719,7 +1716,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			BatchSize:      cfg.RAG.BatchSize,
 			SearchLimit:    cfg.RAG.SearchLimit,
 			SearchPoolSize: cfg.RAG.SearchPoolSize,
-			RetentionDays:  cfg.RAG.RetentionDays,
 		},
 		PortForward: configPortForward{
 			// Pinned rather than echoed: the feature itself is always available
@@ -3105,8 +3101,8 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		if v, ok := session["max_count"].(float64); ok && v < 0 {
 			return fmt.Errorf("session.max_count must be non-negative")
 		}
-		if v, ok := session["archive_retention_days"].(float64); ok && v < 0 {
-			return fmt.Errorf("session.archive_retention_days must be non-negative")
+		if v, ok := session["deleted_retention_days"].(float64); ok && v < 0 {
+			return fmt.Errorf("session.deleted_retention_days must be non-negative")
 		}
 	}
 	recentProjects, ok := patch["recent_projects"].(map[string]any)
@@ -3150,9 +3146,6 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 		if v, ok := ragVal["search_pool_size"].(float64); ok && v < 1 {
 			return fmt.Errorf("rag.search_pool_size must be at least 1")
-		}
-		if v, ok := ragVal["retention_days"].(float64); ok && v < 0 {
-			return fmt.Errorf("rag.retention_days must be non-negative")
 		}
 	}
 
@@ -3397,11 +3390,11 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := session["max_count"].(float64); ok {
 			cfg.Session.MaxCount = int(v)
 		}
-		if v, ok := session["archive_retention_enabled"].(bool); ok {
-			cfg.Session.ArchiveRetentionEnabled = v
+		if v, ok := session["deleted_retention_enabled"].(bool); ok {
+			cfg.Session.DeletedRetentionEnabled = v
 		}
-		if v, ok := session["archive_retention_days"].(float64); ok {
-			cfg.Session.ArchiveRetentionDays = int(v)
+		if v, ok := session["deleted_retention_days"].(float64); ok {
+			cfg.Session.DeletedRetentionDays = int(v)
 		}
 		if v, ok := session["delete_acp_on_destroy"].(bool); ok {
 			cfg.Session.DeleteACPOnDestroy = v
@@ -3622,9 +3615,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 		if v, ok := rag["search_pool_size"].(float64); ok {
 			cfg.RAG.SearchPoolSize = int(v)
-		}
-		if v, ok := rag["retention_days"].(float64); ok {
-			cfg.RAG.RetentionDays = int(v)
 		}
 	}
 

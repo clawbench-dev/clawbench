@@ -316,21 +316,19 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	} else if cfg.Session.MaxCount <= 0 {
 		cfg.Session.MaxCount = 15
 	}
-	// ArchiveRetentionEnabled: bool zero-value (false) is intentional default.
-	// Use presence map to distinguish "user wrote false" from "user omitted the field".
-	if p, ok := presence["session.archive_retention_enabled"]; ok && p {
-		// User explicitly set archive_retention_enabled, keep their value
-	} else {
-		cfg.Session.ArchiveRetentionEnabled = false
+	// DeletedRetentionEnabled: default TRUE — delete is a soft delete, so a
+	// disabled worker means deleted rows accumulate forever. Use the presence
+	// map to distinguish "user wrote false" from "user omitted the field".
+	if p, ok := presence["session.deleted_retention_enabled"]; !ok || !p {
+		cfg.Session.DeletedRetentionEnabled = true
 	}
-	// ArchiveRetentionDays: 0 = keep forever is the intentional DEFAULT —
-	// archived sessions should not vanish by surprise. The old `<= 0 → 30`
-	// rewrite made 0 unexpressable, so a user who wanted retention disabled
-	// was silently enrolled in a 30-day purge. Negative values clamp to 0.
-	// 0 = 永久保留即为默认值——归档会话不应莫名消失。旧的 `<= 0 → 30` 改写
-	// 使 0 无法表达,想关闭留存的用户被静默纳入 30 天清理。负值收敛为 0。
-	if cfg.Session.ArchiveRetentionDays < 0 {
-		cfg.Session.ArchiveRetentionDays = 0
+	// DeletedRetentionDays: default 7 days. 0 = keep forever is still an
+	// expressible choice for users who want a manual-only purge; negative
+	// values clamp to 0.
+	if p, ok := presence["session.deleted_retention_days"]; !ok || !p {
+		cfg.Session.DeletedRetentionDays = 7
+	} else if cfg.Session.DeletedRetentionDays < 0 {
+		cfg.Session.DeletedRetentionDays = 0
 	}
 	// DeleteACPOnDestroy: default TRUE. Deleting a conversation in ClawBench is
 	// meant to delete it, and leaving the agent's own transcript behind is what
@@ -668,9 +666,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 	if cfg.RAG.SearchPoolSize <= 0 {
 		cfg.RAG.SearchPoolSize = 20
-	}
-	if cfg.RAG.RetentionDays <= 0 {
-		cfg.RAG.RetentionDays = 90
 	}
 
 	// --- DingTalk ---

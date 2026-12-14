@@ -20,7 +20,7 @@ import (
 // since session-level archival controls visibility.
 func restoreArchivedSession(sessionID string) error {
 	_, err := store.WriteExec(
-		"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
 		sessionID,
 	)
 	if err != nil {
@@ -47,7 +47,7 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 	var existingID string
 	var existingArchived int
 	err = store.ReadDB().QueryRow(
-		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' ORDER BY archived ASC, updated_at DESC LIMIT 1",
+		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' AND deleted_at IS NULL ORDER BY archived ASC, updated_at DESC LIMIT 1",
 		sourceSessionID,
 	).Scan(&existingID, &existingArchived)
 	if err == sql.ErrNoRows {
@@ -140,7 +140,7 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	var existingID string
 	var existingArchived int
 	err = store.ReadDB().QueryRow(
-		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' ORDER BY archived ASC, updated_at DESC LIMIT 1",
+		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' AND deleted_at IS NULL ORDER BY archived ASC, updated_at DESC LIMIT 1",
 		sourceSessionID,
 	).Scan(&existingID, &existingArchived)
 	if err == nil {

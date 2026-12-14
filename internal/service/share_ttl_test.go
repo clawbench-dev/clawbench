@@ -28,7 +28,8 @@ func setupShareTTLDB(t *testing.T) *sql.DB {
 		backend TEXT NOT NULL,
 		title TEXT NOT NULL,
 		agent_name TEXT NOT NULL DEFAULT '',
-		archived INTEGER NOT NULL DEFAULT 0
+		archived INTEGER NOT NULL DEFAULT 0,
+		deleted_at DATETIME
 	)`)
 	require.NoError(t, err)
 

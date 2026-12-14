@@ -864,8 +864,8 @@ const serverDefaults: Record<string, unknown> = {
   // Opt-in: agent processes inherit the user's shell startup exports.
   'shell_env.inherit': false,
   'session.max_count': 15,
-  'session.archive_retention_enabled': false,
-  'session.archive_retention_days': 30,
+  'session.deleted_retention_enabled': true,
+  'session.deleted_retention_days': 7,
   'recent_projects.max_count': 10,
   'upload.max_size_mb': 100,
   'upload.max_files': 20,
@@ -953,7 +953,6 @@ const serverDefaults: Record<string, unknown> = {
   'rag.chunk_overlap': 64,
   'rag.search_limit': 5,
   'rag.search_pool_size': 20,
-  'rag.retention_days': 90,
   'summarize.tts_backend': 'simple',
   'summarize.auto_junk_ratio': 0.5,
   'ai_summary.model': '',

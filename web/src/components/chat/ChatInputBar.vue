@@ -2153,8 +2153,8 @@ async function handleDestroy() {
   if (!props.currentSessionId) return
   const key = props.chatRunning ? 'session.confirmDestroyCurrentRunning' : 'session.confirmDestroyCurrent'
   const confirmed = await dialog.confirm(t(key), {
-    confirmText: t('common.remove'),
-    title: t('common.remove'),
+    confirmText: t('chat.actions.destroySession'),
+    title: t('chat.actions.destroySession'),
     dangerous: true,
   })
   if (confirmed) emit('destroy-session')

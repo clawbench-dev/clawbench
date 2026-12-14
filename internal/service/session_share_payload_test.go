@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			transport TEXT NOT NULL DEFAULT '',
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			disabled INTEGER NOT NULL DEFAULT 0,
 			removed INTEGER NOT NULL DEFAULT 0,
 			session_type TEXT NOT NULL DEFAULT 'chat',

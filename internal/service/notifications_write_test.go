@@ -45,6 +45,7 @@ func notificationWriteTestDB(t *testing.T) func() {
 			agent_id TEXT DEFAULT '',
 			external_session_id TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			-- Group membership: ResolveGroupTimelineID reads these to map a
 			-- hidden member row to its group timeline.
 			session_type TEXT NOT NULL DEFAULT 'chat',

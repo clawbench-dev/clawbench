@@ -244,9 +244,14 @@ type Config struct {
 		SessionSortRecent bool `yaml:"session_sort_recent"`
 	} `yaml:"chat"`
 	Session struct {
-		MaxCount                int  `yaml:"max_count"`                 // Maximum number of chat sessions per project (default: 15)
-		ArchiveRetentionEnabled bool `yaml:"archive_retention_enabled"` // Enable auto-purge of archived sessions after retention period (default: false)
-		ArchiveRetentionDays    int  `yaml:"archive_retention_days"`    // Days to keep archived sessions before auto-purge (0=keep forever, default: 0)
+		MaxCount int `yaml:"max_count"` // Maximum number of chat sessions per project (default: 15)
+		// DeletedRetentionEnabled enables the periodic hard-delete of sessions
+		// the user deleted. Delete is a soft delete; without this worker the
+		// rows would stay in the database forever. (default: true)
+		DeletedRetentionEnabled bool `yaml:"deleted_retention_enabled"`
+		// DeletedRetentionDays is how long a deleted session is kept before the
+		// worker purges it. 0 = keep forever. (default: 7)
+		DeletedRetentionDays int `yaml:"deleted_retention_days"`
 		// DeleteACPOnDestroy makes a permanent delete also remove the agent's
 		// own session (ACP session/delete), so no ghost transcript is left in
 		// the CLI's data directory. Archiving never deletes. Best-effort: an
@@ -1068,7 +1073,6 @@ type RAGConfig struct {
 	BatchSize      int    `yaml:"batch_size"`       // Messages per indexer batch (default: 50)
 	SearchLimit    int    `yaml:"search_limit"`     // Default search result limit (default: 100)
 	SearchPoolSize int    `yaml:"search_pool_size"` // Candidates per search source before RRF fusion (default: 20)
-	RetentionDays  int    `yaml:"retention_days"`   // Archived data retention days (0=keep forever, default: 90)
 }
 
 // KBConfig holds configuration for the knowledge base.

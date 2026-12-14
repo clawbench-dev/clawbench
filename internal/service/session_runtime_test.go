@@ -1075,7 +1075,7 @@ func TestEmitSessionEvent_CompletedWithPreview(t *testing.T) {
 	insertTestMessage(t, db, "session-emit-1", "assistant", string(contentJSON))
 
 	// Insert a session row so GetSessionProjectPath can look it up
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, ?, ?, ?, ?)",
 		"session-emit-1", store.ProjectIDForTest(t, "/home/user/test-project"), "codebuddy", "Test Session", "agent-1")
@@ -1271,7 +1271,7 @@ func TestEmitTaskEvent_WithSessionIDAndProjectPath(t *testing.T) {
 	defer cleanup()
 
 	// Insert a session row with an agent so the event carries agent_id
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, ?, ?, ?, ?)",
 		"session-task-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "test task", "task-agent-1")
@@ -1374,6 +1374,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	title_renamed INTEGER NOT NULL DEFAULT 0,
 	title_source TEXT NOT NULL DEFAULT '',
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	last_read_at DATETIME,
 	awaiting_user_at DATETIME,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1847,7 +1848,7 @@ func TestEmitSessionEvent_PermissionPendingWithToolName(t *testing.T) {
 	defer cleanup()
 
 	// Insert a session row so GetSessionProjectPath can look it up
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-pp-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Test Session")
@@ -2531,7 +2532,7 @@ func TestRespondPermission_SessionNotRunning(t *testing.T) {
 	defer cleanup()
 
 	// Create a session with an agent_id
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-1", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -2552,7 +2553,7 @@ func TestRespondPermission_PermPrefixStripped(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-prefix", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -2573,7 +2574,7 @@ func TestEmitSessionEvent_CancelledWithSessionTitle(t *testing.T) {
 	defer cleanup()
 
 	// Create a session with a title
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-cancelled-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Cancelled Session")
@@ -2621,7 +2622,7 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-dt-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "DT Test")
@@ -2682,7 +2683,7 @@ func setupPushNotificationTest(t *testing.T, sessionID string) *sql.DB {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		sessionID, "/home/user/project", "codebuddy", "Push Test")
@@ -3087,7 +3088,7 @@ func TestRespondPermission_NilClient(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-nil-client", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3109,7 +3110,7 @@ func TestRespondPermission_EmptyAcpSID(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-acpsid", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3133,7 +3134,7 @@ func TestRespondPermission_NoPendingPermission(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-pending", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3157,7 +3158,7 @@ func TestRespondPermission_ShortToolCallID_NoPrefixStrip(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-short-id", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3181,7 +3182,7 @@ func TestRespondPermission_PermPrefixStrippedThenNoPending(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-strip", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3205,7 +3206,7 @@ func TestRespondPermission_Success(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-ok", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3231,7 +3232,7 @@ func TestRespondPermission_Cancelled(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-cancel", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3273,7 +3274,7 @@ func TestEmitSessionEvent_Completed_FeishuStarted(t *testing.T) {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-feishu-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Feishu Test")

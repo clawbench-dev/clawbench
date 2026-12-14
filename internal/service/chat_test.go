@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	removed INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -2355,42 +2356,47 @@ func TestGetExternalSessionID_NonExistent(t *testing.T) {
 	assert.Equal(t, "", service.GetExternalSessionID("non-existent"))
 }
 
-// ---------- GetExpiredArchivedSessions ----------
+// ---------- GetExpiredDeletedSessions ----------
 
-func TestGetExpiredArchivedSessions_NoExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_NoExpired(t *testing.T) {
 	setupDB(t)
 
 	// Active session — should not appear
 	sid := helperCreateSession(t, "/project", "claude", "Active")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg", nil, false, "NewSession")
 
-	// Recently archived session — within retention period
+	// Recently deleted session — within retention period
 	sid2 := helperCreateSession(t, "/project", "claude", "Recently Deleted")
-	_ = service.ArchiveSession("/project", "claude", sid2)
+	_ = service.DeleteSession("/project", sid2)
+
+	// Old archived session — archive is permanent and must never be selected.
+	sid3 := helperCreateSession(t, "/project", "claude", "Old Archived")
+	_ = service.ArchiveSession("/project", "claude", sid3)
+	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid3)
 
 	cutoff := time.Now().AddDate(0, 0, -90) // 90 days ago
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Empty(t, ids)
 }
 
-func TestGetExpiredArchivedSessions_WithExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_WithExpired(t *testing.T) {
 	setupDB(t)
 
-	// Create and delete a session, then manually set its updated_at to 100 days ago
+	// Create and delete a session, then manually backdate its deletion time.
 	sid := helperCreateSession(t, "/project", "claude", "Old Deleted")
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	_, err := store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
+	_, err := store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = datetime('now', '-100 days') WHERE id = ?", sid)
 	assert.NoError(t, err)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Contains(t, ids, sid)
 }
 
-func TestGetExpiredArchivedSessions_ActiveSessionsNotIncluded(t *testing.T) {
+func TestGetExpiredDeletedSessions_ActiveSessionsNotIncluded(t *testing.T) {
 	setupDB(t)
 
 	// Create an active session with old updated_at
@@ -2398,29 +2404,29 @@ func TestGetExpiredArchivedSessions_ActiveSessionsNotIncluded(t *testing.T) {
 	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.NotContains(t, ids, sid)
 }
 
-func TestGetExpiredArchivedSessions_MultipleExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_MultipleExpired(t *testing.T) {
 	setupDB(t)
 
 	// Create multiple expired sessions
 	expectedIDs := make([]string, 0, 3)
 	for i := range 3 {
 		sid := helperCreateSession(t, "/project", "claude", fmt.Sprintf("Old %d", i))
-		_ = service.ArchiveSession("/project", "claude", sid)
-		_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
+		_ = service.DeleteSession("/project", sid)
+		_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = datetime('now', '-100 days') WHERE id = ?", sid)
 		expectedIDs = append(expectedIDs, sid)
 	}
 
-	// Create a recently archived session that should NOT appear
+	// Create a recently deleted session that should NOT appear
 	recentSID := helperCreateSession(t, "/project", "claude", "Recent")
-	_ = service.ArchiveSession("/project", "claude", recentSID)
+	_ = service.DeleteSession("/project", recentSID)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Len(t, ids, 3)
 	for _, id := range expectedIDs {
@@ -2429,26 +2435,26 @@ func TestGetExpiredArchivedSessions_MultipleExpired(t *testing.T) {
 	assert.NotContains(t, ids, recentSID)
 }
 
-// ---------- PurgeArchivedData ----------
+// ---------- PurgeDeletedData ----------
 
-func TestPurgeArchivedData_EmptyList(t *testing.T) {
+func TestPurgeDeletedData_EmptyList(t *testing.T) {
 	setupDB(t)
 
-	sessions, messages, err := store.PurgeArchivedData(nil)
+	sessions, messages, err := store.PurgeDeletedData(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), sessions)
 	assert.Equal(t, int64(0), messages)
 }
 
-func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
+func TestPurgeDeletedData_HardDeletesSessions(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "To Purge")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg1", nil, false, "NewSession")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "assistant", "reply1", nil, false, "NewSession")
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
@@ -2465,20 +2471,20 @@ func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
 	assert.Equal(t, 0, count)
 }
 
-// TestPurgeArchivedData_CleansSessionTagLinks guards the retention path: the
+// TestPurgeDeletedData_CleansSessionTagLinks guards the retention path: the
 // link table has no FK to chat_sessions, so without an explicit delete the rows
 // survive the purge forever and the tag's session count stays inflated.
 // HardDeleteSession does this cleanup; this path was missed.
-func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
+func TestPurgeDeletedData_CleansSessionTagLinks(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "Tagged")
 	keep := helperCreateSession(t, "/project", "claude", "Keep")
 	require.NoError(t, service.SetSessionTags(sid, "/project", []service.SessionTagRef{{Name: "bug"}}))
 	require.NoError(t, service.SetSessionTags(keep, "/project", []service.SessionTagRef{{Name: "bug"}}))
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	_, _, err := store.PurgeArchivedData([]string{sid})
+	_, _, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
 
 	// No orphan link row for the purged session.
@@ -2500,17 +2506,17 @@ func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
 	assert.Equal(t, 1, all[0].Count, "tag count must reflect only live sessions")
 }
 
-func TestPurgeArchivedData_DoesNotPurgeActiveSession(t *testing.T) {
+func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "Active")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg", nil, false, "NewSession")
 
-	// Try to purge an active (non-archived) session — should not delete it
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid})
+	// Try to purge an active (not deleted) session — its row should not be deleted
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
-	assert.Equal(t, int64(0), sessionsPurged) // WHERE archived = 1 prevents purge
-	assert.Equal(t, int64(1), messagesPurged) // messages are deleted regardless of archived flag
+	assert.Equal(t, int64(0), sessionsPurged) // WHERE deleted_at IS NOT NULL prevents purge
+	assert.Equal(t, int64(1), messagesPurged) // messages are deleted regardless of deletion flag
 
 	// Session should still exist (wasn't archived)
 	title, err := service.GetSessionTitle(sid)
@@ -2518,29 +2524,74 @@ func TestPurgeArchivedData_DoesNotPurgeActiveSession(t *testing.T) {
 	assert.Equal(t, "msg", title)
 }
 
-func TestPurgeArchivedData_MultipleSessions(t *testing.T) {
+func TestPurgeDeletedData_MultipleSessions(t *testing.T) {
 	setupDB(t)
 
 	sid1 := helperCreateSession(t, "/project", "claude", "Purge 1")
 	sid2 := helperCreateSession(t, "/project", "claude", "Purge 2")
 	_, _ = service.AddChatMessage("/project", "claude", sid1, "user", "msg1", nil, false, "NewSession")
 	_, _ = service.AddChatMessage("/project", "claude", sid2, "user", "msg2", nil, false, "NewSession")
-	_ = service.ArchiveSession("/project", "claude", sid1)
-	_ = service.ArchiveSession("/project", "claude", sid2)
+	_ = service.DeleteSession("/project", sid1)
+	_ = service.DeleteSession("/project", sid2)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid1, sid2})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid1, sid2})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(2), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
 }
 
-func TestPurgeArchivedData_NonExistentSessionID(t *testing.T) {
+func TestPurgeDeletedData_NonExistentSessionID(t *testing.T) {
 	setupDB(t)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{"non-existent-id"})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{"non-existent-id"})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), sessionsPurged)
 	assert.Equal(t, int64(0), messagesPurged)
+}
+
+// Delete is a soft delete: the row is hidden immediately, side effects that
+// would otherwise outlive it are cleaned now, and only the physical purge is
+// deferred to the cleanup worker.
+func TestDeleteSession_SoftDeletesAndCleansSideEffects(t *testing.T) {
+	setupDB(t)
+
+	sid := helperCreateSession(t, "/project", "claude", "To Delete")
+	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "hello", nil, false, "NewSession")
+	require.NoError(t, service.SetSessionTags(sid, "/project", []service.SessionTagRef{{Name: "bug"}}))
+
+	_, err := store.WriteExec(
+		"INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, target_session_id) VALUES (1, 'bound', '0 8 * * *', 'claude', 'p', ?)",
+		sid,
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, service.DeleteSession("/project", sid))
+
+	var archived int
+	var hasDeletedAt int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&archived, &hasDeletedAt))
+	assert.Equal(t, 1, archived, "deleted session must be hidden from visible-session queries")
+	assert.Equal(t, 1, hasDeletedAt, "deleted_at must record the deletion time")
+
+	// Hidden from the list and the session counter.
+	count, err := service.GetSessionCount("/project")
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	// Tag links and the task binding are cleaned now, not at purge time.
+	var links int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM session_tag_links WHERE session_id = ?", sid).Scan(&links))
+	assert.Equal(t, 0, links)
+	var target string
+	require.NoError(t, store.ReadDB().QueryRow("SELECT target_session_id FROM scheduled_tasks WHERE name = 'bound'").Scan(&target))
+	assert.Equal(t, "", target, "the task must fall back to standalone execution immediately")
+
+	// The row itself is still there for the retention window.
+	var rows int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", sid).Scan(&rows))
+	assert.Equal(t, 1, rows)
 }
 
 // ---------- HardDeleteSession ----------
@@ -4221,6 +4272,7 @@ func TestGetOverviewSessions_sameIDAcrossProjects(t *testing.T) {
 		auto_approve INTEGER NOT NULL DEFAULT 0,
 		context_state TEXT DEFAULT '',
 		archived INTEGER NOT NULL DEFAULT 0,
+		deleted_at DATETIME,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		last_read_at DATETIME,
