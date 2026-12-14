@@ -594,6 +594,8 @@ type configSelfImprove struct {
 	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
 	MemoryCheckupDays   int    `json:"memory_checkup_days"`
+	AnalyzePrompt       string `json:"analyze_prompt"`
+	WritePrompt         string `json:"write_prompt"`
 }
 
 type configShellEnv struct {
@@ -1923,6 +1925,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
 			MemoryCheckupDays:   cfg.SelfImprove.MemoryCheckupDays,
+			AnalyzePrompt:       cfg.SelfImprove.AnalyzePrompt,
+			WritePrompt:         cfg.SelfImprove.WritePrompt,
 		},
 	}
 

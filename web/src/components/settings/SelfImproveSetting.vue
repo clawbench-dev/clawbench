@@ -228,6 +228,36 @@
       />
     </SettingsCard>
 
+    <!-- 提示词：两段分开填——读对话时用一段，改技能文件时用一段。留空 = 用内置的 -->
+    <SettingsCard :title="t('settings.items.selfImprovePromptSection')">
+      <SettingsItem
+        :label="t('settings.items.selfImproveAnalyzePrompt')"
+        setting-key="self_improve.analyze_prompt"
+        type="textarea"
+        :model-value="cfg.analyze_prompt"
+        :max-length="MAX_PROMPT"
+        :placeholder="t('settings.items.selfImprovePromptPlaceholder')"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveAnalyzePromptDesc')"
+        :note="t('settings.items.selfImprovePromptNote')"
+        :warning="t('settings.items.selfImproveAnalyzePromptWarning')"
+        @update:model-value="(v) => save('analyze_prompt', String(v ?? ''))"
+      />
+      <SettingsItem
+        :label="t('settings.items.selfImproveWritePrompt')"
+        setting-key="self_improve.write_prompt"
+        type="textarea"
+        :model-value="cfg.write_prompt"
+        :max-length="MAX_PROMPT"
+        :placeholder="t('settings.items.selfImprovePromptPlaceholder')"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveWritePromptDesc')"
+        :note="t('settings.items.selfImprovePromptNote')"
+        :warning="t('settings.items.selfImproveWritePromptWarning')"
+        @update:model-value="(v) => save('write_prompt', String(v ?? ''))"
+      />
+    </SettingsCard>
+
     <!-- 高级：默认收起，开关太多时用户不知道该看哪个 -->
     <SettingsCard>
       <button
@@ -351,7 +381,11 @@ const DEFAULTS: Block = {
   memory_inject_limit: 1500,
   memory_max_entries: 100,
   memory_checkup_days: 7,
+  analyze_prompt: '',
+  write_prompt: '',
 }
+
+const MAX_PROMPT = 20000
 
 /** Local copy of the block; the row controls bind here, saves go back to the server. */
 const cfg = reactive<Block>({ ...DEFAULTS })

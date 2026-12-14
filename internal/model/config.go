@@ -98,6 +98,12 @@ const (
 	// and only control characters (which could forge a transcript line) are
 	// refused.
 	MaxMeetingAttendeeRunes = 32
+	// MaxSelfImprovePromptRunes bounds EACH user-editable brief
+	// (self_improve.analyze_prompt / self_improve.write_prompt). Both are sent
+	// on every model call the loop makes, so they are a per-run cost; 20000
+	// runes is far past any sane brief and still keeps it from crowding out
+	// the conversation itself. An empty value means "use the built-in brief".
+	MaxSelfImprovePromptRunes = 20000
 )
 
 // SanitizeMeetingAttendeeName turns 参会称呼 into the string that may be written
@@ -411,6 +417,26 @@ type SelfImproveConfig struct {
 	MemoryMaxEntries int `yaml:"memory_max_entries"`
 	// MemoryCheckupDays is how often the weekly checkup runs (7 = weekly).
 	MemoryCheckupDays int `yaml:"memory_checkup_days"`
+
+	// AnalyzePrompt / WritePrompt are the two system briefs the loop sends to
+	// the model. They are separate fields because they do different jobs and
+	// have different contracts:
+	//
+	//   - AnalyzePrompt (runner.sessionSystemPrompt): the brief used when
+	//     reading a finished session. It REPLACES the built-in text entirely —
+	//     the built-in brief is one long instruction with the output JSON shape
+	//     and the evidence rules baked in, and a user who wants to change how
+	//     the model reasons has to be able to swap it, not only append.
+	//   - WritePrompt (apply.writerSystemPrompt): the brief used when editing a
+	//     SKILL.md. It is PREPENDED: the built-in edit-op contract (the JSON
+	//     shape, "anchor must appear verbatim") is what makes the reply
+	//     parseable and safe to apply, so overriding the reasoning must not be
+	//     able to break it.
+	//
+	// Both are empty by default, which means "use the built-in one"; clearing
+	// the field restores it.
+	AnalyzePrompt string `yaml:"analyze_prompt"`
+	WritePrompt   string `yaml:"write_prompt"`
 }
 
 // ShellEnvConfig controls whether agent processes inherit the variables the

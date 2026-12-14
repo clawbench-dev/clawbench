@@ -1061,3 +1061,46 @@ func TestPersist_MeetingConfig(t *testing.T) {
 	assert.Equal(t, false, getNestedValue(cfg, "meeting.file_excerpts"))
 	assert.Equal(t, 4500, getNestedValue(cfg, "meeting.minutes_max_tokens"))
 }
+
+// ─── Self-improvement prompt ──────────────────────────────────
+
+// TestPersist_SelfImprovePrompt covers the user-editable review brief: it must
+// be accepted by the PATCH whitelist (it is declared in plugin/config, not in
+// PatchableConfigPaths), reach the in-memory config, and survive a restart.
+func TestPersist_SelfImprovePrompt(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	cfg := patchAndReadConfig(t, `{"self_improve":{"analyze_prompt":"只看用户明确认可的事。","write_prompt":"改技能时少动别的段落。"}}`)
+	assert.Equal(t, "只看用户明确认可的事。", getNestedValue(cfg, "self_improve.analyze_prompt"))
+	assert.Equal(t, "改技能时少动别的段落。", getNestedValue(cfg, "self_improve.write_prompt"))
+	assert.Equal(t, "只看用户明确认可的事。", model.ConfigInstance.SelfImprove.AnalyzePrompt)
+	assert.Equal(t, "改技能时少动别的段落。", model.ConfigInstance.SelfImprove.WritePrompt)
+
+	// An empty value is how the UI says "back to the built-in brief" — and it
+	// clears only the field it names.
+	cfg = patchAndReadConfig(t, `{"self_improve":{"analyze_prompt":""}}`)
+	assert.Equal(t, "", getNestedValue(cfg, "self_improve.analyze_prompt"))
+	assert.Equal(t, "", model.ConfigInstance.SelfImprove.AnalyzePrompt)
+	assert.Equal(t, "改技能时少动别的段落。", model.ConfigInstance.SelfImprove.WritePrompt)
+}
+
+// TestPersist_SelfImprovePromptTooLong: the bound is enforced by the plugin's
+// Validate, so an oversized prompt is a 400 rather than a huge value on disk.
+func TestPersist_SelfImprovePromptTooLong(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	body := `{"self_improve":{"analyze_prompt":"` + strings.Repeat("字", model.MaxSelfImprovePromptRunes+1) + `"}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "", model.ConfigInstance.SelfImprove.AnalyzePrompt, "a rejected value is not applied")
+}

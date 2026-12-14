@@ -43,6 +43,8 @@ var SelfImprove = &Feature{
 		"self_improve.memory_inject_limit":   true,
 		"self_improve.memory_max_entries":    true,
 		"self_improve.memory_checkup_days":   true,
+		"self_improve.analyze_prompt":        true,
+		"self_improve.write_prompt":          true,
 	},
 	Validate: validateSelfImprove,
 	Defaults: defaultSelfImprove,
@@ -78,6 +80,23 @@ func validateSelfImprove(patch map[string]any) error {
 	}
 	if v, ok := cfg["max_input_tokens"].(float64); ok && v < 0 {
 		return fmt.Errorf("self_improve.max_input_tokens must be >= 0")
+	}
+	return validateSelfImprovePrompts(cfg)
+}
+
+// validateSelfImprovePrompts checks the two user-editable briefs.
+//
+// They live in their own function because each is spliced into every model
+// call the loop makes, so an unbounded value would be paid for on every
+// session and push the conversation out of the model's context. 20000 runes is
+// far past any sane brief and still a bound; an empty value (the default) means
+// "use the built-in one". Split out to keep validateSelfImprove's branch count
+// under the project's complexity ceiling.
+func validateSelfImprovePrompts(cfg map[string]any) error {
+	for _, key := range []string{"analyze_prompt", "write_prompt"} {
+		if v, ok := cfg[key].(string); ok && len([]rune(v)) > model.MaxSelfImprovePromptRunes {
+			return fmt.Errorf("self_improve.%s must be at most %d characters", key, model.MaxSelfImprovePromptRunes)
+		}
 	}
 	return nil
 }
@@ -125,6 +144,8 @@ func applyStringFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"at", &s.At},
 		{"max_duration", &s.MaxDuration},
 		{"model", &s.Model},
+		{"analyze_prompt", &s.AnalyzePrompt},
+		{"write_prompt", &s.WritePrompt},
 	} {
 		if v, ok := m[f.key].(string); ok {
 			*f.dst = v

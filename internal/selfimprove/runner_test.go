@@ -567,3 +567,48 @@ func TestAnalyzeSession_ConfirmDoesNotConsumeBudgetAndSurvivesCut(t *testing.T) 
 	assert.Equal(t, "产物目录", live[0].Subject)
 	assert.Equal(t, 2, live[0].ConfirmedCount, "one bump from the upsert, one from the confirmation")
 }
+
+// TestSessionSystemPrompt_UserOverride pins both halves of self_improve.analyze_prompt:
+// an empty value uses the built-in brief (which carries the JSON contract),
+// and a non-empty one replaces it while the scope rule derived from the
+// permission switches is still appended — the model cannot see those switches.
+func TestSessionSystemPrompt_UserOverride(t *testing.T) {
+	builtIn := sessionSystemPrompt(model.SelfImproveConfig{})
+	assert.Contains(t, builtIn, `{"items":[`, "the built-in brief states the JSON shape")
+	assert.Contains(t, builtIn, "只输出 JSON")
+	assert.Contains(t, builtIn, "当前设置只允许 project", "the derived scope rule is always present")
+
+	custom := sessionSystemPrompt(model.SelfImproveConfig{AnalyzePrompt: "只看用户说过的话，别管助手。"})
+	assert.Contains(t, custom, "只看用户说过的话，别管助手。")
+	assert.NotContains(t, custom, `{"items":[`, "the built-in text is replaced, not appended")
+	assert.Contains(t, custom, "当前设置只允许 project", "the permission-derived scope rule still applies")
+
+	// Whitespace-only is treated as "not set": an accidental newline in the
+	// textarea must not silently wipe the built-in brief.
+	blank := sessionSystemPrompt(model.SelfImproveConfig{AnalyzePrompt: "  \n\t "})
+	assert.Equal(t, builtIn, blank)
+
+	// Set on the OTHER field only: the analysis brief must stay untouched.
+	other := sessionSystemPrompt(model.SelfImproveConfig{WritePrompt: "只在改技能文件时说的话。"})
+	assert.Equal(t, builtIn, other, "write_prompt does not reach the analysis call")
+
+	// Granting both permissions relaxes the derived rule.
+	allowed := sessionSystemPrompt(model.SelfImproveConfig{AllowCrossProject: true, AllowPromoteGlobal: true})
+	assert.NotContains(t, allowed, "当前设置只允许 project")
+}
+
+// TestAnalyzeSession_UsesCustomPrompt proves the override reaches the model
+// call, not just the helper.
+func TestAnalyzeSession_UsesCustomPrompt(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.AnalyzePrompt = "自定义整理说明：只看用户明确认可的事。"
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s-prompt", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s-prompt": {msgText("user", 1, "x")}},
+	}
+	_, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.Contains(t, f.systemPrompt, "自定义整理说明：只看用户明确认可的事。")
+}

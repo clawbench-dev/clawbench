@@ -32,6 +32,8 @@ const serverConfig = ref<Record<string, unknown>>({
     memory_inject_limit: 1500,
     memory_max_entries: 100,
     memory_checkup_days: 7,
+    analyze_prompt: '',
+    write_prompt: '',
   },
 })
 
@@ -130,5 +132,40 @@ describe('SelfImproveSetting', () => {
     // The success toast says "saved", not the OK button label "确定".
     expect(toastShow).toHaveBeenCalledWith('已保存', expect.anything())
     expect(toastShow).not.toHaveBeenCalledWith('确定', expect.anything())
+  })
+
+  it('两个提示词行都以多行输入呈现，默认留空（＝用内置提示词）', async () => {
+    serverConfig.value = { self_improve: {} }
+    const w = await mountPage()
+    for (const k of ['self_improve.analyze_prompt', 'self_improve.write_prompt']) {
+      const row = w.find(`[data-setting-key="${k}"]`)
+      expect(row.exists(), k).toBe(true)
+      expect(row.attributes('data-type'), k).toBe('textarea')
+      expect(row.attributes('data-value'), k).toBe('')
+    }
+  })
+
+  it('改读对话的提示词会把整块 self_improve 带回去，且保留其它值', async () => {
+    serverConfig.value = { self_improve: { memory_inject_limit: 1500 } }
+    const w = await mountPage()
+    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === 'self_improve.analyze_prompt')
+    expect(row).toBeTruthy()
+    row!.vm.$emit('update:modelValue', '只看用户说过的话。')
+    await flushPromises()
+    const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
+    expect(block.analyze_prompt).toBe('只看用户说过的话。')
+    expect(block.memory_inject_limit).toBe(1500)
+  })
+
+  it('改技能文件的提示词走另一个字段（analyze_prompt 不受影响）', async () => {
+    serverConfig.value = { self_improve: { analyze_prompt: '读对话的话。', write_prompt: '' } }
+    const w = await mountPage()
+    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === 'self_improve.write_prompt')
+    expect(row).toBeTruthy()
+    row!.vm.$emit('update:modelValue', '改技能时少动别的段落。')
+    await flushPromises()
+    const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
+    expect(block.write_prompt).toBe('改技能时少动别的段落。')
+    expect(block.analyze_prompt).toBe('读对话的话。')
   })
 })

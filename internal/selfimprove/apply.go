@@ -203,7 +203,7 @@ func produceSkillContent(ctx context.Context, s summarize.Summarizer, cfg model.
 		if s == nil {
 			return path, "", errors.New("没有可用的模型")
 		}
-		op, err := requestEdit(ctx, s, current, sg)
+		op, err := requestEdit(ctx, s, cfg, current, sg)
 		if err != nil {
 			return path, "", err
 		}
@@ -230,11 +230,11 @@ func produceSkillContent(ctx context.Context, s summarize.Summarizer, cfg model.
 	return newPath, next, nil
 }
 
-func requestEdit(ctx context.Context, s summarize.Summarizer, current string, sg Suggestion) (EditOp, error) {
+func requestEdit(ctx context.Context, s summarize.Summarizer, cfg model.SelfImproveConfig, current string, sg Suggestion) (EditOp, error) {
 	intent := fmt.Sprintf(
 		"技能：%s\n哪一块：%s\n现在的问题：%s\n该变成什么样：%s\n",
 		sg.Skill, sg.Section, sg.Problem, sg.Desired)
-	raw, err := summarize.AskAboutContext(ctx, s, writerSystemPrompt, "当前 SKILL.md 全文：\n\n```markdown\n"+current+"\n```", intent, 2048)
+	raw, err := summarize.AskAboutContext(ctx, s, writerSystemPromptOf(cfg), "当前 SKILL.md 全文：\n\n```markdown\n"+current+"\n```", intent, 2048)
 	if err != nil {
 		return EditOp{}, fmt.Errorf("模型调用失败：%w", err)
 	}
@@ -268,3 +268,19 @@ action 只能是：
 4. 不要动与这条意图无关的任何内容。
 5. 如果技能里已经用别的话表达过这条规则，返回 {"action":"append","content":""}，表示无需改动。
 6. content 用中文，动词开头，一条规则一行。`
+
+// writerSystemPromptOf returns the skill-writing brief, honoring the user's
+// override (SelfImproveConfig.WritePrompt) when one is set.
+//
+// This is a SEPARATE field from the analysis brief (AnalyzePrompt): the two do
+// different jobs and have different contracts, so they are edited separately.
+// The built-in writer brief is included after the custom text rather than
+// dropped: the edit OP contract (the JSON shape and the "anchor must appear
+// verbatim" rule) is what makes the result parseable and safe to apply.
+// Overriding the reasoning should not be able to break the apply step.
+func writerSystemPromptOf(cfg model.SelfImproveConfig) string {
+	if custom := strings.TrimSpace(cfg.WritePrompt); custom != "" {
+		return custom + "\n\n" + writerSystemPrompt
+	}
+	return writerSystemPrompt
+}

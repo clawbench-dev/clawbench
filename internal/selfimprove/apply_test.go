@@ -19,14 +19,20 @@ type fakeSummarizer struct {
 	reply   string
 	err     error
 	context string
-	calls   int
+	// systemPrompt records the brief that was actually sent, so the "user
+	// override reaches the model" tests can assert on it. AskAboutContext
+	// passes it as the `stable` argument; recording it here is the only way to
+	// observe it from a test.
+	systemPrompt string
+	calls        int
 }
 
 func (f *fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
 
-func (f *fakeSummarizer) DoAskPass(_ context.Context, _, contextBlock, _ string, _ int) (string, error) {
+func (f *fakeSummarizer) DoAskPass(_ context.Context, systemPrompt, contextBlock, _ string, _ int) (string, error) {
 	f.calls++
 	f.context = contextBlock
+	f.systemPrompt = systemPrompt
 	if f.err != nil {
 		return "", f.err
 	}
@@ -144,4 +150,28 @@ func TestProduceSkillContent_NewSkillGatingAndEdit(t *testing.T) {
 	_, _, err = produceSkillContent(context.Background(), f, model.ConfigInstance.SelfImprove, sg, path, content)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "未做改动")
+}
+
+// TestWriterSystemPromptOf_UserOverride: the skill-writing brief honors the
+// self_improve.write_prompt override, but the built-in text is KEPT after it.
+// The edit-op JSON contract is what makes the reply parseable and safe to
+// apply; overriding the reasoning must not be able to break that.
+//
+// The analysis brief is a separate field: an analyze_prompt must NOT leak into
+// the writing call, and vice versa.
+func TestWriterSystemPromptOf_UserOverride(t *testing.T) {
+	builtIn := writerSystemPromptOf(model.SelfImproveConfig{})
+	assert.Equal(t, writerSystemPrompt, builtIn)
+
+	custom := writerSystemPromptOf(model.SelfImproveConfig{WritePrompt: "改技能时少动别的段落。"})
+	assert.Contains(t, custom, "改技能时少动别的段落。")
+	assert.Contains(t, custom, `{"action":"insert_after"`, "the op contract stays")
+	assert.Contains(t, custom, "anchor 必须逐字出现在当前文件中")
+
+	blank := writerSystemPromptOf(model.SelfImproveConfig{WritePrompt: " \n "})
+	assert.Equal(t, writerSystemPrompt, blank, "whitespace-only is not an override")
+
+	// Set on the OTHER field only: the writing brief must stay untouched.
+	other := writerSystemPromptOf(model.SelfImproveConfig{AnalyzePrompt: "只在读对话时说的话。"})
+	assert.Equal(t, writerSystemPrompt, other, "analyze_prompt does not reach the writing call")
 }

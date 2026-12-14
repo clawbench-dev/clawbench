@@ -648,6 +648,17 @@ func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills
 // sessionSystemPrompt is the analysis brief. The two rules that matter most are
 // "memory = what is true, skill = how to do it, when both fit use skill" and
 // "evidence must point at a message id".
+//
+// A non-empty cfg.AnalyzePrompt replaces the built-in text entirely (see
+// SelfImproveConfig.AnalyzePrompt): the built-in brief carries the output JSON
+// shape and the evidence rules, so a user who wants to change how the model
+// reasons must be able to swap it, not only append to it. The scope rule below
+// is still appended, because it is derived from the permission switches and the
+// model cannot see those; a user brief that already states its own scope rules
+// just gets a second, consistent one.
+//
+// The skill-writing brief is a separate field (WritePrompt) — this function
+// never reads it.
 func sessionSystemPrompt(cfg model.SelfImproveConfig) string {
 	globalAllowed := cfg.AllowCrossProject && cfg.AllowPromoteGlobal
 	scopeRule := `关于项目级还是全局：
@@ -656,6 +667,9 @@ func sessionSystemPrompt(cfg model.SelfImproveConfig) string {
 - 拿不准的一律 project：错放全局会污染所有项目，代价大得多。`
 	if !globalAllowed {
 		scopeRule += "\n- 当前设置只允许 project。"
+	}
+	if custom := strings.TrimSpace(cfg.AnalyzePrompt); custom != "" {
+		return custom + "\n\n" + scopeRule
 	}
 	return `你在读一段已经结束的对话，判断里面有没有值得长期留下的东西。只输出 JSON，不要解释，不要 Markdown 代码块。格式：
 {"items":[
