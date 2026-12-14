@@ -142,6 +142,28 @@ export interface MemoryCounts {
   stale: number
 }
 
+/** One memory snapshot in the history list (design 7.10 / 8.6). */
+export interface MemoryHistoryVersion {
+  id: string
+  at: string
+  /** Usually "N 条" — rendered as-is. */
+  summary: string
+  /** `snapshot` for memory versions. */
+  kind: string
+  /**
+   * Not on the wire: the snapshot list does not say which one is live, so the
+   * dialog marks the NEWEST of each scope (the list is newest-first).
+   */
+  current?: boolean
+}
+
+/** One scope's snapshot timeline. */
+export interface MemoryHistoryGroup {
+  scope: MemoryScope
+  projectId: number
+  versions: MemoryHistoryVersion[]
+}
+
 /**
  * The weekly checkup (design 8.8). It is advisory only: the lists are the
  * entries themselves, shown as "这些可以整理一下", nothing is changed.

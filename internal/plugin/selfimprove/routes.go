@@ -26,6 +26,8 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/skills", ServeSkills)
 	m.Auth("/api/self-improve/memory", ServeMemory)
 	m.Auth("/api/self-improve/memory/checkup", ServeMemoryCheckup)
+	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
+	m.Auth("/api/self-improve/memory/history/", ServeMemoryHistoryAction)
 	m.Auth("/api/self-improve/memory/", ServeMemoryAction)
 }
 
@@ -405,4 +407,129 @@ func ServeMemoryCheckup(w http.ResponseWriter, r *http.Request) {
 		rep.PromoteHints = []core.PromoteHint{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, rep)
+}
+
+// ServeMemoryHistory lists the snapshot history per scope. Memory edits keep a
+// whole-scope snapshot before writing, so "revert" is naturally per scope
+// (design 7.7 / 8.6): the user picks a version and restores every entry of
+// that scope to it.
+func ServeMemoryHistory(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	pid := projectID(r)
+	groups := []memoryHistoryGroup{{
+		Scope:     core.ScopeGlobal,
+		ProjectID: 0,
+		Versions:  core.ListMemoryVersions(core.ScopeGlobal, 0),
+	}}
+	if pid > 0 {
+		groups = append(groups, memoryHistoryGroup{
+			Scope:     core.ScopeProject,
+			ProjectID: pid,
+			Versions:  core.ListMemoryVersions(core.ScopeProject, pid),
+		})
+	}
+	for i := range groups {
+		if groups[i].Versions == nil {
+			groups[i].Versions = []core.Version{}
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"memories": groups})
+}
+
+// memoryHistoryGroup is one scope's timeline in GET /memory/history.
+type memoryHistoryGroup struct {
+	Scope     core.Scope     `json:"scope"`
+	ProjectID int64          `json:"projectId"`
+	Versions  []core.Version `json:"versions"`
+}
+
+// ServeMemoryHistoryAction handles:
+//   - GET  /api/self-improve/memory/history/{version}?scope=&project_path=
+//   - POST /api/self-improve/memory/history/revert
+func ServeMemoryHistoryAction(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/history/"), "/")
+	if rest == "revert" {
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		var body struct {
+			Scope       string `json:"scope"`
+			Version     string `json:"version"`
+			ProjectPath string `json:"projectPath"`
+		}
+		if !httpx.DecodeJSON(w, r, &body) {
+			return
+		}
+		scope, scopeProjectID, ok := memoryScope(r, body.Scope, body.ProjectPath)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "作用域无效")
+			return
+		}
+		if strings.TrimSpace(body.Version) == "" {
+			writeErr(w, http.StatusBadRequest, "缺少版本号")
+			return
+		}
+		// Prove the version exists first so a bad id is 404, not a conflict
+		// raised from inside the write path.
+		if _, err := core.ReadMemoryVersion(scope, scopeProjectID, body.Version); err != nil {
+			writeErr(w, http.StatusNotFound, "这一版不存在")
+			return
+		}
+		if err := core.RevertMemoryScope(scope, scopeProjectID, body.Version, time.Now()); err != nil {
+			writeMemoryErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"reverted": true})
+		return
+	}
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	if rest == "" || strings.Contains(rest, "/") {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	scope, scopeProjectID, ok := memoryScope(r, r.URL.Query().Get("scope"), "")
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "作用域无效")
+		return
+	}
+	entries, err := core.ReadMemoryVersion(scope, scopeProjectID, rest)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "这一版不存在")
+		return
+	}
+	if entries == nil {
+		entries = []core.MemoryEntry{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+// memoryScope resolves a requested scope for the memory history endpoints.
+// Global is project 0; project scope needs a positive project id, taken from
+// a body projectPath when present, else the usual query/cookie resolution.
+// Anything else is a client error — an unknown scope must not silently fall
+// back to global and show the wrong timeline.
+func memoryScope(r *http.Request, raw string, bodyPath string) (core.Scope, int64, bool) {
+	switch strings.TrimSpace(raw) {
+	case string(core.ScopeGlobal):
+		return core.ScopeGlobal, 0, true
+	case string(core.ScopeProject):
+		pid := int64(0)
+		if strings.TrimSpace(bodyPath) != "" && store.ReadDBReady() {
+			if id, ok, err := store.ProjectIDByPath(bodyPath); err == nil && ok {
+				pid = id
+			}
+		}
+		if pid <= 0 {
+			pid = projectID(r)
+		}
+		if pid <= 0 {
+			return "", 0, false
+		}
+		return core.ScopeProject, pid, true
+	}
+	return "", 0, false
 }

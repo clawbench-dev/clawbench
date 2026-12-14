@@ -18,7 +18,7 @@ vi.mock('lucide-vue-next', () => {
     'Sparkles', 'Check', 'X', 'CheckCircle2', 'Inbox', 'Trash2', 'Undo2', 'History',
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
-    'Brain', 'Play', 'Pencil',
+    'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -92,6 +92,9 @@ vi.mock('@/plugins/selfimprove/store', () => {
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
     fetchCheckup: (...args: unknown[]) => fetchCheckup(...args),
+    fetchMemoryHistory: () => Promise.resolve([]),
+    fetchMemorySnapshot: () => Promise.resolve([]),
+    revertMemory: vi.fn(),
     decideSuggestion: (...args: unknown[]) => decideSuggestion(...args),
     applyAgreed: (...args: unknown[]) => applyAgreed(...args),
     fetchVersion: (...args: unknown[]) => fetchVersion(...args),
@@ -153,7 +156,12 @@ function mountPanel() {
   return mount(SelfImprovePanel, {
     props: { active: true },
     // The real <AppDialog> host is not mounted here; stub the jump target.
-    global: { plugins: [i18n], stubs: { AppDialog: true } },
+    // ModalDialog teleports to <body>; the panel cases only need to know the
+    // dialog was opened, so the shell renders inline and unstubbed teleports.
+    global: {
+      plugins: [i18n],
+      stubs: { AppDialog: true, teleport: true },
+    },
   })
 }
 
@@ -428,6 +436,21 @@ describe('SelfImprovePanel', () => {
     expect(ev.text()).toContain('你说过用 vitest')
     expect(ev.find('[data-source-deleted]').text()).toBe('会话已删除')
     expect(ev.find('[data-action="open-source"]').exists()).toBe(false)
+  })
+
+  it('记忆页签顶部有「体检」和「历史」两个入口，点历史打开弹窗', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 3)
+    expect(w.find('[data-action="open-memory-history"]').exists()).toBe(true)
+    expect(w.find('[data-history-scope]').exists()).toBe(false)
+    await w.find('[data-action="open-memory-history"]').trigger('click')
+    await new Promise((r) => setTimeout(r, 0))
+    await flushPromises()
+    // The dialog is now open and has loaded (empty history in this fixture).
+    expect(w.find('[data-history-scope]').exists()).toBe(false)
+    expect(w.findComponent({ name: 'ModalDialog' }).props('open')).toBe(true)
   })
 
   it('记忆页签按全局/本项目分组，显示确认次数、最后确认、来源数', async () => {

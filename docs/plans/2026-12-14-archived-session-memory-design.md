@@ -312,7 +312,7 @@
 - 自我提升面板加第五个胶囊「记忆」，只列已生效的，按全局/本项目分组。
 - 每条显示：内容、类型、来源（原话摘录）、最后确认时间；可以就地改一句话、可以删（二次确认）。
 - 待审、已同意里用徽标区分「记忆」「技能」；记忆类卡片多一行“会替换：旧内容”。
-- 历史页加“记忆”分组，能看每次改动的前后对比、能整份回退。
+- 「记忆」页签顶部有「历史」入口：按全局/本项目列出快照，可查看某一版的条目、可整份回退。v1 不做逐条 diff（条目级 diff 放 v2）。
 
 ### 7.11 接口
 
@@ -321,7 +321,9 @@
 | `GET` | `/api/self-improve/memory?project_path=` | 列已生效的记忆（全局 + 本项目） |
 | `PATCH` | `/api/self-improve/memory/{id}` | 手动改内容或主题 |
 | `DELETE` | `/api/self-improve/memory/{id}` | 手动删除 |
-| `GET` | `/api/self-improve/history?kind=memory` | 记忆的版本与 diff |
+| `GET` | `/api/self-improve/memory/history` | 记忆的快照列表（按作用域分组） |
+| `GET` | `/api/self-improve/memory/history/{version}` | 某个快照的条目 |
+| `POST` | `/api/self-improve/memory/history/revert` | 整份回退到某个快照 |
 
 建议相关接口不变，靠 `type` 字段区分记忆和技能。
 
@@ -679,7 +681,7 @@ type SourceSession struct {
 
 | 位置 | 改什么 |
 |------|--------|
-| `internal/plugin/selfimprove/routes.go` | 新增 `GET /api/self-improve/memory`、`PATCH/DELETE /api/self-improve/memory/{id}`；`POST /run` 语义改为“处理当前项目的待处理会话” |
+| `internal/plugin/selfimprove/routes.go` | 新增 `GET /api/self-improve/memory`、`PATCH/DELETE /api/self-improve/memory/{id}`、`GET /api/self-improve/memory/history`、`GET .../history/{version}`、`POST .../history/revert`；`POST /run` 语义改为“处理当前项目的待处理会话” |
 | `internal/api/openapi.yaml` | 同步上面三个端点（字段名从 handler 抄，不望文生义） |
 | `internal/model/config.go` | 删 `MinDrafts`、`AllowEditAgentsMD`；`MaxInputTokens` 改为单会话上限；新增 `MaxSessionsPerRun`、`MemoryInjectEnabled`、`MemoryInjectLimit`、`MemoryMaxEntries`、`MemoryCheckupDays` |
 | `internal/plugin/config/selfimprove.go` | 默认值：20 / true / 1500 / 100 / 7 |

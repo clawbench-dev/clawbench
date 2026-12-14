@@ -297,7 +297,11 @@ func ListMemoryVersions(scope Scope, projectID int64) []Version {
 	if err != nil {
 		return nil
 	}
-	out := make([]Version, 0, len(entries))
+	type snap struct {
+		v  Version
+		at time.Time
+	}
+	snaps := make([]snap, 0, len(entries))
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -313,19 +317,35 @@ func ListMemoryVersions(scope Scope, projectID int64) []Version {
 				n = len(list)
 			}
 		}
+		// Two snapshots can share the same second (upsert + edit in one test or
+		// one pass), so the id is not enough to order them. File mtime is.
 		at, _ := time.Parse("20060102-150405", id[:15])
-		v := Version{
+		if info, err := e.Info(); err == nil {
+			at = info.ModTime()
+		}
+		snaps = append(snaps, snap{v: Version{
 			ID:        id,
 			Skill:     MemorySnapshot,
 			Scope:     scope,
 			ProjectID: projectID,
-			At:        at.UTC(),
 			Summary:   fmt.Sprintf("%d 条", n),
 			Kind:      "snapshot",
-		}
-		out = append(out, v)
+		}, at: at})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	sort.Slice(snaps, func(i, j int) bool {
+		if !snaps[i].at.Equal(snaps[j].at) {
+			return snaps[i].at.After(snaps[j].at)
+		}
+		return snaps[i].v.ID > snaps[j].v.ID
+	})
+	out := make([]Version, 0, len(snaps))
+	for i, s := range snaps {
+		s.v.At = s.at
+		// The newest snapshot is what the current file was written from; the UI
+		// uses this to disable "revert" on the row that changes nothing.
+		s.v.Current = i == 0
+		out = append(out, s.v)
+	}
 	return out
 }
 

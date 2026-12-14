@@ -13449,6 +13449,80 @@ paths:
       responses:
         "200":
           description: 形如 {at, global, project, projectId, stale, mergeHints, promoteHints}
+  /api/self-improve/memory/history:
+    get:
+      tags: [SelfImprove]
+      summary: 记忆的版本历史（按全局 / 本项目分组，最新在前）
+      operationId: selfImproveMemoryHistory
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {memories: [{scope, projectId, versions: [...]}]}；空时为 []"
+  /api/self-improve/memory/history/{version}:
+    get:
+      tags: [SelfImprove]
+      summary: 某一版记忆快照的全文
+      operationId: selfImproveMemoryHistoryVersion
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [global, project]
+        - name: project_path
+          in: query
+          description: scope=project 时用；缺省取 clawbench_project cookie
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {entries: [...]}；空时为 []"
+        "400":
+          description: scope 无效或缺少项目
+        "404":
+          description: 这一版不存在
+  /api/self-improve/memory/history/revert:
+    post:
+      tags: [SelfImprove]
+      summary: 把一个作用域的记忆整份回退到某一版
+      operationId: selfImproveMemoryRevert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, version]
+              properties:
+                scope:
+                  type: string
+                  enum: [global, project]
+                version:
+                  type: string
+                projectPath:
+                  type: string
+                  description: scope=project 时用；缺省取 clawbench_project cookie
+      responses:
+        "200":
+          description: "形如 {reverted: true}"
+        "404":
+          description: 这一版不存在
+        "409":
+          description: 回退失败（写盘错误等）
   /api/self-improve/memory/{id}:
     patch:
       tags: [SelfImprove]

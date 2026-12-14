@@ -412,6 +412,12 @@
               data-action="open-checkup"
               @click="openCheckup"
             >{{ t('selfImprove.memory.checkup.title') }}</button>
+            <button
+              class="fbtn si-membar__btn"
+              type="button"
+              data-action="open-memory-history"
+              @click="memoryHistoryOpen = true"
+            >{{ t('selfImprove.memory.history.title') }}</button>
           </div>
 
           <!-- 体检：久未确认 / 可合并 / 可升全局 三类提示 + 统计。
@@ -655,6 +661,13 @@
         </section>
       </template>
     </div>
+
+    <!-- 记忆历史：弹窗放在面板根部，切页签不会把它带走。 -->
+    <MemoryHistoryDialog
+      :open="memoryHistoryOpen"
+      @close="memoryHistoryOpen = false"
+      @reverted="onMemoryReverted"
+    />
   </div>
 </template>
 
@@ -672,6 +685,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
 import TypeBadges from './TypeBadges.vue'
+import MemoryHistoryDialog from './MemoryHistoryDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -761,6 +775,7 @@ const checkupOpen = ref(false)
 const checkup = ref<MemoryCheckup | null>(null)
 const checkupLoading = ref(false)
 const checkupError = ref('')
+const memoryHistoryOpen = ref(false)
 
 /** 全部 / 只看记忆 / 只看技能 — only meaningful when both kinds exist. */
 const typeFilter = ref<TypeFilter>('all')
@@ -1125,6 +1140,11 @@ async function removeMemory(m: MemoryEntry): Promise<void> {
   } finally {
     savingMemory.value = false
   }
+}
+
+/** A whole-scope revert rewrote memory: reload the list and the badge counts. */
+function onMemoryReverted(): void {
+  void loadAll(true)
 }
 
 async function openCheckup(): Promise<void> {

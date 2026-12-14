@@ -171,8 +171,11 @@ type Version struct {
 	ProjectID    int64     `json:"projectId"`
 	At           time.Time `json:"at"`
 	Summary      string    `json:"summary"`
-	Kind         string    `json:"kind"` // apply | revert | manual
+	Kind         string    `json:"kind"` // apply | revert | manual | snapshot
 	SuggestionID string    `json:"suggestionId,omitempty"`
+	// Current marks the newest snapshot of a scope. Only the memory timeline
+	// sets it (the skill timeline computes "current" when it builds the group).
+	Current bool `json:"current,omitempty"`
 }
 
 // ManagedSkill is one skill under the managed roots.
