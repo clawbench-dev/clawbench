@@ -124,35 +124,58 @@ function screenPermissionDenied(): boolean {
  *
  * `thumbnailSize` is asked for in PHYSICAL pixels (`display.size` is DIP), so a
  * HiDPI screen yields a native-resolution picture rather than a blurry upscale.
- * The overlay then displays it at CSS size, which maps 1:1 to device pixels.
+ * Electron does not promise the returned frame has that exact size, so the
+ * picker derives its scale from the image's `naturalWidth`/`naturalHeight`
+ * instead of assuming it: a different size changes the resolution, not the
+ * crop.
  */
 async function captureScreen(): Promise<{ dataUrl: string; display: Display } | null> {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const scale = display.scaleFactor || 1
+  const expectedSize = {
+    width: Math.max(1, Math.round(display.size.width * scale)),
+    height: Math.max(1, Math.round(display.size.height * scale)),
+  }
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
-    thumbnailSize: {
-      width: Math.max(1, Math.round(display.size.width * scale)),
-      height: Math.max(1, Math.round(display.size.height * scale)),
-    },
+    thumbnailSize: expectedSize,
     fetchWindowIcons: false,
   })
   const displayIndex = screen.getAllDisplays().findIndex((d) => d.id === display.id)
-  const source = pickScreenSource(sources, display.id, displayIndex)
+  const source = pickScreenSource(sources, display.id, displayIndex, expectedSize)
   // An empty thumbnail is how a denied permission and a Wayland compositor
   // that will not hand out a frame both surface; there is no exception to
   // catch, so this check is the only signal.
   if (!source || source.thumbnail.isEmpty()) return null
+  const size = source.thumbnail.getSize()
+  if (size.width > 0 && size.height > 0) {
+    const wantAspect = expectedSize.width / expectedSize.height
+    if (Math.abs(size.width / size.height - wantAspect) > wantAspect * 0.02) {
+      // The picker still crops correctly (it scales x and y separately), but a
+      // different shape almost always means the wrong monitor was captured.
+      record(
+        'W',
+        TAG,
+        `captured ${size.width}x${size.height} for a ${expectedSize.width}x${expectedSize.height} display`,
+      )
+    }
+  }
   return { dataUrl: source.thumbnail.toDataURL(), display }
+}
+
+/** Whether the session runs on Wayland, where a hidden window loses focus. */
+function isWaylandSession(): boolean {
+  return (
+    process.platform === 'linux' &&
+    (!!process.env.WAYLAND_DISPLAY || (process.env.XDG_SESSION_TYPE ?? '').toLowerCase() === 'wayland')
+  )
 }
 
 /** Explain why nothing was captured, with the one action that can fix it. */
 async function showCaptureFailure(): Promise<void> {
   const labels = screenshotLabels(resolveNativeLanguage())
   const isMac = process.platform === 'darwin'
-  const isWayland =
-    process.platform === 'linux' &&
-    (!!process.env.WAYLAND_DISPLAY || (process.env.XDG_SESSION_TYPE ?? '').toLowerCase() === 'wayland')
+  const isWayland = isWaylandSession()
   const detail = isMac
     ? labels.permissionMac
     : isWayland
@@ -754,15 +777,15 @@ function registerScreenshotIpc(): void {
     if (!isOverlaySender(e.sender)) return { ok: false }
     const win = overlay?.win
     // macOS attaches the dialog to the picker as a sheet, so the picker must
-    // stay visible. Elsewhere the dialog is a separate window that an
-    // always-on-top picker can cover, so hide the picker and restore it if the
-    // user cancels. The page keeps its selection either way.
-    const hideDuringDialog = process.platform !== 'darwin' && !!win && !win.isDestroyed()
+    // stay visible. So must a Wayland picker: hiding the only visible window
+    // leaves the app with no focused surface, and the compositor may then open
+    // the dialog behind everything (or not focus it at all). Elsewhere the
+    // dialog is a separate window that an always-on-top picker can cover, so
+    // hide the picker and restore it if the user cancels.
+    const keepPicker = process.platform === 'darwin' || isWaylandSession()
+    const hideDuringDialog = !keepPicker && !!win && !win.isDestroyed()
     if (hideDuringDialog) win!.hide()
-    const result = await saveImage(
-      String(dataUrl),
-      process.platform === 'darwin' ? win ?? null : null,
-    )
+    const result = await saveImage(String(dataUrl), keepPicker ? win ?? null : null)
     if (result.ok) {
       closeOverlay()
     } else if (hideDuringDialog && win && !win.isDestroyed()) {

@@ -11,13 +11,14 @@
  * does not need a prebuilt server for the target platform.
  *
  * Usage:
- *   node scripts/build-desktop.mjs --thin [--win|--linux|--mac] [--zip]
+ *   node scripts/build-desktop.mjs --thin [--win|--linux|--mac] [--x64|--arm64] [--zip]
  *
  * This entry always builds the thin package; the integrated build remains
- * `npm run build`. The platform flags choose the target.
+ * `npm run build`. The platform flags choose the target; the arch flags choose
+ * the architecture (Windows defaults to x64, Linux/macOS to the host).
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +33,11 @@ if (!thin) {
   process.exit(1)
 }
 const target = args.has('--win') ? 'win' : args.has('--linux') ? 'linux' : args.has('--mac') ? 'mac' : ''
+// Windows cross-builds default to x64 (what almost every tester wants); pass
+// `--arm64` for a native Windows-on-ARM package. Linux/macOS keep
+// electron-builder's default (the host architecture).
+const arch = args.has('--arm64') ? 'arm64' : args.has('--x64') ? 'x64' : target === 'win' ? 'x64' : ''
+const buildArch = arch || process.arch
 
 const isWindows = process.platform === 'win32'
 const npx = isWindows ? 'npx.cmd' : 'npx'
@@ -59,29 +65,37 @@ function run(command, argv, cwd = desktop, useShell = false) {
 
 /** electron-builder's `--dir` output directory for the requested target. */
 function unpackedDir() {
-  if (target === 'win') return join(desktop, 'release', 'win-unpacked')
-  if (target === 'linux') {
-    return join(desktop, 'release', process.arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked')
-  }
-  if (target === 'mac') {
-    return join(desktop, 'release', process.arch === 'arm64' ? 'mac-arm64' : 'mac')
-  }
-  if (process.platform === 'win32') return join(desktop, 'release', 'win-unpacked')
-  if (process.platform === 'darwin') {
-    return join(desktop, 'release', process.arch === 'arm64' ? 'mac-arm64' : 'mac')
-  }
-  return join(desktop, 'release', process.arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked')
+  const suffix = buildArch === 'arm64' ? '-arm64' : ''
+  if (target === 'win') return join(desktop, 'release', `win${suffix}-unpacked`)
+  if (target === 'linux') return join(desktop, 'release', `linux${suffix}-unpacked`)
+  if (target === 'mac') return join(desktop, 'release', `mac${suffix}`)
+  if (process.platform === 'win32') return join(desktop, 'release', `win${suffix}-unpacked`)
+  if (process.platform === 'darwin') return join(desktop, 'release', `mac${suffix}`)
+  return join(desktop, 'release', `linux${suffix}-unpacked`)
 }
 
 const serverDir = join(desktop, 'assets', 'server')
 const backupDir = join(desktop, 'assets', 'server.__thin_backup__')
 
 if (thin) {
+  // A previous run killed between the rename and the restore leaves the real
+  // server in the backup with only an empty placeholder in `assets/server`.
+  // Recover it — the backup is the only copy — instead of deleting it.
+  if (existsSync(backupDir)) {
+    const placeholderEmpty = !existsSync(serverDir) || readdirSync(serverDir).length === 0
+    if (placeholderEmpty) {
+      rmSync(serverDir, { recursive: true, force: true })
+      renameSync(backupDir, serverDir)
+    } else {
+      // Both present: `assets/server` was staged again after the interrupted
+      // run, so the backup is the stale copy.
+      rmSync(backupDir, { recursive: true, force: true })
+    }
+  }
   // Do not stage the server: build-server.mjs would copy a ~180MB binary into
   // the package. Move any staged copy aside so electron-builder's `extraFiles`
   // source stays valid, then restore it after packaging — an integrated build
   // the user runs later keeps its server instead of rebuilding it.
-  rmSync(backupDir, { recursive: true, force: true })
   if (existsSync(serverDir)) renameSync(serverDir, backupDir)
   mkdirSync(serverDir, { recursive: true })
 }
@@ -94,15 +108,18 @@ try {
 
   const eb = ['electron-builder', '--dir']
   if (target === 'win') {
-    eb.push('--win', '--x64')
-    // A Linux/macOS cross-build cannot edit the exe's icon/version resource;
-    // a Windows host can, so only skip it when crossing.
-    if (!isWindows) eb.push('-c.win.signAndEditExecutable=false')
+    eb.push('--win')
+    if (!isWindows) {
+      // A Linux/macOS cross-build cannot edit the exe's icon/version resource;
+      // a Windows host can, so only skip it when crossing.
+      eb.push('-c.win.signAndEditExecutable=false')
+    }
   } else if (target === 'linux') {
     eb.push('--linux')
   } else if (target === 'mac') {
     eb.push('--mac')
   }
+  if (arch) eb.push(`--${arch}`)
   run(npx, eb, desktop, isWindows)
 
   if (thin) {
@@ -114,7 +131,7 @@ try {
 
     if (zip) {
       const label = target === 'win' ? 'windows' : target === 'mac' ? 'macos' : target || process.platform
-      const outZip = join(desktop, 'release', `clawbench-desktop-${label}-${process.arch}-thin.zip`)
+      const outZip = join(desktop, 'release', `clawbench-desktop-${label}-${buildArch}-thin.zip`)
       if (isWindows) {
         run('powershell', [
           '-NoProfile',

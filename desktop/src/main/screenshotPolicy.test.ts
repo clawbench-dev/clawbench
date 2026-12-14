@@ -35,7 +35,7 @@ describe('toAccelerator', () => {
 
   it('maps arrow key names to Electron’s short forms', () => {
     expect(toAccelerator('Ctrl+ArrowUp', 'win32')).toBe('Control+Up')
-    expect(toAccelerator('Shift+ArrowLeft', 'win32')).toBe('Shift+Left')
+    expect(toAccelerator('Ctrl+Shift+ArrowLeft', 'win32')).toBe('Control+Shift+Left')
   })
 
   it('rejects what cannot be a usable global shortcut', () => {
@@ -45,13 +45,27 @@ describe('toAccelerator', () => {
     expect(toAccelerator('Ctrl+A+B', 'win32')).toBeNull()
     expect(toAccelerator('Ctrl+Foo', 'win32')).toBeNull()
   })
+
+  it('refuses a typing key, which would fire in every application', () => {
+    // A global shortcut is registered system-wide: binding `A` would take a
+    // screenshot every time the user types an "a" anywhere.
+    expect(toAccelerator('A', 'win32')).toBeNull()
+    expect(toAccelerator('7', 'win32')).toBeNull()
+    expect(toAccelerator('Shift+A', 'win32')).toBeNull()
+    expect(toAccelerator('Space', 'win32')).toBeNull()
+    // A bare function key is the one allowed exception (F1 is the default),
+    // and any real modifier makes a letter usable again.
+    expect(toAccelerator('F9', 'win32')).toBe('F9')
+    expect(toAccelerator('Shift+F9', 'win32')).toBe('Shift+F9')
+    expect(toAccelerator('Alt+A', 'win32')).toBe('Alt+A')
+  })
 })
 
 describe('pickScreenSource', () => {
-  const source = (id: string, displayId: string) => ({
+  const source = (id: string, displayId: string, width = 1920, height = 1080) => ({
     id,
     display_id: displayId,
-    thumbnail: { isEmpty: () => false },
+    thumbnail: { isEmpty: () => false, getSize: () => ({ width, height }) },
   })
 
   it('prefers the source whose display_id matches', () => {
@@ -62,6 +76,25 @@ describe('pickScreenSource', () => {
   it('falls back to the display position when display_id is empty', () => {
     const sources = [source('screen:0:0', ''), source('screen:1:0', '')]
     expect(pickScreenSource(sources, 99, 1)?.id).toBe('screen:1:0')
+  })
+
+  it('matches by frame size when display_id is empty and the order differs', () => {
+    // The second source is the 2560-wide display even though it is listed
+    // first; picking by position would capture the wrong monitor.
+    const sources = [source('screen:0:0', '', 2560, 1440), source('screen:1:0', '', 1920, 1080)]
+    const picked = pickScreenSource(sources, 99, 1, { width: 2560, height: 1440 })
+    expect(picked?.id).toBe('screen:0:0')
+  })
+
+  it('tolerates a fractional-scale frame that is a few pixels off', () => {
+    const sources = [source('screen:0:0', '', 2398, 1348), source('screen:1:0', '', 1920, 1080)]
+    const picked = pickScreenSource(sources, 99, 1, { width: 2400, height: 1350 })
+    expect(picked?.id).toBe('screen:0:0')
+  })
+
+  it('keeps the position when both screens have the same resolution', () => {
+    const sources = [source('screen:0:0', ''), source('screen:1:0', '')]
+    expect(pickScreenSource(sources, 99, 1, { width: 1920, height: 1080 })?.id).toBe('screen:1:0')
   })
 
   it('uses the only source regardless of ids', () => {

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * the previous one.
  */
 
-const PNG =
+const PNG: string =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 interface FakeWin {
@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
   windows: [] as FakeWin[],
   handlers: {} as Record<string, (...a: unknown[]) => unknown>,
   events: {} as Record<string, (...a: unknown[]) => unknown>,
+  cursorDisplay: 0,
   displays: [
     {
       id: 1,
@@ -48,7 +49,11 @@ const state = vi.hoisted(() => ({
     {
       id: 'screen:0:0',
       display_id: '1',
-      thumbnail: { isEmpty: () => false, toDataURL: () => PNG },
+      thumbnail: {
+        isEmpty: () => false,
+        getSize: () => ({ width: 1920, height: 1080 }),
+        toDataURL: () => PNG,
+      },
     },
   ],
   mainWebContents: { id: 900, send: vi.fn() },
@@ -165,9 +170,9 @@ vi.mock('electron', () => {
     },
     screen: {
       getCursorScreenPoint: () => ({ x: 100, y: 100 }),
-      getDisplayNearestPoint: () => state.displays[0],
+      getDisplayNearestPoint: () => state.displays[state.cursorDisplay] ?? state.displays[0],
       getAllDisplays: () => state.displays,
-      getDisplayMatching: () => state.displays[0],
+      getDisplayMatching: () => state.displays[state.cursorDisplay] ?? state.displays[0],
     },
     shell: { openExternal: async () => undefined },
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
@@ -267,6 +272,27 @@ beforeEach(() => {
   state.windows = []
   state.handlers = {}
   state.events = {}
+  state.cursorDisplay = 0
+  state.displays = [
+    {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      size: { width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      scaleFactor: 1,
+    },
+  ]
+  state.sources = [
+    {
+      id: 'screen:0:0',
+      display_id: '1',
+      thumbnail: {
+        isEmpty: () => false,
+        getSize: () => ({ width: 1920, height: 1080 }),
+        toDataURL: () => PNG,
+      },
+    },
+  ]
   state.registered.clear()
   state.failAccelerators.clear()
   state.clipboardWrites = 0
@@ -290,6 +316,58 @@ describe('screenshot picker', () => {
     expect(win.options.skipTaskbar).toBe(true)
     // Hidden until the page has painted the picture.
     expect(win.show).not.toHaveBeenCalled()
+  })
+
+  it('captures the display under the cursor when the sources are listed in another order', async () => {
+    // Wayland leaves display_id empty; picking by enumeration position here
+    // would capture the 1920-wide monitor while the cursor is on the 2560 one.
+    state.displays = [
+      {
+        id: 1,
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        size: { width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        scaleFactor: 1,
+      },
+      {
+        id: 2,
+        bounds: { x: 1920, y: 0, width: 2560, height: 1440 },
+        size: { width: 2560, height: 1440 },
+        workArea: { x: 1920, y: 0, width: 2560, height: 1440 },
+        scaleFactor: 1,
+      },
+    ]
+    state.cursorDisplay = 1
+    const big = 'data:image/png;base64,QklH'
+    state.sources = [
+      {
+        id: 'screen:0:0',
+        display_id: '',
+        thumbnail: {
+          isEmpty: () => false,
+          getSize: () => ({ width: 2560, height: 1440 }),
+          toDataURL: () => big,
+        },
+      },
+      {
+        id: 'screen:1:0',
+        display_id: '',
+        thumbnail: {
+          isEmpty: () => false,
+          getSize: () => ({ width: 1920, height: 1080 }),
+          toDataURL: () => PNG,
+        },
+      },
+    ]
+
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+
+    expect(win.options.x).toBe(1920)
+    expect(win.options.width).toBe(2560)
+    const init = state.handlers['screenshot:init']!({ sender: win.webContents })
+    expect(init).toMatchObject({ dataUrl: big })
   })
 
   it('does not open a second picker when the hotkey fires twice', async () => {

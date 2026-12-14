@@ -40,6 +40,10 @@
         inset: 0;
         width: 100%;
         height: 100%;
+        /* Stretch, not letterbox: the window covers exactly one display, and
+           the export maps the selection through scaleX/scaleY measured from the
+           image's natural size, so the crop stays correct even if the frame
+           Electron returned is not the size that was asked for. */
         object-fit: fill;
         -webkit-user-drag: none;
       }
@@ -777,18 +781,41 @@
 
         // ── text tool ────────────────────────────────────────────────────────
 
+        /**
+         * Open the inline editor at `p`, clamped to the selection.
+         *
+         * The export clips the ink to the selection, so the editor must not be
+         * allowed to grow past it either: a box hanging below the selection
+         * would show text the saved picture cuts off. The origin is pulled back
+         * so that at least one line fits inside the selection.
+         */
         function openTextInput(p) {
+          const size = fontSizeForWidth(lineWidth)
+          const lineHeight = Math.round(size * 1.3)
+          // Border (1) + padding (2) above and below the first line.
+          const chrome = 6
+          const selLeft = sel ? sel.x : 0
+          const selTop = sel ? sel.y : 0
+          const right = sel ? sel.x + sel.w : window.innerWidth
+          const bottom = sel ? sel.y + sel.h : window.innerHeight
+          const minW = 30
+          const minH = lineHeight + chrome
+          const left = clamp(p.x, selLeft, Math.max(selLeft, right - minW - 10))
+          const top = clamp(p.y, selTop, Math.max(selTop, bottom - minH))
           // The contenteditable's content origin is inside its border + padding
-          // (1px + 4px horizontally, 1px + 2px vertically).
-          textAnchor = { x: p.x + 5, y: p.y + 3 }
-          textMaxWidth = Math.max(30, (sel ? sel.x + sel.w : window.innerWidth) - textAnchor.x - 4)
+          // (1px + 4px horizontally, 1px + 2px vertically) plus the half-leading
+          // the line box adds above the glyphs — the canvas draws with
+          // textBaseline 'top', so the anchor has to include it to land where
+          // the editor showed the text.
+          textAnchor = { x: left + 5, y: top + 3 + (lineHeight - size) / 2 }
+          textMaxWidth = Math.max(minW, right - textAnchor.x - 5)
           textInput.hidden = false
-          textInput.style.left = `${p.x}px`
-          textInput.style.top = `${p.y}px`
+          textInput.style.left = `${left}px`
+          textInput.style.top = `${top}px`
           textInput.style.color = color
           // The box includes its own 1px border + 4px horizontal padding.
           textInput.style.maxWidth = `${textMaxWidth + 10}px`
-          textInput.style.maxHeight = `${Math.max(30, window.innerHeight - p.y - 8)}px`
+          textInput.style.maxHeight = `${Math.max(minH, bottom - top)}px`
           textInput.textContent = ''
           applyTextInputFont()
           textInput.focus()

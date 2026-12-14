@@ -88,6 +88,14 @@ describe('screenshot picker document', () => {
     expect(html).toContain('widthDisplayValue')
   })
 
+  it('keeps the text editor inside the selection', () => {
+    // The export clips the ink to the selection; a box that could grow past it
+    // would show text the saved picture cuts off.
+    expect(html).toContain('const bottom = sel ? sel.y + sel.h : window.innerHeight')
+    expect(html).toMatch(/Math\.max\(minH, bottom - top\)/)
+    expect(html).not.toContain('window.innerHeight - p.y - 8')
+  })
+
   it('uses icon-only action buttons', () => {
     for (const action of ['copy', 'save', 'pin', 'cancel']) {
       const button = new RegExp(

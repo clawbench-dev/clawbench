@@ -1528,3 +1528,74 @@ describe('patchAgentField', () => {
     expect(mockLoadAgents).not.toHaveBeenCalledWith(true)
   })
 })
+
+describe('screenshot hotkey reconciliation', () => {
+  type NativeStub = Record<string, unknown>
+
+  function installNative(stub: NativeStub) {
+    ;(window as unknown as { ClawBenchNative?: NativeStub }).ClawBenchNative = stub
+  }
+
+  afterEach(() => {
+    delete (window as unknown as { ClawBenchNative?: NativeStub }).ClawBenchNative
+  })
+
+  it('adopts the shell’s binding without echoing it back', async () => {
+    const setScreenshotHotkey = vi.fn()
+    installNative({
+      getScreenshotHotkey: vi
+        .fn()
+        .mockResolvedValue({ hotkey: 'Ctrl+Shift+A', registered: true, enabled: true }),
+      setScreenshotHotkey,
+      setScreenshotHotkeyEnabled: vi.fn(),
+    })
+    localConfig.screenshotHotkey = 'F1'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(localConfig.screenshotHotkey).toBe('Ctrl+Shift+A'))
+    // The shell already applied it; re-registering would be a needless IPC
+    // round trip (and could surface a second failure toast).
+    expect(setScreenshotHotkey).not.toHaveBeenCalled()
+  })
+
+  it('adopts a shell that reports the hotkey switched off', async () => {
+    installNative({
+      getScreenshotHotkey: vi
+        .fn()
+        .mockResolvedValue({ hotkey: 'F1', registered: false, enabled: false }),
+      setScreenshotHotkey: vi.fn(),
+      setScreenshotHotkeyEnabled: vi.fn(),
+    })
+    localConfig.screenshotHotkey = 'F1'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(localConfig.screenshotHotkeyEnabled).toBe(false))
+  })
+
+  it('pushes the local binding when the shell has none yet', async () => {
+    const setScreenshotHotkey = vi.fn()
+    const setScreenshotHotkeyEnabled = vi.fn()
+    installNative({
+      getScreenshotHotkey: vi.fn().mockResolvedValue({ hotkey: '', registered: false }),
+      setScreenshotHotkey,
+      setScreenshotHotkeyEnabled,
+    })
+    localConfig.screenshotHotkey = 'Alt+F9'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(setScreenshotHotkey).toHaveBeenCalledWith('Alt+F9'))
+    expect(setScreenshotHotkeyEnabled).toHaveBeenCalledWith(true)
+  })
+})

@@ -17,10 +17,17 @@ export const DEFAULT_SCREENSHOT_HOTKEY = 'F1'
 /** The subset of `desktopCapturer`'s source we read. */
 export interface ScreenSourceLike {
   id: string
-  /** Empty when the platform does not name the display (macOS sometimes). */
+  /** Empty when the platform does not name the display (Wayland, sometimes macOS). */
   display_id?: string
-  thumbnail: { isEmpty(): boolean }
+  thumbnail: {
+    isEmpty(): boolean
+    /** Pixel size of the captured frame; `0x0` for an empty thumbnail. */
+    getSize(): { width: number; height: number }
+  }
 }
+
+/** `F1`..`F24`: the only keys allowed to be a global shortcut on their own. */
+const FUNCTION_KEY = /^F([1-9]|1[0-9]|2[0-4])$/
 
 export interface RectLike {
   x: number
@@ -67,6 +74,12 @@ export function toAccelerator(
     }
   }
   if (!key) return null // modifiers only
+  // A global shortcut is registered system-wide, so a typing combination would
+  // swallow that key in every application: a bare (or Shift-only) letter/digit
+  // must be refused, and a bare named key (Space, Enter…) is just as bad. A
+  // bare function key is the one exception — F1 is the default.
+  const hasStrongModifier = mods.some((m) => m !== 'Shift')
+  if (!hasStrongModifier && !FUNCTION_KEY.test(key)) return null
   return [...mods, key].join('+')
 }
 
@@ -106,22 +119,54 @@ function normalizeKey(part: string): string {
 /**
  * Pick the capture source for the display under the cursor.
  *
- * `display_id` is the authoritative match. When it is empty (macOS can omit
- * it), fall back to the position of the display in the system list — Electron
- * enumerates screen sources in display order in practice. A single source is
- * always that display.
+ * `display_id` is the authoritative match, but some platforms (Wayland most
+ * often) leave it empty, and the enumeration order is not documented to match
+ * `screen.getAllDisplays()`. Index alone would then capture the other monitor
+ * — showing the user a screen they are not looking at. The thumbnail is the
+ * remaining evidence: every source is asked for the same pixel size, so the
+ * one whose size matches the target display belongs to it. Only when the
+ * screens have identical resolutions (or the thumbnail is empty) does the
+ * position remain the tie-breaker.
  */
 export function pickScreenSource<T extends ScreenSourceLike>(
   sources: T[],
   displayId: number,
   displayIndex: number,
+  expectedSize?: { width: number; height: number },
 ): T | null {
   if (sources.length === 0) return null
   const byId = sources.find((s) => !!s.display_id && s.display_id === String(displayId))
   if (byId) return byId
   if (sources.length === 1) return sources[0]
-  if (displayIndex >= 0 && displayIndex < sources.length) return sources[displayIndex]
-  return sources[0]
+
+  const atIndex = displayIndex >= 0 && displayIndex < sources.length ? sources[displayIndex] : undefined
+  const preferIndex = (candidates: T[]): T => {
+    if (atIndex && candidates.includes(atIndex)) return atIndex
+    return candidates[0]
+  }
+
+  if (expectedSize) {
+    // 2% (and 2px for small/rounding differences) covers odd scale factors
+    // such as Wayland's 1.25 without accepting a different resolution.
+    const close = (a: number, b: number): boolean => b > 0 && Math.abs(a - b) <= Math.max(2, b * 0.02)
+    const sameSize = sources.filter((s) => {
+      const size = s.thumbnail.getSize()
+      return close(size.width, expectedSize.width) && close(size.height, expectedSize.height)
+    })
+    if (sameSize.length > 0) return preferIndex(sameSize)
+
+    // A rotated or fractional-scaled frame can miss the size but keep the
+    // shape; a genuinely different monitor rarely does.
+    const aspect = expectedSize.width / Math.max(1, expectedSize.height)
+    const sameAspect = sources.filter((s) => {
+      const size = s.thumbnail.getSize()
+      if (size.width <= 0 || size.height <= 0) return false
+      return Math.abs(size.width / size.height - aspect) <= aspect * 0.02
+    })
+    if (sameAspect.length > 0) return preferIndex(sameAspect)
+  }
+
+  return atIndex ?? sources[0]
 }
 
 /**

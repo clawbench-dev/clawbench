@@ -278,6 +278,9 @@ const legacyKeys: Record<string, {
                 ),
                 { type: 'error', icon: 'warning' },
               )
+              // The shell kept the previous binding when the new one was
+              // refused: show that one instead of the value that did not take.
+              void adoptScreenshotHotkeyFromNative()
             })
             .catch(() => { /* older shell without the channel */ })
         }
@@ -287,9 +290,10 @@ const legacyKeys: Record<string, {
   /**
    * Whether the global screenshot hotkey is armed (desktop shell).
    *
-   * Off releases the key; the manual 立即截图 action stays available. The
-   * native side is the authority: it can refuse to arm a taken combination,
-   * and the switch must then fall back to off instead of claiming it works.
+   * Off releases the key; there is no other way to start a capture, so the
+   * whole feature is effectively off. The native side is the authority: it can
+   * refuse to arm a taken combination, and the switch must then fall back to
+   * off instead of claiming it works.
    */
   screenshotHotkeyEnabled: {
     key: '',
@@ -310,7 +314,9 @@ const legacyKeys: Record<string, {
                 { type: 'error', icon: 'warning' },
               )
               // Stay off: the shell could not bind the stored combination.
-              setLocalConfig('screenshotHotkeyEnabled', false)
+              // Adopt its real state rather than assuming — it may have kept a
+              // working binding and only the switch is off.
+              void adoptScreenshotHotkeyFromNative()
             })
             .catch(() => { /* older shell without the channel */ })
         }
@@ -685,8 +691,50 @@ for (const key of Object.keys(localDefaults)) {
 // it arrives. Until then, project-scoped reads fall back to defaults, which is
 // exactly the pre-load behaviour.
 setLayoutScopeMode(localConfig.layoutMemory === 'project' ? 'project' : 'global')
+/**
+ * Adopt the screenshot hotkey the shell actually registered.
+ *
+ * The shell can refuse a combination (another program owns it) and keeps the
+ * previous binding. Without this read-back the settings row would keep showing
+ * the refused value and the user would think the hotkey works. The adoption is
+ * silent on purpose: the shell already applied these values, so echoing them
+ * back would re-register the hotkey and could show a second failure toast.
+ *
+ * Module-level because the side effects in `legacyKeys` (which run from
+ * `setLocalConfig`) need it too.
+ */
+async function adoptScreenshotHotkeyFromNative(): Promise<
+  { hotkey: string; registered?: boolean; enabled?: boolean } | null
+> {
+  const native = getNative()
+  if (typeof native?.getScreenshotHotkey !== 'function') return null
+  try {
+    const actual = await native.getScreenshotHotkey()
+    if (!actual || typeof actual !== 'object') return null
+    if (typeof actual.enabled === 'boolean' && actual.enabled !== localConfig.screenshotHotkeyEnabled) {
+      setLocalConfig('screenshotHotkeyEnabled', actual.enabled, { sideEffect: false })
+    }
+    const hotkey = actual.hotkey
+    if (typeof hotkey === 'string' && hotkey) {
+      if (hotkey !== localConfig.screenshotHotkey) {
+        setLocalConfig('screenshotHotkey', hotkey, { sideEffect: false })
+      }
+      // A working (or deliberately disabled) binding means the next refusal is
+      // news again.
+      if (actual.enabled === false || actual.registered !== false) screenshotHotkeyWarned = false
+    }
+    return actual
+  } catch {
+    return null
+  }
+}
+
 /** Set a local config value, persisting to both prefixed and legacy localStorage keys. */
-export function setLocalConfig(key: string, value: string | boolean | number | null) {
+export function setLocalConfig(
+  key: string,
+  value: string | boolean | number | null,
+  opts: { sideEffect?: boolean } = {},
+) {
   localConfig[key] = value
 
   // Write to our own prefixed key (for persistence)
@@ -706,8 +754,10 @@ export function setLocalConfig(key: string, value: string | boolean | number | n
     } catch { /* ignore */ }
   }
 
-  // Run side-effect for immediate runtime change
-  if (legacy?.sideEffect) {
+  // Run side-effect for immediate runtime change. Adopting a value the native
+  // host already applied passes `{ sideEffect: false }`: echoing it back would
+  // re-register the hotkey (and could show a second failure toast).
+  if (opts.sideEffect !== false && legacy?.sideEffect) {
     legacy.sideEffect(value)
   }
 }
@@ -1220,39 +1270,29 @@ export function useSettingsConfig() {
   }
 
   /**
-   * Adopt the screenshot hotkey the shell actually registered.
+   * Reconcile the hotkey row with the shell at startup.
    *
-   * The shell can refuse a combination (another program owns it) and keeps the
-   * previous binding. Without this read-back the settings row would keep
-   * showing the refused value and the user would think the hotkey works. When
-   * the shell has no value yet (first run, older build), push ours instead.
+   * When the shell has no binding yet (first run, older build), push ours
+   * instead of adopting an empty value.
    */
   async function syncScreenshotHotkeyToNative() {
     const native = getNative()
     if (typeof native?.getScreenshotHotkey !== 'function') return
-    try {
-      const actual = await native.getScreenshotHotkey()
-      if (!actual || typeof actual !== 'object') return
-      if (typeof actual.enabled === 'boolean' && actual.enabled !== localConfig.screenshotHotkeyEnabled) {
-        setLocalConfig('screenshotHotkeyEnabled', actual.enabled)
+    const actual = await adoptScreenshotHotkeyFromNative()
+    if (actual && typeof actual.hotkey === 'string' && actual.hotkey) {
+      // A disabled switch is not a failed registration; only warn when the
+      // user asked for the hotkey and the shell could not bind it.
+      if (actual.enabled !== false && actual.registered === false && !screenshotHotkeyWarned) {
+        screenshotHotkeyWarned = true
+        useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
+          type: 'error',
+          icon: 'warning',
+        })
       }
-      const hotkey = actual.hotkey
-      if (typeof hotkey === 'string' && hotkey) {
-        if (hotkey !== localConfig.screenshotHotkey) setLocalConfig('screenshotHotkey', hotkey)
-        // A disabled switch is not a failed registration; only warn when the
-        // user asked for the hotkey and the shell could not bind it.
-        if (actual.enabled !== false && actual.registered === false && !screenshotHotkeyWarned) {
-          screenshotHotkeyWarned = true
-          useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
-            type: 'error',
-            icon: 'warning',
-          })
-        }
-        return
-      }
-      void native.setScreenshotHotkeyEnabled?.(!!localConfig.screenshotHotkeyEnabled)
-      void native.setScreenshotHotkey?.(String(localConfig.screenshotHotkey ?? 'F1'))
-    } catch { /* not in app mode */ }
+      return
+    }
+    void native.setScreenshotHotkeyEnabled?.(!!localConfig.screenshotHotkeyEnabled)
+    void native.setScreenshotHotkey?.(String(localConfig.screenshotHotkey ?? 'F1'))
   }
 
   async function loadConfig() {
