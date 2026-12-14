@@ -468,7 +468,7 @@ func TestApplyMemory_ThenInjected(t *testing.T) {
 	sg := Suggestion{
 		ID: "m1", ProjectID: 2, Scope: ScopeProject, Type: SuggestionMemory, Action: SuggestionAction(memAdd),
 		Memory:       &MemoryProposal{Kind: MemoryFact, Subject: "端口", Content: "20000 是主服务端口"},
-		MemorySource: &MemorySource{SessionID: "s", MessageID: 3}, Confidence: ConfidenceFact, Status: StatusAgreed,
+		MemorySource: &MemorySource{SessionID: "s", MessageID: 3, Quote: "20000"}, Confidence: ConfidenceFact, Status: StatusAgreed,
 	}
 	require.NoError(t, SaveSuggestion(sg))
 	_, failed := ApplyAgreed(context.Background(), 2)

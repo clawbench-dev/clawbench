@@ -130,10 +130,10 @@ func TestMessageText_AssistantDropsThinkingKeepsToolNames(t *testing.T) {
 func TestAnalyzeSession_Validation(t *testing.T) {
 	useTempDataDir(t)
 	f := &fakeSummarizer{reply: `{"items":[
-		{"type":"memory","scope":"project","kind":"fact","subject":"前端产物目录","content":"产物必须输出到 .clawbench-web/","message_id":2,"evidence":"第2条","confidence":"fact"},
-		{"type":"memory","scope":"project","kind":"fact","subject":"前端产物目录","content":"同主题再来一条","message_id":3,"evidence":"第3条","confidence":"fact"},
-		{"type":"memory","scope":"project","kind":"fact","subject":"无依据","content":"没有证据的话","evidence":"","confidence":"fact"},
-		{"type":"memory","scope":"project","kind":"preference","subject":"沟通偏好","content":"先给结论","evidence":"感觉如此","confidence":"guess"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"前端产物目录","content":"产物必须输出到 .clawbench-web/","message_id":2,"quote":"原话","evidence":"第2条","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"前端产物目录","content":"同主题再来一条","message_id":3,"quote":"原话","evidence":"第3条","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"无依据","content":"没有证据的话","quote":"原话","evidence":"","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"preference","subject":"沟通偏好","content":"先给结论","quote":"原话","evidence":"感觉如此","confidence":"guess"},
 		{"type":"skill","skill":"nope","section":"测试","problem":"缺","desired":"补","evidence":"第2条","confidence":"fact"}
 	]}`}
 	useFakeModel(t, f)
@@ -160,8 +160,8 @@ func TestAnalyzeSession_Validation(t *testing.T) {
 func TestAnalyzeSession_RedactsSecrets(t *testing.T) {
 	useTempDataDir(t)
 	f := &fakeSummarizer{reply: `{"items":[
-		{"type":"memory","scope":"project","kind":"environment","subject":"密钥","content":"API key 是 sk-abcdefghijklmnop","message_id":1,"evidence":"第1条","confidence":"fact"},
-		{"type":"memory","scope":"project","kind":"fact","subject":"端口","content":"主服务端口 20000","message_id":1,"evidence":"第1条","confidence":"fact"}
+		{"type":"memory","scope":"project","kind":"environment","subject":"密钥","content":"API key 是 sk-abcdefghijklmnop","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"端口","content":"主服务端口 20000","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}
 	]}`}
 	useFakeModel(t, f)
 	src := &fakeSource{
@@ -189,7 +189,7 @@ func TestAnalyzeSession_ReviseAgainstExisting(t *testing.T) {
 	require.NoError(t, err)
 
 	f := &fakeSummarizer{reply: `{"items":[
-		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"输出到 .clawbench-web/","message_id":5,"evidence":"第5条","confidence":"fact"}
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"输出到 .clawbench-web/","message_id":5,"quote":"原话","evidence":"第5条","confidence":"fact"}
 	]}`}
 	useFakeModel(t, f)
 	src := &fakeSource{
@@ -219,7 +219,7 @@ func TestAnalyzeSession_ConfirmOnlyTouchesMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	f := &fakeSummarizer{reply: `{"items":[
-		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"输出到 .clawbench-web","message_id":9,"evidence":"第9条","confidence":"fact"}
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"输出到 .clawbench-web","message_id":9,"quote":"原话","evidence":"第9条","confidence":"fact"}
 	]}`}
 	useFakeModel(t, f)
 	src := &fakeSource{
@@ -249,7 +249,7 @@ func TestAnalyzeSession_FindingsBudget(t *testing.T) {
 		if i > 0 {
 			items += ","
 		}
-		items += fmt.Sprintf(`{"type":"memory","scope":"project","kind":"fact","subject":"主题%d","content":"内容%d","message_id":1,"evidence":"第1条","confidence":"fact"}`, i, i)
+		items += fmt.Sprintf(`{"type":"memory","scope":"project","kind":"fact","subject":"主题%d","content":"内容%d","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}`, i, i)
 	}
 	items += `]}`
 	f := &fakeSummarizer{reply: items}
@@ -477,4 +477,87 @@ func TestPendingWork_OldProcessedSessionsDoNotStarveNewer(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "fresh", got[0].ID)
+}
+
+func TestAnalyzeSession_MemoryWithoutQuoteIsDropped(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[
+		{"type":"memory","scope":"project","kind":"fact","subject":"没有原话","content":"会被丢弃","message_id":1,"evidence":"第1条","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"有原话","content":"会保留","message_id":1,"quote":"端口是 20000","evidence":"第1条","confidence":"fact"}
+	]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "q1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"q1": {msgText("user", 1, "端口是 20000")}},
+	}
+	res, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Memory)
+	list, _ := ListSuggestions(7, StatusPending)
+	require.Len(t, list, 1)
+	assert.Equal(t, "有原话", list[0].Memory.Subject)
+	require.NotNil(t, list[0].MemorySource)
+	assert.Equal(t, "端口是 20000", list[0].MemorySource.Quote, "the quote is carried for the reviewer")
+}
+
+// TestAnalyzeSession_BudgetKeepsFirstAndCountsDropped: the budget is applied
+// after processing, the first N survive in model order, and the cut is visible.
+func TestAnalyzeSession_BudgetKeepsFirstAndCountsDropped(t *testing.T) {
+	useTempDataDir(t)
+	items := `{"items":[`
+	for i := 0; i < 7; i++ {
+		if i > 0 {
+			items += ","
+		}
+		items += fmt.Sprintf(`{"type":"memory","scope":"project","kind":"fact","subject":"主题%d","content":"内容%d","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}`, i, i)
+	}
+	items += `]}`
+	f := &fakeSummarizer{reply: items}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.MaxSkillWrites = 3
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s7", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s7": {msgText("user", 1, "x")}},
+	}
+	res, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.Memory)
+	assert.Equal(t, 4, res.Dropped, "the cut count must be visible, not silent")
+	list, _ := ListSuggestions(7, StatusPending)
+	require.Len(t, list, 3)
+	subjects := map[string]bool{}
+	for _, sg := range list {
+		subjects[sg.Memory.Subject] = true
+	}
+	for _, want := range []string{"主题0", "主题1", "主题2"} {
+		assert.True(t, subjects[want], "the first %s survives", want)
+	}
+}
+
+// TestAnalyzeSession_ConfirmDoesNotConsumeBudgetAndSurvivesCut: confirmations
+// are processed even when the budget is already full.
+func TestAnalyzeSession_ConfirmDoesNotConsumeBudgetAndSurvivesCut(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	_, _, err := UpsertMemory(memEntry(ScopeProject, 7, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+	f := &fakeSummarizer{reply: `{"items":[
+		{"type":"memory","scope":"project","kind":"fact","subject":"新一","content":"a","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"},
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"输出到 .clawbench-web","message_id":1,"quote":"还是 .clawbench-web","evidence":"第1条","confidence":"fact"}
+	]}`}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.MaxSkillWrites = 1
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s8", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s8": {msgText("user", 1, "x")}},
+	}
+	res, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Confirmed, "the confirmation is not cut by the budget")
+	assert.Equal(t, 1, res.Memory)
+	assert.Equal(t, 0, res.Dropped)
+	_, live := ListLiveMemory(7)
+	require.Len(t, live, 1, "the only live entry is the pre-existing one")
+	assert.Equal(t, "产物目录", live[0].Subject)
+	assert.Equal(t, 2, live[0].ConfirmedCount, "one bump from the upsert, one from the confirmation")
 }

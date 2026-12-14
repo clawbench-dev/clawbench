@@ -144,6 +144,12 @@ func (m *Manager) Apply(ctx context.Context, projectID int64) (int, []ApplyFailu
 // mixing this pass's new suggestions with last pass's backlog makes the list
 // impossible to reason about (design 9.4).
 func (m *Manager) RunNow(projectID int64) error {
+	return m.run(projectID, false)
+}
+
+// run is the shared body. scheduled marks the pass that the wall clock
+// triggered: only that one advances the next slot (see Start).
+func (m *Manager) run(projectID int64, scheduled bool) error {
 	m.stateMu.Lock()
 	if m.running {
 		m.stateMu.Unlock()
@@ -173,6 +179,9 @@ func (m *Manager) RunNow(projectID int64) error {
 		}
 		state := m.runPass(ctx, projectID, started)
 		state.Applied = applied
+		if scheduled {
+			state.ScheduledAt = &started
+		}
 		_ = SaveRunState(state)
 	}()
 	return nil
@@ -226,10 +235,13 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 	}
 	state.DurationMs = time.Since(started).Milliseconds()
 
-	// Weekly checkup rides on the same pass (design 8.8); it only produces
-	// hints. It never fails the pass.
-	if CheckupDue(time.Now()) {
-		if rep, err := RunAndSaveCheckup(projectID, time.Now()); err == nil && rep != nil {
+	// Weekly checkup rides on the same pass (design 8.8): at most once per
+	// MemoryCheckupDays, even when tonight had no sessions. RunAndSaveCheckup
+	// stamps the time, which is what makes CheckupDue false tomorrow; it never
+	// fails the pass.
+	now := time.Now()
+	if CheckupDue(now) {
+		if rep, err := RunAndSaveCheckup(projectID, now); err == nil && rep != nil {
 			slog.Info("self-improve: memory checkup",
 				slog.Int("stale", len(rep.Stale)),
 				slog.Int("mergeHints", len(rep.MergeHints)),
@@ -318,6 +330,8 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 		prog.Proposed = res.Memory + res.Skills
 		prog.Memory = res.Memory
 		prog.Skills = res.Skills
+		prog.Confirmed = res.Confirmed
+		prog.Dropped = res.Dropped
 		// Suggestions is the TOTAL the user has to review; Memories is the
 		// memory subset, shown separately. Counting only skills here made the
 		// panel say "3 suggestions" while six cards sat in the queue.
@@ -336,7 +350,7 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 
 // RunAllProjects is the scheduled entry point.
 func (m *Manager) RunAllProjects() {
-	if err := m.RunNow(0); err != nil {
+	if err := m.run(0, true); err != nil {
 		slog.Info("self-improve: scheduled pass skipped", slog.String("err", err.Error()))
 		return
 	}
@@ -361,8 +375,14 @@ func (m *Manager) Start() {
 	stop := m.stopCh
 	done := m.doneCh
 	last, _ := LoadRunState()
+	anchor := last.ScheduledAt
+	if anchor == nil {
+		// Installs from before ScheduledAt existed only have At; using it once is
+		// better than skipping a day after the upgrade.
+		anchor = last.At
+	}
 	now := time.Now()
-	next := nextRunTime(cfg, last.At, now)
+	next := nextRunTime(cfg, anchor, now)
 	if next.Before(now) {
 		if cfg.CatchUp {
 			next = now

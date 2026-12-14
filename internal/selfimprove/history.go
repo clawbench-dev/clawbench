@@ -221,15 +221,20 @@ func Revert(scope Scope, projectID int64, skillName, versionID string) (Version,
 	return v, nil
 }
 
-// Memory snapshots reuse the same directory tree and diff as skills:
+// Memory snapshots reuse the same directory tree and diff as skills, with one
+// file per snapshot:
 //
-//	{DataDir}/self-improve/history/memory/global/<id>.json + <id>.meta.json
-//	{DataDir}/self-improve/history/memory/p<id>/<id>.json + <id>.meta.json
+//	{DataDir}/self-improve/history/memory/global/<version>.json
+//	{DataDir}/self-improve/history/memory/p<id>/<version>.json
 //
 // A snapshot is the whole scope (a JSON array of entries), not one entry:
 // v1 rolls back per scope, so the unit of history must match the unit of
-// rollback. The sidecar stores the entry count as Summary and the action as
-// Kind so the history tab can reuse its timeline view.
+// rollback. There is no sidecar: the file name carries the order and the
+// metadata comes from the file itself.
+
+// MemorySnapshot is a label used as a Version's Skill field so the history
+// tab can group memory versions apart from skill versions.
+const MemorySnapshot = "memory"
 
 func memoryHistoryDir(scope Scope, projectID int64) string {
 	root := Root()
@@ -246,13 +251,13 @@ func memoryHistoryDir(scope Scope, projectID int64) string {
 	return filepath.Join(base, fmt.Sprintf("p%d", projectID))
 }
 
-// memoryHistoryFile is the path of one memory snapshot's content file.
+// memoryHistoryFile is the path of one memory snapshot.
 func memoryHistoryFile(scope Scope, projectID int64, id string) (string, error) {
 	dir := memoryHistoryDir(scope, projectID)
 	if dir == "" {
 		return "", errors.New("memory history directory not available")
 	}
-	if id == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+	if !validID(id) {
 		return "", errors.New("invalid version id")
 	}
 	return filepath.Join(dir, id+".json"), nil
@@ -260,21 +265,12 @@ func memoryHistoryFile(scope Scope, projectID int64, id string) (string, error) 
 
 // snapshotMemoryScopeLocked stores the scope's current entries. Caller holds
 // memoryMu (and that is enough: memory files are only written under it).
+// summary/kind/suggestionID are kept for callers that already log them; the
+// file itself has no room for them, so they are not persisted.
 func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry, summary, kind, suggestionID string) error {
 	dir := memoryHistoryDir(scope, projectID)
 	if dir == "" {
 		return errors.New("memory history directory not available")
-	}
-	now := time.Now()
-	v := Version{
-		ID:           NewID(now),
-		Skill:        "memory",
-		Scope:        scope,
-		ProjectID:    projectID,
-		At:           now,
-		Summary:      fmt.Sprintf("%s（%d 条）", strings.TrimSpace(summary), len(list)),
-		Kind:         kind,
-		SuggestionID: suggestionID,
 	}
 	if list == nil {
 		list = []MemoryEntry{}
@@ -283,17 +279,15 @@ func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry,
 	if err != nil {
 		return err
 	}
-	meta, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(filepath.Join(dir, v.ID+".json"), content); err != nil {
-		return err
-	}
-	return writeFileAtomic(filepath.Join(dir, v.ID+".meta.json"), meta)
+	_ = summary
+	_ = kind
+	_ = suggestionID
+	return writeFileAtomic(filepath.Join(dir, NewID(time.Now())+".json"), content)
 }
 
-// ListMemoryVersions returns one scope's memory snapshots, newest first.
+// ListMemoryVersions returns one scope's memory snapshots, newest first. The
+// file name is the snapshot id, which starts with the UTC timestamp, so a name
+// sort is a time sort.
 func ListMemoryVersions(scope Scope, projectID int64) []Version {
 	dir := memoryHistoryDir(scope, projectID)
 	if dir == "" {
@@ -305,29 +299,37 @@ func ListMemoryVersions(scope Scope, projectID int64) []Version {
 	}
 	out := make([]Version, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.json") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if len(id) < 15 {
 			continue
 		}
-		var v Version
-		if json.Unmarshal(data, &v) != nil || v.ID == "" {
-			continue
+		n := 0
+		if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+			var list []MemoryEntry
+			if json.Unmarshal(data, &list) == nil {
+				n = len(list)
+			}
+		}
+		at, _ := time.Parse("20060102-150405", id[:15])
+		v := Version{
+			ID:        id,
+			Skill:     MemorySnapshot,
+			Scope:     scope,
+			ProjectID: projectID,
+			At:        at.UTC(),
+			Summary:   fmt.Sprintf("%d 条", n),
+			Kind:      "snapshot",
 		}
 		out = append(out, v)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].At.Equal(out[j].At) {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].At.After(out[j].At)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	return out
 }
 
-// ReadMemoryVersion returns one snapshot's metadata and entries.
+// ReadMemoryVersion returns one snapshot's entries.
 func ReadMemoryVersion(scope Scope, projectID int64, id string) ([]MemoryEntry, error) {
 	path, err := memoryHistoryFile(scope, projectID, id)
 	if err != nil {

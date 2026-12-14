@@ -168,8 +168,8 @@ func applyOne(ctx context.Context, sg Suggestion, s summarize.Summarizer) error 
 	// First write ever: keep the pre-edit state so the user can go back past
 	// the first automatic change.
 	if versions, _ := ListVersions(sg.Scope, sg.ProjectID, sg.Skill); len(versions) == 0 {
-		if _, err := Snapshot(sg.Scope, sg.ProjectID, sg.Skill, current, "最初创建", "initial", ""); err != nil {
-			return err
+		if _, snapErr := Snapshot(sg.Scope, sg.ProjectID, sg.Skill, current, "最初创建", "initial", ""); snapErr != nil {
+			return snapErr
 		}
 	}
 	if err := writeFileAtomic(path, []byte(next)); err != nil {

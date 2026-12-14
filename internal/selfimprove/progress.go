@@ -30,6 +30,11 @@ type SessionProgress struct {
 	// Memory and Skills split Proposed by type, for the "proposed M" line.
 	Memory int `json:"memory,omitempty"`
 	Skills int `json:"skills,omitempty"`
+	// Confirmed is how many existing memories were re-confirmed (metadata
+	// only), and Dropped how many validated findings the per-session budget
+	// cut. Both are recorded so a quiet pass can be told apart from a cut one.
+	Confirmed int `json:"confirmed,omitempty"`
+	Dropped   int `json:"dropped,omitempty"`
 	// OK is false when the analysis failed; Error says why. A failed session
 	// is retried on the next pass.
 	OK        bool      `json:"ok"`

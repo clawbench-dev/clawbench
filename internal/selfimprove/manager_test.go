@@ -131,7 +131,7 @@ func TestStatusOf_SplitsMemoryAndSkill(t *testing.T) {
 // applied first, then the sessions are analyzed, and the run state is saved.
 func TestRunNow_FullPass(t *testing.T) {
 	useTempDataDir(t)
-	f := &fakeSummarizer{reply: `{"items":[{"type":"memory","scope":"project","kind":"fact","subject":"端口","content":"20000 是主服务端口","message_id":1,"evidence":"第1条","confidence":"fact"}]}`}
+	f := &fakeSummarizer{reply: `{"items":[{"type":"memory","scope":"project","kind":"fact","subject":"端口","content":"20000 是主服务端口","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}]}`}
 	useFakeModel(t, f)
 	model.ConfigInstance.SelfImprove.ApplyOnTimer = true
 	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 5
@@ -161,6 +161,7 @@ func TestRunNow_FullPass(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, prog.OK)
 	assert.Equal(t, 1, prog.Memory)
+	assert.Equal(t, 1, prog.Proposed)
 }
 
 func TestManagerPassHelpers(t *testing.T) {
@@ -178,4 +179,30 @@ func TestManagerPassHelpers(t *testing.T) {
 	_, err := m.VersionDetail(1, "missing", "v")
 	assert.Error(t, err)
 	assert.Error(t, m.RevertSkill(1, "missing", "v"))
+}
+
+// TestRunPass_CheckupRunsAtMostOncePerPeriod: two passes in a row, only the
+// first may run the weekly checkup.
+func TestRunPass_CheckupRunsAtMostOncePerPeriod(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.MemoryCheckupDays = 7
+	SetSessionSource(&fakeSource{})
+	t.Cleanup(func() { SetSessionSource(nil) })
+
+	now := time.Now()
+	m := &Manager{}
+	m.runPass(context.Background(), 0, now)
+	first := LoadCheckupState()
+	require.NotNil(t, first.At, "the first pass runs the checkup and stamps the time")
+	assert.False(t, CheckupDue(time.Now().Add(time.Hour)))
+
+	// Same day, another empty pass: the checkup must not run again.
+	before := *first.At
+	model.ConfigInstance.SelfImprove.MemoryCheckupDays = 7
+	m.runPass(context.Background(), 0, now.Add(time.Hour))
+	second := LoadCheckupState()
+	require.NotNil(t, second.At)
+	assert.Equal(t, before, *second.At, "the timestamp did not move: no second checkup")
 }

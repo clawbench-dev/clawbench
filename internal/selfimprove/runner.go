@@ -42,7 +42,13 @@ func runSummarizer() (summarize.Summarizer, string) {
 // SessionResult is what one session produced.
 type SessionResult struct {
 	Skills int
+	// Memory counts memory findings (new + revised). Confirmations are metadata
+	// only and are counted in Confirmed.
 	Memory int
+	// Confirmed counts entries whose metadata was bumped this run.
+	Confirmed int
+	// Dropped is how many validated findings the per-session budget cut.
+	Dropped int
 }
 
 // AnalyzeSession reads one archived (or soft-deleted) session and turns it into
@@ -119,12 +125,38 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		slog.Int("proposed", len(items)),
 		slog.Int("created", res.Skills+res.Memory),
 		slog.Int("memory", res.Memory),
-		slog.Int("skills", res.Skills))
+		slog.Int("skills", res.Skills),
+		slog.Int("confirmed", res.Confirmed),
+		slog.Int("dropped", res.Dropped))
 	return res, nil
 }
 
 // otherSkillsOf lists skills the loop cannot edit but must not re-propose rules
 // from. Empty when inject_managed_only is on.
+func mustListGlobalMemory() []MemoryEntry {
+	g, _ := ListMemory(ScopeGlobal, 0)
+	return g
+}
+
+func mustListProjectMemory(projectID int64) []MemoryEntry {
+	p, _ := ListMemory(ScopeProject, projectID)
+	return p
+}
+
+// existingSkillKeys is every skill rule already on file for the project, in any
+// status: a rule that was proposed, rejected or applied is not proposed again.
+func existingSkillKeys(projectID int64) map[string]bool {
+	existing, _ := ListSuggestions(projectID, "")
+	out := make(map[string]bool, len(existing))
+	for _, e := range existing {
+		if e.Type == SuggestionMemory {
+			continue
+		}
+		out[dedupeKey(e.Skill, e.Section, e.Desired)] = true
+	}
+	return out
+}
+
 func otherSkillsOf(cfg model.SelfImproveConfig, skills []ManagedSkill) []skill.Skill {
 	if cfg.InjectManagedOnly {
 		return nil
@@ -167,108 +199,162 @@ type queueWriter struct {
 	cfg        model.SelfImproveConfig
 	seenSkill  map[string]bool
 	seenMemory map[string]bool
+	// confirms counts metadata-only confirmations (they never consume the
+	// budget, and they are reported separately from queued findings).
+	confirms int
 }
 
-// write records up to MaxSkillWrites findings. The budget is SHARED by memories
-// and skills ("一个会话最多 N 条", design 6.5); a confirmation uses none of it.
+// stagedState is what stageMemory decided for one memory candidate.
+type stagedState int
+
+const (
+	stagedSkip    stagedState = iota // dropped by validation/dedupe
+	stagedConfirm                    // metadata bump only, not queued
+	stagedQueued                     // goes into the review queue
+)
+
+// write turns candidates into queue records.
+//
+// The per-session budget (MaxSkillWrites, SHARED by memories and skills —
+// design 6.5) is applied AFTER every candidate has been processed, never by
+// stopping early: a confirmation still has to bump metadata, and a cut-off
+// candidate must be visible (res.Dropped + a log line), not silently vanish.
 func (q *queueWriter) write(items []item) (SessionResult, error) {
 	var res SessionResult
-	created := 0
+	var pending []Suggestion
 	for _, it := range items {
-		if created >= q.cfg.MaxSkillWrites {
-			break
-		}
+		var sg Suggestion
+		var queued bool
 		var err error
 		switch it.Type {
 		case "skill":
-			ok, e := q.writeSkill(it)
-			err = e
-			if ok {
-				created++
-				res.Skills++
-			}
+			sg, queued, err = q.stageSkill(it)
 		case "memory":
-			ok, proposed, e := q.writeMemory(it)
-			err = e
-			if ok {
-				res.Memory++
-				if proposed {
-					created++
-				}
-			}
+			sg, queued, err = q.stageMemory(it)
 		}
 		if err != nil {
 			return res, err
 		}
+		if queued {
+			pending = append(pending, sg)
+		}
 	}
+
+	budget := q.cfg.MaxSkillWrites
+	if budget <= 0 {
+		budget = 5
+	}
+	keep := pending
+	if len(keep) > budget {
+		res.Dropped = len(keep) - budget
+		keep = keep[:budget]
+		slog.Info("self-improve: session findings truncated to budget",
+			slog.String("session", q.session.ID),
+			slog.Int("proposed", len(pending)),
+			slog.Int("dropped", res.Dropped),
+			slog.Int("budget", budget))
+	}
+	for _, sg := range keep {
+		if err := SaveSuggestion(sg); err != nil {
+			return res, err
+		}
+		if sg.Type == SuggestionMemory {
+			res.Memory++
+		} else {
+			res.Skills++
+		}
+	}
+	res.Confirmed = q.confirms
 	return res, nil
 }
 
-func (q *queueWriter) writeSkill(it item) (bool, error) {
+// stageSkill validates and dedupes one skill candidate. It returns queued=false
+// when the candidate is not usable; the caller only keeps queue-ready records.
+func (q *queueWriter) stageSkill(it item) (Suggestion, bool, error) {
 	sg, ok := normalizeProposal(it.proposal(), q.session.ProjectID, q.skills, nil)
 	if !ok {
-		return false, nil
+		return Suggestion{}, false, nil
 	}
 	key := dedupeKey(sg.Skill, sg.Section, sg.Desired)
 	if q.seenSkill[key] {
-		return false, nil
+		return Suggestion{}, false, nil
 	}
 	q.seenSkill[key] = true
 	sg.ID = NewID(time.Now())
 	sg.Type = SuggestionSkill
 	sg.Status = StatusPending
 	sg.CreatedAt = time.Now()
-	return true, SaveSuggestion(sg)
+	return sg, true, nil
 }
 
-// writeMemory returns (accepted, proposed, err). A confirmation is accepted but
-// proposes nothing: it touches metadata and never enters the queue (design
-// 8.2), and it must not consume the per-session budget.
-func (q *queueWriter) writeMemory(it item) (bool, bool, error) {
+// stageMemory validates one memory candidate. A confirmation is recorded
+// immediately (metadata only, never affects the budget or res.Memory); a new or
+// revised memory is returned ready to queue.
+func (q *queueWriter) stageMemory(it item) (Suggestion, bool, error) {
 	sg, ok := normalizeMemoryItem(it, q.session, q.existing, q.cfg)
 	if !ok {
-		return false, false, nil
+		return Suggestion{}, false, nil
 	}
 	key := subjectKey(sg.Memory.Subject)
 	if q.seenMemory[key] {
-		return false, false, nil
+		return Suggestion{}, false, nil
 	}
 	q.seenMemory[key] = true
-	if sg.Action != SuggestionAction(memConfirm) {
-		sg.ID = NewID(time.Now())
-		sg.Type = SuggestionMemory
-		sg.Status = StatusPending
-		sg.CreatedAt = time.Now()
-		return true, true, SaveSuggestion(sg)
-	}
-	if err := ConfirmMemory(sg.Scope, scopeOf(sg.Scope, q.session.ProjectID), sg.MemoryID, *sg.MemorySource, time.Now()); err != nil {
-		slog.Warn("self-improve: confirm memory failed", slog.String("err", err.Error()))
-	}
-	return true, false, nil
-}
-
-func mustListProjectMemory(projectID int64) []MemoryEntry {
-	p, _ := ListMemory(ScopeProject, projectID)
-	return p
-}
-
-func mustListGlobalMemory() []MemoryEntry {
-	g, _ := ListMemory(ScopeGlobal, 0)
-	return g
-}
-
-func existingSkillKeys(projectID int64) map[string]bool {
-	existing, _ := ListSuggestions(projectID, "")
-	out := make(map[string]bool, len(existing))
-	for _, e := range existing {
-		if e.Type == SuggestionMemory {
-			continue
+	if sg.Action == SuggestionAction(memConfirm) {
+		if err := ConfirmMemory(sg.Scope, scopeOf(sg.Scope, q.session.ProjectID), sg.MemoryID, *sg.MemorySource, time.Now()); err != nil {
+			slog.Warn("self-improve: confirm memory failed", slog.String("err", err.Error()))
 		}
-		out[dedupeKey(e.Skill, e.Section, e.Desired)] = true
+		q.confirms++
+		return Suggestion{}, false, nil
 	}
-	return out
+	sg.ID = NewID(time.Now())
+	sg.Type = SuggestionMemory
+	sg.Status = StatusPending
+	sg.CreatedAt = time.Now()
+	return sg, true, nil
 }
 
+// validateMemoryFields enforces the memory half of design 6.5/7.9: required
+// fields, the 80-rune sentence cap, a real confidence value, "a guess alone is
+// not a finding", and server-side redaction of secrets.
+func validateMemoryFields(it item, sessionID string) (subject, content string, confidence Confidence, ok bool) {
+	subject = strings.TrimSpace(it.Subject)
+	content = strings.TrimSpace(it.Content)
+	evidence := strings.TrimSpace(it.Evidence)
+	quote := strings.TrimSpace(it.Quote)
+	if subject == "" || content == "" || evidence == "" {
+		return "", "", "", false
+	}
+	// The quote is the actual words from the message, not a paraphrase: it is
+	// what lets a reviewer check the record without reopening the session
+	// (design 7.5 "必须带来源：会话 + 消息 + 原话"). Missing quote = same verdict
+	// as missing evidence.
+	if quote == "" {
+		slog.Info("self-improve: memory candidate dropped (no quote)",
+			slog.String("session", sessionID), slog.String("subject", subject))
+		return "", "", "", false
+	}
+	if len([]rune(content)) > 80 {
+		content = truncateRunes(content, 80)
+	}
+	confidence = Confidence(strings.TrimSpace(it.Confidence))
+	if confidence != ConfidenceFact && confidence != ConfidenceGuess {
+		confidence = ConfidenceGuess
+	}
+	// A guess with no message pointer is "看着合理但站不住". Either it names the
+	// message it came from, or it is dropped.
+	if confidence == ConfidenceGuess && it.MessageID <= 0 {
+		return "", "", "", false
+	}
+	// Server-side redaction runs regardless of what the model claimed.
+	if pat, hit := RedactMemoryText(subject + "\n" + content + "\n" + evidence + "\n" + quote); hit {
+		LogDiscardedMemory(sessionID, pat)
+		return "", "", "", false
+	}
+	return subject, content, confidence, true
+}
+
+// proposal is the skill half of one item, shaped for normalizeProposal.
 type proposal struct {
 	Skill      string `json:"skill"`
 	Scope      string `json:"scope"`
@@ -335,14 +421,13 @@ func parseItems(raw string) ([]item, error) {
 // and decides what applying it will do.
 //
 // Returns ok=false for anything that must not reach the queue: empty fields, a
-// guess without a pointer, sensitive content, or a subject already queued.
+// guess without a pointer, sensitive content, or a missing quote.
 func normalizeMemoryItem(it item, session SourceSession, existing []MemoryEntry, cfg model.SelfImproveConfig) (Suggestion, bool) {
 	subject, content, confidence, ok := validateMemoryFields(it, session.ID)
 	if !ok {
 		return Suggestion{}, false
 	}
 	evidence := strings.TrimSpace(it.Evidence)
-
 	scope := ScopeProject
 	if it.Scope == string(ScopeGlobal) && cfg.AllowCrossProject && cfg.AllowPromoteGlobal {
 		scope = ScopeGlobal
@@ -353,7 +438,7 @@ func normalizeMemoryItem(it item, session SourceSession, existing []MemoryEntry,
 		Subject:    subject,
 		Content:    content,
 		Evidence:   evidence,
-		Quote:      truncateRunes(strings.TrimSpace(it.Quote), 200),
+		Quote:      it.Quote,
 		Confidence: string(confidence),
 	}
 	// Compare against the entries of the candidate's own scope.
@@ -368,7 +453,7 @@ func normalizeMemoryItem(it item, session SourceSession, existing []MemoryEntry,
 	src := &MemorySource{
 		SessionID: session.ID,
 		MessageID: it.MessageID,
-		Quote:     candidate.Quote,
+		Quote:     truncateRunes(strings.TrimSpace(it.Quote), 200),
 		At:        time.Now(),
 	}
 	sg := Suggestion{
@@ -400,36 +485,6 @@ func normalizeMemoryItem(it item, session SourceSession, existing []MemoryEntry,
 		return Suggestion{}, false
 	}
 	return sg, true
-}
-
-// validateMemoryFields enforces the memory half of design 6.5/7.9: required
-// fields, the 80-rune sentence cap, a real confidence value, "a guess alone is
-// not a finding", and server-side redaction of secrets.
-func validateMemoryFields(it item, sessionID string) (subject, content string, confidence Confidence, ok bool) {
-	subject = strings.TrimSpace(it.Subject)
-	content = strings.TrimSpace(it.Content)
-	evidence := strings.TrimSpace(it.Evidence)
-	if subject == "" || content == "" || evidence == "" {
-		return "", "", "", false
-	}
-	if len([]rune(content)) > 80 {
-		content = truncateRunes(content, 80)
-	}
-	confidence = Confidence(strings.TrimSpace(it.Confidence))
-	if confidence != ConfidenceFact && confidence != ConfidenceGuess {
-		confidence = ConfidenceGuess
-	}
-	// A guess with no message pointer is "看着合理但站不住". Either it names the
-	// message it came from, or it is dropped.
-	if confidence == ConfidenceGuess && it.MessageID <= 0 {
-		return "", "", "", false
-	}
-	// Server-side redaction runs regardless of what the model claimed.
-	if pat, hit := RedactMemoryText(subject + "\n" + content + "\n" + evidence); hit {
-		LogDiscardedMemory(sessionID, pat)
-		return "", "", "", false
-	}
-	return subject, content, confidence, true
 }
 
 func oldEntryByID(list []MemoryEntry, id string) MemoryEntry {
@@ -496,6 +551,13 @@ func normalizeProposal(p proposal, projectID int64, skills []ManagedSkill, _ []S
 	}, true
 }
 
+func dedupeKey(skill, section, desired string) string {
+	norm := func(s string) string {
+		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+	}
+	return norm(skill) + "\x00" + norm(section) + "\x00" + norm(desired)
+}
+
 // skillTargetAllowed checks the name and the edit permission: an existing
 // managed skill is always editable, a new one only with allow_create_skill.
 func skillTargetAllowed(name string, isNew bool, skills []ManagedSkill, allowCreate bool) bool {
@@ -511,13 +573,6 @@ func skillTargetAllowed(name string, isNew bool, skills []ManagedSkill, allowCre
 		}
 	}
 	return false
-}
-
-func dedupeKey(skill, section, desired string) string {
-	norm := func(s string) string {
-		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
-	}
-	return norm(skill) + "\x00" + norm(section) + "\x00" + norm(desired)
 }
 
 func buildSessionContext(session SourceSession, transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry) string {

@@ -127,7 +127,11 @@ type MemoryProposal struct {
 // RunState is the outcome of the last nightly pass, surfaced in the UI so a
 // failed pass is never silently "there was nothing to learn".
 type RunState struct {
-	At          *time.Time `json:"at,omitempty"`
+	At *time.Time `json:"at,omitempty"`
+	// ScheduledAt is when the last SCHEDULED pass ran. At is updated by manual
+	// runs too, and using it to compute the next slot let a manual run push the
+	// nightly pass a whole day out.
+	ScheduledAt *time.Time `json:"scheduledAt,omitempty"`
 	Status      string     `json:"status"` // ok | failed | running | never
 	Suggestions int        `json:"suggestions"`
 	// Sessions / FailedSessions / Memory count the pass over conversations.
