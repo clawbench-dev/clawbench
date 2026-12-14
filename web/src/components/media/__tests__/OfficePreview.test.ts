@@ -249,6 +249,21 @@ describe('OfficePreview', () => {
     expect(vm.error).toBe('42')
   })
 
+  // @vue-office/excel 解析失败后，x-spreadsheet 自带的假滚动条仍留在 DOM 里
+  // （xs.loadData({}) 不会移除它们）。表格区域已不可见，只剩两条压在报错页上的
+  // 灰条，所以失败态要给 body 挂 has-error 让样式把它们收起来。
+  it('marks the body as errored so the library scrollbars can be hidden', async () => {
+    const wrapper = mountOffice()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('.office-preview-body').classes()).not.toContain('has-error')
+    vm.onError('Corrupted zip ?')
+    await nextTick()
+    expect(wrapper.find('.office-preview-body').classes()).toContain('has-error')
+    vm.reload()
+    await nextTick()
+    expect(wrapper.find('.office-preview-body').classes()).not.toContain('has-error')
+  })
+
   describe('reload', () => {
     it('resets loading and clears error', async () => {
       const wrapper = mountOffice()

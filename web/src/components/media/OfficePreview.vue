@@ -32,7 +32,7 @@
     <div
       ref="bodyRef"
       class="office-preview-body"
-      :class="{ 'is-table': isExcelTable }"
+      :class="{ 'is-table': isExcelTable, 'has-error': !!error }"
       :data-file-path="file?.path || ''"
       @touchstart.passive="onTouchStart"
       @touchmove="onTouchMove"
@@ -656,6 +656,15 @@ defineExpose({
 }
 
 .office-preview-body :deep(.x-spreadsheet-toolbar) {
+  display: none !important;
+}
+
+/* 解析失败时库里那对假滚动条要收起来。@vue-office/excel 的表格是 x-spreadsheet
+   画的，它自带一对「假滚动条」（.x-spreadsheet-scrollbar，position: absolute，
+   渲染时量取 view 尺寸来定长），失败后 xs.loadData({}) 并不会把它们移除。表格区域
+   此时已经不可见，只剩两条 1px 宽的滚动槽 —— 套上全局的 10px 滚动条样式后就成了
+   一条压在内容上的灰条（右下各一条）。这是报错页，没有可滚的内容。 */
+.office-preview-body.has-error :deep(.x-spreadsheet-scrollbar) {
   display: none !important;
 }
 
