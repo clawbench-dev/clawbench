@@ -173,7 +173,7 @@
 /* User message code block uses translucent overlay on blue background.
    这是用户气泡里「一个块」的标准底色（12%），表格块照抄它（见 table.css 第 4 节）。
    8% 太浅，在深色主题上几乎看不出这是代码块；12% 比 15%（旧值）淡一档但
-   仍然明确分层。改这里要同步 table.css 的 --user-block-tint 说明。 */
+   仍然明确分层。改这里要同步 table.css 第 4 节那几个同值的选择器。 */
 .chat-message.user pre {
     background: rgba(0, 0, 0, 0.12);
     overflow-x: auto;
