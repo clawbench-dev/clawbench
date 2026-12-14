@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
+import { readWebFile } from '@/testUtils/readWebFile'
 import OfficePreview from '../OfficePreview.vue'
 
 // Controllable ResizeObserver so tests can simulate a container resize (which
@@ -262,6 +263,36 @@ describe('OfficePreview', () => {
     vm.reload()
     await nextTick()
     expect(wrapper.find('.office-preview-body').classes()).not.toContain('has-error')
+  })
+
+  // 「文档加载失败」页和「文件过大」页是同一类「这个文件在这里看不了」的提示页，
+  // 但历史上按钮各写了一套尺寸：office 的字号 13 / 内边距 6×16，其他页是
+  // 12 / 5×12，同一个错误摆出来按钮胖一圈。钉住三处按钮的几何一致
+  //（jsdom 没有 CSS 引擎，只能做源码契约检查）。
+  it('error-page buttons share the geometry of the too-large page buttons', () => {
+    const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '')
+    const block = (css: string, selector: string) => {
+      const open = stripComments(css).indexOf(selector + ' {')
+      expect(open, `${selector} not found`).toBeGreaterThanOrEqual(0)
+      const end = stripComments(css).indexOf('}', open)
+      return stripComments(css).slice(open, end + 1)
+    }
+    const value = (block: string, prop: string) => {
+      const m = block.match(new RegExp(`${prop}\\s*:\\s*([^;]+);`))
+      return m?.[1]?.trim()
+    }
+
+    const office = readWebFile('src/components/media/OfficePreview.vue')
+    const codeLink = readWebFile('src/assets/code-link-preview.css')
+    const fileViewer = readWebFile('src/components/file/FileViewer.vue')
+
+    for (const prop of ['padding', 'font-size', 'gap']) {
+      const ref = value(block(codeLink, '.code-preview-download-btn'), prop)
+      expect(ref, `reference .code-preview-download-btn ${prop}`).toBeTruthy()
+      expect(value(block(office, '.office-retry-btn'), prop)).toBe(ref)
+      expect(value(block(office, '.office-download-btn'), prop)).toBe(ref)
+      expect(value(block(fileViewer, '.download-btn'), prop)).toBe(ref)
+    }
   })
 
   describe('reload', () => {

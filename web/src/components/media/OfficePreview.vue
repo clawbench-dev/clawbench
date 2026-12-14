@@ -751,19 +751,24 @@ defineExpose({
   gap: var(--space-5);
 }
 
+/* 与「文件过大」等其它错误页的下载按钮用同一套尺寸（FileViewer 的
+   .download-btn / CodeLinkPreview 的 .code-preview-download-btn）：同一类
+   「这个文件在这里看不了」的提示页，按钮不该因为来源不同而胖一圈。重试是
+   次要动作，跟下载同高同字号，只换成描边样式。 */
 .office-retry-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-3) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-6);
   background: transparent;
   color: var(--text-secondary);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  line-height: 1;
   cursor: pointer;
-  gap: var(--space-3);
+  gap: var(--space-2);
   transition: all var(--duration-base);
 }
 
@@ -778,16 +783,17 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-3) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-6);
   background: var(--accent-color);
   color: #fff;
   border: none;
   border-radius: var(--radius-lg);
   text-decoration: none;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  line-height: 1;
   cursor: pointer;
-  gap: var(--space-3);
+  gap: var(--space-2);
   transition: filter var(--duration-base);
 }
 
