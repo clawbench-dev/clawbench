@@ -47,6 +47,17 @@ export default [
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultShots', descriptionKey: 'settings.items.meetingDefaultShotsDesc', key: 'meetingDefaultShots', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultAllowTalk', descriptionKey: 'settings.items.meetingDefaultAllowTalkDesc', key: 'meetingDefaultAllowTalk', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultAllowMemberScreen', descriptionKey: 'settings.items.meetingDefaultAllowMemberScreenDesc', key: 'meetingDefaultAllowMemberScreen', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
+    // Transport mode and quality/latency priority defaults for new meetings.
+    // Per device like the switches above; the create form can still override
+    // them for one meeting.
+    { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultTransport', descriptionKey: 'settings.items.meetingDefaultTransportDesc', key: 'meetingDefaultTransport', type: 'select', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection', options: [
+      { labelKey: 'settings.items.meetingDefaultTransportTcp', value: 'tcp' },
+      { labelKey: 'settings.items.meetingDefaultTransportUdp', value: 'udp' },
+    ] } },
+    { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultPriority', descriptionKey: 'settings.items.meetingDefaultPriorityDesc', key: 'meetingDefaultPriority', type: 'select', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection', options: [
+      { labelKey: 'settings.items.meetingDefaultPriorityLatency', value: 'latency' },
+      { labelKey: 'settings.items.meetingDefaultPriorityQuality', value: 'quality' },
+    ] } },
     // 画面质量. Local (per device): the right ceiling depends on the machine that
     // has to encode the picture and the link it uploads over, so the same
     // account on a phone and on a workstation must be able to differ. Read back

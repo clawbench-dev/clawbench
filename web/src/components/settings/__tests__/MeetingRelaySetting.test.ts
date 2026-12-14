@@ -40,7 +40,10 @@ beforeEach(() => {
   getMock.mockReset()
   postMock.mockReset()
   patchMock.mockReset()
-  getMock.mockResolvedValue({ url: '', hasSecret: false, configured: false })
+  getMock.mockImplementation(async (url: string) => {
+    if (url === '/api/live-share/transport') return { enabled: false, running: false, port: 0 }
+    return { url: '', hasSecret: false, configured: false }
+  })
 })
 
 afterEach(() => {
@@ -69,14 +72,30 @@ describe('MeetingRelaySetting', () => {
     expect(getMock).not.toHaveBeenCalledWith('/api/live-share/sfu?reveal=1')
   })
 
+  it('shows the embedded TCP relay port and whether it is running', async () => {
+    getMock.mockImplementation(async (url: string) => {
+      if (url === '/api/live-share/transport') return { enabled: true, running: true, port: 20010 }
+      return { url: '', hasSecret: false, configured: false }
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('[data-role="tcp-relay-state"]').text()).toContain('20010')
+  })
+
   it('reveals the stored credential only when the eye asks', async () => {
-    getMock.mockResolvedValueOnce({ url: 'wss://relay.example.com', hasSecret: true, configured: true })
-    getMock.mockResolvedValueOnce({
-      url: 'wss://relay.example.com',
-      hasSecret: true,
-      configured: true,
-      apiKey: 'lk-key',
-      apiSecret: 'lk-secret',
+    getMock.mockImplementation(async (url: string) => {
+      if (url === '/api/live-share/sfu?reveal=1') {
+        return {
+          url: 'wss://relay.example.com',
+          hasSecret: true,
+          configured: true,
+          apiKey: 'lk-key',
+          apiSecret: 'lk-secret',
+        }
+      }
+      if (url === '/api/live-share/transport') return { enabled: false, running: false, port: 0 }
+      return { url: 'wss://relay.example.com', hasSecret: true, configured: true }
     })
     const wrapper = mountPanel()
     await flushPromises()

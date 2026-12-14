@@ -649,6 +649,9 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   meetingDefaultShots: true,
   meetingDefaultAllowTalk: true,
   meetingDefaultAllowMemberScreen: true,
+  // 传输模式与画质/延迟优先的新会议默认值（本机）。
+  meetingDefaultTransport: 'tcp',
+  meetingDefaultPriority: 'latency',
   // 会议画面质量 (设置 → 会议 → 画面质量). Per device, because the right ceiling
   // depends on the machine that has to encode the picture. The values are read
   // back by `utils/liveQualityPrefs`, which normalises them against the same

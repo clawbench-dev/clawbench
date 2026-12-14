@@ -36,6 +36,7 @@ import (
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
+	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
 	"clawbench/internal/middleware"
@@ -1131,6 +1132,26 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 包（会成环），而配置包必须能被 handler 直接引用。
 	pluginconfig.ApplyDefaults(&cfg, presence)
 	model.ConfigInstance = cfg
+	// Meeting TCP relay (embedded TURN). Started before the server listens so a
+	// meeting created right after boot already receives its relay account. A
+	// configured port that cannot be bound is logged and exposed through
+	// /api/live-share/transport; meetings then fall back to UDP.
+	{
+		relayHost := cfg.Live.TCPHost
+		if relayHost == "" {
+			relayHost = cfg.Host
+		}
+		relayStatus := liveturn.Start(liveturn.Config{
+			Host:       relayHost,
+			Port:       cfg.Live.TCPPort,
+			PublicHost: cfg.Live.PublicHost,
+			ValidToken: func(token string) bool { return pluglive.LiveRegistry.Get(token) != nil },
+		})
+		defer liveturn.Stop()
+		if relayStatus.Error != "" {
+			slog.Error("meeting TCP relay unavailable", "port", relayStatus.Port, "err", relayStatus.Error)
+		}
+	}
 	// Publish the MCP snapshot before any agent connection can be created:
 	// internal/ai reads the list through an atomic pointer rather than the
 	// mutable ConfigInstance (see model.PublishMCPSnapshot).

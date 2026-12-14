@@ -6,6 +6,7 @@ import {
   applyContentHint,
   applyEncodeBudget,
   cameraBudget,
+  degradationPreferenceFor,
   cameraCaptureConstraints,
   guestScreenBudget,
   pickPreferredVideoMime,
@@ -290,6 +291,19 @@ describe('applyEncodeBudget', () => {
     expect(sender.params.degradationPreference).toBe('maintain-resolution')
   })
 
+  it('switches the degradation preference with the meeting priority', async () => {
+    expect(degradationPreferenceFor('latency')).toBe('maintain-framerate')
+    expect(degradationPreferenceFor('quality')).toBe('maintain-resolution')
+
+    const latency = new Sender()
+    await applyEncodeBudget(asSender(latency), screenBudget(), 'latency')
+    expect(latency.params.degradationPreference).toBe('maintain-framerate')
+
+    const quality = new Sender()
+    await applyEncodeBudget(asSender(quality), screenBudget(), 'quality')
+    expect(quality.params.degradationPreference).toBe('maintain-resolution')
+  })
+
   it('creates an encoding slot when the sender has none yet', async () => {
     const sender = new Sender()
     sender.params = { encodings: [] }
@@ -354,6 +368,15 @@ describe('VideoLoadGovernor', () => {
     })
     return { governor, keys }
   }
+
+  it('keeps the meeting priority on every governor application', async () => {
+    const sender = new Sender()
+    const governor = new VideoLoadGovernor(true, 'latency')
+    governor.register('s0', asSender(sender), screenBudget())
+    await vi.waitFor(() => expect(sender.applied).toHaveLength(1))
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+    governor.stop()
+  })
 
   it('applies the base budget on registration', async () => {
     const sender = new Sender()

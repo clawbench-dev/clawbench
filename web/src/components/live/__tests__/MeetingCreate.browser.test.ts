@@ -130,6 +130,9 @@ vi.mock('@/composables/useLiveShare', async () => {
     screenEnabled: r(false),
     screenSharer: r(''),
     remoteScreenStream: sr(null),
+    transportPref: r('tcp'),
+    priorityPref: r('latency'),
+    transportStatus: sr(null),
     error: r(''),
     levels: r({}),
     previewStream: sr(null),
@@ -499,6 +502,42 @@ describe('MeetingCreate in a browser', () => {
 
     expect(shareApi.start).toHaveBeenCalledWith(
       expect.objectContaining({ allowTalk: true, allowMemberScreen: false }),
+    )
+  })
+
+  it('defaults transport to TCP first and priority to latency, and sends both', async () => {
+    stubCaptureApi(true)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect((wrapper.find('[data-role="meeting-transport-tcp"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.find('[data-role="meeting-priority-latency"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.find('[data-role="meeting-nick"]').setValue('Alex')
+    await wrapper.find('[data-action="meeting-start"]').trigger('click')
+    await flushPromises()
+    expect(shareApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ transport: 'tcp', priority: 'latency' }),
+    )
+  })
+
+  it('seeds transport and priority from the per-device defaults and sends overrides', async () => {
+    stubCaptureApi(true)
+    localStorage.setItem('clawbench-settings-meetingDefaultTransport', JSON.stringify('udp'))
+    localStorage.setItem('clawbench-settings-meetingDefaultPriority', JSON.stringify('quality'))
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect((wrapper.find('[data-role="meeting-transport-udp"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.find('[data-role="meeting-priority-quality"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.find('[data-role="meeting-transport-tcp"]').setValue(true)
+    await wrapper.find('[data-role="meeting-priority-latency"]').setValue(true)
+    await wrapper.find('[data-role="meeting-nick"]').setValue('Alex')
+    await wrapper.find('[data-action="meeting-start"]').trigger('click')
+    await flushPromises()
+    expect(shareApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ transport: 'tcp', priority: 'latency' }),
     )
   })
 

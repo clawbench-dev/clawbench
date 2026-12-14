@@ -54,6 +54,14 @@
           <span v-if="sharingId === v.id" class="mp-chip mp-chip--screen" data-role="chip-sharing">
             {{ t('liveShare.participant.sharing') }}
           </span>
+          <span
+            v-if="v.transport"
+            class="mp-chip mp-chip--transport"
+            data-role="chip-transport"
+            :class="{ 'mp-chip--transport-fallback': v.fallback }"
+          >
+            {{ transportLabel(v) }}<template v-if="v.fallback"> · {{ t('liveShare.transport.degraded') }}</template>
+          </span>
           <span v-if="presence[v.id] === false" class="mp-chip mp-chip--away" data-role="chip-away">
             {{ t('liveShare.viewerAway') }}
           </span>
@@ -175,6 +183,7 @@ import { Mic, MicOff, MonitorOff, UserX } from 'lucide-vue-next'
 import SpeakerAvatar from '@/components/common/SpeakerAvatar.vue'
 import type { LiveViewerInfo } from '@/composables/useLiveShare'
 import { viewerLabels, memberCount } from './viewerLabels'
+import { transportLabelKey } from '@/utils/liveTransport'
 
 const props = defineProps<{
   /** The host's own nickname (already resolved from the account). */
@@ -220,6 +229,18 @@ function label(v: LiveViewerInfo): string {
  * sentence: one is a capability currently handed out, the other is a request
  * the buttons next to it are about to answer.
  */
+function transportLabel(v: LiveViewerInfo): string {
+  if (!v.transport) return ''
+  return t(
+    transportLabelKey({
+      protocol: v.transport,
+      relayed: Boolean(v.relayed),
+      fallback: Boolean(v.fallback),
+      preferred: 'tcp',
+    }),
+  )
+}
+
 function subline(v: LiveViewerInfo): string {
   if (props.controlledBy === v.id) return t('liveShare.participant.controlling')
   if (props.controlRequests.has(v.id)) return t('liveShare.participant.wantsControl')
@@ -340,6 +361,14 @@ function subline(v: LiveViewerInfo): string {
 
 .mp-chip--away {
   color: var(--text-muted);
+}
+
+.mp-chip--transport {
+  color: var(--text-secondary);
+  background: var(--bg-tertiary, var(--bg-secondary));
+}
+.mp-chip--transport-fallback {
+  color: var(--color-warning, var(--color-red));
 }
 
 .mp-actions {

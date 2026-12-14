@@ -121,3 +121,25 @@
   cursor: default;
   color: var(--text-muted);
 }
+
+/* ── Single-choice row ─────────────────────────────────────────────────────
+   Used by the create form's transport and quality/latency parameters. Kept in
+   the shared meeting-form primitives so the stage's 会议管理 tab can show the
+   same controls later without a second style. */
+.meeting-radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
+.meeting-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.meeting-radio input {
+  margin: 0;
+  accent-color: var(--accent-color);
+}

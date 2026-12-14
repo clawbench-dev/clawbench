@@ -292,6 +292,7 @@ type Config struct {
 	AISummary   AISummaryConfig   `yaml:"ai_summary"`   // Shared AI model configuration (TTS summary + next-step recommendation)
 	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses AISummary for "api")
 	Meeting     MeetingConfig     `yaml:"meeting"`      // AI 听记 / meeting minutes defaults and output limits
+	Live        LiveConfig        `yaml:"live"`         // Meeting TCP relay (embedded TURN) settings
 	PortForward PortForwardConfig `yaml:"port_forward"` // SSH tunnel server + port forwarding configuration
 	// AppIdleStopMinutes 是托管应用"没人用多久就停掉"的分钟数。0 = 永不回收
 	// （应用会一直跑到主服务退出）。

@@ -20,6 +20,19 @@
       </span>
     </div>
 
+    <!-- Embedded TCP relay status: the port is config.yaml-only, so this row
+         only reports the configured port and whether it actually started. -->
+    <div class="relay-panel__row" data-role="tcp-relay-state">
+      <span class="relay-panel__label">{{ t('settings.items.meetingTransportState') }}</span>
+      <span
+        class="relay-panel__value"
+        :class="tcpTransportClass"
+      >
+        {{ tcpTransportText }}
+      </span>
+    </div>
+    <div class="relay-panel__desc">{{ t('settings.items.meetingTransportHint') }}</div>
+
     <div class="relay-panel__field">
       <label class="relay-panel__label" for="meeting-relay-url">
         {{ t('settings.items.meetingRelayUrl') }}
@@ -140,6 +153,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import { useLiveSFUConfig } from '@/composables/useLiveSFUConfig'
+import { apiGet } from '@/utils/api'
 import '@/assets/modal-footer-btn.css'
 
 const { t } = useI18n()
@@ -171,6 +185,27 @@ const secretValue = computed(() => (secretMasked.value ? KEY_MASK : apiSecret.va
 
 const configured = computed(() => state.value.configured)
 const hasSecret = computed(() => state.value.hasSecret)
+
+interface TransportStatus {
+  enabled: boolean
+  running: boolean
+  port: number
+  host?: string
+  error?: string
+}
+const tcpTransport = ref<TransportStatus | null>(null)
+const tcpTransportText = computed(() => {
+  const st = tcpTransport.value
+  if (!st) return '—'
+  if (!st.enabled) return t('settings.items.meetingTransportDisabled')
+  if (st.running) return t('settings.items.meetingTransportRunning', { port: st.port })
+  return t('settings.items.meetingTransportError', { error: st.error || 'unknown' })
+})
+const tcpTransportClass = computed(() => {
+  const st = tcpTransport.value
+  if (st?.running) return 'relay-panel__value--ok'
+  return st?.enabled ? 'relay-panel__value--bad' : 'relay-panel__value--idle'
+})
 
 function maskFields(): void {
   keyMasked.value = hasSecret.value
@@ -283,6 +318,11 @@ onMounted(async () => {
   await load(true)
   url.value = state.value.url
   maskFields()
+  try {
+    tcpTransport.value = await apiGet<TransportStatus>('/api/live-share/transport')
+  } catch {
+    tcpTransport.value = null
+  }
 })
 </script>
 
@@ -320,6 +360,7 @@ onMounted(async () => {
 }
 .relay-panel__value--ok { color: var(--color-success); }
 .relay-panel__value--idle { color: var(--text-secondary); }
+.relay-panel__value--bad { color: var(--color-red); }
 
 .relay-panel__field {
   display: flex;

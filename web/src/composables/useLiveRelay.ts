@@ -18,7 +18,17 @@ import type {
   Track,
 } from 'livekit-client'
 import { appLog } from '@/utils/appLog'
-import { cameraBudget, screenBudget } from './liveMediaPolicy'
+import { cameraBudget, degradationPreferenceFor, screenBudget } from './liveMediaPolicy'
+import {
+  TRANSPORT_ATTEMPT_TIMEOUT_MS,
+  connectionAttempts,
+  normalizeTransportPref,
+  transportForAttempt,
+  type ActualTransport,
+  type QualityPriority,
+  type TransportPref,
+  type TurnInfo,
+} from '@/utils/liveTransport'
 
 const TAG = 'LiveRelay'
 
@@ -49,6 +59,18 @@ export interface RelayHandlers {
   onActiveSpeakers?: (identities: string[]) => void
   /** The media connection ended; the room itself may still be alive. */
   onDisconnected?: (reason: string) => void
+  /** The path the connection actually settled on (TCP relay or UDP/direct). */
+  onTransport?: (status: ActualTransport) => void
+}
+
+/** Options for one relay connection: transport attempts and encode priority. */
+export interface RelayConnectOptions {
+  pref?: TransportPref
+  turn?: TurnInfo | null
+  hostFallback?: string
+  baseIceServers?: RTCIceServer[]
+  attemptTimeoutMs?: number
+  priority?: QualityPriority
 }
 
 /**
@@ -90,57 +112,86 @@ export function relayPublishDefaults(): {
  * `url` and `token` come from the `joined` frame; neither is stored — a
  * reconnect asks ClawBench for a fresh one.
  */
-export async function openRelay(url: string, token: string, handlers: RelayHandlers = {}): Promise<Room> {
+export async function openRelay(
+  url: string,
+  token: string,
+  handlers: RelayHandlers = {},
+  opts: RelayConnectOptions = {},
+): Promise<Room> {
   const { Room, RoomEvent, ConnectionState } = await loadLiveKit()
-  const room = new Room({
-    // Screen content is the main picture; without this the adaptive stream
-    // logic treats a mostly-static desktop as "not visible" and pauses it.
-    adaptiveStream: false,
-    dynacast: false,
-    // Take the same budgets the peer-to-peer path uses, so a relayed meeting
-    // looks like a direct one (see relayPublishDefaults).
-    publishDefaults: relayPublishDefaults(),
-  })
+  const pref = normalizeTransportPref(opts.pref)
+  const attempts = connectionAttempts(pref, opts.turn ?? null, opts.hostFallback, opts.baseIceServers)
+  const timeout = opts.attemptTimeoutMs ?? TRANSPORT_ATTEMPT_TIMEOUT_MS
+  let lastError: unknown = null
 
-  room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant) => {
-    handlers.onTrack?.(track.mediaStreamTrack, pub.source, participant.identity)
-  })
-  room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-    handlers.onTrackGone?.(track.mediaStreamTrack)
-  })
-  // `participantIdentity` is the packet's own sender id, and it is present even
-  // when `participant` is undefined — which happens when a frame arrives before
-  // this client has processed that participant's join. A viewer's first frame
-  // IS such a frame: it asks for the chat history the moment its room connects.
-  // Relying on the participant object alone silently dropped the request (the
-  // publisher refuses an unattributed frame), so a member joining a relayed
-  // meeting late got an empty chat panel.
-  room.on(
-    RoomEvent.DataReceived,
-    (
-      payload: Uint8Array,
-      participant?: RemoteParticipant,
-      _kind?: unknown,
-      _topic?: string,
-      _encryption?: unknown,
-      participantIdentity?: string,
-    ) => {
-      handlers.onData?.(payload, participant?.identity ?? participantIdentity ?? '')
-    },
-  )
-  room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
-    handlers.onActiveSpeakers?.(speakers.map((p) => p.identity))
-  })
-  room.on(RoomEvent.Disconnected, (reason?: unknown) => {
-    handlers.onDisconnected?.(String(reason ?? 'disconnected'))
-  })
-  room.on(RoomEvent.ConnectionStateChanged, (state) => {
-    if (state === ConnectionState.Disconnected) handlers.onDisconnected?.('connection-state')
-  })
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i]
+    const room = new Room({
+      // Screen content is the main picture; without this the adaptive stream
+      // logic treats a mostly-static desktop as "not visible" and pauses it.
+      adaptiveStream: false,
+      dynacast: false,
+      // Take the same budgets the peer-to-peer path uses, so a relayed meeting
+      // looks like a direct one (see relayPublishDefaults).
+      publishDefaults: relayPublishDefaults(),
+    })
 
-  await room.connect(url, token)
-  appLog.i(TAG, 'relay connected', room.name)
-  return room
+    room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, participant) => {
+      handlers.onTrack?.(track.mediaStreamTrack, pub.source, participant.identity)
+    })
+    room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+      handlers.onTrackGone?.(track.mediaStreamTrack)
+    })
+    // `participantIdentity` is the packet's own sender id, and it is present even
+    // when `participant` is undefined — which happens when a frame arrives before
+    // this client has processed that participant's join. A viewer's first frame
+    // IS such a frame: it asks for the chat history the moment its room connects.
+    // Relying on the participant object alone silently dropped the request (the
+    // publisher refuses an unattributed frame), so a member joining a relayed
+    // meeting late got an empty chat panel.
+    room.on(
+      RoomEvent.DataReceived,
+      (
+        payload: Uint8Array,
+        participant?: RemoteParticipant,
+        _kind?: unknown,
+        _topic?: string,
+        _encryption?: unknown,
+        participantIdentity?: string,
+      ) => {
+        handlers.onData?.(payload, participant?.identity ?? participantIdentity ?? '')
+      },
+    )
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      handlers.onActiveSpeakers?.(speakers.map((p) => p.identity))
+    })
+    room.on(RoomEvent.Disconnected, (reason?: unknown) => {
+      handlers.onDisconnected?.(String(reason ?? 'disconnected'))
+    })
+    room.on(RoomEvent.ConnectionStateChanged, (state) => {
+      if (state === ConnectionState.Disconnected) handlers.onDisconnected?.('connection-state')
+    })
+
+    try {
+      await room.connect(url, token, {
+        rtcConfig: attempt.rtcConfig,
+        peerConnectionTimeout: timeout,
+        maxRetries: 0,
+      })
+      handlers.onTransport?.(transportForAttempt(attempt.label, pref))
+      appLog.i(TAG, 'relay connected', room.name, attempt.label)
+      return room
+    } catch (e) {
+      lastError = e
+      appLog.w(TAG, `relay attempt failed (${attempt.label})`, e)
+      try {
+        room.disconnect()
+      } catch {
+        /* already disconnected */
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'relay connect failed'))
 }
 
 /** Disconnect and release everything. Safe to call twice. */
@@ -165,6 +216,7 @@ export async function publishVideo(
   room: Room,
   track: MediaStreamTrack | null,
   source: VideoSource,
+  opts: { priority?: QualityPriority } = {},
 ): Promise<void> {
   const { Track } = await loadLiveKit()
   const want = source === 'screen_share' ? Track.Source.ScreenShare : Track.Source.Camera
@@ -176,7 +228,10 @@ export async function publishVideo(
   }
   if (existing?.track && existing.track.mediaStreamTrack === track) return
   if (existing?.track) await lp.unpublishTrack(existing.track, true)
-  await lp.publishTrack(track, { source: want })
+  await lp.publishTrack(track, {
+    source: want,
+    degradationPreference: degradationPreferenceFor(opts.priority ?? 'latency'),
+  })
 }
 
 /** Publish or stop the microphone. */

@@ -354,6 +354,13 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// only exposes the main HTTP port simply runs transport: h2. The bool
 	// zero-value trap no longer applies either, so a config that says false is
 	// converged on load.
+	// --- Live (meeting TCP relay) ---
+	// Omitted means "main port + 10". An explicit 0 means disabled and must NOT
+	// be overwritten, which is why presence is consulted.
+	if !presence["live.tcp_port"] && cfg.Live.TCPPort == 0 {
+		cfg.Live.TCPPort = cfg.Port + DefaultLiveTCPPortOffset
+	}
+
 	cfg.PortForward.Enabled = true
 	// Persist host key to avoid SSH fingerprint mismatch after server restart
 	if cfg.PortForward.HostKey == "" {

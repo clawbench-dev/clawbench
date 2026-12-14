@@ -97,6 +97,12 @@ type liveShareManageResponse struct {
 	// Relay is the publisher's own LiveKit credential. Only present in sfu
 	// mode; the browser connects to URL directly and never comes back here.
 	Relay *liveshare.RelayInfo `json:"relay,omitempty"`
+	// Transport and Priority echo the meeting parameters chosen at creation.
+	Transport string `json:"transport,omitempty"`
+	Priority  string `json:"priority,omitempty"`
+	// Turn is the publisher's ephemeral TCP relay account. Absent when the
+	// relay is disabled or failed to start; the client then goes straight to UDP.
+	Turn *liveshare.TURNInfo `json:"turn,omitempty"`
 }
 
 // liveShareStatusResponse is the GET payload.
@@ -148,6 +154,10 @@ type liveShareCreateOptions struct {
 	useRelay bool
 	// diarize asks for the after-meeting speaker split.
 	diarize bool
+	// transport is the preferred media path ("tcp" or "udp").
+	transport string
+	// priority is the quality/latency trade-off ("latency" or "quality").
+	priority string
 }
 
 // liveShareCreateBody derives the share title, the capture flags and the
@@ -179,6 +189,10 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// Diarize asks for the after-meeting speaker split. It is stored on the
 		// meeting row at creation; the audio stream never has to carry it.
 		Diarize bool `json:"diarize"`
+		// Transport and Priority are the two meeting parameters. Absent values
+		// take the defaults (TCP first, latency first).
+		Transport string `json:"transport"`
+		Priority  string `json:"priority"`
 	}
 	opts := liveShareCreateOptions{video: true}
 	if r.Body != nil {
@@ -201,6 +215,8 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.allowMemberScreen = body.AllowMemberScreen != nil && *body.AllowMemberScreen
 	opts.useRelay = body.UseRelay != nil && *body.UseRelay
 	opts.diarize = body.Diarize
+	opts.transport = liveshare.NormalizeTransport(body.Transport)
+	opts.priority = liveshare.NormalizePriority(body.Priority)
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
 		opts.title = truncateRunes(opts.title, 80)
@@ -282,6 +298,8 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 			mode = liveshare.ModeSFU
 		}
 		room.SetMode(mode, relayCfg, liveshare.DefaultMaxViewers)
+		room.SetTransport(opts.transport)
+		room.SetPriority(opts.priority)
 		room.SetNotesEnabled(opts.notes)
 		room.SetVideoEnabled(opts.video)
 		room.SetCameraEnabled(opts.camera)
@@ -309,6 +327,9 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		// as off while the room has them on.
 		TalkEnabled:   room.TalkEnabled(),
 		ScreenEnabled: room.ScreenEnabled(),
+		Transport:     room.Transport(),
+		Priority:      room.Priority(),
+		Turn:          turnInfoForRoom(room),
 	}
 	if room.UseRelay() {
 		cfg := room.LiveKit()
@@ -980,6 +1001,9 @@ func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (livesh
 		// Publisher capability, not a room switch: whether the host can accept
 		// a remote-control request at all (injector + whole-screen picture).
 		ControlEnabled: room.ControlEnabled(),
+		Transport:      room.Transport(),
+		Priority:       room.Priority(),
+		Turn:           turnInfoForRoom(room),
 		// The roster rides the `joined` frame: the new viewer needs its own id
 		// before it can mark "you" in the list, and a second frame would only
 		// be a race to see which arrives first.
@@ -1031,6 +1055,8 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 			Type:     liveshare.MsgOffer,
 			ViewerID: viewer.ID,
 			SDP:      ctl.SDP,
+			Attempt:  ctl.Attempt,
+			Restart:  ctl.Restart,
 		})
 
 	case liveshare.CtrlICE:
@@ -1096,6 +1122,20 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		// not on the meeting page. No room state changes, so a duplicate or a
 		// request while control is disabled is harmless.
 		notifyMeeting(room, service.MeetingEventControlRequest, viewer)
+
+	case liveshare.CtrlTransport:
+		mode := strings.ToLower(strings.TrimSpace(ctl.Transport))
+		if mode != liveshare.TransportTCP && mode != liveshare.TransportUDP {
+			return
+		}
+		viewer.SetTransport(mode, ctl.Relayed, ctl.Fallback)
+		room.SendToPublisher(liveshare.PublisherMessage{
+			Type:      liveshare.MsgViewerTransport,
+			ViewerID:  viewer.ID,
+			Transport: mode,
+			Relayed:   ctl.Relayed,
+			Fallback:  ctl.Fallback,
+		})
 	}
 }
 

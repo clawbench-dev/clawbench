@@ -1448,6 +1448,7 @@ describe('LiveViewer relay mode', () => {
       'wss://clawbench.test/livekit',
       RELAY.token,
       expect.any(Object),
+      expect.objectContaining({ pref: 'tcp', priority: 'latency' }),
     )
     // The whole point of the mode: no second transport, and no offer that
     // nobody would answer.
@@ -1616,7 +1617,7 @@ describe('LiveViewer relay mode', () => {
     const ok = await viewer.startScreenShare()
 
     expect(ok).toBe(true)
-    expect(relayMock.publishVideo).toHaveBeenCalledWith(room, track, 'screen_share')
+    expect(relayMock.publishVideo).toHaveBeenCalledWith(room, track, 'screen_share', { priority: 'latency' })
     expect(viewer.isSharingScreen).toBe(true)
     expect(lastWS().sentJSON()).toContainEqual({ type: 'screen-start' })
   })
@@ -1658,5 +1659,184 @@ describe('LiveViewer relay mode', () => {
 
     await vi.waitFor(() => expect(relayMock.closeRelay).toHaveBeenCalledWith(room))
     expect(viewer.state).toBe('idle')
+  })
+})
+
+describe('transport attempts and fallback', () => {
+  const TURN = {
+    host: 'turn.test',
+    port: 20010,
+    username: '1700000000:tok',
+    credential: 'secret',
+  }
+  const TCP_ICE = {
+    urls: ['turn:turn.test:20010?transport=tcp'],
+    username: '1700000000:tok',
+    credential: 'secret',
+  }
+
+  function makeViewer(transports: unknown[] = []) {
+    return new LiveViewer({
+      token: 'tok123',
+      attemptTimeoutMs: 15,
+      callbacks: {
+        onTransport: (s) => transports.push(s),
+      },
+      wsFactory: (url) => new FakeWS(url) as unknown as WebSocket,
+      pcFactory: (cfg) => new FakePC(cfg) as unknown as RTCPeerConnection,
+    })
+  }
+
+  it('starts with the TCP relay when TCP is preferred', () => {
+    const viewer = makeViewer()
+    viewer.connect()
+    lastWS().emit({
+      type: 'joined',
+      viewerId: 'v1',
+      iceServers: [],
+      transport: 'tcp',
+      priority: 'latency',
+      turn: TURN,
+    })
+
+    const pc = lastPC()
+    expect(pc.config).toEqual({ iceServers: [TCP_ICE], iceTransportPolicy: 'relay' })
+    expect(viewer.transportPreference).toBe('tcp')
+    viewer.close()
+  })
+
+  it('falls back to UDP/direct when the TCP attempt times out', async () => {
+    const transports: Array<Record<string, unknown>> = []
+    const viewer = makeViewer(transports)
+    viewer.connect()
+    lastWS().emit({
+      type: 'joined',
+      viewerId: 'v1',
+      iceServers: [],
+      transport: 'tcp',
+      priority: 'latency',
+      turn: TURN,
+    })
+
+    expect(FakePC.instances).toHaveLength(1)
+    await vi.waitFor(() => expect(FakePC.instances).toHaveLength(2))
+
+    const second = FakePC.instances[1]
+    expect(second.config).toEqual({ iceServers: [], iceTransportPolicy: 'all' })
+    expect(lastWS().sentJSON()).toContainEqual({
+      type: 'offer',
+      sdp: 'v=0-offer',
+      attempt: 'udp',
+      restart: true,
+    })
+
+    second.statsReport.set('p1', {
+      id: 'p1',
+      type: 'candidate-pair',
+      state: 'succeeded',
+      nominated: true,
+      localCandidateId: 'c1',
+    })
+    second.statsReport.set('c1', { id: 'c1', type: 'local-candidate', protocol: 'udp', candidateType: 'host' })
+    second.connectionState = 'connected'
+    second.onconnectionstatechange?.()
+
+    await vi.waitFor(() =>
+      expect(lastWS().sentJSON()).toContainEqual({
+        type: 'transport',
+        transport: 'udp',
+        relayed: false,
+        fallback: true,
+      }),
+    )
+    expect(transports.at(-1)).toEqual({
+      protocol: 'udp',
+      relayed: false,
+      fallback: true,
+      preferred: 'tcp',
+    })
+    viewer.close()
+  })
+
+  it('falls back to the TCP relay when a UDP-first attempt fails', async () => {
+    const viewer = makeViewer()
+    viewer.connect()
+    lastWS().emit({
+      type: 'joined',
+      viewerId: 'v1',
+      iceServers: [],
+      transport: 'udp',
+      priority: 'latency',
+      turn: TURN,
+    })
+
+    const first = FakePC.instances[0]
+    expect(first.config).toEqual({ iceServers: [], iceTransportPolicy: 'all' })
+    first.connectionState = 'failed'
+    first.onconnectionstatechange?.()
+
+    await vi.waitFor(() => expect(FakePC.instances).toHaveLength(2))
+    const second = FakePC.instances[1]
+    expect(second.config).toEqual({ iceServers: [TCP_ICE], iceTransportPolicy: 'relay' })
+    await vi.waitFor(() =>
+      expect(lastWS().sentJSON()).toContainEqual({
+        type: 'offer',
+        sdp: 'v=0-offer',
+        attempt: 'tcp',
+        restart: true,
+      }),
+    )
+    viewer.close()
+  })
+
+  it('reports the actual selected pair when a TCP attempt connects', async () => {
+    const transports: Array<Record<string, unknown>> = []
+    const viewer = makeViewer(transports)
+    viewer.connect()
+    lastWS().emit({
+      type: 'joined',
+      viewerId: 'v1',
+      iceServers: [],
+      transport: 'tcp',
+      priority: 'quality',
+      turn: TURN,
+    })
+
+    const pc = lastPC()
+    pc.statsReport.set('p1', {
+      id: 'p1',
+      type: 'candidate-pair',
+      state: 'succeeded',
+      localCandidateId: 'c1',
+    })
+    pc.statsReport.set('c1', { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' })
+    pc.connectionState = 'connected'
+    pc.onconnectionstatechange?.()
+
+    await vi.waitFor(() =>
+      expect(lastWS().sentJSON()).toContainEqual({
+        type: 'transport',
+        transport: 'tcp',
+        relayed: true,
+        fallback: false,
+      }),
+    )
+    expect(transports.at(-1)).toMatchObject({ protocol: 'tcp', relayed: true, fallback: false })
+    viewer.close()
+  })
+
+  it('goes straight to UDP when the server did not provide a relay account', () => {
+    const viewer = makeViewer()
+    viewer.connect()
+    lastWS().emit({
+      type: 'joined',
+      viewerId: 'v1',
+      iceServers: [],
+      transport: 'tcp',
+      priority: 'latency',
+    })
+    expect(FakePC.instances).toHaveLength(1)
+    expect(FakePC.instances[0].config).toEqual({ iceServers: [], iceTransportPolicy: 'all' })
+    viewer.close()
   })
 })

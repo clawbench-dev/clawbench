@@ -104,6 +104,8 @@ describe('settingsFieldMap', () => {
       'meetingDefaultShots',
       'meetingDefaultAllowTalk',
       'meetingDefaultAllowMemberScreen',
+      'meetingDefaultTransport',
+      'meetingDefaultPriority',
       'liveScreenResolution',
       'liveScreenFps',
       'liveScreenBitrate',

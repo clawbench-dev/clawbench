@@ -46,6 +46,18 @@ import {
 } from './liveMediaPolicy'
 import { androidCaptureOptions, readLiveQuality } from '@/utils/liveQualityPrefs'
 import {
+  actualTransportFromStats,
+  connectionAttempts,
+  normalizePriority,
+  normalizeTransportPref,
+  type ActualTransport,
+  type AttemptConfig,
+  type QualityPriority,
+  type StatsReportLike,
+  type TransportPref,
+  type TurnInfo,
+} from '@/utils/liveTransport'
+import {
   closeRelay,
   openRelay,
   publishMic,
@@ -74,6 +86,10 @@ export interface LiveViewerInfo {
    * mute rather than a request.
    */
   muted: boolean
+  /** Actual media path reported by this viewer (or detected on our side). */
+  transport?: 'tcp' | 'udp' | ''
+  relayed?: boolean
+  fallback?: boolean
 }
 
 export interface CaptureSource {
@@ -114,6 +130,12 @@ const screenSharer = ref('')
 /** The screen a viewer is sharing, as received from that viewer's PC. */
 const remoteScreenStream = shallowRef<MediaStream | null>(null)
 const error = ref('')
+/** Meeting transport/priority parameters, snapshotted from the create reply. */
+const transportPref = ref<TransportPref>('tcp')
+const priorityPref = ref<QualityPriority>('latency')
+const turnInfo = ref<TurnInfo | null>(null)
+/** Actual media path of the host's own connection (relay mode; P2P uses viewer rows). */
+const transportStatus = ref<ActualTransport | null>(null)
 
 /**
  * Warn before the page goes away while a meeting is live.
@@ -236,6 +258,8 @@ interface PublisherPeer {
   attached: boolean
   /** Viewer candidates that arrived before its offer was applied. */
   pendingIce: RTCIceCandidateInit[]
+  /** Which transport attempt this connection was built for. */
+  attempt: 'tcp' | 'udp'
 }
 
 let ws: WebSocket | null = null
@@ -536,6 +560,10 @@ function resetSession(): void {
   relayRoom = null
   relayMode = false
   lastRelaySpeakers = []
+  transportStatus.value = null
+  turnInfo.value = null
+  transportPref.value = 'tcp'
+  priorityPref.value = 'latency'
   for (const p of peers.values()) {
     try {
       p.pc.close()
@@ -854,8 +882,8 @@ async function publishRelayPicture(): Promise<void> {
   const screen = displayStream?.getVideoTracks()[0] ?? null
   const camera = cameraStream?.getVideoTracks()[0] ?? null
   const main = screen ?? camera
-  await publishVideo(relayRoom, screen, 'screen_share')
-  await publishVideo(relayRoom, screen ? null : camera, 'camera')
+  await publishVideo(relayRoom, screen, 'screen_share', { priority: priorityPref.value })
+  await publishVideo(relayRoom, screen ? null : camera, 'camera', { priority: priorityPref.value })
   applyContentHint(main, screen ? 'text' : 'motion')
 }
 
@@ -1066,13 +1094,26 @@ async function connectRelay(
   relay: { url: string; token: string },
   onActiveSpeakers: (identities: string[]) => void,
 ): Promise<void> {
-  relayRoom = await openRelay(relayConnectURL(), relay.token, {
-    onData: handleRelayData,
-    onActiveSpeakers,
-    onTrack: handleRelayTrack,
-    onTrackGone: (track) => stopRelayMonitor(track.id),
-    onDisconnected: handleRelayDisconnected,
-  })
+  relayRoom = await openRelay(
+    relayConnectURL(),
+    relay.token,
+    {
+      onData: handleRelayData,
+      onActiveSpeakers,
+      onTrack: handleRelayTrack,
+      onTrackGone: (track) => stopRelayMonitor(track.id),
+      onDisconnected: handleRelayDisconnected,
+      onTransport: (status) => {
+        transportStatus.value = status
+      },
+    },
+    {
+      pref: transportPref.value,
+      turn: turnInfo.value,
+      hostFallback: typeof window !== 'undefined' ? window.location.hostname : '',
+      priority: priorityPref.value,
+    },
+  )
   await publishRelayPicture()
   const mic = micEnabled.value ? (micStream?.getAudioTracks()[0] ?? null) : null
   await publishMic(relayRoom, mic)
@@ -1545,6 +1586,10 @@ export function useLiveShare() {
      * is what every client before the relay asked for.
      */
     useRelay?: boolean
+    /** Preferred media path: tcp first (default) or udp first. */
+    transport?: TransportPref
+    /** Quality/latency trade-off: latency first (default) or quality first. */
+    priority?: QualityPriority
     /** Localised speaker label for a channel ("system" / "mic" / "viewer:<id>"). */
     notesLabel?: (channel: string) => string
   }): Promise<boolean> {
@@ -1646,6 +1691,9 @@ export function useLiveShare() {
           // Topology, fixed at creation. The server refuses the request when
           // the relay is not configured rather than silently giving a p2p room.
           useRelay: Boolean(opts.useRelay),
+          // Meeting parameters, fixed at creation like the topology.
+          transport: normalizeTransportPref(opts.transport),
+          priority: normalizePriority(opts.priority),
         }),
       })
       if (!resp.ok) {
@@ -1660,6 +1708,9 @@ export function useLiveShare() {
         screenEnabled?: boolean
         mode?: string
         relay?: { url: string; token: string; room: string }
+        transport?: string
+        priority?: string
+        turn?: TurnInfo | null
       }
       if (!data.token) {
         fail('create room returned no token')
@@ -1672,6 +1723,10 @@ export function useLiveShare() {
       // 会议管理 tab would draw both as off while the room has them on.
       talkEnabled.value = Boolean(data.talkEnabled)
       screenEnabled.value = Boolean(data.screenEnabled)
+      transportPref.value = normalizeTransportPref(data.transport)
+      priorityPref.value = normalizePriority(data.priority)
+      turnInfo.value = data.turn ?? null
+      transportStatus.value = null
       // Build from the server's address list, not window.location.origin: the
       // browser only knows the one address it used, which may not be reachable
       // from a colleague's subnet.
@@ -1730,7 +1785,7 @@ export function useLiveShare() {
       governor?.stop()
       // The switch only disables automatic stepping down; the base budgets are
       // still applied (they are the only thing bounding the encoders at all).
-      governor = new VideoLoadGovernor(readLiveQuality().autoDowngrade)
+      governor = new VideoLoadGovernor(readLiveQuality().autoDowngrade, priorityPref.value)
       governor.start()
       await resolveVideoCodecPreference()
 
@@ -2224,9 +2279,11 @@ export function useLiveShare() {
       case 'viewer-leave':
         onViewerLeave(viewerId)
         break
-      case 'offer':
-        await onOffer(viewerId, (msg.sdp as string) ?? '')
+      case 'offer': {
+        const attempt = msg.attempt === 'tcp' || msg.attempt === 'udp' ? msg.attempt : undefined
+        await onOffer(viewerId, (msg.sdp as string) ?? '', attempt, msg.restart === true)
         break
+      }
       case 'ice':
         await onRemoteICE(viewerId, msg.candidate as RTCIceCandidateInit)
         break
@@ -2241,6 +2298,17 @@ export function useLiveShare() {
           muted: msg.muted === true,
         })
         break
+      case 'viewer-transport': {
+        const mode = msg.transport === 'tcp' || msg.transport === 'udp' ? msg.transport : ''
+        if (mode && viewerId) {
+          updateViewer(viewerId, {
+            transport: mode,
+            relayed: Boolean(msg.relayed),
+            fallback: Boolean(msg.fallback),
+          })
+        }
+        break
+      }
       case 'screen-state':
         screenEnabled.value = Boolean(msg.screenEnabled)
         screenSharer.value = viewerId
@@ -2260,23 +2328,63 @@ export function useLiveShare() {
     }
   }
 
-  /** A viewer arrived: build its PeerConnection and wait for its offer. */
-  async function onViewerJoin(viewerId: string): Promise<void> {
-    if (!viewerId || peers.has(viewerId)) return
+  /** Attempt list for this room, in order. */
+  function peerAttempts(): AttemptConfig[] {
+    return connectionAttempts(
+      transportPref.value,
+      turnInfo.value,
+      typeof window !== 'undefined' ? window.location.hostname : '',
+    )
+  }
 
-    // Relay mode: the viewer subscribes to LiveKit, so there is nothing to
-    // answer. The row still goes in the list — it is what the host's roster and
-    // the "who is speaking" chips are built from.
-    if (relayMode) {
-      viewers.value = [...viewers.value, { id: viewerId, name: '', talk: 'muted', muted: false }]
-      return
+  function attemptConfigFor(label: 'tcp' | 'udp'): AttemptConfig {
+    const list = peerAttempts()
+    return list.find((a) => a.label === label) ?? list[0]
+  }
+
+  /** Read the selected candidate pair and record it on the viewer row. */
+  async function detectPeerTransport(
+    viewerId: string,
+    pc: RTCPeerConnection,
+    attempt: 'tcp' | 'udp',
+  ): Promise<void> {
+    let detected: { protocol: 'tcp' | 'udp' | 'unknown'; relayed: boolean } = {
+      protocol: 'unknown',
+      relayed: false,
     }
+    try {
+      if (typeof pc.getStats === 'function') {
+        const report = await pc.getStats()
+        detected = actualTransportFromStats(report as unknown as StatsReportLike)
+      }
+    } catch (e) {
+      appLog.d(TAG, 'peer transport stats unavailable', viewerId, e)
+    }
+    const protocol = detected.protocol !== 'unknown' ? detected.protocol : attempt
+    updateViewer(viewerId, {
+      transport: protocol,
+      relayed: protocol === 'tcp' ? true : detected.relayed,
+      fallback: protocol !== transportPref.value,
+    })
+  }
 
-    const pc = new RTCPeerConnection({ iceServers: [] })
+  /**
+   * Build one publisher-side PeerConnection for a viewer and one attempt.
+   *
+   * Reused for a transport fallback: the viewer's second offer asks us to
+   * rebuild with matching candidates, while the viewer row and its audio mix
+   * stay put.
+   */
+  function createPeerConnection(
+    viewerId: string,
+    attempt: AttemptConfig,
+    existing?: PublisherPeer,
+  ): PublisherPeer {
+    const pc = new RTCPeerConnection(attempt.rtcConfig)
     // One destination per viewer, carrying system audio + mic + the OTHER
     // viewers. Excluding this viewer is what keeps it from hearing itself.
-    const mixedTrack = mixer?.addViewer(viewerId) ?? null
-    peers.set(viewerId, {
+    const mixedTrack = existing?.mixedTrack ?? mixer?.addViewer(viewerId) ?? null
+    const peer: PublisherPeer = {
       pc,
       viewerId,
       relayTx: null,
@@ -2287,8 +2395,8 @@ export function useLiveShare() {
       mixedTrack,
       attached: false,
       pendingIce: [],
-    })
-    viewers.value = [...viewers.value, { id: viewerId, name: '', talk: 'muted', muted: false }]
+      attempt: attempt.label,
+    }
 
     // Control bus. The viewer's offer carries it (an answer cannot introduce an
     // m-line, so the answerer must never try to create one), and it arrives
@@ -2296,18 +2404,19 @@ export function useLiveShare() {
     // that fires during setRemoteDescription is not missed.
     pc.ondatachannel = (ev) => {
       const p = peers.get(viewerId)
-      if (!p) return
+      if (!p || p.pc !== pc) return
       p.channel = ev.channel
       ev.channel.onmessage = (e) => onViewerControl(viewerId, e.data)
     }
 
     pc.ontrack = (ev) => {
+      const p = peers.get(viewerId)
+      if (!p || p.pc !== pc) return
       if (ev.track.kind === 'video') {
         // The only video this side receives is this viewer's shared screen.
         // It arrives (muted) at negotiation time, so remember it but wait for
         // the server to say that this viewer is actually sharing.
-        const p = peers.get(viewerId)
-        if (p) p.screenTrack = ev.track
+        p.screenTrack = ev.track
         ev.track.addEventListener('ended', () => {
           if (screenSharer.value === viewerId) clearRemoteScreen()
         })
@@ -2327,10 +2436,34 @@ export function useLiveShare() {
       }
     }
     pc.onconnectionstatechange = () => {
+      const current = peers.get(viewerId)
+      if (!current || current.pc !== pc) return
+      if (pc.connectionState === 'connected') {
+        void detectPeerTransport(viewerId, pc, attempt.label)
+        return
+      }
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         onViewerLeave(viewerId)
       }
     }
+    return peer
+  }
+
+  /** A viewer arrived: build its PeerConnection and wait for its offer. */
+  async function onViewerJoin(viewerId: string): Promise<void> {
+    if (!viewerId || peers.has(viewerId)) return
+
+    // Relay mode: the viewer subscribes to LiveKit, so there is nothing to
+    // answer. The row still goes in the list — it is what the host's roster and
+    // the "who is speaking" chips are built from.
+    if (relayMode) {
+      viewers.value = [...viewers.value, { id: viewerId, name: '', talk: 'muted', muted: false }]
+      return
+    }
+
+    const peer = createPeerConnection(viewerId, peerAttempts()[0])
+    peers.set(viewerId, peer)
+    viewers.value = [...viewers.value, { id: viewerId, name: '', talk: 'muted', muted: false }]
   }
 
   /**
@@ -2445,9 +2578,28 @@ export function useLiveShare() {
     }
   }
 
-  async function onOffer(viewerId: string, sdp: string): Promise<void> {
-    const peer = peers.get(viewerId)
+  async function onOffer(
+    viewerId: string,
+    sdp: string,
+    attemptLabel?: 'tcp' | 'udp',
+    restart = false,
+  ): Promise<void> {
+    let peer = peers.get(viewerId)
     if (!peer || !sdp) return
+    // A transport fallback arrives as a fresh offer with an attempt label: the
+    // old connection cannot change its transport, so rebuild it with matching
+    // candidates while keeping the viewer row and its audio mix.
+    if (restart || (attemptLabel && attemptLabel !== peer.attempt)) {
+      const label = attemptLabel ?? peerAttempts()[0].label
+      const old = peer
+      peer = createPeerConnection(viewerId, attemptConfigFor(label), old)
+      peers.set(viewerId, peer)
+      try {
+        old.pc.close()
+      } catch {
+        /* already closed */
+      }
+    }
     try {
       await peer.pc.setRemoteDescription({ type: 'offer', sdp })
       if (!peer.attached) {
@@ -2888,6 +3040,9 @@ export function useLiveShare() {
     screenSharer,
     remoteScreenStream,
     error,
+    transportPref,
+    priorityPref,
+    transportStatus,
     start,
     stop,
     setTalkEnabled,
@@ -2969,6 +3124,9 @@ export function _resetLiveShareForTest(): void {
   screenEnabled.value = false
   controlSupported.value = false
   controlEnabled.value = false
+  transportPref.value = 'tcp'
+  priorityPref.value = 'latency'
+  transportStatus.value = null
   error.value = ''
 }
 
