@@ -21,6 +21,11 @@ import { test, expect } from '../fixtures/prod-auth.fixture'
  * 真智能体（实测会真的执行命令）。
  */
 
+// This walkthrough needs a prepared copy of the production data dir AND a
+// running instance on E2E_BASE_URL. It must not run in the normal suite (it
+// would hit a port nobody started) — run it explicitly, see the header above.
+test.skip(!process.env.E2E_BASE_URL, 'set E2E_BASE_URL to run the production-copy walkthrough')
+
 const DATA_DIR = process.env.PROD_E2E_DATA_DIR || '/tmp/clawbench-prod-e2e'
 const PROJECT = process.env.PROD_E2E_PROJECT || '/home/xulongzhe/projects/clawbench'
 const PROJECT_ID = Number(process.env.PROD_E2E_PROJECT_ID || '1')
