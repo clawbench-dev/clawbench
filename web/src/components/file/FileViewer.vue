@@ -475,6 +475,30 @@ const tablePreviewRef = ref(null)
 const htmlSearchBarRef = ref(null)
 /** Cache-buster for the HTML preview iframe (see htmlPreviewSrc). */
 const htmlPreviewTimestamp = ref(Date.now())
+/**
+ * Last document content this preview was reloaded for.
+ *
+ * The reload must follow the BYTES, not the fact that a refresh ran: the
+ * content watcher fires on every refresh (selectFile assigns the object), and
+ * reloading the frame for identical content costs a full re-parse, script
+ * re-run and re-layout of the previewed page for nothing.
+ *
+ * A plain `ref` rather than a module-level `let`: `<script setup>` compiles
+ * every top-level binding into the setup function's return value, and a `let`
+ * carrying a type annotation there is a parse error.
+ */
+const lastHtmlContent = ref(null)
+/** Path `lastHtmlContent` belongs to, so a file switch always reloads. */
+const lastHtmlPath = ref('')
+/**
+ * How many times the previewed document has been (re)navigated.
+ *
+ * Deliberately a plain module-local number, NOT a ref: it is a diagnostic
+ * counter the tests observe (a document reload is a full re-parse + script
+ * re-run + re-layout, so "was it reloaded?" is the behaviour being pinned).
+ * Making it reactive would re-render the viewer for a number nothing displays.
+ */
+let htmlPreviewReloads = 0
 const quoteQuestion = useQuoteQuestion()
 /** Selection→quote bridge for the previewed HTML document (null when detached). */
 let disposeHtmlQuoteBridgeFn = null
@@ -1218,7 +1242,18 @@ watch(() => props.file, (f, oldF) => {
     scrollRestore.onFileChanged(f, f?.path !== oldF?.path)
 }, { immediate: true })
 
-watch(() => props.file?.content, (content) => {
+// Watched on PATH as well as content: `selectFile` reassigns the object on every
+// refresh, so the content watcher below fires for refreshes that changed
+// nothing. Subscribing to the path here means the reload decision can be made
+// where the bytes actually change, while a file switch still arrives even when
+// both files happen to have identical content.
+// Existing content on mount is what the preview is already showing: the frame's
+// initial `src` was built from it, so the first watcher pass (immediate) must
+// not count as a reload.
+lastHtmlPath.value = props.file?.path || ''
+lastHtmlContent.value = props.file?.content ?? null
+
+watch(() => [props.file?.path, props.file?.content], ([path, content]) => {
     if (!props.file) return
     if (props.file.isImage || props.file.isPdf || props.file.isAudio || props.file.isVideo || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isBinary || props.file.tooLarge || props.file.error) return
     loading.value = content == null
@@ -1229,7 +1264,24 @@ watch(() => props.file?.content, (content) => {
     // The HTML preview iframe loads the document by URL, so a content change
     // (fsnotify-driven refresh, or an AI edit) does NOT re-render it the way the
     // old srcdoc binding did. Bump the cache-buster to force a re-fetch.
-    if (isHtml.value) htmlPreviewTimestamp.value = Date.now()
+    //
+    // BUT only when the bytes really changed. `Object.assign` in selectFile
+    // fires this watcher on every refresh even when the content is identical,
+    // and every bump is a FULL document reload of the previewed page: re-parse,
+    // re-run its scripts, re-lay-out, re-measure. An AI turn or a chat-driven
+    // refresh of any OTHER file used to reload the preview for nothing, which
+    // is the "opening an HTML file makes the whole app stutter" report. The
+    // deliberate "re-run even a no-op refresh" case is the refresh BUTTON, and
+    // that is served by the refreshTick watcher below — not by this one.
+    //
+    // The first content to arrive after a path change always reloads (the
+    // document on screen is the previous file's).
+    if (isHtml.value && (content !== lastHtmlContent.value || path !== lastHtmlPath.value)) {
+        lastHtmlPath.value = path || ''
+        lastHtmlContent.value = content
+        htmlPreviewReloads++
+        htmlPreviewTimestamp.value = Date.now()
+    }
 })
 
 /**
@@ -1385,6 +1437,8 @@ defineExpose({
     closeSearchInput,
     openGoToLine,
     captureScroll,
+    /** Test-only: how many times the HTML preview document was navigated. */
+    _htmlPreviewReloads: () => htmlPreviewReloads,
 })
 </script>
 

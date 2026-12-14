@@ -1428,6 +1428,53 @@ describe('FileViewer', () => {
       host.remove()
     })
 
+    it('reloads the preview only when the document bytes actually changed', async () => {
+      // The regression: `selectFile` reassigns currentFile on EVERY refresh, so
+      // the content watcher fired even when nothing changed — and every bump is
+      // a full reload of the previewed document. An AI turn touching any other
+      // file therefore re-parsed and re-laid-out the open HTML preview for
+      // nothing, which is what made the app stutter while a preview was open.
+      //
+      // Asserted on the BINDING (src or srcdoc) rather than the rendered `src`
+      // attribute: an absolute path deliberately falls back to srcdoc (see
+      // buildHtmlPreviewSrc), and only a project-relative one gets a URL.
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const wrapper = mountViewer(
+        { file: htmlFile(), markdownViewMode: 'rendered', chatQuote: false },
+        { attachTo: host },
+      )
+      await nextTick()
+
+      const frame = () => wrapper.find('iframe.html-preview-iframe')
+      expect(frame().exists()).toBe(true)
+      const reloads = () => (wrapper.vm as any)._htmlPreviewReloads()
+      const afterMount = reloads()
+
+      // A refresh that changed nothing: same path, same bytes. `selectFile`
+      // reassigns the object on every refresh, so the watcher still fires —
+      // but nothing must be reloaded.
+      await wrapper.setProps({ file: { ...htmlFile(), content: '<h1>hi</h1>' } })
+      await nextTick()
+      expect(reloads()).toBe(afterMount)
+
+      // A real edit: the document must be reloaded so the new bytes show.
+      await wrapper.setProps({ file: { ...htmlFile(), content: '<h1>changed</h1>' } })
+      await nextTick()
+      expect(reloads()).toBe(afterMount + 1)
+
+      // Switching to another file always reloads, even with identical bytes —
+      // the document on screen is the previous file's.
+      await wrapper.setProps({
+        file: { ...htmlFile(), path: '/tmp/other.html', content: '<h1>changed</h1>' },
+      })
+      await nextTick()
+      expect(reloads()).toBe(afterMount + 2)
+
+      wrapper.unmount()
+      host.remove()
+    })
+
     it('does not attach the bridge when chatQuote is off', async () => {
       // The share SPA renders no chat, so the bridge (and its quote bar) must
       // stay off there.

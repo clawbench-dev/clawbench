@@ -2682,6 +2682,54 @@ describe('CodeLinkPreview.vue — Markdown rendered document view', () => {
     wrapper.unmount()
   })
 
+  it('reloads the preview card only when the document bytes actually changed', async () => {
+    // Same regression as the full-screen viewer: the card reloads its document
+    // whenever (target, content) changes, and it watched BOTH blindly — so a
+    // refresh that produced identical bytes (selectFile reassigns the object
+    // on every refresh) re-parsed and re-laid-out the previewed page for
+    // nothing. With a preview open that is a full document reload per AI turn.
+    const fileContent = ref<any>({
+      content: '<html><body>v1</body></html>',
+      name: 'index.html',
+      path: 'public/index.html',
+      supported: true,
+      size: 30,
+    })
+    const preview = createMockPreviewController({
+      target: ref(makeHtmlTarget()),
+      isHtml: ref(true),
+      canRenderDocument: ref(true),
+      effectiveRenderMode: ref('rendered'),
+      fileContent,
+    })
+
+    const wrapper = mount(CodeLinkPreview, {
+      props: { preview },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const srcOf = () => {
+      const el = document.querySelector('iframe.html-preview-iframe') as HTMLIFrameElement
+      return el.getAttribute('src') || el.getAttribute('srcdoc') || ''
+    }
+    const initial = srcOf()
+    expect(initial).not.toBe('')
+
+    // A no-op refresh: new object, identical bytes.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v1</body></html>' }
+    await flushPromises()
+    expect(srcOf(), 'identical bytes must not reload the previewed document').toBe(initial)
+
+    // A real edit must reload it.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
+    await flushPromises()
+    expect(srcOf()).not.toBe(initial)
+
+    wrapper.unmount()
+  })
+
   it('falls back to srcdoc for an external (absolute-path) HTML file', async () => {
     const preview = createMockPreviewController({
       target: ref(makeHtmlTarget({ filePath: '/tmp/external/index.html' })),
