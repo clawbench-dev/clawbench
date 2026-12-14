@@ -370,6 +370,20 @@ describe('screenshot picker', () => {
     expect(init).toMatchObject({ dataUrl: big })
   })
 
+  it('goes real-fullscreen off macOS so the taskbar is covered', async () => {
+    // A windowed, always-on-top picker still loses its bottom strip to the
+    // Windows taskbar: the frozen taskbar ends up above the real one.
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const api = await load()
+      api.registerScreenshot()
+      const win = await take(api)
+      expect(win.options.fullscreen).toBe(true)
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
   it('does not open a second picker when the hotkey fires twice', async () => {
     const api = await load()
     api.registerScreenshot()

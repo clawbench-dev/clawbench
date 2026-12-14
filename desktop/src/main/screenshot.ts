@@ -122,8 +122,11 @@ function screenPermissionDenied(): boolean {
 /**
  * Capture the display under the cursor.
  *
- * `thumbnailSize` is asked for in PHYSICAL pixels (`display.size` is DIP), so a
- * HiDPI screen yields a native-resolution picture rather than a blurry upscale.
+ * The request is in PHYSICAL pixels: `bounds` is DIP, so multiplying by the
+ * display's scale factor asks for one bitmap pixel per screen pixel. Deriving
+ * it from `bounds` (not `size`) also keeps the capture's aspect ratio equal to
+ * the picker window's, which is what makes the frozen picture line up 1:1.
+ *
  * Electron does not promise the returned frame has that exact size, so the
  * picker derives its scale from the image's `naturalWidth`/`naturalHeight`
  * instead of assuming it: a different size changes the resolution, not the
@@ -133,8 +136,8 @@ async function captureScreen(): Promise<{ dataUrl: string; display: Display } | 
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const scale = display.scaleFactor || 1
   const expectedSize = {
-    width: Math.max(1, Math.round(display.size.width * scale)),
-    height: Math.max(1, Math.round(display.size.height * scale)),
+    width: Math.max(1, Math.round(display.bounds.width * scale)),
+    height: Math.max(1, Math.round(display.bounds.height * scale)),
   }
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
@@ -157,6 +160,14 @@ async function captureScreen(): Promise<{ dataUrl: string; display: Display } | 
         'W',
         TAG,
         `captured ${size.width}x${size.height} for a ${expectedSize.width}x${expectedSize.height} display`,
+      )
+    } else if (size.width < expectedSize.width * 0.98) {
+      // Same shape but fewer pixels: the platform capped the capture, so the
+      // picture is a lower-resolution copy of the screen (looks blurry).
+      record(
+        'W',
+        TAG,
+        `capture is ${size.width}x${size.height}, smaller than the ${expectedSize.width}x${expectedSize.height} display`,
       )
     }
   }
@@ -268,6 +279,16 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
     movable: false,
     minimizable: false,
     maximizable: false,
+    // Windows/Linux: REAL fullscreen. An always-on-top window sized to the
+    // display still loses its bottom strip to the taskbar (the shell keeps its
+    // own bar above other topmost windows), which both hides the frozen
+    // taskbar and leaves the picture squeezed into the work area — the user
+    // sees the taskbar twice. Fullscreen is the one state the shell treats as
+    // covering the taskbar.
+    fullscreen: process.platform !== 'darwin',
+    // macOS stays a plain window: the green button must not be able to leave
+    // the picker, and `setSimpleFullScreen` below covers the menu bar without
+    // the Space-switch animation of real fullscreen.
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
@@ -310,6 +331,21 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
     win.focus()
   }, 1500)
   state.showFallback = showFallback
+  // The picture is drawn at the window's CSS size, so a window that does not
+  // match the display squashes it. That is what "two taskbars" and a soft
+  // picture look like, and no API promises the requested bounds survived the
+  // window manager — so record it instead of guessing.
+  win.once('show', () => {
+    if (win.isDestroyed()) return
+    const actual = win.getBounds()
+    if (actual.x !== b.x || actual.y !== b.y || actual.width !== b.width || actual.height !== b.height) {
+      record(
+        'W',
+        TAG,
+        `picker is ${actual.width}x${actual.height}@${actual.x},${actual.y}, display is ${b.width}x${b.height}@${b.x},${b.y}`,
+      )
+    }
+  })
   win.on('closed', () => {
     clearTimeout(showFallback)
     if (overlay === state) overlay = null
