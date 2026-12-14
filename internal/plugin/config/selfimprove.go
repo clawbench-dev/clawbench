@@ -175,6 +175,21 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 	if s.MaxSkillWrites <= 0 {
 		s.MaxSkillWrites = 5
 	}
+	if s.MaxSessionsPerRun <= 0 {
+		s.MaxSessionsPerRun = 20
+	}
+	if !present("self_improve.memory_inject_enabled") {
+		s.MemoryInjectEnabled = true
+	}
+	if s.MemoryInjectLimit <= 0 {
+		s.MemoryInjectLimit = 1500
+	}
+	if s.MemoryMaxEntries <= 0 {
+		s.MemoryMaxEntries = 100
+	}
+	if s.MemoryCheckupDays <= 0 {
+		s.MemoryCheckupDays = 7
+	}
 	if s.MinDrafts <= 0 {
 		s.MinDrafts = 3
 	}

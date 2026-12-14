@@ -398,6 +398,23 @@ type SelfImproveConfig struct {
 	// RejectedKeep is a COUNT, not a duration: the problem is a list too long
 	// to scan, not records that are too old.
 	RejectedKeep int `yaml:"rejected_keep"`
+
+	// MaxSessionsPerRun caps how many archived/deleted sessions one nightly
+	// pass reads. A month of sessions is too much to send in one night; the
+	// rest wait for the next pass.
+	MaxSessionsPerRun int `yaml:"max_sessions_per_run"`
+
+	// Memory injection. Enabled defaults to true (memory is the point of the
+	// feature), but the master switch still gates everything.
+	MemoryInjectEnabled bool `yaml:"memory_inject_enabled"`
+	// MemoryInjectLimit caps the injected block per scope, in runes. It is a
+	// hard bound: the block is sent on EVERY turn.
+	MemoryInjectLimit int `yaml:"memory_inject_limit"`
+	// MemoryMaxEntries caps stored entries per scope. Beyond the injection
+	// limit extra entries are never used, so the store stays small and exact.
+	MemoryMaxEntries int `yaml:"memory_max_entries"`
+	// MemoryCheckupDays is how often the weekly checkup runs (7 = weekly).
+	MemoryCheckupDays int `yaml:"memory_checkup_days"`
 }
 
 // ShellEnvConfig controls whether agent processes inherit the variables the
