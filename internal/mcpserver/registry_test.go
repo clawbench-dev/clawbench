@@ -69,10 +69,11 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 83（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
-	// 5 个知识库写工具 + 7 个端口映射工具 + 8 个网络/设备/服务工具；不含已删除的
-	// ping 验证工具、list_skills 与 read_user_guide —— 后者现在是出厂技能）。
-	require.Len(t, registered, 83)
+	// 业务工具数量固定为 89（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
+	// 5 个知识库写工具 + 7 个端口映射工具 + 8 个网络/设备/服务工具 + 6 个工作流
+	// 工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide —— 后者
+	// 现在是出厂技能）。
+	require.Len(t, registered, 89)
 }
 
 func TestCatalogShape(t *testing.T) {

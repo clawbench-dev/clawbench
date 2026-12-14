@@ -1,0 +1,488 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// 工作流（流程）工具模块：让智能体直接读、建、改、删工作流。
+//
+// 底层走插件 HTTP 接口 /api/workflows（internal/plugin/workflow/routes.go），
+// 图 JSON 的字段与 internal/plugin/workflow/types.go 一一对应：后端 parseGraph
+// **拒绝未知键**，所以这里多写一个字段都会 400。改字段时两边一起改。
+//
+// 危险动作只有一个：删除。它登记在 internal/confirm/rules.go，执行前由用户
+// 在界面上点确认；改图、改名是可逆动作，不弹窗（与任务工具同一口径）。
+func init() {
+	register(toolsWorkflow)
+}
+
+// ---------- 图输入（给模型的 schema）----------
+
+// workflowConfirmInput 对应 Node.confirm。
+type workflowConfirmInput struct {
+	Enabled    bool   `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点先停下等用户确认"`
+	RejectTo   string `json:"rejectTo,omitempty" jsonschema:"打回目标节点 id（必须是上游的 agent 节点）"`
+	MaxReworks int    `json:"maxReworks,omitempty" jsonschema:"最多被打回重做几次 0–5，默认 2"`
+}
+
+// workflowConditionInput 对应 Edge.condition。
+type workflowConditionInput struct {
+	Type   string   `json:"type" jsonschema:"条件类型：none（默认，无条件）或 route（按上一步输出的路由标签）"`
+	Values []string `json:"values,omitempty" jsonschema:"route 时的标签列表：上一步输出命中任一标签就走这条边"`
+}
+
+// workflowNodeInput 对应 types.Node。
+type workflowNodeInput struct {
+	ID             string                `json:"id" jsonschema:"节点 id，图内唯一（如 n1、clarify）"`
+	Type           string                `json:"type" jsonschema:"节点类型：agent（智能体执行）或 script（跑脚本）"`
+	Name           string                `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
+	X              float64               `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
+	Y              float64               `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
+	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的智能体 id（用 list_agents 查）"`
+	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该智能体的默认模型"`
+	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）"`
+	AllowQuestion  bool                  `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务里会自动失效）"`
+	Clarify        bool                  `json:"clarify,omitempty" jsonschema:"入口节点专用：开跑先跟用户多轮聊清楚再往下走（一般只开在第一步）"`
+	ScriptLanguage string                `json:"scriptLanguage,omitempty" jsonschema:"script 节点：脚本语言，目前只有 shell"`
+	Script         string                `json:"script,omitempty" jsonschema:"script 节点必填：脚本内容"`
+	MaxRetries     int                   `json:"maxRetries,omitempty" jsonschema:"失败重试次数 0–5，默认 0"`
+	RetryDelaySec  int                   `json:"retryDelaySec,omitempty" jsonschema:"重试间隔秒数 0–60，默认 2"`
+	TimeoutSec     int                   `json:"timeoutSec,omitempty" jsonschema:"单节点超时秒数 60–7200，默认 1800"`
+	Confirm        *workflowConfirmInput `json:"confirm,omitempty" jsonschema:"可选：跑完后等用户确认（通过/打回/终止）再继续"`
+}
+
+// workflowEdgeInput 对应 types.Edge。
+type workflowEdgeInput struct {
+	ID        string                  `json:"id" jsonschema:"边 id，图内唯一（如 e1）"`
+	From      string                  `json:"from" jsonschema:"起点节点 id"`
+	To        string                  `json:"to" jsonschema:"终点节点 id"`
+	When      string                  `json:"when,omitempty" jsonschema:"何时走这条边：success（默认）/ failure / always"`
+	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（route 标签）；不填等于无条件"`
+	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何标签时走这条（同源最多一条）"`
+	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`
+	MaxLoops  int                     `json:"maxLoops,omitempty" jsonschema:"回边（指向上游的边）循环上限 1–20，默认 3"`
+}
+
+// workflowGraphInput 对应 types.Graph（version 由工具补 1）。
+type workflowGraphInput struct {
+	Nodes []workflowNodeInput `json:"nodes" jsonschema:"节点列表（至少一个，id 唯一，从入口可达）"`
+	Edges []workflowEdgeInput `json:"edges,omitempty" jsonschema:"连线列表（id 唯一，from/to 必须是节点 id）"`
+}
+
+// ---------- 主进程响应的所需字段 ----------
+
+type rawRunBrief struct {
+	Status     string `json:"status"`
+	DoneNodes  int    `json:"doneNodes"`
+	TotalNodes int    `json:"totalNodes"`
+	StartedAt  string `json:"startedAt"`
+}
+
+type rawWorkflowSummary struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	NodeCount   int          `json:"nodeCount"`
+	EdgeCount   int          `json:"edgeCount"`
+	Agents      []string     `json:"agents"`
+	LastRun     *rawRunBrief `json:"lastRun"`
+	CreatedAt   string       `json:"createdAt"`
+	UpdatedAt   string       `json:"updatedAt"`
+}
+
+type rawWorkflowDetail struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Graph       json.RawMessage `json:"graph"`
+	NodeCount   int             `json:"nodeCount"`
+	Agents      []string        `json:"agents"`
+	CreatedAt   string          `json:"createdAt"`
+	UpdatedAt   string          `json:"updatedAt"`
+}
+
+type rawWorkflowIssue struct {
+	NodeID  string `json:"nodeId"`
+	EdgeID  string `json:"edgeId"`
+	Message string `json:"message"`
+}
+
+// ---------- 输出（给模型看的结果）----------
+
+type workflowRunOut struct {
+	Status     string `json:"status"`
+	DoneNodes  int    `json:"done_nodes"`
+	TotalNodes int    `json:"total_nodes"`
+	StartedAt  string `json:"started_at,omitempty"`
+}
+
+type workflowSummaryOut struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	NodeCount   int             `json:"node_count"`
+	EdgeCount   int             `json:"edge_count"`
+	Agents      []string        `json:"agents,omitempty"`
+	LastRun     *workflowRunOut `json:"last_run,omitempty"`
+	UpdatedAt   string          `json:"updated_at,omitempty"`
+}
+
+type workflowDetailOut struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Graph       json.RawMessage `json:"graph"`
+	NodeCount   int             `json:"node_count"`
+	Agents      []string        `json:"agents,omitempty"`
+	CreatedAt   string          `json:"created_at,omitempty"`
+	UpdatedAt   string          `json:"updated_at,omitempty"`
+}
+
+type workflowIssueOut struct {
+	NodeID  string `json:"node_id,omitempty"`
+	EdgeID  string `json:"edge_id,omitempty"`
+	Message string `json:"message"`
+}
+
+func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
+	out := workflowSummaryOut{
+		ID: s.ID, Name: s.Name, Description: s.Description,
+		NodeCount: s.NodeCount, EdgeCount: s.EdgeCount,
+		Agents: s.Agents, UpdatedAt: s.UpdatedAt,
+	}
+	if s.LastRun != nil {
+		out.LastRun = &workflowRunOut{
+			Status: s.LastRun.Status, DoneNodes: s.LastRun.DoneNodes,
+			TotalNodes: s.LastRun.TotalNodes, StartedAt: s.LastRun.StartedAt,
+		}
+	}
+	return out
+}
+
+func toWorkflowDetailOut(d rawWorkflowDetail) workflowDetailOut {
+	return workflowDetailOut{
+		ID: d.ID, Name: d.Name, Description: d.Description, Graph: d.Graph,
+		NodeCount: d.NodeCount, Agents: d.Agents,
+		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+	}
+}
+
+// workflowIDPath 拼 /api/workflows/{id}。
+//
+// id 只允许字母、数字、下划线和连字符（实际形如 wf_bfad226bd1abee6a615ad91c）：
+// 模型给的东西不能直接拼进 URL，否则带 / 或 .. 就能打到别的接口上。
+func workflowIDPath(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", fmt.Errorf("工作流 id 不能为空")
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return "", fmt.Errorf("工作流 id 含非法字符：%q", id)
+		}
+	}
+	return "/api/workflows/" + id, nil
+}
+
+// graphBody 把输入图转成后端要的 JSON：补 version、做自动排版（仅当所有节点
+// 都没给坐标时——AI 一般不会算像素，全零就按层次摆好；只要有一个带了坐标
+// 就尊重原样，避免把用户手动摆过的图重排）。
+func graphBody(g workflowGraphInput) map[string]any {
+	applyAutoLayout(g.Nodes, g.Edges)
+	return map[string]any{
+		"version": 1,
+		"nodes":   g.Nodes,
+		"edges":   g.Edges,
+	}
+}
+
+// applyAutoLayout 按拓扑层次给节点填坐标。
+//
+// 入口（无入边）在最左，每往下一层右移 220；同层自上而下间隔 160——与内置模板
+// 的间距一致，打开画布时不会挤成一团。成环的节点（Kahn 排不到）顺次排在最后。
+func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) {
+	if len(nodes) == 0 {
+		return
+	}
+	for _, n := range nodes {
+		if n.X != 0 || n.Y != 0 {
+			return
+		}
+	}
+	idx := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		idx[n.ID] = i
+	}
+	adj := make([][]int, len(nodes))
+	indeg := make([]int, len(nodes))
+	for _, e := range edges {
+		from, ok1 := idx[e.From]
+		to, ok2 := idx[e.To]
+		if !ok1 || !ok2 || from == to {
+			continue
+		}
+		adj[from] = append(adj[from], to)
+		indeg[to]++
+	}
+	layer := make([]int, len(nodes))
+	for i := range layer {
+		layer[i] = -1
+	}
+	queue := make([]int, 0, len(nodes))
+	for i, d := range indeg {
+		if d == 0 {
+			layer[i] = 0
+			queue = append(queue, i)
+		}
+	}
+	maxLayer := 0
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		if layer[u] > maxLayer {
+			maxLayer = layer[u]
+		}
+		for _, v := range adj[u] {
+			if layer[v] == -1 {
+				layer[v] = layer[u] + 1
+				queue = append(queue, v)
+			}
+		}
+	}
+	for i := range layer {
+		if layer[i] == -1 {
+			maxLayer++
+			layer[i] = maxLayer
+		}
+	}
+	row := map[int]int{}
+	for i := range nodes {
+		l := layer[i]
+		nodes[i].X = 40 + float64(l)*220
+		nodes[i].Y = 60 + float64(row[l])*160
+		row[l]++
+	}
+}
+
+// ---------- 注册 ----------
+
+func toolsWorkflow(srv *mcp.Server, gw *Gateway) {
+	registerListWorkflows(srv, gw)
+	registerGetWorkflow(srv, gw)
+	registerCheckWorkflow(srv, gw)
+	registerCreateWorkflow(srv, gw)
+	registerUpdateWorkflow(srv, gw)
+	registerDeleteWorkflow(srv, gw)
+}
+
+// ---------- list_workflows ----------
+
+type listWorkflowsArgs struct{}
+
+type listWorkflowsResult struct {
+	Workflows []workflowSummaryOut `json:"workflows" jsonschema:"当前项目的工作流"`
+}
+
+func registerListWorkflows(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "list_workflows",
+		Description: "列出当前项目的工作流（流程）：id、名称、说明、节点数、用到的智能体、最近一次运行。" +
+			"要改某个流程先用 get_workflow 读它的图。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listWorkflowsArgs) (*mcp.CallToolResult, any, error) {
+		var resp struct {
+			Workflows []rawWorkflowSummary `json:"workflows"`
+		}
+		if err := gw.Get(ctx, "/api/workflows", &resp); err != nil {
+			return nil, nil, err
+		}
+		out := listWorkflowsResult{Workflows: make([]workflowSummaryOut, 0, len(resp.Workflows))}
+		for _, s := range resp.Workflows {
+			out.Workflows = append(out.Workflows, toWorkflowSummaryOut(s))
+		}
+		res, err := textResult(out)
+		return res, nil, err
+	})
+}
+
+// ---------- get_workflow ----------
+
+type getWorkflowArgs struct {
+	ID string `json:"id" jsonschema:"工作流 id（从 list_workflows 取）"`
+}
+
+func registerGetWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name:        "get_workflow",
+		Description: "读取一个工作流的完整图（节点 + 连线，含坐标）。改图前先读它，改完整张图再交给 update_workflow。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args getWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		var d rawWorkflowDetail
+		if err := gw.Get(ctx, path, &d); err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(toWorkflowDetailOut(d))
+		return res, nil, err
+	})
+}
+
+// ---------- check_workflow ----------
+
+type checkWorkflowArgs struct {
+	ID string `json:"id" jsonschema:"工作流 id"`
+}
+
+type checkWorkflowResult struct {
+	Runnable bool               `json:"runnable" jsonschema:"能不能直接运行：true 表示没有结构错误和配置缺失"`
+	Issues   []workflowIssueOut `json:"issues" jsonschema:"问题清单；为空表示没问题"`
+}
+
+func registerCheckWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "check_workflow",
+		Description: "检查一个工作流能不能跑：结构错误（缺入口、不可达、连线端点不存在…）+ 配置缺失（没选智能体、提示词为空、智能体或模型不存在）。" +
+			"新建或修改后建议调用一次；runnable=false 时按 issues 里的 node_id 定位修改。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args checkWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		var resp struct {
+			Runnable bool               `json:"runnable"`
+			Issues   []rawWorkflowIssue `json:"issues"`
+		}
+		if err := gw.Get(ctx, path+"/check", &resp); err != nil {
+			return nil, nil, err
+		}
+		out := checkWorkflowResult{Runnable: resp.Runnable, Issues: make([]workflowIssueOut, 0, len(resp.Issues))}
+		for _, is := range resp.Issues {
+			out.Issues = append(out.Issues, workflowIssueOut{NodeID: is.NodeID, EdgeID: is.EdgeID, Message: is.Message})
+		}
+		res, err := textResult(out)
+		return res, nil, err
+	})
+}
+
+// ---------- create_workflow ----------
+
+type createWorkflowArgs struct {
+	Name        string             `json:"name" jsonschema:"流程名（必填）"`
+	Description string             `json:"description,omitempty" jsonschema:"流程说明（可选）"`
+	Graph       workflowGraphInput `json:"graph" jsonschema:"流程图：nodes + edges（必填）"`
+}
+
+func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "create_workflow",
+		Description: "新建一个工作流（流程）。" +
+			"graph.nodes 至少一个；agent 节点要填 agentId（先用 list_agents 查真实 id）和 prompt；script 节点填 script（shell）。" +
+			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
+			"坐标可以不填，工具会按层次自动摆好。" +
+			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步产出）、{{step:节点id}}（指定节点产出）；路由标签、入口澄清的结束标记由引擎自动追加说明，提示词里不用写。" +
+			"入口节点可开 clarify：开跑先跟用户聊清楚再往下走。创建后用 check_workflow 确认没有配置缺失。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(args.Name) == "" {
+			return nil, nil, fmt.Errorf("流程名不能为空")
+		}
+		body := map[string]any{
+			"name":  strings.TrimSpace(args.Name),
+			"graph": graphBody(args.Graph),
+		}
+		if args.Description != "" {
+			body["description"] = args.Description
+		}
+		var d rawWorkflowDetail
+		if err := gw.Post(ctx, "/api/workflows", body, &d); err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(toWorkflowDetailOut(d))
+		return res, nil, err
+	})
+}
+
+// ---------- update_workflow ----------
+
+// updateWorkflowArgs 的指针字段表示「不传就不改」：PUT 接口按字段是否存在
+// 决定是否覆盖，nil 不能变成零值发过去（否则会把说明清空）。
+type updateWorkflowArgs struct {
+	ID          string              `json:"id" jsonschema:"要修改的工作流 id"`
+	Name        *string             `json:"name,omitempty" jsonschema:"新名称；不传表示不改"`
+	Description *string             `json:"description,omitempty" jsonschema:"新说明；传空串清空说明；不传表示不改"`
+	Graph       *workflowGraphInput `json:"graph,omitempty" jsonschema:"新的完整图（整张替换，不是增量）；不传表示不改图"`
+}
+
+func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "update_workflow",
+		Description: "修改工作流的名称、说明或图（只传要改的字段）。" +
+			"graph 是**整张替换**不是增量：先用 get_workflow 读原图，在返回的图上改完再整体传回来；只传一个节点会把其它节点删掉。" +
+			"改完用 check_workflow 复查。删除工作流用 delete_workflow，不在这里。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		body := map[string]any{}
+		if args.Name != nil {
+			if strings.TrimSpace(*args.Name) == "" {
+				return nil, nil, fmt.Errorf("流程名不能为空")
+			}
+			body["name"] = strings.TrimSpace(*args.Name)
+		}
+		if args.Description != nil {
+			body["description"] = *args.Description
+		}
+		if args.Graph != nil {
+			body["graph"] = graphBody(*args.Graph)
+		}
+		if len(body) == 0 {
+			return nil, nil, fmt.Errorf("没有要修改的字段：至少传 name / description / graph 之一")
+		}
+		var d rawWorkflowDetail
+		if err := gw.Put(ctx, path, body, &d); err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(toWorkflowDetailOut(d))
+		return res, nil, err
+	})
+}
+
+// ---------- delete_workflow ----------
+
+type deleteWorkflowArgs struct {
+	ID string `json:"id" jsonschema:"工作流 id"`
+}
+
+type deleteWorkflowResult struct {
+	OK bool `json:"ok" jsonschema:"是否删除成功"`
+}
+
+func registerDeleteWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "delete_workflow",
+		Description: "删除一个工作流及其运行记录，不可恢复。只是暂时不用请别删（留着不影响任何东西）。" +
+			"Destructive: requires UI confirmation (403 = declined, 409 = timed out/away; blocks up to ~2 min).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args deleteWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		var resp struct {
+			OK bool `json:"ok"`
+		}
+		if err := gw.Delete(ctx, path, &resp); err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(deleteWorkflowResult{OK: true})
+		return res, nil, err
+	})
+}

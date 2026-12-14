@@ -165,21 +165,22 @@ type toolMeta struct {
 	NeedsConfirm bool
 }
 
-// 分组键固定七类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
+// 分组键固定八类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
 // 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
-	GroupSearch  = "search"
-	GroupTask    = "task"
-	GroupAgent   = "agent"
-	GroupSkill   = "skill"
-	GroupConfig  = "config"
-	GroupProxy   = "proxy"
-	GroupBrowser = "browser"
+	GroupSearch   = "search"
+	GroupTask     = "task"
+	GroupWorkflow = "workflow"
+	GroupAgent    = "agent"
+	GroupSkill    = "skill"
+	GroupConfig   = "config"
+	GroupProxy    = "proxy"
+	GroupBrowser  = "browser"
 )
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupSkill, GroupConfig, GroupProxy, GroupBrowser}
+	return []string{GroupSearch, GroupTask, GroupWorkflow, GroupAgent, GroupSkill, GroupConfig, GroupProxy, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -218,6 +219,14 @@ var toolMetas = map[string]toolMeta{
 	"create_task":          {Label: "新建定时任务", Group: GroupTask},
 	"update_task":          {Label: "修改定时任务", Group: GroupTask},
 	"delete_task":          {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
+
+	// 工作流
+	"list_workflows":  {Label: "列出工作流", Group: GroupWorkflow, ReadOnly: true},
+	"get_workflow":    {Label: "查看工作流", Group: GroupWorkflow, ReadOnly: true},
+	"check_workflow":  {Label: "检查工作流", Group: GroupWorkflow, ReadOnly: true},
+	"create_workflow": {Label: "新建工作流", Group: GroupWorkflow},
+	"update_workflow": {Label: "修改工作流", Group: GroupWorkflow},
+	"delete_workflow": {Label: "删除工作流", Group: GroupWorkflow, NeedsConfirm: true},
 
 	// 专家
 	"list_agents":          {Label: "列出专家", Group: GroupAgent, ReadOnly: true},

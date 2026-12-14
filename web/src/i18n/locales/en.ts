@@ -6216,6 +6216,7 @@ export default {
       mcpToolGroup: {
         search: 'Search & knowledge',
         task: 'Tasks',
+        workflow: 'Workflows',
         agent: 'Agents',
         skill: 'Skills & memory',
         config: 'Config',

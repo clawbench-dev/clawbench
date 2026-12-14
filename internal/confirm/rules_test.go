@@ -18,7 +18,12 @@ func TestMatch(t *testing.T) {
 		{http.MethodDelete, "/api/tasks//12", true, "删除任务"},
 		{http.MethodDelete, "/api/tasks", false, ""},         // 列表/创建不是删除
 		{http.MethodDelete, "/api/tasks-extra/1", false, ""}, // 段边界
-		{http.MethodGet, "/api/tasks/12", false, ""},         // 只看不弹
+		{http.MethodDelete, "/api/workflows/wf1", true, "删除工作流"},
+		{http.MethodDelete, "/api/workflows/wf1/", true, "删除工作流"},
+		{http.MethodPut, "/api/workflows/wf1", false, ""}, // 改图可逆，不弹
+		{http.MethodPost, "/api/workflows", false, ""},    // 新建不弹
+		{http.MethodDelete, "/api/workflows-extra/1", false, ""},
+		{http.MethodGet, "/api/tasks/12", false, ""}, // 只看不弹
 		{http.MethodDelete, "/api/agents", true, "删除专家"},
 		{http.MethodPatch, "/api/agents/foo", true, "修改专家配置"},
 		{http.MethodPatch, "/api/agents", true, "修改专家配置"},

@@ -6233,6 +6233,7 @@ export default {
       mcpToolGroup: {
         search: '检索与知识库',
         task: '任务',
+        workflow: '工作流',
         agent: '专家',
         skill: '技能与记忆',
         config: '配置',

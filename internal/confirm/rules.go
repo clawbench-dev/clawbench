@@ -35,6 +35,7 @@ type Rule struct {
 var confirmRules = []Rule{
 	// —— 删除 ——
 	{Method: http.MethodDelete, Path: "/api/tasks/", Title: "删除任务"},
+	{Method: http.MethodDelete, Path: "/api/workflows/", Title: "删除工作流"},
 	// 专家没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
 	{Method: http.MethodDelete, Path: "/api/agents", Title: "删除专家"},
 	// 文件删除接口是 POST（handler/file_ops.go 的 ServeFileDelete 强制 POST），
