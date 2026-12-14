@@ -87,6 +87,9 @@ var hotReloadFields = map[string]bool{
 	"session.max_count":                      true,
 	"session.deleted_retention_enabled":      true,
 	"session.deleted_retention_days":         true,
+	"session.archive_retention_enabled":      true, // legacy, accepted and ignored
+	"session.archive_retention_days":         true, // legacy, accepted and ignored
+	"rag.retention_days":                     true, // legacy, accepted and ignored
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -1297,6 +1300,9 @@ var PatchableConfigPaths = map[string]bool{
 	"session.max_count":                      true,
 	"session.deleted_retention_enabled":      true,
 	"session.deleted_retention_days":         true,
+	"session.archive_retention_enabled":      true, // legacy, accepted and ignored
+	"session.archive_retention_days":         true, // legacy, accepted and ignored
+	"rag.retention_days":                     true, // legacy, accepted and ignored
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
