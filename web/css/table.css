@@ -357,7 +357,7 @@
 }
 
 .chat-message.user .table-block-header {
-    background: rgba(0, 0, 0, 0.1);
+    background: rgba(0, 0, 0, 0.06);
     border-bottom-color: rgba(255, 255, 255, 0.15);
 }
 
@@ -398,6 +398,7 @@
 }
 
 .chat-message.user .table-block-copy-menu {
+    /* 复制菜单 position:fixed，浮在气泡之上，保留深色实底可读性更好。 */
     background: rgba(0, 0, 0, 0.75);
     border-color: rgba(255, 255, 255, 0.15);
 }
@@ -421,18 +422,29 @@
     text-align: left;
 }
 
+/* 用户气泡里的表格：轻微混色。
+   气泡底色是 --user-msg-color（一套饱和的中明度色），表格内容用白字。所以
+   混色的媒介只能是「半透明黑」——它往气泡色里加暗，白字的对比度跟着上升。
+   反过来加白会让白字更糊（实测 ayu-light 3.32 → 2.82，不合格），所以方向
+   只能是压暗、只把浓度降下来。
+
+   旧值压得很重（表头 15% / 斑马纹 8% & 15%），深色与暖色气泡上整张表比气泡
+   暗一大截，像是贴在气泡上的另一套配色。现在整体降一档：
+     表头 9%、偶数行 7%、奇数行 3%、表头栏 6%。
+   仍比气泡浅/深一档，行与列的界线看得清，但不再是一块黑板。
+   括号里的对比度是按 36 套主题的 --user-msg-color 逐套算出来的最差值。 */
 .chat-message.user th {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.09);   /* 最差主题白字 3.96:1（原 15% 为 4.42） */
     font-weight: var(--font-weight-semibold);
     color: rgba(255, 255, 255, 0.95);
 }
 
 .chat-message.user table:not(.dt-grid) tr:nth-child(odd) td {
-    background: rgba(0, 0, 0, 0.08);
+    background: rgba(0, 0, 0, 0.03);
 }
 
 .chat-message.user table:not(.dt-grid) tr:nth-child(even) td {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.07);
 }
 
 /* ─── 行点击展开（TableRowModal） ─── */
@@ -720,4 +732,189 @@
 .dt:not(.is-data) .dt-grid tfoot,
 .dt:not(.is-data) .dt-grid .dt-filter-row {
     display: none;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   4. 用户气泡里的表格：轻微混色
+
+   DataTable 的底色默认取自主题（--code-bg / --bg-primary / --bg-secondary），
+   放进用户气泡（--user-msg-color）就成了一块与气泡无关的板子，而且永远压
+   在气泡上面。这里改成「让气泡色透上来」：格子底色设为透明（气泡色直接透
+   过），再叠一层很淡的半透明黑来标出表头、行与边界。
+
+   混色的方向只有「压暗」这一条：气泡里的文字是白字，往气泡色上加白会让
+   白字更糊（实测 ayu-light 3.32:1 → 2.82:1，不合格）。黑色遮罩越淡，
+   白字对比度越接近气泡本身的对比度。
+
+   位置必须留在文件末尾：这些选择器要和前面同一批 `.dt` 规则抢同一个属性，
+   靠「同特异性后来者胜」拿到（`.dt .dt-grid td` 的 background 在 512 行）。
+   `!important` 只出现在原来就写着它的地方（.dt.is-data .dt-grid .dt-filter-cell），
+   这里照抄，不然压不过。
+   ========================================================================== */
+
+.chat-message.user .dt-head {
+    background: rgba(0, 0, 0, 0.05);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+    border-right-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt-bar {
+    background: rgba(0, 0, 0, 0.04);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+    border-right-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt .dt-grid th,
+.chat-message.user .dt .dt-grid td {
+    background: transparent;
+    border-right-color: rgba(255, 255, 255, 0.15);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.chat-message.user .dt .dt-grid th:first-child,
+.chat-message.user .dt .dt-grid td:first-child {
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt .dt-grid td {
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+/* 表头行：唯一的「重一档」，但仍比气泡暗得有限。 */
+.chat-message.user .dt.is-data .dt-grid th,
+.chat-message.user .dt:not(.is-data) .dt-grid th {
+    background: rgba(0, 0, 0, 0.09);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+/* 冻结列与筛选行：原来的规则是「不透明 --bg-primary / --bg-secondary」，
+   在气泡里会开出一块和别处对不上的洞。这里换成透明的（气泡色透上来）
+   再加一层和普通格同级的淡遮罩。 */
+.chat-message.user .dt.is-data .dt-grid td.is-frozen,
+.chat-message.user .dt.is-data .dt-grid th.is-frozen,
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell.is-frozen {
+    background: rgba(0, 0, 0, 0.04);
+}
+
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell {
+    background: rgba(0, 0, 0, 0.04) !important;
+}
+
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell:first-child,
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell {
+    border-right-color: rgba(255, 255, 255, 0.15);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+/* 行 hover：原来是 --bg-secondary 实底，在气泡里是一块对不上的浅/深板，
+   换成同一路淡遮罩。 */
+.chat-message.user .dt.is-data .dt-row:hover td,
+.chat-message.user .dt.is-data .dt-row:hover td.is-frozen {
+    background: rgba(0, 0, 0, 0.07);
+}
+
+.chat-message.user .dt .dt-grid tfoot td {
+    background: rgba(0, 0, 0, 0.06);
+    border-top-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.chat-message.user .dt .dt-grid th:hover {
+    /* 悬停态：比表头本身（0.09）再深一档即可，别再往上堆——旧值是主题实底
+       `--bg-tertiary`，在气泡里是一块突兀的深色板。 */
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.chat-message.user .dt .dt-cell-bar {
+    /* 柱子原本是强调色的淡底（color-mix accent 18%），在气泡里用白色淡底，
+       亮度不依赖主题强调色。 */
+    background: rgba(255, 255, 255, 0.22);
+}
+
+/* 表内交互控件：文字一律走白色，底板用半透明白（沿用 table-block 那套）。 */
+.chat-message.user .dt-mode-btn {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.chat-message.user .dt-mode-icon,
+.chat-message.user .dt-mode-caret {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.chat-message.user .dt-mode-btn[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.chat-message.user .dt-act {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.chat-message.user .dt-act:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.chat-message.user .dt-empty {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.chat-message.user .dt-pager {
+    background: transparent;
+    border-top-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.chat-message.user .dt-page-btn {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.chat-message.user .dt-page-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.chat-message.user .dt-search,
+.chat-message.user .dt-tool {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.chat-message.user .dt-tool:hover,
+.chat-message.user .dt-search.has-value {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+/* 表内输入框与按钮：默认取主题底色（--bg-secondary / --border-color），
+   在气泡里是两块对不上的实色，统一换成气泡色上的半透明黑。 */
+.chat-message.user .dt-search input,
+.chat-message.user .dt-filter-input {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.chat-message.user .dt-search input::placeholder,
+.chat-message.user .dt-filter-input::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.chat-message.user .dt-search-icon,
+.chat-message.user .dt-search-clear,
+.chat-message.user .dt-page-info,
+.chat-message.user .dt-count {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.chat-message.user .dt-tool,
+.chat-message.user .dt-page-btn {
+    border-color: rgba(255, 255, 255, 0.15);
+}
+
+/* 浮层是 position: fixed，逃出了气泡的剪裁范围，所以仍用主题实底白字——
+   它的底色来自 --bg-secondary，和气泡混色无关。这里只补文字颜色。 */
+.chat-message.user .dt-pop {
+    color: var(--text-primary);
 }

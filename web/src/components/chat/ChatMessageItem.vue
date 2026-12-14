@@ -1579,7 +1579,9 @@ const copyPayload = quotableText
     word-break: normal;
     overflow-wrap: normal;
     white-space: pre;
-    background: rgba(0, 0, 0, 0.15);
+    /* Kept in sync with css/markdown-common.css — 两道规则都命中同一个 pre，
+       只改一处会有一半输。8%：见那边的说明。 */
+    background: rgba(0, 0, 0, 0.08);
 }
 
 .chat-message.user pre code {
@@ -1603,7 +1605,7 @@ const copyPayload = quotableText
     font-family: var(--font-mono);
     padding: var(--space-1) var(--space-3);
     font-size: var(--font-size-md);
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
 }
 
 .chat-message.user h1,

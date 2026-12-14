@@ -131,9 +131,11 @@
     border-radius: var(--radius-xs);
 }
 
-/* User message inline code uses translucent overlay on blue background */
+/* User message inline code uses translucent overlay on blue background.
+   8%：旧值 15% 把行内代码压得太黑，在浅色气泡（如 ayu-light）上整段文字
+   对比度骤降；8% 仍能和气泡正文区分开。 */
 .chat-message.user code {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
     border-radius: var(--radius-xs);
 }
 
@@ -169,9 +171,11 @@
     background: var(--code-bg, var(--bg-tertiary));
 }
 
-/* User message code block uses translucent overlay on blue background */
+/* User message code block uses translucent overlay on blue background.
+   8%（原 15%）：代码块是整段文本，压得太黑会和气泡正文拉出强烈明暗对比，
+   语法高亮的颜色也跟着发暗；8% 足够分出「这是代码」，文字仍然清楚。 */
 .chat-message.user pre {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
     overflow-x: auto;
 }
 
@@ -182,13 +186,13 @@
 }
 
 .chat-message.user .code-block-wrapper pre {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
     border-radius: 0;
     margin: 0;
 }
 
 .chat-message.user .code-block-wrapper .code-block-header {
-    background: rgba(0, 0, 0, 0.1);
+    background: rgba(0, 0, 0, 0.04);
     border-bottom-color: rgba(255, 255, 255, 0.15);
 }
 
