@@ -286,10 +286,11 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
     // sees the taskbar twice. Fullscreen is the one state the shell treats as
     // covering the taskbar.
     fullscreen: process.platform !== 'darwin',
-    // macOS stays a plain window: the green button must not be able to leave
-    // the picker, and `setSimpleFullScreen` below covers the menu bar without
-    // the Space-switch animation of real fullscreen.
-    fullscreenable: false,
+    // `fullscreenable: false` is a GATE, not just a hidden button: it makes
+    // `fullscreen: true` above a no-op. It stays false on macOS only (the
+    // picker is a simple-fullscreen window there), true everywhere the picker
+    // has to cover the taskbar.
+    fullscreenable: process.platform === 'darwin' ? false : true,
     skipTaskbar: true,
     alwaysOnTop: true,
     roundedCorners: false,
@@ -332,19 +333,29 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
   }, 1500)
   state.showFallback = showFallback
   // The picture is drawn at the window's CSS size, so a window that does not
-  // match the display squashes it. That is what "two taskbars" and a soft
-  // picture look like, and no API promises the requested bounds survived the
-  // window manager — so record it instead of guessing.
+  // match the display squashes it — that is what "two taskbars" and a soft
+  // picture look like. No API promises the request survived the window manager,
+  // so check once it has settled, re-ask, and record what actually happened.
   win.once('show', () => {
-    if (win.isDestroyed()) return
-    const actual = win.getBounds()
-    if (actual.x !== b.x || actual.y !== b.y || actual.width !== b.width || actual.height !== b.height) {
-      record(
-        'W',
-        TAG,
-        `picker is ${actual.width}x${actual.height}@${actual.x},${actual.y}, display is ${b.width}x${b.height}@${b.x},${b.y}`,
-      )
-    }
+    setTimeout(() => {
+      if (win.isDestroyed()) return
+      const isFull = win.isFullScreen()
+      if (process.platform !== 'darwin' && !isFull) {
+        record('W', TAG, 'picker did not enter fullscreen; asking again')
+        win.setFullScreen(true)
+      }
+      const actual = win.getBounds()
+      if (actual.x !== b.x || actual.y !== b.y || actual.width !== b.width || actual.height !== b.height) {
+        record(
+          'W',
+          TAG,
+          `picker is ${actual.width}x${actual.height}@${actual.x},${actual.y}, display is ${b.width}x${b.height}@${b.x},${b.y}, fullscreen=${isFull}`,
+        )
+        // A windowed picker is the only case where placing it by hand helps;
+        // on a real fullscreen window setBounds would be ignored anyway.
+        if (!isFull) win.setBounds(b)
+      }
+    }, 150)
   })
   win.on('closed', () => {
     clearTimeout(showFallback)
