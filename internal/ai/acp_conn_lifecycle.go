@@ -1348,20 +1348,39 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	if err != nil {
 		stdoutFilter.Close()
 		_ = cmd.Process.Kill()
+		// Quote the child's own stderr. An agent that refuses to start (missing
+		// runtime, wrong Node version, broken install) exits during the
+		// handshake, and its one useful line is the only thing that separates
+		// "this machine cannot run the CLI" from a transient disconnect. Without
+		// it the operator sees "peer disconnected before response" and has to
+		// reproduce the spawn by hand to learn why.
+		stderrTail := stderrTailOf(cmd)
+		if stderrTail != "" {
+			err = fmt.Errorf("%w (agent stderr: %s)", err, stderrTail)
+		}
 		// Distinguish "the agent never came up" from a generic handshake error.
 		// The SDK renders the deadline as InternalError(-32603) with
 		// "context deadline exceeded" in its data, which isACPPeerDisconnected
 		// would otherwise classify as a retryable disconnect — retrying the
 		// same handshake just burns a second full timeout.
+		//
+		// One log line per failure, not two: the two cases are the same event
+		// (the child never answered) and differ only in whether it exited by
+		// itself or was still hanging when the budget ran out. The stderr tail
+		// is carried by both because it is the only part that says WHY.
+		agentID := ""
+		if c.agent != nil {
+			agentID = c.agent.ID
+		}
 		if initCtx.Err() == context.DeadlineExceeded {
-			agentID := ""
-			if c.agent != nil {
-				agentID = c.agent.ID
-			}
 			slog.Warn("acp conn: agent initialize timed out, not retryable",
-				"agent_id", agentID, "clawbench_sid", c.clawbenchSID, "timeout", acpInitializeTimeout)
+				"agent_id", agentID, "clawbench_sid", c.clawbenchSID,
+				"timeout", acpInitializeTimeout, "stderr_tail", stderrTail)
 			return &acpInitTimeoutError{agentID: agentID, timeout: acpInitializeTimeout, cause: err}
 		}
+		slog.Error("acp conn: agent exited during initialize",
+			"agent_id", agentID, "clawbench_sid", c.clawbenchSID,
+			"error", err, "stderr_tail", stderrTail)
 		return fmt.Errorf("acp: initialize: %w", err)
 	}
 

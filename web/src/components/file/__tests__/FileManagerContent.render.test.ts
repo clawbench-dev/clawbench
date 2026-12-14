@@ -2552,15 +2552,30 @@ describe('FileManagerContent — preview pane', () => {
     })
   }
 
-  it('a directory preview never becomes two columns even when wide', async () => {
-    // Two columns are reserved for FILE content; a directory listing preview
-    // keeps the bottom pane in every view and every width.
+  it('puts a directory preview in the right column too when the panel is wide', async () => {
+    // A directory listing is the same pane as a file preview, so it takes the
+    // same side: switching between the two must not move the pane.
     mocks.mockLocalConfig.fileView = 'list'
     mocks.mockLocalConfig.filePreviewMode = true
     const wrapper = mountContent()
     ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
     const dir = wrapper.find('.dir-item[data-path="src"]')
     await dir.trigger('click')
+    showDockedPreview()
+    await nextTick()
+    expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(true)
+    expect(wrapper.find('.split-view--horizontal').exists()).toBe(true)
+    expect(wrapper.find('.split-view--vertical').exists()).toBe(false)
+    expect(wrapper.find('.dir-preview-stub').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps a directory preview stacked when the panel is narrow', async () => {
+    mocks.mockLocalConfig.fileView = 'list'
+    mocks.mockLocalConfig.filePreviewMode = true
+    const wrapper = mountContent()
+    ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(700)
+    await wrapper.find('.dir-item[data-path="src"]').trigger('click')
     showDockedPreview()
     await nextTick()
     expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(false)

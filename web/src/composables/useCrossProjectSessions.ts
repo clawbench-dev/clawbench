@@ -30,6 +30,8 @@ const TAG = 'CrossProjectSessions'
 /** Max characters for the abbreviated path shown under the project name. */
 const DISPLAY_PATH_MAX_LEN = 32
 const RELOAD_DEBOUNCE_MS = 400
+/** Abort the overview fetch after this long so a hung request cannot spin forever. */
+const OVERVIEW_TIMEOUT_MS = 5000
 
 export interface CrossProjectSession {
   id: string
@@ -161,7 +163,18 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
  * correctly filtered, so the caller does not need to discard it.
  */
 async function fetchOverview(): Promise<void> {
-  const resp = await fetch('/api/ai/sessions/overview')
+  // Bound the request: a hung server response must not leave the tab spinning
+  // forever (issue #826). On timeout the caller keeps the previous snapshot and
+  // logs the failure instead of clearing the section. (The abort covers waiting
+  // for the response; the overview handler sends its whole body in one write.)
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), OVERVIEW_TIMEOUT_MS)
+  let resp: Response
+  try {
+    resp = await fetch('/api/ai/sessions/overview', { signal: ac.signal })
+  } finally {
+    clearTimeout(timer)
+  }
   if (!resp.ok) throw new Error(`overview HTTP ${resp.status}`)
   const data = await resp.json()
   const rawProjects: Array<Record<string, unknown>> = data.projects || []

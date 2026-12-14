@@ -1,6 +1,7 @@
 <template>
   <div
     v-if="showBreadcrumb"
+    ref="barRef"
     class="dir-breadcrumb"
     data-horizontal-scroll="true"
     @wheel="onHorizontalWheel"
@@ -53,7 +54,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import { Home, HardDrive } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { splitPath, normalizeSlashes, isAbsolutePath, uncShareRoot } from '@/utils/path.ts'
@@ -75,6 +76,33 @@ const props = defineProps({
 defineEmits(['navigate'])
 const { t } = useI18n()
 const { isWideScreen } = useWideScreenLayout()
+
+const barRef = ref(null)
+
+/**
+ * 把视口推到最右，让当前目录（路径末尾）落在画面里。
+ *
+ * 长路径下这条 strip 会横向溢出，而滚动条是故意藏起来的（见下方 CSS），
+ * 视口又默认停在最左；于是尾部——恰好是「我现在在哪」——被裁在框外，
+ * 加上没有任何提示，用户会以为路径被截断了。每次 path 变化后自动跟到
+ * 末尾，就总能看见当前目录。内容没超出时目标算作 0，不会乱滚。
+ */
+function scrollToEnd() {
+  const el = barRef.value
+  if (!el) return
+  el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+}
+
+// 默认 pre 时机：回调早于渲染，先等一个 tick 让新 crumb 落进 DOM 再量宽。
+watch(() => props.path, async () => {
+  await nextTick()
+  scrollToEnd()
+})
+
+// 打开弹框时路径可能已经很深，挂载后同样贴到末尾。
+onMounted(() => {
+  nextTick(scrollToEnd)
+})
 
 /** Browsing a directory outside the project (only meaningful when scoped). */
 const isExternalBrowse = computed(() => props.projectScoped && isAbsolutePath(props.path))

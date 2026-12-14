@@ -2229,6 +2229,26 @@ func acpSessionsCapCheck(w http.ResponseWriter, r *http.Request, loadSession, li
 	return true
 }
 
+// writeSessionListUnavailable writes the error response for the case where the
+// session list has neither an ACP answer nor an on-disk list to fall back to.
+//
+// When the agent process never came up (conn == nil) this response is the user's
+// only feedback, so the manager's recorded spawn failure goes into the detail:
+// the usual causes (runtime missing, CLI too old, broken install) are
+// actionable, and a bare 503 sends the user to the logs.
+func writeSessionListUnavailable(w http.ResponseWriter, r *http.Request, agentID string, connMissing bool) {
+	if !connMissing {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	if spawnErr := ai.GetACPConnManager().ConsumeLastSpawnError(agentID); spawnErr != nil {
+		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable",
+			map[string]any{"reason": spawnErr.Error()})
+		return
+	}
+	writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+}
+
 // fetchACPSessions retrieves sessions via the ACP session/list RPC or the
 // on-disk scanner fallback. Returns (sessions, nextCursor, ok); if ok is
 // false an error response was written.
@@ -2260,11 +2280,7 @@ func fetchACPSessions(w http.ResponseWriter, r *http.Request, agent *model.Agent
 				"agent", agentID)
 		}
 		if !ai.HasListSessionsFromDisk(agent.Backend) || cursor != "" {
-			if conn == nil {
-				writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
-			} else {
-				writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-			}
+			writeSessionListUnavailable(w, r, agentID, conn == nil)
 			return nil, nil, false
 		}
 	}

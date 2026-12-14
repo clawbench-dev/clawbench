@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import DirBreadcrumb from '@/components/file/DirBreadcrumb.vue'
@@ -642,5 +642,78 @@ describe('DirBreadcrumb — copy path', () => {
 
     expect(event.defaultPrevented).toBe(false)
     expect(readScrollLeft()).toBe(600)
+  })
+})
+
+describe('DirBreadcrumb — 长路径自动滚到末尾', () => {
+  // 复现：ProjectDialog 是固定宽度的窄弹框，路径一层层点深后总宽超过弹框，
+  // 而这条 strip 的横向滚动条被隐藏、视口又永远停在最左边，结果路径尾部
+  // （当前所在目录 + 复制按钮）落在框外看不见。光靠「滚轮能横着滚」不够——
+  // 用户根本想不到去滚。期望：每次 path 变化后视口自动推到最右。
+
+  /** 伪造一个可横向滚动的容器几何（jsdom 不做布局，宽度恒为 0）。 */
+  function setScrollGeometry(el: HTMLElement, initial: number, scrollWidth: number, clientWidth: number) {
+    let scrollLeft = initial
+    Object.defineProperty(el, 'scrollLeft', {
+      configurable: true,
+      get: () => scrollLeft,
+      set: (v: number) => { scrollLeft = v },
+    })
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth })
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth })
+    return () => scrollLeft
+  }
+
+  it('打开时路径已超出弹框，一挂载就滚到最右', async () => {
+    const wrapper = mountPicker({ path: '/home/user/projects/deep/nested/dir' })
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    // mount 同步返回时 onMounted 里的滚动还排在微任务里，此刻伪造几何最稳妥。
+    const readScrollLeft = setScrollGeometry(el, 0, 900, 300)
+    await nextTick()
+    // 900 - 300 = 600，视口右缘正好贴住路径末尾。
+    expect(readScrollLeft()).toBe(600)
+  })
+
+  it('进入更深的子目录后，视口跟到新的末尾', async () => {
+    const wrapper = mountPicker({ path: '/home/user' })
+    await flushPromises()
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    const readScrollLeft = setScrollGeometry(el, 0, 900, 300)
+    await wrapper.setProps({ path: '/home/user/projects/deep/nested/dir' })
+    await flushPromises()
+    expect(readScrollLeft()).toBe(600)
+  })
+
+  it('路径没超出弹框时不乱滚（保持在最左）', async () => {
+    const wrapper = mountPicker({ path: '/home/user' })
+    await flushPromises()
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    // 内容宽度不超过可视宽度，没有可滚动的空间。
+    const readScrollLeft = setScrollGeometry(el, 0, 300, 300)
+    await wrapper.setProps({ path: '/home/user/docs' })
+    await flushPromises()
+    expect(readScrollLeft()).toBe(0)
+  })
+
+  it('用户先把视口停在中间，路径再变深时仍跟到新的末尾', async () => {
+    const wrapper = mountPicker({ path: '/home/user' })
+    await flushPromises()
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    // 初始停在中间（100），证明不是「本来就是 0」才碰巧通过。
+    const readScrollLeft = setScrollGeometry(el, 100, 900, 300)
+    await wrapper.setProps({ path: '/home/user/projects/deep/nested/dir' })
+    await flushPromises()
+    expect(readScrollLeft()).toBe(600)
+  })
+
+  it('路径变浅、不再溢出时，视口回到最左', async () => {
+    const wrapper = mountPicker({ path: '/home/user/projects/deep' })
+    await flushPromises()
+    const el = wrapper.find('.dir-breadcrumb').element as HTMLElement
+    // 伪造「变浅后宽度不再超出可视区」——固定几何即可模拟。
+    const readScrollLeft = setScrollGeometry(el, 600, 300, 300)
+    await wrapper.setProps({ path: '/home/user' })
+    await flushPromises()
+    expect(readScrollLeft()).toBe(0)
   })
 })

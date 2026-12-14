@@ -172,13 +172,13 @@
     />
 
     <!-- File listing + (optional) docked preview pane. When the preview switch
-         is on and a file is open this becomes a draggable split. The axis is
-         decided by the panel's WIDTH alone, for tree / list / grid alike: a
-         wide panel puts the preview on the right (the same left-file /
-         right-content arrangement as the project-history panel), a narrow one
-         keeps the pane below so two cramped columns never show. When preview
-         is off the wrappers are display:contents and the listing fills the
-         panel as before. -->
+         is on and something is previewed this becomes a draggable split. The
+         axis is decided by the panel's WIDTH alone, for tree / list / grid and
+         for a file preview alike: a wide panel puts the pane on the right (the
+         same left-file / right-content arrangement as the project-history
+         panel), a narrow one keeps it below so two cramped columns never
+         show. When preview is off the wrappers are display:contents and the
+         listing fills the panel as before. -->
     <SplitView
       class="fm-split"
       :class="{ 'fm-split--columns': previewColumnSplit }"
@@ -1567,12 +1567,12 @@ function measurePanelWidth() {
 
 function onPanelScaleChange() { measurePanelWidth() }
 
-/** Two columns only while a FILE is previewed and the panel is wide enough for
- *  both readable minimums. Narrow panels stack the pane below; a directory
- *  listing always stays in the bottom pane. View mode plays no part. */
+/** Two columns while the panel is wide enough for both readable minimums,
+ *  whatever the pane shows — a file preview and a directory listing are the
+ *  same pane, so they must sit on the same side. Narrow panels stack it below.
+ *  View mode plays no part. */
 const previewColumnSplit = computed(() =>
-    previewPaneEnabled.value && !previewShowsDir.value
-    && panelWidthDesignPx.value >= PREVIEW_COLUMN_MIN_WIDTH,
+    previewPaneEnabled.value && panelWidthDesignPx.value >= PREVIEW_COLUMN_MIN_WIDTH,
 )
 
 // SplitView names its slots by axis: #top/#bottom stacked, #left/#right side
@@ -4149,6 +4149,21 @@ function scrollSelectedIntoView(path) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* First pane holds the listing AND its resident search dock.
+   SplitView stretches its panes (`align-items: stretch`), which only makes the
+   pane a full-height flex BOX — the slot content inside is still auto-height.
+   Stacked, the pane is full-width so `.file-list-area`'s `flex: 1` gets the
+   leftover height; side by side the pane is a column, and without this rule
+   the listing would size to its own content and push the search dock below
+   the visible area (the pane clips with `overflow: hidden`). Making the pane a
+   definite-height column is what lets the listing scroll and keeps the dock
+   pinned under it — the same arrangement as when the pane is stacked. */
+.fm-split.fm-split--columns > :deep(.split-view__left) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* ── File manager specific ── */

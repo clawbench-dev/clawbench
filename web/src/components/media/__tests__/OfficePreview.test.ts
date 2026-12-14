@@ -2,7 +2,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
+import { readWebFile } from '@/testUtils/readWebFile'
 import OfficePreview from '../OfficePreview.vue'
+import { ref } from 'vue'
 
 // Controllable ResizeObserver so tests can simulate a container resize (which
 // emits no window `resize` event — the splitter-drag / dock-toggle case).
@@ -67,6 +69,25 @@ vi.mock('@/utils/appLog.ts', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+// The real module imports the app store (and its whole chain) at module scope,
+// which this component never touches — only the shared refresh signal matters
+// here, so it is stubbed.
+//
+// The ref MUST come from the same Vue instance the component and the tests use
+// (`import { ref } from 'vue'`), not from a `require('vue')` inside the hoisted
+// block: that resolves to a second copy of Vue, and its refs are invisible to
+// the component's `watch` (verified — the external watcher never fired either).
+// The factory therefore reads the ref through a getter that resolves lazily.
+const refreshTickHolder = vi.hoisted(() => ({ tick: null as any }))
+vi.mock('@/composables/useFileRefresh.ts', () => ({
+  get refreshTick() { return refreshTickHolder.tick },
+}))
+vi.mock('@/composables/useFileRefresh', () => ({
+  get refreshTick() { return refreshTickHolder.tick },
+}))
+refreshTickHolder.tick = ref(0)
+const refreshTick = refreshTickHolder.tick
+
 // Mock vue-office components (they require DOM + heavy deps)
 vi.mock('@vue-office/docx', () => ({
   // Mirrors the real library: the wrapper is a centred flex column and every
@@ -120,6 +141,7 @@ describe('OfficePreview', () => {
     mockDownloadFileByPath.mockClear()
     roCallbacks = []
     pendingRafs = []
+    refreshTick.value = 0
   })
 
   function mountOffice(props = {}) {
@@ -247,6 +269,51 @@ describe('OfficePreview', () => {
     expect(vm.error).toBe('wrapped')
     vm.onError(42)
     expect(vm.error).toBe('42')
+  })
+
+  // @vue-office/excel 解析失败后，x-spreadsheet 自带的假滚动条仍留在 DOM 里
+  // （xs.loadData({}) 不会移除它们）。表格区域已不可见，只剩两条压在报错页上的
+  // 灰条，所以失败态要给 body 挂 has-error 让样式把它们收起来。
+  it('marks the body as errored so the library scrollbars can be hidden', async () => {
+    const wrapper = mountOffice()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('.office-preview-body').classes()).not.toContain('has-error')
+    vm.onError('Corrupted zip ?')
+    await nextTick()
+    expect(wrapper.find('.office-preview-body').classes()).toContain('has-error')
+    vm.reload()
+    await nextTick()
+    expect(wrapper.find('.office-preview-body').classes()).not.toContain('has-error')
+  })
+
+  // 「文档加载失败」页和「文件过大」页是同一类「这个文件在这里看不了」的提示页，
+  // 但历史上按钮各写了一套尺寸：office 的字号 13 / 内边距 6×16，其他页是
+  // 12 / 5×12，同一个错误摆出来按钮胖一圈。钉住三处按钮的几何一致
+  //（jsdom 没有 CSS 引擎，只能做源码契约检查）。
+  it('error-page buttons share the geometry of the too-large page buttons', () => {
+    const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '')
+    const block = (css: string, selector: string) => {
+      const open = stripComments(css).indexOf(selector + ' {')
+      expect(open, `${selector} not found`).toBeGreaterThanOrEqual(0)
+      const end = stripComments(css).indexOf('}', open)
+      return stripComments(css).slice(open, end + 1)
+    }
+    const value = (block: string, prop: string) => {
+      const m = block.match(new RegExp(`${prop}\\s*:\\s*([^;]+);`))
+      return m?.[1]?.trim()
+    }
+
+    const office = readWebFile('src/components/media/OfficePreview.vue')
+    const codeLink = readWebFile('src/assets/code-link-preview.css')
+    const fileViewer = readWebFile('src/components/file/FileViewer.vue')
+
+    for (const prop of ['padding', 'font-size', 'gap']) {
+      const ref = value(block(codeLink, '.code-preview-download-btn'), prop)
+      expect(ref, `reference .code-preview-download-btn ${prop}`).toBeTruthy()
+      expect(value(block(office, '.office-retry-btn'), prop)).toBe(ref)
+      expect(value(block(office, '.office-download-btn'), prop)).toBe(ref)
+      expect(value(block(fileViewer, '.download-btn'), prop)).toBe(ref)
+    }
   })
 
   describe('reload', () => {
@@ -377,6 +444,49 @@ describe('OfficePreview', () => {
       await wrapper.setProps({ file: { name: 'report2.docx', path: 'other/report2.docx', isOffice: true } })
       await nextTick()
       expect(wrapper.vm.loading).toBe(true)
+    })
+  })
+
+  describe('refresh signal', () => {
+    // An Office preview renders from its URL, not from `content`, so
+    // refreshCurrentFile cannot update it: the bytes are binary. The shared
+    // refreshTick is the only thing that reaches this surface, and it has to
+    // re-fetch the document or the preview keeps showing stale slides.
+    it('re-fetches the document when a refresh completes', async () => {
+      const wrapper = mountOffice({ file: { name: 'deck.pptx', path: 'deck.pptx', isOffice: true } })
+      // The `t=` query is the cache-buster the viewer fetches from, so it is the
+      // observable that actually decides whether new bytes arrive.
+      const stamp = () => (wrapper.vm as any).mediaTimestamp
+      const before = stamp()
+
+      refreshTick.value += 1
+      await nextTick()
+
+      expect(stamp()).not.toBe(before)
+      wrapper.unmount()
+    })
+
+    it('clears a previous load error so the retry is visible', async () => {
+      const wrapper = mountOffice()
+      ;(wrapper.vm as any).onError('boom')
+      await nextTick()
+      expect(wrapper.find('.office-error-overlay').exists()).toBe(true)
+
+      refreshTick.value += 1
+      await nextTick()
+
+      expect(wrapper.find('.office-error-overlay').exists()).toBe(false)
+      expect(wrapper.vm.loading).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('does not touch the tick itself, which would loop', async () => {
+      const wrapper = mountOffice()
+      const before = refreshTick.value
+      ;(wrapper.vm as any).reload()
+      await nextTick()
+      expect(refreshTick.value).toBe(before)
+      wrapper.unmount()
     })
   })
 

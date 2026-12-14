@@ -834,6 +834,18 @@ watch(
 const htmlPreviewTimestamp = ref(Date.now())
 
 /**
+ * The (path, content) pair this preview was last reloaded for.
+ *
+ * Same reason as the full-screen viewer: the watcher below fires whenever the
+ * target object is replaced — including a refresh that changed nothing — and
+ * every bump is a FULL reload of the previewed document. Reloading for
+ * identical bytes costs a re-parse, a script re-run and a re-layout of the
+ * card for no visible change. The deliberate "re-run even a no-op refresh"
+ * case is the refresh BUTTON, handled by the refreshTick watcher below.
+ */
+let lastHtmlTarget: { path: string; content: string | null } | null = null
+
+/**
  * Element inspect mode for the rendered HTML body.
  *
  * The toggle lives in the shared tool row; the body (this component's child)
@@ -849,9 +861,24 @@ watch(
     props.preview.fileContent.value?.content,
   ],
   () => {
-    htmlPreviewTimestamp.value = Date.now()
+    const path = props.preview.target.value?.filePath || ''
+    const content = props.preview.fileContent.value?.content ?? null
+    const prev = lastHtmlTarget
+    lastHtmlTarget = { path, content }
+    // Only a genuine change of target or bytes needs the document re-run. The
+    // inspector still resets on every pass: a reload replaces the document it
+    // was pointing into.
+    if (!prev || prev.path !== path || prev.content !== content) {
+      htmlPreviewTimestamp.value = Date.now()
+    }
     htmlInspectActive.value = false
-  }
+  },
+  // `immediate` so the state the card MOUNTS with is recorded as already
+  // handled: the frame's initial URL was built from it, so the first later pass
+  // must be able to tell "nothing changed" from "this is the first thing I see"
+  // — without it every mount left `lastHtmlTarget` null and the first refresh
+  // reloaded the document regardless of its bytes.
+  { immediate: true },
 )
 
 watch(isRenderedView, (rendered) => {

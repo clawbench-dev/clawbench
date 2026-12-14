@@ -32,7 +32,7 @@
     <div
       ref="bodyRef"
       class="office-preview-body"
-      :class="{ 'is-table': isExcelTable }"
+      :class="{ 'is-table': isExcelTable, 'has-error': !!error }"
       :data-file-path="file?.path || ''"
       @touchstart.passive="onTouchStart"
       @touchmove="onTouchMove"
@@ -86,6 +86,7 @@ import ExcelTableBody from '@/components/media/ExcelTableBody.vue'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download.ts'
+import { refreshTick } from '@/composables/useFileRefresh.ts'
 import { appLog } from '@/utils/appLog.ts'
 
 // Static imports — components must be available at mount time to avoid dead-lock
@@ -455,6 +456,24 @@ function reload() {
   mediaTimestamp.value = Date.now()
 }
 
+// Re-fetch when a refresh lands (the header's refresh button, an fsnotify
+// file_change, or a chat-driven edit).
+//
+// A document renders from its URL, not from `content`, so refreshCurrentFile
+// finds nothing to update for it: the bytes are binary and the store's content
+// stays null. `refreshTick` is bumped by EVERY completed refresh for exactly
+// this class of surface. No loop: reload() only touches mediaTimestamp, never
+// the tick.
+watch(refreshTick, (tick, prev) => {
+  // A file switch legitimately bumps the tick on the way in; reloading there
+  // would throw away a document that is already fetching the right bytes.
+  if (tick === prev) return
+  reload()
+  // New document, new mount-time geometry.
+  lastFitWidth = -1
+  resetDocxFit()
+})
+
 function handleDownload() {
   downloadFileByPath(props.file.path, props.file?.name)
 }
@@ -659,6 +678,15 @@ defineExpose({
   display: none !important;
 }
 
+/* 解析失败时库里那对假滚动条要收起来。@vue-office/excel 的表格是 x-spreadsheet
+   画的，它自带一对「假滚动条」（.x-spreadsheet-scrollbar，position: absolute，
+   渲染时量取 view 尺寸来定长），失败后 xs.loadData({}) 并不会把它们移除。表格区域
+   此时已经不可见，只剩两条 1px 宽的滚动槽 —— 套上全局的 10px 滚动条样式后就成了
+   一条压在内容上的灰条（右下各一条）。这是报错页，没有可滚的内容。 */
+.office-preview-body.has-error :deep(.x-spreadsheet-scrollbar) {
+  display: none !important;
+}
+
 /* PPT overrides: wrapper fills container, slides full width, no extra spacing.
    The slide wrapper and the three scaled layers get their pixel width/height
    from the library (and are re-fitted on container resize in script); forcing
@@ -742,19 +770,24 @@ defineExpose({
   gap: var(--space-5);
 }
 
+/* 与「文件过大」等其它错误页的下载按钮用同一套尺寸（FileViewer 的
+   .download-btn / CodeLinkPreview 的 .code-preview-download-btn）：同一类
+   「这个文件在这里看不了」的提示页，按钮不该因为来源不同而胖一圈。重试是
+   次要动作，跟下载同高同字号，只换成描边样式。 */
 .office-retry-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-3) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-6);
   background: transparent;
   color: var(--text-secondary);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  line-height: 1;
   cursor: pointer;
-  gap: var(--space-3);
+  gap: var(--space-2);
   transition: all var(--duration-base);
 }
 
@@ -769,16 +802,17 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-3) var(--space-7);
+  padding: calc(5 * var(--dp)) var(--space-6);
   background: var(--accent-color);
   color: #fff;
   border: none;
   border-radius: var(--radius-lg);
   text-decoration: none;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  line-height: 1;
   cursor: pointer;
-  gap: var(--space-3);
+  gap: var(--space-2);
   transition: filter var(--duration-base);
 }
 

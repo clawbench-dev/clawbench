@@ -38,8 +38,11 @@
 
     <!-- Region 2: Toolbar (ResizeObserver target) -->
     <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu">
-      <!-- Refresh button — first in the toolbar, and the last to collapse. -->
-      <RefreshButton v-if="hasTextContent && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
+      <!-- Refresh button — first in the toolbar, and the last to collapse.
+           Office binaries carry no `content` (they are rendered from their raw
+           URL), so they are admitted by type: the reload they need re-fetches
+           the document rather than text. -->
+      <RefreshButton v-if="(hasTextContent || isOfficeFile) && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
       </RefreshButton>
 
       <!-- Collapse / restore the chat pane used to live here. It is now the
@@ -407,6 +410,11 @@ const isEditable = computed(() => {
     return true
 })
 const hasToc = computed(() => fileSupportsToc(props.file, effectiveViewMode.value))
+
+// Office documents render from their raw URL (Word/Excel/PowerPoint), so they
+// have no text `content` and `hasTextContent` excludes them. They still need a
+// refresh: the file on disk can be rewritten at any time.
+const isOfficeFile = computed(() => Boolean(props.file?.isOffice))
 
 // Visual markdown editing: only for a real markdown file with loaded text, and
 // only while not already editing (the edit toggle owns the exit flow then).

@@ -153,18 +153,46 @@ func (c *ACPConn) collectCrashDiagnostics() crashDiagnostics {
 
 	// Extract stderr from the strings.Builder
 	c.mu.Lock()
-	if c.cmd != nil {
-		if sb, ok := c.cmd.Stderr.(*strings.Builder); ok {
-			stderr := sb.String()
-			if len(stderr) > 2048 {
-				stderr = "..." + stderr[len(stderr)-2048:]
-			}
-			diag.StderrTail = stderr
-		}
-	}
+	diag.StderrTail = stderrTailOf(c.cmd)
 	c.mu.Unlock()
 
 	return diag
+}
+
+// stderrTailLimit bounds how much of a child's stderr is quoted back in an
+// error or log line. A CLI that refuses to start usually says why in one short
+// line ("requires Node.js vX"), but it sometimes prints a banner or a stack
+// trace first, so the whole buffer is kept and only its newest
+// stderrTailLimit bytes are quoted — the end is where the reason is.
+const stderrTailLimit = 2048
+
+// stderrTailOf returns the tail of cmd's captured stderr, or "" when the
+// child's stderr is not backed by the strings.Builder spawnLocked installs.
+//
+// Both the dead-process log and the failed-Initialize error read it through
+// here so the two reports can never drift apart: an agent that exits during
+// the handshake never reaches watchProcessDeath's "process died" log (the
+// watch goroutine starts after a successful Initialize), so without this the
+// child's own explanation would be collected and thrown away.
+//
+// No lock is needed around cmd.Stderr: spawnLocked assigns the builder before
+// cmd.Start, and the bytes in it are written by the child's own process (or by
+// os/exec's copy goroutine when the writer is not an *os.File), never by Go
+// code racing this read. Callers that compare it across goroutines do so under
+// their own lock.
+func stderrTailOf(cmd *exec.Cmd) string {
+	if cmd == nil {
+		return ""
+	}
+	sb, ok := cmd.Stderr.(*strings.Builder)
+	if !ok {
+		return ""
+	}
+	stderr := strings.TrimSpace(sb.String())
+	if len(stderr) > stderrTailLimit {
+		stderr = "..." + stderr[len(stderr)-stderrTailLimit:]
+	}
+	return stderr
 }
 
 // waitProcessExitOnce calls cmd.Process.Wait() exactly once (via cmdWaitOnce)
