@@ -27,6 +27,7 @@ import type {
   MemoryScope,
   RunNowResult,
   SelfImproveStatus,
+  SessionSummary,
   SkillHistory,
   Suggestion,
   SuggestionStatus,
@@ -50,6 +51,17 @@ const MEMORY_REVERT_TIMEOUT_MS = 30_000
  * (202), so this only has to cover the usual network margin.
  */
 const RUN_TIMEOUT_MS = 30_000
+/**
+ * Summarizing one conversation is a single model call made while the user
+ * waits on the chat Action Bar, so the wait is honest but bounded: the same
+ * order as one session inside a nightly pass, with room for a slow provider.
+ *
+ * Deliberately shorter than the server's own `max_duration` bound: if the
+ * model is that slow the user gets an answer now rather than a spinner, and the
+ * server's pass keeps running to completion on its own (its result still lands
+ * in the queue, and the dock badge picks it up).
+ */
+const SESSION_SUMMARY_TIMEOUT_MS = 180_000
 /** How often the manual-run watcher asks the server whether the pass ended. */
 const RUN_POLL_MS = 2_000
 /** Gap before the watcher's FIRST status read; see `watchRun`. */
@@ -315,6 +327,34 @@ export async function runNow(): Promise<RunNowResult> {
   } catch (e) {
     manualRunning.value = false
     throw e
+  }
+}
+
+/**
+ * Summarize ONE conversation on demand — the chat Action Bar's「总结经验」.
+ *
+ * Unlike `runNow` this is synchronous on the server (one session = one model
+ * call), so there is nothing to watch: the promise resolves with what that one
+ * pass produced. The badge is refreshed before resolving, because the count
+ * changing is the only visible sign that anything happened.
+ *
+ * Failures arrive as a `msgKey` on the error (the server localises its `error`
+ * field too, but its Accept-Language is not necessarily the interface locale) —
+ * the caller maps the key to its own copy. See the chat input bar's
+ * `summarizeErrorText`.
+ */
+export async function summarizeSession(sessionId: string): Promise<SessionSummary> {
+  const result = await apiPost<SessionSummary>(
+    `/api/self-improve/sessions/${encodeURIComponent(sessionId)}/summary`,
+    { projectPath: projectRoot },
+    { timeoutMs: SESSION_SUMMARY_TIMEOUT_MS },
+  )
+  await refreshStatus()
+  return {
+    suggestions: result?.suggestions ?? 0,
+    skills: result?.skills ?? 0,
+    memory: result?.memory ?? 0,
+    confirmed: result?.confirmed ?? 0,
   }
 }
 

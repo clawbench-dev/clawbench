@@ -203,6 +203,21 @@ export interface RunNowResult {
   added: number
 }
 
+/**
+ * Result of summarizing ONE conversation (the chat Action Bar's 「总结经验」).
+ *
+ * `suggestions` counts what entered the review queue; `confirmed` counts
+ * memories that were restated (metadata only, no new card). 0/0 is the honest
+ * "this conversation taught nothing new" — the server answers 409 with its own
+ * sentence when there was nothing to read at all.
+ */
+export interface SessionSummary {
+  suggestions: number
+  skills: number
+  memory: number
+  confirmed: number
+}
+
 export interface HistoryVersion {
   id: string
   at: string

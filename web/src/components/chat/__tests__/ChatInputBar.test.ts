@@ -13,7 +13,7 @@ import { createI18n } from 'vue-i18n'
 import ChatInputBar from '../ChatInputBar.vue'
 import ChatStopMenu from '../ChatStopMenu.vue'
 import ScheduleSendPopover from '../ScheduleSendPopover.vue'
-import { apiGet } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { _setPlatformForTest, _resetPlatformForTest } from '@/composables/usePlatformDetect'
 import { localConfig } from '@/composables/useSettingsConfig'
 import enLocale from '@/i18n/locales/en'
@@ -35,6 +35,9 @@ vi.mock('@/composables/usePlatformDetect', async (importOriginal) => ({
 
 vi.mock('@/utils/api', () => ({
   apiGet: vi.fn().mockResolvedValue(undefined),
+  apiPost: vi.fn().mockResolvedValue({}),
+  apiPatch: vi.fn().mockResolvedValue({}),
+  apiDelete: vi.fn().mockResolvedValue({}),
 }))
 
 const i18n = createI18n({
@@ -5240,4 +5243,142 @@ describe('ChatInputBar', () => {
     })
   })
 
+  // ── 总结经验 (summarize this conversation) ──────────────────────────────────
+  //
+  // The button is gated on the feature being able to run at all: an action that
+  // can only fail has no place on the everyday row (the dock TAB keeps its
+  // "not enabled, go to settings" banner — different surface, different job).
+  describe('ChatInputBar — 总结经验', () => {
+    // The component reads the module-level self-improvement store, which owns the
+    // only copy of the switch/model state. Drive it through the real store so the
+    // gating rule is exercised as shipped, not as a mocked boolean.
+    //
+    // That store is a module singleton (`status`, `statusLoaded`, `projectRoot`,
+    // `inFlight`), so every case here resets it first — otherwise a case that
+    // runs while a previous `refreshStatus()` is still in flight joins THAT
+    // in-flight promise and asserts against another case's answer.
+    let si: typeof import('@/plugins/selfimprove/store')
+    beforeEach(async () => {
+      si = await import('@/plugins/selfimprove/store')
+      si._resetSelfImproveStore()
+    })
+
+    it('hides the button when the feature is off or no model is bound', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+
+      // Disabled.
+      apiMock.mockResolvedValue({ enabled: false, modelConfigured: true })
+      await si.refreshStatus()
+      let wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+      wrapper.unmount()
+
+      // Enabled but nothing to call it with.
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: false })
+      await si.refreshStatus()
+      wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+      wrapper.unmount()
+
+      // Able to run: visible.
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('is disabled without a session but stays visible', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      const wrapper = mountBar({ currentSessionId: '' })
+      const btn = wrapper.find('[data-action="summarize-session"]')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('disabled')).toBeDefined()
+    })
+
+    it('summarizes the CURRENT session and reports the count without navigating', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+
+      const postMock = vi.fn().mockResolvedValue({ suggestions: 2, skills: 1, memory: 1, confirmed: 0 })
+      vi.mocked(apiPost).mockImplementation(postMock as never)
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-42' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(postMock).toHaveBeenCalledTimes(1)
+      expect(postMock.mock.calls[0][0]).toBe('/api/self-improve/sessions/sess-42/summary')
+      // The scope rides along as `projectPath`. The SERVER ignores it (it reads
+      // the owning project off the session row), but every other self-improve
+      // endpoint takes the scope this way and dropping it here would silently
+      // make this call the odd one out.
+      expect(postMock.mock.calls[0][1]).toMatchObject({ projectPath: expect.any(String) })
+      // The toast is the only feedback — the button deliberately does not
+      // switch tabs, so this is where the count has to show up. This file's
+      // i18n table has no entry for it, so the message stays an i18n key; what
+      // the assertion must pin is WHICH message was chosen (the counted one,
+      // not "nothing new").
+      expect(mockToastShow).toHaveBeenCalled()
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('chat.actions.summarizeAdded')
+      expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'success' })
+      // Nothing navigated away from the conversation.
+      expect(wrapper.emitted('open-session-tab')).toBeUndefined()
+    })
+
+    it('picks its own wording from the server msgKey instead of echoing the server text', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      // The server localizes too, but its Accept-Language is not necessarily the
+      // one the interface is showing: what it ships must NOT be printed as-is.
+      vi.mocked(apiPost).mockRejectedValue(
+        Object.assign(new Error('这段对话还没有可总结的内容'), { msgKey: 'SelfImproveNothingToSummarize' }),
+      )
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-43' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('selfImprove.summarize.nothing')
+      expect(String(mockToastShow.mock.calls[0][0])).not.toContain('这段对话还没有')
+      // The button must be usable again after a refusal.
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('falls back to the server sentence when the failure carries no msgKey', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      // A dropped connection / a proxy error page: nothing classified to key off.
+      vi.mocked(apiPost).mockRejectedValue(new Error('Failed to fetch'))
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-44' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('Failed to fetch')
+    })
+
+    // statusLoaded is part of the gate: `status` starts at DEFAULT_STATUS with
+    // `enabled: false`, so gating on `enabled` alone would leave the button out
+    // of the first paint on a page where the feature IS on, and then pop it in.
+    // Before any status has landed the button stays hidden — the direction that
+    // cannot offer an action with nothing behind it.
+    it('stays hidden until the status has actually landed', async () => {
+      // No refreshStatus() here: the store is at its default, unloaded state.
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      await flushPromises()
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(true)
+    })
+  })
 })

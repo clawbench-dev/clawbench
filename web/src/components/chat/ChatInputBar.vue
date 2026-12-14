@@ -70,6 +70,26 @@
       </button>
       <RefreshButton v-if="currentSessionId" data-action="refresh-session" class="chat-action-btn" :loading="refreshingSession" :title="t('chat.actions.actionRefresh')" @click="$emit('refresh-session')">
       </RefreshButton>
+      <!-- 总结经验 (summarize this conversation through the self-improvement
+           loop). Hidden entirely when the feature is off or no model is bound:
+           unlike the dock tab — which stays visible with a "not enabled, go to
+           settings" banner — this is an action, and an action that can only
+           fail has no business sitting on the everyday row.
+
+           Allowed while the session is running: the pass reads the messages
+           already stored, so a reply still streaming is simply not part of it.
+
+           It does NOT page through this project's archived sessions — that is
+           「现在处理一遍」 in the self-improvement panel, a different question. -->
+      <button v-if="showSummarizeBtn" class="chat-action-btn summarize-btn"
+        data-action="summarize-session"
+        :disabled="!currentSessionId || summarizing"
+        @click="summarizeCurrentSession"
+        :title="currentSessionId ? t('chat.actions.summarizeSession') : t('chat.actions.summarizeNoSession')"
+        :aria-label="t('chat.actions.summarizeSession')">
+        <LoadingIndicator v-if="summarizing" size="sm" inline />
+        <Lightbulb v-else :size="14" />
+      </button>
       <!-- Share and ACP sync are the two least-used actions here, so they sit at
            the tail: in menu mode these are the first to drop into the overflow
            menu when the row runs out of width. -->
@@ -420,7 +440,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -464,6 +484,7 @@ import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
+import { useSelfImprove, summarizeSession, setSelfImproveProjectRoot } from '@/plugins/selfimprove/store'
 import { useChatContext } from '@/composables/useChatContext'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
 import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
@@ -493,6 +514,83 @@ function toggleAutoSpeechWithToast() {
   )
 }
 const { uploadAndAttach, pendingFiles, removeFile } = useFileUpload()
+
+// ── 总结经验 (self-improvement, on demand) ──────────────────────────────────
+// The button is an ACTION, not an entry point: it only exists when the feature
+// could actually run (switch on, model bound). The dock tab keeps its
+// "not enabled, go to settings" banner — that surface is how the user
+// discovers and fixes the setting; here it would just be a dead button in the
+// way of the everyday row.
+const si = useSelfImprove()
+// The project root scopes the request (`project_path=`). The panel normally
+// owns that, but the summary must also work when the panel has never been
+// opened — and the project can be switched here while it stays closed.
+watch(() => store.state.projectRoot, (root) => setSelfImproveProjectRoot(root || ''), { immediate: true })
+// `statusLoaded` is part of the condition, not a nicety: `status` starts at
+// DEFAULT_STATUS (`enabled: false`), so gating on `enabled` alone would hide
+// the button on the first paint of a page where the feature IS on and then pop
+// it in when the status lands. "We have an answer and it says on" is the only
+// state that may show the button; "no answer yet" reads as off, which is the
+// direction that cannot surprise anyone by offering an action with nothing
+// behind it.
+const showSummarizeBtn = computed(
+  () => si.statusLoaded.value && si.status.value.enabled && si.status.value.modelConfigured,
+)
+// One summary at a time. The server refuses a second pass while one is in
+// flight anyway; disabling here keeps that from being a click that errors.
+const summarizing = ref(false)
+
+/**
+ * Run the self-improvement loop over THIS conversation.
+ *
+ * The button never navigates: you pressed it to record what this conversation
+ * taught, not to walk away from it. The result is a toast (and the dock badge
+ * moving); reviewing stays where it always was.
+ */
+async function summarizeCurrentSession() {
+  const sid = props.currentSessionId
+  if (!sid || summarizing.value) return
+  summarizing.value = true
+  try {
+    const res = await summarizeSession(sid)
+    if (res.suggestions > 0) {
+      toast.show(t('chat.actions.summarizeAdded', { n: res.suggestions }), { icon: 'success', type: 'success' })
+    } else {
+      toast.show(t('chat.actions.summarizeNone'), { icon: 'info', type: 'info' })
+    }
+  } catch (e) {
+    // The server classifies the refusal and returns a msgKey; the wording is
+    // ours, because the server's Accept-Language is not necessarily the one the
+    // interface is showing (a Chinese client on an English UI would otherwise
+    // get a Chinese toast). The server's own sentence is the fallback for a
+    // failure this switch does not know about.
+    toast.show(summarizeErrorText(e, t), { icon: 'warning', type: 'error' })
+  } finally {
+    summarizing.value = false
+  }
+}
+
+/**
+ * Turn one summary failure into a sentence in the interface language.
+ *
+ * Keyed by msgKey (the server and the client agree on those identifiers); a
+ * failure with no key — a dropped connection, a proxy's HTML — keeps the
+ * generic line and, when the server did say something, that sentence.
+ */
+function summarizeErrorText(e) {
+  const err = e
+  const key = err?.msgKey
+  if (key === 'SelfImproveBusy') return t('selfImprove.summarize.busy')
+  if (key === 'SelfImproveNoSessionSource') return t('selfImprove.summarize.noSource')
+  if (key === 'SelfImproveNoModel') return t('selfImprove.summarize.noModel')
+  if (key === 'SelfImproveNothingToSummarize') return t('selfImprove.summarize.nothing')
+  if (key === 'SelfImproveDisabled') return t('feature.disabled')
+  if (key === 'SelfImproveSummaryFailed') {
+    return t('selfImprove.summarize.failed', { error: err?.message || '' })
+  }
+  if (err?.message) return err.message
+  return t('selfImprove.summarize.generic')
+}
 
 // isACP: true when the current agent supports ACP (has acpCommand). This is the
 // ONE gate for every ACP-only affordance here — mode chips, the sync button and

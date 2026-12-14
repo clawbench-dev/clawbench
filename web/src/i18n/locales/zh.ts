@@ -1205,6 +1205,12 @@ export default {
       actionJump: '跳转到消息',
       actionSync: '同步到 ACP 客户端',
       actionRefresh: '刷新会话',
+      // 总结经验：把这一段对话交给自我提升流程（只产出待审建议，不改任何技能
+      // 文件）。按钮只在功能开着且有模型时出现。
+      summarizeSession: '总结经验：把这段对话里值得长期留下的东西挑出来',
+      summarizeNoSession: '没有会话可总结',
+      summarizeAdded: '这次挑出 {n} 条建议，在「自我提升」里审阅',
+      summarizeNone: '这段对话没有值得新记的东西',
     },
     sessionInfo: {
       default: '默认',
@@ -2157,6 +2163,17 @@ export default {
     evidence: {
       sessionDeleted: '会话已删除',
       openSession: '打开会话',
+    },
+    // 聊天 ActionBar 的「总结经验」失败时按服务端 msgKey 取文案——服务端那句
+    // 已经本地化了，但它的中文/英文可能不是这个应用的语言（比如服务端判定
+    // Accept-Language 与界面 locale 不一致），所以前端自己有一份。
+    summarize: {
+      busy: '正在整理中，等这一轮结束再来总结这一段。',
+      noSource: '会话存储未就绪，暂时无法总结这段对话。',
+      noModel: '没有可用的模型——请在设置里绑定共享摘要模型，或为自我提升单独指定。',
+      nothing: '这段对话还没有可总结的内容。',
+      failed: '总结失败：{error}',
+      generic: '总结失败，请稍后重试。',
     },
     run: {
       button: '现在处理一遍',

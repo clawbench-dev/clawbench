@@ -1203,6 +1203,13 @@ export default {
       actionJump: 'Jump to message',
       actionSync: 'Sync to ACP client',
       actionRefresh: 'Reload session',
+      // Summarize: hand this conversation to the self-improvement loop (it only
+      // queues suggestions for review, it never edits a skill file). The button
+      // appears only when the feature is on and a model is bound.
+      summarizeSession: 'Summarize: keep what this conversation is worth remembering',
+      summarizeNoSession: 'No conversation to summarize',
+      summarizeAdded: '{n} suggestion(s) this time — review them in Self-improvement',
+      summarizeNone: 'Nothing new worth keeping from this conversation',
     },
     sessionInfo: {
       default: 'Default',
@@ -2140,6 +2147,17 @@ export default {
     evidence: {
       sessionDeleted: 'Session deleted',
       openSession: 'Open session',
+    },
+    // The chat Action Bar's 「总结经验」 maps the server's msgKey to its own
+    // copy: the server localizes too, but its Accept-Language may not match the
+    // interface locale, so the client keeps its own wording as well.
+    summarize: {
+      busy: 'A pass is already running — summarize again when it finishes.',
+      noSource: 'The session store is not ready, so this conversation cannot be summarized.',
+      noModel: 'No model is available — bind the shared summary model in settings, or pick one for self-improvement.',
+      nothing: 'This conversation has nothing to summarize yet.',
+      failed: 'Could not summarize: {error}',
+      generic: 'Could not summarize, please try again later.',
     },
     run: {
       button: 'Run now',
