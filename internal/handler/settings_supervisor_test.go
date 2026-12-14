@@ -200,11 +200,11 @@ func ppidOf(pid int) (int, bool) {
 		return 0, false
 	}
 	s := string(data)
-	close := strings.LastIndexByte(s, ')')
-	if close < 0 || close+2 >= len(s) {
+	paren := strings.LastIndexByte(s, ')')
+	if paren < 0 || paren+2 >= len(s) {
 		return 0, false
 	}
-	fields := strings.Fields(s[close+2:])
+	fields := strings.Fields(s[paren+2:])
 	if len(fields) < 2 {
 		return 0, false
 	}

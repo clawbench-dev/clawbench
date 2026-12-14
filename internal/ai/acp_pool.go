@@ -483,7 +483,7 @@ func (m *ACPConnManager) collectIdleConns() (toClose []idleEntry, aliveCount int
 		}
 		toClose = append(toClose, idleEntry{sid: sid, lastActivity: lastActivity})
 	}
-	return
+	return toClose, aliveCount
 }
 
 // killIdleConns re-checks and kills the given idle connection candidates.
