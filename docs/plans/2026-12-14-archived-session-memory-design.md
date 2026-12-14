@@ -84,8 +84,9 @@
 
 **跳过**：群聊、群成员、定时任务会话。那些不是用户和助手的对话，学不出东西。
 
-> **软删除是另一项工作，本方案只读它、不实现它。**
-> 开始实现前先确认软删除已经合入；实现时以它落地的字段为准（比如 `deleted_at` / `deleted`），只需要一个查询能力：**拿到“已软删除、还没被清理”的单聊会话列表，带会话 id、项目 id、删除时间、消息内容**。字段名不同只改读取层，不影响后面的流程。
+> **软删除已经落地（2026-12-14 合入本地主线），本方案只读它、不实现它。**
+> 实际字段：`chat_sessions.archived = 1` 同时表示归档和删除，`deleted_at` 区分两者——`NULL` 是归档（永久保留），非空是软删除（按 `session.deleted_retention_days` 到期物理清理）。
+> 读取只需要一条查询：**单聊 + `archived = 1`**，带上 `deleted_at` 用来排序。字段名不同只改读取层，不影响后面的流程。
 > 软删除会话在界面上已经看不见了，但它还是用户的数据，处理时的隐私规则完全一样。
 
 ### 5.2 顺序与跳过
@@ -543,7 +544,7 @@ self-improve/history/memory/
 
 **第一版**
 
-1. 归档 / 软删除会话读取器 + 处理进度（依赖软删除先落地）。
+1. 归档 / 软删除会话读取器 + 处理进度（软删除已合入）。
 2. 一次调用同时产出记忆和技能建议。
 3. 记忆的存储、注入（两个拼接点）、历史与回退、敏感内容过滤。
 4. 记忆的确认（自动）、修订、降权标记、归档（手动 + 容量满），以及每周体检的提示。
@@ -586,3 +587,136 @@ self-improve/history/memory/
 - 接口：记忆列表只返回当前项目 + 全局；改/删只影响对应条目。
 - 调度：单会话失败不影响后续、每晚上限生效。
 - E2E：造一个归档会话 → 跑一次 → 看到记忆和技能两类建议 → 采纳 → 应用 → 会话提示词里能看到记忆 → 手动改一条记忆 → 下一轮提示词跟着变。
+
+---
+
+## 18. 落地设计（实现层）
+
+> 这一节是给实现用的：文件、函数、接口、查询、接线点、分工和验收。前面的章节说“做什么”，这一节说“改哪里”。
+
+### 18.1 数据从哪来
+
+软删除已合入：`chat_sessions.archived = 1` 同时表示归档和删除，`deleted_at` 区分两者。
+
+```sql
+-- 待处理的会话：单聊 + 已归档或已软删除
+SELECT id, project_id, updated_at, deleted_at
+FROM chat_sessions
+WHERE session_type = 'chat' AND archived = 1
+ORDER BY COALESCE(deleted_at, updated_at) ASC
+LIMIT ?;
+```
+
+- `deleted_at IS NULL` → 归档（永久保留）；
+- `deleted_at` 非空 → 软删除，按 `session.deleted_retention_days` 到期物理清理。
+
+消息：
+
+```sql
+SELECT id, role, content, agent_id, created_at
+FROM chat_history
+WHERE session_id = ? AND streaming = 0
+ORDER BY id ASC;
+```
+
+- `role = 'user'`：`content` 是纯文本；
+- `role = 'assistant'`：`content` 是 `{"blocks":[...]}`，取 `type=text` 的正文，`type=tool_use` 只留 `name` 和 `status`。
+
+### 18.2 包内结构
+
+`internal/selfimprove/` 新增：
+
+| 文件 | 职责 |
+|------|------|
+| `source.go` | 定义 `SessionSource` 接口 + 选材/读取的数据结构（不直接碰数据库） |
+| `progress.go` | 每个会话处理到哪：读、写、列出待处理 |
+| `memory.go` | 记忆条目结构、主题匹配、注入文本渲染、修订/归档规则 |
+| `memory_store.go` | 记忆文件读写、原子替换、快照 |
+| `metabolism.go` | 确认、降权标记、容量淘汰推荐、每周体检 |
+
+`internal/plugin/selfimprove/source.go` 新增：`SessionSource` 的真实实现（这里可以 import `internal/store`），在插件初始化时注入给 manager。这样核心包的单测仍然不需要数据库。
+
+接口：
+
+```go
+type SessionSource interface {
+    ListPending(projectID int64, limit int) ([]SourceSession, error)
+    ReadMessages(sessionID string) ([]SourceMessage, error)
+}
+
+type SourceSession struct {
+    ID        string
+    ProjectID int64
+    ArchivedAt time.Time // COALESCE(deleted_at, updated_at)
+    Deleted   bool
+}
+```
+
+改：
+
+| 文件 | 改什么 |
+|------|--------|
+| `runner.go` | `AnalyzeProject` → `AnalyzeSession(ctx, src, session)`；提示词输出 `items`，含 `type: skill|memory` 与 `action: add|revise|merge` |
+| `manager.go` | `RunNow` 改成遍历待处理会话（每晚上限），逐个调 `AnalyzeSession`，写进度和 `state.json` |
+| `types.go` | 建议加 `Type` / `Action`；新增 `MemoryEntry` |
+| `apply.go` | 应用时按类型分流：技能走原逻辑，记忆走 `memory_store` |
+| `drafts.go` | 删除（不再按轮记草稿）；旧草稿文件不迁移 |
+| `history.go` | 记忆快照复用同一套目录与 diff |
+
+### 18.3 服务层接线
+
+| 文件 | 改什么 |
+|------|--------|
+| `internal/service/memory_prompt.go`（新增） | `AppendMemorySection(prompt, projectPath string) string`：读全局 + 本项目记忆，渲染成一段，带上限 |
+| `internal/service/chat_request.go` | `resolveAgentConfig` 里、`AppendSkillsSection` 之后调用一次（单聊和群聊都覆盖） |
+| `internal/service/scheduler.go` | 定时任务拼提示词处调用一次 |
+| `internal/service/session_executor.go` | 删掉 `selfimprove.RecordTurn(...)` 调用 |
+
+注意：注入函数要容错——记忆文件读失败、格式坏了，返回原提示词，不能让一轮对话起不来。
+
+### 18.4 HTTP、配置与文档
+
+| 位置 | 改什么 |
+|------|--------|
+| `internal/plugin/selfimprove/routes.go` | 新增 `GET /api/self-improve/memory`、`PATCH/DELETE /api/self-improve/memory/{id}`；`POST /run` 语义改为“处理当前项目的待处理会话” |
+| `internal/api/openapi.yaml` | 同步上面三个端点（字段名从 handler 抄，不望文生义） |
+| `internal/model/config.go` | 删 `MinDrafts`、`AllowEditAgentsMD`；`MaxInputTokens` 改为单会话上限；新增 `MaxSessionsPerRun`、`MemoryInjectEnabled`、`MemoryInjectLimit`、`MemoryMaxEntries`、`MemoryCheckupDays` |
+| `internal/plugin/config/selfimprove.go` | 默认值：20 / true / 1500 / 100 / 7 |
+| `internal/handler/settings.go` | `configSelfImprove` 字段同步，设置页才能读写 |
+| `docs/user-guide/configuration.md` | 配置表同步（删两个、加四个、改一个语义） |
+
+### 18.5 前端
+
+| 位置 | 改什么 |
+|------|--------|
+| `web/src/plugins/selfimprove/types.ts` | `Suggestion` 加 `type` / `action`；新增 `MemoryEntry` |
+| `web/src/plugins/selfimprove/store.ts` | 记忆列表/改/删；`runNow`；运行中状态 |
+| `web/src/components/selfimprove/SelfImprovePanel.vue` | 第五个胶囊「记忆」、类型徽标、动作类型、筛选、依据展开、体检入口、「现在处理一遍」 |
+| `web/src/components/settings/SelfImproveSetting.vue` | 删两个配置项、加四个、改一个描述 |
+| `web/src/i18n/locales/{zh,en}.ts` | 对应文案 |
+
+### 18.6 存储与迁移
+
+- 无数据库迁移：记忆、进度、建议都是数据目录下的文件。
+- 旧草稿（`self-improve/drafts/`）停止写入、不再读取；文件保留，不主动删用户数据。
+- 会话被物理清理后，它的进度文件成为孤儿：扫描时忽略；每周体检顺带清掉超过 90 天的孤儿进度文件。
+
+### 18.7 实施顺序（团队分工）
+
+1. **读取与进度**：`source.go` + `progress.go` + 插件侧实现；用真实库副本验证选材和排序。
+2. **分析与建议**：`runner.go` 改按会话、两类输出、校验、去重；单测覆盖截断、无依据剔除、同主题。
+3. **记忆存储与注入**：`memory*.go` + `memory_prompt.go` + 两处接线；单测覆盖替换、上限、两个拼接点。
+4. **HTTP 与配置**：路由、openapi、config、settings 响应。
+5. **前端**：面板、记忆页签、设置页、i18n。
+6. **测试与 E2E**：新增用例 + 一条真实归档会话、一条软删除会话的端到端。
+7. **构建**：`npm run build` + `go build`，产物放 `.clawbench-web/`；不重启 20000。
+
+### 18.8 验收标准
+
+- 一个真实归档会话能跑出建议；每条都能指回具体消息。
+- 一条软删除会话同样能跑；物理清理后再跑不报错。
+- 记忆应用后，下一轮系统提示词里能看到它（单聊 + 定时任务各验一次）。
+- 修订卡片显示“旧 → 新”；应用后旧版进历史、可回退。
+- 归档一条记忆后不再注入，列表里能恢复。
+- 每晚上限、单会话失败跳过、连续跑两次不重复提同一条。
+- `go test ./internal/selfimprove/... ./internal/service/...` 与相关前端单测通过；新增 E2E 通过。
