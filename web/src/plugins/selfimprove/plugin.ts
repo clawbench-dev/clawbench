@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-vue-next'
+import { Lightbulb } from 'lucide-vue-next'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 import {
   pending,
@@ -28,10 +28,10 @@ export default {
   group: 'system',
   closable: true,
   settingsCategory: 'selfimprove',
-  icon: Sparkles,
+  icon: Lightbulb,
   settingsPage: {
     group: 'dockModules',
-    icon: Sparkles,
+    icon: Lightbulb,
     kind: 'custom',
     component: () => import('@/components/settings/SelfImproveSetting.vue'),
   },

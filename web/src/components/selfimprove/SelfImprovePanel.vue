@@ -2,7 +2,7 @@
   <div class="si-panel">
     <ActionBar class="list-header" mode="menu" size="header">
       <div class="si-breadcrumb">
-        <Sparkles :size="14" class="panel-header-icon" />
+        <Lightbulb :size="14" class="panel-header-icon" />
         <span>{{ t('nav.selfImprove') }}</span>
       </div>
       <RefreshButton
@@ -32,7 +32,7 @@
         </div>
 
         <div v-if="!status.enabled" class="si-banner">
-          <Sparkles :size="14" />
+          <Lightbulb :size="14" />
           <span class="si-banner__text">{{ t('selfImprove.disabledHint') }}</span>
           <button class="fbtn si-banner__action" type="button" data-open-settings @click="openSettings">
             {{ t('selfImprove.goSettings') }}
@@ -675,7 +675,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Sparkles, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
+  Lightbulb, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
   Folder, Globe, RotateCcw, LoaderCircle, UploadCloud, AlertCircle,
   Brain, Play, Pencil,
 } from 'lucide-vue-next'
