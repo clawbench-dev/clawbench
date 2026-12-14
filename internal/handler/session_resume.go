@@ -339,17 +339,25 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 	}
 	var sessionProjectID int64
 	var archived int
+	var deleted int
 	err := store.ReadDB().QueryRowContext(
 		r.Context(),
-		"SELECT project_id, archived FROM chat_sessions WHERE id = ?",
+		"SELECT project_id, archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?",
 		req.SessionID,
-	).Scan(&sessionProjectID, &archived)
+	).Scan(&sessionProjectID, &archived, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return
 	}
 	if err != nil {
 		model.WriteError(w, model.Internal(err))
+		return
+	}
+	// A deleted session is gone from the user's point of view: delete is not a
+	// reversible archive. Refusing here is what makes "cannot be recovered"
+	// true at the API boundary, not just in the list UI.
+	if deleted != 0 {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return
 	}
 

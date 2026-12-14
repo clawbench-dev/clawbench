@@ -672,8 +672,8 @@ func TestPurgeDeletedData_CleansSessionTagLinks(t *testing.T) {
 	assert.Equal(t, 1, count, "surviving session keeps its link")
 }
 
-// A non-deleted session is not removed (the WHERE deleted_at IS NOT NULL guard),
-// but its messages are still removed — the messages deletion has no such guard.
+// A non-deleted session is left completely alone: neither its row nor its
+// messages are touched, even if its id is passed to the purge.
 func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	setupStoreTestDB(t)
 
@@ -683,11 +683,13 @@ func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	sessionsPurged, messagesPurged, err := PurgeDeletedData([]string{"active"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), sessionsPurged)
-	assert.Equal(t, int64(1), messagesPurged)
+	assert.Equal(t, int64(0), messagesPurged)
 
 	var count int
 	require.NoError(t, UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = 'active'").Scan(&count))
 	assert.Equal(t, 1, count)
+	require.NoError(t, UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = 'active'").Scan(&count))
+	assert.Equal(t, 1, count, "an active session's messages must survive a stray purge call")
 }
 
 func TestPurgeDeletedData_MultipleSessions(t *testing.T) {

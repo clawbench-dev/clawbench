@@ -1698,15 +1698,21 @@ func InspectInChatTargetSession(sessionID, projectPath string) (backend, agentID
 	var projectID int64
 	var sessionType string
 	var archivedInt int
+	var deleted int
 	err = store.ReadDB().QueryRow(
-		`SELECT backend, agent_id, archived, project_id, session_type FROM chat_sessions WHERE id = ?`,
+		`SELECT backend, agent_id, archived, (deleted_at IS NOT NULL), project_id, session_type FROM chat_sessions WHERE id = ?`,
 		sessionID,
-	).Scan(&backend, &agentID, &archivedInt, &projectID, &sessionType)
+	).Scan(&backend, &agentID, &archivedInt, &deleted, &projectID, &sessionType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, fmt.Errorf("session %s does not exist", sessionID)
 	}
 	if err != nil {
 		return "", "", false, err
+	}
+	if deleted != 0 {
+		// A deleted conversation is not an archive: the task must fall back to
+		// standalone execution instead of resurrecting it.
+		return "", "", false, fmt.Errorf("session %s is deleted", sessionID)
 	}
 	if sessionType != store.SessionTypeChat {
 		return "", "", false, fmt.Errorf("session %s is not a conversation (type %s)", sessionID, sessionType)

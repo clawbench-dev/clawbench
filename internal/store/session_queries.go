@@ -619,6 +619,45 @@ func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged
 		args[i] = id
 	}
 
+	// Re-filter inside the transaction: only rows still carrying deleted_at may
+	// lose their messages. The caller's list comes from a separate read, and a
+	// session restored in between must not be emptied while its row survives
+	// (the final chat_sessions DELETE has the same guard).
+	rows, qerr := tx.Query(
+		"SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND id IN ("+placeholders+")",
+		args...,
+	)
+	if qerr != nil {
+		return 0, 0, qerr
+	}
+	filtered := make([]string, 0, len(sessionIDs))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, 0, err
+		}
+		filtered = append(filtered, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, 0, err
+	}
+	_ = rows.Close()
+	if len(filtered) == 0 {
+		return 0, 0, nil
+	}
+	sessionIDs = filtered
+	placeholders = ""
+	args = make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		if i > 0 {
+			placeholders += ","
+		}
+		placeholders += "?"
+		args[i] = id
+	}
+
 	// Revoke conversation share links first: the snapshot is a copy of the
 	// messages about to be purged.
 	_, _ = tx.Exec("DELETE FROM session_shares WHERE session_id IN ("+placeholders+")", args...)

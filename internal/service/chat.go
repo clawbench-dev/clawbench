@@ -2517,7 +2517,7 @@ func DeleteSession(projectPath, sessionID string) error {
 	defer tx.Rollback()
 
 	if _, err := tx.Exec(
-		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?",
+		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ? AND deleted_at IS NULL",
 		projectID, sessionID,
 	); err != nil {
 		return err
@@ -2536,6 +2536,11 @@ func DeleteSession(projectPath, sessionID string) error {
 	// Undelivered queued messages belong to this conversation; the drain loop
 	// only ever runs for visible sessions, so they would linger forever.
 	_, _ = tx.Exec("DELETE FROM queued_messages WHERE session_id = ?", sessionID)
+	// /btw side questions and a group's undelivered private notes are part of
+	// the conversation too; HardDeleteSession clears them immediately and the
+	// delete path must not leave them until the retention purge.
+	_, _ = tx.Exec("DELETE FROM btw_questions WHERE session_id = ?", sessionID)
+	_, _ = tx.Exec("DELETE FROM group_pending_bcc WHERE group_id = ?", sessionID)
 	// A deleted conversation cannot accept new messages either; cancel its
 	// waiting timed messages in the same transaction (calling the helper here
 	// would re-lock the write mutex and deadlock).

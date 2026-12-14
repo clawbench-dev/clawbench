@@ -590,6 +590,12 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 // purges RAG chunks, hard-deletes the DB records, and writes the response. The
 // empty-session path always terminates the request, so the caller returns
 // immediately after invoking it.
+//
+// This is the ONE deliberate exception to "delete is a soft delete": a session
+// with no content has nothing to keep for a retention window, and leaving an
+// invisible row behind would only hold a slot in the session limit. Only the
+// archive entry point reaches here — the delete endpoint (DestroySession) always
+// goes through service.DeleteSession.
 func archiveEmptySessionHardDelete(w http.ResponseWriter, r *http.Request, projectPath, sessionID, agentID string) {
 	slog.Info("archiving empty session → hard-delete", "session_id", sessionID)
 

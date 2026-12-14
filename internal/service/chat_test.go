@@ -2512,13 +2512,14 @@ func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	sid := helperCreateSession(t, "/project", "claude", "Active")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg", nil, false, "NewSession")
 
-	// Try to purge an active (not deleted) session — its row should not be deleted
+	// Try to purge an active (not deleted) session — neither its row nor its
+	// messages may be touched.
 	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
-	assert.Equal(t, int64(0), sessionsPurged) // WHERE deleted_at IS NOT NULL prevents purge
-	assert.Equal(t, int64(1), messagesPurged) // messages are deleted regardless of deletion flag
+	assert.Equal(t, int64(0), sessionsPurged)
+	assert.Equal(t, int64(0), messagesPurged)
 
-	// Session should still exist (wasn't archived)
+	// Session should still exist (wasn't deleted)
 	title, err := service.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "msg", title)

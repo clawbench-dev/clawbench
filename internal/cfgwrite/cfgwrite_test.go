@@ -108,6 +108,26 @@ func TestPatch_DropsLegacyChatNickname(t *testing.T) {
 	assert.NotContains(t, chat, "user_nickname")
 }
 
+func TestPatch_DropsLegacyRetentionKeys(t *testing.T) {
+	dir := withDataDir(t)
+
+	require.NoError(t, Patch(map[string]any{
+		"session": map[string]any{
+			"archive_retention_enabled": true,
+			"archive_retention_days":    30,
+			"deleted_retention_days":    3,
+		},
+		"rag": map[string]any{"retention_days": 90},
+	}))
+	raw := readYAML(t, dir)
+	session, _ := raw["session"].(map[string]any)
+	assert.NotContains(t, session, "archive_retention_enabled")
+	assert.NotContains(t, session, "archive_retention_days")
+	assert.Equal(t, 3, session["deleted_retention_days"], "the new key must be kept")
+	rag, _ := raw["rag"].(map[string]any)
+	assert.NotContains(t, rag, "retention_days")
+}
+
 func TestMergePatchIntoRaw(t *testing.T) {
 	raw := map[string]any{
 		"a": map[string]any{"x": 1, "y": 2},

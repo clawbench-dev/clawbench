@@ -252,6 +252,12 @@ type Config struct {
 		// DeletedRetentionDays is how long a deleted session is kept before the
 		// worker purges it. 0 = keep forever. (default: 7)
 		DeletedRetentionDays int `yaml:"deleted_retention_days"`
+		// Deprecated: archive auto-cleanup was replaced by deleted-session
+		// retention. These two fields exist only so an older client can still
+		// PATCH them without a 400; nothing reads them, and cfgwrite removes
+		// them from config.yaml.
+		ArchiveRetentionEnabled bool `yaml:"archive_retention_enabled"`
+		ArchiveRetentionDays    int  `yaml:"archive_retention_days"`
 		// DeleteACPOnDestroy makes a permanent delete also remove the agent's
 		// own session (ACP session/delete), so no ghost transcript is left in
 		// the CLI's data directory. Archiving never deletes. Best-effort: an
@@ -1073,6 +1079,10 @@ type RAGConfig struct {
 	BatchSize      int    `yaml:"batch_size"`       // Messages per indexer batch (default: 50)
 	SearchLimit    int    `yaml:"search_limit"`     // Default search result limit (default: 100)
 	SearchPoolSize int    `yaml:"search_pool_size"` // Candidates per search source before RRF fusion (default: 20)
+	// Deprecated: the RAG cleanup worker that read this was removed; deleted
+	// sessions are aged out by session.deleted_retention_*. Kept only so older
+	// clients can PATCH it without a 400; cfgwrite removes it from config.yaml.
+	RetentionDays int `yaml:"retention_days"`
 }
 
 // KBConfig holds configuration for the knowledge base.

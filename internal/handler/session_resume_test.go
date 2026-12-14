@@ -95,6 +95,35 @@ func TestServeSessionResume_RestoresArchivedSession(t *testing.T) {
 	assert.Equal(t, 0, archived, "session should be restored (archived=0)")
 }
 
+func TestServeSessionResume_DeletedSessionNotFound(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID := "test-deleted-session"
+	_, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, archived, deleted_at) VALUES (?, ?, 'claude', 'Deleted Session', 1, CURRENT_TIMESTAMP)",
+		sessionID, store.ProjectIDForTest(t, env.ProjectDir),
+	)
+	require.NoError(t, err)
+
+	body := `{"session_id": "test-deleted-session"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/ai/session/resume", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withProjectCookie(req, env.ProjectDir)
+	w := httptest.NewRecorder()
+	ServeSessionResume(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code, "a deleted session must not be resumable")
+
+	var archived int
+	var deleted int
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?", sessionID,
+	).Scan(&archived, &deleted))
+	assert.Equal(t, 1, archived, "a refused resume must not un-delete the row")
+	assert.Equal(t, 1, deleted, "the deletion marker must survive the refused resume")
+}
+
 func TestServeSessionResume_ActiveSessionPassthrough(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

@@ -41,6 +41,12 @@ var configReferenceExempt = map[string]string{
 
 	"rag.ollama_base_url": "legacy key, migrated into rag.base_url on load",
 	"rag.ollama_model":    "legacy key, migrated into rag.model on load",
+	// Archive auto-cleanup was replaced by deleted-session retention. These
+	// keys are accepted from older clients but ignored, and cfgwrite removes
+	// them from config.yaml — documenting them would advertise a dead setting.
+	"session.archive_retention_enabled": "deprecated compatibility key, ignored",
+	"session.archive_retention_days":    "deprecated compatibility key, ignored",
+	"rag.retention_days":                "deprecated compatibility key, the RAG cleanup worker was removed",
 
 	"skills.last_error":       "server-owned sync state, not user configuration",
 	"skills.last_sync_at":     "server-owned sync state, not user configuration",

@@ -18,13 +18,25 @@ import (
 // restoreArchivedSession restores an archived session by setting archived=0.
 // Messages in chat_history are not affected — only the session record needs restoring
 // since session-level archival controls visibility.
+//
+// A deleted session (deleted_at set) is NOT restorable: delete is a soft delete
+// that must stay invisible until the cleanup worker purges it. The
+// deleted_at guard makes that refusal atomic — a concurrent delete cannot slip
+// between a read and this UPDATE.
 func restoreArchivedSession(sessionID string) error {
-	_, err := store.WriteExec(
-		"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+	res, err := store.WriteExec(
+		"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL",
 		sessionID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to restore archived session %s: %w", sessionID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to restore archived session %s: %w", sessionID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("session %s is deleted or does not exist", sessionID)
 	}
 	return nil
 }

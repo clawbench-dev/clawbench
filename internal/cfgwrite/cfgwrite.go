@@ -128,6 +128,10 @@ func Patch(patch map[string]any) error {
 	// The pre-per-engine flat stt.* keys: leaving them in the file would make a
 	// hand-edit of one look effective while nothing reads it.
 	model.DropLegacySTTKeys(raw)
+	// Retention keys from the removed archive-cleanup feature. The settings API
+	// still accepts them from older clients, but they must not accumulate in
+	// config.yaml where a hand-edit would look effective while nothing reads it.
+	dropLegacyRetentionKeys(raw)
 
 	data, err := yaml.Marshal(raw)
 	if err != nil {
@@ -146,6 +150,19 @@ func Patch(patch map[string]any) error {
 	}
 
 	return nil
+}
+
+// dropLegacyRetentionKeys removes the old archive-cleanup knobs, in place.
+// Delete is now a soft delete aged out by session.deleted_retention_*; the RAG
+// worker that read rag.retention_days no longer exists.
+func dropLegacyRetentionKeys(raw map[string]any) {
+	if session, ok := raw["session"].(map[string]any); ok {
+		delete(session, "archive_retention_enabled")
+		delete(session, "archive_retention_days")
+	}
+	if rag, ok := raw["rag"].(map[string]any); ok {
+		delete(rag, "retention_days")
+	}
 }
 
 // dropLegacyChatNickname migrates the legacy chat.user_nickname key into
