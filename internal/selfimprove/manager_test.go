@@ -2,10 +2,12 @@ package selfimprove
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/summarize"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -205,4 +207,176 @@ func TestRunPass_CheckupRunsAtMostOncePerPeriod(t *testing.T) {
 	second := LoadCheckupState()
 	require.NotNil(t, second.At)
 	assert.Equal(t, before, *second.At, "the timestamp did not move: no second checkup")
+}
+
+// ── On-demand summary of one session ("总结经验") ────────────────────────────
+
+func TestAnalyzeOne_QueuesOnlyTheGivenSession(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"产物输出到 .clawbench-web/","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}
+	]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}, {ID: "s2", ProjectID: 7}},
+		messages: map[string][]SourceMessage{
+			"s1": {msgText("user", 1, "产物放哪")},
+			"s2": {msgText("user", 2, "另一个会话")},
+		},
+	}
+
+	m := &Manager{}
+	res, err := m.AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Suggestions)
+	assert.Equal(t, 1, res.Memory)
+	assert.Equal(t, 1, res.Messages)
+
+	list, err := ListSuggestions(7, StatusPending)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "产物目录", list[0].Memory.Subject)
+
+	// The other session in the same project was never opened: "summarize THIS
+	// conversation" is the whole contract of the button.
+	assert.Equal(t, []string{"s1"}, src.readIDs, "only the requested session may be read")
+
+	// No progress file: the nightly pass has not "seen" s1, or it would skip it
+	// tomorrow even though only the one summary ever read it.
+	_, ok, _ := LoadProgress("s1")
+	assert.False(t, ok, "an on-demand summary must not mark the session as processed")
+}
+
+func TestAnalyzeOne_RepeatedSessionIsIgnored(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"产物输出到 .clawbench-web/","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}
+	]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "产物放哪")}},
+	}
+	m := &Manager{}
+	first, err := m.AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.NoError(t, err)
+	require.Equal(t, 1, first.Suggestions)
+
+	second, err := m.AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 0, second.Suggestions, "the same rule is not queued twice")
+	assert.Equal(t, 1, second.Messages, "the session was read; it just had nothing new")
+
+	list, err := ListSuggestions(7, StatusPending)
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+}
+
+func TestAnalyzeOne_NothingToReadSaysSo(t *testing.T) {
+	useTempDataDir(t)
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {}},
+	}
+	res, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Messages, "an empty session never reached the model")
+	assert.Equal(t, 0, res.Suggestions)
+}
+
+func TestAnalyzeOne_RefusesWhenDisabledOrBusy(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{reply: `{"items":[]}`})
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+	}
+
+	model.ConfigInstance.SelfImprove.Enabled = false
+	_, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.Error(t, err, "the master switch gates the manual path too")
+	// The SENTINEL is the contract, not the wording: the HTTP layer keys its own
+	// message off this, so a reworded sentence must not break that mapping.
+	assert.ErrorIs(t, err, ErrDisabled)
+
+	model.ConfigInstance.SelfImprove.Enabled = true
+	m := &Manager{}
+	m.stateMu.Lock()
+	m.running = true
+	m.stateMu.Unlock()
+	_, err = m.AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrBusy)
+	m.stateMu.Lock()
+	m.running = false
+	m.stateMu.Unlock()
+}
+
+func TestAnalyzeOne_NoModelIsItsOwnError(t *testing.T) {
+	useTempDataDir(t)
+	// useFakeModel also flips the switch on (and restores it afterwards), which
+	// is what this case needs; its fake model is then replaced by "no model".
+	useFakeModel(t, &fakeSummarizer{reply: `{"items":[]}`})
+	orig := summarizerFactory
+	summarizerFactory = func() (summarize.Summarizer, string) { return nil, "" }
+	t.Cleanup(func() { summarizerFactory = orig })
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+	}
+	_, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.ErrorIs(t, err, errNoModel)
+}
+
+// "Could not read the conversation" and "the conversation was empty" lead to
+// different answers (a server fault vs. a normal nothing-to-summarize), so the
+// read failure carries a sentinel the handler can switch on.
+func TestAnalyzeOne_ReadFailureIsDistinguishable(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{reply: `{"items":[]}`})
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+		readErr:  map[string]error{"s1": errors.New("database is locked")},
+	}
+	_, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrReadSession, "a read failure is not 'nothing to summarize'")
+	assert.Contains(t, err.Error(), "database is locked", "the cause is kept for the log")
+}
+
+func TestAnalyzeOne_NilSourceIsItsOwnError(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{reply: `{"items":[]}`})
+	_, err := (&Manager{}).AnalyzeOne(context.Background(), nil, SourceSession{ID: "s1", ProjectID: 7})
+	require.ErrorIs(t, err, ErrNoSource)
+}
+
+// A session that reads fine but whose only outcome was confirming existing
+// memories: the queue gains nothing, yet metadata WAS written. The handler must
+// not report "nothing to summarize" for it, so Messages must stay > 0 here.
+func TestAnalyzeOne_ConfirmOnlyStillCountsAsRead(t *testing.T) {
+	useTempDataDir(t)
+	_, _, err := UpsertMemory(MemoryEntry{
+		Scope: ScopeProject, ProjectID: 7, Kind: MemoryFact, Subject: "产物目录",
+		Content: "产物输出到 .clawbench-web/",
+		Sources: []MemorySource{{SessionID: "old", MessageID: 1, Quote: "原话", At: time.Now()}},
+	}, time.Now())
+	require.NoError(t, err)
+
+	f := &fakeSummarizer{reply: `{"items":[
+		{"type":"memory","scope":"project","kind":"fact","subject":"产物目录","content":"产物输出到 .clawbench-web/","message_id":1,"quote":"原话","evidence":"第1条","confidence":"fact"}
+	]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "产物放哪")}},
+	}
+	res, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Suggestions, "a confirmation queues nothing")
+	assert.GreaterOrEqual(t, res.Messages, 1, "the conversation WAS read — not the empty case")
+	assert.Equal(t, 1, res.Confirmed)
 }

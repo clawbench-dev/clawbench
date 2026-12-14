@@ -22,6 +22,11 @@ type fakeSource struct {
 	messages map[string][]SourceMessage
 	readErr  map[string]error
 	listErr  error
+	// readIDs records which sessions were actually read, in order. Tests assert
+	// on it: "the summary only looked at THIS conversation" is the property the
+	// on-demand path promises, and counting the suggestions alone cannot prove
+	// that a second session was never touched.
+	readIDs []string
 }
 
 func (f *fakeSource) ListPending(projectID int64, limit int) ([]SourceSession, error) {
@@ -42,6 +47,7 @@ func (f *fakeSource) ListPending(projectID int64, limit int) ([]SourceSession, e
 }
 
 func (f *fakeSource) ReadMessages(sessionID string) ([]SourceMessage, error) {
+	f.readIDs = append(f.readIDs, sessionID)
 	if err := f.readErr[sessionID]; err != nil {
 		return nil, err
 	}

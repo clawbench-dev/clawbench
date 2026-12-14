@@ -137,6 +137,87 @@ func (m *Manager) Apply(ctx context.Context, projectID int64) (int, []ApplyFailu
 	return ApplyAgreed(ctx, projectID)
 }
 
+// AnalyzeSummary is what one on-demand pass over a single session produced.
+type AnalyzeSummary struct {
+	// Suggestions is how many records entered the review queue (skills +
+	// memories). 0 is a real answer: "this conversation taught nothing new".
+	Suggestions int `json:"suggestions"`
+	Skills      int `json:"skills"`
+	Memory      int `json:"memory"`
+	// Confirmed counts memories whose metadata was bumped. It is metadata only
+	// and deliberately does not consume the per-session budget.
+	Confirmed int `json:"confirmed"`
+	// Messages is how much the pass had to read. 0 means the session held
+	// nothing the model could use (or the model was never called) — the UI must
+	// not read that as "this conversation taught nothing new".
+	Messages int `json:"-"`
+}
+
+// AnalyzeOne turns one session the user picked into queue records, right now.
+//
+// This is the "总结经验" button on the chat Action Bar, not a pass over the
+// archive: it reads exactly one session (running or archived, the stored
+// messages are the snapshot — a reply still streaming is not part of it) and
+// leaves no progress file behind, so the nightly pass has not "seen" it.
+//
+// It shares the nightly path on purpose — AnalyzeSession owns validation,
+// dedupe, the budget and the evidence rules, and a second entry point with its
+// own rules is how the queue would start disagreeing with itself.
+//
+// The pass lock is the same m.running flag: two analysis calls at once would
+// race on the queue's dedupe state (both would miss the other's new record and
+// queue the same rule twice).
+func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session SourceSession) (AnalyzeSummary, error) {
+	if !model.ConfigInstance.SelfImprove.Enabled {
+		return AnalyzeSummary{}, ErrDisabled
+	}
+	if src == nil {
+		return AnalyzeSummary{}, ErrNoSource
+	}
+	if s, _ := summarizerFactory(); s == nil {
+		return AnalyzeSummary{}, errNoModel
+	}
+	m.stateMu.Lock()
+	if m.running {
+		m.stateMu.Unlock()
+		return AnalyzeSummary{}, ErrBusy
+	}
+	m.running = true
+	m.stateMu.Unlock()
+	defer func() {
+		m.stateMu.Lock()
+		m.running = false
+		m.stateMu.Unlock()
+	}()
+
+	// The manual path is bounded by the same max_duration as the nightly pass;
+	// one session is a single model call, far inside that.
+	timeout := 30 * time.Minute
+	if d, err := time.ParseDuration(model.ConfigInstance.SelfImprove.MaxDuration); err == nil && d > 0 {
+		timeout = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	res, err := AnalyzeSession(ctx, src, session)
+	if err != nil {
+		return AnalyzeSummary{}, err
+	}
+	slog.Info("self-improve: session summarized on demand",
+		slog.String("session", session.ID),
+		slog.Int("suggestions", res.Skills+res.Memory),
+		slog.Int("skills", res.Skills),
+		slog.Int("memory", res.Memory),
+		slog.Int("confirmed", res.Confirmed))
+	return AnalyzeSummary{
+		Suggestions: res.Skills + res.Memory,
+		Skills:      res.Skills,
+		Memory:      res.Memory,
+		Confirmed:   res.Confirmed,
+		Messages:    res.Messages,
+	}, nil
+}
+
 // RunNow starts one pass in the background: apply the old backlog first (if
 // configured), then walk this run's pending sessions.
 //

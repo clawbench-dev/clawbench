@@ -49,6 +49,11 @@ type SessionResult struct {
 	Confirmed int
 	// Dropped is how many validated findings the per-session budget cut.
 	Dropped int
+	// Messages is how much there was to read. 0 means the session held nothing
+	// but tool noise: the model was never called and this is not an answer
+	// about the conversation, so the on-demand path must not report "nothing
+	// to learn" for it.
+	Messages int
 }
 
 // AnalyzeSession reads one archived (or soft-deleted) session and turns it into
@@ -59,9 +64,12 @@ type SessionResult struct {
 // touched here: that is the write gate, the user reviews the intent first.
 func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSession) (SessionResult, error) {
 	cfg := model.ConfigInstance.SelfImprove
+	if !cfg.Enabled {
+		return SessionResult{}, fmt.Errorf("%w：夜间不会自动整理，手动补跑也不读会话", ErrDisabled)
+	}
 	s, modelName := summarizerFactory()
 	if s == nil {
-		return SessionResult{}, errors.New("没有可用的模型：请先在设置里绑定共享摘要模型，或为自我提升单独指定模型")
+		return SessionResult{}, errNoModel
 	}
 	if modelName == "" {
 		modelName = cfg.Model
@@ -69,15 +77,19 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 
 	msgs, err := src.ReadMessages(session.ID)
 	if err != nil {
-		return SessionResult{}, fmt.Errorf("读取会话失败: %w", err)
+		// Wrapped with a sentinel: "could not read" and "there was nothing to
+		// read" lead to different answers, and only the caller can tell them
+		// apart (see ErrReadSession).
+		return SessionResult{}, fmt.Errorf("%w: %s", ErrReadSession, err)
 	}
 	transcript := truncateSessionMessages(msgs)
 	if len(transcript) == 0 {
 		return SessionResult{}, nil
 	}
+	res := SessionResult{Messages: len(transcript)}
 	skills, err := ListManagedSkills(session.ProjectID)
 	if err != nil {
-		return SessionResult{}, err
+		return res, err
 	}
 	existingMem := allVisibleMemory(session.ProjectID)
 	contextBlock := buildSessionContext(session, transcript, skills, otherSkillsOf(cfg, skills), existingMem)
@@ -93,11 +105,11 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 	}
 	raw, err := summarize.AskAboutContext(ctx, s, sessionSystemPrompt(cfg), contextBlock, sessionQuestion, 4096)
 	if err != nil {
-		return SessionResult{}, fmt.Errorf("模型调用失败: %w", err)
+		return res, fmt.Errorf("模型调用失败: %w", err)
 	}
 	items, err := parseItems(raw)
 	if err != nil {
-		return SessionResult{}, err
+		return res, err
 	}
 
 	q := &queueWriter{
@@ -108,7 +120,13 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		seenSkill:  existingSkillKeys(session.ProjectID),
 		seenMemory: queuedMemorySubjects(session.ProjectID),
 	}
-	res, err := q.write(items)
+	// `write` fills in the counts; the fields assigned here are the ones it
+	// owns (the Messages already set above must survive).
+	wrote, err := q.write(items)
+	res.Skills = wrote.Skills
+	res.Memory = wrote.Memory
+	res.Confirmed = wrote.Confirmed
+	res.Dropped = wrote.Dropped
 	if err != nil {
 		return res, err
 	}
@@ -678,9 +696,36 @@ func sessionSystemPrompt(cfg model.SelfImproveConfig) string {
 共同的规矩：
 - evidence 必须能指到具体是哪条消息（用 [#数字] 里的数字）、说了什么。指不到就不要提。
 - 区分事实和推断：确实发生过的写 "fact"；只是觉得大概如此、证据薄的写 "guess" 并在 evidence 里说明。
+- 以用户说的为准：助手说的话只是线索，不是结论。用户没有认可的东西（尤其是助手自己归纳的做法、自己下的判断）不要写成记忆或规则。
 - 宁可少提，不要凑数。没有值得记的就返回 {"items":[]}。
 
 ` + scopeRule
 }
 
 const sessionQuestion = `请根据上面的已有记忆、托管技能和这段对话，给出建议。记住：只输出 JSON。`
+
+// errNoModel is returned when no model is bound to the feature. It is a
+// distinct error because the caller may be a person waiting for an answer (the
+// on-demand summary), not just a nightly pass that logs and moves on.
+var errNoModel = errors.New("没有可用的模型：请先在设置里绑定共享摘要模型，或为自我提升单独指定模型")
+
+// ErrNoModel is errNoModel in exported form, so the HTTP layer can map it to
+// its own message key instead of relaying this sentence verbatim.
+var ErrNoModel = errNoModel
+
+// The other outcomes of one analysis, as distinct errors rather than free
+// sentences: the on-demand path shows its failures to a person, and only the
+// caller knows which of "the switch is off" / "already busy" / "there was
+// nothing to read" / "the model call failed" it is looking at. String matching
+// on a Chinese sentence is not a contract.
+var (
+	// ErrDisabled means the feature switch is off.
+	ErrDisabled = errors.New("自我提升未启用")
+	// ErrBusy means a pass (nightly or another on-demand summary) is running.
+	ErrBusy = errors.New("整理正在进行中，等这一轮结束再总结这一段")
+	// ErrNoSource means the database-backed session reader was never installed.
+	ErrNoSource = errors.New("没有可用的会话来源（数据库未就绪）")
+	// ErrReadSession means the session's messages could not be read at all —
+	// a storage failure, NOT "the conversation is empty".
+	ErrReadSession = errors.New("读取会话失败")
+)

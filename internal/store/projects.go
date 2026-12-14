@@ -147,6 +147,27 @@ func ProjectIDByPath(path string) (int64, bool, error) {
 	return id, true, nil
 }
 
+// SessionProjectID returns the project that owns a chat session. ok=false when
+// the session row does not exist.
+//
+// Read from the session, never from the request: analysis results are written
+// into the owning project's queue, and a client-supplied id would let one
+// project's conversation file suggestions under another.
+func SessionProjectID(sessionID string) (int64, bool, error) {
+	var pid int64
+	err := ReadDB().QueryRow(`SELECT COALESCE(project_id, 0) FROM chat_sessions WHERE id = ?`, sessionID).Scan(&pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("query session project: %w", err)
+	}
+	if pid < 0 {
+		pid = 0
+	}
+	return pid, true, nil
+}
+
 // ProjectPathForID returns the canonical path for a project id. Returns ok=false
 // when no project has that id (including the 0 sentinel, which has no path).
 //

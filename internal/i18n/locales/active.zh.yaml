@@ -506,6 +506,11 @@ WebDAVListingEmpty: 这个目录是空的
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭
+SelfImproveBusy: 正在整理中，等这一轮结束再来总结这一段
+SelfImproveNoSessionSource: 会话存储未就绪，暂时无法总结这段对话
+SelfImproveNoModel: 没有可用的模型——请在设置里绑定共享摘要模型，或为自我提升单独指定
+SelfImproveNothingToSummarize: 这段对话还没有可总结的内容
+SelfImproveSummaryFailed: 总结失败：{{.Error}}
 ShareFilesDisabled: 文件分享已关闭
 ShareSessionsDisabled: 会话分享已关闭
 ShareMeetingsDisabled: 会议分享已关闭

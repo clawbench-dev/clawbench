@@ -13343,6 +13343,58 @@ paths:
           description: 已开始
         "409":
           description: 已有整理在进行
+  /api/self-improve/sessions/{id}/summary:
+    post:
+      tags: [SelfImprove]
+      summary: 总结一个会话（同步返回，供聊天界面的「总结经验」按钮使用）
+      description: |
+        只读这一个会话（会话自己所属的项目，不看请求里的项目），产出记忆与技能建议，
+        一律先待审，不写技能文件也不写记忆。与 /run 的区别：/run 是遍历本项目已归档
+        会话的批量整理，本接口是单段对话的即时总结，且不记进度（不影响夜间整理）。
+        请求体里的 projectPath 只作兼容保留：归属项目从会话行读出，服务端不采信它。
+        所有失败都带 msgKey（见 responses），前端据此取自己的文案。
+      operationId: selfImproveSessionSummary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectPath:
+                  type: string
+      responses:
+        "200":
+          description: 这一次挑出的建议条数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  suggestions:
+                    type: integer
+                  skills:
+                    type: integer
+                  memory:
+                    type: integer
+                  confirmed:
+                    type: integer
+        "404":
+          description: 会话不存在（会话 id 不是合法形态，或这一行已经没了）
+        "409":
+          description: |
+            自我提升未启用（msgKey=SelfImproveDisabled）、整理正在进行中
+            （SelfImproveBusy）、这段没有可总结的内容（SelfImproveNothingToSummarize），
+            或这次分析失败（SelfImproveSummaryFailed，正文带原因）。
+        "412":
+          description: 没有可用的模型（msgKey=SelfImproveNoModel）
+        "503":
+          description: 会话存储未就绪（msgKey=SelfImproveNoSessionSource）
   /api/self-improve/history:
     get:
       tags: [SelfImprove]

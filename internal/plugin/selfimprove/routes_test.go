@@ -275,8 +275,77 @@ func TestServeMemoryHistory_UnknownVersionIs404(t *testing.T) {
 
 func TestServeMemoryHistory_UnknownScopeIs400(t *testing.T) {
 	useTempDataDir(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=bogus", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=bogus", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemoryHistoryAction(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// ── POST /api/self-improve/sessions/{id}/summary ────────────────────────────
+
+func TestServeSessionSummary_MethodAndPath(t *testing.T) {
+	useTempDataDir(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/sessions/s1/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/s1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// A session id that does not exist is 404, not a generic conflict: the button
+// is on a session the user is looking at, so "gone" is a real possibility
+// (deleted in another tab) and must not read as "the feature refused".
+//
+// The store lookup is swapped so this does not need a database; the assertion
+// is on the exact code (a NotEqual(200) would have been satisfied by any
+// failure, which is how this test passed while not testing 404 at all).
+func TestServeSessionSummary_UnknownSessionIs404(t *testing.T) {
+	useTempDataDir(t)
+	stubSource(t)
+	orig := sessionProjectID
+	sessionProjectID = func(string) (int64, bool, error) { return 0, false, nil }
+	t.Cleanup(func() { sessionProjectID = orig })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/nope/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Contains(t, w.Body.String(), "SessionNotFound")
+}
+
+// A session id that cannot name a session (slash, dot-segments, garbage) is
+// refused before any query runs.
+func TestServeSessionSummary_InvalidSessionIDIs404(t *testing.T) {
+	useTempDataDir(t)
+	stubSource(t)
+	orig := sessionProjectID
+	called := false
+	sessionProjectID = func(string) (int64, bool, error) { called = true; return 1, true, nil }
+	t.Cleanup(func() { sessionProjectID = orig })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/../etc/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.False(t, called, "an impossible id must not reach the query")
+}
+
+// emptySource is the smallest SessionSource that lets the handler get past the
+// "database is not ready" guard without installing a real database reader.
+type emptySource struct{}
+
+func (emptySource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
+func (emptySource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
+
+// stubSource installs emptySource for one test and restores the real one (nil)
+// afterwards, so no other case in this package inherits it.
+func stubSource(t *testing.T) {
+	t.Helper()
+	core.SetSessionSource(emptySource{})
+	t.Cleanup(func() { core.SetSessionSource(nil) })
 }

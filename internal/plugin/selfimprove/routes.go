@@ -3,6 +3,7 @@ package selfimprove
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/suggestions/", ServeSuggestionAction)
 	m.Auth("/api/self-improve/apply", ServeApply)
 	m.Auth("/api/self-improve/run", ServeRun)
+	m.Auth("/api/self-improve/sessions/", ServeSessionSummary)
 	m.Auth("/api/self-improve/history", ServeHistory)
 	m.Auth("/api/self-improve/history/", ServeHistoryAction)
 	m.Auth("/api/self-improve/skills", ServeSkills)
@@ -172,6 +174,119 @@ func ServeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"started": true})
+}
+
+// ServeSessionSummary turns ONE chat session into queue records on demand: the
+// "总结经验" button on the chat Action Bar.
+//
+// It is deliberately synchronous (unlike ServeRun): one session is one model
+// call, the caller is a person waiting for a result, and there is no progress
+// file to poll. Every refusal is a localised message key with its own status,
+// so the UI can show the sentence in the user's language instead of relaying
+// whatever the core package happened to say in Chinese.
+//
+// It does NOT page through this project's archived sessions: that is
+// /api/self-improve/run, a different question ("整理一遍") with its own button.
+func ServeSessionSummary(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	// POST /api/self-improve/sessions/{id}/summary
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/sessions/"), "/")
+	parts := strings.Split(rest, "/")
+	sessionID := ""
+	if len(parts) == 2 && parts[1] == "summary" {
+		sessionID = strings.TrimSpace(parts[0])
+	}
+	if sessionID == "" {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	// A session id is a slug (uuid-ish). Anything else cannot name a session,
+	// so say so here instead of running a query that is certain to miss.
+	if !sessionIDRE.MatchString(sessionID) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return
+	}
+	// The body is decoded but NOT trusted for scope: the owning project is read
+	// from the session row below. projectPath is accepted only because older
+	// clients (and every other self-improve endpoint) send it.
+	var body struct {
+		ProjectPath string `json:"projectPath"`
+	}
+	_ = httpx.DecodeOptionalJSON(r, &body)
+
+	src := core.DefaultSource()
+	if src == nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusServiceUnavailable, "SelfImproveNoSessionSource")
+		return
+	}
+	// The project comes from the session itself, never from the request: a
+	// summary must land in the project that owns the conversation, and the
+	// client only ever knows a path.
+	pid, ok, err := sessionProjectID(sessionID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return
+	}
+
+	res, err := core.Default().AnalyzeOne(r.Context(), src, core.SourceSession{ID: sessionID, ProjectID: pid})
+	if err != nil {
+		writeSummaryErr(w, r, err)
+		return
+	}
+	// A summary that read NOTHING is not "nothing new to learn": the model was
+	// never called on a single message. Confirmations do not change that — they
+	// are metadata and the conversation still was not reviewed — but they DO
+	// mean something was written, so the 200 path must survive them.
+	if res.Messages == 0 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveNothingToSummarize")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"suggestions": res.Suggestions,
+		"skills":      res.Skills,
+		"memory":      res.Memory,
+		"confirmed":   res.Confirmed,
+	})
+}
+
+// sessionIDRE is the shape of a session id (uuid-ish: letters, digits, - and _).
+var sessionIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// sessionProjectID is a package var so tests can drive the 404 path without a
+// real database (the plugin package otherwise only has model.DataDir).
+var sessionProjectID = store.SessionProjectID
+
+// writeSummaryErr maps one analysis failure to its status and message key.
+//
+// The four outcomes are different answers to the person who pressed the
+// button, so they must not collapse into one 409 with an internals sentence:
+// "the switch is off" is not a conflict, "the model is missing" is a
+// precondition, and "could not read the conversation" is a server fault while
+// "already busy" is a retry-later.
+func writeSummaryErr(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, core.ErrDisabled):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveDisabled")
+	case errors.Is(err, core.ErrBusy):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveBusy")
+	case errors.Is(err, core.ErrNoSource):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusServiceUnavailable, "SelfImproveNoSessionSource")
+	case errors.Is(err, core.ErrNoModel):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusPreconditionFailed, "SelfImproveNoModel")
+	case errors.Is(err, core.ErrReadSession):
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		// A model call that failed or a reply we could not parse: not the
+		// user's fault and not fixable by retrying the same click forever, but
+		// retrying once is reasonable — so it is a conflict with the detail.
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveSummaryFailed", map[string]any{"Error": err.Error()})
+	}
 }
 
 // ServeHistory returns the skill-grouped timeline.

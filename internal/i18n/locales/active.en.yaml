@@ -519,6 +519,11 @@ WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
+SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes
+SelfImproveNoSessionSource: The session store is not ready, so this conversation cannot be summarized
+SelfImproveNoModel: No model is available — bind the shared summary model in settings, or pick one for self-improvement
+SelfImproveNothingToSummarize: This conversation has nothing to summarize yet
+SelfImproveSummaryFailed: 'Could not summarize this conversation: {{.Error}}'
 ShareFilesDisabled: file sharing is disabled
 ShareSessionsDisabled: conversation sharing is disabled
 ShareMeetingsDisabled: meeting sharing is disabled
