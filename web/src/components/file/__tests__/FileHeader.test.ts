@@ -300,6 +300,24 @@ describe('FileHeader', () => {
       const ids = wrapper.findAll('.header-actions > [data-toolbar-id]').map(b => b.attributes('data-toolbar-id'))
       expect(ids).not.toContain('refresh')
     })
+
+    it('is offered for Office documents, which have no text content', () => {
+      // docx/xlsx/pptx render from their raw URL, so `content` is null and the
+      // hasTextContent gate used to hide the button entirely — leaving no way
+      // to re-read a deck after it was rewritten on disk.
+      for (const name of ['deck.pptx', 'report.docx', 'sheet.xlsx']) {
+        const wrapper = mountHeader({ file: { name, path: `/tmp/${name}`, content: null, isOffice: true } })
+        const ids = wrapper.findAll('.header-actions > [data-toolbar-id]').map(b => b.attributes('data-toolbar-id'))
+        expect(ids).toContain('refresh')
+        wrapper.unmount()
+      }
+    })
+
+    it('emits refresh when clicked on an Office document', async () => {
+      const wrapper = mountHeader({ file: { name: 'deck.pptx', path: '/tmp/deck.pptx', content: null, isOffice: true } })
+      await wrapper.find('[data-toolbar-id="refresh"]').trigger('click')
+      expect(wrapper.emitted('refresh')).toHaveLength(1)
+    })
   })
 
   describe('permanent More-menu actions', () => {

@@ -86,6 +86,7 @@ import ExcelTableBody from '@/components/media/ExcelTableBody.vue'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download.ts'
+import { refreshTick } from '@/composables/useFileRefresh.ts'
 import { appLog } from '@/utils/appLog.ts'
 
 // Static imports — components must be available at mount time to avoid dead-lock
@@ -454,6 +455,24 @@ function reload() {
   scale.value = 1.0
   mediaTimestamp.value = Date.now()
 }
+
+// Re-fetch when a refresh lands (the header's refresh button, an fsnotify
+// file_change, or a chat-driven edit).
+//
+// A document renders from its URL, not from `content`, so refreshCurrentFile
+// finds nothing to update for it: the bytes are binary and the store's content
+// stays null. `refreshTick` is bumped by EVERY completed refresh for exactly
+// this class of surface. No loop: reload() only touches mediaTimestamp, never
+// the tick.
+watch(refreshTick, (tick, prev) => {
+  // A file switch legitimately bumps the tick on the way in; reloading there
+  // would throw away a document that is already fetching the right bytes.
+  if (tick === prev) return
+  reload()
+  // New document, new mount-time geometry.
+  lastFitWidth = -1
+  resetDocxFit()
+})
 
 function handleDownload() {
   downloadFileByPath(props.file.path, props.file?.name)

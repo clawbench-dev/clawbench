@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 import { readWebFile } from '@/testUtils/readWebFile'
 import OfficePreview from '../OfficePreview.vue'
+import { ref } from 'vue'
 
 // Controllable ResizeObserver so tests can simulate a container resize (which
 // emits no window `resize` event — the splitter-drag / dock-toggle case).
@@ -68,6 +69,25 @@ vi.mock('@/utils/appLog.ts', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+// The real module imports the app store (and its whole chain) at module scope,
+// which this component never touches — only the shared refresh signal matters
+// here, so it is stubbed.
+//
+// The ref MUST come from the same Vue instance the component and the tests use
+// (`import { ref } from 'vue'`), not from a `require('vue')` inside the hoisted
+// block: that resolves to a second copy of Vue, and its refs are invisible to
+// the component's `watch` (verified — the external watcher never fired either).
+// The factory therefore reads the ref through a getter that resolves lazily.
+const refreshTickHolder = vi.hoisted(() => ({ tick: null as any }))
+vi.mock('@/composables/useFileRefresh.ts', () => ({
+  get refreshTick() { return refreshTickHolder.tick },
+}))
+vi.mock('@/composables/useFileRefresh', () => ({
+  get refreshTick() { return refreshTickHolder.tick },
+}))
+refreshTickHolder.tick = ref(0)
+const refreshTick = refreshTickHolder.tick
+
 // Mock vue-office components (they require DOM + heavy deps)
 vi.mock('@vue-office/docx', () => ({
   // Mirrors the real library: the wrapper is a centred flex column and every
@@ -121,6 +141,7 @@ describe('OfficePreview', () => {
     mockDownloadFileByPath.mockClear()
     roCallbacks = []
     pendingRafs = []
+    refreshTick.value = 0
   })
 
   function mountOffice(props = {}) {
@@ -423,6 +444,49 @@ describe('OfficePreview', () => {
       await wrapper.setProps({ file: { name: 'report2.docx', path: 'other/report2.docx', isOffice: true } })
       await nextTick()
       expect(wrapper.vm.loading).toBe(true)
+    })
+  })
+
+  describe('refresh signal', () => {
+    // An Office preview renders from its URL, not from `content`, so
+    // refreshCurrentFile cannot update it: the bytes are binary. The shared
+    // refreshTick is the only thing that reaches this surface, and it has to
+    // re-fetch the document or the preview keeps showing stale slides.
+    it('re-fetches the document when a refresh completes', async () => {
+      const wrapper = mountOffice({ file: { name: 'deck.pptx', path: 'deck.pptx', isOffice: true } })
+      // The `t=` query is the cache-buster the viewer fetches from, so it is the
+      // observable that actually decides whether new bytes arrive.
+      const stamp = () => (wrapper.vm as any).mediaTimestamp
+      const before = stamp()
+
+      refreshTick.value += 1
+      await nextTick()
+
+      expect(stamp()).not.toBe(before)
+      wrapper.unmount()
+    })
+
+    it('clears a previous load error so the retry is visible', async () => {
+      const wrapper = mountOffice()
+      ;(wrapper.vm as any).onError('boom')
+      await nextTick()
+      expect(wrapper.find('.office-error-overlay').exists()).toBe(true)
+
+      refreshTick.value += 1
+      await nextTick()
+
+      expect(wrapper.find('.office-error-overlay').exists()).toBe(false)
+      expect(wrapper.vm.loading).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('does not touch the tick itself, which would loop', async () => {
+      const wrapper = mountOffice()
+      const before = refreshTick.value
+      ;(wrapper.vm as any).reload()
+      await nextTick()
+      expect(refreshTick.value).toBe(before)
+      wrapper.unmount()
     })
   })
 
