@@ -297,6 +297,10 @@ func TestCheckup_HintsOnly(t *testing.T) {
 	_, _, err = UpsertMemory(memEntry(ScopeProject, 4, MemoryFact, "共用", "两个项目都有", base), base)
 	require.NoError(t, err)
 
+	origPromote := model.ConfigInstance.SelfImprove.AllowPromoteGlobal
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.AllowPromoteGlobal = origPromote })
+	model.ConfigInstance.SelfImprove.AllowPromoteGlobal = true
+
 	before, _ := ListMemory(ScopeProject, 2)
 	rep := RunCheckup(2, memoryProjectIDs(), base)
 	assert.Contains(t, rep.Stale, rep.Stale[0])
@@ -318,6 +322,25 @@ func TestCheckup_HintsOnly(t *testing.T) {
 	after, _ := ListMemory(ScopeProject, 2)
 	assert.Equal(t, len(before), len(after), "checkup changes nothing")
 	assert.Equal(t, before[0].Content, after[0].Content)
+}
+
+func TestUpsertMemory_CapacityIsAHardStop(t *testing.T) {
+	useTempDataDir(t)
+	orig := model.ConfigInstance.SelfImprove.MemoryMaxEntries
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.MemoryMaxEntries = orig })
+	model.ConfigInstance.SelfImprove.MemoryMaxEntries = 1
+
+	now := nowFixture()
+	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "一", "第一条", now), now)
+	require.NoError(t, err)
+	// Replacing the existing subject is still allowed at capacity.
+	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "一", "改过的第一条", now), now)
+	require.NoError(t, err)
+
+	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "二", "第二条", now), now)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "记忆已满")
+	assert.Contains(t, err.Error(), "一", "the error names the entry to archive")
 }
 
 func TestCheckupDue(t *testing.T) {

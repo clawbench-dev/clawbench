@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"clawbench/internal/model"
 )
 
 // Memory entries are the "what is true" half of the loop: user preferences,
@@ -295,6 +297,24 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 	} else {
 		if entry.Version == 0 {
 			entry.Version = 1
+		}
+		// Capacity is a hard stop, not a silent eviction: a memory is injected
+		// into every prompt, so dropping one to make room is the user's call.
+		// The error names the weakest entry so the fix is one click away.
+		limit := model.ConfigInstance.SelfImprove.MemoryMaxEntries
+		if limit > 0 {
+			live := 0
+			for _, e := range list {
+				if e.Live() {
+					live++
+				}
+			}
+			if live >= limit {
+				if w, ok := WeakestMemory(list); ok {
+					return MemoryEntry{}, nil, fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再应用", limit, w.Subject)
+				}
+				return MemoryEntry{}, nil, fmt.Errorf("记忆已满（%d 条）：请先归档一条再应用", limit)
+			}
 		}
 		list = append(list, entry)
 	}

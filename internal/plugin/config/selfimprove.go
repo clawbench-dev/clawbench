@@ -111,14 +111,8 @@ func applySelfImprove(cfg *model.Config, patch map[string]any) {
 	if v, ok := m["max_skill_writes"].(float64); ok {
 		s.MaxSkillWrites = int(v)
 	}
-	if v, ok := m["min_drafts"].(float64); ok {
-		s.MinDrafts = int(v)
-	}
 	if v, ok := m["allow_create_skill"].(bool); ok {
 		s.AllowCreateSkill = v
-	}
-	if v, ok := m["allow_edit_agents_md"].(bool); ok {
-		s.AllowEditAgentsMD = v
 	}
 	if v, ok := m["allow_cross_project"].(bool); ok {
 		s.AllowCrossProject = v
@@ -189,9 +183,6 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 	}
 	if s.MemoryCheckupDays <= 0 {
 		s.MemoryCheckupDays = 7
-	}
-	if s.MinDrafts <= 0 {
-		s.MinDrafts = 3
 	}
 	if !present("self_improve.inject_managed_only") {
 		s.InjectManagedOnly = true

@@ -243,7 +243,9 @@ func RunCheckup(projectID int64, projectIDs []int64, now time.Time) Checkup {
 		out.ProjectID = projectID
 		out.Project = CountMemory(ScopeProject, projectID, cutoff)
 	}
-	out.PromoteHints = promoteHints(projectIDs)
+	if model.ConfigInstance.SelfImprove.AllowPromoteGlobal {
+		out.PromoteHints = promoteHints(projectIDs)
+	}
 	sortHints(out)
 	return out
 }

@@ -188,6 +188,7 @@
         :description="t('settings.items.selfImproveMemoryCheckupDaysDesc')"
         @update:model-value="(v) => saveNumber('memory_checkup_days', v)"
       />
+      <p class="si-desc">{{ t('selfImprove.memory.privacy') }}</p>
     </SettingsCard>
 
     <!-- 保留 -->

@@ -367,13 +367,8 @@ type SelfImproveConfig struct {
 	MaxInputTokens int `yaml:"max_input_tokens"`
 	// MaxSkillWrites caps how many suggestions one pass may produce.
 	MaxSkillWrites int `yaml:"max_skill_writes"`
-	// MinDrafts skips the pass entirely below this many drafts: two notes are
-	// not a pattern, and a model asked to find rules in two notes invents them.
-	MinDrafts int `yaml:"min_drafts"`
-
 	// Permission switches. All default false (fail closed).
 	AllowCreateSkill  bool `yaml:"allow_create_skill"`
-	AllowEditAgentsMD bool `yaml:"allow_edit_agents_md"`
 	AllowCrossProject bool `yaml:"allow_cross_project"`
 	// AllowPromoteGlobal lets the pass PROPOSE promoting a project rule to
 	// global; the user still confirms. PromoteMinProjects is the number of
