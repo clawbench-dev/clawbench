@@ -125,7 +125,6 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // The global hotkey opens a full-screen picker; these three calls let the
   // settings row trigger one on demand and edit the binding. The picker itself
   // talks to a separate, minimal preload — nothing here is reachable from it.
-  takeScreenshot: () => ipcRenderer.invoke('native:screenshot-take') as Promise<void>,
   setScreenshotHotkey: (hotkey: string) =>
     ipcRenderer.invoke('native:screenshot-hotkey-set', hotkey) as Promise<{
       ok: boolean

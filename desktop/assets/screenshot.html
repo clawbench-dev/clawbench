@@ -243,18 +243,30 @@
         pointer-events: none;
         white-space: nowrap;
       }
+      /* A contenteditable div, not an input: it grows with its text up to the
+         selection edge and then wraps. The font size / line height are set from
+         the brush width in JS. */
       #textInput {
         position: fixed;
         z-index: 6;
-        width: 260px;
+        display: none;
+        box-sizing: border-box;
+        min-width: 30px;
         padding: 2px 4px;
         border: 1px dashed currentColor;
         border-radius: 3px;
         outline: none;
         background: rgba(0, 0, 0, 0.55);
         font-family: inherit;
-        font-size: 18px;
-        line-height: 24px;
+        font-weight: 600;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        word-break: break-word;
+        overflow-x: hidden;
+        overflow-y: auto;
+      }
+      #textInput:not([hidden]) {
+        display: inline-block;
       }
       #toast {
         position: fixed;
@@ -342,7 +354,14 @@
     </div>
     <div id="brushCursor" hidden></div>
     <div id="widthHud" hidden></div>
-    <input id="textInput" type="text" spellcheck="false" autocomplete="off" hidden />
+    <div
+      id="textInput"
+      contenteditable="plaintext-only"
+      role="textbox"
+      aria-multiline="true"
+      spellcheck="false"
+      hidden
+    ></div>
     <div id="toast" hidden></div>
     <script>
       (() => {
@@ -379,6 +398,8 @@
         let drag = null
         /** Where the text tool's input sits, while it is open. */
         let textAnchor = null
+        /** Content width available to the text box before it wraps. */
+        let textMaxWidth = 0
         /** Source-image pixels per CSS px, used by the size readout and export. */
         let scaleX = 1
         let scaleY = 1
@@ -412,9 +433,7 @@
             btn.title = label
             btn.setAttribute('aria-label', label)
           }
-          const sizeLabel = text('brushSize', '粗细')
-          widthInput.title = sizeLabel
-          widthInput.setAttribute('aria-label', sizeLabel)
+          updateWidthLabel()
         }
 
         function showToast(message) {
@@ -429,11 +448,34 @@
 
         // ── brush width ──────────────────────────────────────────────────────
 
+        /** Text size follows the brush width (4x), with a readable minimum. */
+        function fontSizeForWidth(width) {
+          return Math.max(12, Math.round(width * 4))
+        }
+
+        function widthDisplayValue() {
+          return tool === 'text' ? fontSizeForWidth(lineWidth) : lineWidth
+        }
+
+        function updateWidthLabel() {
+          widthValue.textContent = String(widthDisplayValue())
+          const label = tool === 'text' ? labels.fontSize || '字号' : labels.brushSize || '粗细'
+          widthInput.title = label
+          widthInput.setAttribute('aria-label', label)
+        }
+
+        function applyTextInputFont() {
+          const size = fontSizeForWidth(lineWidth)
+          textInput.style.fontSize = `${size}px`
+          textInput.style.lineHeight = `${Math.round(size * 1.3)}px`
+        }
+
         function setLineWidth(value, hudAt) {
           lineWidth = Math.min(30, Math.max(1, Math.round(Number(value) || 1)))
           widthInput.value = String(lineWidth)
-          widthValue.textContent = String(lineWidth)
+          updateWidthLabel()
           updateBrushCursorSize()
+          if (!textInput.hidden) applyTextInputFont()
           if (hudAt) showWidthHud(hudAt.x, hudAt.y)
         }
 
@@ -444,7 +486,8 @@
         }
 
         function showWidthHud(x, y) {
-          widthHud.textContent = `${labels.brushSize || '粗细'} ${lineWidth}`
+          const label = tool === 'text' ? labels.fontSize || '字号' : labels.brushSize || '粗细'
+          widthHud.textContent = `${label} ${widthDisplayValue()}`
           widthHud.hidden = false
           widthHud.style.left = `${Math.min(window.innerWidth - 110, Math.max(8, x + 16))}px`
           widthHud.style.top = `${Math.min(window.innerHeight - 40, Math.max(8, y + 16))}px`
@@ -531,13 +574,50 @@
             // A dark outline keeps light text readable over light windows.
             ctx.lineWidth = Math.max(2, a.size / 8)
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
-            ctx.strokeText(a.text, a.x, a.y)
             ctx.fillStyle = a.color
-            ctx.fillText(a.text, a.x, a.y)
+            const lineHeight = Math.round(a.size * 1.3)
+            const maxWidth = a.maxWidth || window.innerWidth - a.x
+            const lines = wrapText(ctx, a.text, maxWidth)
+            for (let i = 0; i < lines.length; i++) {
+              const y = a.y + i * lineHeight
+              ctx.strokeText(lines[i], a.x, y)
+              ctx.fillText(lines[i], a.x, y)
+            }
           } else if (a.type === 'mosaic') {
             drawMosaicStroke(ctx, a)
           }
           ctx.restore()
+        }
+
+        /**
+         * Wrap a text annotation the same way the contenteditable input does:
+         * explicit newlines break, words break at the last space, and a word
+         * wider than the line breaks by character (CJK has no spaces).
+         */
+        function wrapText(ctx, text, maxWidth) {
+          const lines = []
+          for (const paragraph of text.split('\n')) {
+            const tokens = paragraph.split(/(\s+)/)
+            let line = ''
+            for (const token of tokens) {
+              const test = line + token
+              if (line && ctx.measureText(test).width > maxWidth) {
+                lines.push(line.replace(/\s+$/, ''))
+                line = token.replace(/^\s+/, '')
+                // A single token may still be too wide; break it by characters.
+                while (line && ctx.measureText(line).width > maxWidth) {
+                  let cut = line.length - 1
+                  while (cut > 1 && ctx.measureText(line.slice(0, cut)).width > maxWidth) cut--
+                  lines.push(line.slice(0, cut))
+                  line = line.slice(cut)
+                }
+              } else {
+                line = test
+              }
+            }
+            lines.push(line.replace(/\s+$/, ''))
+          }
+          return lines
         }
 
         /**
@@ -698,38 +778,58 @@
         // ── text tool ────────────────────────────────────────────────────────
 
         function openTextInput(p) {
-          textAnchor = { x: p.x, y: p.y }
+          // The contenteditable's content origin is inside its border + padding
+          // (1px + 4px horizontally, 1px + 2px vertically).
+          textAnchor = { x: p.x + 5, y: p.y + 3 }
+          textMaxWidth = Math.max(30, (sel ? sel.x + sel.w : window.innerWidth) - textAnchor.x - 4)
           textInput.hidden = false
-          textInput.style.left = p.x + 'px'
-          textInput.style.top = p.y + 'px'
+          textInput.style.left = `${p.x}px`
+          textInput.style.top = `${p.y}px`
           textInput.style.color = color
-          textInput.value = ''
+          // The box includes its own 1px border + 4px horizontal padding.
+          textInput.style.maxWidth = `${textMaxWidth + 10}px`
+          textInput.style.maxHeight = `${Math.max(30, window.innerHeight - p.y - 8)}px`
+          textInput.textContent = ''
+          applyTextInputFont()
           textInput.focus()
         }
 
         function commitText() {
           if (textInput.hidden) return
-          const value = textInput.value.trim()
+          // innerText keeps the line breaks inserted with Shift+Enter; trim the
+          // trailing newline the browser may leave behind.
+          const value = textInput.innerText.replace(/\n+$/, '').trim()
           const anchor = textAnchor
+          const maxWidth = textMaxWidth
           textInput.hidden = true
-          textInput.value = ''
-          textAnchor = null
+          textInput.textContent = ''
           textInput.blur()
+          textAnchor = null
+          textMaxWidth = 0
           if (!value || !anchor) return
-          annotations.push({ type: 'text', x: anchor.x, y: anchor.y, text: value, color, size: 18 })
+          annotations.push({
+            type: 'text',
+            x: anchor.x,
+            y: anchor.y,
+            text: value,
+            color,
+            size: fontSizeForWidth(lineWidth),
+            maxWidth,
+          })
           drawInk()
         }
 
         function cancelText() {
           textInput.hidden = true
-          textInput.value = ''
+          textInput.textContent = ''
           textAnchor = null
+          textMaxWidth = 0
           textInput.blur()
         }
 
         textInput.addEventListener('keydown', (e) => {
           if (e.isComposing) return
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
             // The document-level handler must not also treat this Enter as
             // "copy the screenshot": commitText blurs the input, so by the
@@ -741,6 +841,14 @@
             e.stopPropagation()
             cancelText()
           }
+          // Shift+Enter falls through: the contenteditable inserts a newline
+          // and the box grows by itself.
+        })
+        // Keep pasted text plain; the annotation only understands text.
+        textInput.addEventListener('paste', (e) => {
+          e.preventDefault()
+          const text = e.clipboardData ? e.clipboardData.getData('text/plain') : ''
+          if (text) document.execCommand('insertText', false, text)
         })
         textInput.addEventListener('blur', commitText)
 
@@ -930,6 +1038,9 @@
             btn.classList.toggle('on', btn.dataset.tool === next)
           }
           stage.style.cursor = next === 'select' ? 'default' : next === 'text' ? 'crosshair' : 'none'
+          // The same slider shows a line width for drawing tools and the
+          // derived font size for the text tool.
+          updateWidthLabel()
         }
 
         for (const btn of bar.querySelectorAll('[data-tool]')) {

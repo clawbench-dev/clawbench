@@ -78,6 +78,16 @@ describe('screenshot picker document', () => {
     expect(html).not.toContain('function drawMosaic(')
   })
 
+  it('grows the text box with its content and sizes the font from the brush width', () => {
+    // A contenteditable div grows with its text and wraps at the max width;
+    // an <input> would need manual sizing and cannot wrap.
+    expect(html).toContain('contenteditable="plaintext-only"')
+    expect(html).toContain('function fontSizeForWidth')
+    expect(html).toContain('function wrapText')
+    // The width control drives the font size while the text tool is active.
+    expect(html).toContain('widthDisplayValue')
+  })
+
   it('uses icon-only action buttons', () => {
     for (const action of ['copy', 'save', 'pin', 'cancel']) {
       const button = new RegExp(

@@ -256,7 +256,7 @@ function overlayWin(): FakeWin {
 }
 
 async function take(api: Awaited<ReturnType<typeof load>>): Promise<FakeWin> {
-  await state.handlers['native:screenshot-take']!(mainSender())
+  await api.takeScreenshot()
   await vi.waitFor(() => {
     if (state.windows.length === 0) throw new Error('no window yet')
   })
@@ -295,8 +295,8 @@ describe('screenshot picker', () => {
   it('does not open a second picker when the hotkey fires twice', async () => {
     const api = await load()
     api.registerScreenshot()
-    state.handlers['native:screenshot-take']!(mainSender())
-    state.handlers['native:screenshot-take']!(mainSender())
+    void api.takeScreenshot()
+    void api.takeScreenshot()
     await vi.waitFor(() => {
       if (state.windows.length === 0) throw new Error('no window yet')
     })

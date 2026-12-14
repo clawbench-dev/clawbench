@@ -338,6 +338,8 @@ export interface ScreenshotLabels {
   undo: string
   /** Label for the brush-width control and the wheel HUD. */
   brushSize: string
+  /** Label shown instead of brushSize while the text tool is active. */
+  fontSize: string
   copy: string
   save: string
   pin: string
@@ -374,6 +376,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       mosaic: '马赛克',
       undo: '撤销',
       brushSize: '粗细',
+      fontSize: '字号',
       copy: '复制',
       save: '保存',
       pin: '贴图',
@@ -407,6 +410,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     mosaic: 'Mosaic',
     undo: 'Undo',
     brushSize: 'Size',
+    fontSize: 'Font size',
     copy: 'Copy',
     save: 'Save',
     pin: 'Pin',

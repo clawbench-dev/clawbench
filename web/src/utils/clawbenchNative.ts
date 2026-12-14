@@ -254,14 +254,6 @@ export interface ClawBenchNative {
    */
   setPublishingActive?(active: boolean): Promise<void>
   /**
-   * Desktop only: take a screenshot now.
-   *
-   * The global hotkey is the primary entry; this backs the settings row so the
-   * feature is discoverable without knowing the binding. Resolves once the
-   * picker window has been created (or refused).
-   */
-  takeScreenshot?(): Promise<void> | void
-  /**
    * Desktop only: change the global screenshot hotkey.
    *
    * The value uses the same `+`-separated syntax as the voice shortcut

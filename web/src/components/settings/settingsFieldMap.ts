@@ -629,7 +629,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     ] } },
     // Snipaste-style screenshot tool. The rows exist only in the Electron
     // shell: the picker, the pinned pictures and the global shortcut are all
-    // main-process features, and `takeScreenshot` is the bridge method the
+    // main-process features, and `getScreenshotHotkey` is the bridge method the
     // settings page checks for.
     //
     // The switch releases the GLOBAL key only. The manual 立即截图 action stays
@@ -637,7 +637,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // without losing the screenshot tool.
     { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkeyEnabled', descriptionKey: 'settings.items.screenshotHotkeyEnabledDesc', key: 'screenshotHotkeyEnabled', type: 'switch', source: 'local', appOnly: true, hideInAndroidApp: true, defaultValue: true, sectionHeader: 'settings.items.desktopSystemSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkey', descriptionKey: 'settings.items.screenshotHotkeyDesc', key: 'screenshotHotkey', type: 'shortcut', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.screenshotNow', descriptionKey: 'settings.items.screenshotNowDesc', key: 'screenshotNow', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
   ],
   // Usage meter: its own category, side by side with 推送通知 rather than

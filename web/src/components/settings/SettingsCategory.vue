@@ -515,9 +515,9 @@ const renderList = computed(() => {
       // dialog can never appear.
       if (entry.spec.key === 'closeAction' && getNative()?.hasCustomWindowControls?.() !== true) continue
       // The screenshot rows are useless without the shell half: an older
-      // desktop build has no `takeScreenshot` bridge, and Android has none at
-      // all. `appOnly` alone would still render them in the Electron shell.
-      if ((entry.spec.key === 'screenshotHotkey' || entry.spec.key === 'screenshotNow' || entry.spec.key === 'screenshotHotkeyEnabled') && typeof getNative()?.takeScreenshot !== 'function') continue
+      // desktop build has no screenshot bridge, and Android has none at all.
+      // `appOnly` alone would still render them in the Electron shell.
+      if ((entry.spec.key === 'screenshotHotkey' || entry.spec.key === 'screenshotHotkeyEnabled') && typeof getNative()?.getScreenshotHotkey !== 'function') continue
       // The on/off switch needs its own bridge method; an older shell with the
       // picker but no switch must not show a dead control.
       if (entry.spec.key === 'screenshotHotkeyEnabled' && typeof getNative()?.setScreenshotHotkeyEnabled !== 'function') continue
@@ -869,9 +869,6 @@ function handleClick(item: ItemSpec) {
   }
   if (item.key === 'downloadDesktopApp') {
     desktopDownload.downloadDesktop()
-  }
-  if (item.key === 'screenshotNow') {
-    void getNative()?.takeScreenshot?.()
   }
   if (item.key === 'openProjectHomepage') {
     openExternalUrl(PROJECT_HOMEPAGE_URL)

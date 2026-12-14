@@ -961,7 +961,6 @@ describe('settingsFieldMap', () => {
       'closeAction',
       'screenshotHotkeyEnabled',
       'screenshotHotkey',
-      'screenshotNow',
       'liveUpdate',
     ])
     expect(items.every(i => i.sectionHeader === 'settings.items.desktopSystemSection')).toBe(true)
@@ -1111,9 +1110,17 @@ describe('settingsFieldMap', () => {
     expect((closeAction!.options ?? []).map(o => o.value)).toEqual(['ask', 'tray', 'exit'])
   })
 
-  it('the screenshot rows are desktop-only, with a shortcut recorder and an action', () => {
+  it('the screenshot rows are desktop-only: an on/off switch and a shortcut recorder', () => {
     const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
     const desktop = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
+
+    const enabled = desktop.find(i => i.key === 'screenshotHotkeyEnabled')
+    expect(enabled, 'the hotkey switch must live in the desktop/system section').toBeDefined()
+    expect(enabled!.type).toBe('switch')
+    expect(enabled!.source).toBe('local')
+    expect(enabled!.defaultValue).toBe(true)
+    expect(enabled!.appOnly).toBe(true)
+    expect(enabled!.hideInAndroidApp).toBe(true)
 
     const hotkey = desktop.find(i => i.key === 'screenshotHotkey')
     expect(hotkey, 'the screenshot hotkey must live in the desktop/system section').toBeDefined()
@@ -1121,12 +1128,6 @@ describe('settingsFieldMap', () => {
     expect(hotkey!.source).toBe('local')
     expect(hotkey!.appOnly, 'must stay out of browser mode').toBe(true)
     expect(hotkey!.hideInAndroidApp, 'the picker exists only in the Electron shell').toBe(true)
-
-    const now = desktop.find(i => i.key === 'screenshotNow')
-    expect(now, 'a discoverable "take a screenshot now" row').toBeDefined()
-    expect(now!.type).toBe('action')
-    expect(now!.appOnly).toBe(true)
-    expect(now!.hideInAndroidApp).toBe(true)
   })
 
   it('desktopNotification is a local switch that is NOT app-only', () => {

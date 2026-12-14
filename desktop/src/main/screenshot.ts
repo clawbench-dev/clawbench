@@ -3,7 +3,7 @@
  *
  * Flow:
  *
- *   1. The global hotkey (or the settings row) calls `takeScreenshot()`.
+ *   1. The global hotkey calls `takeScreenshot()`.
  *   2. The display under the cursor is captured through `desktopCapturer`.
  *   3. A borderless window covering that display shows the frozen picture and
  *      the standalone overlay document (`assets/screenshot.html`) lets the user
@@ -14,7 +14,7 @@
  * The overlay and the pins are separate documents with their own minimal
  * preloads, so neither can reach the server credentials exposed to the main
  * window's bridge. Every IPC channel below therefore validates the sender: the
- * settings row may take a screenshot, but the overlay cannot, and the overlay's
+ * global hotkey may take a screenshot, but the overlay cannot, and the overlay's
  * copy/save/pin channels are closed to every other page.
  */
 import {
@@ -703,11 +703,6 @@ export function unregisterScreenshot(): void {
 }
 
 function registerScreenshotIpc(): void {
-  ipcMain.handle('native:screenshot-take', (e) => {
-    if (!isMainSender(e.sender)) return
-    void takeScreenshot()
-  })
-
   ipcMain.handle('native:screenshot-hotkey-get', (e) => {
     if (!isMainSender(e.sender)) return { hotkey: '', registered: false, enabled: false }
     return {
