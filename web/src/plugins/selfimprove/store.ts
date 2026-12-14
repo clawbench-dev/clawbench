@@ -26,6 +26,7 @@ import type {
   MemoryEntry,
   MemoryHistoryGroup,
   MemoryScope,
+  ManagedSkill,
   RunNowResult,
   SelfImproveStatus,
   SessionSummary,
@@ -204,6 +205,19 @@ export async function applyAgreed(): Promise<ApplyResult> {
 export async function fetchHistory(): Promise<SkillHistory[]> {
   const data = await apiGet<{ skills?: SkillHistory[] }>(withProject('/api/self-improve/history'))
   return Array.isArray(data.skills) ? data.skills : []
+}
+
+/**
+ * The managed skills (the ones the loop may edit) visible to this project.
+ *
+ * The skill tab lists these the same way the memory tab lists memory entries:
+ * "what is stored here" is the tab, and the version timeline is one level down
+ * (a dialog per skill). Without this list the tab only had history, which read
+ * as "技能 = 历史" and made the two tabs asymmetric.
+ */
+export async function fetchSkills(): Promise<ManagedSkill[]> {
+  const data = await apiGet<{ items?: ManagedSkill[] }>(withProject('/api/self-improve/skills'))
+  return Array.isArray(data.items) ? data.items : []
 }
 
 export async function fetchVersion(skill: string, versionId: string): Promise<VersionDetail> {

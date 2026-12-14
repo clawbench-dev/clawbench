@@ -225,7 +225,7 @@
 
                 <div v-if="s.status === 'pending'" class="si-card__actions">
                   <button
-                    class="fbtn fbtn-primary"
+                    class="si-litebtn is-primary"
                     type="button"
                     :disabled="!status.enabled || deciding.includes(s.id)"
                     data-action="accept"
@@ -234,7 +234,7 @@
                     <Check :size="13" /> {{ t('selfImprove.accept') }}
                   </button>
                   <button
-                    class="fbtn"
+                    class="si-litebtn"
                     type="button"
                     :disabled="!status.enabled || deciding.includes(s.id)"
                     data-action="reject"
@@ -298,7 +298,7 @@
                   {{ s.status === 'writing' ? t('selfImprove.agreed.writing') : t('selfImprove.agreed.badge') }}
                 </span>
                 <button
-                  class="fbtn si-card__inline-btn"
+                  class="si-litebtn si-card__inline-btn"
                   type="button"
                   :disabled="!status.enabled || s.status === 'writing' || deciding.includes(s.id)"
                   data-action="cancel"
@@ -356,7 +356,7 @@
               <div v-if="s.rejectReason" class="si-reason">{{ t('selfImprove.rejected.reason', { reason: s.rejectReason }) }}</div>
               <div class="si-card__actions">
                 <button
-                  class="fbtn"
+                  class="si-litebtn"
                   type="button"
                   :disabled="!status.enabled || deciding.includes(s.id)"
                   data-action="unreject"
@@ -365,7 +365,7 @@
                   <Undo2 :size="13" /> {{ t('selfImprove.rejected.unreject') }}
                 </button>
                 <button
-                  class="fbtn"
+                  class="si-litebtn"
                   type="button"
                   :disabled="!status.enabled || deciding.includes(s.id)"
                   data-action="delete"
@@ -479,20 +479,20 @@
                     ></textarea>
                     <div class="si-card__actions">
                       <button
-                        class="fbtn fbtn-primary"
+                        class="si-litebtn is-primary"
                         type="button"
                         :disabled="savingMemory || !editDraft.trim() || editDraft.trim() === m.content"
                         data-action="save-memory"
                         @click="saveMemory(m)"
                       >{{ t('common.save') }}</button>
-                      <button class="fbtn" type="button" data-action="cancel-edit-memory" @click="cancelEditMemory">
+                      <button class="si-litebtn" type="button" data-action="cancel-edit-memory" @click="cancelEditMemory">
                         {{ t('common.cancel') }}
                       </button>
                     </div>
                   </div>
                   <div v-else class="si-card__actions">
                     <button
-                      class="fbtn"
+                      class="si-litebtn"
                       type="button"
                       :disabled="savingMemory"
                       data-action="edit-memory"
@@ -501,7 +501,7 @@
                       <Pencil :size="13" /> {{ t('selfImprove.memory.edit') }}
                     </button>
                     <button
-                      class="fbtn"
+                      class="si-litebtn"
                       type="button"
                       :disabled="savingMemory"
                       data-action="delete-memory"
@@ -777,7 +777,6 @@ const expanded = reactive(new Set<string>())
 const deciding = ref<string[]>([])
 const applying = ref(false)
 const applyResult = ref<ApplyResult | null>(null)
-const reverting = ref('')
 
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
 const skillHistoryOpen = ref(false)
@@ -1446,6 +1445,17 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
+/* 主操作也用同一档：只换文字色，不换形状。卡片里「采纳」比「丢掉」重一档
+   就够了——实心色块留在页脚那类真正的主动作上。 */
+.si-litebtn.is-primary {
+  color: var(--accent-color);
+}
+
+.si-litebtn.is-primary:hover {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+
 .si-litebtn:active {
   transform: scale(0.97);
 }
@@ -1870,109 +1880,6 @@ onMounted(() => {
   border-color: var(--accent-color);
 }
 
-/* ── History ─────────────────────────────────────────────── */
-.si-history {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.si-hgroup {
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  overflow: hidden;
-}
-
-.si-hgroup__head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.si-hgroup__name {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.si-hgroup__at {
-  flex: 1;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-hgroup__revert {
-  flex-shrink: 0;
-}
-
-.si-timeline {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.si-timeline__row + .si-timeline__row {
-  border-top: 1px solid var(--border-color);
-}
-
-.si-timeline__line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  min-height: calc(34 * var(--dp));
-}
-
-.si-timeline__line:hover {
-  background: var(--bg-tertiary);
-}
-
-.si-timeline__dot {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-muted);
-}
-
-.si-timeline__dot.is-apply {
-  background: var(--color-green);
-}
-
-.si-timeline__dot.is-revert {
-  background: var(--color-yellow);
-}
-
-.si-timeline__at {
-  flex-shrink: 0;
-  /* A fixed 4.5em column wrapped English "3 days ago" onto two lines; grow to
-     fit instead and keep the summary as the only flexible column. */
-  min-width: 4.5em;
-  white-space: nowrap;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-timeline__summary {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.si-version {
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  background: var(--bg-tertiary);
-}
-
 .si-version__loading {
   display: flex;
   align-items: center;
@@ -1981,76 +1888,4 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-.si-version__head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
-.si-version__title {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.si-version__legend {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-version__actions {
-  margin-top: var(--space-3);
-}
-
-.si-diff {
-  margin: 0;
-  max-height: 360px;
-  overflow: auto;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-}
-
-.si-diff code {
-  display: block;
-  padding: var(--space-2) 0;
-}
-
-.si-diff.is-plain code {
-  padding: var(--space-2) var(--space-3);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.diff-line {
-  display: block;
-  padding: 0 var(--space-3);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--text-secondary);
-}
-
-.diff-line--add {
-  background: var(--diff-add-bg);
-  box-shadow: inset 3px 0 0 var(--diff-add-accent);
-  color: var(--text-primary);
-}
-
-.diff-line--del {
-  background: var(--diff-del-bg);
-  box-shadow: inset 3px 0 0 var(--diff-del-accent);
-  color: var(--text-primary);
-}
-
-.diff-line--ctx {
-  color: var(--text-muted);
-}
 </style>

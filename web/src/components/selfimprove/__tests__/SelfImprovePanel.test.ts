@@ -5,7 +5,7 @@ import { computed, h, reactive, ref } from 'vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type {
-  ApplyResult, MemoryCheckup, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
+  ApplyResult, ManagedSkill, MemoryCheckup, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
 } from '@/plugins/selfimprove/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -37,6 +37,7 @@ const memories = ref<MemoryEntry[]>([])
 const agreedItems = ref<Suggestion[]>([])
 const rejectedItems = ref<Suggestion[]>([])
 const history = ref<SkillHistory[]>([])
+const skills = ref<ManagedSkill[]>([])
 
 const decideSuggestion = vi.fn().mockResolvedValue(undefined)
 const applyAgreed = vi.fn()
@@ -94,6 +95,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     },
     fetchHistory: () => Promise.resolve(history.value),
     fetchMemories: () => Promise.resolve(memories.value),
+    fetchSkills: () => Promise.resolve(skills.value),
     runNow: (...args: unknown[]) => runNow(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
@@ -142,6 +144,13 @@ function mem(over: Partial<MemoryEntry>): MemoryEntry {
   }
 }
 
+function skill(over: Partial<ManagedSkill>): ManagedSkill {
+  return {
+    name: 'clawbench-dev', scope: 'project', projectId: 1, path: '/p/skills/clawbench-dev',
+    description: '这个项目的开发约定', versions: 2, ...over,
+  }
+}
+
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh, en } })
 
 /**
@@ -179,6 +188,7 @@ beforeEach(() => {
   agreedItems.value = [sug({ id: 'a1', status: 'agreed' })]
   rejectedItems.value = [sug({ id: 'r1', status: 'rejected', rejectReason: '没有证据' })]
   history.value = []
+  skills.value = []
   memories.value = []
   storeState.value.running = false
 })
@@ -191,8 +201,9 @@ function setRunning(on: boolean): void {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('SelfImprovePanel', () => {
-  it('五个胶囊显示各状态的计数，「记忆」在已拒绝和历史之间', async () => {
+  it('五个胶囊显示各状态的计数，「记忆」在已拒绝和技能之间', async () => {
     memories.value = [mem({ id: 'm1' }), mem({ id: 'm2', scope: 'global', project_id: 0 })]
+    skills.value = [skill({ name: 'clawbench-dev' }), skill({ name: 'release', scope: 'global' })]
     const w = mountPanel()
     await flushPromises()
     const tabs = w.findAll('[role="tab"]').map(t => t.text())
@@ -200,7 +211,7 @@ describe('SelfImprovePanel', () => {
     expect(tabs[1]).toContain('已同意 1')
     expect(tabs[2]).toContain('已拒绝 1')
     expect(tabs[3]).toBe('记忆 2')
-    expect(tabs[4]).toBe('历史')
+    expect(tabs[4]).toBe('技能 2')
   })
 
   it('待审条目渲染技能名与「不确定」badge，fact 默认勾选、guess 不勾', async () => {
@@ -260,7 +271,8 @@ describe('SelfImprovePanel', () => {
     expect(decideSuggestion).toHaveBeenCalledWith('r1', 'delete')
   })
 
-  it('历史 tab 渲染 diff 行（add/del/ctx 各自 class）', async () => {
+  it('技能 tab 列出托管技能，点「看历史」打开这个技能的历史弹窗', async () => {
+    skills.value = [skill({ name: 'clawbench-dev' }), skill({ name: 'release', scope: 'global' })]
     history.value = [{
       name: 'clawbench-dev', scope: 'project', projectId: 1, path: '/p', latestAt: '2026-12-14T03:12:00Z',
       versions: [
@@ -268,64 +280,31 @@ describe('SelfImprovePanel', () => {
         { id: 'v1', at: '2026-12-11T02:40:00Z', summary: '最初创建', kind: 'apply' },
       ],
     }]
-    const detail: VersionDetail = {
-      version: history.value[0].versions[0],
-      content: '全文',
-      previousContent: '旧全文',
-      previousVersion: { id: 'v1', at: '2026-12-11T02:40:00Z' },
-      diff: [
-        { type: 'ctx', text: '上下文' },
-        { type: 'add', text: '新增的行' },
-        { type: 'del', text: '删掉的行' },
-      ],
-    }
-    fetchVersion.mockResolvedValue(detail)
 
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 4)
 
-    // Group header offers "退回上一版" (there is a previous version).
-    expect(w.find('[data-action="revert-latest"]').exists()).toBe(true)
-    // The retention footnote is always present.
-    expect(w.text()).toContain('历史只保留最近 30 天')
+    // The tab lists skills (the same shape as the memory tab lists memories).
+    const cards = w.findAll('[data-skill]')
+    expect(cards.map(c => c.attributes('data-skill'))).toEqual(['clawbench-dev', 'release'])
+    expect(w.text()).toContain('这个项目的开发约定')
+    // The timeline is not inline any more: history lives behind the button.
+    expect(w.find('[data-version-id]').exists()).toBe(false)
 
-    await w.find('[data-version-id="v2"] .si-timeline__line').trigger('click')
+    await w.find('[data-skill="clawbench-dev"] [data-action="open-skill-history"]').trigger('click')
     await flushPromises()
-    expect(fetchVersion).toHaveBeenCalledWith('clawbench-dev', 'v2')
-
-    const diffLines = w.findAll('.diff-line')
-    expect(diffLines.map(d => d.classes().join(' '))).toEqual([
-      expect.stringContaining('diff-line--ctx'),
-      expect.stringContaining('diff-line--add'),
-      expect.stringContaining('diff-line--del'),
-    ])
-    expect(w.text()).toContain('这一版多出来的')
+    // The dialog is open and rendered its version rows.
+    expect(w.find('[data-version-id="v2"]').exists()).toBe(true)
   })
 
-  it('没有上一版时直接显示全文并说明是最早一版', async () => {
-    history.value = [{
-      name: 'x', scope: 'global', projectId: 0, path: '/x', latestAt: '2026-12-14T00:00:00Z',
-      versions: [{ id: 'v1', at: '2026-12-14T00:00:00Z', summary: '最初创建', kind: 'apply', current: true }],
-    }]
-    fetchVersion.mockResolvedValue({
-      version: history.value[0].versions[0],
-      content: '只有这一版的内容',
-      previousContent: '',
-      previousVersion: null,
-      diff: [],
-    } satisfies VersionDetail)
-
+  it('没有托管技能时给出空态', async () => {
+    skills.value = []
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 4)
-    // No previous version ⇒ no "退回上一版" in the header.
-    expect(w.find('[data-action="revert-latest"]').exists()).toBe(false)
-
-    await w.find('[data-version-id="v1"] .si-timeline__line').trigger('click')
-    await flushPromises()
-    expect(w.text()).toContain('最早的一版')
-    expect(w.find('.si-diff.is-plain').text()).toContain('只有这一版的内容')
+    expect(w.text()).toContain('还没有托管技能')
+    expect(w.find('[data-skill]').exists()).toBe(false)
   })
 
   it('未开启时显示提示与「去设置」，点击发 open-settings', async () => {

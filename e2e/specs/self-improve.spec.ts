@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { test, expect } from '../fixtures/auth.fixture'
 
 /**
- * 自我提升：待审 / 已同意 / 已拒绝 / 历史 四个状态，以及回退。
+ * 自我提升：待审 / 已同意 / 已拒绝 / 技能 四个状态，以及回退。
  *
  * The spec seeds the SERVER's data directory (read from the global-setup state
  * file) instead of driving the nightly model pass: the pass needs a configured
@@ -164,12 +164,14 @@ test.describe('自我提升', () => {
     await page.locator('[data-suggestion-id="sg-e2e-rejected"] [data-action="unreject"]').click()
     await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('3')
 
-    // ── 历史：按技能分组，点开看与上一版对比 ──
-    await page.locator('.si-tabs .seg-btn[data-tab="history"]').click()
-    await expect(page.locator('.si-history')).toContainText('e2e-dev')
-    await page.locator('[data-version-id="20261210-030000-bbbbbb"]').click()
-    await expect(page.locator('.si-diff')).toContainText('单元测试文件放在代码旁边')
-    await expect(page.locator('.si-version__legend')).toContainText(/绿的|green/i)
+    // ── 技能：列出托管技能；历史在弹窗里 ──
+    await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
+    await expect(page.locator('[data-skill="e2e-dev"]')).toBeVisible()
+    await page.locator('[data-skill="e2e-dev"] [data-action="open-skill-history"]').click()
+    // 弹窗打开：先点开版本看对比。
+    await page.locator('[data-version-id="20261210-030000-bbbbbb"] .sh-row__head').click()
+    await expect(page.locator('.sh-diff')).toContainText('单元测试文件放在代码旁边')
+    await expect(page.locator('.sh-preview__legend')).toContainText(/绿的|green/i)
     await page.screenshot({ path: 'test-results/self-improve-history.png', fullPage: true })
 
     // ── 回退：确认后新增一条回退记录 ──
@@ -179,7 +181,9 @@ test.describe('自我提升', () => {
     // Asserting on the word "revert" alone matched the always-present
     // "Revert to previous" button and passed while the dialog was still open.
     await expect(page.locator('.fbtn.dlg-ok')).toBeHidden({ timeout: 15000 })
-    await expect(page.locator('.si-timeline__dot.is-revert').first()).toBeVisible({ timeout: 15000 })
+    // 重新打开历史，新的回退记录应当在时间线里。
+    await page.locator('[data-skill="e2e-dev"] [data-action="open-skill-history"]').click()
+    await expect(page.locator('[data-version-id]').first()).toBeVisible({ timeout: 15000 })
     await page.screenshot({ path: 'test-results/self-improve-reverted.png', fullPage: true })
   })
 

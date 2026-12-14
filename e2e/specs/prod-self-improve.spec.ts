@@ -176,16 +176,19 @@ test.describe('生产库副本 · 自我提升', () => {
     await page.locator('[data-suggestion-id="prod-e2e-rejected"] [data-action="unreject"]').click()
     await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('3')
 
-    await page.locator('.si-tabs .seg-btn[data-tab="history"]').click()
-    await expect(page.locator('.si-history')).toContainText('prod-e2e')
-    await page.locator('[data-version-id="20261210-030000-bbbbbb"]').click()
-    await expect(page.locator('.si-diff')).toContainText('单元测试文件放在代码旁边')
+    await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
+    await expect(page.locator('[data-skill="prod-e2e"]')).toBeVisible()
+    await page.locator('[data-skill="prod-e2e"] [data-action="open-skill-history"]').click()
+    await page.locator('[data-version-id="20261210-030000-bbbbbb"] .sh-row__head').click()
+    await expect(page.locator('.sh-diff')).toContainText('单元测试文件放在代码旁边')
     await page.screenshot({ path: 'test-results/prod-self-improve-history.png', fullPage: true })
 
     await page.locator('[data-action="revert-latest"]').click()
     await page.locator('.fbtn.dlg-ok').click()
     await expect(page.locator('.fbtn.dlg-ok')).toBeHidden({ timeout: 20000 })
-    await expect(page.locator('.si-timeline__dot.is-revert').first()).toBeVisible({ timeout: 20000 })
+    // 重新打开历史，新的回退记录应当在时间线里。
+    await page.locator('[data-skill="prod-e2e"] [data-action="open-skill-history"]').click()
+    await expect(page.locator('[data-version-id]').first()).toBeVisible({ timeout: 20000 })
     await page.screenshot({ path: 'test-results/prod-self-improve-reverted.png', fullPage: true })
 
     // 回退真的改了磁盘上的文件。

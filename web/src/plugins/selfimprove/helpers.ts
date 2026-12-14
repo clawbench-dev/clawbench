@@ -17,7 +17,7 @@ import type {
  * are unit-testable without mounting the whole panel.
  */
 
-export type PanelTab = 'pending' | 'agreed' | 'rejected' | 'memory' | 'history'
+export type PanelTab = 'pending' | 'agreed' | 'rejected' | 'memory' | 'skill'
 
 /** The 全部 / 只看记忆 / 只看技能 filter above the suggestion lists. */
 export type TypeFilter = 'all' | 'memory' | 'skill'
@@ -171,12 +171,12 @@ export function diffLineClass(type: string): string {
 export function versionBadgeKey(kind: string): string {
   switch (kind) {
     case 'revert':
-      return 'selfImprove.history.kind.revert'
+      return 'selfImprove.skill.history.kind.revert'
     case 'revert-backup':
-      return 'selfImprove.history.kind.backup'
+      return 'selfImprove.skill.history.kind.backup'
     case 'manual':
-      return 'selfImprove.history.kind.manual'
+      return 'selfImprove.skill.history.kind.manual'
     default:
-      return 'selfImprove.history.kind.apply'
+      return 'selfImprove.skill.history.kind.apply'
   }
 }

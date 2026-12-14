@@ -114,10 +114,10 @@ describe('diff 行', () => {
 
 describe('历史类型 badge', () => {
   it('按 kind 映射到 i18n 键，未知 kind 归为已生效', () => {
-    expect(versionBadgeKey('apply')).toBe('selfImprove.history.kind.apply')
-    expect(versionBadgeKey('revert')).toBe('selfImprove.history.kind.revert')
-    expect(versionBadgeKey('manual')).toBe('selfImprove.history.kind.manual')
-    expect(versionBadgeKey('other')).toBe('selfImprove.history.kind.apply')
+    expect(versionBadgeKey('apply')).toBe('selfImprove.skill.history.kind.apply')
+    expect(versionBadgeKey('revert')).toBe('selfImprove.skill.history.kind.revert')
+    expect(versionBadgeKey('manual')).toBe('selfImprove.skill.history.kind.manual')
+    expect(versionBadgeKey('other')).toBe('selfImprove.skill.history.kind.apply')
   })
 })
 
