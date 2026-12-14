@@ -1580,8 +1580,8 @@ const copyPayload = quotableText
     overflow-wrap: normal;
     white-space: pre;
     /* Kept in sync with css/markdown-common.css — 两道规则都命中同一个 pre，
-       只改一处会有一半输。8%：见那边的说明。 */
-    background: rgba(0, 0, 0, 0.08);
+       只改一处会有一半输。12%：用户气泡里「一个块」的标准底色。 */
+    background: rgba(0, 0, 0, 0.12);
 }
 
 .chat-message.user pre code {

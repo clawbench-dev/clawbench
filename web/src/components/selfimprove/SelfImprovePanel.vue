@@ -5,14 +5,18 @@
         <Lightbulb :size="14" class="panel-header-icon" />
         <span>{{ t('nav.selfImprove') }}</span>
       </div>
-      <RefreshButton
-        :size="16"
-        class="header-btn"
-        :loading="loading"
-        :disabled="loading"
-        :title="t('selfImprove.refresh')"
-        @click="refreshAll"
-      />
+      <!-- The bar takes the room the breadcrumb leaves and pushes its button to
+           the trailing edge (same arrangement as TaskListPage's header). -->
+      <ActionBar class="si-header-actions" mode="menu" align="end" size="header">
+        <RefreshButton
+          :size="16"
+          class="header-btn"
+          :loading="loading"
+          :disabled="loading"
+          :title="t('selfImprove.refresh')"
+          @click="refreshAll"
+        />
+      </ActionBar>
     </ActionBar>
 
     <div class="si-body">
@@ -40,31 +44,6 @@
         </div>
 
         <LastRunLine :run="status.lastRun" />
-
-        <!-- 「现在处理一遍」：手动触发一次整理 (design 10)。运行中显示秒表并禁
-             用；结束后面板顶部给出这次的结果（新增 N 条 / 没有新建议 / 失败原因），
-             而不是只让「上次整理」那行悄悄变一下。 -->
-        <div class="si-runbar">
-          <button
-            class="fbtn si-runbar__btn"
-            type="button"
-            :disabled="!status.enabled || !status.modelConfigured || running"
-            :title="!status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
-            data-action="run-now"
-            @click="startRun"
-          >
-            <component :is="running ? LoaderCircle : Play" :size="13" :class="{ 'si-spin': running }" />
-            <span v-if="running" class="si-runbar__label" data-run-elapsed>
-              {{ t('selfImprove.run.running', { s: runElapsed }) }}
-            </span>
-            <span v-else class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
-          </button>
-          <span v-if="runNotice" class="si-runbar__notice" :class="`is-${runNotice.tone}`" data-run-notice>
-            <AlertCircle v-if="runNotice.tone === 'error'" :size="12" />
-            <CheckCircle2 v-else :size="12" />
-            {{ runNotice.text }}
-          </span>
-        </div>
 
         <!-- Five status capsules. `.seg` is the shared segmented control, the
              same one the drawer toolbars use — no bespoke button row. -->
@@ -539,134 +518,98 @@
           <p class="si-note si-note--foot">{{ t('selfImprove.memory.privacy') }}</p>
         </section>
 
-        <!-- ── 历史 ── -->
+        <!-- ── 技能 ── -->
         <section v-else class="si-section">
-          <EmptyState
-            v-if="!historyGroups.length && !(loading && !statusLoaded)"
-            :icon="History"
-            :title="t('selfImprove.history.empty')"
-            :desc="t('selfImprove.history.emptyHint')"
-          />
-
-          <div v-else class="si-history">
-            <article
-              v-for="g in historyGroups"
-              :key="g.key"
-              class="si-hgroup"
-              :data-skill="g.name"
-            >
-              <header class="si-hgroup__head">
-                <span class="si-hgroup__name">{{ g.name }}</span>
-                <span class="si-badge si-badge--scope">
-                  <component :is="g.scope === 'global' ? Globe : Folder" :size="11" />
-                  {{ g.scope === 'global' ? t('selfImprove.scope.global') : t('selfImprove.scope.project') }}
-                </span>
-                <span class="si-hgroup__at">{{ t('selfImprove.history.latest', { at: formatRelativeTime(g.latestAt) }) }}</span>
-                <button
-                  v-if="previousVersionOf(g.versions)"
-                  class="fbtn si-hgroup__revert"
-                  type="button"
-                  :disabled="!status.enabled || reverting === g.name"
-                  data-action="revert-latest"
-                  @click="revertLatest(g)"
-                >
-                  <RotateCcw :size="13" :class="{ 'si-spin': reverting === g.name }" />
-                  {{ t('selfImprove.history.revertLatest') }}
-                </button>
-              </header>
-
-              <ul class="si-timeline">
-                <li
-                  v-for="v in g.versions"
-                  :key="v.id"
-                  class="si-timeline__row"
-                  :data-version-id="v.id"
-                >
-                  <div class="si-timeline__line" @click="toggleVersion(g, v)">
-                    <span class="si-timeline__dot" :class="`is-${v.kind}`"></span>
-                    <span class="si-timeline__at">{{ formatRelativeTime(v.at) }}</span>
-                    <span class="si-timeline__summary">{{ v.summary || '—' }}</span>
-                    <span class="si-badge" :class="v.kind === 'revert' ? 'is-warn' : 'is-ok'">
-                      {{ t(versionBadgeKey(v.kind)) }}
-                    </span>
-                    <span v-if="v.current" class="si-badge is-current">{{ t('selfImprove.history.current') }}</span>
-                    <ChevronDown :size="13" class="si-card__chevron" :class="{ 'is-open': openVersion === g.name + '/' + v.id }" />
-                  </div>
-
-                  <div v-if="openVersion === g.name + '/' + v.id" class="si-version">
-                    <div v-if="versionLoading && versionKey === g.name + '/' + v.id" class="si-version__loading">
-                      <LoaderCircle :size="14" class="si-spin" /> {{ t('selfImprove.loading') }}
-                    </div>
-                    <template v-else-if="versionDetail && versionKey === g.name + '/' + v.id">
-                      <div class="si-version__head">
-                        <span class="si-version__title">
-                          {{ versionDetail.previousVersion
-                            ? t('selfImprove.history.compareTitle', { current: formatDateTime(v.at), previous: formatDateTime(versionDetail.previousVersion.at) })
-                            : t('selfImprove.history.earliestTitle', { at: formatDateTime(v.at) }) }}
-                        </span>
-                        <div v-if="versionDetail.diff.length" class="seg si-version__toggle">
-                          <button
-                            type="button"
-                            class="seg-btn"
-                            :class="{ active: versionView === 'diff' }"
-                            data-view="diff"
-                            @click="versionView = 'diff'"
-                          >{{ t('selfImprove.history.viewDiff') }}</button>
-                          <button
-                            type="button"
-                            class="seg-btn"
-                            :class="{ active: versionView === 'full' }"
-                            data-view="full"
-                            @click="versionView = 'full'"
-                          >{{ t('selfImprove.history.viewFull') }}</button>
-                        </div>
-                      </div>
-
-                      <p v-if="versionDetail.diff.length && versionView === 'diff'" class="si-version__legend">
-                        {{ t('selfImprove.history.diffLegend') }}
-                      </p>
-                      <p v-else-if="!versionDetail.diff.length" class="si-version__legend">
-                        {{ t('selfImprove.history.earliestHint') }}
-                      </p>
-
-                      <pre v-if="versionDetail.diff.length && versionView === 'diff'" class="si-diff"><code><span
-                        v-for="(line, i) in versionDetail.diff"
-                        :key="i"
-                        :class="diffLineClass(line.type)"
-                      >{{ line.type === 'add' ? '+ ' : line.type === 'del' ? '- ' : '  ' }}{{ line.text }}
-</span></code></pre>
-                      <pre v-else class="si-diff is-plain"><code>{{ versionDetail.content }}</code></pre>
-
-                      <div class="si-version__actions">
-                        <button
-                          class="fbtn"
-                          type="button"
-                          :disabled="!status.enabled || reverting === g.name || v.current"
-                          :title="v.current ? t('selfImprove.history.currentHint') : ''"
-                          data-action="revert-version"
-                          @click="revertTo(g, v)"
-                        >
-                          <RotateCcw :size="13" /> {{ t('selfImprove.history.revertThis') }}
-                        </button>
-                      </div>
-                    </template>
-                    <div v-else-if="versionError" class="si-error-line">{{ versionError }}</div>
-                  </div>
-                </li>
-              </ul>
-            </article>
+          <div class="si-membar">
+            <div class="si-membar__text">
+              <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
+              <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
+            </div>
           </div>
 
-          <p class="si-note si-note--foot">{{ t('selfImprove.history.retention') }}</p>
+          <EmptyState
+            v-if="!skillGroups.length && !(loading && !statusLoaded)"
+            :icon="Sparkles"
+            :title="t('selfImprove.skill.empty')"
+            :desc="t('selfImprove.skill.emptyHint')"
+          />
+
+          <ul v-else class="si-list">
+            <li
+              v-for="s in skillGroups"
+              :key="s.name"
+              class="si-card si-skill"
+              :data-skill="s.name"
+            >
+              <div class="si-card__head is-static">
+                <span class="si-badge si-badge--scope">
+                  <component :is="s.scope === 'global' ? Globe : Folder" :size="11" />
+                  {{ t(s.scope === 'global' ? 'selfImprove.scope.global' : 'selfImprove.scope.project') }}
+                </span>
+                <span class="si-card__title">
+                  <span class="si-card__skill">{{ s.name }}</span>
+                  <span class="si-card__brief">{{ s.description || '—' }}</span>
+                </span>
+                <span class="si-skill__meta">{{ t('selfImprove.skill.versions', { n: s.versions }) }}</span>
+                <button
+                  class="si-litebtn"
+                  type="button"
+                  data-action="open-skill-history"
+                  @click="openSkillHistory(s.name)"
+                >
+                  <History :size="13" /> {{ t('selfImprove.skill.history.open') }}
+                </button>
+              </div>
+            </li>
+          </ul>
+
+          <p class="si-note si-note--foot">{{ t('selfImprove.skill.retention') }}</p>
         </section>
       </template>
     </div>
+
+    <!-- Footer 固定在面板底部（不随 .si-body 滚动）：手动触发一次整理
+         (design 10)。运行中显示秒表并禁用；结束后在按钮旁给出这次的结果
+         （新增 N 条 / 没有新建议 / 失败原因），而不是只让「上次整理」那行
+         悄悄变一下。 -->
+    <footer class="si-footer">
+      <div class="si-runbar">
+        <button
+          class="fbtn si-runbar__btn"
+          type="button"
+          :disabled="!status.enabled || !status.modelConfigured || running"
+          :title="!status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
+          data-action="run-now"
+          @click="startRun"
+        >
+          <component :is="running ? LoaderCircle : Play" :size="13" :class="{ 'si-spin': running }" />
+          <span v-if="running" class="si-runbar__label" data-run-elapsed>
+            {{ t('selfImprove.run.running', { s: runElapsed }) }}
+          </span>
+          <span v-else class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
+        </button>
+        <span v-if="runNotice" class="si-runbar__notice" :class="`is-${runNotice.tone}`" data-run-notice>
+          <AlertCircle v-if="runNotice.tone === 'error'" :size="12" />
+          <CheckCircle2 v-else :size="12" />
+          {{ runNotice.text }}
+        </span>
+      </div>
+    </footer>
 
     <!-- 记忆历史：弹窗放在面板根部，切页签不会把它带走。 -->
     <MemoryHistoryDialog
       :open="memoryHistoryOpen"
       @close="memoryHistoryOpen = false"
       @reverted="onMemoryReverted"
+    />
+
+    <!-- 技能历史：同一个思路的另一个面（记忆那边按作用域整份快照，这边按技能给时间线）。 -->
+    <SkillHistoryDialog
+      :open="skillHistoryOpen"
+      :skill="skillHistorySkill"
+      :enabled="status.enabled"
+      @close="skillHistoryOpen = false"
+      @reverted="onSkillReverted"
     />
   </div>
 </template>
@@ -676,8 +619,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
-  Folder, Globe, RotateCcw, LoaderCircle, UploadCloud, AlertCircle,
-  Brain, Play, Pencil,
+  Folder, Globe, LoaderCircle, UploadCloud, AlertCircle,
+  Brain, Play, Pencil, Sparkles,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -686,6 +629,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
 import TypeBadges from './TypeBadges.vue'
 import MemoryHistoryDialog from './MemoryHistoryDialog.vue'
+import SkillHistoryDialog from './SkillHistoryDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -698,12 +642,10 @@ import {
   decideSuggestion,
   deleteMemory,
   fetchCheckup,
-  fetchHistory,
   fetchMemories,
+  fetchSkills,
   fetchSuggestions,
-  fetchVersion,
   refreshStatus,
-  revertSkill,
   runNow,
   setSelfImproveProjectRoot,
   updateMemory,
@@ -712,32 +654,27 @@ import {
 import type {
   ApplyResult,
   DecisionKind,
+  ManagedSkill,
   MemoryCheckup,
   MemoryEntry,
   RunNowResult,
-  SkillHistory,
   Suggestion,
-  VersionDetail,
 } from '@/plugins/selfimprove/types'
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
   actionShowsReplacement,
   bulkAcceptIds,
   defaultChecked,
-  diffLineClass,
   filterByType,
   groupMemories,
   isStale,
   memoryKindKey,
   memoryScopeKey,
-  previousVersionOf,
   suggestionAction,
   suggestionSources,
   suggestionType,
   tabCounts,
-  versionBadgeKey,
   type PanelTab,
-  type RevertTarget,
   type TypeFilter,
 } from '@/plugins/selfimprove/helpers'
 
@@ -760,7 +697,7 @@ const loadError = ref('')
 const pendingRaw = ref<Suggestion[]>([])
 const agreedRaw = ref<Suggestion[]>([])
 const rejectedRaw = ref<Suggestion[]>([])
-const historyList = ref<SkillHistory[]>([])
+const skillList = ref<ManagedSkill[]>([])
 const memoryRaw = ref<MemoryEntry[]>([])
 
 // ── Manual run ─────────────────────────────────────────────────────────────
@@ -804,7 +741,7 @@ const hasBothTypes = computed(() => {
   return false
 })
 const showTypeFilter = computed(
-  () => hasBothTypes.value && activeTab.value !== 'memory' && activeTab.value !== 'history',
+  () => hasBothTypes.value && activeTab.value !== 'memory' && activeTab.value !== 'skill',
 )
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
@@ -842,21 +779,18 @@ const applying = ref(false)
 const applyResult = ref<ApplyResult | null>(null)
 const reverting = ref('')
 
-const openVersion = ref('')
-const versionKey = ref('')
-const versionDetail = ref<VersionDetail | null>(null)
-const versionLoading = ref(false)
-const versionError = ref('')
-const versionView = ref<'diff' | 'full'>('diff')
+// 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
+const skillHistoryOpen = ref(false)
+const skillHistorySkill = ref('')
 
-// 五个胶囊：待审 / 已同意 / 已拒绝 / 记忆 / 历史 (design 10). Counts follow the
+// 五个胶囊：待审 / 已同意 / 已拒绝 / 记忆 / 技能 (design 10). Counts follow the
 // type filter so the number always matches the rows below it.
 const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
   { id: 'pending', label: t('selfImprove.tab.pending', { n: counts.value.pending }) },
   { id: 'agreed', label: t('selfImprove.tab.agreed', { n: counts.value.agreed }) },
   { id: 'rejected', label: t('selfImprove.tab.rejected', { n: counts.value.rejected }) },
   { id: 'memory', label: t('selfImprove.tab.memory', { n: memoryRaw.value.length }) },
-  { id: 'history', label: t('selfImprove.tab.history') },
+  { id: 'skill', label: t('selfImprove.tab.skill', { n: skillList.value.length }) },
 ])
 
 function cardTitle(s: Suggestion): string {
@@ -895,12 +829,19 @@ const someBulkChecked = computed(
   () => !allBulkChecked.value && bulkAcceptIds(visiblePending.value, checked).length > 0,
 )
 
-interface HistoryGroup extends SkillHistory {
-  key: string
+/** The 技能 tab lists the managed skills (the same set the memory tab lists memories for). */
+const skillGroups = computed<ManagedSkill[]>(() => skillList.value)
+
+/** Open the history dialog for one skill. */
+function openSkillHistory(name: string): void {
+  skillHistorySkill.value = name
+  skillHistoryOpen.value = true
 }
-const historyGroups = computed<HistoryGroup[]>(() =>
-  historyList.value.map((g) => ({ ...g, key: g.name })),
-)
+
+/** A revert rewrote the skill: reload the lists and the badge counts. */
+function onSkillReverted(): void {
+  void loadAll(true)
+}
 
 /**
  * Fetch one status + all four lists. `silent` keeps the skeleton out of a
@@ -912,18 +853,18 @@ async function loadAll(silent = false): Promise<void> {
   loadError.value = ''
   try {
     if (!statusLoaded.value) await refreshStatus()
-    const [p, a, r, h, m] = await Promise.all([
+    const [p, a, r, m, sk] = await Promise.all([
       fetchSuggestions('pending'),
       fetchSuggestions('agreed'),
       fetchSuggestions('rejected'),
-      fetchHistory(),
       fetchMemories(),
+      fetchSkills(),
     ])
     pendingRaw.value = p
     agreedRaw.value = a
     rejectedRaw.value = r
-    historyList.value = h
     memoryRaw.value = m
+    skillList.value = sk
     // New pending rows default to "fact ticked, guess not".
     checked.clear()
     for (const s of p) if (defaultChecked(s)) checked.add(s.id)
@@ -1170,67 +1111,6 @@ function openSource(sessionId: string): void {
   identity.openChatPanel()
 }
 
-// ── History ────────────────────────────────────────────────────────────────
-
-async function toggleVersion(g: SkillHistory, v: SkillHistory['versions'][number]): Promise<void> {
-  const key = g.name + '/' + v.id
-  if (openVersion.value === key) {
-    openVersion.value = ''
-    return
-  }
-  openVersion.value = key
-  versionKey.value = key
-  versionDetail.value = null
-  versionError.value = ''
-  versionView.value = 'diff'
-  versionLoading.value = true
-  try {
-    const detail = await fetchVersion(g.name, v.id)
-    // The user may have collapsed or opened another version while this was in
-    // flight; drop the result rather than painting it under a different row.
-    if (versionKey.value !== key) return
-    versionDetail.value = detail
-    // No previous version / nothing to diff ⇒ the full text is the only view.
-    versionView.value = detail.diff.length ? 'diff' : 'full'
-  } catch (e) {
-    appLog.w(TAG, 'version fetch failed', e)
-    if (versionKey.value === key) versionError.value = t('selfImprove.operationFailed')
-  } finally {
-    if (versionKey.value === key) versionLoading.value = false
-  }
-}
-
-async function doRevert(skill: string, version: string, confirmMsg: string): Promise<void> {
-  const ok = await dialog.confirm(confirmMsg, {
-    title: t('selfImprove.history.revert'),
-    confirmText: t('selfImprove.history.revert'),
-    dangerous: true,
-  })
-  if (!ok) return
-  reverting.value = skill
-  try {
-    await revertSkill(skill, version)
-    toast.show(t('selfImprove.history.reverted'), { icon: 'success', type: 'success' })
-    openVersion.value = ''
-    await loadAll(true)
-  } catch (e) {
-    appLog.w(TAG, 'revert failed', e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
-  } finally {
-    reverting.value = ''
-  }
-}
-
-function revertLatest(g: SkillHistory): void {
-  const target: RevertTarget | null = previousVersionOf(g.versions)
-  if (!target) return
-  void doRevert(g.name, target.versionId, t('selfImprove.history.revertLatestConfirm', { skill: g.name }))
-}
-
-function revertTo(g: SkillHistory, v: SkillHistory['versions'][number]): void {
-  void doRevert(g.name, v.id, t('selfImprove.history.revertConfirm', { skill: g.name, at: formatDateTime(v.at) }))
-}
-
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 
 // The active project root scopes every request (`project_path=`), and tells
@@ -1305,6 +1185,12 @@ onMounted(() => {
   transition: background var(--duration-base) ease, color var(--duration-base) ease;
 }
 .header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
+
+/* Takes the room the breadcrumb leaves, so its buttons sit on the trailing
+   edge (same arrangement as TaskListPage's .list-header-actions). */
+.si-header-actions {
+  flex: 1 1 auto;
+}
 
 .si-body {
   flex: 1;
@@ -1524,6 +1410,51 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* ── 轻量按钮 ───────────────────────────────────────────────
+   卡片里的操作按钮（采纳/丢掉、编辑/删除、看历史…）用这一档：
+   没有底色、没有描边，只有文字 + 图标，悬停才浮出一层浅底。
+   原来它们和页脚的主操作一样是实心胶囊（.fbtn），一张卡片上摆两个
+   灰块，读起来比卡片正文还重——**同一屏里主次分不开**是问题所在。
+   页脚的主操作（现在处理一遍 / 应用）仍然是 .fbtn，那里该重。 */
+.si-litebtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: calc(22 * var(--dp));
+  padding: 0 var(--space-4);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  user-select: none;
+  transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
+}
+
+.si-litebtn svg {
+  flex-shrink: 0;
+}
+
+.si-litebtn:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.si-litebtn:active {
+  transform: scale(0.97);
+}
+
+.si-litebtn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
 /* ── Detail rows ─────────────────────────────────────────── */
 .si-detail {
   display: grid;
@@ -1661,6 +1592,15 @@ onMounted(() => {
 }
 
 /* ── Manual run ──────────────────────────────────────────── */
+/* Footer: pinned under the scrolling body, sharing the header's surface so the
+   two bookends of the panel read as one frame. */
+.si-footer {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+}
+
 .si-runbar {
   display: flex;
   align-items: center;

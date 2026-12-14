@@ -132,8 +132,7 @@
 }
 
 /* User message inline code uses translucent overlay on blue background.
-   8%：旧值 15% 把行内代码压得太黑，在浅色气泡（如 ayu-light）上整段文字
-   对比度骤降；8% 仍能和气泡正文区分开。 */
+   8%：和气泡正文仍能区分开，又不会压得发黑。 */
 .chat-message.user code {
     background: rgba(0, 0, 0, 0.08);
     border-radius: var(--radius-xs);
@@ -172,10 +171,11 @@
 }
 
 /* User message code block uses translucent overlay on blue background.
-   8%（原 15%）：代码块是整段文本，压得太黑会和气泡正文拉出强烈明暗对比，
-   语法高亮的颜色也跟着发暗；8% 足够分出「这是代码」，文字仍然清楚。 */
+   这是用户气泡里「一个块」的标准底色（12%），表格块照抄它（见 table.css 第 4 节）。
+   8% 太浅，在深色主题上几乎看不出这是代码块；12% 比 15%（旧值）淡一档但
+   仍然明确分层。改这里要同步 table.css 的 --user-block-tint 说明。 */
 .chat-message.user pre {
-    background: rgba(0, 0, 0, 0.08);
+    background: rgba(0, 0, 0, 0.12);
     overflow-x: auto;
 }
 
@@ -186,13 +186,13 @@
 }
 
 .chat-message.user .code-block-wrapper pre {
-    background: rgba(0, 0, 0, 0.08);
+    background: rgba(0, 0, 0, 0.12);
     border-radius: 0;
     margin: 0;
 }
 
 .chat-message.user .code-block-wrapper .code-block-header {
-    background: rgba(0, 0, 0, 0.04);
+    background: rgba(0, 0, 0, 0.08);
     border-bottom-color: rgba(255, 255, 255, 0.15);
 }
 
