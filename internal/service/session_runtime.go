@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -20,6 +18,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/push"
 	"clawbench/internal/push/common"
 	"clawbench/internal/summarize"
@@ -1202,7 +1201,7 @@ func triggerChatRecommendation(ctx context.Context, sessionID, projectPath strin
 	// for the user's recent intent.
 	conversation := recentConversation(ctx, sessionID, model.ConfigInstance.Chat.RecommendContextMessages)
 	commands := quickCommandList(projectPath)
-	projContext := projectContext(projectPath)
+	projContext := projectdoc.Read(projectPath)
 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -1400,49 +1399,11 @@ func quickCommandDetails(items []ChatQuickSendItem) []string {
 	return commands
 }
 
-// projectContextFiles are the project context files loaded (in order) as
-// stable recommendation context. Their content rarely changes, so it forms a
-// good prompt-cacheable prefix.
-var projectContextFiles = []string{"AGENTS.md", "CLAUDE.md", "CODEBUDDY.md", "GEMINI.md", "README.md"}
-
-// projectContextMaxBytes caps how much of the chosen file is injected, so a very
-// large AGENTS.md (or README.md) cannot bloat the cheap recommendation call.
-const projectContextMaxBytes = 4096
-
-// projectContext loads the project context files (AGENTS.md, CLAUDE.md,
-// CODEBUDDY.md, GEMINI.md, README.md) as a bounded, deterministic string for the
-// recommendation's stable context. Only the FIRST non-empty file in the chain is
-// used — files are never stacked. Missing, unreadable, or empty files are
-// skipped. The byte prefix stays stable across turns, which is what lets prompt
-// caching hit.
-func projectContext(projectPath string) []string {
-	if projectPath == "" {
-		return nil
-	}
-	for _, name := range projectContextFiles {
-		if text := readContextFile(projectPath, name); text != "" {
-			return []string{"--- " + name + " ---\n" + text}
-		}
-	}
-	return nil
-}
-
-// readContextFile reads a single project file, capped at projectContextMaxBytes,
-// returning "" if the file is missing, unreadable, or empty/whitespace-only.
-func readContextFile(projectPath, name string) string {
-	data, err := os.ReadFile(filepath.Join(projectPath, name))
-	if err != nil {
-		return ""
-	}
-	text := string(data)
-	if len(text) > projectContextMaxBytes {
-		text = text[:projectContextMaxBytes]
-	}
-	if strings.TrimSpace(text) == "" {
-		return ""
-	}
-	return text
-}
+// projectContextFiles / readContextFile moved to internal/projectdoc: the same
+// question ("which file describes this project?") is asked by the recommendation,
+// the voice-input enhancer, the live-notes background and the self-improvement
+// review, and internal/selfimprove cannot import internal/service (service
+// imports it). One shared reader keeps them from disagreeing.
 
 // RespondPermission delivers a user's approval/rejection response to a pending
 // ACP permission request. Extracted from the HTTP handler so it can be called

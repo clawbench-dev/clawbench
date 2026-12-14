@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/summarize"
 )
 
@@ -223,7 +224,7 @@ func ReviseLiveNotesTranscript(
 		return "", ErrSummaryModelNotConfigured
 	}
 
-	background := strings.Join(projectContext(in.ProjectPath), "\n\n")
+	background := strings.Join(projectdoc.Read(in.ProjectPath), "\n\n")
 	glossary := LiveNoteGlossaryPromptSection(in.Title, in.Files, in.Segments, in.ProjectPath)
 	// Resolved once: every chunk gets the same initiator, and a chunk that
 	// happens to contain no 「我」 line still needs to recognize the name.

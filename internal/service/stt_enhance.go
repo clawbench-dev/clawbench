@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/stt"
 	"clawbench/internal/summarize"
 )
@@ -133,7 +134,7 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 		return clampToLimits(hotwords, contextText, limits)
 	}
 
-	name, doc := projectContextDocument(projectPath)
+	name, doc := projectdoc.Document(projectPath)
 	if doc == "" {
 		return clampToLimits(hotwords, contextText, limits)
 	}
@@ -237,7 +238,7 @@ func STTEnhancementPreview(projectPath string, limits stt.Limits, refresh bool) 
 
 // sttEnhanceSync computes the auto half synchronously, waiting for the model.
 func sttEnhanceSync(projectPath string, refresh bool) (sttEnhanceEntry, bool) {
-	name, doc := projectContextDocument(projectPath)
+	name, doc := projectdoc.Document(projectPath)
 	if doc == "" {
 		return sttEnhanceEntry{}, false
 	}
@@ -315,17 +316,6 @@ func clampSTTContext(text string) string {
 		text = strings.TrimSpace(string(runes[:sttEnhanceMaxContextRunes]))
 	}
 	return text
-}
-
-// projectContextDocument returns the first project context file that exists,
-// with its name (for the cache key) and its text.
-func projectContextDocument(projectPath string) (string, string) {
-	for _, name := range projectContextFiles {
-		if text := readContextFile(projectPath, name); text != "" {
-			return name, text
-		}
-	}
-	return "", ""
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────

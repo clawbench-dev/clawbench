@@ -65,3 +65,38 @@ func DefaultSource() SessionSource {
 	defer sourceMu.RUnlock()
 	return sessionSource
 }
+
+// projectPathForIDFn resolves a project id to its directory. Installed by the
+// plugin at startup (the same pattern as skill.SetProjectIDResolver): the core
+// package stays free of the database, and tests wire a fake or leave it nil.
+//
+// A nil resolver simply means "no project path available", which the caller
+// treats as "no project description to read" — the review still runs, it just
+// does not get the AGENTS.md context.
+var (
+	projectPathMu      sync.RWMutex
+	projectPathForIDFn func(id int64) (string, bool)
+)
+
+// SetProjectPathResolver installs the project id → directory lookup.
+func SetProjectPathResolver(fn func(id int64) (string, bool)) {
+	projectPathMu.Lock()
+	projectPathForIDFn = fn
+	projectPathMu.Unlock()
+}
+
+// projectPathFor returns the directory of a project, or "" when the resolver
+// is not installed, the id is unknown, or the lookup fails.
+func projectPathFor(projectID int64) string {
+	projectPathMu.RLock()
+	fn := projectPathForIDFn
+	projectPathMu.RUnlock()
+	if fn == nil || projectID <= 0 {
+		return ""
+	}
+	path, ok := fn(projectID)
+	if !ok {
+		return ""
+	}
+	return path
+}

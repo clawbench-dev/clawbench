@@ -1,4 +1,4 @@
-package service
+package projectdoc
 
 import (
 	"os"
@@ -20,7 +20,7 @@ func TestProjectContext_FirstNonEmptyWins(t *testing.T) {
 	}
 
 	// Only the first non-empty file (AGENTS.md) is used — files are never stacked.
-	out := projectContext(dir)
+	out := Read(dir)
 	if len(out) != 1 {
 		t.Fatalf("expected exactly 1 context file, got %d: %v", len(out), out)
 	}
@@ -41,36 +41,36 @@ func TestProjectContext_SkipsEmptyFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("rules B"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := projectContext(dir)
+	out := Read(dir)
 	if len(out) != 1 || !strings.Contains(out[0], "CLAUDE.md") {
 		t.Fatalf("expected CLAUDE.md as first non-empty, got: %v", out)
 	}
 }
 
 func TestProjectContext_EmptyPathOrMissingFiles(t *testing.T) {
-	if out := projectContext(""); out != nil {
+	if out := Read(""); out != nil {
 		t.Fatalf("expected nil for empty path, got %v", out)
 	}
-	if out := projectContext(t.TempDir()); out != nil {
+	if out := Read(t.TempDir()); out != nil {
 		t.Fatalf("expected nil when no instruction files exist, got %v", out)
 	}
 }
 
 func TestProjectContext_CapsFileSize(t *testing.T) {
 	dir := t.TempDir()
-	big := strings.Repeat("x", projectContextMaxBytes+1000)
+	big := strings.Repeat("x", MaxBytes+1000)
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(big), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := projectContext(dir)
+	out := Read(dir)
 	if len(out) != 1 {
 		t.Fatalf("expected 1 context file, got %d", len(out))
 	}
 	// The injected text includes the header prefix plus the capped file body.
-	if !strings.Contains(out[0], strings.Repeat("x", projectContextMaxBytes)) {
+	if !strings.Contains(out[0], strings.Repeat("x", MaxBytes)) {
 		t.Fatalf("expected file content capped at max bytes, got %d bytes", len(out[0]))
 	}
-	if strings.Contains(out[0], strings.Repeat("x", projectContextMaxBytes+100)) {
+	if strings.Contains(out[0], strings.Repeat("x", MaxBytes+100)) {
 		t.Fatal("expected file content to be truncated beyond the cap")
 	}
 }
@@ -81,7 +81,7 @@ func TestProjectContext_ReadmeIsLastInChain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("readme intro"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := projectContext(dir)
+	out := Read(dir)
 	if len(out) != 1 {
 		t.Fatalf("expected 1 file, got %d: %v", len(out), out)
 	}
@@ -97,7 +97,7 @@ func TestProjectContext_ReadmeIsLastInChain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir2, "AGENTS.md"), []byte("rules A"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out2 := projectContext(dir2)
+	out2 := Read(dir2)
 	if len(out2) != 1 {
 		t.Fatalf("expected only AGENTS.md, got %d: %v", len(out2), out2)
 	}
@@ -121,7 +121,7 @@ func TestProjectContext_EmptyFilesThenReadme(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("readme intro"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := projectContext(dir)
+	out := Read(dir)
 	if len(out) != 1 || !strings.Contains(out[0], "README.md") {
 		t.Fatalf("expected README.md when instruction files are empty, got: %v", out)
 	}

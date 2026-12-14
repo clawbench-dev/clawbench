@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -611,4 +613,55 @@ func TestAnalyzeSession_UsesCustomPrompt(t *testing.T) {
 	_, err := AnalyzeSession(context.Background(), src, src.sessions[0])
 	require.NoError(t, err)
 	assert.Contains(t, f.systemPrompt, "自定义整理说明：只看用户明确认可的事。")
+}
+
+// TestAnalyzeSession_IncludesProjectDescription: the review must know what the
+// project IS, so the project's own description file (AGENTS.md and siblings,
+// falling back to README.md) is handed to the model alongside the transcript.
+// Without it a rule like "产物输出到 .clawbench-web/" cannot be told apart from
+// a global preference.
+func TestAnalyzeSession_IncludesProjectDescription(t *testing.T) {
+	useTempDataDir(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"),
+		[]byte("本项目是 ClawBench，用的是 pnpm，产物输出到 .clawbench-web/。"), 0o644))
+
+	orig := projectPathForIDFn
+	SetProjectPathResolver(func(id int64) (string, bool) {
+		if id == 7 {
+			return dir, true
+		}
+		return "", false
+	})
+	t.Cleanup(func() { SetProjectPathResolver(orig) })
+
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s-doc", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s-doc": {msgText("user", 1, "产物放哪")}},
+	}
+	_, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.Contains(t, f.context, "这个项目是什么")
+	assert.Contains(t, f.context, "本项目是 ClawBench", "the AGENTS.md text reaches the model")
+}
+
+// TestAnalyzeSession_NoProjectDescriptionStillRuns: a project with no
+// description file (or a missing resolver) must not block the review — it just
+// runs without the context block.
+func TestAnalyzeSession_NoProjectDescriptionStillRuns(t *testing.T) {
+	useTempDataDir(t)
+	SetProjectPathResolver(func(int64) (string, bool) { return "", false })
+	t.Cleanup(func() { SetProjectPathResolver(nil) })
+
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s-nodoc", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s-nodoc": {msgText("user", 1, "x")}},
+	}
+	_, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.NotContains(t, f.context, "这个项目是什么")
 }

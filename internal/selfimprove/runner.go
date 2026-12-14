@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/skill"
 	"clawbench/internal/summarize"
 )
@@ -92,7 +93,8 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		return res, err
 	}
 	existingMem := allVisibleMemory(session.ProjectID)
-	contextBlock := buildSessionContext(transcript, skills, otherSkillsOf(cfg, skills), existingMem)
+	projectDoc := projectContextFor(session.ProjectID)
+	contextBlock := buildSessionContext(transcript, skills, otherSkillsOf(cfg, skills), existingMem, projectDoc)
 
 	// max_input_tokens caps ONE session (design 14). 0 derives a safe ceiling
 	// from the design's ~4 runes/token estimate for Chinese.
@@ -580,8 +582,18 @@ func skillTargetAllowed(name string, isNew bool, skills []ManagedSkill, allowCre
 	return false
 }
 
-func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry) string {
+func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry, projectDoc []string) string {
 	var b strings.Builder
+	if len(projectDoc) > 0 {
+		// The project's own description file goes FIRST: it is the stable
+		// prefix (which lets prompt caching hit) and, more importantly, it is
+		// what tells the model what this project IS before it reads a
+		// conversation about it. Without it a rule like "产物输出到
+		// .clawbench-web/" is indistinguishable from a global preference.
+		b.WriteString("## 这个项目是什么（项目自带的说明文件）\n\n")
+		b.WriteString(strings.Join(projectDoc, "\n\n"))
+		b.WriteString("\n\n")
+	}
 	if len(memory) > 0 {
 		b.WriteString("## 已有的记忆（同作用域同主题视为同一条，新内容会替换旧的）\n\n")
 		for _, e := range sortedByInjectOrder(liveOnly(memory)) {
@@ -645,6 +657,18 @@ func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills
 	return b.String()
 }
 
+// projectContextFor returns the project's own description file (AGENTS.md and
+// siblings, falling back to README.md) as a one-entry prompt block, or nil when
+// there is none.
+//
+// It goes through internal/projectdoc rather than reimplementing the file list:
+// the recommendation, the voice-input enhancer and the live-notes background
+// already ask the same question, and one reader keeps every feature agreeing on
+// which file describes a project (and on the 4 KiB cap).
+func projectContextFor(projectID int64) []string {
+	return projectdoc.Read(projectPathFor(projectID))
+}
+
 // sessionSystemPrompt is the analysis brief. The two rules that matter most are
 // "memory = what is true, skill = how to do it, when both fit use skill" and
 // "evidence must point at a message id".
@@ -662,7 +686,7 @@ func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills
 func sessionSystemPrompt(cfg model.SelfImproveConfig) string {
 	globalAllowed := cfg.AllowCrossProject && cfg.AllowPromoteGlobal
 	scopeRule := `关于项目级还是全局：
-- 说这个代码库的事（产物目录、测试怎么跑、目录结构）→ project。
+- 说这个代码库的事（产物目录、测试怎么跑、目录结构）→ project。上面如果有「这个项目是什么」，那就是这个项目的说明文件，可以据此判断。
 - 说这个人本人的偏好（别堆术语、先给结论、回答别太长）→ global。
 - 拿不准的一律 project：错放全局会污染所有项目，代价大得多。`
 	if !globalAllowed {

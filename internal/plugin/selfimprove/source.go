@@ -24,8 +24,20 @@ type dbsource struct{}
 
 // InstallSource wires the real database reader into the core package. Called
 // once from Register, before Start, so a pass never runs without it.
+//
+// The project path resolver is installed alongside it: the review hands the
+// model the project's own description file (AGENTS.md / README.md) so it knows
+// what the project IS, and only this package may reach the database that
+// answers "which directory is project 7?".
 func InstallSource() {
 	core.SetSessionSource(dbsource{})
+	core.SetProjectPathResolver(func(id int64) (string, bool) {
+		path, ok, err := store.ProjectPathForID(id)
+		if err != nil || !ok {
+			return "", false
+		}
+		return path, true
+	})
 }
 
 func (dbsource) ListPending(projectID int64, limit int) ([]core.SourceSession, error) {
