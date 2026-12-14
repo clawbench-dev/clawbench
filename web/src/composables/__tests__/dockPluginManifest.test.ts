@@ -47,6 +47,7 @@ interface ManifestFields {
   order?: number
   dockTab?: boolean
   feature?: string
+  keepVisibleWhenDisabled?: boolean
 }
 
 /** One `plugin.ts` module, with its directory name — the manifest as declared. */
@@ -64,6 +65,10 @@ interface ManifestEntry {
  * input (`dockPluginRuntime` installs the very ids it derived), so a broken
  * derivation would still be green.
  */
+function pluginFeature(id: string | undefined): string | undefined {
+  return manifestEntries().find((e) => e.dir === id)?.plugin.feature
+}
+
 function manifestEntries(): ManifestEntry[] {
   return Object.entries(PLUGIN_MODULES)
     .map(([path, mod]) => ({
@@ -89,7 +94,13 @@ function registryFromManifests(): { tabIds: string[]; features: string[] } {
     tabIds: entries
       .filter((e) => e.dir !== 'chat' && e.plugin.dockTab !== false)
       .map((e) => e.dir),
-    features: entries.map((e) => e.plugin.feature).filter((f): f is string => !!f),
+    // Keep-visible switches are excluded on purpose: they are the tab's own
+    // visibility switch, so a preset must not include them (it would hide the
+    // panel that explains how to turn the feature back on).
+    features: entries
+      .filter((e) => !e.plugin.keepVisibleWhenDisabled)
+      .map((e) => e.plugin.feature)
+      .filter((f): f is string => !!f),
   }
 }
 
@@ -316,10 +327,15 @@ describe('feature switches', () => {
     // section `forge`.
     for (const tab of DOCK_TABS) {
       if (!tab.feature) continue
+      // A keep-visible tab is deliberately not in dockFeatures() (see the
+      // exposure test below), so its switch is checked against the manifests
+      // instead; the cross-language check after this loop still applies to it.
+      const declared = pluginFeature(tab.id)
       expect(
-        dockFeatures(),
+        tab.keepVisibleWhenDisabled ? [tab.feature] : dockFeatures(),
         `${tab.id} gates on unknown feature "${tab.feature}"`,
       ).toContain(tab.feature)
+      expect(declared, `${tab.id} gates on a feature its manifest does not declare`).toBe(tab.feature)
     }
 
     expect(SERVER_REGISTRY.plugins.length, 'the Go snapshot is empty').toBeGreaterThan(0)
@@ -335,11 +351,13 @@ describe('feature switches', () => {
       // owns a tab names the section after itself.
       expect(feature, `${entry.dir}: "${feature}" is not <id>.enabled`).toMatch(/^[a-z0-9_]+\.enabled$/)
       const prefix = feature.slice(0, -'.enabled'.length)
-      expect(prefix, `${entry.dir}: feature "${feature}" does not name its own plugin`).toBe(entry.dir)
-      expect(
-        [...sections],
-        `${entry.dir}: feature "${feature}" gates on a section no server plugin declares`,
-      ).toContain(prefix)
+      // The owning server plugin is found by its config section; a plugin's
+      // registry id may differ (selfimprove / self_improve).
+      const owner = SERVER_REGISTRY.plugins.find((p) => p.section === prefix)
+      expect(owner, `${entry.dir}: feature "${feature}" gates on a section no server plugin declares`).toBeTruthy()
+      if (entry.dir !== prefix) {
+        expect(owner?.id ?? prefix, `${entry.dir}: feature "${feature}" belongs to another plugin`).toBe(entry.dir)
+      }
     }
   })
 
@@ -371,9 +389,16 @@ describe('feature switches', () => {
     // (webdav) declares a switch without owning a tab, and a preset must still
     // be able to turn it off.
     const declared = Object.values(PLUGIN_MODULES)
-      .map((mod) => (mod.default as { feature?: DockFeature }).feature)
-      .filter((f): f is DockFeature => !!f)
-    expect([...dockFeatures()].sort()).toEqual([...new Set(declared)].sort())
+      .map((mod) => mod.default as { feature?: DockFeature; keepVisibleWhenDisabled?: boolean })
+      .filter((p) => !!p.feature)
+    // A keep-visible switch is the tab's own visibility switch, so presets do
+    // not turn it off (a preset must not hide the panel that explains it).
+    const presetDriven = declared.filter((p) => !p.keepVisibleWhenDisabled).map((p) => p.feature as DockFeature)
+    expect([...dockFeatures()].sort()).toEqual([...new Set(presetDriven)].sort())
+    // Vacuity: the excluded ones must be excluded on purpose, not by a typo.
+    expect(declared.filter((p) => p.keepVisibleWhenDisabled).map((p) => p.feature)).toEqual(['self_improve.enabled'])
+    // …and the tab that carries it must still be in the tab list.
+    expect(DOCK_TABS.map((t) => t.id)).toContain('selfimprove')
   })
 })
 

@@ -63,8 +63,8 @@ func NewID(now time.Time) string {
 	b := make([]byte, 3)
 	if _, err := rand.Read(b); err != nil {
 		// 随机源不可用时就退化为纳秒低位；ID 只需在一个数据目录内唯一。
-		n := uint32(now.UnixNano())
-		b = []byte{byte(n >> 16), byte(n >> 8), byte(n)}
+		n := uint32(now.UnixNano() & 0xFFFFFFFF) // 只取低位做后缀，溢出无意义
+		b = []byte{byte((n >> 16) & 0xFF), byte((n >> 8) & 0xFF), byte(n & 0xFF)}
 	}
 	return now.UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b)
 }
@@ -90,7 +90,7 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

@@ -58,7 +58,9 @@ export function useDockAvailability(): { availability: ComputedRef<DockAvailabil
     const unavailable = new Set<DockTabId>()
 
     for (const tab of DOCK_TABS) {
-      if (tab.feature && !isFeatureEnabled(tab.feature)) featureDisabled.add(tab.id)
+      if (tab.feature && !isFeatureEnabled(tab.feature) && !tab.keepVisibleWhenDisabled) {
+        featureDisabled.add(tab.id)
+      }
       const server = serverFeature(tab.id)
       if ((server && !server.available) || !isDockPluginAvailable(tab.id)) unavailable.add(tab.id)
     }

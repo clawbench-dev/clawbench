@@ -156,14 +156,14 @@
         @update:model-value="(v) => save('memory_inject_enabled', !!v)"
       />
       <SettingsItem
-        :label="t('settings.items.selfImproveMemoryLimit')"
+        :label="t('settings.items.selfImproveMemoryInjectLimit')"
         setting-key="self_improve.memory_inject_limit"
         type="number"
         :model-value="cfg.memory_inject_limit"
         :min="100"
         :max="20000"
         :disabled="saving"
-        :description="t('settings.items.selfImproveMemoryLimitDesc')"
+        :description="t('settings.items.selfImproveMemoryInjectLimitDesc')"
         @update:model-value="(v) => saveNumber('memory_inject_limit', v)"
       />
       <SettingsItem

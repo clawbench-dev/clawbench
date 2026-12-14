@@ -80,7 +80,7 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		// Wrapped with a sentinel: "could not read" and "there was nothing to
 		// read" lead to different answers, and only the caller can tell them
 		// apart (see ErrReadSession).
-		return SessionResult{}, fmt.Errorf("%w: %s", ErrReadSession, err)
+		return SessionResult{}, fmt.Errorf("%w: %w", ErrReadSession, err)
 	}
 	transcript := truncateSessionMessages(msgs)
 	if len(transcript) == 0 {
@@ -92,7 +92,7 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		return res, err
 	}
 	existingMem := allVisibleMemory(session.ProjectID)
-	contextBlock := buildSessionContext(session, transcript, skills, otherSkillsOf(cfg, skills), existingMem)
+	contextBlock := buildSessionContext(transcript, skills, otherSkillsOf(cfg, skills), existingMem)
 
 	// max_input_tokens caps ONE session (design 14). 0 derives a safe ceiling
 	// from the design's ~4 runes/token estimate for Chinese.
@@ -222,15 +222,6 @@ type queueWriter struct {
 	confirms int
 }
 
-// stagedState is what stageMemory decided for one memory candidate.
-type stagedState int
-
-const (
-	stagedSkip    stagedState = iota // dropped by validation/dedupe
-	stagedConfirm                    // metadata bump only, not queued
-	stagedQueued                     // goes into the review queue
-)
-
 // write turns candidates into queue records.
 //
 // The per-session budget (MaxSkillWrites, SHARED by memories and skills —
@@ -243,15 +234,11 @@ func (q *queueWriter) write(items []item) (SessionResult, error) {
 	for _, it := range items {
 		var sg Suggestion
 		var queued bool
-		var err error
 		switch it.Type {
 		case "skill":
-			sg, queued, err = q.stageSkill(it)
+			sg, queued = q.stageSkill(it)
 		case "memory":
-			sg, queued, err = q.stageMemory(it)
-		}
-		if err != nil {
-			return res, err
+			sg, queued = q.stageMemory(it)
 		}
 		if queued {
 			pending = append(pending, sg)
@@ -288,34 +275,34 @@ func (q *queueWriter) write(items []item) (SessionResult, error) {
 
 // stageSkill validates and dedupes one skill candidate. It returns queued=false
 // when the candidate is not usable; the caller only keeps queue-ready records.
-func (q *queueWriter) stageSkill(it item) (Suggestion, bool, error) {
+func (q *queueWriter) stageSkill(it item) (Suggestion, bool) {
 	sg, ok := normalizeProposal(it.proposal(), q.session.ProjectID, q.skills, nil)
 	if !ok {
-		return Suggestion{}, false, nil
+		return Suggestion{}, false
 	}
 	key := dedupeKey(sg.Skill, sg.Section, sg.Desired)
 	if q.seenSkill[key] {
-		return Suggestion{}, false, nil
+		return Suggestion{}, false
 	}
 	q.seenSkill[key] = true
 	sg.ID = NewID(time.Now())
 	sg.Type = SuggestionSkill
 	sg.Status = StatusPending
 	sg.CreatedAt = time.Now()
-	return sg, true, nil
+	return sg, true
 }
 
 // stageMemory validates one memory candidate. A confirmation is recorded
 // immediately (metadata only, never affects the budget or res.Memory); a new or
 // revised memory is returned ready to queue.
-func (q *queueWriter) stageMemory(it item) (Suggestion, bool, error) {
+func (q *queueWriter) stageMemory(it item) (Suggestion, bool) {
 	sg, ok := normalizeMemoryItem(it, q.session, q.existing, q.cfg)
 	if !ok {
-		return Suggestion{}, false, nil
+		return Suggestion{}, false
 	}
 	key := subjectKey(sg.Memory.Subject)
 	if q.seenMemory[key] {
-		return Suggestion{}, false, nil
+		return Suggestion{}, false
 	}
 	q.seenMemory[key] = true
 	if sg.Action == SuggestionAction(memConfirm) {
@@ -323,13 +310,13 @@ func (q *queueWriter) stageMemory(it item) (Suggestion, bool, error) {
 			slog.Warn("self-improve: confirm memory failed", slog.String("err", err.Error()))
 		}
 		q.confirms++
-		return Suggestion{}, false, nil
+		return Suggestion{}, false
 	}
 	sg.ID = NewID(time.Now())
 	sg.Type = SuggestionMemory
 	sg.Status = StatusPending
 	sg.CreatedAt = time.Now()
-	return sg, true, nil
+	return sg, true
 }
 
 // validateMemoryFields enforces the memory half of design 6.5/7.9: required
@@ -593,7 +580,7 @@ func skillTargetAllowed(name string, isNew bool, skills []ManagedSkill, allowCre
 	return false
 }
 
-func buildSessionContext(session SourceSession, transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry) string {
+func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills []skill.Skill, memory []MemoryEntry) string {
 	var b strings.Builder
 	if len(memory) > 0 {
 		b.WriteString("## 已有的记忆（同作用域同主题视为同一条，新内容会替换旧的）\n\n")

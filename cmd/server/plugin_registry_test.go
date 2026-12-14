@@ -293,7 +293,13 @@ func TestPluginRegistry_ConfigOwnershipMatchesFeatures(t *testing.T) {
 	}
 
 	for _, f := range config.All() {
-		p := byID[f.ID]
+		// A feature declares which plugin owns it; the registry ID and the
+		// config section differ for selfimprove (selfimprove / self_improve).
+		owner := f.ID
+		if f.Plugin != "" {
+			owner = f.Plugin
+		}
+		p := byID[owner]
 		require.NotNilf(t, p,
 			"config feature %q has no registered plugin — its fields are PATCHable but nobody owns them", f.ID)
 		assert.Equalf(t, f.ID, p.Section,

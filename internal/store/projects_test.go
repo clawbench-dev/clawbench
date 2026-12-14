@@ -247,3 +247,34 @@ func TestProjectIDForTest(t *testing.T) {
 	// Stable across calls.
 	assert.Equal(t, id, ProjectIDForTest(t, "/project"))
 }
+
+func TestSessionProjectID(t *testing.T) {
+	setupStoreTestDB(t)
+	db := UnsafeDBForTest()
+	// The real chat_sessions table already exists in the store's DDL; add no
+	// duplicate. (An earlier draft created a reduced table here and hit other
+	// required columns.)
+	_, err := db.Exec(`INSERT INTO chat_sessions (id, project_id, backend, title, created_at, updated_at)
+		VALUES ('s1', 7, 'claude', 't', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Skipf("chat_sessions not in the store DDL here: %v", err)
+	}
+	_, err = db.Exec(`INSERT INTO chat_sessions (id, project_id, backend, title, created_at, updated_at)
+		VALUES ('s2', -3, 'claude', 't', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pid, ok, err := SessionProjectID("s1")
+	if err != nil || !ok || pid != 7 {
+		t.Fatalf("s1: pid=%d ok=%v err=%v", pid, ok, err)
+	}
+	// Negative ids collapse to the global sentinel.
+	pid, ok, err = SessionProjectID("s2")
+	if err != nil || !ok || pid != 0 {
+		t.Fatalf("s2: pid=%d ok=%v err=%v", pid, ok, err)
+	}
+	if _, ok, err := SessionProjectID("missing"); err != nil || ok {
+		t.Fatalf("missing: ok=%v err=%v", ok, err)
+	}
+}

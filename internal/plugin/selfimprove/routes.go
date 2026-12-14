@@ -181,7 +181,7 @@ func ServeRun(w http.ResponseWriter, r *http.Request) {
 //
 // It is deliberately synchronous (unlike ServeRun): one session is one model
 // call, the caller is a person waiting for a result, and there is no progress
-// file to poll. Every refusal is a localised message key with its own status,
+// file to poll. Every refusal is a localized message key with its own status,
 // so the UI can show the sentence in the user's language instead of relaying
 // whatever the core package happened to say in Chinese.
 //
@@ -307,33 +307,7 @@ func ServeHistory(w http.ResponseWriter, r *http.Request) {
 func ServeHistoryAction(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/history/"), "/")
 	if rest == "revert" {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		var body struct {
-			Skill       string `json:"skill"`
-			Version     string `json:"version"`
-			ProjectID   int64  `json:"projectId"`
-			ProjectPath string `json:"projectPath"`
-		}
-		if !httpx.DecodeJSON(w, r, &body) {
-			return
-		}
-		if body.Skill == "" || body.Version == "" {
-			writeErr(w, http.StatusBadRequest, "缺少技能或版本")
-			return
-		}
-		pid := body.ProjectID
-		if pid <= 0 && body.ProjectPath != "" {
-			if id, ok, err := store.ProjectIDByPath(body.ProjectPath); err == nil && ok {
-				pid = id
-			}
-		}
-		if err := core.Default().RevertSkill(pid, body.Skill, body.Version); err != nil {
-			writeErr(w, http.StatusConflict, err.Error())
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+		serveRevertSkill(w, r)
 		return
 	}
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
@@ -354,6 +328,37 @@ func ServeHistoryAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, detail)
+}
+
+// serveRevertSkill restores one skill version (POST .../history/revert).
+func serveRevertSkill(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body struct {
+		Skill       string `json:"skill"`
+		Version     string `json:"version"`
+		ProjectID   int64  `json:"projectId"`
+		ProjectPath string `json:"projectPath"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	if body.Skill == "" || body.Version == "" {
+		writeErr(w, http.StatusBadRequest, "缺少技能或版本")
+		return
+	}
+	pid := body.ProjectID
+	if pid <= 0 && body.ProjectPath != "" {
+		if id, ok, err := store.ProjectIDByPath(body.ProjectPath); err == nil && ok {
+			pid = id
+		}
+	}
+	if err := core.Default().RevertSkill(pid, body.Skill, body.Version); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // ServeSkills lists the managed skills for the skill page's ownership badges.
@@ -433,7 +438,7 @@ func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	if r.Method == http.MethodDelete {
-		if err := core.ArchiveMemory(scope, projectIDForScope, id, now); err != nil {
+		if err = core.ArchiveMemory(scope, projectIDForScope, id, now); err != nil {
 			writeMemoryErr(w, err)
 			return
 		}

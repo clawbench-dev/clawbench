@@ -2229,62 +2229,21 @@ func acpSessionsCapCheck(w http.ResponseWriter, r *http.Request, loadSession, li
 	return true
 }
 
-// writeSessionListUnavailable writes the error response for the case where the
-// session list has neither an ACP answer nor an on-disk list to fall back to.
-//
-// When the agent process never came up (conn == nil) this response is the user's
-// only feedback, so the manager's recorded spawn failure goes into the detail:
-// the usual causes (runtime missing, CLI too old, broken install) are
-// actionable, and a bare 503 sends the user to the logs.
-func writeSessionListUnavailable(w http.ResponseWriter, r *http.Request, agentID string, connMissing bool) {
-	if !connMissing {
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-		return
-	}
-	if spawnErr := ai.GetACPConnManager().ConsumeLastSpawnError(agentID); spawnErr != nil {
-		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable",
-			map[string]any{"reason": spawnErr.Error()})
-		return
-	}
-	writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
-}
-
 // fetchACPSessions retrieves sessions via the ACP session/list RPC or the
 // on-disk scanner fallback. Returns (sessions, nextCursor, ok); if ok is
 // false an error response was written.
 func fetchACPSessions(w http.ResponseWriter, r *http.Request, agent *model.Agent, agentID string, conn *ai.ACPConn, listSessions bool, cursor string) ([]acp.SessionInfo, *string, bool) {
 	if listSessions {
 		if conn != nil {
-			var cursorPtr *string
-			if cursor != "" {
-				cursorPtr = &cursor
-			}
-			sessions, nextCursor, err := conn.ListSessions(r.Context(), cursorPtr)
-			if err == nil {
-				if cursor == "" && ai.HasListSessionsFromDisk(agent.Backend) {
-					cwd := middleware.GetProjectFromCookie(r)
-					diskSessions, diskErr := ai.ListSessionsFromDisk(agent, cwd)
-					if diskErr != nil {
-						slog.Warn("handler: on-disk ListSessions augmentation failed",
-							"agent", agentID, "error", diskErr)
-					} else {
-						sessions = mergeACPSessions(sessions, diskSessions)
-					}
-				}
+			sessions, nextCursor, ok := listViaACP(conn, r, agent, agentID, cursor)
+			if ok {
 				return sessions, nextCursor, true
 			}
-			slog.Warn("handler: ACP ListSessions failed; trying on-disk fallback",
-				"agent", agentID, "error", err)
-		} else {
-			slog.Warn("handler: failed to spawn ACP connection for ListSessions; trying on-disk fallback",
-				"agent", agentID)
 		}
-		if !ai.HasListSessionsFromDisk(agent.Backend) || cursor != "" {
-			writeSessionListUnavailable(w, r, agentID, conn == nil)
+		if fail := acpListFallbackRefusal(w, r, agentID, conn, agent.Backend, cursor); fail {
 			return nil, nil, false
 		}
 	}
-
 	cwd := middleware.GetProjectFromCookie(r)
 	sessions, err := ai.ListSessionsFromDisk(agent, cwd)
 	if err != nil {
@@ -2293,6 +2252,58 @@ func fetchACPSessions(w http.ResponseWriter, r *http.Request, agent *model.Agent
 		return nil, nil, false
 	}
 	return sessions, nil, true
+}
+
+// listViaACP asks the agent process for its sessions and, on the FIRST page,
+// merges in what is on disk (some backends list only what they have written
+// themselves). ok=false means the caller should fall back to disk.
+func listViaACP(conn *ai.ACPConn, r *http.Request, agent *model.Agent, agentID, cursor string) ([]acp.SessionInfo, *string, bool) {
+	var cursorPtr *string
+	if cursor != "" {
+		cursorPtr = &cursor
+	}
+	sessions, nextCursor, err := conn.ListSessions(r.Context(), cursorPtr)
+	if err != nil {
+		slog.Warn("handler: ACP ListSessions failed; trying on-disk fallback",
+			"agent", agentID, "error", err)
+		return nil, nil, false
+	}
+	if cursor == "" && ai.HasListSessionsFromDisk(agent.Backend) {
+		cwd := middleware.GetProjectFromCookie(r)
+		diskSessions, diskErr := ai.ListSessionsFromDisk(agent, cwd)
+		if diskErr != nil {
+			slog.Warn("handler: on-disk ListSessions augmentation failed",
+				"agent", agentID, "error", diskErr)
+		} else {
+			sessions = mergeACPSessions(sessions, diskSessions)
+		}
+	}
+	return sessions, nextCursor, true
+}
+
+// acpListFallbackRefusal answers the request when the ACP list failed AND disk
+// cannot stand in for it, so there is nothing left to try. Returns true when it
+// wrote a response.
+func acpListFallbackRefusal(w http.ResponseWriter, r *http.Request, agentID string, conn *ai.ACPConn, backend, cursor string) bool {
+	if ai.HasListSessionsFromDisk(backend) && cursor == "" {
+		return false // disk can still answer
+	}
+	if conn != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return true
+	}
+	// The agent process never came up and there is no on-disk list to fall back
+	// to, so this error is the user's only feedback. Say why the spawn failed
+	// when the manager recorded it: the usual causes (runtime missing, CLI too
+	// old, broken install) are actionable, and a bare 503 sends the user to
+	// the logs.
+	if spawnErr := ai.GetACPConnManager().ConsumeLastSpawnError(agentID); spawnErr != nil {
+		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable",
+			map[string]any{"reason": spawnErr.Error()})
+	} else {
+		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+	}
+	return true
 }
 
 func mergeACPSessions(primary, fallback []acp.SessionInfo) []acp.SessionInfo {

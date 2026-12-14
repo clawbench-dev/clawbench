@@ -14,17 +14,18 @@ import (
 // Register 把自我提升功能登记进注册表。
 func Register() {
 	plugins.Register(&plugins.Plugin{
-		ID:        "selfimprove",
-		Section:   "self_improve",
-		Enabled:   func() bool { return model.ConfigInstance.SelfImprove.Enabled },
-		DefaultOn: false,
-		// The dock tab is always present: when the feature is off the panel
-		// shows a short "not enabled" hint with a link to settings, which is
-		// how a user discovers the feature at all. Declaring `feature` here
-		// would hide the tab and make that hint unreachable.
-		APIPrefixes:  []string{"/api/self-improve"},
-		MountRoutes:  MountSelfImproveRoutes,
-		ConfigFields: config.Fields("self_improve"),
+		ID:      "selfimprove",
+		Section: "self_improve",
+		// The derived key would be "SelfimproveDisabled". The switch is a user
+		// preference like the other plugins' (the panel shows the hint when it
+		// is off, so no tab is hidden), and refusing writes must name it.
+		DisabledMsgKey:          "SelfImproveDisabled",
+		Enabled:                 func() bool { return model.ConfigInstance.SelfImprove.Enabled },
+		DefaultOn:               false,
+		KeepVisibleWhenDisabled: true,
+		APIPrefixes:             []string{"/api/self-improve"},
+		MountRoutes:             MountSelfImproveRoutes,
+		ConfigFields:            config.Fields(core.SectionID),
 		// Reads stay available while the feature is off (status/history/skills
 		// are what the "not enabled" screen and the history tab need). Only the
 		// mutating routes are gated.

@@ -33,7 +33,7 @@ func TestServeSuggestions_FiltersByStatus(t *testing.T) {
 		ID: "b", ProjectID: 3, Status: core.StatusRejected, CreatedAt: now,
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/suggestions?status=pending&project_id=3", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/suggestions?status=pending&project_id=3", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeSuggestions(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -78,7 +78,7 @@ func TestServeSuggestionAction_RejectsUnknownDecision(t *testing.T) {
 func TestServeStatus_WorksWhenDisabled(t *testing.T) {
 	useTempDataDir(t)
 	model.ConfigInstance.SelfImprove.Enabled = false
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/status", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeStatus(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -119,7 +119,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	require.NoError(t, err)
 
 	// List: global empty, project has the entry.
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=4", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=4", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemory(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -143,7 +143,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 	assert.Contains(t, got.Content, "别用通用名")
 
 	// DELETE archives instead of purging.
-	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=4", nil)
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/"+id+"?project_id=4", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -152,7 +152,7 @@ func TestServeMemory_EditAndArchive(t *testing.T) {
 
 func TestServeMemoryAction_UnknownIDIs404(t *testing.T) {
 	useTempDataDir(t)
-	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/nope", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory/nope", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -184,7 +184,7 @@ func TestServeMemoryCheckup_ReportsLiveEntries(t *testing.T) {
 	save(core.ScopeGlobal, 0, "全局约定")
 	save(core.ScopeProject, 9, "项目约定")
 
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/checkup?project_id=9", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/checkup?project_id=9", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemoryCheckup(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -217,7 +217,7 @@ func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 	require.NoError(t, err)
 
 	// List: one group for global, versions present, newest first.
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemoryHistory(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -234,7 +234,7 @@ func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 	// content the edit replaced.
 	oldest := hist.Memories[0].Versions[len(hist.Memories[0].Versions)-1]
 
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/"+oldest.ID+"?scope=global", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/"+oldest.ID+"?scope=global", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeMemoryHistoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -261,7 +261,7 @@ func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 
 func TestServeMemoryHistory_UnknownVersionIs404(t *testing.T) {
 	useTempDataDir(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=global", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=global", http.NoBody)
 	w := httptest.NewRecorder()
 	ServeMemoryHistoryAction(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)

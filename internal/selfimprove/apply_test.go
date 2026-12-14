@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/model"
 	"clawbench/internal/summarize"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,7 @@ type fakeSummarizer struct {
 }
 
 func (f *fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
+
 func (f *fakeSummarizer) DoAskPass(_ context.Context, _, contextBlock, _ string, _ int) (string, error) {
 	f.calls++
 	f.context = contextBlock
@@ -110,3 +112,36 @@ func withFakeSummarizer(t *testing.T, reply string) {
 var _ interface {
 	DoAskPass(context.Context, string, string, string, int) (string, error)
 } = (*fakeSummarizer)(nil)
+
+func TestProduceSkillContent_NewSkillGatingAndEdit(t *testing.T) {
+	useTempDataDir(t)
+	origCfg := model.ConfigInstance.SelfImprove
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove = origCfg })
+	model.ConfigInstance.SelfImprove.AllowCreateSkill = false
+
+	sg := Suggestion{Scope: ScopeProject, ProjectID: 1, Skill: "new-skill", Section: "A", Desired: "do x", NewSkill: true, NewSkillDescription: "desc"}
+	// Creating is refused unless the setting allows it.
+	_, _, err := produceSkillContent(context.Background(), nil, model.ConfigInstance.SelfImprove, sg, "", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "不允许新建技能")
+
+	// Allowed: the new file is created and returned.
+	model.ConfigInstance.SelfImprove.AllowCreateSkill = true
+	path, content, err := produceSkillContent(context.Background(), nil, model.ConfigInstance.SelfImprove, sg, "", "")
+	require.NoError(t, err)
+	assert.NotEmpty(t, path)
+	assert.Contains(t, content, "## A")
+	assert.Contains(t, content, "- do x")
+
+	// An edit with no model is refused.
+	sg.NewSkill = false
+	_, _, err = produceSkillContent(context.Background(), nil, model.ConfigInstance.SelfImprove, sg, path, content)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "没有可用的模型")
+
+	// An edit that the model says is already applied fails loudly.
+	f := &fakeSummarizer{reply: `{"action":"insert_after","anchor":"## A","content":"  "}`}
+	_, _, err = produceSkillContent(context.Background(), f, model.ConfigInstance.SelfImprove, sg, path, content)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "未做改动")
+}

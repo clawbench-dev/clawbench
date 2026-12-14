@@ -4144,7 +4144,7 @@ export default {
       selfImproveMemoryInjectLimit: 'Injection limit per scope (characters)',
       selfImproveMemoryInjectLimitDesc: 'Global and this project are counted separately. Both blocks are sent on every turn; past the limit the weakest whole entries are dropped, never half a sentence.',
       selfImproveMemoryMaxEntries: 'Max entries per scope',
-      selfImproveMemoryMaxEntriesDesc: 'At the cap new entries are not refused — you pick one to archive. Archived entries can be restored; nothing is deleted automatically.',
+      selfImproveMemoryMaxEntriesDesc: 'At the cap new entries are refused and the weakest one is named; archive it first, then apply. Archiving never deletes: restore it from history.',
       selfImproveMemoryCheckupDays: 'Days between memory checkups',
       selfImproveMemoryCheckupDaysDesc: 'The checkup only produces hints (stale, mergeable, promotable); it never changes content.',
       selfImproveRetentionSection: 'History and retention',

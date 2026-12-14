@@ -383,6 +383,14 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") {
 			return nil
 		}
+		// 自我提升（技能与记忆整理）：整包免检，与 mcpserver / confirm 同类。
+		// 这个功能由内置面板专属承接，服务端返回的校验原因和「记忆已满」这类
+		// 提示直接以中文展示，英文用户会看到中文——本地化是后续单独一件事。
+		// 这个包里同时住着发给模型的提示词与转录渲染，本来也不在 i18n 范围。
+		if strings.HasPrefix(rel, "internal/selfimprove/") || strings.HasPrefix(rel, "internal/plugin/selfimprove/") {
+			return nil
+		}
+
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure

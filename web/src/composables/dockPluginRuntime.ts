@@ -133,6 +133,7 @@ export function assemblePluginModules(modules: PluginModuleMap): AssembledPlugin
       group: plugin.group,
       closable: plugin.closable,
       feature: plugin.feature,
+      ...(plugin.keepVisibleWhenDisabled ? { keepVisibleWhenDisabled: true } : {}),
       capability: plugin.capability,
       settingsCategory: plugin.settingsCategory,
       icon: plugin.icon,
@@ -215,9 +216,18 @@ export const DOCK_FEATURE_PLUGINS: readonly DockTabId[] = assembled
  * keeping them equal. The plugins are now the only source.
  *
  * Deduplicated and sorted so the list is stable (presets diff it in tests).
+ *
+ * "Keep visible when off" features are left out: their switch is the same as
+ * the tab's visibility, so a preset that turns every feature off must not also
+ * hide the tab that explains how to turn it back on (自我提升).
  */
 const DECLARED_FEATURES: readonly DockFeature[] = [
-  ...new Set(assembled.map((t) => t.feature).filter((f): f is DockFeature => !!f)),
+  ...new Set(
+    assembled
+      .filter((t) => !t.keepVisibleWhenDisabled)
+      .map((t) => t.feature)
+      .filter((f): f is DockFeature => !!f),
+  ),
 ].sort()
 
 // Publish to `dockTabs.ts`, which the preset rules import (see `dockFeatures`).

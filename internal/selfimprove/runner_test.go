@@ -77,7 +77,7 @@ func msgText(role string, id int64, text string) SourceMessage {
 
 func TestTruncateSessionMessages_PerMessageCap(t *testing.T) {
 	long := ""
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		long += "字"
 	}
 	got := truncateSessionMessages([]SourceMessage{msgText("user", 1, long)})
@@ -91,7 +91,7 @@ func TestTruncateSessionMessages_KeepsHeadAndTail(t *testing.T) {
 	for i := int64(1); i <= 200; i++ {
 		text := fmt.Sprintf("消息%d ", i)
 		// 200 runes each -> 40k total, over the 30k cap.
-		for j := 0; j < 195; j++ {
+		for range 195 {
 			text += "x"
 		}
 		role := "user"
@@ -251,7 +251,7 @@ func TestAnalyzeSession_ConfirmOnlyTouchesMetadata(t *testing.T) {
 func TestAnalyzeSession_FindingsBudget(t *testing.T) {
 	useTempDataDir(t)
 	items := `{"items":[`
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		if i > 0 {
 			items += ","
 		}
@@ -470,7 +470,7 @@ func TestFallbackMemoryID(t *testing.T) {
 func TestPendingWork_OldProcessedSessionsDoNotStarveNewer(t *testing.T) {
 	useTempDataDir(t)
 	src := &fakeSource{messages: map[string][]SourceMessage{}}
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		id := "old-" + strconv.Itoa(i)
 		src.sessions = append(src.sessions, SourceSession{ID: id, ProjectID: 1})
 		src.messages[id] = []SourceMessage{msgText("user", 5, "old")}
@@ -511,7 +511,7 @@ func TestAnalyzeSession_MemoryWithoutQuoteIsDropped(t *testing.T) {
 func TestAnalyzeSession_BudgetKeepsFirstAndCountsDropped(t *testing.T) {
 	useTempDataDir(t)
 	items := `{"items":[`
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		if i > 0 {
 			items += ","
 		}

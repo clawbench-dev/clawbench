@@ -66,7 +66,6 @@ const (
 type memoryDecision struct {
 	outcome memoryOutcome
 	entry   MemoryEntry // the existing entry (confirm/revise) or the candidate
-	reason  string
 }
 
 // DecideMemory compares one candidate against the stored entries of its scope

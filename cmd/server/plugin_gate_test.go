@@ -90,6 +90,8 @@ func switchOff(t *testing.T, id string) {
 		model.ConfigInstance.Terminal.Enabled = false
 	case "webdav":
 		model.ConfigInstance.WebDAV.Enabled = false
+	case "selfimprove":
+		model.ConfigInstance.SelfImprove.Enabled = false
 	default:
 		t.Fatalf("plugin %q has an Enabled func but no switch here — add it to switchOff", id)
 	}

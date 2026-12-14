@@ -4148,7 +4148,7 @@ export default {
       selfImproveMemoryInjectLimit: '每个作用域的注入上限（字）',
       selfImproveMemoryInjectLimitDesc: '全局和本项目各算各的。这两个上限每一轮都要发，超了从最弱的整条丢，不截半句。',
       selfImproveMemoryMaxEntries: '每个作用域最多存几条',
-      selfImproveMemoryMaxEntriesDesc: '满了不拒绝新增，而是让你挑一条归档；归档能恢复，不会自动删。',
+      selfImproveMemoryMaxEntriesDesc: '满了会拒绝新增，并点名最弱的一条；先归档它再应用。归档不会自动删，能用历史回退恢复。',
       selfImproveMemoryCheckupDays: '隔几天做一次记忆体检',
       selfImproveMemoryCheckupDaysDesc: '体检只出提示（久未确认、可合并、可升全局），不改内容。',
       selfImproveRetentionSection: '历史与保留',

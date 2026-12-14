@@ -47,8 +47,10 @@ describe('selfimprove 插件资源', () => {
     expect(plugin.order).toBe(95)
     expect(plugin.id).toBe('selfimprove')
     expect(plugin.closable).toBe(true)
-    // 不挂 feature：关掉总开关后页签仍在，面板自己解释「未开启」并给出入口。
-    expect('feature' in plugin).toBe(false)
+    // 挂 feature 但声明关掉时不隐藏：页签仍在，面板解释「未开启」并给出入口，
+    // 设置里那个开关也才写得到服务端。
+    expect(plugin.feature).toBe('self_improve.enabled')
+    expect(plugin.keepVisibleWhenDisabled).toBe(true)
   })
 
   it('设置页是自定义页，分组在 dockModules', () => {

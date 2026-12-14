@@ -172,8 +172,8 @@ func applyOne(ctx context.Context, sg Suggestion, s summarize.Summarizer) error 
 			return snapErr
 		}
 	}
-	if err := writeFileAtomic(path, []byte(next)); err != nil {
-		return err
+	if werr := writeFileAtomic(path, []byte(next)); werr != nil {
+		return werr
 	}
 	summary := truncateRunes(strings.TrimSpace(sg.Desired), 60)
 	v, err := Snapshot(sg.Scope, sg.ProjectID, sg.Skill, next, summary, "apply", sg.ID)

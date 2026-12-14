@@ -29,6 +29,11 @@ export default {
   closable: true,
   settingsCategory: 'selfimprove',
   icon: Lightbulb,
+  // 关掉总开关时页签留着：面板本身显示「未开启 + 去设置」，也照常能看历史与
+  // 记忆——所以关掉它时页签留着，设置里这个开关管的就是页签本身。服务端仍按
+  // 插件关闭拒绝写入；两边归属一致由 cmd/server 的契约测试钉住。
+  feature: 'self_improve.enabled',
+  keepVisibleWhenDisabled: true,
   settingsPage: {
     group: 'dockModules',
     icon: Lightbulb,

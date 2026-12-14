@@ -128,8 +128,8 @@ func ReadVersion(scope Scope, projectID int64, skillName, id string) (Version, s
 		return Version{}, "", err
 	}
 	var v Version
-	if err := json.Unmarshal(meta, &v); err != nil {
-		return Version{}, "", err
+	if uerr := json.Unmarshal(meta, &v); uerr != nil {
+		return Version{}, "", uerr
 	}
 	content, err := os.ReadFile(filepath.Join(dir, id+".md"))
 	if err != nil {
@@ -204,11 +204,11 @@ func Revert(scope Scope, projectID int64, skillName, versionID string) (Version,
 	if current == targetContent {
 		return Version{}, errors.New("this version is already the current content")
 	}
-	if _, err := snapshotLocked(scope, projectID, skillName, current, "回退前自动保存", "revert-backup", ""); err != nil {
-		return Version{}, err
+	if _, berr := snapshotLocked(scope, projectID, skillName, current, "回退前自动保存", "revert-backup", ""); berr != nil {
+		return Version{}, berr
 	}
-	if err := writeFileAtomic(path, []byte(targetContent)); err != nil {
-		return Version{}, err
+	if werr := writeFileAtomic(path, []byte(targetContent)); werr != nil {
+		return Version{}, werr
 	}
 	summary := fmt.Sprintf("你手工回退到 %s 那一版", target.At.Local().Format("01-02 15:04"))
 	v, err := snapshotLocked(scope, projectID, skillName, targetContent, summary, "revert", "")
@@ -267,7 +267,7 @@ func memoryHistoryFile(scope Scope, projectID int64, id string) (string, error) 
 // memoryMu (and that is enough: memory files are only written under it).
 // summary/kind/suggestionID are kept for callers that already log them; the
 // file itself has no room for them, so they are not persisted.
-func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry, summary, kind, suggestionID string) error {
+func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry) error {
 	dir := memoryHistoryDir(scope, projectID)
 	if dir == "" {
 		return errors.New("memory history directory not available")
@@ -279,9 +279,6 @@ func snapshotMemoryScopeLocked(scope Scope, projectID int64, list []MemoryEntry,
 	if err != nil {
 		return err
 	}
-	_ = summary
-	_ = kind
-	_ = suggestionID
 	return writeFileAtomic(filepath.Join(dir, NewID(time.Now())+".json"), content)
 }
 

@@ -16,6 +16,11 @@ package selfimprove
 
 import "time"
 
+// SectionID is the config section this feature owns ("self_improve"). Exported
+// so the plugin registration can declare its ConfigFields without spelling the
+// string a second time.
+const SectionID = "self_improve"
+
 // Status is the lifecycle state of one suggestion.
 //
 // "writing" is transient and only ever set while the serial applier owns the

@@ -26,8 +26,14 @@ import "clawbench/internal/model"
 // 目前只有 Fields；Defaults / Validate / Apply 会随着迁移陆续加进来，届时
 // 加配置的改动面从"model + handler 三处"缩到"本包一个文件"。
 type Feature struct {
-	// ID 必须等于 plugins.Plugin.ID 与 config.yaml 的段名。
+	// ID 必须等于 config.yaml 的段名。
 	ID string
+
+	// Plugin 是拥有本配置的插件注册 ID（plugins.Plugin.ID），缺省等于 ID。
+	//
+	// 两者可以不同：自我提升的段名是 self_improve，页签与目录名是
+	// selfimprove。缺省的实现坏了时（归属测试）由它指出真正的所有者。
+	Plugin string
 
 	// Fields 是这个功能允许被 PATCH /api/config 修改的配置路径。
 	//

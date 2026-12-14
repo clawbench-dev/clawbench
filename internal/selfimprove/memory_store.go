@@ -248,36 +248,10 @@ func UpsertMemory(entry MemoryEntry, now time.Time) (stored MemoryEntry, replace
 
 // upsertMemoryLocked is UpsertMemory for callers already holding memoryMu.
 func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, replaced *MemoryEntry, err error) {
-	if entry.Subject == "" || entry.Content == "" {
-		return MemoryEntry{}, nil, errors.New("selfimprove: memory subject and content are required")
+	entry, err = normalizeNewMemory(entry, now)
+	if err != nil {
+		return MemoryEntry{}, nil, err
 	}
-	if len(entry.Sources) == 0 {
-		return MemoryEntry{}, nil, errors.New("selfimprove: memory needs at least one source")
-	}
-	if entry.Kind == "" {
-		entry.Kind = MemoryFact
-	}
-	entry.Status = MemoryApplied
-	if entry.ID == "" {
-		entry.ID = NewMemoryID(now)
-	}
-	if entry.Confidence == "" {
-		entry.Confidence = ConfidenceFact
-	}
-	if entry.CreatedAt.IsZero() {
-		entry.CreatedAt = now
-	}
-	entry.UpdatedAt = now
-	applied := now
-	entry.AppliedAt = &applied
-	// A new entry is confirmed by the session that produced it: "confirmed 0
-	// times" would read as "nobody ever said this". Revisions keep the old
-	// count — being restated differently is not a confirmation.
-	if entry.ConfirmedCount == 0 && entry.LastConfirmedAt == nil {
-		entry.ConfirmedCount = 1
-		entry.LastConfirmedAt = &applied
-	}
-
 	list, err := loadMemoryLocked(entry.Scope, entry.ProjectID)
 	if err != nil {
 		return MemoryEntry{}, nil, err
@@ -295,39 +269,82 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 		list[i] = entry
 		replaced = &prev
 	} else {
+		if err := checkMemoryCapacity(list); err != nil {
+			return MemoryEntry{}, nil, err
+		}
 		if entry.Version == 0 {
 			entry.Version = 1
-		}
-		// Capacity is a hard stop, not a silent eviction: a memory is injected
-		// into every prompt, so dropping one to make room is the user's call.
-		// The error names the weakest entry so the fix is one click away.
-		limit := model.ConfigInstance.SelfImprove.MemoryMaxEntries
-		if limit > 0 {
-			live := 0
-			for _, e := range list {
-				if e.Live() {
-					live++
-				}
-			}
-			if live >= limit {
-				if w, ok := WeakestMemory(list); ok {
-					return MemoryEntry{}, nil, fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再应用", limit, w.Subject)
-				}
-				return MemoryEntry{}, nil, fmt.Errorf("记忆已满（%d 条）：请先归档一条再应用", limit)
-			}
 		}
 		list = append(list, entry)
 	}
 	// Snapshot AFTER the change: a version in the timeline is "what the scope
 	// looked like at that point". Snapshotting before made the newest row show
 	// the state one step behind (e.g. "0 条" right after the first memory).
-	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list, "应用记忆", "apply", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list); err != nil {
 		return MemoryEntry{}, nil, err
 	}
 	if err := saveMemoryLocked(entry.Scope, entry.ProjectID, list); err != nil {
 		return MemoryEntry{}, nil, err
 	}
 	return entry, replaced, nil
+}
+
+// normalizeNewMemory fills the fields every new entry needs. A new entry is
+// confirmed by the session that produced it: "confirmed 0 times" would read as
+// "nobody ever said this". Revisions keep the old count — being restated
+// differently is not a confirmation.
+func normalizeNewMemory(entry MemoryEntry, now time.Time) (MemoryEntry, error) {
+	if entry.Subject == "" || entry.Content == "" {
+		return MemoryEntry{}, errors.New("selfimprove: memory subject and content are required")
+	}
+	if len(entry.Sources) == 0 {
+		return MemoryEntry{}, errors.New("selfimprove: memory needs at least one source")
+	}
+	if entry.Kind == "" {
+		entry.Kind = MemoryFact
+	}
+	entry.Status = MemoryApplied
+	if entry.ID == "" {
+		entry.ID = NewMemoryID(now)
+	}
+	if entry.Confidence == "" {
+		entry.Confidence = ConfidenceFact
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = now
+	}
+	entry.UpdatedAt = now
+	applied := now
+	entry.AppliedAt = &applied
+	if entry.ConfirmedCount == 0 && entry.LastConfirmedAt == nil {
+		entry.ConfirmedCount = 1
+		entry.LastConfirmedAt = &applied
+	}
+	return entry, nil
+}
+
+// checkMemoryCapacity refuses a NEW entry when the scope is full. Capacity is a
+// hard stop, not a silent eviction: a memory is injected into every prompt, so
+// dropping one to make room is the user's call. The error names the weakest
+// entry so the fix is one click away.
+func checkMemoryCapacity(list []MemoryEntry) error {
+	limit := model.ConfigInstance.SelfImprove.MemoryMaxEntries
+	if limit <= 0 {
+		return nil
+	}
+	live := 0
+	for _, e := range list {
+		if e.Live() {
+			live++
+		}
+	}
+	if live < limit {
+		return nil
+	}
+	if w, ok := WeakestMemory(list); ok {
+		return fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再应用", limit, w.Subject)
+	}
+	return fmt.Errorf("记忆已满（%d 条）：请先归档一条再应用", limit)
 }
 
 // RedactMemoryText drops a candidate whose text carries a secret or personal
@@ -376,7 +393,7 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 			list[i].UpdatedAt = now
 		}
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "合并记忆", "merge", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
 		return err
 	}
 	return saveMemoryLocked(scope, projectID, list)
@@ -404,7 +421,7 @@ func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error
 	list[idx].ArchivedAt = &at
 	list[idx].UpdatedAt = now
 	list[idx].Status = MemoryDeleted
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "归档记忆", "archive", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
 		return err
 	}
 	return saveMemoryLocked(scope, projectID, list)
@@ -456,7 +473,7 @@ func EditMemory(scope Scope, projectID int64, id, subject, content string, now t
 	list[idx].Content = content
 	list[idx].Version++
 	list[idx].UpdatedAt = now
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "手动修改", "manual", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
 		return MemoryEntry{}, err
 	}
 	if err := saveMemoryLocked(scope, projectID, list); err != nil {
@@ -478,10 +495,10 @@ func RevertMemoryScope(scope Scope, projectID int64, versionID string, now time.
 	if err != nil {
 		return err
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, current, "回退前自动保存", "revert-backup", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(scope, projectID, current); err != nil {
 		return err
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, entries, "回退", "revert", ""); err != nil {
+	if err := snapshotMemoryScopeLocked(scope, projectID, entries); err != nil {
 		return err
 	}
 	_ = now

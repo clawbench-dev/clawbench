@@ -146,7 +146,7 @@ func TestRunNow_FullPass(t *testing.T) {
 	m := &Manager{}
 	require.NoError(t, m.RunNow(0))
 	assert.Error(t, (&Manager{running: true}).RunNow(0), "a second pass is refused while one runs")
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		if !m.isRunning() {
 			break
 		}

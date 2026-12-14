@@ -115,7 +115,7 @@ func TestListSkipsCorruptButGetErrors(t *testing.T) {
 func TestPruneRejected(t *testing.T) {
 	useTempDataDir(t)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 205; i++ {
+	for i := range 205 {
 		s := Suggestion{
 			ID:        fmt.Sprintf("r%03d", i),
 			Status:    StatusRejected,
@@ -125,7 +125,7 @@ func TestPruneRejected(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		s := Suggestion{ID: fmt.Sprintf("p%d", i), Status: StatusPending, CreatedAt: base}
 		if err := SaveSuggestion(s); err != nil {
 			t.Fatal(err)
@@ -140,7 +140,7 @@ func TestPruneRejected(t *testing.T) {
 		t.Fatalf("rejected after prune = %d, want 200", len(rejected))
 	}
 	// 最旧的 5 条应被删掉，最新的 200 条保留。
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if _, ok, _ := GetSuggestion(fmt.Sprintf("r%03d", i)); ok {
 			t.Fatalf("r%03d should have been pruned", i)
 		}
@@ -206,11 +206,11 @@ func TestConcurrentSaveAndRead(t *testing.T) {
 	useTempDataDir(t)
 	const workers, each = 10, 20
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for w := range workers {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			for i := 0; i < each; i++ {
+			for i := range each {
 				s := Suggestion{
 					ID:     fmt.Sprintf("w%02d-%02d", w, i),
 					Status: StatusPending,

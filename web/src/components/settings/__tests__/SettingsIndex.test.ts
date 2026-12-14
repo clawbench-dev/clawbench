@@ -225,7 +225,11 @@ describe('SettingsIndex', () => {
     // page is hidden — it would lead to an empty page.
     expect(perCard).toEqual([2, 4, 5, 22, 3])
     expect(perCard.reduce((a, b) => a + b, 0)).toBe(36)
-nd the tab it configures
+  })
+
+  // The dock tab, the meeting list header and the quote chip all draw
+  // MEETING_ICON (utils/meetingIcon). This row used to hard-code a second,
+  // unrelated meeting glyph, so the settings page and the tab it configures
   // showed different pictures for the same feature. Compare the rendered SVG
   // against the shared constant instead of naming an icon: the assertion must
   // survive a future change of MEETING_ICON and still catch a local override.

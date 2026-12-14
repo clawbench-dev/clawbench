@@ -13,6 +13,10 @@ import (
 // 真正的调度与写入逻辑在 internal/selfimprove。
 var SelfImprove = &Feature{
 	ID: "self_improve",
+	// Plugin is the registry ID (also the dock tab id and the frontend
+	// directory). It differs from the config section on purpose: the tab is
+	// "selfimprove", the YAML section is "self_improve".
+	Plugin: "selfimprove",
 	Fields: map[string]bool{
 		"self_improve.enabled":               true,
 		"self_improve.interval":              true,
@@ -23,9 +27,7 @@ var SelfImprove = &Feature{
 		"self_improve.model":                 true,
 		"self_improve.max_input_tokens":      true,
 		"self_improve.max_skill_writes":      true,
-		"self_improve.min_drafts":            true,
 		"self_improve.allow_create_skill":    true,
-		"self_improve.allow_edit_agents_md":  true,
 		"self_improve.allow_cross_project":   true,
 		"self_improve.allow_promote_global":  true,
 		"self_improve.promote_min_projects":  true,
@@ -36,6 +38,11 @@ var SelfImprove = &Feature{
 		"self_improve.history_keep_versions": true,
 		"self_improve.history_keep_days":     true,
 		"self_improve.rejected_keep":         true,
+		"self_improve.max_sessions_per_run":  true,
+		"self_improve.memory_inject_enabled": true,
+		"self_improve.memory_inject_limit":   true,
+		"self_improve.memory_max_entries":    true,
+		"self_improve.memory_checkup_days":   true,
 	},
 	Validate: validateSelfImprove,
 	Defaults: defaultSelfImprove,
@@ -64,7 +71,7 @@ func validateSelfImprove(patch map[string]any) error {
 			return fmt.Errorf("self_improve.at must be HH:MM")
 		}
 	}
-	for _, key := range []string{"max_skill_writes", "min_drafts", "promote_min_projects", "history_keep_versions", "history_keep_days", "rejected_keep"} {
+	for _, key := range []string{"max_skill_writes", "max_sessions_per_run", "promote_min_projects", "history_keep_versions", "history_keep_days", "rejected_keep"} {
 		if v, ok := cfg[key].(float64); ok && v < 1 {
 			return fmt.Errorf("self_improve.%s must be >= 1", key)
 		}
@@ -80,69 +87,86 @@ func applySelfImprove(cfg *model.Config, patch map[string]any) {
 	if !ok {
 		return
 	}
-	s := &cfg.SelfImprove
-	if v, ok := m["enabled"].(bool); ok {
-		s.Enabled = v
+	applyStringFields(&cfg.SelfImprove, m)
+	applyBoolFields(&cfg.SelfImprove, m)
+	applyIntFields(&cfg.SelfImprove, m)
+	// provider_id is the one nullable field: an explicit null clears it, a
+	// number sets it, anything else leaves it alone.
+	if v, has := m["provider_id"]; has {
+		if f, ok := v.(float64); ok {
+			id := int64(f)
+			cfg.SelfImprove.ProviderID = &id
+		} else if v == nil {
+			cfg.SelfImprove.ProviderID = nil
+		}
 	}
-	if v, ok := m["interval"].(string); ok {
-		s.Interval = v
+}
+
+type stringField struct {
+	key string
+	dst *string
+}
+
+type boolField struct {
+	key string
+	dst *bool
+}
+
+type intField struct {
+	key string
+	dst *int
+}
+
+// applyStringFields writes every present string value. The field tables keep
+// the type dispatch in one place instead of one if per key.
+func applyStringFields(s *model.SelfImproveConfig, m map[string]any) {
+	for _, f := range []stringField{
+		{"interval", &s.Interval},
+		{"at", &s.At},
+		{"max_duration", &s.MaxDuration},
+		{"model", &s.Model},
+	} {
+		if v, ok := m[f.key].(string); ok {
+			*f.dst = v
+		}
 	}
-	if v, ok := m["at"].(string); ok {
-		s.At = v
+}
+
+func applyBoolFields(s *model.SelfImproveConfig, m map[string]any) {
+	for _, f := range []boolField{
+		{"enabled", &s.Enabled},
+		{"catch_up", &s.CatchUp},
+		{"allow_create_skill", &s.AllowCreateSkill},
+		{"allow_cross_project", &s.AllowCrossProject},
+		{"allow_promote_global", &s.AllowPromoteGlobal},
+		{"inject_managed_only", &s.InjectManagedOnly},
+		{"inject_pinned", &s.InjectPinned},
+		{"log_reads", &s.LogReads},
+		{"apply_on_timer", &s.ApplyOnTimer},
+		{"memory_inject_enabled", &s.MemoryInjectEnabled},
+	} {
+		if v, ok := m[f.key].(bool); ok {
+			*f.dst = v
+		}
 	}
-	if v, ok := m["max_duration"].(string); ok {
-		s.MaxDuration = v
-	}
-	if v, ok := m["catch_up"].(bool); ok {
-		s.CatchUp = v
-	}
-	if v, ok := m["provider_id"].(float64); ok {
-		id := int64(v)
-		s.ProviderID = &id
-	} else if v, ok := m["provider_id"]; ok && v == nil {
-		s.ProviderID = nil
-	}
-	if v, ok := m["model"].(string); ok {
-		s.Model = v
-	}
-	if v, ok := m["max_input_tokens"].(float64); ok {
-		s.MaxInputTokens = int(v)
-	}
-	if v, ok := m["max_skill_writes"].(float64); ok {
-		s.MaxSkillWrites = int(v)
-	}
-	if v, ok := m["allow_create_skill"].(bool); ok {
-		s.AllowCreateSkill = v
-	}
-	if v, ok := m["allow_cross_project"].(bool); ok {
-		s.AllowCrossProject = v
-	}
-	if v, ok := m["allow_promote_global"].(bool); ok {
-		s.AllowPromoteGlobal = v
-	}
-	if v, ok := m["promote_min_projects"].(float64); ok {
-		s.PromoteMinProjects = int(v)
-	}
-	if v, ok := m["inject_managed_only"].(bool); ok {
-		s.InjectManagedOnly = v
-	}
-	if v, ok := m["inject_pinned"].(bool); ok {
-		s.InjectPinned = v
-	}
-	if v, ok := m["log_reads"].(bool); ok {
-		s.LogReads = v
-	}
-	if v, ok := m["apply_on_timer"].(bool); ok {
-		s.ApplyOnTimer = v
-	}
-	if v, ok := m["history_keep_versions"].(float64); ok {
-		s.HistoryKeepVersions = int(v)
-	}
-	if v, ok := m["history_keep_days"].(float64); ok {
-		s.HistoryKeepDays = int(v)
-	}
-	if v, ok := m["rejected_keep"].(float64); ok {
-		s.RejectedKeep = int(v)
+}
+
+func applyIntFields(s *model.SelfImproveConfig, m map[string]any) {
+	for _, f := range []intField{
+		{"max_input_tokens", &s.MaxInputTokens},
+		{"max_skill_writes", &s.MaxSkillWrites},
+		{"promote_min_projects", &s.PromoteMinProjects},
+		{"history_keep_versions", &s.HistoryKeepVersions},
+		{"history_keep_days", &s.HistoryKeepDays},
+		{"rejected_keep", &s.RejectedKeep},
+		{"max_sessions_per_run", &s.MaxSessionsPerRun},
+		{"memory_inject_limit", &s.MemoryInjectLimit},
+		{"memory_max_entries", &s.MemoryMaxEntries},
+		{"memory_checkup_days", &s.MemoryCheckupDays},
+	} {
+		if v, ok := m[f.key].(float64); ok {
+			*f.dst = int(v)
+		}
 	}
 }
 
@@ -151,62 +175,55 @@ func applySelfImprove(cfg *model.Config, patch map[string]any) {
 // survive an upgrade.
 func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 	s := &cfg.SelfImprove
-	if !present("self_improve.enabled") {
-		s.Enabled = false
+	for _, f := range []struct {
+		key string
+		dst *string
+		def string
+	}{
+		{"", &s.Interval, "24h"},
+		{"", &s.At, "03:00"},
+		{"", &s.MaxDuration, "30m"},
+	} {
+		if *f.dst == "" {
+			*f.dst = f.def
+		}
 	}
-	if s.Interval == "" {
-		s.Interval = "24h"
+	// Presence matters for the bools: an explicit false is the user switching a
+	// sub-switch off and must survive an upgrade. Enabled is NOT here: it is
+	// the one default that is off (zero value = 全关), so a missing key leaves
+	// it false by itself.
+	for _, f := range []struct {
+		key string
+		dst *bool
+	}{
+		{"self_improve.catch_up", &s.CatchUp},
+		{"self_improve.memory_inject_enabled", &s.MemoryInjectEnabled},
+		{"self_improve.inject_managed_only", &s.InjectManagedOnly},
+		{"self_improve.inject_pinned", &s.InjectPinned},
+		{"self_improve.log_reads", &s.LogReads},
+		{"self_improve.apply_on_timer", &s.ApplyOnTimer},
+	} {
+		if !present(f.key) {
+			*f.dst = true
+		}
 	}
-	if s.At == "" {
-		s.At = "03:00"
-	}
-	if s.MaxDuration == "" {
-		s.MaxDuration = "30m"
-	}
-	if !present("self_improve.catch_up") {
-		s.CatchUp = true
-	}
-	if s.MaxSkillWrites <= 0 {
-		s.MaxSkillWrites = 5
-	}
-	if s.MaxSessionsPerRun <= 0 {
-		s.MaxSessionsPerRun = 20
-	}
-	if !present("self_improve.memory_inject_enabled") {
-		s.MemoryInjectEnabled = true
-	}
-	if s.MemoryInjectLimit <= 0 {
-		s.MemoryInjectLimit = 1500
-	}
-	if s.MemoryMaxEntries <= 0 {
-		s.MemoryMaxEntries = 100
-	}
-	if s.MemoryCheckupDays <= 0 {
-		s.MemoryCheckupDays = 7
-	}
-	if !present("self_improve.inject_managed_only") {
-		s.InjectManagedOnly = true
-	}
-	if !present("self_improve.inject_pinned") {
-		s.InjectPinned = true
-	}
-	if !present("self_improve.log_reads") {
-		s.LogReads = true
-	}
-	if !present("self_improve.apply_on_timer") {
-		s.ApplyOnTimer = true
-	}
-	if s.PromoteMinProjects <= 0 {
-		s.PromoteMinProjects = 2
-	}
-	if s.HistoryKeepVersions <= 0 {
-		s.HistoryKeepVersions = 20
-	}
-	if s.HistoryKeepDays <= 0 {
-		s.HistoryKeepDays = 30
-	}
-	if s.RejectedKeep <= 0 {
-		s.RejectedKeep = 200
+	for _, f := range []struct {
+		dst *int
+		def int
+	}{
+		{&s.MaxSkillWrites, 5},
+		{&s.MaxSessionsPerRun, 20},
+		{&s.MemoryInjectLimit, 1500},
+		{&s.MemoryMaxEntries, 100},
+		{&s.MemoryCheckupDays, 7},
+		{&s.PromoteMinProjects, 2},
+		{&s.HistoryKeepVersions, 20},
+		{&s.HistoryKeepDays, 30},
+		{&s.RejectedKeep, 200},
+	} {
+		if *f.dst <= 0 {
+			*f.dst = f.def
+		}
 	}
 	if s.MaxInputTokens < 0 {
 		s.MaxInputTokens = 0

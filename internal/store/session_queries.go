@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 	"time"
 )
@@ -623,27 +625,10 @@ func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged
 	// lose their messages. The caller's list comes from a separate read, and a
 	// session restored in between must not be emptied while its row survives
 	// (the final chat_sessions DELETE has the same guard).
-	rows, qerr := tx.Query(
-		"SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND id IN ("+placeholders+")",
-		args...,
-	)
-	if qerr != nil {
-		return 0, 0, qerr
-	}
-	filtered := make([]string, 0, len(sessionIDs))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return 0, 0, err
-		}
-		filtered = append(filtered, id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
+	filtered, err := stillDeletedInTx(tx, placeholders, args)
+	if err != nil {
 		return 0, 0, err
 	}
-	_ = rows.Close()
 	if len(filtered) == 0 {
 		return 0, 0, nil
 	}
@@ -734,4 +719,30 @@ func PurgeDeletedData(sessionIDs []string) (sessionsPurged int64, messagesPurged
 		return 0, 0, err
 	}
 	return sessionsPurged, messagesPurged, nil
+}
+
+// stillDeletedInTx re-reads the candidate ids inside the transaction; a session
+// restored in between must not be purged.
+func stillDeletedInTx(tx *sql.Tx, placeholders string, args []any) ([]string, error) {
+	rows, err := tx.QueryContext(
+		context.Background(),
+		"SELECT id FROM chat_sessions WHERE deleted_at IS NOT NULL AND id IN ("+placeholders+")",
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	filtered := make([]string, 0, len(args))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		filtered = append(filtered, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return filtered, nil
 }

@@ -46,14 +46,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// priority, so a name present in two of them resolves deterministically by
 	// the tie-break in sourceLess (directory path), not by list order.
 	for _, dir := range model.ConfigInstance.ResolveSkillsDirs() {
-		src := Source{Kind: SourceUserDir, Label: "user dir", Dir: dir}
-		skills, sk := ScanDirReport(dir, src)
-		if len(skills) > 0 {
-			next[src.Key()] = skills
-		}
-		if len(sk) > 0 {
-			skipped[src.Key()] = sk
-		}
+		recordScan(next, skipped, Source{Kind: SourceUserDir, Label: "user dir", Dir: dir})
 	}
 
 	// 2. Git repositories, each cloned to {DataDir}/skills/<slug> (global) or
@@ -69,14 +62,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 		if label == "" {
 			label = repo.URL
 		}
-		src := Source{Kind: SourceGit, Label: label, Dir: dir}
-		skills, sk := ScanDirReport(dir, src)
-		if len(skills) > 0 {
-			next[src.Key()] = skills
-		}
-		if len(sk) > 0 {
-			skipped[src.Key()] = sk
-		}
+		recordScan(next, skipped, Source{Kind: SourceGit, Label: label, Dir: dir})
 	}
 
 	// 3. Native skill directories, one scan per distinct directory.
@@ -87,14 +73,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// source/owner/repo/skill tree is found in one pass.
 	if marketRoot := MarketSkillsRoot(); marketRoot != "" {
 		if st, statErr := os.Stat(marketRoot); statErr == nil && st.IsDir() {
-			src := Source{Kind: SourceMarket, Label: "market", Dir: marketRoot}
-			skills, sk := ScanDirReport(marketRoot, src)
-			if len(skills) > 0 {
-				next[src.Key()] = skills
-			}
-			if len(sk) > 0 {
-				skipped[src.Key()] = sk
-			}
+			recordScan(next, skipped, Source{Kind: SourceMarket, Label: "market", Dir: marketRoot})
 		}
 	}
 
@@ -108,14 +87,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// outrank a working-tree copy. Managed is also what lets them bypass the
 	// per-agent whitelist (see filterByAllow).
 	if dir := managedScopeDir(0); dir != "" {
-		src := Source{Kind: SourceUserDir, Label: "self-improve", Dir: dir, Managed: true}
-		skills, sk := ScanDirReport(dir, src)
-		if len(skills) > 0 {
-			next[src.Key()] = skills
-		}
-		if len(sk) > 0 {
-			skipped[src.Key()] = sk
-		}
+		recordScan(next, skipped, Source{Kind: SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
 	}
 
 	stamps := make(map[string]dirStamp)
@@ -123,6 +95,19 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 		stamps[dir] = stampDir(dir)
 	}
 	return next, skipped, stamps
+}
+
+// recordScan scans one source directory and records what it found. Empty
+// results are not recorded: a source with no skills must not shadow a
+// same-named key from an earlier pass.
+func recordScan(next map[string][]Skill, skipped map[string][]Skipped, src Source) {
+	skills, sk := ScanDirReport(src.Dir, src)
+	if len(skills) > 0 {
+		next[src.Key()] = skills
+	}
+	if len(sk) > 0 {
+		skipped[src.Key()] = sk
+	}
 }
 
 // MarketSkillsRoot is the root the market installs skills into:

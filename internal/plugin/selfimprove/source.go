@@ -2,6 +2,7 @@ package selfimprove
 
 import (
 	"database/sql"
+	"errors"
 
 	core "clawbench/internal/selfimprove"
 	"clawbench/internal/store"
@@ -46,7 +47,7 @@ WHERE session_type = 'chat' AND archived = 1`
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make([]core.SourceSession, 0, limit)
 	for rows.Next() {
@@ -75,7 +76,7 @@ func (dbsource) ReadMessages(sessionID string) ([]core.SourceMessage, error) {
 	// than an error. The column read also proves the session row itself.
 	var exists int
 	err := store.ReadDB().QueryRow(`SELECT 1 FROM chat_sessions WHERE id = ?`, sessionID).Scan(&exists)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -90,7 +91,7 @@ ORDER BY id ASC`, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []core.SourceMessage
 	for rows.Next() {
