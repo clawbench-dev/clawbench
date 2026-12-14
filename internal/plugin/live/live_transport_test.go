@@ -12,6 +12,7 @@ import (
 
 	"clawbench/internal/liveshare"
 	"clawbench/internal/liveturn"
+	"clawbench/internal/model"
 )
 
 type captureSink struct{ msgs []any }
@@ -128,34 +129,71 @@ func TestViewerTransportFrameIsStoredAndForwarded(t *testing.T) {
 	assert.Len(t, pub.msgs, 1)
 }
 
-func TestServeLiveTransportStatus(t *testing.T) {
-	t.Cleanup(liveturn.Stop)
-	liveturn.Stop()
+func setLiveTCPPortForTest(t *testing.T, port int) {
+	t.Helper()
+	prev := model.ConfigInstance
+	model.ConfigInstance.Live.TCPPort = port
+	model.ConfigInstance.Live.TCPHost = "127.0.0.1"
+	t.Cleanup(func() {
+		model.ConfigInstance = prev
+		liveturn.Stop()
+	})
+}
 
-	w := httptest.NewRecorder()
-	ServeLiveTransportStatus(w, httptest.NewRequest(http.MethodGet, "/api/live-share/transport", nil))
-	require.Equal(t, http.StatusOK, w.Code)
-	var off liveturn.Status
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &off))
-	assert.False(t, off.Enabled)
-	assert.False(t, off.Running)
-
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
-	require.True(t, liveturn.Start(liveturn.Config{Host: "127.0.0.1", Port: port}).Running)
+	return port
+}
 
+func TestMeetingLifecycleStartsAndStopsTCPRelay(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+	port := freeTCPPort(t)
+	setLiveTCPPortForTest(t, port)
+
+	// Creating a meeting starts the relay and hands the publisher an account.
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/relay-life"), map[string]string{
+		"title": "Relay lifecycle",
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.Turn, "meeting start must hand out a relay account")
+	st := liveturn.CurrentStatus()
+	assert.True(t, st.Running)
+	assert.Equal(t, port, st.Port)
+
+	// Ending the only meeting closes the listener again.
 	w2 := httptest.NewRecorder()
-	ServeLiveTransportStatus(w2, httptest.NewRequest(http.MethodGet, "/api/live-share/transport", nil))
+	req := liveReq(t, http.MethodDelete, "/api/live-share?token="+resp.Token, projPath("/proj/relay-life"), nil)
+	ServeLiveShareManage(w2, req)
 	require.Equal(t, http.StatusOK, w2.Code)
-	var on liveturn.Status
-	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &on))
-	assert.True(t, on.Enabled)
-	assert.True(t, on.Running)
-	assert.Equal(t, port, on.Port)
+	assert.False(t, liveturn.CurrentStatus().Running, "the port must be released after the last meeting ends")
+}
 
-	w3 := httptest.NewRecorder()
-	ServeLiveTransportStatus(w3, httptest.NewRequest(http.MethodPost, "/api/live-share/transport", nil))
-	assert.Equal(t, http.StatusMethodNotAllowed, w3.Code)
+func TestMeetingStartsEvenWhenRelayPortIsBusy(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+	busyPort := ln.Addr().(*net.TCPAddr).Port
+	setLiveTCPPortForTest(t, busyPort)
+
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/busy"), map[string]string{
+		"title": "Busy port",
+	}))
+	require.Equal(t, http.StatusOK, w.Code, "a busy relay port must not block the meeting")
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Nil(t, resp.Turn, "no relay account when the port could not be bound")
+	st := liveturn.CurrentStatus()
+	assert.False(t, st.Running)
+	assert.NotEmpty(t, st.Error)
 }

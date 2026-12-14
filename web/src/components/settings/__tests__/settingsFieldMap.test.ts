@@ -113,6 +113,7 @@ describe('settingsFieldMap', () => {
       'liveCameraFps',
       'liveCameraBitrate',
       'liveAutoDowngrade',
+      'live.tcp_port',
       'meetingRelay',
     ])
 

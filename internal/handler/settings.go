@@ -200,6 +200,9 @@ var hotReloadFields = map[string]bool{
 	"meeting.minutes_max_tokens":       true,
 	"meeting.agent_minutes":            true,
 	"meeting.agent_minutes_max_rounds": true,
+	// Meeting TCP relay port — read from ConfigInstance when a meeting starts,
+	// so a changed port applies to the next meeting without a restart.
+	"live.tcp_port": true,
 	// Port Forward — transport decides which listener exists; switching it
 	// starts or stops the SSH listener (see hotReloadSSH in cmd/server).
 	"port_forward.enabled":       true,
@@ -428,6 +431,7 @@ type configResponse struct {
 	TTS                   configTTS            `json:"tts"`
 	STT                   configSTT            `json:"stt"`
 	RAG                   configRAG            `json:"rag"`
+	Live                  configLive           `json:"live"`
 	PortForward           configPortForward    `json:"port_forward"`
 	Summarize             configSummarize      `json:"summarize"`
 	AISummary             configAISummary      `json:"ai_summary"`
@@ -786,6 +790,12 @@ type configPortForward struct {
 	Enabled   bool   `json:"enabled"`
 	Port      int    `json:"port"`
 	Transport string `json:"transport"`
+}
+
+// configLive is the meeting transport section. Only the TCP relay port is
+// editable from the settings panel; host/public_host stay in config.yaml.
+type configLive struct {
+	TCPPort int `json:"tcp_port"`
 }
 
 type configSummarize struct {
@@ -1444,6 +1454,7 @@ var PatchableConfigPaths = map[string]bool{
 	"meeting.minutes_max_tokens":             true,
 	"meeting.agent_minutes":                  true,
 	"meeting.agent_minutes_max_rounds":       true,
+	"live.tcp_port":                          true,
 	"dingtalk.enabled":                       true,
 	"dingtalk.app_key":                       true,
 	"dingtalk.app_secret":                    true,
@@ -1756,6 +1767,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			SearchLimit:    cfg.RAG.SearchLimit,
 			SearchPoolSize: cfg.RAG.SearchPoolSize,
 		},
+		Live: configLive{TCPPort: cfg.Live.TCPPort},
 		PortForward: configPortForward{
 			// Pinned rather than echoed: the feature itself is always available
 			// (see ApplyDefaults). Which wire carries it is Transport below.
@@ -2683,6 +2695,14 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		// before its first round, which reads as "the agent did nothing".
 		if v, ok := meeting["agent_minutes_max_rounds"].(float64); ok && v < 0 {
 			return fmt.Errorf("meeting.agent_minutes_max_rounds must not be negative")
+		}
+	}
+	if live, ok := patch["live"].(map[string]any); ok {
+		if raw, present := live["tcp_port"]; present {
+			v, ok := raw.(float64)
+			if !ok || v < 0 || v > 65535 || v != float64(int(v)) {
+				return fmt.Errorf("live.tcp_port must be an integer between 0 and 65535")
+			}
 		}
 	}
 	tts, ok := patch["tts"].(map[string]any)
@@ -3693,6 +3713,12 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		// Deprecated: see the session archive-retention fields above.
 		if v, ok := rag["retention_days"].(float64); ok {
 			cfg.RAG.RetentionDays = int(v)
+		}
+	}
+
+	if live, ok := patch["live"].(map[string]any); ok {
+		if v, ok := live["tcp_port"].(float64); ok {
+			cfg.Live.TCPPort = int(v)
 		}
 	}
 

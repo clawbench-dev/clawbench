@@ -271,6 +271,9 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		model.WriteError(w, model.Internal(err))
 		return
 	}
+	// The TCP relay is a meeting-time listener: bind it now (if not already up
+	// for another meeting) and release it when the last room goes away.
+	ensureLiveTransport()
 	// Everything below is a STARTING state, not a command: a room that already
 	// has a publisher (or an audience) is a meeting in progress, and the same
 	// POST that the publisher uses to start one is also what a retry, a second
@@ -433,6 +436,7 @@ func serveLiveShareEnd(w http.ResponseWriter, r *http.Request, projectPath strin
 	// the share" rather than a bare socket close.
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	LiveRegistry.Delete(token)
+	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 	if projectID, err := store.ProjectIDForPath(projectPath); err == nil {
 		finalizeLiveNotes(token, projectID, projectPath)
@@ -652,6 +656,7 @@ func endPublisherSession(room *liveshare.Room, token string, projectID int64, pr
 	// known. Best effort: losing the archive must not keep the meeting open.
 	finalizeLiveNotes(token, projectID, projectPath)
 	LiveRegistry.Delete(token)
+	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 }
 
@@ -1623,7 +1628,8 @@ func StartLiveShareReaper() func() {
 			case <-stop:
 				return
 			case now := <-t.C:
-				for _, room := range LiveRegistry.Reap(now) {
+				reaped := LiveRegistry.Reap(now)
+				for _, room := range reaped {
 					// Tell any stragglers before the room disappears, so they see
 					// "share ended" rather than a bare socket close.
 					room.BroadcastToViewers(liveshare.ViewerMessage{
@@ -1632,6 +1638,9 @@ func StartLiveShareReaper() func() {
 					}, "")
 					room.SetPublisher(nil)
 					slog.Info("liveshare: reaped idle room", "token", room.Token())
+				}
+				if len(reaped) > 0 {
+					stopLiveTransportIfIdle()
 				}
 				if now.Sub(lastMeetingSweep) >= liveMeetingSweepInterval {
 					lastMeetingSweep = now

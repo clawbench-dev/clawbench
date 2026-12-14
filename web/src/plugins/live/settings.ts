@@ -99,6 +99,10 @@ export default [
       { labelKey: 'settings.items.liveMbps4', value: '4' },
     ] } },
     { type: 'item', spec: { labelKey: 'settings.items.liveAutoDowngrade', descriptionKey: 'settings.items.liveAutoDowngradeDesc', key: 'liveAutoDowngrade', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingQualitySection' } },
+    // 会议 TCP 中转端口. Server-side and read when a meeting starts, so the
+    // listener is only open while at least one meeting exists. 0 disables it;
+    // a busy port is logged and the meeting falls back to UDP.
+    { type: 'item', spec: { labelKey: 'settings.items.liveTCPPort', descriptionKey: 'settings.items.liveTCPPortDesc', key: 'live.tcp_port', type: 'number', source: 'server', min: 0, max: 65535, step: 1, sectionHeader: 'settings.items.meetingTransportSection' } },
     // 中继服务 (LiveKit). Installation-wide, so it lives here rather than in the
     // create form: the relay is deployed once and every meeting that opts in
     // shares it. The item is a placeholder that only opens the card — the form

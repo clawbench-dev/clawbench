@@ -297,6 +297,28 @@ func Start(cfg Config) Status {
 	return srv.Start()
 }
 
+// Ensure starts the process-wide relay if none is running, and returns the
+// current status. An already-running relay is left alone: a second meeting
+// shares it instead of rebinding the port under the first one. A previous
+// failed start is retried (the port may have been freed since).
+func Ensure(cfg Config) Status {
+	defaultMu.Lock()
+	if defaultServer != nil {
+		if st := defaultServer.Status(); st.Running {
+			defaultMu.Unlock()
+			return st
+		}
+	}
+	prev := defaultServer
+	srv := NewServer(cfg)
+	defaultServer = srv
+	defaultMu.Unlock()
+	if prev != nil {
+		prev.Stop()
+	}
+	return srv.Start()
+}
+
 // Stop stops the process-wide relay.
 func Stop() {
 	defaultMu.Lock()

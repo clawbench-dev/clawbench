@@ -24,9 +24,6 @@ func MountLiveRoutes(m plugins.Mount) {
 	// The secret is write-only — see handler/live_sfu.go.
 	m.Auth("/api/live-share/sfu", ServeLiveSFUConfig)
 	m.Auth("/api/live-share/sfu/test", ServeLiveSFUTest)
-	// Embedded TCP relay status (port + whether it started). Read-only: the
-	// port is a config.yaml setting, like the main port.
-	m.Auth("/api/live-share/transport", ServeLiveTransportStatus)
 	// Signaling proxy for a LOOPBACK relay. Public like the viewer socket: an
 	// https page cannot open ws://, so it asks the origin instead, and the
 	// LiveKit token it carries is the credential. Only 127.0.0.1 is ever

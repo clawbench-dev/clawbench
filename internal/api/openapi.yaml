@@ -6648,37 +6648,6 @@ paths:
                   message:
                     type: string
 
-  /api/live-share/transport:
-    get:
-      tags: [LiveShare]
-      summary: 读取内置 TCP 中转状态
-      description: |
-        返回会议内置 TCP 中转（TURN）的配置端口与运行状态，供设置页显示。
-        端口在 config.yaml 的 `live.tcp_port` 里配置（0 = 关闭），改完需重启。
-      operationId: liveTransportStatus
-      responses:
-        "200":
-          description: 内置 TCP 中转状态
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  enabled:
-                    type: boolean
-                    description: 是否配置了中转端口（tcp_port > 0）
-                  running:
-                    type: boolean
-                    description: 中转是否已成功启动监听
-                  port:
-                    type: integer
-                    description: 配置/监听的 TCP 端口（关闭时为 0）
-                  host:
-                    type: string
-                    description: 配置的对外主机名（public_host），未配置时省略
-                  error:
-                    type: string
-                    description: 配置了端口但启动失败时的原因（如端口被占用）
   /api/live-share/notes:
     get:
       tags: [LiveShare]
