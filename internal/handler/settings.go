@@ -4225,10 +4225,25 @@ func IsRunningUnderSupervisor() bool {
 	// waiting for a restart that never comes.
 	if unit := currentSystemdUnit(); unit != "" {
 		mainPID := unitMainPID(unit)
-		if mainPID != "" && mainPID == strconv.Itoa(os.Getpid()) {
-			return true
+		if mainPID != "" {
+			if mainPID == strconv.Itoa(os.Getpid()) {
+				return true
+			}
+			// A unit's MainPID may be a launcher that spawns the real server
+			// as its child. npm's `bin/clawbench` shim is exactly that: node
+			// is MainPID, the platform binary is its detached child. systemd
+			// still owns the unit, and the launcher exits as soon as its child
+			// does, so the unit — and therefore this process — is supervised.
+			//
+			// Only the DIRECT parent qualifies. A process started with
+			// setsid/nohup from a systemd agent shell shares the unit's cgroup
+			// and INVOCATION_ID, but is not the launcher's child; systemd will
+			// not restart it, and treating it as supervised is the "fake
+			// death" bug this check exists to prevent.
+			if pid, err := strconv.Atoi(mainPID); err == nil && pid == os.Getppid() {
+				return true
+			}
 		}
-		// Member of a unit but not its MainPID → not supervised.
 	}
 	// NOTE: PPid==1 (re-parented to init) is NOT evidence of a supervisor. It
 	// happens whenever the parent dies — e.g. a server launched by the restart

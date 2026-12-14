@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -153,6 +154,65 @@ func TestIsRunningUnderSupervisor_IsMainPIDOfUnitIsSupervised(t *testing.T) {
 
 	assert.True(t, IsRunningUnderSupervisor(),
 		"self is the unit's MainPID => supervised, upgrade waits for systemd restart")
+}
+
+// npm 的启动器（bin/clawbench，node 脚本）作为 unit 的 MainPID，真正的服务
+// 二进制是它的子进程。服务退出会让启动器退出、systemd 重启 unit，因此这种
+// 部署也是受托管的；否则升级会走自重启助手路径，助手随 unit 重启被 cgroup
+// 清理杀掉，二进制永远换不掉。
+func TestIsRunningUnderSupervisor_LauncherMainPIDIsSupervised(t *testing.T) {
+	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
+		func(string) string { return strconv.Itoa(os.Getppid()) })
+	defer restore()
+	clearSupervisorEnv(t)
+	t.Setenv("INVOCATION_ID", "some-id")
+
+	assert.True(t, IsRunningUnderSupervisor(),
+		"unit MainPID is our direct parent (a launcher) => supervised")
+}
+
+// 仅仅是同一 unit 里的祖先还不够：从 agent shell 里 setsid 起的进程也是
+// MainPID 的后代，但 systemd 不会因它退出而重启 unit，不能判受托管。
+func TestIsRunningUnderSupervisor_AncestorButNotParentIsNotSupervised(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reading a parent's PPID needs /proc")
+	}
+	parent := os.Getppid()
+	grand, ok := ppidOf(parent)
+	if !ok || grand <= 1 {
+		t.Skip("no usable grandparent to point MainPID at")
+	}
+	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
+		func(string) string { return strconv.Itoa(grand) })
+	defer restore()
+	clearSupervisorEnv(t)
+	t.Setenv("INVOCATION_ID", "some-id")
+
+	assert.False(t, IsRunningUnderSupervisor(),
+		"MainPID is an ancestor but not the direct parent => not supervised")
+}
+
+// ppidOf reads a process's parent PID from /proc/<pid>/stat. The comm field is
+// parenthesised and may contain spaces or ')', so split on the LAST ')'.
+func ppidOf(pid int) (int, bool) {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, false
+	}
+	s := string(data)
+	close := strings.LastIndexByte(s, ')')
+	if close < 0 || close+2 >= len(s) {
+		return 0, false
+	}
+	fields := strings.Fields(s[close+2:])
+	if len(fields) < 2 {
+		return 0, false
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, false
+	}
+	return ppid, true
 }
 
 // systemctl 不可用/unit inactive（MainPID 为空或 0）时，即使 cgroup 指向某 unit
