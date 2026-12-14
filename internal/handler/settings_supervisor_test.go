@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -171,48 +170,21 @@ func TestIsRunningUnderSupervisor_LauncherMainPIDIsSupervised(t *testing.T) {
 		"unit MainPID is our direct parent (a launcher) => supervised")
 }
 
-// 仅仅是同一 unit 里的祖先还不够：从 agent shell 里 setsid 起的进程也是
-// MainPID 的后代，但 systemd 不会因它退出而重启 unit，不能判受托管。
+// 仅仅是同一 unit 里的祖先还不够：PID 1 是所有进程的祖先，但 systemd 不会
+// 因它退出而重启 unit，不能判受托管。任何「沿祖先进程链往上找」的实现都会
+// 在这条上误判为托管，所以它守的是「只认直接父进程」这条边界。
 func TestIsRunningUnderSupervisor_AncestorButNotParentIsNotSupervised(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("reading a parent's PPID needs /proc")
-	}
-	parent := os.Getppid()
-	grand, ok := ppidOf(parent)
-	if !ok || grand <= 1 {
-		t.Skip("no usable grandparent to point MainPID at")
+	if os.Getppid() == 1 {
+		t.Skip("test process is a direct child of PID 1; cannot express 'ancestor but not parent'")
 	}
 	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
-		func(string) string { return strconv.Itoa(grand) })
+		func(string) string { return "1" })
 	defer restore()
 	clearSupervisorEnv(t)
 	t.Setenv("INVOCATION_ID", "some-id")
 
 	assert.False(t, IsRunningUnderSupervisor(),
 		"MainPID is an ancestor but not the direct parent => not supervised")
-}
-
-// ppidOf reads a process's parent PID from /proc/<pid>/stat. The comm field is
-// parenthesised and may contain spaces or ')', so split on the LAST ')'.
-func ppidOf(pid int) (int, bool) {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, false
-	}
-	s := string(data)
-	paren := strings.LastIndexByte(s, ')')
-	if paren < 0 || paren+2 >= len(s) {
-		return 0, false
-	}
-	fields := strings.Fields(s[paren+2:])
-	if len(fields) < 2 {
-		return 0, false
-	}
-	ppid, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return 0, false
-	}
-	return ppid, true
 }
 
 // systemctl 不可用/unit inactive（MainPID 为空或 0）时，即使 cgroup 指向某 unit

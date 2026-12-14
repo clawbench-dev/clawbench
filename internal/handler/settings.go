@@ -4217,12 +4217,14 @@ func IsRunningUnderSupervisor() bool {
 	if isContainerized() {
 		return true
 	}
-	// systemd: only a process that IS the MainPID of its unit is actually
-	// supervised. Merely inheriting INVOCATION_ID is not enough — a process
-	// started via setsid/nohup from a systemd agent shell (e.g. tat_agent)
-	// also inherits INVOCATION_ID, but systemd will NOT restart it when it
-	// exits. Treating it as supervised made upgrades shut down forever
-	// waiting for a restart that never comes.
+	// systemd: a process is supervised when it IS the MainPID of its unit, or
+	// when the MainPID is its DIRECT parent (a launcher such as npm's
+	// bin/clawbench shim that dies with its child — see below). Merely
+	// inheriting INVOCATION_ID is not enough — a process started via
+	// setsid/nohup from a systemd agent shell (e.g. tat_agent) also inherits
+	// INVOCATION_ID, but systemd will NOT restart it when it exits. Treating
+	// it as supervised made upgrades shut down forever waiting for a restart
+	// that never comes.
 	if unit := currentSystemdUnit(); unit != "" {
 		mainPID := unitMainPID(unit)
 		if mainPID != "" {
