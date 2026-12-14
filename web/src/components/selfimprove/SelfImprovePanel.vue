@@ -105,6 +105,16 @@
               <Check :size="14" />
               {{ t('selfImprove.pending.acceptAll') }}
             </button>
+            <button
+              class="fbtn si-bulkbar__action"
+              type="button"
+              :disabled="!status.enabled || checked.size === 0 || deciding.length > 0"
+              data-action="discard-all"
+              @click="discardChecked"
+            >
+              <X :size="14" />
+              {{ t('selfImprove.pending.discardAll') }}
+            </button>
           </div>
 
           <PanelSkeleton v-if="loading && !visiblePending.length" variant="list" :rows="5" :meta="true" :label="t('selfImprove.loading')" />
@@ -386,17 +396,21 @@
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
             </div>
             <button
-              class="fbtn si-membar__btn"
+              class="si-litebtn si-membar__btn"
               type="button"
               data-action="open-checkup"
               @click="openCheckup"
-            >{{ t('selfImprove.memory.checkup.title') }}</button>
+            >
+              <Stethoscope :size="13" /> {{ t('selfImprove.memory.checkup.title') }}
+            </button>
             <button
-              class="fbtn si-membar__btn"
+              class="si-litebtn si-membar__btn"
               type="button"
               data-action="open-memory-history"
               @click="memoryHistoryOpen = true"
-            >{{ t('selfImprove.memory.history.title') }}</button>
+            >
+              <History :size="13" /> {{ t('selfImprove.memory.history.title') }}
+            </button>
           </div>
 
           <!-- 体检：久未确认 / 可合并 / 可升全局 三类提示 + 统计。
@@ -525,6 +539,39 @@
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
             </div>
+            <button
+              class="si-litebtn si-membar__btn"
+              type="button"
+              data-action="open-skill-checkup"
+              @click="openSkillCheckup"
+            >
+              <Stethoscope :size="13" /> {{ t('selfImprove.skill.checkup.title') }}
+            </button>
+          </div>
+
+          <div v-if="skillCheckupOpen" class="si-checkup" data-skill-checkup>
+            <div v-if="skillCheckupLoading" class="si-version__loading">
+              <LoaderCircle :size="14" class="si-spin" /> {{ t('selfImprove.loading') }}
+            </div>
+            <div v-else-if="skillCheckupError" class="si-error-line">{{ skillCheckupError }}</div>
+            <template v-else-if="skillCheckup">
+              <ul class="si-checkup__stats">
+                <li>{{ t('selfImprove.skill.checkup.statTotal', { n: skillCheckup.total ?? 0 }) }}</li>
+                <li>{{ t('selfImprove.skill.checkup.statStale', { n: skillCheckup.stale?.length ?? 0 }) }}</li>
+                <li>{{ t('selfImprove.skill.checkup.statMismatch', { n: skillCheckup.mismatched?.length ?? 0 }) }}</li>
+                <li>{{ t('selfImprove.skill.checkup.statDup', { n: skillCheckup.duplicates?.length ?? 0 }) }}</li>
+              </ul>
+              <p v-if="!hasSkillHints" class="si-note">{{ t('selfImprove.skill.checkup.none') }}</p>
+              <div v-for="g in skillHintGroups" v-else :key="g.type" class="si-checkup__group" :data-checkup-type="g.type">
+                <div v-if="g.rows.length" class="si-checkup__group-head">
+                  <span class="si-badge si-badge--action">{{ t(`selfImprove.skill.checkup.type.${g.type}`) }}</span>
+                  <span class="si-checkup__group-n">{{ g.rows.length }}</span>
+                </div>
+                <ul v-if="g.rows.length" class="si-checkup__items">
+                  <li v-for="(row, i) in g.rows" :key="i">{{ row }}</li>
+                </ul>
+              </div>
+            </template>
           </div>
 
           <EmptyState
@@ -534,34 +581,104 @@
             :desc="t('selfImprove.skill.emptyHint')"
           />
 
-          <ul v-else class="si-list">
-            <li
-              v-for="s in skillGroups"
-              :key="s.name"
-              class="si-card si-skill"
-              :data-skill="s.name"
-            >
-              <div class="si-card__head is-static">
-                <span class="si-badge si-badge--scope">
-                  <component :is="s.scope === 'global' ? Globe : Folder" :size="11" />
-                  {{ t(s.scope === 'global' ? 'selfImprove.scope.global' : 'selfImprove.scope.project') }}
-                </span>
-                <span class="si-card__title">
-                  <span class="si-card__skill">{{ s.name }}</span>
-                  <span class="si-card__brief">{{ s.description || '—' }}</span>
-                </span>
-                <span class="si-skill__meta">{{ t('selfImprove.skill.versions', { n: s.versions }) }}</span>
-                <button
-                  class="si-litebtn"
-                  type="button"
-                  data-action="open-skill-history"
-                  @click="openSkillHistory(s.name)"
+          <template v-else>
+            <div v-for="group in skillScopeGroups" :key="group.scope" class="si-memgroup" :data-skill-scope="group.scope">
+              <h3 class="si-memgroup__title">
+                <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
+                {{ t(memoryScopeKey(group.scope)) }}
+                <span class="si-memgroup__count">{{ group.items.length }}</span>
+              </h3>
+              <ul class="si-list">
+                <li
+                  v-for="s in group.items"
+                  :key="s.name"
+                  class="si-card si-skill"
+                  :data-skill="s.name"
                 >
-                  <History :size="13" /> {{ t('selfImprove.skill.history.open') }}
-                </button>
-              </div>
-            </li>
-          </ul>
+                  <div class="si-card__head is-static">
+                    <span class="si-card__title">
+                      <span class="si-card__skill">{{ s.name }}</span>
+                      <span class="si-card__brief">{{ s.description || '—' }}</span>
+                    </span>
+                    <span class="si-skill__meta">{{ t('selfImprove.skill.versions', { n: s.versions }) }}</span>
+                  </div>
+                  <div class="si-memory__meta">
+                    <span v-if="s.latestAt">
+                      {{ t('selfImprove.skill.lastChanged', { at: formatRelativeTime(s.latestAt) }) }}
+                    </span>
+                    <span v-else>{{ t('selfImprove.skill.neverChanged') }}</span>
+                    <template v-if="s.latestKind">
+                      <span>·</span>
+                      <span>{{ t(versionBadgeKey(s.latestKind)) }}</span>
+                    </template>
+                  </div>
+
+                  <div v-if="editingSkill === s.name" class="si-memory__edit">
+                    <label class="si-skill__edit-row">
+                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editDescLabel') }}</span>
+                      <textarea
+                        v-model="skillDescDraft"
+                        class="si-memory__input"
+                        rows="2"
+                        :maxlength="300"
+                        data-skill-desc-input
+                      ></textarea>
+                    </label>
+                    <label class="si-skill__edit-row">
+                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editNameLabel') }}</span>
+                      <input
+                        v-model="skillNameDraft"
+                        class="si-skill__input"
+                        type="text"
+                        :maxlength="64"
+                        data-skill-name-input
+                      />
+                    </label>
+                    <div class="si-card__actions">
+                      <button
+                        class="si-litebtn is-primary"
+                        type="button"
+                        :disabled="savingSkill || !skillDescDraft.trim()"
+                        data-action="save-skill"
+                        @click="saveSkill(s)"
+                      >{{ t('common.save') }}</button>
+                      <button class="si-litebtn" type="button" data-action="cancel-edit-skill" @click="cancelEditSkill">
+                        {{ t('common.cancel') }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-else class="si-card__actions">
+                    <button
+                      class="si-litebtn"
+                      type="button"
+                      :disabled="savingSkill"
+                      data-action="edit-skill"
+                      @click="startEditSkill(s)"
+                    >
+                      <Pencil :size="13" /> {{ t('selfImprove.skill.edit') }}
+                    </button>
+                    <button
+                      class="si-litebtn"
+                      type="button"
+                      data-action="open-skill-history"
+                      @click="openSkillHistory(s.name)"
+                    >
+                      <History :size="13" /> {{ t('selfImprove.skill.history.open') }}
+                    </button>
+                    <button
+                      class="si-litebtn"
+                      type="button"
+                      :disabled="savingSkill"
+                      data-action="delete-skill"
+                      @click="removeSkill(s)"
+                    >
+                      <Trash2 :size="13" /> {{ t('selfImprove.skill.delete') }}
+                    </button>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </template>
 
           <p class="si-note si-note--foot">{{ t('selfImprove.skill.retention') }}</p>
         </section>
@@ -574,6 +691,13 @@
          悄悄变一下。 -->
     <footer class="si-footer">
       <div class="si-runbar">
+        <!-- The notice comes first: the footer pushes its content to the
+             trailing edge, so the primary button has to stay last. -->
+        <span v-if="runNotice" class="si-runbar__notice" :class="`is-${runNotice.tone}`" data-run-notice>
+          <AlertCircle v-if="runNotice.tone === 'error'" :size="12" />
+          <CheckCircle2 v-else :size="12" />
+          {{ runNotice.text }}
+        </span>
         <button
           class="fbtn si-runbar__btn"
           type="button"
@@ -588,11 +712,6 @@
           </span>
           <span v-else class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
         </button>
-        <span v-if="runNotice" class="si-runbar__notice" :class="`is-${runNotice.tone}`" data-run-notice>
-          <AlertCircle v-if="runNotice.tone === 'error'" :size="12" />
-          <CheckCircle2 v-else :size="12" />
-          {{ runNotice.text }}
-        </span>
       </div>
     </footer>
 
@@ -620,7 +739,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
   Folder, Globe, LoaderCircle, UploadCloud, AlertCircle,
-  Brain, Play, Pencil, Sparkles,
+  Brain, Play, Pencil, Sparkles, Stethoscope,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -643,7 +762,10 @@ import {
   deleteMemory,
   fetchCheckup,
   fetchMemories,
+  fetchSkillCheckup,
   fetchSkills,
+  deleteSkill,
+  updateSkill,
   fetchSuggestions,
   refreshStatus,
   runNow,
@@ -658,6 +780,7 @@ import type {
   MemoryCheckup,
   MemoryEntry,
   RunNowResult,
+  SkillCheckup,
   Suggestion,
 } from '@/plugins/selfimprove/types'
 import { isLiveMemory } from '@/plugins/selfimprove/types'
@@ -674,6 +797,7 @@ import {
   suggestionSources,
   suggestionType,
   tabCounts,
+  versionBadgeKey,
   type PanelTab,
   type TypeFilter,
 } from '@/plugins/selfimprove/helpers'
@@ -828,8 +952,121 @@ const someBulkChecked = computed(
   () => !allBulkChecked.value && bulkAcceptIds(visiblePending.value, checked).length > 0,
 )
 
-/** The 技能 tab lists the managed skills (the same set the memory tab lists memories for). */
+/**
+ * The 技能 tab lists the managed skills (the same set the memory tab lists
+ * memories for), grouped by scope the same way the memory tab groups entries:
+ * 「全局」 and 「本项目」 each get their own heading with a count.
+ */
 const skillGroups = computed<ManagedSkill[]>(() => skillList.value)
+const skillScopeGroups = computed(() => {
+  const g = {
+    global: skillList.value.filter((s) => s.scope === 'global'),
+    project: skillList.value.filter((s) => s.scope !== 'global'),
+  }
+  return [
+    ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
+    ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
+  ]
+})
+
+// ── 技能体检 ─────────────────────────────────────────────────
+const skillCheckupOpen = ref(false)
+const skillCheckup = ref<SkillCheckup | null>(null)
+const skillCheckupLoading = ref(false)
+const skillCheckupError = ref('')
+
+async function openSkillCheckup(): Promise<void> {
+  skillCheckupOpen.value = !skillCheckupOpen.value
+  if (!skillCheckupOpen.value || skillCheckup.value) return
+  skillCheckupLoading.value = true
+  skillCheckupError.value = ''
+  try {
+    skillCheckup.value = await fetchSkillCheckup()
+  } catch (e) {
+    appLog.w(TAG, 'skill checkup failed', e)
+    skillCheckupError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    skillCheckupLoading.value = false
+  }
+}
+
+const hasSkillHints = computed(() => {
+  const c = skillCheckup.value
+  return !!c && (c.stale?.length || c.mismatched?.length || c.duplicates?.length) !== 0
+})
+
+/** The checkup's three hint groups, ready to render. */
+const skillHintGroups = computed(() => {
+  const c = skillCheckup.value
+  if (!c) return []
+  return [
+    { type: 'stale', rows: (c.stale ?? []).map((it) => `${it.name} — ${it.reason}`) },
+    { type: 'mismatch', rows: (c.mismatched ?? []).map((it) => `${it.name} — ${it.reason}`) },
+    { type: 'duplicate', rows: (c.duplicates ?? []).map((g) => `${g.names.join(' / ')} — ${g.reason}`) },
+  ]
+})
+
+// ── 技能改名 / 改简介 / 删除 ─────────────────────────────────
+const editingSkill = ref('')
+const skillDescDraft = ref('')
+const skillNameDraft = ref('')
+const savingSkill = ref(false)
+
+function startEditSkill(s: ManagedSkill): void {
+  editingSkill.value = s.name
+  skillDescDraft.value = s.description
+  skillNameDraft.value = s.name
+}
+
+function cancelEditSkill(): void {
+  editingSkill.value = ''
+  skillDescDraft.value = ''
+  skillNameDraft.value = ''
+}
+
+async function saveSkill(s: ManagedSkill): Promise<void> {
+  const desc = skillDescDraft.value.trim()
+  if (!desc) return
+  const nextName = skillNameDraft.value.trim()
+  savingSkill.value = true
+  try {
+    await updateSkill(s.name, {
+      description: desc,
+      // Only send a name when it actually changed: the server treats a name as
+      // "rename to this", and echoing the unchanged one would be a no-op move.
+      ...(nextName && nextName !== s.name ? { name: nextName } : {}),
+    })
+    toast.show(t('selfImprove.skill.saved'), { icon: 'success', type: 'success' })
+    cancelEditSkill()
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'skill update failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingSkill.value = false
+  }
+}
+
+async function removeSkill(s: ManagedSkill): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.skill.deleteConfirm', { name: s.name }), {
+    title: t('selfImprove.skill.delete'),
+    confirmText: t('selfImprove.skill.delete'),
+    dangerous: true,
+  })
+  if (!ok) return
+  savingSkill.value = true
+  try {
+    await deleteSkill(s.name)
+    toast.show(t('selfImprove.skill.deleted'), { icon: 'success', type: 'success' })
+    if (editingSkill.value === s.name) cancelEditSkill()
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'skill delete failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingSkill.value = false
+  }
+}
 
 /** Open the history dialog for one skill. */
 function openSkillHistory(name: string): void {
@@ -918,17 +1155,34 @@ async function decide(s: Suggestion, decision: DecisionKind): Promise<void> {
 
 async function acceptChecked(): Promise<void> {
   const ids = bulkAcceptIds(visiblePending.value, checked)
+  await decideChecked(ids, 'accept')
+}
+
+/** 「全部放弃」: the same batch, rejecting instead of accepting. Rows that were
+ *  already agreed in an earlier pass (status !== 'pending') are skipped — they
+ *  are no longer pending suggestions, and 已同意 has its own 「取消采纳」. */
+async function discardChecked(): Promise<void> {
+  const ids = visiblePending.value
+    .filter((s) => checked.has(s.id) && s.status === 'pending')
+    .map((s) => s.id)
+  await decideChecked(ids, 'reject')
+}
+
+async function decideChecked(ids: string[], decision: DecisionKind): Promise<void> {
   if (!ids.length) return
   applying.value = true
   try {
     // Serial on purpose: each decision is an independent write and the server
     // applies them one at a time; firing them in parallel only races the
     // status refresh at the end.
-    for (const id of ids) await decideSuggestion(id, 'accept')
-    toast.show(t('selfImprove.pending.accepted', { n: ids.length }), { icon: 'success', type: 'success' })
+    for (const id of ids) await decideSuggestion(id, decision)
+    toast.show(
+      t(decision === 'accept' ? 'selfImprove.pending.accepted' : 'selfImprove.pending.discarded', { n: ids.length }),
+      { icon: 'success', type: 'success' },
+    )
     await loadAll(true)
   } catch (e) {
-    appLog.w(TAG, 'bulk accept failed', e)
+    appLog.w(TAG, `bulk ${decision} failed`, e)
     toast.show(t('selfImprove.operationFailed'), { type: 'error' })
     await loadAll(true)
   } finally {
@@ -1602,20 +1856,33 @@ onMounted(() => {
 }
 
 /* ── Manual run ──────────────────────────────────────────── */
-/* Footer: pinned under the scrolling body, sharing the header's surface so the
-   two bookends of the panel read as one frame. */
+/* Footer: pinned under the scrolling body. Same recipe as the task form's
+   `.form-footer` (TaskFormPage): --bg-primary surface with a top divider,
+   space-3/space-4 padding, contents pushed to the trailing edge and allowed to
+   scroll sideways rather than wrap when the panel gets narrow. */
 .si-footer {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-primary, #ffffff);
+  border-top: 1px solid var(--border-color, #e5e5e5);
   flex-shrink: 0;
-  padding: var(--space-2) var(--space-4);
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
+/* The runbar IS the footer's content: one row, no wrapping of its own (the
+   footer scrolls instead), and the notice sits BEFORE the button's own flow so
+   the primary action stays flush against the trailing edge. */
 .si-runbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
+  flex-shrink: 0;
 }
 
 .si-runbar__btn {
@@ -1781,6 +2048,44 @@ onMounted(() => {
 
 .si-membar__btn {
   flex-shrink: 0;
+}
+
+/* ── 技能卡 ──────────────────────────────────────────────── */
+.si-skill__meta {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* 编辑区里的两行（简介 / 名字）：标签在上、输入在下，和记忆那边「改一句话」
+   的一行文本框同一个位置、同一副样子。 */
+.si-skill__edit-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.si-skill__edit-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-skill__input {
+  width: 100%;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-sm);
+  font-family: var(--font-mono);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.si-skill__input:focus {
+  border-color: var(--accent-color);
 }
 
 .si-checkup {

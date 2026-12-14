@@ -192,6 +192,13 @@ type ManagedSkill struct {
 	Description string `json:"description"`
 	// Versions is the number of retained snapshots (0 = never changed).
 	Versions int `json:"versions"`
+	// LatestAt / LatestKind describe the newest snapshot, i.e. the last change.
+	// They mirror what a memory entry shows (确认次数 / 最后确认 / 来源数): the
+	// skill tab lists skills the same way the memory tab lists entries, and a
+	// row that says only "2 versions" leaves "when was it last touched, and by
+	// what" unanswerable. Zero / empty when the skill was never changed.
+	LatestAt   *time.Time `json:"latestAt,omitempty"`
+	LatestKind string     `json:"latestKind,omitempty"`
 }
 
 // DiffLine is one line of the "compare with the previous version" view.

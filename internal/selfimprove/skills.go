@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
@@ -84,6 +85,14 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 		found, _ := skill.ScanDirReport(dir, skill.Source{Kind: skill.SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
 		for _, s := range found {
 			versions, _ := ListVersions(sc.scope, sc.id, s.Name)
+			var latestAt *time.Time
+			latestKind := ""
+			// ListVersions is newest first, so [0] is the last change.
+			if len(versions) > 0 {
+				at := versions[0].At
+				latestAt = &at
+				latestKind = versions[0].Kind
+			}
 			out = append(out, ManagedSkill{
 				Name:        s.Name,
 				Scope:       sc.scope,
@@ -91,6 +100,8 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 				Path:        s.Path,
 				Description: s.Description,
 				Versions:    len(versions),
+				LatestAt:    latestAt,
+				LatestKind:  latestKind,
 			})
 		}
 	}

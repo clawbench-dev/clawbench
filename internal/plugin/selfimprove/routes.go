@@ -26,6 +26,8 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/history", ServeHistory)
 	m.Auth("/api/self-improve/history/", ServeHistoryAction)
 	m.Auth("/api/self-improve/skills", ServeSkills)
+	m.Auth("/api/self-improve/skills/checkup", ServeSkillCheckup)
+	m.Auth("/api/self-improve/skills/", ServeSkillAction)
 	m.Auth("/api/self-improve/memory", ServeMemory)
 	m.Auth("/api/self-improve/memory/checkup", ServeMemoryCheckup)
 	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
@@ -375,6 +377,109 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 		items = []core.ManagedSkill{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ServeSkillCheckup runs the skill health report on demand: long-untouched
+// skills, descriptions that do not match the body, and skills whose
+// descriptions are almost the same text. It only reports; nothing is changed.
+//
+// The memory tab has had this for a while (memory/checkup); this is its
+// counterpart so the two tabs offer the same actions.
+func ServeSkillCheckup(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	rep := core.RunSkillCheckup(projectID(r), time.Now())
+	httpx.WriteJSON(w, http.StatusOK, rep)
+}
+
+// ServeSkillAction edits or deletes one managed skill:
+//   - PATCH  /api/self-improve/skills/{name}  {"name":"新名字","description":"新简介"}
+//   - DELETE /api/self-improve/skills/{name}
+//
+// The name in the path is the CURRENT directory name (the identity suggestions
+// use). PATCH may rename it; the response carries the skill as it now is.
+//
+// Unlike memory, delete is a real removal: a skill is a file the user can see
+// in the skill list, and the panel has no "archived skills" view to restore
+// from. The UI confirms first.
+func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
+		return
+	}
+	name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/skills/"), "/")
+	if name == "" || strings.Contains(name, "/") {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	scope, pid, ok, err := findManagedSkill(name, projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这个技能不存在")
+		return
+	}
+
+	if r.Method == http.MethodDelete {
+		if delErr := core.DeleteManagedSkill(scope, pid, name); delErr != nil {
+			writeSkillErr(w, delErr)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	var body struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	updated, err := core.EditManagedSkill(scope, pid, name, body.Name, body.Description)
+	if err != nil {
+		writeSkillErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// findManagedSkill locates a managed skill by its directory name across the
+// scopes visible to this project. Unlike memory ids, a skill name is NOT
+// globally unique (a global and a project skill can share a name), so the
+// project scope wins: that is the one the user was looking at.
+func findManagedSkill(name string, pid int64) (core.Scope, int64, bool, error) {
+	skills, err := core.ListManagedSkills(pid)
+	if err != nil {
+		return "", 0, false, err
+	}
+	for _, s := range skills {
+		if s.Name == name && s.Scope == core.ScopeProject {
+			return core.ScopeProject, pid, true, nil
+		}
+	}
+	for _, s := range skills {
+		if s.Name == name && s.Scope == core.ScopeGlobal {
+			return core.ScopeGlobal, 0, true, nil
+		}
+	}
+	return "", 0, false, nil
+}
+
+// writeSkillErr maps a skill edit/delete failure: a vanished skill is 404, a
+// name collision is 409 (the form should say the name is taken), anything else
+// is a client error.
+func writeSkillErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, core.ErrSkillNotFound):
+		writeErr(w, http.StatusNotFound, "这个技能不存在")
+	case errors.Is(err, core.ErrSkillNameTaken):
+		writeErr(w, http.StatusConflict, "已经有同名技能了")
+	default:
+		writeErr(w, http.StatusConflict, err.Error())
+	}
 }
 
 // ServeMemory lists the confirmed memories for the memory tab: global first,

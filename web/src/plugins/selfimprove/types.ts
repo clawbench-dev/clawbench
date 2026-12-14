@@ -256,6 +256,35 @@ export interface ManagedSkill {
   path: string
   description: string
   versions: number
+  /** 最近一次改动：时间和类型。没改过就没有这两个字段。 */
+  latestAt?: string
+  latestKind?: VersionKind
+}
+
+/** 技能体检的一条提示（名字 + 原因）。 */
+export interface SkillCheckupItem {
+  name: string
+  scope: SuggestionScope
+  reason: string
+  summary: string
+}
+
+/** 几个技能简介几乎一样，列成一组。 */
+export interface SkillDuplicateGroup {
+  names: string[]
+  reason: string
+}
+
+export interface SkillCheckup {
+  at?: string | null
+  total?: number
+  global?: number
+  project?: number
+  stale?: SkillCheckupItem[]
+  mismatched?: SkillCheckupItem[]
+  duplicates?: SkillDuplicateGroup[]
+  staleCount?: number
+  neverEdited?: number
 }
 
 export interface ApplyResult {

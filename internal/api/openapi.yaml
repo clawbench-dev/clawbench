@@ -13491,15 +13491,94 @@ paths:
     get:
       tags: [SelfImprove]
       summary: 托管技能列表（技能页归属标记）
+      description: 每个技能带 description / versions / latestAt / latestKind——最后两个是最近一次改动的时间与类型，和记忆卡的「最后确认 / 确认次数」对应。
       operationId: selfImproveSkills
       parameters:
         - name: project_id
           in: query
           schema:
             type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
       responses:
         "200":
           description: 托管技能
+  /api/self-improve/skills/checkup:
+    get:
+      tags: [SelfImprove]
+      summary: 技能体检（只出提示，不改任何文件）
+      description: 返回很久没改动 / 简介与正文对不上 / 多个技能简介几乎相同三类提示，带上限计数。
+      operationId: selfImproveSkillCheckup
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 形如 {at, total, global, project, projectId, stale, mismatched, duplicates, staleCount, neverEdited}
+  /api/self-improve/skills/{name}:
+    patch:
+      tags: [SelfImprove]
+      summary: 手动改一个托管技能的简介或名字
+      description: 路径里的 name 是当前目录名。name 传了才会重命名（连同历史一起搬）；description 传了才会改简介。两者都只改 frontmatter，正文逐字不动。
+      operationId: selfImproveUpdateSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: 新目录名（可选，留空＝不改名）
+                description:
+                  type: string
+                  description: 新简介（可选，留空＝不改简介）
+      responses:
+        "200":
+          description: 修改后的技能条目
+        "404":
+          description: 这个技能不存在
+        "409":
+          description: 已经有同名技能，或名字/简介非法
+    delete:
+      tags: [SelfImprove]
+      summary: 删除一个托管技能（连同它的历史）
+      description: 和记忆的「归档」不同，这里是真删——技能是技能列表里看得见的文件，面板没有可恢复的归档视图。前端会先二次确认。
+      operationId: selfImproveDeleteSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已删除
+        "404":
+          description: 这个技能不存在
   /api/self-improve/memory:
     get:
       tags: [SelfImprove]

@@ -19,6 +19,7 @@ vi.mock('lucide-vue-next', () => {
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
     'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X',
+    'Stethoscope',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -48,6 +49,9 @@ const fetchCheckup = vi.fn()
 const fetchVersion = vi.fn()
 const revertSkill = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
+const fetchSkillCheckup = vi.fn()
+const updateSkill = vi.fn()
+const deleteSkill = vi.fn().mockResolvedValue(undefined)
 
 // Every value the mock factories read is created through `vi.hoisted`: factories
 // are hoisted above the imports, so a plain top-level `const` would still be in
@@ -96,6 +100,9 @@ vi.mock('@/plugins/selfimprove/store', () => {
     fetchHistory: () => Promise.resolve(history.value),
     fetchMemories: () => Promise.resolve(memories.value),
     fetchSkills: () => Promise.resolve(skills.value),
+    fetchSkillCheckup: (...a: unknown[]) => fetchSkillCheckup(...a),
+    updateSkill: (...a: unknown[]) => updateSkill(...a),
+    deleteSkill: (...a: unknown[]) => deleteSkill(...a),
     runNow: (...args: unknown[]) => runNow(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
@@ -285,9 +292,10 @@ describe('SelfImprovePanel', () => {
     await flushPromises()
     await tabNext(w, 4)
 
-    // The tab lists skills (the same shape as the memory tab lists memories).
+    // The tab lists skills, grouped by scope the same way the memory tab groups
+    // entries: 全局 first, then 本项目.
     const cards = w.findAll('[data-skill]')
-    expect(cards.map(c => c.attributes('data-skill'))).toEqual(['clawbench-dev', 'release'])
+    expect(cards.map(c => c.attributes('data-skill'))).toEqual(['release', 'clawbench-dev'])
     expect(w.text()).toContain('这个项目的开发约定')
     // The timeline is not inline any more: history lives behind the button.
     expect(w.find('[data-version-id]').exists()).toBe(false)
@@ -305,6 +313,112 @@ describe('SelfImprovePanel', () => {
     await tabNext(w, 4)
     expect(w.text()).toContain('还没有托管技能')
     expect(w.find('[data-skill]').exists()).toBe(false)
+  })
+
+  it('技能按「全局 / 本项目」分组，行上带改动时间和最后一次改动类型', async () => {
+    skills.value = [
+      skill({ name: 'global-one', scope: 'global', latestAt: '2026-12-14T03:12:00Z', latestKind: 'apply' }),
+      skill({ name: 'proj-one' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 4)
+
+    const scopes = w.findAll('[data-skill-scope]').map((g) => g.attributes('data-skill-scope'))
+    expect(scopes).toEqual(['global', 'project'])
+    // A skill that was changed shows when + what; one never changed says so.
+    expect(w.find('[data-skill="global-one"]').text()).toContain('最近改动')
+    expect(w.find('[data-skill="global-one"]').text()).toContain('已生效')
+    expect(w.find('[data-skill="proj-one"]').text()).toContain('还没改动过')
+  })
+
+  it('改技能简介调用 updateSkill，改名时才带上 name', async () => {
+    updateSkill.mockResolvedValue(skill({}))
+    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 4)
+
+    await w.find('[data-action="edit-skill"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-skill-desc-input]').setValue('新简介')
+    await w.find('[data-action="save-skill"]').trigger('click')
+    await flushPromises()
+    expect(updateSkill).toHaveBeenCalledWith('clawbench-dev', { description: '新简介' })
+
+    // Renaming sends the new name as well.
+    updateSkill.mockClear()
+    await w.find('[data-action="edit-skill"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-skill-desc-input]').setValue('新简介')
+    await w.find('[data-skill-name-input]').setValue('renamed')
+    await w.find('[data-action="save-skill"]').trigger('click')
+    await flushPromises()
+    expect(updateSkill).toHaveBeenCalledWith('clawbench-dev', { description: '新简介', name: 'renamed' })
+  })
+
+  it('删除技能先二次确认', async () => {
+    skills.value = [skill({ name: 'clawbench-dev' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 4)
+
+    confirm.mockClear()
+    await w.find('[data-action="delete-skill"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(deleteSkill).toHaveBeenCalledWith('clawbench-dev')
+  })
+
+  it('技能体检：三类提示和统计都显示', async () => {
+    skills.value = [skill({ name: 'clawbench-dev' })]
+    fetchSkillCheckup.mockResolvedValue({
+      at: '2026-12-14T03:00:00Z', total: 1, global: 0, project: 1,
+      stale: [{ name: 'clawbench-dev', scope: 'project', reason: '从没改动过', summary: '' }],
+      mismatched: [{ name: 'clawbench-dev', scope: 'project', reason: '简介没提到正文里的这些章节：测试', summary: '' }],
+      duplicates: [],
+      staleCount: 0, neverEdited: 1,
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 4)
+
+    await w.find('[data-action="open-skill-checkup"]').trigger('click')
+    await flushPromises()
+    expect(fetchSkillCheckup).toHaveBeenCalled()
+    expect(w.find('[data-skill-checkup]').text()).toContain('托管技能 1 个')
+    expect(w.find('[data-skill-checkup]').text()).toContain('从没改动过')
+    expect(w.find('[data-skill-checkup]').text()).toContain('简介没提到')
+  })
+
+  it('批量栏：「全部采纳」和「全部放弃」都按已勾选的行批量下发', async () => {
+    pendingItems.value = [sug({ id: 'p1' }), sug({ id: 'p2' }), sug({ id: 'p3', confidence: 'guess' })]
+    const w = mountPanel()
+    await flushPromises()
+    // Default: fact ticked (p1, p2), guess not (p3).
+    expect(w.text()).toContain('全部采纳')
+    expect(w.text()).toContain('全部放弃')
+
+    await w.find('[data-action="accept-all"]').trigger('click')
+    await flushPromises()
+    expect(decideSuggestion).toHaveBeenCalledWith('p1', 'accept')
+    expect(decideSuggestion).toHaveBeenCalledWith('p2', 'accept')
+    expect(decideSuggestion).not.toHaveBeenCalledWith('p3', 'accept')
+
+    decideSuggestion.mockClear()
+    await w.find('[data-action="discard-all"]').trigger('click')
+    await flushPromises()
+    expect(decideSuggestion).toHaveBeenCalledWith('p1', 'reject')
+    expect(decideSuggestion).toHaveBeenCalledWith('p2', 'reject')
+    expect(decideSuggestion).not.toHaveBeenCalledWith('p3', 'reject')
+  })
+
+  it('批量栏：一条都没勾时两个按钮都禁用', async () => {
+    pendingItems.value = [sug({ id: 'p1', confidence: 'guess' })]
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-action="accept-all"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-action="discard-all"]').attributes('disabled')).toBeDefined()
   })
 
   it('未开启时显示提示与「去设置」，点击发 open-settings', async () => {

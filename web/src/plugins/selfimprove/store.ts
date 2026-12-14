@@ -27,6 +27,7 @@ import type {
   MemoryHistoryGroup,
   MemoryScope,
   ManagedSkill,
+  SkillCheckup,
   RunNowResult,
   SelfImproveStatus,
   SessionSummary,
@@ -218,6 +219,41 @@ export async function fetchHistory(): Promise<SkillHistory[]> {
 export async function fetchSkills(): Promise<ManagedSkill[]> {
   const data = await apiGet<{ items?: ManagedSkill[] }>(withProject('/api/self-improve/skills'))
   return Array.isArray(data.items) ? data.items : []
+}
+
+/**
+ * Edit one managed skill's description and/or its directory name.
+ *
+ * Same shape as updateMemory: the scope rides in the query, the change in the
+ * body. An empty `name` keeps the current one (the form only exposes it when
+ * the user is renaming).
+ */
+export async function updateSkill(name: string, patch: { name?: string; description?: string }): Promise<ManagedSkill> {
+  return apiPatch<ManagedSkill>(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`), patch)
+}
+
+/**
+ * Delete a managed skill (and its history). Unlike memory's "delete", which is
+ * an archive, this is a real removal — which is why the UI asks first.
+ */
+export async function deleteSkill(name: string): Promise<void> {
+  await apiDelete(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`))
+}
+
+/** The skill health report: long-untouched, description/body mismatch, duplicates. */
+export async function fetchSkillCheckup(): Promise<SkillCheckup> {
+  const data = await apiGet<SkillCheckup>(withProject('/api/self-improve/skills/checkup'))
+  return {
+    at: data.at ?? null,
+    total: data.total ?? 0,
+    global: data.global ?? 0,
+    project: data.project ?? 0,
+    stale: Array.isArray(data.stale) ? data.stale : [],
+    mismatched: Array.isArray(data.mismatched) ? data.mismatched : [],
+    duplicates: Array.isArray(data.duplicates) ? data.duplicates : [],
+    staleCount: data.staleCount ?? 0,
+    neverEdited: data.neverEdited ?? 0,
+  }
 }
 
 export async function fetchVersion(skill: string, versionId: string): Promise<VersionDetail> {
