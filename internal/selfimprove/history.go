@@ -307,7 +307,8 @@ func ListMemoryVersions(scope Scope, projectID int64) []Version {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), ".json")
-		if len(id) < 15 {
+		if len(id) < 15 || strings.HasSuffix(id, ".meta") {
+			// ".meta" files belong to an earlier layout; they are not snapshots.
 			continue
 		}
 		n := 0

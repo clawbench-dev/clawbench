@@ -280,10 +280,6 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 	if err != nil {
 		return MemoryEntry{}, nil, err
 	}
-	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list, "应用记忆", "apply", ""); err != nil {
-		return MemoryEntry{}, nil, err
-	}
-
 	if i, ok := findLiveBySubject(list, entry.Subject); ok {
 		old := list[i]
 		prev := old
@@ -301,6 +297,12 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 			entry.Version = 1
 		}
 		list = append(list, entry)
+	}
+	// Snapshot AFTER the change: a version in the timeline is "what the scope
+	// looked like at that point". Snapshotting before made the newest row show
+	// the state one step behind (e.g. "0 条" right after the first memory).
+	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list, "应用记忆", "apply", ""); err != nil {
+		return MemoryEntry{}, nil, err
 	}
 	if err := saveMemoryLocked(entry.Scope, entry.ProjectID, list); err != nil {
 		return MemoryEntry{}, nil, err
@@ -335,9 +337,6 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 	if err != nil {
 		return err
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "合并记忆", "merge", ""); err != nil {
-		return err
-	}
 	win := false
 	for _, e := range list {
 		if e.ID == winnerID && e.ArchivedAt == nil {
@@ -356,6 +355,9 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 			list[i].MergedInto = winnerID
 			list[i].UpdatedAt = now
 		}
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "合并记忆", "merge", ""); err != nil {
+		return err
 	}
 	return saveMemoryLocked(scope, projectID, list)
 }
@@ -378,13 +380,13 @@ func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error
 	if idx < 0 {
 		return ErrMemoryNotFound
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "归档记忆", "archive", ""); err != nil {
-		return err
-	}
 	at := now
 	list[idx].ArchivedAt = &at
 	list[idx].UpdatedAt = now
 	list[idx].Status = MemoryDeleted
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "归档记忆", "archive", ""); err != nil {
+		return err
+	}
 	return saveMemoryLocked(scope, projectID, list)
 }
 
@@ -430,13 +432,13 @@ func EditMemory(scope Scope, projectID int64, id, subject, content string, now t
 	if idx < 0 {
 		return MemoryEntry{}, ErrMemoryNotFound
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, list, "手动修改", "manual", ""); err != nil {
-		return MemoryEntry{}, err
-	}
 	list[idx].Subject = subject
 	list[idx].Content = content
 	list[idx].Version++
 	list[idx].UpdatedAt = now
+	if err := snapshotMemoryScopeLocked(scope, projectID, list, "手动修改", "manual", ""); err != nil {
+		return MemoryEntry{}, err
+	}
 	if err := saveMemoryLocked(scope, projectID, list); err != nil {
 		return MemoryEntry{}, err
 	}
@@ -457,6 +459,9 @@ func RevertMemoryScope(scope Scope, projectID int64, versionID string, now time.
 		return err
 	}
 	if err := snapshotMemoryScopeLocked(scope, projectID, current, "回退前自动保存", "revert-backup", ""); err != nil {
+		return err
+	}
+	if err := snapshotMemoryScopeLocked(scope, projectID, entries, "回退", "revert", ""); err != nil {
 		return err
 	}
 	_ = now

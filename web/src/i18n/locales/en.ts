@@ -2173,7 +2173,7 @@ export default {
       },
       history: {
         title: 'History',
-        note: 'A whole-scope snapshot before every change. Reverting replaces all of that scope\'s memories with that version; the current content is saved first, so you can revert back again.',
+        note: 'A whole-scope snapshot after every change. Reverting replaces all of that scope\'s memories with that version; the current content is saved first, so you can revert back again.',
         empty: 'No memory snapshots yet',
         noVersions: 'No snapshots for this scope yet',
         emptyVersion: 'This version has no entries',

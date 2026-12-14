@@ -262,7 +262,7 @@ watch(
   background: color-mix(in srgb, var(--color-red) 8%, transparent);
   color: var(--color-red);
   font-size: var(--font-size-xs);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .mh-empty,
@@ -405,7 +405,7 @@ watch(
 .mh-preview__content {
   min-width: 0;
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .si-spin {

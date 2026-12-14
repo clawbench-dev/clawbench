@@ -229,9 +229,12 @@ func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 	assert.Equal(t, core.ScopeGlobal, hist.Memories[0].Scope)
 	require.NotEmpty(t, hist.Memories[0].Versions)
 	newest := hist.Memories[0].Versions[0]
+	assert.True(t, newest.Current, "the newest snapshot is the current state")
+	// The oldest snapshot is the state right after the first write, i.e. the
+	// content the edit replaced.
+	oldest := hist.Memories[0].Versions[len(hist.Memories[0].Versions)-1]
 
-	// Read one version: it is the state BEFORE the edit.
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/"+newest.ID+"?scope=global", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/"+oldest.ID+"?scope=global", nil)
 	w = httptest.NewRecorder()
 	ServeMemoryHistoryAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -243,7 +246,7 @@ func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 	assert.Contains(t, detail.Entries[0].Content, ".clawbench-web")
 
 	// Revert to that version: the edited content is gone.
-	body, _ := json.Marshal(map[string]any{"scope": "global", "version": newest.ID})
+	body, _ := json.Marshal(map[string]any{"scope": "global", "version": oldest.ID})
 	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history/revert", bytes.NewReader(body))
 	w = httptest.NewRecorder()
 	ServeMemoryHistoryAction(w, req)

@@ -196,18 +196,19 @@ func TestRevertMemoryScope_WholeScopeSnapshot(t *testing.T) {
 	now := nowFixture()
 	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "a", "第一版", now), now)
 	require.NoError(t, err)
-	// The first snapshot holds the empty scope (taken before the write).
+	// Snapshots are taken after the write: the first one holds 第一版.
 	versions := ListMemoryVersions(ScopeProject, 2)
 	require.Len(t, versions, 1)
-	empty := versions[0]
+	first := versions[0]
 
 	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "a", "第二版", now.Add(time.Hour)), now.Add(time.Hour))
 	require.NoError(t, err)
 
-	require.NoError(t, RevertMemoryScope(ScopeProject, 2, empty.ID, now.Add(2*time.Hour)))
+	require.NoError(t, RevertMemoryScope(ScopeProject, 2, first.ID, now.Add(2*time.Hour)))
 	list, err := ListMemory(ScopeProject, 2)
 	require.NoError(t, err)
-	assert.Empty(t, list)
+	require.Len(t, list, 1)
+	assert.Equal(t, "第一版", list[0].Content)
 }
 
 func TestMergeMemory(t *testing.T) {
