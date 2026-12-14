@@ -2261,7 +2261,17 @@ func fetchACPSessions(w http.ResponseWriter, r *http.Request, agent *model.Agent
 		}
 		if !ai.HasListSessionsFromDisk(agent.Backend) || cursor != "" {
 			if conn == nil {
-				writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+				// The agent process never came up and there is no on-disk list
+				// to fall back to, so this error is the user's only feedback.
+				// Say why the spawn failed when the manager recorded it: the
+				// usual causes (runtime missing, CLI too old, broken install)
+				// are actionable, and a bare 503 sends the user to the logs.
+				if spawnErr := ai.GetACPConnManager().ConsumeLastSpawnError(agentID); spawnErr != nil {
+					writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable",
+						map[string]any{"reason": spawnErr.Error()})
+				} else {
+					writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+				}
 			} else {
 				writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			}

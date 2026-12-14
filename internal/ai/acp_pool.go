@@ -194,6 +194,21 @@ type ACPConnManager struct {
 	// actively running. Set by the service layer to avoid circular imports.
 	// If nil, idle sweep skips the running-check and closes all idle connections.
 	isSessionRunning func(sessionID string) bool
+
+	// spawnErrs remembers why a spawn initiated by GetOrCreateConnNoSession
+	// failed, so the one caller that gets nil back (the ACP session list
+	// endpoint) can say WHY instead of a bare "unavailable". Keyed by the conn
+	// whose spawn failed, not by agent id, so a fresh conn can never inherit a
+	// stale reason. Guarded by spawnErrMu, not mu: the reason is recorded while
+	// no conn map lock is held.
+	spawnErrMu sync.Mutex
+	spawnErrs  map[*ACPConn]spawnErrorEntry
+}
+
+// spawnErrorEntry is one recorded spawn failure, stamped for TTL expiry.
+type spawnErrorEntry struct {
+	err error
+	at  time.Time
 }
 
 const (
@@ -480,7 +495,8 @@ func (m *ACPConnManager) SetSessionRunningChecker(fn func(sessionID string) bool
 // populates capabilities in the registry), but does NOT call NewSession or
 // ResumeSession. Used by ServeACPSessions which needs an alive connection for
 // ListSessions but no session.
-// Returns nil if the connection could not be established.
+// Returns nil if the connection could not be established; the reason is
+// available from ConsumeLastSpawnError.
 func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *model.Agent) *ACPConn {
 	// Use a special key that won't collide with real session IDs.
 	// This connection is shared across all ListSessions calls for this agent
@@ -497,6 +513,12 @@ func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *mo
 
 	if err := conn.EnsureAlive(ctx, ""); err != nil {
 		slog.Warn("acp: GetOrCreateConnNoSession failed", "agent", agent.ID, "error", err)
+		// Remember why, tied to this conn: the caller gets nil back and would
+		// otherwise report a bare "unavailable" for a failure whose reason
+		// (missing runtime, wrong Node version, broken install) the child
+		// already put on stderr. Keyed by conn so a later successful spawn
+		// on a fresh entry cannot surface a stale reason.
+		m.recordSpawnError(conn, err)
 		// Clean up the failed connection entry
 		m.mu.Lock()
 		if c, exists := m.conns[connKey]; exists && c == conn {
@@ -505,7 +527,75 @@ func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *mo
 		m.mu.Unlock()
 		return nil
 	}
+	// A successful spawn invalidates any earlier failure for this agent.
+	m.clearSpawnError(conn)
 	return conn
+}
+
+// spawnErrorTTL bounds how long a reported spawn failure stays readable. The
+// caller reads it immediately after the failed call; the TTL only exists so a
+// reason that nobody asked for does not pile up in the manager for the whole
+// process lifetime.
+const spawnErrorTTL = 2 * time.Minute
+
+// recordSpawnError stores why spawning the agent failed, associated with conn.
+func (m *ACPConnManager) recordSpawnError(conn *ACPConn, err error) {
+	if err == nil {
+		return
+	}
+	m.spawnErrMu.Lock()
+	defer m.spawnErrMu.Unlock()
+	if m.spawnErrs == nil {
+		m.spawnErrs = make(map[*ACPConn]spawnErrorEntry)
+	}
+	now := time.Now()
+	for k, v := range m.spawnErrs {
+		if now.Sub(v.at) > spawnErrorTTL {
+			delete(m.spawnErrs, k)
+		}
+	}
+	m.spawnErrs[conn] = spawnErrorEntry{err: err, at: now}
+}
+
+// clearSpawnError drops a recorded failure for conn (called after a spawn succeeds).
+func (m *ACPConnManager) clearSpawnError(conn *ACPConn) {
+	m.spawnErrMu.Lock()
+	defer m.spawnErrMu.Unlock()
+	delete(m.spawnErrs, conn)
+}
+
+// ConsumeLastSpawnError returns and forgets the reason the most recent
+// GetOrCreateConnNoSession call for this agent failed. Returns nil when there is
+// no recorded failure (or it has aged out). Consuming it keeps a stale reason
+// from being attached to a later, unrelated request.
+func (m *ACPConnManager) ConsumeLastSpawnError(agentID string) error {
+	connKey := "__list_sessions__:" + agentID
+	m.spawnErrMu.Lock()
+	defer m.spawnErrMu.Unlock()
+	for conn, entry := range m.spawnErrs {
+		if conn.clawbenchSID != connKey {
+			continue
+		}
+		delete(m.spawnErrs, conn)
+		if time.Since(entry.at) > spawnErrorTTL {
+			return nil
+		}
+		return entry.err
+	}
+	return nil
+}
+
+// clearSpawnErrorForAgent drops any recorded spawn failure for the session-list
+// conn of one agent, regardless of which conn instance recorded it.
+func (m *ACPConnManager) clearSpawnErrorForAgent(agentID string) {
+	connKey := "__list_sessions__:" + agentID
+	m.spawnErrMu.Lock()
+	defer m.spawnErrMu.Unlock()
+	for conn := range m.spawnErrs {
+		if conn.clawbenchSID == connKey {
+			delete(m.spawnErrs, conn)
+		}
+	}
 }
 
 // GetOrCreateConn returns the ACPConn for a ClawBench session, creating one if needed.
