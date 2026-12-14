@@ -318,7 +318,10 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 		prog.Proposed = res.Memory + res.Skills
 		prog.Memory = res.Memory
 		prog.Skills = res.Skills
-		state.Suggestions += res.Skills
+		// Suggestions is the TOTAL the user has to review; Memories is the
+		// memory subset, shown separately. Counting only skills here made the
+		// panel say "3 suggestions" while six cards sat in the queue.
+		state.Suggestions += res.Skills + res.Memory
 		state.Memories += res.Memory
 	}
 	prog.OK = err == nil

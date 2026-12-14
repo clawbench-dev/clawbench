@@ -150,10 +150,13 @@ func ConfirmMemory(scope Scope, projectID int64, id string, src MemorySource, no
 				break
 			}
 		}
-		if !dup {
-			src.At = now
-			list[i].Sources = append(list[i].Sources, src)
+		if dup {
+			// Re-reading the same message (a retried pass) is not a second
+			// confirmation: the count must track independent evidence.
+			return nil
 		}
+		src.At = now
+		list[i].Sources = append(list[i].Sources, src)
 		list[i].ConfirmedCount++
 		at := now
 		list[i].LastConfirmedAt = &at

@@ -1509,7 +1509,7 @@ onMounted(() => {
   margin: 0;
   color: var(--text-primary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .si-detail__evidence {
@@ -1624,7 +1624,7 @@ onMounted(() => {
 
 .si-failed__error {
   color: var(--color-red);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* ── Manual run ──────────────────────────────────────────── */
@@ -1652,7 +1652,7 @@ onMounted(() => {
   min-width: 0;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .si-runbar__notice.is-error {
@@ -1703,7 +1703,7 @@ onMounted(() => {
 
 .si-replace__text {
   min-width: 0;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .si-replace__arrow {
@@ -1730,7 +1730,7 @@ onMounted(() => {
   border-left: 2px solid var(--border-color);
   color: var(--text-secondary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .si-evidence__sources {
@@ -2054,14 +2054,14 @@ onMounted(() => {
 .si-diff.is-plain code {
   padding: var(--space-2) var(--space-3);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .diff-line {
   display: block;
   padding: 0 var(--space-3);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 

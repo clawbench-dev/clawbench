@@ -235,7 +235,8 @@ func TestAnalyzeSession_ConfirmOnlyTouchesMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "输出到 .clawbench-web/。", entries[0].Content, "content is untouched")
-	assert.Equal(t, 1, entries[0].ConfirmedCount)
+	// Creation counts as the first confirmation; this pass adds the second.
+	assert.Equal(t, 2, entries[0].ConfirmedCount)
 	require.NotNil(t, entries[0].LastConfirmedAt)
 	assert.Len(t, entries[0].Sources, 2)
 }

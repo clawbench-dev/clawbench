@@ -268,6 +268,13 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 	entry.UpdatedAt = now
 	applied := now
 	entry.AppliedAt = &applied
+	// A new entry is confirmed by the session that produced it: "confirmed 0
+	// times" would read as "nobody ever said this". Revisions keep the old
+	// count — being restated differently is not a confirmation.
+	if entry.ConfirmedCount == 0 && entry.LastConfirmedAt == nil {
+		entry.ConfirmedCount = 1
+		entry.LastConfirmedAt = &applied
+	}
 
 	list, err := loadMemoryLocked(entry.Scope, entry.ProjectID)
 	if err != nil {
