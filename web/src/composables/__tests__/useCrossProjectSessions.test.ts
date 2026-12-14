@@ -248,6 +248,35 @@ describe('useCrossProjectSessions', () => {
     expect(g.displayPath).toBe('~/projects/clawbench')
   })
 
+  it('aborts a hung overview request and keeps the previous snapshot', async () => {
+    vi.useFakeTimers()
+    try {
+      mockFetch.mockResolvedValueOnce(overviewPayload([
+        { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
+      ]))
+      await refresh()
+      expect(useCrossProjectSessions().groups.value).toHaveLength(1)
+
+      // A request that never resolves unless its signal is aborted.
+      mockFetch.mockImplementationOnce((_url: string, opts?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      }))
+
+      const pending = refresh()
+      // The request is in flight; loading is on.
+      expect(useCrossProjectSessions().loading.value).toBe(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      await pending
+
+      // Timed out → previous snapshot kept, spinner cleared, logged.
+      expect(useCrossProjectSessions().groups.value).toHaveLength(1)
+      expect(useCrossProjectSessions().groups.value[0].sessions[0].id).toBe('b1')
+      expect(useCrossProjectSessions().loading.value).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the previous snapshot when the request fails', async () => {
     mockFetch.mockResolvedValueOnce(overviewPayload([
       { name: '/proj/b', sessions: [session('b1', '2026-01-01')] },
