@@ -4170,6 +4170,7 @@ export default {
       selfImproveApplyOnTimerDesc: '到点时先把攒下的「已同意」写进去，再做新一轮整理。关掉就只能手动点「应用」。',
       selfImproveMaxInputTokens: '单个会话最多读多少 token',
       selfImproveMaxInputTokensDesc: '0 = 按模型上下文自动推算（约 75%，上限 600k）。一个会话超了只留开头几条和最后几轮，中间标「省略 N 条」。',
+      selfImproveSaved: '已保存',
       selfImproveSaveFailed: '保存失败，已恢复原来的设置。',
       selfImproveFootnote: '自我提升页签里只放待审和历史，设置都在这里。',
       skillsSelfImproveManaged: '自我提升托管',

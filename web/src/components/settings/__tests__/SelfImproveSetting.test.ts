@@ -41,7 +41,8 @@ const patchConfig = vi.fn().mockResolvedValue(undefined)
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({ serverConfig, loadConfig, patchConfig }),
 }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: vi.fn() }) }))
+const { toastShow } = vi.hoisted(() => ({ toastShow: vi.fn() }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 vi.mock('@/utils/api', () => ({ apiGet: vi.fn().mockResolvedValue({ providers: [] }) }))
 vi.mock('@/plugins/selfimprove/store', () => ({ refreshStatus: vi.fn() }))
 
@@ -126,5 +127,8 @@ describe('SelfImproveSetting', () => {
     expect(block.memory_inject_enabled).toBe(false)
     // Untouched keys ride along so PATCH merges instead of dropping them.
     expect(block.memory_inject_limit).toBe(1500)
+    // The success toast says "saved", not the OK button label "确定".
+    expect(toastShow).toHaveBeenCalledWith('已保存', expect.anything())
+    expect(toastShow).not.toHaveBeenCalledWith('确定', expect.anything())
   })
 })

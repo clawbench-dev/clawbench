@@ -4166,6 +4166,7 @@ export default {
       selfImproveApplyOnTimerDesc: 'Writes the accepted backlog first, then does a new review. Off means manual Apply only.',
       selfImproveMaxInputTokens: 'Max tokens read per session',
       selfImproveMaxInputTokensDesc: '0 = derived from the model context (about 75%, capped at 600k). Past the limit only the first few messages and the last turns are kept, with "N messages omitted" in between.',
+      selfImproveSaved: 'Saved',
       selfImproveSaveFailed: 'Save failed. The previous settings were restored.',
       selfImproveFootnote: 'The Self-improvement tab holds only the review queue and history; all settings are here.',
       skillsSelfImproveManaged: 'Managed by self-improvement',

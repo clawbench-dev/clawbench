@@ -414,7 +414,7 @@ async function persist(next: Block, revertKey: string): Promise<void> {
   try {
     await patchConfig({ self_improve: next })
     readBlock()
-    toast.show(t('common.ok'), { icon: 'success', type: 'success' })
+    toast.show(t('settings.items.selfImproveSaved'), { icon: 'success', type: 'success' })
     // `enabled` changes what the panel says and whether the badge matters.
     void refreshStatus()
   } catch (e) {
