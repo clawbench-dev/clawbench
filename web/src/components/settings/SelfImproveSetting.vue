@@ -100,6 +100,16 @@
         :description="t('settings.items.selfImproveMaxDurationDesc')"
         @update:model-value="(v) => save('max_duration', String(v))"
       />
+      <SettingsItem
+        :label="t('settings.items.selfImproveProjectContext')"
+        setting-key="self_improve.project_context"
+        type="switch"
+        :model-value="cfg.project_context"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveProjectContextDesc')"
+        :note="t('settings.items.selfImproveProjectContextNote')"
+        @update:model-value="(v) => save('project_context', !!v)"
+      />
     </SettingsCard>
 
     <!-- 权限 -->
@@ -366,6 +376,7 @@ const DEFAULTS: Block = {
   max_input_tokens: 0,
   max_skill_writes: 5,
   max_sessions_per_run: 20,
+  project_context: true,
   allow_create_skill: false,
   allow_cross_project: false,
   allow_promote_global: false,

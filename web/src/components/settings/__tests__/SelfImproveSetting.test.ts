@@ -17,6 +17,7 @@ const serverConfig = ref<Record<string, unknown>>({
     max_input_tokens: 0,
     max_skill_writes: 5,
     max_sessions_per_run: 20,
+    project_context: true,
     allow_create_skill: false,
     allow_cross_project: false,
     allow_promote_global: false,
@@ -167,5 +168,28 @@ describe('SelfImproveSetting', () => {
     const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
     expect(block.write_prompt).toBe('改技能时少动别的段落。')
     expect(block.analyze_prompt).toBe('读对话的话。')
+  })
+})
+
+describe('SelfImproveSetting · 项目说明开关', () => {
+  it('开关在页面上，服务端没写时按默认开启显示', async () => {
+    serverConfig.value = { self_improve: {} }
+    const w = await mountPage()
+    const row = w.find('[data-setting-key="self_improve.project_context"]')
+    expect(row.exists()).toBe(true)
+    expect(row.attributes('data-type')).toBe('switch')
+    // Default ON matches the backend default (config.defaultSelfImprove).
+    expect(row.attributes('data-value')).toBe('true')
+  })
+
+  it('关掉开关会把 project_context=false 存回去', async () => {
+    serverConfig.value = { self_improve: { project_context: true } }
+    const w = await mountPage()
+    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === 'self_improve.project_context')
+    expect(row).toBeTruthy()
+    row!.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
+    expect(block.project_context).toBe(false)
   })
 })

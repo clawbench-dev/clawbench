@@ -637,6 +637,7 @@ func TestAnalyzeSession_IncludesProjectDescription(t *testing.T) {
 
 	f := &fakeSummarizer{reply: `{"items":[]}`}
 	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.ProjectContext = true
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s-doc", ProjectID: 7}},
 		messages: map[string][]SourceMessage{"s-doc": {msgText("user", 1, "产物放哪")}},
@@ -645,6 +646,32 @@ func TestAnalyzeSession_IncludesProjectDescription(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, f.context, "这个项目是什么")
 	assert.Contains(t, f.context, "本项目是 ClawBench", "the AGENTS.md text reaches the model")
+}
+
+// TestAnalyzeSession_ProjectDescriptionSwitchOff: self_improve.project_context
+// off means the file is not read at all — the review still runs, it just gets
+// no project context. The switch exists because the file is project content
+// leaving the machine on every review call.
+func TestAnalyzeSession_ProjectDescriptionSwitchOff(t *testing.T) {
+	useTempDataDir(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"),
+		[]byte("本项目是 ClawBench。"), 0o644))
+
+	SetProjectPathResolver(func(int64) (string, bool) { return dir, true })
+	t.Cleanup(func() { SetProjectPathResolver(nil) })
+
+	f := &fakeSummarizer{reply: `{"items":[]}`}
+	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.ProjectContext = false
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s-off", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s-off": {msgText("user", 1, "产物放哪")}},
+	}
+	_, err := AnalyzeSession(context.Background(), src, src.sessions[0])
+	require.NoError(t, err)
+	assert.NotContains(t, f.context, "这个项目是什么")
+	assert.NotContains(t, f.context, "本项目是 ClawBench")
 }
 
 // TestAnalyzeSession_NoProjectDescriptionStillRuns: a project with no
@@ -657,6 +684,7 @@ func TestAnalyzeSession_NoProjectDescriptionStillRuns(t *testing.T) {
 
 	f := &fakeSummarizer{reply: `{"items":[]}`}
 	useFakeModel(t, f)
+	model.ConfigInstance.SelfImprove.ProjectContext = true
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s-nodoc", ProjectID: 7}},
 		messages: map[string][]SourceMessage{"s-nodoc": {msgText("user", 1, "x")}},

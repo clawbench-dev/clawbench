@@ -20,6 +20,7 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 	assert.Equal(t, "03:00", s.At)
 	assert.Equal(t, "30m", s.MaxDuration)
 	assert.True(t, s.CatchUp)
+	assert.True(t, s.ProjectContext, "project_context defaults ON")
 	assert.Equal(t, 5, s.MaxSkillWrites)
 	assert.Equal(t, 20, s.MaxSessionsPerRun)
 	assert.True(t, s.MemoryInjectEnabled)
@@ -34,12 +35,14 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 	// An explicit false for a sub-switch survives: presence is what matters.
 	cfg = &model.Config{}
 	present := func(k string) bool {
-		return k == "self_improve.catch_up" || k == "self_improve.memory_inject_enabled" || k == "self_improve.log_reads"
+		return k == "self_improve.catch_up" || k == "self_improve.memory_inject_enabled" ||
+			k == "self_improve.log_reads" || k == "self_improve.project_context"
 	}
 	SelfImprove.Defaults(cfg, present)
 	assert.False(t, cfg.SelfImprove.CatchUp)
 	assert.False(t, cfg.SelfImprove.MemoryInjectEnabled)
 	assert.False(t, cfg.SelfImprove.LogReads)
+	assert.False(t, cfg.SelfImprove.ProjectContext, "an explicit false survives the upgrade")
 }
 
 func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
@@ -67,6 +70,7 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 			"history_keep_days":     float64(8),
 			"rejected_keep":         float64(7),
 			"max_sessions_per_run":  float64(30),
+			"project_context":       false,
 			"memory_inject_enabled": false,
 			"memory_inject_limit":   float64(900),
 			"memory_max_entries":    float64(40),
@@ -98,6 +102,7 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.Equal(t, 8, s.HistoryKeepDays)
 	assert.Equal(t, 7, s.RejectedKeep)
 	assert.Equal(t, 30, s.MaxSessionsPerRun)
+	assert.False(t, s.ProjectContext, "the round trip carries the switch in both directions")
 	assert.False(t, s.MemoryInjectEnabled)
 	assert.Equal(t, 900, s.MemoryInjectLimit)
 	assert.Equal(t, 40, s.MemoryMaxEntries)

@@ -93,7 +93,7 @@ func AnalyzeSession(ctx context.Context, src SessionSource, session SourceSessio
 		return res, err
 	}
 	existingMem := allVisibleMemory(session.ProjectID)
-	projectDoc := projectContextFor(session.ProjectID)
+	projectDoc := projectContextFor(cfg, session.ProjectID)
 	contextBlock := buildSessionContext(transcript, skills, otherSkillsOf(cfg, skills), existingMem, projectDoc)
 
 	// max_input_tokens caps ONE session (design 14). 0 derives a safe ceiling
@@ -659,13 +659,20 @@ func buildSessionContext(transcript []string, skills []ManagedSkill, otherSkills
 
 // projectContextFor returns the project's own description file (AGENTS.md and
 // siblings, falling back to README.md) as a one-entry prompt block, or nil when
-// there is none.
+// there is none or the user switched it off.
+//
+// The switch (self_improve.project_context, default ON) exists because the file
+// is project CONTENT leaving the machine on every review call: helpful for
+// accuracy, but a user may not want to ship their AGENTS.md to the provider.
 //
 // It goes through internal/projectdoc rather than reimplementing the file list:
 // the recommendation, the voice-input enhancer and the live-notes background
 // already ask the same question, and one reader keeps every feature agreeing on
 // which file describes a project (and on the 4 KiB cap).
-func projectContextFor(projectID int64) []string {
+func projectContextFor(cfg model.SelfImproveConfig, projectID int64) []string {
+	if !cfg.ProjectContext {
+		return nil
+	}
 	return projectdoc.Read(projectPathFor(projectID))
 }
 

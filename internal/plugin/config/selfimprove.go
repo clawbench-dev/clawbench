@@ -39,6 +39,7 @@ var SelfImprove = &Feature{
 		"self_improve.history_keep_days":     true,
 		"self_improve.rejected_keep":         true,
 		"self_improve.max_sessions_per_run":  true,
+		"self_improve.project_context":       true,
 		"self_improve.memory_inject_enabled": true,
 		"self_improve.memory_inject_limit":   true,
 		"self_improve.memory_max_entries":    true,
@@ -162,6 +163,7 @@ func applyBoolFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"allow_promote_global", &s.AllowPromoteGlobal},
 		{"inject_managed_only", &s.InjectManagedOnly},
 		{"inject_pinned", &s.InjectPinned},
+		{"project_context", &s.ProjectContext},
 		{"log_reads", &s.LogReads},
 		{"apply_on_timer", &s.ApplyOnTimer},
 		{"memory_inject_enabled", &s.MemoryInjectEnabled},
@@ -221,6 +223,7 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 		{"self_improve.memory_inject_enabled", &s.MemoryInjectEnabled},
 		{"self_improve.inject_managed_only", &s.InjectManagedOnly},
 		{"self_improve.inject_pinned", &s.InjectPinned},
+		{"self_improve.project_context", &s.ProjectContext},
 		{"self_improve.log_reads", &s.LogReads},
 		{"self_improve.apply_on_timer", &s.ApplyOnTimer},
 	} {

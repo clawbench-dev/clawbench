@@ -323,3 +323,31 @@ func TestConfigDefaults_ForgeNotifyRespectsExplicitFalse(t *testing.T) {
 	assert.True(t, cfg.Forge.Notify.Opened, "absent toggles still default on")
 	assert.False(t, cfg.Forge.Notify.Commented, "an explicitly-present toggle is respected")
 }
+
+// TestConfigDefaults_SelfImproveProjectContextPresence covers the
+// "include the project description file" switch.
+//
+// Same bool zero-value trap as every other default-ON switch: an install that
+// never wrote self_improve.project_context must keep the project description
+// (the review is much less accurate without it), while an explicit false is a
+// deliberate opt-out that must survive ApplyDefaults.
+func TestConfigDefaults_SelfImproveProjectContextPresence(t *testing.T) {
+	cfg := model.Config{}
+	ApplyDefaults(&cfg, nil)
+	if !cfg.SelfImprove.ProjectContext {
+		t.Error("self_improve.project_context should default to true when absent from config")
+	}
+
+	cfg = model.Config{}
+	ApplyDefaults(&cfg, map[string]bool{"self_improve.project_context": true})
+	if cfg.SelfImprove.ProjectContext {
+		t.Error("self_improve.project_context must stay false when explicitly set")
+	}
+
+	// Whole self_improve section absent (empty presence map) still defaults ON.
+	cfg = model.Config{}
+	ApplyDefaults(&cfg, map[string]bool{})
+	if !cfg.SelfImprove.ProjectContext {
+		t.Error("self_improve.project_context should default to true when the section is absent")
+	}
+}

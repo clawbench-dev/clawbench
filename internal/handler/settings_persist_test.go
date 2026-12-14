@@ -1104,3 +1104,22 @@ func TestPersist_SelfImprovePromptTooLong(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Equal(t, "", model.ConfigInstance.SelfImprove.AnalyzePrompt, "a rejected value is not applied")
 }
+
+// TestPersist_SelfImproveProjectContext covers the project-description switch:
+// it defaults ON (the review needs it), it is patchable, and turning it off
+// survives a restart like every other sub-switch.
+func TestPersist_SelfImproveProjectContext(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	// Off must persist — an explicit false is the user's choice, not "unset".
+	cfg := patchAndReadConfig(t, `{"self_improve":{"project_context":false}}`)
+	assert.Equal(t, false, getNestedValue(cfg, "self_improve.project_context"))
+	assert.False(t, model.ConfigInstance.SelfImprove.ProjectContext)
+
+	cfg = patchAndReadConfig(t, `{"self_improve":{"project_context":true}}`)
+	assert.Equal(t, true, getNestedValue(cfg, "self_improve.project_context"))
+	assert.True(t, model.ConfigInstance.SelfImprove.ProjectContext)
+}

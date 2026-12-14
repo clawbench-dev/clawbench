@@ -405,6 +405,16 @@ type SelfImproveConfig struct {
 	// pass reads. A month of sessions is too much to send in one night; the
 	// rest wait for the next pass.
 	MaxSessionsPerRun int `yaml:"max_sessions_per_run"`
+	// ProjectContext includes the project's own description file (AGENTS.md
+	// and siblings, falling back to README.md) in the context handed to the
+	// model, so the review knows what this project IS and does not mistake a
+	// codebase convention for a personal preference.
+	//
+	// Defaults to TRUE — the review is much less accurate without it (a rule
+	// like "产物输出到 .clawbench-web/" reads as a global preference otherwise).
+	// The switch exists because that file is project content being sent to the
+	// model provider on every review, and a user may not want to ship it.
+	ProjectContext bool `yaml:"project_context"`
 
 	// Memory injection. Enabled defaults to true (memory is the point of the
 	// feature), but the master switch still gates everything.

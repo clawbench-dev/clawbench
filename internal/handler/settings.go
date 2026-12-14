@@ -590,6 +590,7 @@ type configSelfImprove struct {
 	HistoryKeepDays     int    `json:"history_keep_days"`
 	RejectedKeep        int    `json:"rejected_keep"`
 	MaxSessionsPerRun   int    `json:"max_sessions_per_run"`
+	ProjectContext      bool   `json:"project_context"`
 	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
 	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
@@ -1921,6 +1922,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			HistoryKeepDays:     cfg.SelfImprove.HistoryKeepDays,
 			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
 			MaxSessionsPerRun:   cfg.SelfImprove.MaxSessionsPerRun,
+			ProjectContext:      cfg.SelfImprove.ProjectContext,
 			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
 			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
