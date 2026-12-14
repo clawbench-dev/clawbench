@@ -2,6 +2,7 @@ import { app, Menu, session } from 'electron'
 import { getStore, initStore } from './store'
 import { applySecureContextSwitch } from './secureContext'
 import { installDisplayMediaHandler, registerCaptureHandlers } from './capture'
+import { registerScreenshot, unregisterScreenshot } from './screenshot'
 import { stopRemoteControlHelper } from './remoteControl'
 import { createMainWindow, getMainWindow } from './window'
 import { registerBridge } from './bridge'
@@ -215,6 +216,10 @@ app.whenReady().then(async () => {
   installDisplayMediaHandler()
   // Source listing / declaration / throttling IPC.
   registerCaptureHandlers(() => getMainWindow()?.webContents ?? null)
+  // The Snipaste-style screenshot tool: global hotkey, picker overlay and
+  // pinned pictures. Registered after the main window exists so the settings
+  // row's IPC sender can be identified.
+  registerScreenshot()
 
   // Permissions are in place, so the page can safely open the server the shell
   // actually started (and not the address a previous run left behind).
@@ -255,6 +260,8 @@ app.on('window-all-closed', () => {
 // explicit action — close dialog, tray menu, or the login page's server row.
 app.on('will-quit', () => {
   flushFloatingBounds()
+  // Release the global screenshot hotkey and any picker/pin windows.
+  unregisterScreenshot()
   // The input helper is a child process; leaving it behind would keep a process
   // that can drive the desktop alive after the app is gone.
   stopRemoteControlHelper()

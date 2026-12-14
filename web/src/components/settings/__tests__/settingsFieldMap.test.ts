@@ -936,7 +936,7 @@ describe('settingsFieldMap', () => {
 
   // ── Notification (push) panel ──
 
-  it('notification items are split into in-app, desktop and desktop/system sections', () => {
+  it('notification items are split into in-app and desktop notification sections', () => {
     const items = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec)
 
     const inApp = items.filter(i => i.sectionHeader === 'settings.items.inAppNotifySection')
@@ -945,17 +945,31 @@ describe('settingsFieldMap', () => {
     const desktopNotify = items.filter(i => i.sectionHeader === 'settings.items.desktopNotifySection')
     expect(desktopNotify.map(i => i.key)).toEqual(['desktopNotification'])
 
-    const desktopSystem = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
-    expect(desktopSystem.map(i => i.key)).toEqual(['floatingStatusWindow', 'closeAction', 'liveUpdate'])
-
-    // Every item must carry one of the three section headers, so no row can fall
+    // Every item must carry one of the two section headers, so no row can fall
     // into the header-less "其他" card at the bottom of the page.
     const known = new Set([
       'settings.items.inAppNotifySection',
       'settings.items.desktopNotifySection',
-      'settings.items.desktopSystemSection',
     ])
     expect(items.every(i => known.has(i.sectionHeader!))).toBe(true)
+  })
+
+  it('keeps client surfaces on their own page, not under message push', () => {
+    const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
+    expect(items.map(i => i.key)).toEqual([
+      'floatingStatusWindow',
+      'closeAction',
+      'screenshotHotkeyEnabled',
+      'screenshotHotkey',
+      'screenshotNow',
+      'liveUpdate',
+    ])
+    expect(items.every(i => i.sectionHeader === 'settings.items.desktopSystemSection')).toBe(true)
+
+    // The push page must not carry any of them any more: that was the IA bug
+    // this move fixes.
+    const pushKeys = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec.key)
+    for (const key of items.map(i => i.key)) expect(pushKeys).not.toContain(key)
   })
 
   it('inAppNotification is a local switch defaulting on', () => {
@@ -1070,7 +1084,7 @@ describe('settingsFieldMap', () => {
     //   `canPostPromotedNotifications` exist only on the Android bridge and the
     //   copy names Android 16 permissions. `appOnly` is `!isAppMode`, which the
     //   Electron shell also satisfies, so that row would be a dead switch there.
-    const items = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec)
+    const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
     const desktop = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
     expect(desktop.length).toBeGreaterThan(0)
 
@@ -1095,6 +1109,24 @@ describe('settingsFieldMap', () => {
     expect(closeAction!.appOnly, 'must stay out of browser mode').toBe(true)
     expect(closeAction!.hideInAndroidApp, 'the dialog exists only on desktop').toBe(true)
     expect((closeAction!.options ?? []).map(o => o.value)).toEqual(['ask', 'tray', 'exit'])
+  })
+
+  it('the screenshot rows are desktop-only, with a shortcut recorder and an action', () => {
+    const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
+    const desktop = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
+
+    const hotkey = desktop.find(i => i.key === 'screenshotHotkey')
+    expect(hotkey, 'the screenshot hotkey must live in the desktop/system section').toBeDefined()
+    expect(hotkey!.type, 'a key combination is recorded, not typed').toBe('shortcut')
+    expect(hotkey!.source).toBe('local')
+    expect(hotkey!.appOnly, 'must stay out of browser mode').toBe(true)
+    expect(hotkey!.hideInAndroidApp, 'the picker exists only in the Electron shell').toBe(true)
+
+    const now = desktop.find(i => i.key === 'screenshotNow')
+    expect(now, 'a discoverable "take a screenshot now" row').toBeDefined()
+    expect(now!.type).toBe('action')
+    expect(now!.appOnly).toBe(true)
+    expect(now!.hideInAndroidApp).toBe(true)
   })
 
   it('desktopNotification is a local switch that is NOT app-only', () => {

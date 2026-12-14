@@ -93,6 +93,7 @@ import {
   ChevronRight,
   UserRound,
   Fingerprint,
+  MonitorSmartphone,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -106,6 +107,7 @@ import {
 } from '@/composables/dockPluginRuntime'
 import { isFeatureEnabled, type FeatureFlagKey } from '@/composables/useFeatureFlags'
 import { isDockTabHidden } from '@/composables/useDockPlugins'
+import { usePlatformDetect } from '@/composables/usePlatformDetect'
 
 const emit = defineEmits<{
   navigate: [categoryId: string]
@@ -118,6 +120,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// The client page only has rows inside a native shell (Electron or Android).
+// A plain browser has none of those surfaces, so the row is omitted rather
+// than leading to an empty page.
+const { isNativeApp } = usePlatformDetect()
 
 /**
  * Rows of the 功能 group that do NOT come from a dock plugin.
@@ -206,8 +212,13 @@ const groupDefs = [
     items: DOCK_MODULE_ITEMS,
   },
   {
+    // 客户端 first: it is the page a user opens to change how the app itself
+    // behaves on this device (floating capsule, close button, screenshots,
+    // Android Live Updates), which is more everyday than the debug/security
+    // pages next to it.
     id: 'system',
     items: [
+      { id: 'client', icon: MonitorSmartphone },
       { id: 'debug', icon: Bug },
       { id: 'security', icon: Shield },
       { id: 'about', icon: Info },
@@ -270,6 +281,9 @@ const groups = computed(() =>
         // intact on the server, so switching it back on in 功能编排 brings the
         // row (and every value) back unchanged.
         .filter(cat => !isOff(cat.id))
+        // Native-shell only: every row on the client page is appOnly or
+        // androidOnly, so a browser would get an empty page.
+        .filter(cat => cat.id !== 'client' || isNativeApp.value)
         .map(cat => ({
           ...cat,
           // Dock features take their name from the plugin manifest, so the
@@ -311,6 +325,7 @@ const resultGroups = computed(() => {
   const groups: { categoryId: string; label: string; rows: SettingsHit[] }[] = []
   for (const [categoryId, rows] of groupHitsByCategory(hits)) {
     if (isOff(categoryId)) continue
+    if (categoryId === 'client' && !isNativeApp.value) continue
     groups.push({ categoryId, label: rows[0].categoryLabel, rows })
   }
   return groups

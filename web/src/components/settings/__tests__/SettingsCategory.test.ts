@@ -343,6 +343,12 @@ const i18n = createI18n({
           desktopNotification: '桌面端系统通知',
           desktopNotificationDesc: '页面最小化时用系统通知提醒',
           desktopSystemSection: '桌面与系统',
+          screenshotHotkeyEnabled: '启用截图快捷键',
+          screenshotHotkeyEnabledDesc: '关闭后释放全局快捷键，仍可手动截图',
+          screenshotHotkey: '截图快捷键',
+          screenshotHotkeyDesc: '在任意界面按下即可框选截图',
+          screenshotNow: '立即截图',
+          screenshotNowDesc: '截取鼠标所在的屏幕',
           mobileNotifySection: '移动端通知',
           notificationSound: '任务完成提示音',
           notificationSoundDesc: '任务完成或需要审批时播放提示音和振动',
@@ -1631,9 +1637,9 @@ describe('SettingsCategory', () => {
     })
 
     it('renders the desktop notification switch in its own card, in BOTH modes', () => {
-      // Deliberately NOT appOnly: the "桌面与系统" card below is app-only and
-      // disappears in browser mode, which is exactly where this switch matters.
-      // If it ever gets folded into that card, browser users lose the control.
+      // Deliberately NOT appOnly: the 客户端 page is app-only and disappears
+      // in browser mode, which is exactly where this switch matters. If it ever
+      // gets folded into that page, browser users lose the control.
       for (const appMode of [false, true]) {
         mockIsAppMode.value = appMode
         const wrapper = mountCategory('notification')
@@ -1659,17 +1665,19 @@ describe('SettingsCategory', () => {
       expect(mockSetLocalConfig).toHaveBeenCalledWith('desktopNotification', false)
     })
 
-    it('groups the flat items into 应用内通知 then 桌面与系统 cards in app mode', () => {
+    it('groups the notification items into 应用内通知 and 桌面端通知 cards in app mode', () => {
       mockIsAppMode.value = true
       const wrapper = mountCategory('notification')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      expect(titles).toEqual(['应用内通知', '桌面端通知', '桌面与系统'])
+      // The client surfaces (floating window, close action, screenshots) moved
+      // to their own 客户端 page; message push must not carry them any more.
+      expect(titles).toEqual(['应用内通知', '桌面端通知'])
     })
 
     it('keeps the floating-window row in the Electron desktop shell, drops the Android-only chip', () => {
-      // The two rows in that card are NOT the same platform.
+      // The rows in the 客户端 page are NOT the same platform.
       //
       // 桌面悬浮状态窗 is implemented by BOTH hosts — Android draws a bubble over
       // the launcher, the Electron shell draws an always-on-top capsule plus a
@@ -1682,13 +1690,11 @@ describe('SettingsCategory', () => {
       // copy names Android 16 permissions.
       mockIsAppMode.value = true
       mockIsDesktopApp.value = true
-      const wrapper = mountCategory('notification')
+      const wrapper = mountCategory('client')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      expect(titles).toContain('桌面与系统')
-      // The card survives, but only the floating-window switch is in it.
-      expect(titles).toEqual(['应用内通知', '桌面端通知', '桌面与系统'])
+      expect(titles).toEqual(['桌面与系统'])
       const rowLabels = wrapper.findAll('[data-settings-key]')
         .map(el => el.attributes('data-settings-key'))
       expect(rowLabels).toContain('floatingStatusWindow')
@@ -1703,7 +1709,7 @@ describe('SettingsCategory', () => {
       // capability decides rather than a platform flag: macOS keeps a native
       // frame (its red button already closes the window without quitting) and
       // the Android/Harmony shells have no such dialog at all.
-      const without = mountCategory('notification')
+      const without = mountCategory('client')
       expect(without.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key')))
         .not.toContain('closeAction')
 
@@ -1715,7 +1721,7 @@ describe('SettingsCategory', () => {
       }
       ;(window as unknown as Record<string, unknown>).ClawBenchNative = native
       try {
-        const wrapper = mountCategory('notification')
+        const wrapper = mountCategory('client')
         expect(wrapper.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key')))
           .toContain('closeAction')
       } finally {
@@ -1723,17 +1729,25 @@ describe('SettingsCategory', () => {
       }
     })
 
-    it('drops the 桌面与系统 card entirely in browser mode (app-only rows)', () => {
+    it('leaves the client surfaces off the message-push page in every mode', () => {
       const wrapper = mountCategory('notification')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      // The card is gated on `appOnly`, and both rows inside it are app-only or
-      // stricter, so it must not render as an empty headed card in browser mode
-      // (where there is no native host to show anything). The
-      // desktop-notification card stays.
+      // These rows now live on their own 客户端 page. The push page keeps only
+      // notification channels (in-app + desktop) plus the push panel.
       expect(titles).not.toContain('桌面与系统')
       expect(titles).toEqual(['应用内通知', '桌面端通知'])
+    })
+
+    it('drops the client page entirely in browser mode (every row is app-only)', () => {
+      const wrapper = mountCategory('client')
+      const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
+        .map(c => c.props().title)
+
+      // No native host means none of the rows can render; the page must not
+      // show an empty headed card.
+      expect(titles).toEqual([])
     })
   })
 

@@ -8,6 +8,10 @@
   "scripts": {
     "prebuild": "node scripts/build-input-helper.mjs && node scripts/build-server.mjs",
     "build": "tsc -p tsconfig.json && electron-builder --dir",
+    "build:thin": "node scripts/build-desktop.mjs --thin",
+    "build:thin:win": "node scripts/build-desktop.mjs --thin --win",
+    "build:thin:linux": "node scripts/build-desktop.mjs --thin --linux",
+    "build:thin:mac": "node scripts/build-desktop.mjs --thin --mac",
     "prebuild:install": "node scripts/build-input-helper.mjs && node scripts/build-server.mjs",
     "build:install": "tsc -p tsconfig.json && electron-builder",
     "typecheck": "tsc --noEmit -p tsconfig.json",

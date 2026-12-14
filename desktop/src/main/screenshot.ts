@@ -1,0 +1,852 @@
+/**
+ * Desktop screenshot tool (Snipaste-style).
+ *
+ * Flow:
+ *
+ *   1. The global hotkey (or the settings row) calls `takeScreenshot()`.
+ *   2. The display under the cursor is captured through `desktopCapturer`.
+ *   3. A borderless window covering that display shows the frozen picture and
+ *      the standalone overlay document (`assets/screenshot.html`) lets the user
+ *      select a region and annotate it.
+ *   4. The overlay exports a PNG and asks this module to copy it, save it, or
+ *      pin it on screen.
+ *
+ * The overlay and the pins are separate documents with their own minimal
+ * preloads, so neither can reach the server credentials exposed to the main
+ * window's bridge. Every IPC channel below therefore validates the sender: the
+ * settings row may take a screenshot, but the overlay cannot, and the overlay's
+ * copy/save/pin channels are closed to every other page.
+ */
+import {
+  BrowserWindow,
+  ClipboardItem,
+  app,
+  clipboard,
+  desktopCapturer,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  screen,
+  shell,
+  systemPreferences,
+  type Display,
+  type WebContents,
+} from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+import { getStore } from './store'
+import { record, recordError } from './clientLog'
+import { resolveNativeLanguage, screenshotLabels, type ScreenshotLabels } from './labels'
+import { getMainWindow, onMainWindowCreated } from './window'
+import {
+  DEFAULT_SCREENSHOT_HOTKEY,
+  decodePngDataUrl,
+  pickScreenSource,
+  pinBoundsForSelection,
+  screenshotFileName,
+  toAccelerator,
+  zoomedPinSize,
+} from './screenshotPolicy'
+
+const TAG = 'Screenshot'
+
+interface OverlayState {
+  win: BrowserWindow
+  dataUrl: string
+  display: Display
+  labels: ScreenshotLabels
+  /** Cleared once the page reports `shown`, or when the window goes away. */
+  showFallback?: NodeJS.Timeout
+}
+
+interface PinEntry {
+  win: BrowserWindow
+  dataUrl: string
+  /** Width / height, so a wheel zoom keeps the picture's proportions. */
+  aspect: number
+  opacity: number
+}
+
+let overlay: OverlayState | null = null
+/** A capture is in flight (before the overlay exists); a second trigger waits. */
+let capturing = false
+/** Whether the global hotkey is armed (the switch on the client page). */
+let screenshotEnabled = true
+/** Hotkey as the user wrote it (`F1`), i.e. what the settings row shows. */
+let activeHotkey = ''
+/** What was actually registered, or '' when nothing is bound. */
+let activeAccelerator = ''
+const pins = new Map<number, PinEntry>()
+let pinDrag: { win: BrowserWindow; ox: number; oy: number; timer: NodeJS.Timeout } | null = null
+
+/** The overlay / pin documents ship as resources (see electron-builder.yml). */
+function assetPath(name: string): string {
+  const packaged = process.resourcesPath ? path.join(process.resourcesPath, name) : ''
+  if (packaged && fs.existsSync(packaged)) return packaged
+  // Dev tree: `dist/main` → `desktop/assets`.
+  return path.join(__dirname, '../../assets', name)
+}
+
+function preloadPath(name: 'screenshot' | 'pin'): string {
+  return path.join(__dirname, `../preload/${name}.js`)
+}
+
+function isMainSender(sender: WebContents): boolean {
+  const main = getMainWindow()
+  return !!main && !main.isDestroyed() && sender === main.webContents
+}
+
+function isOverlaySender(sender: WebContents): boolean {
+  return !!overlay && !overlay.win.isDestroyed() && sender === overlay.win.webContents
+}
+
+/** The pin whose page sent this message, or undefined for any other sender. */
+function pinEntryFor(sender: WebContents): PinEntry | undefined {
+  const win = BrowserWindow.fromWebContents(sender)
+  if (!win || win.isDestroyed()) return undefined
+  return pins.get(win.webContents.id)
+}
+
+/** Whether macOS has explicitly refused screen recording for this app. */
+function screenPermissionDenied(): boolean {
+  if (process.platform !== 'darwin') return false
+  try {
+    const status = systemPreferences.getMediaAccessStatus('screen')
+    return status === 'denied' || status === 'restricted'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Capture the display under the cursor.
+ *
+ * `thumbnailSize` is asked for in PHYSICAL pixels (`display.size` is DIP), so a
+ * HiDPI screen yields a native-resolution picture rather than a blurry upscale.
+ * The overlay then displays it at CSS size, which maps 1:1 to device pixels.
+ */
+async function captureScreen(): Promise<{ dataUrl: string; display: Display } | null> {
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const scale = display.scaleFactor || 1
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: {
+      width: Math.max(1, Math.round(display.size.width * scale)),
+      height: Math.max(1, Math.round(display.size.height * scale)),
+    },
+    fetchWindowIcons: false,
+  })
+  const displayIndex = screen.getAllDisplays().findIndex((d) => d.id === display.id)
+  const source = pickScreenSource(sources, display.id, displayIndex)
+  // An empty thumbnail is how a denied permission and a Wayland compositor
+  // that will not hand out a frame both surface; there is no exception to
+  // catch, so this check is the only signal.
+  if (!source || source.thumbnail.isEmpty()) return null
+  return { dataUrl: source.thumbnail.toDataURL(), display }
+}
+
+/** Explain why nothing was captured, with the one action that can fix it. */
+async function showCaptureFailure(): Promise<void> {
+  const labels = screenshotLabels(resolveNativeLanguage())
+  const isMac = process.platform === 'darwin'
+  const isWayland =
+    process.platform === 'linux' &&
+    (!!process.env.WAYLAND_DISPLAY || (process.env.XDG_SESSION_TYPE ?? '').toLowerCase() === 'wayland')
+  const detail = isMac
+    ? labels.permissionMac
+    : isWayland
+      ? labels.permissionLinux
+      : labels.permissionGeneric
+
+  if (isMac) {
+    const result = await dialog.showMessageBox({
+      type: 'warning',
+      title: labels.permissionTitle,
+      message: labels.permissionTitle,
+      detail,
+      buttons: [labels.openSettings, labels.ok],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    })
+    if (result.response === 0) {
+      try {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+      } catch (e) {
+        record('W', TAG, `opening screen-recording settings failed: ${String(e)}`)
+      }
+    }
+    return
+  }
+  await dialog.showMessageBox({
+    type: 'warning',
+    title: labels.permissionTitle,
+    message: labels.permissionTitle,
+    detail,
+    buttons: [labels.ok],
+    noLink: true,
+  })
+}
+
+/**
+ * Capture now and open the region picker.
+ *
+ * A second trigger while the picker is up raises the existing one instead of
+ * stacking windows: the overlay already shows the frame the user wanted.
+ */
+export async function takeScreenshot(): Promise<void> {
+  if (overlay) {
+    if (!overlay.win.isDestroyed()) overlay.win.focus()
+    else overlay = null
+    return
+  }
+  // Enumeration is async, and the hotkey can fire again before the picker
+  // exists. Without this guard a double press would run two captures and leak
+  // the first overlay when the second overwrites `overlay`.
+  if (capturing) return
+  capturing = true
+  try {
+    if (screenPermissionDenied()) {
+      await showCaptureFailure()
+      return
+    }
+    const shot = await captureScreen()
+    if (!shot) {
+      await showCaptureFailure()
+      return
+    }
+    await openOverlay(shot)
+  } catch (e) {
+    recordError(TAG, e)
+    await showCaptureFailure()
+  } finally {
+    capturing = false
+  }
+}
+
+async function openOverlay(shot: { dataUrl: string; display: Display }): Promise<void> {
+  const b = shot.display.bounds
+  const labels = screenshotLabels(resolveNativeLanguage())
+  const win = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    show: false,
+    frame: false,
+    transparent: false,
+    // Shown only after the page has painted the picture (the page calls
+    // `screenshot:shown`), so this is just the colour of the one frame before
+    // that. White would flash on a dark desktop.
+    backgroundColor: '#000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    roundedCorners: false,
+    // The user clicks straight from another app into the overlay; without this
+    // the first click is swallowed as a focus click.
+    acceptFirstMouse: true,
+    webPreferences: {
+      preload: preloadPath('screenshot'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: 'clawbench-screenshot',
+      backgroundThrottling: false,
+    },
+  })
+  win.setMenuBarVisibility(false)
+  win.setAlwaysOnTop(true, 'screen-saver', 1)
+  if (process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // A normal macOS window cannot cover the menu bar, which would leave the
+    // top of the frozen picture hidden behind it. Simple fullscreen covers the
+    // whole display without the Space-switch animation of real fullscreen.
+    try {
+      win.setSimpleFullScreen(true)
+    } catch (e) {
+      record('W', TAG, `simple fullscreen failed: ${String(e)}`)
+    }
+  }
+  const state: OverlayState = { win, dataUrl: shot.dataUrl, display: shot.display, labels }
+  overlay = state
+  // The page announces `screenshot:shown` once the picture is painted. If that
+  // never arrives (a broken document, an image that fails to decode) the user
+  // would be left with an invisible full-screen window; showing it after a
+  // short grace period at least exposes the failure instead of swallowing it.
+  const showFallback = setTimeout(() => {
+    if (win.isDestroyed() || win.isVisible()) return
+    record('W', TAG, 'picker did not report `shown`; showing it anyway')
+    win.show()
+    win.focus()
+  }, 1500)
+  state.showFallback = showFallback
+  win.on('closed', () => {
+    clearTimeout(showFallback)
+    if (overlay === state) overlay = null
+  })
+  try {
+    await win.loadFile(assetPath('screenshot.html'))
+  } catch (e) {
+    record('E', TAG, `overlay failed to load: ${String(e)}`)
+    closeOverlay()
+  }
+}
+
+function closeOverlay(): void {
+  const state = overlay
+  overlay = null
+  if (!state) return
+  if (state.showFallback) clearTimeout(state.showFallback)
+  if (state.win.isDestroyed()) return
+  try {
+    state.win.close()
+  } catch (e) {
+    record('W', TAG, `closing overlay failed: ${String(e)}`)
+  }
+}
+
+function closeAllPins(): void {
+  for (const entry of [...pins.values()]) {
+    try {
+      entry.win.close()
+    } catch {
+      /* already gone */
+    }
+  }
+  pins.clear()
+  stopPinDrag()
+}
+
+/**
+ * Put the PNG on the system clipboard.
+ *
+ * Electron 44 replaced `clipboard.writeImage` with the W3C-style
+ * `write([ClipboardItem])`; the Blob carries the encoded bytes unchanged.
+ */
+async function copyImage(dataUrl: string): Promise<boolean> {
+  const buf = decodePngDataUrl(dataUrl)
+  if (!buf) return false
+  try {
+    // Copy into a plain Uint8Array: Node's Buffer is backed by ArrayBufferLike,
+    // which the DOM Blob constructor's type does not accept.
+    const bytes = new Uint8Array(buf.byteLength)
+    bytes.set(buf)
+    const blob = new Blob([bytes], { type: 'image/png' })
+    await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    return true
+  } catch (e) {
+    record('W', TAG, `clipboard write failed: ${String(e)}`)
+    return false
+  }
+}
+
+interface SaveResult {
+  ok: boolean
+  canceled?: boolean
+  error?: string
+}
+
+/**
+ * Ask where to save and write the PNG.
+ *
+ * The dialog starts in the last used directory (or `Pictures/ClawBench`), and
+ * a missing `.png` extension is added rather than rejecting the name — the
+ * filter says PNG, so a user who types "shot" means "shot.png".
+ */
+async function saveImage(dataUrl: string, parent?: BrowserWindow | null): Promise<SaveResult> {
+  const buf = decodePngDataUrl(dataUrl)
+  if (!buf) return { ok: false, error: 'invalid image' }
+
+  let dir = String(getStore().get('screenshotSaveDir') || '')
+  if (!dir) {
+    try {
+      dir = path.join(app.getPath('pictures'), 'ClawBench')
+    } catch {
+      dir = app.getPath('home')
+    }
+  }
+  try {
+    await fs.promises.mkdir(dir, { recursive: true })
+  } catch {
+    /* the dialog still works; the user can pick another directory */
+  }
+
+  const options = {
+    defaultPath: path.join(dir, screenshotFileName()),
+    filters: [{ name: 'PNG', extensions: ['png'] }],
+  }
+  let result: Electron.SaveDialogReturnValue
+  try {
+    result = parent
+      ? await dialog.showSaveDialog(parent, options)
+      : await dialog.showSaveDialog(options)
+  } catch (e) {
+    recordError(TAG, e)
+    return { ok: false, error: String(e) }
+  }
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+
+  const file = /\.png$/i.test(result.filePath) ? result.filePath : `${result.filePath}.png`
+  try {
+    await fs.promises.writeFile(file, buf)
+    getStore().set('screenshotSaveDir', path.dirname(file))
+    return { ok: true }
+  } catch (e) {
+    recordError(TAG, e)
+    return { ok: false, error: String(e) }
+  }
+}
+
+/** Create an always-on-top picture window over the selection. */
+async function createPin(
+  dataUrl: string,
+  sel: { x: number; y: number; w: number; h: number },
+): Promise<boolean> {
+  const buf = decodePngDataUrl(dataUrl)
+  if (!buf) return false
+  const display = overlay?.display ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const bounds = pinBoundsForSelection(sel, display.bounds, display.workArea)
+
+  const win = new BrowserWindow({
+    ...bounds,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: true,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    roundedCorners: false,
+    webPreferences: {
+      preload: preloadPath('pin'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: 'clawbench-pin',
+    },
+  })
+  win.setMenuBarVisibility(false)
+  win.setAlwaysOnTop(true, 'screen-saver', 1)
+  if (process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  }
+
+  const wcId = win.webContents.id
+  const entry: PinEntry = {
+    win,
+    dataUrl,
+    aspect: bounds.width / Math.max(1, bounds.height),
+    opacity: 1,
+  }
+  pins.set(wcId, entry)
+  win.on('closed', () => {
+    pins.delete(wcId)
+    if (pinDrag?.win === win) stopPinDrag()
+  })
+  win.on('blur', () => {
+    if (pinDrag?.win === win) stopPinDrag()
+  })
+
+  try {
+    await win.loadFile(assetPath('pin.html'))
+  } catch (e) {
+    record('E', TAG, `pin failed to load: ${String(e)}`)
+    pins.delete(wcId)
+    try {
+      win.destroy()
+    } catch {
+      /* already gone */
+    }
+    return false
+  }
+  // Inactive on purpose: pinning must not steal focus from whatever the user
+  // was doing (a pin is an annotation on the desktop, not a task switch).
+  win.showInactive()
+  return true
+}
+
+function showPinMenu(entry: PinEntry): void {
+  const labels = screenshotLabels(resolveNativeLanguage())
+  const menu = Menu.buildFromTemplate([
+    {
+      label: labels.pinCopy,
+      click: () => {
+        void copyImage(entry.dataUrl)
+      },
+    },
+    {
+      label: labels.pinSave,
+      click: () => {
+        void saveImage(entry.dataUrl, entry.win)
+      },
+    },
+    { type: 'separator' },
+    {
+      label: labels.pinClose,
+      click: () => {
+        entry.win.close()
+      },
+    },
+  ])
+  menu.popup({ window: entry.win })
+}
+
+function zoomPin(entry: PinEntry, deltaY: number): void {
+  const b = entry.win.getBounds()
+  const display = screen.getDisplayMatching(b)
+  const factor = deltaY < 0 ? 1.1 : 1 / 1.1
+  const size = zoomedPinSize(b.width, factor, entry.aspect, display.workArea.width, display.workArea.height)
+  const cx = b.x + b.width / 2
+  const cy = b.y + b.height / 2
+  const area = display.workArea
+  // Keep the enlarged window on screen: zooming a pin near an edge must not
+  // push part of it somewhere the user cannot reach.
+  const x = Math.min(Math.max(Math.round(cx - size.width / 2), area.x), area.x + area.width - size.width)
+  const y = Math.min(Math.max(Math.round(cy - size.height / 2), area.y), area.y + area.height - size.height)
+  entry.win.setBounds({ x, y, width: size.width, height: size.height })
+}
+
+function setPinOpacity(entry: PinEntry, deltaY: number): void {
+  entry.opacity = Math.min(1, Math.max(0.2, entry.opacity + (deltaY < 0 ? 0.05 : -0.05)))
+  try {
+    entry.win.setOpacity(entry.opacity)
+  } catch (e) {
+    // Linux window managers are not required to support opacity.
+    record('W', TAG, `setOpacity failed: ${String(e)}`)
+  }
+}
+
+/**
+ * Follow the OS cursor while a pin is dragged.
+ *
+ * Same technique as the floating capsule: the cursor is authoritative, because
+ * a fast drag would otherwise outrun the small window's own mousemove events.
+ */
+function startPinDrag(win: BrowserWindow, ox: number, oy: number): void {
+  stopPinDrag()
+  const startedAt = Date.now()
+  const timer = setInterval(() => {
+    if (!pinDrag || pinDrag.win !== win || win.isDestroyed()) {
+      stopPinDrag()
+      return
+    }
+    // A lost release would otherwise drag the pin for the rest of the session.
+    if (Date.now() - startedAt > 15_000) {
+      record('W', TAG, 'pin drag timed out (release lost)')
+      stopPinDrag()
+      return
+    }
+    const p = screen.getCursorScreenPoint()
+    win.setPosition(Math.round(p.x - ox), Math.round(p.y - oy), false)
+  }, 16)
+  pinDrag = { win, ox: Number.isFinite(ox) ? ox : 0, oy: Number.isFinite(oy) ? oy : 0, timer }
+}
+
+function stopPinDrag(): void {
+  if (pinDrag?.timer) clearInterval(pinDrag.timer)
+  pinDrag = null
+}
+
+/** Register one accelerator, replacing whatever was bound before. */
+function tryRegisterHotkey(raw: string): { ok: boolean; error?: string } {
+  const accelerator = toAccelerator(raw)
+  if (!accelerator) return { ok: false, error: 'invalid' }
+
+  if (activeAccelerator) {
+    try {
+      globalShortcut.unregister(activeAccelerator)
+    } catch {
+      /* not registered */
+    }
+    activeAccelerator = ''
+  }
+  let ok = false
+  try {
+    ok = globalShortcut.register(accelerator, () => {
+      void takeScreenshot()
+    })
+  } catch (e) {
+    record('W', TAG, `register ${accelerator} threw: ${String(e)}`)
+    ok = false
+  }
+  if (!ok) return { ok: false, error: 'taken' }
+  activeAccelerator = accelerator
+  activeHotkey = raw
+  return { ok: true }
+}
+
+/**
+ * Change the binding, restoring the previous one when the new one is refused.
+ *
+ * The restore matters: `tryRegisterHotkey` has already unregistered the old
+ * accelerator by the time it learns the new one is taken, and a settings typo
+ * must not leave the app with no screenshot hotkey at all.
+ */
+function setHotkey(raw: string): { ok: boolean; error?: string } {
+  // While the switch is off the binding is still editable: persist it so the
+  // next enable uses the new combination, but do not grab the global key.
+  if (!screenshotEnabled) {
+    if (!toAccelerator(raw)) return { ok: false, error: 'invalid' }
+    activeHotkey = raw
+    activeAccelerator = ''
+    return { ok: true }
+  }
+  const previous = activeHotkey
+  const result = tryRegisterHotkey(raw)
+  // An invalid value was rejected before anything was unregistered, so the old
+  // binding is still live. A "taken" result did unregister it and must restore.
+  if (!result.ok && result.error !== 'invalid' && previous) {
+    const restored = tryRegisterHotkey(previous)
+    if (!restored.ok) record('E', TAG, `could not restore ${previous}: ${restored.error}`)
+  }
+  return result
+}
+
+/**
+ * Arm or release the global hotkey.
+ *
+ * Disabling only releases the key; the screenshot feature itself stays
+ * available from Settings → 立即截图. Enabling tries the stored binding, then
+ * the default, so a binding that was taken while the switch was off does not
+ * leave the user unable to turn the feature back on.
+ */
+function setScreenshotEnabled(enabled: boolean): { ok: boolean; error?: string } {
+  const next = enabled === true
+  if (!next) {
+    screenshotEnabled = false
+    if (activeAccelerator) {
+      try {
+        globalShortcut.unregister(activeAccelerator)
+      } catch {
+        /* not registered */
+      }
+      activeAccelerator = ''
+    }
+    if (!activeHotkey) activeHotkey = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
+    getStore().set('screenshotHotkeyEnabled', false)
+    return { ok: true }
+  }
+
+  const stored = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
+  screenshotEnabled = true
+  let result = tryRegisterHotkey(stored)
+  if (!result.ok && stored !== DEFAULT_SCREENSHOT_HOTKEY) {
+    const fallback = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
+    if (fallback.ok) {
+      getStore().set('screenshotHotkey', DEFAULT_SCREENSHOT_HOTKEY)
+      result = fallback
+    }
+  }
+  if (!result.ok) {
+    // Do not claim the switch is on when no key could be bound.
+    screenshotEnabled = false
+    activeHotkey = stored
+    activeAccelerator = ''
+    return result
+  }
+  getStore().set('screenshotHotkeyEnabled', true)
+  return { ok: true }
+}
+
+/** Wire the hotkey and IPC. Called once, after `app.whenReady()`. */
+export function registerScreenshot(): void {
+  registerScreenshotIpc()
+  // A pin or the picker must not outlive the window they belong to: with no
+  // tray icon they would be the only windows left, keeping the process alive
+  // with nothing to click.
+  onMainWindowCreated((win) => {
+    win.on('closed', () => {
+      closeOverlay()
+      closeAllPins()
+    })
+  })
+
+  const stored = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
+  screenshotEnabled = getStore().get('screenshotHotkeyEnabled') !== false
+  if (!screenshotEnabled) {
+    activeHotkey = stored
+    record('I', TAG, 'screenshot hotkey is switched off')
+    return
+  }
+  let result = tryRegisterHotkey(stored)
+  if (!result.ok && stored !== DEFAULT_SCREENSHOT_HOTKEY) {
+    record('W', TAG, `hotkey ${stored} unavailable (${result.error}); falling back to ${DEFAULT_SCREENSHOT_HOTKEY}`)
+    result = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
+  }
+  if (!result.ok) record('E', TAG, `no screenshot hotkey could be registered: ${result.error}`)
+}
+
+/** Release the global shortcut and every screenshot window (quit path). */
+export function unregisterScreenshot(): void {
+  if (activeAccelerator) {
+    try {
+      globalShortcut.unregister(activeAccelerator)
+    } catch {
+      /* already gone */
+    }
+  }
+  activeAccelerator = ''
+  closeOverlay()
+  closeAllPins()
+}
+
+function registerScreenshotIpc(): void {
+  ipcMain.handle('native:screenshot-take', (e) => {
+    if (!isMainSender(e.sender)) return
+    void takeScreenshot()
+  })
+
+  ipcMain.handle('native:screenshot-hotkey-get', (e) => {
+    if (!isMainSender(e.sender)) return { hotkey: '', registered: false, enabled: false }
+    return {
+      hotkey: activeHotkey || DEFAULT_SCREENSHOT_HOTKEY,
+      registered: !!activeAccelerator,
+      enabled: screenshotEnabled,
+    }
+  })
+
+  ipcMain.handle('native:screenshot-hotkey-enabled-set', (e, enabled: unknown) => {
+    if (!isMainSender(e.sender)) return { ok: false, error: 'forbidden' }
+    return setScreenshotEnabled(enabled === true)
+  })
+
+  ipcMain.handle('native:screenshot-hotkey-set', (e, raw: unknown) => {
+    if (!isMainSender(e.sender)) return { ok: false, error: 'forbidden' }
+    const value = String(raw ?? '').trim()
+    const result = setHotkey(value)
+    if (result.ok) getStore().set('screenshotHotkey', value)
+    return result
+  })
+
+  // ── Overlay document ────────────────────────────────────────────────────
+  ipcMain.handle('screenshot:init', (e) => {
+    if (!isOverlaySender(e.sender) || !overlay) return null
+    return { dataUrl: overlay.dataUrl, labels: overlay.labels }
+  })
+
+  ipcMain.on('screenshot:shown', (e) => {
+    if (!isOverlaySender(e.sender) || !overlay) return
+    if (overlay.showFallback) clearTimeout(overlay.showFallback)
+    overlay.win.show()
+    overlay.win.focus()
+  })
+
+  ipcMain.on('screenshot:cancel', (e) => {
+    if (!isOverlaySender(e.sender)) return
+    closeOverlay()
+  })
+
+  ipcMain.handle('screenshot:copy', async (e, dataUrl: unknown) => {
+    if (!isOverlaySender(e.sender)) return { ok: false }
+    const ok = await copyImage(String(dataUrl))
+    if (ok) closeOverlay()
+    return { ok }
+  })
+
+  ipcMain.handle('screenshot:save', async (e, dataUrl: unknown) => {
+    if (!isOverlaySender(e.sender)) return { ok: false }
+    const win = overlay?.win
+    // macOS attaches the dialog to the picker as a sheet, so the picker must
+    // stay visible. Elsewhere the dialog is a separate window that an
+    // always-on-top picker can cover, so hide the picker and restore it if the
+    // user cancels. The page keeps its selection either way.
+    const hideDuringDialog = process.platform !== 'darwin' && !!win && !win.isDestroyed()
+    if (hideDuringDialog) win!.hide()
+    const result = await saveImage(
+      String(dataUrl),
+      process.platform === 'darwin' ? win ?? null : null,
+    )
+    if (result.ok) {
+      closeOverlay()
+    } else if (hideDuringDialog && win && !win.isDestroyed()) {
+      win.show()
+      win.focus()
+    }
+    return result
+  })
+
+  ipcMain.handle('screenshot:pin', async (e, payload: unknown) => {
+    if (!isOverlaySender(e.sender) || !overlay) return { ok: false }
+    const p = (payload ?? {}) as Record<string, unknown>
+    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    const sel = { x: num(p.x), y: num(p.y), w: num(p.w), h: num(p.h) }
+    if (sel.w < 1 || sel.h < 1) return { ok: false }
+    const dataUrl = String(p.dataUrl ?? '')
+    // Create the pin while the picker still owns the display: a failed pin must
+    // leave the screenshot on screen rather than discarding it.
+    const ok = await createPin(dataUrl, sel)
+    if (ok) closeOverlay()
+    else record('W', TAG, 'pin creation failed; picker left open')
+    return { ok }
+  })
+
+  // ── Pinned picture windows ──────────────────────────────────────────────
+  ipcMain.handle('pin:init', (e) => {
+    const entry = pinEntryFor(e.sender)
+    if (!entry) return null
+    return { dataUrl: entry.dataUrl, labels: screenshotLabels(resolveNativeLanguage()) }
+  })
+
+  ipcMain.on('pin:close', (e) => {
+    pinEntryFor(e.sender)?.win.close()
+  })
+
+  ipcMain.on('pin:context', (e) => {
+    const entry = pinEntryFor(e.sender)
+    if (entry) showPinMenu(entry)
+  })
+
+  ipcMain.on('pin:zoom', (e, delta: unknown) => {
+    const entry = pinEntryFor(e.sender)
+    if (entry && typeof delta === 'number' && Number.isFinite(delta)) zoomPin(entry, delta)
+  })
+
+  ipcMain.on('pin:opacity', (e, delta: unknown) => {
+    const entry = pinEntryFor(e.sender)
+    if (entry && typeof delta === 'number' && Number.isFinite(delta)) setPinOpacity(entry, delta)
+  })
+
+  ipcMain.on('pin:drag-start', (e, x: unknown, y: unknown) => {
+    const entry = pinEntryFor(e.sender)
+    if (!entry) return
+    startPinDrag(entry.win, Number(x), Number(y))
+  })
+
+  ipcMain.on('pin:drag-end', (e) => {
+    const entry = pinEntryFor(e.sender)
+    if (entry && pinDrag?.win === entry.win) stopPinDrag()
+  })
+}
+
+/** Test seams: module state is process-wide. */
+export function _resetScreenshotForTest(): void {
+  stopPinDrag()
+  capturing = false
+  if (overlay?.showFallback) clearTimeout(overlay.showFallback)
+  overlay = null
+  pins.clear()
+  activeHotkey = ''
+  activeAccelerator = ''
+}
+
+/** Test seam: the hotkey the module believes is bound. */
+export function _activeScreenshotHotkeyForTest(): { hotkey: string; accelerator: string } {
+  return { hotkey: activeHotkey, accelerator: activeAccelerator }
+}
+
+/** Test seam: whether the global hotkey is armed. */
+export function _screenshotHotkeyEnabledForTest(): boolean {
+  return screenshotEnabled
+}

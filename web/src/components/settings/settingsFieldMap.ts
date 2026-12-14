@@ -517,36 +517,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // settings and take effect immediately (no save button).
     { type: 'item', spec: { labelKey: 'settings.items.inAppNotification', descriptionKey: 'settings.items.inAppNotificationDesc', key: 'inAppNotification', type: 'switch', source: 'local', sectionHeader: 'settings.items.inAppNotifySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.notificationSound', descriptionKey: 'settings.items.notificationSoundDesc', key: 'notificationSound', type: 'switch', source: 'local', sectionHeader: 'settings.items.inAppNotifySection' } },
-    // System notifications. Deliberately NOT appOnly: the "桌面与系统" card below
-    // is app-only and disappears in browser mode, which is precisely where this
+    // System notifications. Deliberately NOT appOnly: the client page is
+    // app-only and disappears in browser mode, which is precisely where this
     // switch matters most. It gates the Notification API path and is independent
     // of the server-side push_mode (that one selects the mobile/IM channel).
     { type: 'item', spec: { labelKey: 'settings.items.desktopNotification', descriptionKey: 'settings.items.desktopNotificationDesc', key: 'desktopNotification', type: 'switch', source: 'local', sectionHeader: 'settings.items.desktopNotifySection' } },
-    // Out-of-app desktop/system surfaces.
-    //
-    // The Live Updates chip is `androidOnly` (NOT `appOnly`): `setLiveUpdateEnabled`
-    // / `canPostPromotedNotifications` exist only on the Android bridge, and the
-    // copy names Android-only permissions. `appOnly` is `!isAppMode`, which the
-    // Electron shell also satisfies, so it rendered there as a dead switch.
-    //
-    // The floating status window is `appOnly` for the same reason but the
-    // opposite conclusion: BOTH hosts implement it — Android draws the bubble
-    // over the launcher, the Electron shell draws an always-on-top capsule plus
-    // a tray icon (`desktop/src/main/floating.ts`). Marking it `androidOnly`
-    // left the desktop feature with no way to be switched on at all, and the
-    // tray's "turn off" then had no way back.
-    { type: 'item', spec: { labelKey: 'settings.items.floatingStatusWindow', descriptionKey: 'settings.items.floatingStatusWindowDesc', key: 'floatingStatusWindow', type: 'switch', source: 'local', appOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
-    // What the frameless shell's close button does. Desktop-only for the same
-    // reason as `trustedCerts` below: the dialog, the tray icon and the
-    // `getCloseAction`/`setCloseAction` bridge exist only in the Electron shell.
-    // macOS is excluded at runtime (`windowChrome.ts` gives it a native frame
-    // and its red button already means "close the window, keep the app").
-    { type: 'item', spec: { labelKey: 'settings.items.closeAction', descriptionKey: 'settings.items.closeActionDesc', key: 'closeAction', type: 'select', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection', options: [
-      { labelKey: 'settings.items.closeActionAsk', value: 'ask' },
-      { labelKey: 'settings.items.closeActionTray', value: 'tray' },
-      { labelKey: 'settings.items.closeActionExit', value: 'exit' },
-    ] } },
-    { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
     { type: 'panel', config: {
       panelId: 'push',
       titleKey: 'settings.items.mobileNotifySection',
@@ -620,6 +595,50 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         }
       },
     }},
+  ],
+  // Client-specific surfaces: the desktop shell's capsule/close behaviour and
+  // screenshot tool, plus the Android floating window and Live Updates chip.
+  // These are properties of the app running on this device, not of message
+  // push — they used to live under 消息推送, which made the section read as
+  // another notification channel. The category is hidden in a plain browser
+  // (every row is appOnly / androidOnly) by SettingsIndex.
+  client: [
+    // Out-of-app client surfaces.
+    //
+    // The Live Updates chip is `androidOnly` (NOT `appOnly`): `setLiveUpdateEnabled`
+    // / `canPostPromotedNotifications` exist only on the Android bridge, and the
+    // copy names Android-only permissions. `appOnly` is `!isAppMode`, which the
+    // Electron shell also satisfies, so it would render there as a dead switch.
+    //
+    // The floating status window is `appOnly` for the same reason but the
+    // opposite conclusion: BOTH hosts implement it — Android draws the bubble
+    // over the launcher, the Electron shell draws an always-on-top capsule plus
+    // a tray icon (`desktop/src/main/floating.ts`). Marking it `androidOnly`
+    // left the desktop feature with no way to be switched on at all, and the
+    // tray's "turn off" then had no way back.
+    { type: 'item', spec: { labelKey: 'settings.items.floatingStatusWindow', descriptionKey: 'settings.items.floatingStatusWindowDesc', key: 'floatingStatusWindow', type: 'switch', source: 'local', appOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
+    // What the frameless shell's close button does. Desktop-only: the dialog,
+    // the tray icon and the `getCloseAction`/`setCloseAction` bridge exist only
+    // in the Electron shell. macOS is excluded at runtime (`windowChrome.ts`
+    // gives it a native frame and its red button already means "close the
+    // window, keep the app").
+    { type: 'item', spec: { labelKey: 'settings.items.closeAction', descriptionKey: 'settings.items.closeActionDesc', key: 'closeAction', type: 'select', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection', options: [
+      { labelKey: 'settings.items.closeActionAsk', value: 'ask' },
+      { labelKey: 'settings.items.closeActionTray', value: 'tray' },
+      { labelKey: 'settings.items.closeActionExit', value: 'exit' },
+    ] } },
+    // Snipaste-style screenshot tool. The rows exist only in the Electron
+    // shell: the picker, the pinned pictures and the global shortcut are all
+    // main-process features, and `takeScreenshot` is the bridge method the
+    // settings page checks for.
+    //
+    // The switch releases the GLOBAL key only. The manual 立即截图 action stays
+    // usable — turning it off is how a user stops the app from owning F1
+    // without losing the screenshot tool.
+    { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkeyEnabled', descriptionKey: 'settings.items.screenshotHotkeyEnabledDesc', key: 'screenshotHotkeyEnabled', type: 'switch', source: 'local', appOnly: true, hideInAndroidApp: true, defaultValue: true, sectionHeader: 'settings.items.desktopSystemSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkey', descriptionKey: 'settings.items.screenshotHotkeyDesc', key: 'screenshotHotkey', type: 'shortcut', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.screenshotNow', descriptionKey: 'settings.items.screenshotNowDesc', key: 'screenshotNow', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
   ],
   // Usage meter: its own category, side by side with 推送通知 rather than
   // nested inside it. It is a notification FEATURE, but its configuration

@@ -7,6 +7,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, subPagePanelMap } from '@/components/settings/settingsFieldMap'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import { syncServerFeatures } from '@/composables/useFeatureFlags'
+import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import { setDockTabVisible } from '@/composables/useDockPlugins'
 import type { DockTabId } from '@/composables/dockTabs'
 
@@ -61,6 +62,7 @@ const i18n = createI18n({
           share: '分享中心',
           notification: '消息推送',
           notifications: '通知中心',
+          client: '客户端',
           appcenter: '应用中心',
           usageMeter: '用量监控',
           security: '安全',
@@ -113,7 +115,14 @@ const globalStubs = {
   'lucide-shield': true,
   'lucide-bug': true,
   'lucide-info': true,
+  'lucide-monitor-smartphone': true,
 }
+
+afterEach(() => {
+  // A test that pretends to be a native shell must not leak that into the
+  // browser-mode assertions below/above it.
+  _resetPlatformForTest()
+})
 
 function mountIndex() {
   return mount(SettingsIndex, {
@@ -143,6 +152,22 @@ describe('SettingsIndex', () => {
 
     const rows = wrapper.findAll('.settings-index__row')
     expect(rows.length).toBe(35)
+  })
+
+  it('shows the client page inside the system group in a native shell', async () => {
+    _setPlatformForTest({ isElectron: true })
+    const wrapper = mountIndex()
+    await nextTick()
+
+    const row = wrapper.find('[data-category="client"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('客户端')
+
+    const systemCard = wrapper.findAll('.settings-card').find(
+      card => card.find('.settings-card__header').text() === '系统',
+    )
+    expect(systemCard, 'the system group must still render').toBeDefined()
+    expect(systemCard!.findAll('.settings-index__row').length).toBe(4)
   })
 
   it('renders category labels', () => {
@@ -195,7 +220,9 @@ describe('SettingsIndex', () => {
     // 功能 (21): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送 and 用量监控 (features with a page but no dock entry).
-    // 系统 (3): 调试, 安全, 关于.
+    // 系统 (3): 调试, 安全, 关于. The 客户端 page is omitted here because this
+    // suite runs in a plain browser (no native shell), where every row on that
+    // page is hidden — it would lead to an empty page.
     expect(perCard).toEqual([2, 4, 5, 21, 3])
     expect(perCard.reduce((a, b) => a + b, 0)).toBe(35)
   })
@@ -511,7 +538,10 @@ describe('SettingsIndex category i18n coverage', () => {
     // Sub-page routes ('tts:tts_engine') have their own category entry for the
     // panel they render, but they are reached from a parent page, not the index.
     const subPageIds = new Set(Object.keys(subPagePanelMap).map(id => id.split(':')[1]))
-    const declared = Object.keys(categoryItems).filter(id => !subPageIds.has(id))
+    // 客户端 is native-shell only; this suite runs in a browser, where the
+    // index deliberately omits it (every row on that page is appOnly or
+    // androidOnly, so it would lead to an empty page).
+    const declared = Object.keys(categoryItems).filter(id => !subPageIds.has(id) && id !== 'client')
     expect([...ids].sort()).toEqual([...declared].sort())
     expect(new Set(ids).size).toBe(ids.length)
   })

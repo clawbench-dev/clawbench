@@ -121,6 +121,31 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   remoteControlRevoke: () => ipcRenderer.invoke('native:remote-control-revoke') as Promise<void>,
   setPublishingActive: (active: boolean) =>
     ipcRenderer.invoke('native:set-publishing-active', active) as Promise<void>,
+  // ── Screenshot tool ──────────────────────────────────────────────────────
+  // The global hotkey opens a full-screen picker; these three calls let the
+  // settings row trigger one on demand and edit the binding. The picker itself
+  // talks to a separate, minimal preload — nothing here is reachable from it.
+  takeScreenshot: () => ipcRenderer.invoke('native:screenshot-take') as Promise<void>,
+  setScreenshotHotkey: (hotkey: string) =>
+    ipcRenderer.invoke('native:screenshot-hotkey-set', hotkey) as Promise<{
+      ok: boolean
+      error?: string
+    }>,
+  getScreenshotHotkey: () =>
+    ipcRenderer.invoke('native:screenshot-hotkey-get') as Promise<{
+      hotkey: string
+      registered: boolean
+      enabled: boolean
+    }>,
+  /**
+   * Arm or release the global screenshot hotkey. Off leaves the manual
+   * 立即截图 action working; it only stops the app from owning the key.
+   */
+  setScreenshotHotkeyEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke('native:screenshot-hotkey-enabled-set', enabled) as Promise<{
+      ok: boolean
+      error?: string
+    }>,
   // Annotation overlay: a transparent window over the shared display. The main
   // process decides whether strokes travel as control frames (see
   // main/annotateOverlay.ts) — the renderer only relays what it is given.

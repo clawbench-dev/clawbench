@@ -14,6 +14,7 @@ import { SETTINGS_KEY_PREFIX } from '@/utils/settingsStorage'
 import { storageGet, storageSet } from '@/utils/safeStorage'
 import { refreshServerFeatures, syncFeatureConfig } from '@/composables/useFeatureFlags'
 import { useTerminalStatus } from '@/composables/useTerminalStatus'
+import { useToast } from '@/composables/useToast'
 
 const LOCAL_PREFIX = SETTINGS_KEY_PREFIX
 
@@ -53,6 +54,9 @@ function ensureFloatingEnabledListener() {
  * settings row would otherwise keep showing the previous option until a reload.
  * Registered once, like the floating-window listener above.
  */
+/** One warning per page load when the shell could not register the hotkey. */
+let screenshotHotkeyWarned = false
+
 let closeActionListenerReady = false
 function ensureCloseActionListener() {
   if (closeActionListenerReady) return
@@ -244,6 +248,72 @@ const legacyKeys: Record<string, {
     sideEffect(value: string) {
       try {
         getNative()?.setCloseAction?.(value)
+      } catch { /* not in app mode */ }
+    },
+  },
+  /**
+   * Global screenshot hotkey (desktop shell).
+   *
+   * The shell owns the actual registration — a global shortcut must be bound in
+   * the main process — so this row only writes. `syncScreenshotHotkeyToNative`
+   * adopts the shell's value at startup, which also reverts a combination the
+   * shell refused (taken by another program) instead of showing a binding that
+   * does nothing.
+   */
+  screenshotHotkey: {
+    key: '',
+    format: 'raw',
+    sideEffect(value: string) {
+      try {
+        const pending = getNative()?.setScreenshotHotkey?.(String(value ?? ''))
+        if (pending && typeof pending.then === 'function') {
+          void pending
+            .then((result) => {
+              if (!result || result.ok !== false) return
+              useToast().show(
+                i18n.global.t(
+                  result.error === 'invalid'
+                    ? 'settings.items.screenshotHotkeyInvalid'
+                    : 'settings.items.screenshotHotkeyTaken',
+                ),
+                { type: 'error', icon: 'warning' },
+              )
+            })
+            .catch(() => { /* older shell without the channel */ })
+        }
+      } catch { /* not in app mode */ }
+    },
+  },
+  /**
+   * Whether the global screenshot hotkey is armed (desktop shell).
+   *
+   * Off releases the key; the manual 立即截图 action stays available. The
+   * native side is the authority: it can refuse to arm a taken combination,
+   * and the switch must then fall back to off instead of claiming it works.
+   */
+  screenshotHotkeyEnabled: {
+    key: '',
+    format: 'raw',
+    sideEffect(value: boolean) {
+      try {
+        const pending = getNative()?.setScreenshotHotkeyEnabled?.(!!value)
+        if (pending && typeof pending.then === 'function') {
+          void pending
+            .then((result) => {
+              if (!result || result.ok !== false) return
+              useToast().show(
+                i18n.global.t(
+                  result.error === 'invalid'
+                    ? 'settings.items.screenshotHotkeyInvalid'
+                    : 'settings.items.screenshotHotkeyTaken',
+                ),
+                { type: 'error', icon: 'warning' },
+              )
+              // Stay off: the shell could not bind the stored combination.
+              setLocalConfig('screenshotHotkeyEnabled', false)
+            })
+            .catch(() => { /* older shell without the channel */ })
+        }
       } catch { /* not in app mode */ }
     },
   },
@@ -518,6 +588,11 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // What the close button does. 'ask' on a fresh install, matching the shell's
   // own default — the native store is the authority once it has answered.
   closeAction: 'ask',
+  // Global screenshot hotkey. The shell registers it at startup and is the
+  // authority; this is the first-run value shown before the shell answers.
+  screenshotHotkey: 'F1',
+  // Off releases the global key but leaves 立即截图 available.
+  screenshotHotkeyEnabled: true,
   liveUpdate: true,
   fontMono: 'default',
   fontUi: 'default',
@@ -1144,6 +1219,42 @@ export function useSettingsConfig() {
     } catch { /* not in app mode */ }
   }
 
+  /**
+   * Adopt the screenshot hotkey the shell actually registered.
+   *
+   * The shell can refuse a combination (another program owns it) and keeps the
+   * previous binding. Without this read-back the settings row would keep
+   * showing the refused value and the user would think the hotkey works. When
+   * the shell has no value yet (first run, older build), push ours instead.
+   */
+  async function syncScreenshotHotkeyToNative() {
+    const native = getNative()
+    if (typeof native?.getScreenshotHotkey !== 'function') return
+    try {
+      const actual = await native.getScreenshotHotkey()
+      if (!actual || typeof actual !== 'object') return
+      if (typeof actual.enabled === 'boolean' && actual.enabled !== localConfig.screenshotHotkeyEnabled) {
+        setLocalConfig('screenshotHotkeyEnabled', actual.enabled)
+      }
+      const hotkey = actual.hotkey
+      if (typeof hotkey === 'string' && hotkey) {
+        if (hotkey !== localConfig.screenshotHotkey) setLocalConfig('screenshotHotkey', hotkey)
+        // A disabled switch is not a failed registration; only warn when the
+        // user asked for the hotkey and the shell could not bind it.
+        if (actual.enabled !== false && actual.registered === false && !screenshotHotkeyWarned) {
+          screenshotHotkeyWarned = true
+          useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
+            type: 'error',
+            icon: 'warning',
+          })
+        }
+        return
+      }
+      void native.setScreenshotHotkeyEnabled?.(!!localConfig.screenshotHotkeyEnabled)
+      void native.setScreenshotHotkey?.(String(localConfig.screenshotHotkey ?? 'F1'))
+    } catch { /* not in app mode */ }
+  }
+
   async function loadConfig() {
     try {
       const data = await apiGet<Record<string, unknown>>('/api/config')
@@ -1186,6 +1297,8 @@ export function useSettingsConfig() {
     syncLiveUpdateToNative()
     // Adopt the close behaviour the shell actually has stored
     syncCloseActionToNative()
+    // Adopt (or push) the screenshot hotkey the shell actually registered
+    void syncScreenshotHotkeyToNative()
   }
 
   async function patchConfig(changes: Record<string, unknown>): Promise<{ needsRestart: boolean; changedColdFields: string[]; warnings: string[] }> {

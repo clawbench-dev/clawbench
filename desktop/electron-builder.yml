@@ -25,6 +25,12 @@ extraResources:
   # would never reach dist/.
   - from: assets/annotate.html
     to: annotate.html
+  # Screenshot picker and pinned-picture documents. Both are loaded from
+  # process.resourcesPath by main/screenshot.ts, same rule as above.
+  - from: assets/screenshot.html
+    to: screenshot.html
+  - from: assets/pin.html
+    to: pin.html
   # Remote-control helper (Go, pure syscall). Built by scripts/build-input-helper.mjs
   # before every package; present in all platforms' builds so the config stays
   # uniform, but only Windows actually injects input.
