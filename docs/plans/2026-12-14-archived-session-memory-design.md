@@ -609,7 +609,7 @@ self-improve/history/memory/
 SELECT id, project_id, updated_at, deleted_at
 FROM chat_sessions
 WHERE session_type = 'chat' AND archived = 1
-ORDER BY COALESCE(deleted_at, updated_at) ASC
+ORDER BY COALESCE(deleted_at, updated_at) ASC, id ASC
 LIMIT ?;
 ```
 
@@ -651,10 +651,10 @@ type SessionSource interface {
 }
 
 type SourceSession struct {
-    ID        string
-    ProjectID int64
-    ArchivedAt time.Time // COALESCE(deleted_at, updated_at)
-    Deleted   bool
+    ID         string
+    ProjectID  int64
+    InactiveAt time.Time // COALESCE(deleted_at, updated_at)
+    Deleted    bool
 }
 ```
 
@@ -667,7 +667,7 @@ type SourceSession struct {
 | `types.go` | 建议加 `Type` / `Action`；新增 `MemoryEntry` |
 | `apply.go` | 应用时按类型分流：技能走原逻辑，记忆走 `memory_store` |
 | `drafts.go` | 删除（不再按轮记草稿）；旧草稿文件不迁移 |
-| `history.go` | 记忆快照复用同一套目录与 diff |
+| `history.go` | 技能快照保持原样；记忆快照按作用域存一份（列表 + 整份回退，不做逐条 diff） |
 
 ### 18.3 服务层接线
 
@@ -685,11 +685,11 @@ type SourceSession struct {
 | 位置 | 改什么 |
 |------|--------|
 | `internal/plugin/selfimprove/routes.go` | 新增 `GET /api/self-improve/memory`、`PATCH/DELETE /api/self-improve/memory/{id}`、`GET /api/self-improve/memory/history`、`GET .../history/{version}`、`POST .../history/revert`；`POST /run` 语义改为“处理当前项目的待处理会话” |
-| `internal/api/openapi.yaml` | 同步上面三个端点（字段名从 handler 抄，不望文生义） |
+| `internal/api/openapi.yaml` | 同步上面六个端点（字段名从 handler 抄，不望文生义） |
 | `internal/model/config.go` | 删 `MinDrafts`、`AllowEditAgentsMD`；`MaxInputTokens` 改为单会话上限；新增 `MaxSessionsPerRun`、`MemoryInjectEnabled`、`MemoryInjectLimit`、`MemoryMaxEntries`、`MemoryCheckupDays` |
-| `internal/plugin/config/selfimprove.go` | 默认值：20 / true / 1500 / 100 / 7 |
+| `internal/plugin/config/selfimprove.go` | 默认值：`max_sessions_per_run=20`、`memory_inject_enabled=true`、`memory_inject_limit=1500`、`memory_max_entries=100`、`memory_checkup_days=7` |
 | `internal/handler/settings.go` | `configSelfImprove` 字段同步，设置页才能读写 |
-| `docs/user-guide/configuration.md` | 配置表同步（删两个、加四个、改一个语义） |
+| `docs/user-guide/configuration.md` | 配置表同步（删两个、加五个、改一个语义） |
 
 ### 18.5 前端
 
@@ -698,7 +698,8 @@ type SourceSession struct {
 | `web/src/plugins/selfimprove/types.ts` | `Suggestion` 加 `type` / `action`；新增 `MemoryEntry` |
 | `web/src/plugins/selfimprove/store.ts` | 记忆列表/改/删；`runNow`；运行中状态 |
 | `web/src/components/selfimprove/SelfImprovePanel.vue` | 第五个胶囊「记忆」、类型徽标、动作类型、筛选、依据展开、体检入口、「现在处理一遍」 |
-| `web/src/components/settings/SelfImproveSetting.vue` | 删两个配置项、加四个、改一个描述 |
+| `web/src/components/selfimprove/MemoryHistoryDialog.vue`（新增） | 记忆快照列表、查看某一版条目、整份回退（二次确认） |
+| `web/src/components/settings/SelfImproveSetting.vue` | 删两个配置项、加五个、改一个描述，补隐私说明 |
 | `web/src/i18n/locales/{zh,en}.ts` | 对应文案 |
 
 ### 18.6 存储与迁移
@@ -721,7 +722,7 @@ type SourceSession struct {
 
 - 一个真实归档会话能跑出建议；每条都能指回具体消息。
 - 一条软删除会话同样能跑；物理清理后再跑不报错。
-- 记忆应用后，下一轮系统提示词里能看到它（单聊 + 定时任务各验一次）。
+- 记忆应用后，下一轮系统提示词里能看到它（单测钉住单聊与定时任务两个拼接点）。
 - 修订卡片显示“旧 → 新”；应用后旧版进历史、可回退。
 - 归档一条记忆后不再注入，列表里能恢复。
 - 每晚上限、单会话失败跳过、连续跑两次不重复提同一条。
