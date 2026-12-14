@@ -20,6 +20,7 @@ const { apiGet, apiPost, apiPatch, apiDelete } = vi.hoisted(() => ({
 vi.mock('@/utils/api', () => ({ apiGet, apiPost, apiPatch, apiDelete }))
 vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() } }))
 
+import { dataRevision } from '@/composables/useDataRevision'
 import {
   _resetSelfImproveStore,
   deleteMemory,
@@ -30,6 +31,7 @@ import {
   runNow,
   running,
   setSelfImproveProjectRoot,
+  summarizeSession,
   updateMemory,
 } from '../store'
 
@@ -195,5 +197,34 @@ describe('记忆历史', () => {
     )
     // The badge counts change after a revert, so status is refreshed.
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/api/self-improve/status'))
+  })
+})
+
+// ── 「总结经验」后让开着的那一页重读 ──────────────────────────────────────────
+//
+// The panel keeps its own copies of the four lists, so a status refresh alone
+// leaves an open panel showing the queue it read before the click — and the
+// freshly added pending suggestion is exactly what the user went there to
+// read. summarizeSession bumps the `selfimprove` data scope for that.
+describe('summarizeSession', () => {
+  it('成功后发出 selfimprove 数据变更通知', async () => {
+    apiPost.mockResolvedValueOnce({ suggestions: 2, skills: 1, memory: 1, confirmed: 0 })
+    apiGet.mockResolvedValueOnce(statusBody())
+
+    const before = dataRevision('selfimprove')
+    const res = await summarizeSession('sess-1')
+
+    expect(res.suggestions).toBe(2)
+    expect(apiPost.mock.calls[0][0]).toBe('/api/self-improve/sessions/sess-1/summary')
+    expect(dataRevision('selfimprove')).toBe(before + 1)
+  })
+
+  it('发请求失败时不发通知（队列没变，重读只会白费）', async () => {
+    apiPost.mockRejectedValueOnce(new Error('这段对话还没有可总结的内容'))
+    const before = dataRevision('selfimprove')
+
+    await expect(summarizeSession('sess-1')).rejects.toThrow()
+
+    expect(dataRevision('selfimprove')).toBe(before)
   })
 })

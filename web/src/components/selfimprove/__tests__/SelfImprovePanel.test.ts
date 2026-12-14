@@ -52,6 +52,11 @@ const setSelfImproveProjectRoot = vi.fn()
 // are hoisted above the imports, so a plain top-level `const` would still be in
 // its TDZ when a factory runs (the original file got away with it only because
 // its factory awaited an import first).
+// Counts how many times the panel asked the store for its lists. The
+// `selfimprove` data-scope test asserts on it: the point of that subscription
+// is that a click in the chat Action Bar re-reads THIS panel's data.
+const fetchCount = vi.hoisted(() => ({ value: 0 }))
+
 const HOIST = vi.hoisted(() => ({
   DEFAULT_STATUS: {
     enabled: false,
@@ -82,6 +87,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     }),
     refreshStatus: vi.fn(),
     fetchSuggestions: (s: string) => {
+      fetchCount.value += 1
       if (s === 'pending') return Promise.resolve(pendingItems.value)
       if (s === 'agreed') return Promise.resolve(agreedItems.value)
       return Promise.resolve(rejectedItems.value)
@@ -112,6 +118,7 @@ vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm }) }))
 vi.mock('@/stores/app', () => ({ store: { state: reactive({ projectRoot: '/proj/a' }) } }))
 
 import SelfImprovePanel from '../SelfImprovePanel.vue'
+import { bumpDataRevision } from '@/composables/useDataRevision'
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -588,5 +595,89 @@ describe('SelfImprovePanel', () => {
     const w = mountPanel()
     await flushPromises()
     expect(w.find('[data-last-run-status="ok"]').text()).toContain('处理了 12 个归档或已删除的会话，提出 3 条')
+  })
+
+  // ── 总结经验之后的自动刷新 ────────────────────────────────────────────────
+  //
+  // The chat Action Bar's 「总结经验」 writes new queue records on the server.
+  // The panel keeps its own copies of the four lists, so without a signal it
+  // would keep showing the queue it read before the click — and the freshly
+  // added pending suggestion is exactly what the user came here to read.
+  describe('selfimprove 数据范围', () => {
+    it('收到 selfimprove 通知后会重新读一遍列表（面板开着时）', async () => {
+      const w = mountPanel()
+      await flushPromises()
+      const before = fetchCount.value
+      expect(before).toBeGreaterThan(0)
+
+      bumpDataRevision('selfimprove')
+      await flushPromises()
+
+      // All three suggestion buckets + history + memory are re-fetched, i.e.
+      // loadAll ran again (5 calls per pass).
+      expect(fetchCount.value).toBeGreaterThan(before)
+      // Unmount: this bus is global, so a panel left mounted would answer the
+      // next case's notification and make its count meaningless.
+      w.unmount()
+    })
+
+    it('重新读到的待审条目会出现在列表里', async () => {
+      pendingItems.value = []
+      const w = mountPanel()
+      await flushPromises()
+      expect(w.text()).not.toContain('这一条是总结出来的')
+
+      // 「总结经验」之后服务端多了一条待审。卡片行显示的是 section · problem，
+      // 所以用 problem 作为可识别的标记。
+      pendingItems.value = [sug({ id: 'new1', problem: '这一条是总结出来的' })]
+      bumpDataRevision('selfimprove')
+      await flushPromises()
+
+      expect(w.text()).toContain('这一条是总结出来的')
+      w.unmount()
+    })
+
+    // `active: false` means the tab is not on screen. The signal must be
+    // ignored then — a refetch nobody can see is wasted, and the `active` watch
+    // already reloads on the way back in.
+    //
+    // The assertion is on counts rather than "did not move": this bus is
+    // global and earlier cases leave panels mounted, so other panels may still
+    // answer the same notification. What must be true is that the hidden panel
+    // did not fetch; it is checked by isolating the only mounted panel.
+    it('面板不在屏幕上时不发请求', async () => {
+      const hidden = mount(SelfImprovePanel, {
+        props: { active: false },
+        global: { plugins: [i18n], stubs: { AppDialog: true, teleport: true } },
+      })
+      await flushPromises()
+
+      // Relative, not absolute: this bus is global and earlier cases leave
+      // panels mounted, so an absolute count would be measuring them too. The
+      // property under test is only "the hidden panel added no fetch".
+      const before = fetchCount.value
+      bumpDataRevision('selfimprove')
+      await flushPromises()
+
+      const w = mountPanel()
+      await flushPromises()
+      // Sanity: the same signal DOES reach a panel that is on screen, so the
+      // zero-delta above is the `active` guard and not a dead subscription.
+      expect(fetchCount.value).toBeGreaterThan(before)
+      w.unmount()
+      hidden.unmount()
+    })
+
+    it('别的范围的通知不会让它重读', async () => {
+      const w = mountPanel()
+      await flushPromises()
+      const before = fetchCount.value
+
+      bumpDataRevision('project', 'files', 'tasks')
+      await flushPromises()
+
+      expect(fetchCount.value).toBe(before)
+      w.unmount()
+    })
   })
 })

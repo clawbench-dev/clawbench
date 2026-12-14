@@ -689,6 +689,7 @@ import MemoryHistoryDialog from './MemoryHistoryDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
@@ -1258,6 +1259,18 @@ watch(
     if (props.active !== false) loadForCurrent()
   },
 )
+
+// "总结经验" in the chat Action Bar turns one conversation into queue records
+// on the server. The panel holds its own copies of the four lists, so without
+// this it keeps showing the queue it read before the click — and the freshly
+// added pending suggestion is exactly what the user came here to look at.
+//
+// Only while the panel is on screen: a refetch nobody can see is wasted, and
+// the `active` watch above already covers re-entry (it reloads on the way in).
+useDataRefresh(['selfimprove'], () => {
+  if (props.active === false) return
+  void loadAll(true)
+})
 
 onMounted(() => {
   if (props.active === undefined) loadForCurrent()

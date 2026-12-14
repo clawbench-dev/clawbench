@@ -17,6 +17,7 @@
 import { computed, readonly, ref } from 'vue'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import { bumpDataRevision } from '@/composables/useDataRevision'
 import type {
   ApplyResult,
   DecisionKind,
@@ -338,6 +339,12 @@ export async function runNow(): Promise<RunNowResult> {
  * pass produced. The badge is refreshed before resolving, because the count
  * changing is the only visible sign that anything happened.
  *
+ * It also bumps the `selfimprove` data scope: the panel keeps its own copy of
+ * the four lists, so a badge refresh alone leaves an open panel showing the
+ * old queue — and the new suggestion is exactly what the user went there to
+ * read. The panel subscribes to that scope and refetches only while it is on
+ * screen.
+ *
  * Failures arrive as a `msgKey` on the error (the server localises its `error`
  * field too, but its Accept-Language is not necessarily the interface locale) —
  * the caller maps the key to its own copy. See the chat input bar's
@@ -350,6 +357,9 @@ export async function summarizeSession(sessionId: string): Promise<SessionSummar
     { timeoutMs: SESSION_SUMMARY_TIMEOUT_MS },
   )
   await refreshStatus()
+  // After the status refresh: the panel's own refetch also reads status first,
+  // so bumping second keeps that read from racing this one.
+  bumpDataRevision('selfimprove')
   return {
     suggestions: result?.suggestions ?? 0,
     skills: result?.skills ?? 0,
