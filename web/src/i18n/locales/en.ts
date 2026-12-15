@@ -3433,6 +3433,9 @@ export default {
     // Collapsed toolbar: translate the selection into the UI's own language.
     translate: 'Translate',
     translateHint: 'Translate the selection into the interface language',
+    // Shown while the model works (the panel is reserved before the reply
+    // arrives, so pressing Translate visibly does something).
+    translating: 'Translating…',
     translateFailed: 'Translation failed. Try again in a moment.',
     // Inspect mode: the pointer always lands on the innermost element, so
     // quoting a card's shell needs a way up.

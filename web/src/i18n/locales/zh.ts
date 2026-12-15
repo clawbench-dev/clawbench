@@ -3436,6 +3436,9 @@ export default {
     // Collapsed toolbar: translate the selection into the UI's own language.
     translate: '翻译',
     translateHint: '把选中的文字翻译成界面语言',
+    // Shown while the model works (the panel is reserved before the reply
+    // arrives, so pressing 翻译 visibly does something).
+    translating: '翻译中…',
     translateFailed: '翻译失败，请稍后重试',
     // 检查元素模式：指针永远落在最里层元素上，引用整张卡片的外壳需要往上选。
     selectParent: '选父级',
