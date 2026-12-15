@@ -126,6 +126,21 @@ describe('project history split view', () => {
     expect(css).toMatch(/\.is-project-mode\.no-diff-selected \.ghs-files\s*\{[^}]*flex:\s*1 1 auto/)
   })
 
+  it('does not reserve the window-control corner inside the in-panel split', () => {
+    // Regression (reported with a screenshot): the wide-screen window controls
+    // are overlaid at the RIGHT EDGE of the left column, so on the two-pane
+    // history page they land over the DIFF pane's header. The shared rule
+    // (`.col-left--chrome .tab-panel .drilldown-header`) reserves their width
+    // on EVERY drilldown header, which made the file-list header stop ~54dp
+    // short of the divider — the buttons sat away from the edge with a strip
+    // of bare header to their right.
+    const css = stripComments(src)
+    const rule = css.match(/\.ghs-files\s*>\s*\.drilldown-header\s*\{([^}]*)\}/)
+    expect(rule, 'the file-list header must reclaim its right edge').not.toBeNull()
+    expect(rule![1]).toMatch(/padding-right:\s*var\(--panel-header-pad-x\)/)
+    expect(rule![1], 'no control reservation may survive here').not.toMatch(/52|53/)
+  })
+
   it('uses the shared draggable divider between the panes', () => {
     // Same SplitDivider the file manager / mail split uses — one drag feel,
     // hit area and hover highlight across the app.

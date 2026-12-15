@@ -937,6 +937,22 @@ onMounted(async () => {
   min-width: 0;
 }
 
+/* The file-list pane of the in-panel split must NOT reserve the wide-screen
+   window-control corner.
+
+   `.col-left--chrome .tab-panel .drilldown-header` (css/components.css)
+   reserves two control widths on the right of EVERY drilldown header, because
+   App.vue overlays the minimise/maximise cluster on the panel's own header.
+   That cluster sits at the RIGHT EDGE of the left column, so on this page it
+   lands over the diff pane's header (`.ghs-diff`) — the file list's header
+   (`.ghs-files`) is one column to the left of it and gets no controls at all.
+   Without this override its buttons stopped ~54dp short of the divider and
+   left a strip of bare header where the eye expects them flush against the
+   edge (reported with a screenshot: the arrow pointed at exactly that gap). */
+.ghs-files > .drilldown-header {
+  padding-right: var(--panel-header-pad-x);
+}
+
 /* Narrow / file mode: exactly one pane visible, the original drill-down. */
 .git-history-detail.show-files .ghs-diff,
 .git-history-detail.show-diff .ghs-files {
