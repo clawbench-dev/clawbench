@@ -545,6 +545,32 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 （设置页里「SettingsItem + 自定义块」混排的卡片实测如此）。正解：容器 `padding: <纵> 0`，由各自定义块
 自己写 `padding: 0 var(--space-7)` 对齐到同一 16px。`WallpaperSetting` 是同一范式。
 
+#### `cardBody` 组件必须自己带 16dp 左右内边距
+
+`.settings-card__body` 的横向内边距**刻意是 0**（好让 `SettingsItem` 行铺满卡片、由行自己内缩）。
+所以放在卡片里的**整块手写内容**（`settingsFieldMap` 的 `cardBody`：模型提供商 / MCP / 技能 /
+知识库 / 辅助模型 / 工具…）必须自己在根规则上写那一层：
+
+```css
+.mcp-setting {
+  padding: var(--space-6) var(--space-7);   /* 与 SettingsItem 行的 16dp 对齐 */
+}
+```
+
+**忘了写的那一个，正文就顶着卡片左右边缘**——和同页别的东西差 16dp。这个毛病反复出现
+（HelperModelSetting、ToolsTranslateSetting、ToolsScreenshotSetting、ProjectsSetting、
+SkillsDiscoveredSetting 先后中招，「辅助模型」是最近一次），根因是**留白靠"记得写"而不是靠结构**。
+
+三条出口，任选其一，守卫都认：
+1. 根元素自己内缩（绝大多数页面的写法）；
+2. 根元素不内缩，但**每个直接子元素**都内缩（搬成行的页面，如 `WallpaperSetting`）；
+3. 第一层是列表容器（自身 0），内缩落在**每个行**上（`ProjectsSetting` 的 `.projects-row`、
+   `SkillsDiscoveredSetting` 的 `.skills-item`）。
+
+守卫：`web/src/components/settings/__tests__/settingsCardInset.css.test.ts`。它**从字段表里扫出
+cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直接红。同一个测试还钉住「卡片层不得
+再给 `.settings-card__body > *` 加横向内边距」——留白只能存在一份，两层都写就是 32dp。
+
 ### 设置里长清单限高、内部滚动（`.settings-scroll-list`）
 
 设置卡片里可能很长的一串可勾选条目（智能体的技能清单、MCP 勾选清单、已发现的全局技能/MCP）要放进共享的 `.settings-scroll-list`：**高度封顶、内部滚动**。卡片自己的标题、计数、搜索框、模式选择固定在清单上方，不跟着滚。
@@ -980,6 +1006,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/settingsHeaderAlignment.css.test.ts` | 设置页头部对齐 |
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
+| `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
 | `utils/__tests__/codeHighlightStyle.test.ts` | CodeMirror 语法高亮映射全局唯一（不得在组件里重复 `HighlightStyle.define`）、颜色必须来自 CSS 变量 |
 | `components/__tests__/wideDockIconSize.css.test.ts` | 宽屏 dock 图标尺寸 |

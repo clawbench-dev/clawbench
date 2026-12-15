@@ -218,15 +218,17 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 智能体 (5): 身份, 智能体, 技能, MCP, 辅助模型(新增).
-    // 模型 (5): 模型提供商, 文本嵌入, 语音朗读, 语音识别, 声纹.
+    // 智能体 (4): 身份, 智能体, 技能, MCP.
+    // 模型 (6): 模型提供商, 辅助模型, 文本嵌入, 语音朗读, 语音识别, 声纹.
+    //   辅助模型排在模型提供商下面：这一页选的是「用哪个模型」，和提供商是
+    //   同一件事的两步；它以前在智能体组里，读起来像智能体的设置。
     // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送, 用量监控 and 自我提升 (features with a page but no dock entry).
     // 系统 (4): 工具(新增), 调试, 安全, 关于. The 客户端 page is omitted here
     // because this suite runs in a plain browser (no native shell), where every
     // row on that page is hidden — it would lead to an empty page.
-    expect(perCard).toEqual([2, 5, 5, 22, 4])
+    expect(perCard).toEqual([2, 4, 6, 22, 4])
     expect(perCard.reduce((a, b) => a + b, 0)).toBe(38)
   })
 
@@ -265,9 +267,9 @@ describe('SettingsIndex', () => {
       // 项目与外观
       'project', 'appearance',
       // 智能体
-      'identity', 'agents', 'skills', 'mcp', 'helperModel',
-      // 模型
-      'providers', 'embedding', 'tts', 'stt', 'voiceprint',
+      'identity', 'agents', 'skills', 'mcp',
+      // 模型（辅助模型紧跟模型提供商）
+      'providers', 'helperModel', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
       'terminal', 'stats', 'mail', 'kb', 'selfimprove', 'meeting', 'share',

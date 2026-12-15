@@ -219,6 +219,11 @@ async function clearAll() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  /* 这一块是设置卡片的内容（settingsFieldMap 的 cardBody）。卡片自身不给内边距
+     （`.settings-card__body` 刻意是 0，好让 SettingsItem 行铺满卡片），所以
+     整块内容的左右留白由这里给 —— 和同页的 SettingsItem 行对齐在同一个 16dp。
+     忘了这句的后果就是条目顶着卡片左右边缘、和别的设置页对不齐。 */
+  padding: var(--space-6) var(--space-7);
 }
 .helper-hint {
   margin: 0;

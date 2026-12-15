@@ -109,6 +109,8 @@ async function onPicked(payload: { providerId: number | null; model: string }) {
 .tools-translate {
   display: flex;
   flex-direction: column;
+  /* 卡片内容块：留白见 HelperModelSetting 同款说明（卡片自身不给内边距）。 */
+  padding: var(--space-6) var(--space-7);
 }
 .tools-translate-row {
   display: flex;
