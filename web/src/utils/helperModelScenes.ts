@@ -1,5 +1,5 @@
 /**
- * 辅助模型的 10 个场景（前端清单）。
+ * 辅助模型的 9 个场景（前端清单）。
  *
  * 与后端 internal/model/summary_task.go 的 summaryTasks 一一对应：id 是配置键
  * （helper_model.tasks.<id>），label/hint 是页面上那一行的中英文案。
@@ -25,6 +25,5 @@ export const HELPER_MODEL_SCENES: HelperModelScene[] = [
   { id: 'meeting_minutes', labelKey: 'settings.items.helperSceneMeetingMinutes', hintKey: 'settings.items.helperSceneMeetingMinutesDesc' },
   { id: 'meeting_title', labelKey: 'settings.items.helperSceneMeetingTitle', hintKey: 'settings.items.helperSceneMeetingTitleDesc' },
   { id: 'stt_enhance', labelKey: 'settings.items.helperSceneSttEnhance', hintKey: 'settings.items.helperSceneSttEnhanceDesc' },
-  { id: 'text_translate', labelKey: 'settings.items.helperSceneTextTranslate', hintKey: 'settings.items.helperSceneTextTranslateDesc' },
-  { id: 'mail_translate', labelKey: 'settings.items.helperSceneMailTranslate', hintKey: 'settings.items.helperSceneMailTranslateDesc' },
+  { id: 'translate', labelKey: 'settings.items.helperSceneTranslate', hintKey: 'settings.items.helperSceneTranslateDesc' },
 ]

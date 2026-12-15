@@ -2399,7 +2399,7 @@ func hasPatchableDescendant(path string) bool {
 			return true
 		}
 	}
-	// helper_model.tasks 下面的路径是动态的（10 个场景 × 2 字段），不在上面
+	// helper_model.tasks 下面的路径是动态的（9 个场景 × 2 字段），不在上面
 	// 任何一张静态表里。不认它，`{"helper_model":{"tasks":{...}}}` 会先被判成
 	// "不允许的子树"——每次保存场景模型都是 400。
 	if helperModelTasksHasPatchableDescendant(prefix) {

@@ -1,6 +1,7 @@
 <template>
-  <!-- 工具 / 翻译：文本翻译和邮件翻译各自的模型。两个场景同属「翻译」这件事，
-       但分开配 —— 一个翻 issue/PR/表格，一个翻邮件正文，对模型的挑剔程度不同。 -->
+  <!-- 工具 / 翻译：一个模型，文本（议题/合并请求/表格/网页预览）、邮件正文、
+       PDF 译文都用它。不拆成两个 —— 它们要的是同一件事（把一段文字完整换一种
+       语言），拆开只会让用户配两遍、还可能配成两个不一样的。 -->
   <div class="tools-translate">
     <div
       v-for="scene in scenes"
@@ -50,8 +51,8 @@ const { t } = useI18n()
 const { serverConfig, loadConfig } = useSettingsConfig()
 const toast = useToast()
 
-/** 这一页只管翻译这两个场景，其它场景在「辅助模型」那一页。 */
-const scenes = HELPER_MODEL_SCENES.filter((s) => s.id === 'text_translate' || s.id === 'mail_translate')
+/** 这一页只管「翻译」这一个场景，其它场景在「辅助模型」那一页。 */
+const scenes = HELPER_MODEL_SCENES.filter((s) => s.id === 'translate')
 
 const pickerOpen = ref(false)
 const pickerScene = ref<string | null>(null)

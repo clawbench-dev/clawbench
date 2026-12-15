@@ -195,7 +195,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 ## AI 摘要（共享摘要模型）
 
-语音摘要、推荐回复、会话自动命名等 10 个场景共用「辅助模型」`helper_model` 配置（每个场景也能单独配，见 `helper_model.tasks`）。它不再自带端点与密钥，只保存：
+语音摘要、推荐回复、会话自动命名、翻译等 9 个场景共用「辅助模型」`helper_model` 配置（每个场景也能单独配，见 `helper_model.tasks`）。它不再自带端点与密钥，只保存：
 
 - `helper_model.provider_id`：引用 `providers` 行，**端点、密钥、协议全部取自该行**；
 - `helper_model.model`：模型 id（自由文本，或从该提供商的 `/models` 列表中选择）；

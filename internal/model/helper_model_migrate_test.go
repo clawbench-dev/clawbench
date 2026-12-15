@@ -4,7 +4,7 @@ import "testing"
 
 // TestMigrateLegacyHelperModel covers the one-way rename ai_summary →
 // helper_model. The point is that an install upgrading with a configured
-// 「摘要模型」 keeps it: drop it and all 10 scenes report "no model configured"
+// 「摘要模型」 keeps it: drop it and every scene reports "no model configured"
 // on first boot.
 func TestMigrateLegacyHelperModel(t *testing.T) {
 	raw := map[string]any{

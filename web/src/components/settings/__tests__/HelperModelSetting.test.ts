@@ -76,10 +76,8 @@ const i18n = createI18n({
           helperSceneMeetingTitleDesc: '会议标题',
           helperSceneSttEnhance: '语音识别增强',
           helperSceneSttEnhanceDesc: '增强',
-          helperSceneTextTranslate: '文本翻译',
-          helperSceneTextTranslateDesc: '文本',
-          helperSceneMailTranslate: '邮件翻译',
-          helperSceneMailTranslateDesc: '邮件',
+          helperSceneTranslate: '翻译',
+          helperSceneTranslateDesc: '翻译',
         },
       },
     },
@@ -97,14 +95,14 @@ describe('HelperModelSetting', () => {
     mockPatch.mockResolvedValue({})
   })
 
-  it('lists all 10 scenes, each with its own row', () => {
+  it('lists all 9 scenes, each with its own row', () => {
     const wrapper = mountPage()
     const rows = wrapper.findAll('[data-scene]')
-    expect(rows.length).toBe(10)
+    expect(rows.length).toBe(9)
     expect(rows.map((r) => r.attributes('data-scene'))).toEqual([
       'tts_summary', 'next_step', 'session_title', 'app_ask',
       'meeting_proofread', 'meeting_minutes', 'meeting_title', 'stt_enhance',
-      'text_translate', 'mail_translate',
+      'translate',
     ])
   })
 
@@ -122,7 +120,7 @@ describe('HelperModelSetting', () => {
       },
     }
     const wrapper = mountPage()
-    expect(wrapper.text()).toContain('已单独配 1 / 10')
+    expect(wrapper.text()).toContain('已单独配 1 / 9')
   })
 
   it('writes a scene choice under helper_model.tasks.<scene>', async () => {
@@ -157,7 +155,7 @@ describe('HelperModelSetting', () => {
   })
 
   // 「全部用同一个」= 清掉每个场景自己的配置 —— 所以它发的是一条 clear 指令，
-  // 不是 11 条赋值（那会让每行都显示成"单独配了"）。
+  // 不是给每个场景各发一条赋值（那会让每行都显示成"单独配了"）。
   it('clears every scene with one request when 全部用同一个 is pressed', async () => {
     mockServerConfig.value = {
       helper_model: {

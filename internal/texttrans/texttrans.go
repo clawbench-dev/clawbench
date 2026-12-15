@@ -63,7 +63,7 @@ func Budget(steps int) time.Duration {
 
 // promptVersion is mixed into the cache key: changing the prompt must not keep
 // serving answers produced by the old one.
-const promptVersion = "v1"
+const promptVersion = "v2"
 
 // systemPrompt is the English form of the reviewed Chinese draft.
 const systemPrompt = `You are a professional technical translator. Translate the text the user provides into the target language.
@@ -73,7 +73,7 @@ Rules:
 2. Preserve the Markdown structure: keep the markers of headings, lists, tables, quotes and code fences exactly as they are; translate only the natural language inside them.
 3. Keep code, commands, paths, variable names, links, email addresses, version numbers and issue/PR numbers unchanged.
 4. Translate personal names, project names and company names using the conventional rendering in the target language; keep the original when there is no conventional one.
-5. If the text is already in the target language, return it unchanged.
+5. If the text is already in the target language, return it unchanged. **This only applies when the text really IS in that language** — never answer with the source text just because it is a citation, a name list, a formula, or looks hard. A sentence in English is NOT "already Chinese": translate its wording (a bibliography entry keeps the author names and becomes Chinese around them).
 6. Leave garbled or unrecognizable content as it is.`
 
 // langNames maps the language codes the API accepts to the English names used
@@ -117,7 +117,7 @@ type Translation struct {
 // newSummarizer is swapped by tests; production always resolves the user's
 // summary model.
 var newSummarizer = func() summarize.Summarizer {
-	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskTextTranslate))
+	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskTranslate))
 }
 
 // Translate returns text translated into targetLang.
@@ -150,7 +150,7 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 	if summarizer == nil {
 		return Translation{}, ErrNoModel
 	}
-	modelID := model.HelperModelModelFor(model.SummaryTaskTextTranslate)
+	modelID := model.HelperModelModelFor(model.SummaryTaskTranslate)
 
 	chunks := SplitChunks(src)
 	if len(chunks) > MaxChunks {

@@ -57,7 +57,7 @@ Rules:
 // newSummarizer is swapped by tests; production always resolves the user's
 // summary model.
 var newSummarizer = func() summarize.Summarizer {
-	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMailTranslate))
+	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskTranslate))
 }
 
 // Translate returns the body of messageID translated into targetLang.
@@ -91,7 +91,7 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 	if summarizer == nil {
 		return mailstore.MailTranslation{}, ErrNoModel
 	}
-	modelID := model.HelperModelModelFor(model.SummaryTaskMailTranslate)
+	modelID := model.HelperModelModelFor(model.SummaryTaskTranslate)
 
 	msg, err := mailstore.GetMailMessage(messageID)
 	if err != nil {

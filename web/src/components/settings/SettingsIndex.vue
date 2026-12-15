@@ -181,7 +181,7 @@ const groupDefs = [
       { id: 'agents', icon: Bot },
       { id: 'skills', icon: Wand2 },
       { id: 'mcp', icon: Plug },
-      // 辅助模型：给"小模型干的活"选模型（通用辅助模型 + 10 个场景）。
+      // 辅助模型：给"小模型干的活"选模型（通用辅助模型 + 9 个场景）。
       // 放在智能体这一组，因为它配的是"谁来做这些活"，和智能体、技能同类。
       { id: 'helperModel', icon: Sparkles },
     ],

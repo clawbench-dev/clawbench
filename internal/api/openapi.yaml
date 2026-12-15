@@ -2405,10 +2405,11 @@ paths:
 
         `helper_model.tasks` 是**每个场景各自的模型**，键是场景名，值是一组
         `provider_id` / `model`。只有「自己配过」的场景会出现在这里：没配的场景
-        跟随 `helper_model.provider_id` / `.model`（通用辅助模型）。场景共 10 个：
+        跟随 `helper_model.provider_id` / `.model`（通用辅助模型）。场景共 9 个：
         `tts_summary`、`next_step`、`session_title`、`app_ask`、`meeting_proofread`、
-        `meeting_minutes`、`meeting_title`、`stt_enhance`、`text_translate`、
-        `mail_translate`。
+        `meeting_minutes`、`meeting_title`、`stt_enhance`、`translate`。
+        `translate` 一个场景管全部翻译：文本（议题 / 合并请求 / 表格 / 网页预览）、
+        邮件正文、PDF 译文都用它，不分开配。
 
         `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /

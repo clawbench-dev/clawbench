@@ -135,7 +135,7 @@ func TranslateMarkup(ctx context.Context, htmlBody, targetLang string, refresh b
 	if s == nil {
 		return "", ErrNoModel
 	}
-	modelID := model.HelperModelModelFor(model.SummaryTaskTextTranslate)
+	modelID := model.HelperModelModelFor(model.SummaryTaskTranslate)
 	callCtx, cancel := context.WithTimeout(ctx, Budget(utf8.RuneCountInString(htmlBody)/fragmentBatchRunes+1))
 	defer cancel()
 
@@ -192,7 +192,7 @@ func TranslateFragments(ctx context.Context, fragments []string, targetLang stri
 	if s == nil {
 		return nil, ErrNoModel
 	}
-	modelID := model.HelperModelModelFor(model.SummaryTaskTextTranslate)
+	modelID := model.HelperModelModelFor(model.SummaryTaskTranslate)
 	callCtx, cancel := context.WithTimeout(ctx, Budget(len(misses)/fragmentBatchCount+1))
 	defer cancel()
 

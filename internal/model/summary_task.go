@@ -36,11 +36,11 @@ const (
 	// SummaryTaskSTTEnhance feeds context (names, jargon, project files) to the
 	// speech recognizer.
 	SummaryTaskSTTEnhance SummaryTask = "stt_enhance"
-	// SummaryTaskTextTranslate translates issue/PR bodies, table cells and HTML
-	// previews.
-	SummaryTaskTextTranslate SummaryTask = "text_translate"
-	// SummaryTaskMailTranslate translates an email body.
-	SummaryTaskMailTranslate SummaryTask = "mail_translate"
+	// SummaryTaskTranslate 翻译：文本（议题/合并请求/表格/网页预览）、邮件正文、
+	// PDF 译文走同一个配置。它们要的东西是一回事 —— 把一段文字完整换一种语言，
+	// 而且输出不许截断 —— 所以不给它们各配一个模型，免得用户要配两遍、还可能
+	// 配成两个不一样的。
+	SummaryTaskTranslate SummaryTask = "translate"
 )
 
 // SummaryTaskMeta is one row of the scene table: its id, and nothing else.
@@ -64,8 +64,7 @@ var summaryTasks = []SummaryTaskMeta{
 	{ID: SummaryTaskMeetingMinutes},
 	{ID: SummaryTaskMeetingTitle},
 	{ID: SummaryTaskSTTEnhance},
-	{ID: SummaryTaskTextTranslate},
-	{ID: SummaryTaskMailTranslate},
+	{ID: SummaryTaskTranslate},
 }
 
 // SummaryTaskOrder returns the task metadata in display order. Callers must not
