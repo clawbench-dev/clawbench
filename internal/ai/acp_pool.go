@@ -2478,6 +2478,28 @@ func (c *ACPConn) MemberToolCallID(memberName string) string {
 	return c.memberToolCallIDs[memberName]
 }
 
+// MemberNameForToolCallID is the reverse join: the team member whose Agent
+// spawn frame used this tool-call id, or "" when the id is not a member spawn
+// card. Guarded by stateMu (leaf lock).
+//
+// Needed because a member frame does not always carry the member name: a
+// resumed session's replayed frames can keep the parent link while losing the
+// `memberEvent` key. Without the name the frontend cannot fold the frame into
+// the member's group and renders it flat in the lead's timeline.
+func (c *ACPConn) MemberNameForToolCallID(toolCallID string) string {
+	if toolCallID == "" {
+		return ""
+	}
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	for name, id := range c.memberToolCallIDs {
+		if id == toolCallID {
+			return name
+		}
+	}
+	return ""
+}
+
 // SetCachedUsageState caches the usage state from a usage_update event.
 // Called from the SDK notification goroutine — uses stateMu, never c.mu.
 func (c *ACPConn) SetCachedUsageState(state *UsageState) {

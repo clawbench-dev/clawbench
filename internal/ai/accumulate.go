@@ -83,6 +83,13 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 		// Coalesce incremental content deltas into the most recent text block.
 		if idx, found := findLastBlockOfType("text", parent); found {
 			(*blocks)[idx].Text += event.Content
+			// Late member attribution, same rule as the tool_use branch below: a
+			// member's text can open its block on a frame that lost the member
+			// name (resumed session replay) and only a LATER delta of the same
+			// block carries it. Without this the block kept the empty attribution
+			// it was born with, so the frontend could not fold it into the
+			// member's group and rendered it flat in the lead's timeline.
+			fillMemberAttribution(&(*blocks)[idx], event.MemberName, event.MemberColor)
 		} else {
 			*blocks = append(*blocks, model.ContentBlock{
 				Type:             "text",
@@ -112,6 +119,8 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			// Same block: report its identity so the caller stamps every delta
 			// of this block with it.
 			(*blocks)[idx].Text += event.Content
+			// Late member attribution, same rule as the tool_use branch below.
+			fillMemberAttribution(&(*blocks)[idx], event.MemberName, event.MemberColor)
 			return (*blocks)[idx].ThinkID
 		}
 		// Nothing to merge into, so this delta would OPEN a block — and a
@@ -221,12 +230,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 				// attribution it was created with and the frontend falls back to
 				// displaying "general-purpose" instead of the member's name.
 				// Only fill an empty value — a block's member never changes.
-				if (*blocks)[i].MemberName == "" && event.MemberName != "" {
-					(*blocks)[i].MemberName = event.MemberName
-				}
-				if (*blocks)[i].MemberColor == "" && event.MemberColor != "" {
-					(*blocks)[i].MemberColor = event.MemberColor
-				}
+				fillMemberAttribution(&(*blocks)[i], event.MemberName, event.MemberColor)
 				// Same late-arrival rule for the PARENT LINK, and for the same
 				// reason: a sub-agent's / team member's first frame can reach us
 				// before the join that resolves which Agent call spawned it.
@@ -313,12 +317,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 					}
 					// Same late-attribution rule as the tool_use branch: a member's
 					// tool call can complete before any frame repeats its name.
-					if (*blocks)[i].MemberName == "" && event.MemberName != "" {
-						(*blocks)[i].MemberName = event.MemberName
-					}
-					if (*blocks)[i].MemberColor == "" && event.MemberColor != "" {
-						(*blocks)[i].MemberColor = event.MemberColor
-					}
+					fillMemberAttribution(&(*blocks)[i], event.MemberName, event.MemberColor)
 					// Same late-arrival rule as the tool_use branch: a tool can
 					// RESULT before the frame that resolves its parent link, in
 					// which case filling only at creation left the block parentless
@@ -369,6 +368,21 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 		})
 	}
 	return ""
+}
+
+// fillMemberAttribution adopts a late-arriving Agent Team attribution onto an
+// existing block. Empty fields are filled; a known value is never overwritten
+// (a block's member never changes, and frames for different members interleave).
+func fillMemberAttribution(b *model.ContentBlock, member, color string) {
+	if b == nil {
+		return
+	}
+	if b.MemberName == "" && member != "" {
+		b.MemberName = member
+	}
+	if b.MemberColor == "" && color != "" {
+		b.MemberColor = color
+	}
 }
 
 // closeOpenThinking marks every still-open thinking block of `parent` as done

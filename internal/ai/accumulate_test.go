@@ -1448,3 +1448,67 @@ func TestAccumulateBlock_OrdinarySubagentLinkFromFirstFrame(t *testing.T) {
 	assert.Equal(t, "call_parent", blocks[0].ParentToolCallID)
 	assert.Empty(t, blocks[0].MemberName, "an ordinary sub-agent carries no member attribution")
 }
+
+// ---------------------------------------------------------------------------
+// Late member attribution on text / thinking blocks
+//
+// A member's TEXT block can open on a frame that lost the member name (a
+// resumed session's replayed frames keep the parent link but drop the
+// `memberEvent` key) and only a later delta of the same block carries it. The
+// tool_use branch already filled the attribution in that case; text and
+// thinking did not, so those blocks kept the empty attribution they were born
+// with. The frontend's member grouping keys on the name, so the block rendered
+// flat in the lead's timeline — 36 such text blocks in one real message
+// (87906), one per member narration line.
+// ---------------------------------------------------------------------------
+
+func TestAccumulateBlock_ContentLateMemberAttribution(t *testing.T) {
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{Type: "content", Content: "接下来修改 ", ParentToolCallID: "call_agent"})
+	require.Len(t, blocks, 1)
+	require.Empty(t, blocks[0].MemberName)
+
+	// A later delta of the SAME block carries the member.
+	AccumulateBlock(&blocks, StreamEvent{
+		Type:             "content",
+		Content:          "store.ts。",
+		ParentToolCallID: "call_agent",
+		MemberName:       "alpha",
+		MemberColor:      "blue",
+	})
+
+	require.Len(t, blocks, 1, "must append to the same block, not open a second one")
+	assert.Equal(t, "接下来修改 store.ts。", blocks[0].Text)
+	assert.Equal(t, "alpha", blocks[0].MemberName)
+	assert.Equal(t, "blue", blocks[0].MemberColor)
+}
+
+func TestAccumulateBlock_ThinkingLateMemberAttribution(t *testing.T) {
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{Type: "thinking", Content: "reasoning", ParentToolCallID: "call_agent"})
+	require.Len(t, blocks, 1)
+	require.Empty(t, blocks[0].MemberName)
+
+	AccumulateBlock(&blocks, StreamEvent{
+		Type:             "thinking",
+		Content:          " more",
+		ParentToolCallID: "call_agent",
+		MemberName:       "alpha",
+		MemberColor:      "blue",
+	})
+
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "reasoning more", blocks[0].Text)
+	assert.Equal(t, "alpha", blocks[0].MemberName)
+	assert.Equal(t, "blue", blocks[0].MemberColor)
+}
+
+func TestAccumulateBlock_ContentMemberAttributionIsNotOverwritten(t *testing.T) {
+	// Same rule as the tool branch: a known member never changes.
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{Type: "content", Content: "a", MemberName: "alpha", MemberColor: "blue"})
+	AccumulateBlock(&blocks, StreamEvent{Type: "content", Content: "b", MemberName: "beta", MemberColor: "green"})
+	require.Len(t, blocks, 1)
+	assert.Equal(t, "alpha", blocks[0].MemberName)
+	assert.Equal(t, "blue", blocks[0].MemberColor)
+}

@@ -53,6 +53,15 @@ func FrameAttribution(conn *ai.ACPConn, meta map[string]any) *ai.FrameAttributio
 	if parent == "" && name != "" && conn != nil {
 		parent = conn.MemberToolCallID(name)
 	}
+	// Reverse join: a resumed session's replayed member frames can keep the
+	// parent link while losing `memberEvent`, leaving the block attributed to
+	// the right Agent card but with NO member name. The frontend's member
+	// grouping keys on the name, so such a block rendered flat in the lead's
+	// timeline (36 text blocks in one real message). The link is the id of the
+	// member's own spawn card, so it identifies the member just as well.
+	if name == "" && parent != "" && conn != nil {
+		name = conn.MemberNameForToolCallID(parent)
+	}
 	color := ""
 	if name != "" && conn != nil {
 		if state := conn.GetCachedTeamState(); state != nil {

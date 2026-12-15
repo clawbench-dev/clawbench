@@ -1399,8 +1399,8 @@ function childBlocksOf(agentToolId: string | undefined): any[] {
 // and survives both failures. Resolvable member content keeps using the real
 // Agent card, so a healthy message is unchanged.
 
-/** True when this block is member content whose real parent is not rendered in
- *  this message — i.e. it belongs to a member fallback group.
+/** True when this block belongs under a parent that is not rendered in this
+ *  message — i.e. it belongs to a member fallback group.
  *
  *  Top-level instances only. A nested instance renders ONE group's children,
  *  where the parent link is intentionally absent from the local array (the
@@ -1409,8 +1409,6 @@ function childBlocksOf(agentToolId: string | undefined): any[] {
  *  sub-agent children into a bogus member group. */
 function needsMemberFallback(block: any): boolean {
   if (props.nested) return false
-  const name = block?.member_name
-  if (!name) return false
   // A block that HOSTS other blocks is an Agent card, not member content — even
   // though it now carries the member name (the backend attributes the spawn
   // frame to its member so the card can be titled and coloured). Folding it
@@ -1420,6 +1418,20 @@ function needsMemberFallback(block: any): boolean {
   const pid = block?.parent_tool_call_id
   return !pid || !currentBlockIds.value.has(pid)
 }
+
+/** Member name per parent tool-call id, learned from the sibling blocks that do
+ *  carry one. A resumed session's replayed member frames can keep the parent
+ *  link while losing the member name; the link still identifies which member's
+ *  Agent card owns them, so those blocks fold into the same group instead of
+ *  rendering flat in the lead's timeline. */
+const memberNameByParent = computed(() => {
+  const map: Record<string, string> = {}
+  for (const b of props.blocks) {
+    const pid = b?.parent_tool_call_id
+    if (pid && b?.member_name && !map[pid]) map[pid] = String(b.member_name)
+  }
+  return map
+})
 
 /** Ids of blocks in this array that are the PARENT of some other block — i.e.
  *  Agent cards hosting a timeline. Computed from `props.blocks` so it describes
@@ -1435,7 +1447,10 @@ const hostBlockIds = computed(() => {
 
 /** Member name of the fallback group a block belongs to ('' when none). */
 function memberGroupNameOf(block: any): string {
-  return needsMemberFallback(block) ? String(block.member_name) : ''
+  if (!needsMemberFallback(block)) return ''
+  if (block?.member_name) return String(block.member_name)
+  const pid = block?.parent_tool_call_id
+  return (pid && memberNameByParent.value[pid]) || ''
 }
 
 /** Blocks belonging to a member's fallback group, in stream order. Scoped to
