@@ -221,6 +221,24 @@ describe('SelfImprovePanel', () => {
     expect(tabs[4]).toBe('技能 2')
   })
 
+  it('「记忆」胶囊只数真正生效的条目，归档/合并过的不算', async () => {
+    // The API hands back archived and merged rows too — 「删除」 is an archive,
+    // so they stay stored. They are not injected and the list below the tabs
+    // hides them, so the capsule must hide them as well.
+    memories.value = [
+      mem({ id: 'm1' }),
+      mem({ id: 'm2', status: 'archived', archived_at: '2026-12-18T00:00:00Z' }),
+      mem({ id: 'm3', merged_into: 'mem-1' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.findAll('[role="tab"]')[3].text()).toBe('记忆 1')
+    await tabNext(w, 3)
+    expect(w.find('[data-memory-id="m1"]').exists()).toBe(true)
+    expect(w.find('[data-memory-id="m2"]').exists()).toBe(false)
+    expect(w.find('[data-memory-id="m3"]').exists()).toBe(false)
+  })
+
   it('待审条目渲染技能名与「不确定」badge，fact 默认勾选、guess 不勾', async () => {
     const w = mountPanel()
     await flushPromises()

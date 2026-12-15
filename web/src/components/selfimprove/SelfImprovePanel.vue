@@ -912,7 +912,11 @@ const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
   { id: 'pending', label: t('selfImprove.tab.pending', { n: counts.value.pending }) },
   { id: 'agreed', label: t('selfImprove.tab.agreed', { n: counts.value.agreed }) },
   { id: 'rejected', label: t('selfImprove.tab.rejected', { n: counts.value.rejected }) },
-  { id: 'memory', label: t('selfImprove.tab.memory', { n: memoryRaw.value.length }) },
+  // Same source as `si-membar__count` below the tabs: archived / merged entries
+  // stay in `memoryRaw` (the API returns them all) but are not injected, so
+  // counting the raw list showed 「记忆 8」 on a tab whose own header said
+  // 「共 0 条生效中的记忆」.
+  { id: 'memory', label: t('selfImprove.tab.memory', { n: memoryList.value.length }) },
   { id: 'skill', label: t('selfImprove.tab.skill', { n: skillList.value.length }) },
 ])
 
