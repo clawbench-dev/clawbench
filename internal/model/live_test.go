@@ -30,3 +30,20 @@ func TestApplyDefaultsLiveTCPPort(t *testing.T) {
 		t.Fatalf("explicit live.tcp_port = %d, want 25000", cfg.Live.TCPPort)
 	}
 }
+
+func TestApplyDefaultsLiveTCPPortNearRangeTop(t *testing.T) {
+	// main + 10 would exceed 65535: clamp to the last usable port instead of
+	// storing an invalid one.
+	cfg := Config{Port: 65530}
+	ApplyDefaults(&cfg, nil)
+	if cfg.Live.TCPPort != 65535 {
+		t.Fatalf("default live.tcp_port at main=65530 = %d, want 65535", cfg.Live.TCPPort)
+	}
+
+	// At the ceiling there is no port left above main: relay disabled.
+	cfg = Config{Port: 65535}
+	ApplyDefaults(&cfg, nil)
+	if cfg.Live.TCPPort != 0 {
+		t.Fatalf("default live.tcp_port at main=65535 = %d, want 0 (disabled)", cfg.Live.TCPPort)
+	}
+}

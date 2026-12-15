@@ -69,6 +69,27 @@ afterEach(() => {
  * meeting must publish at the quality the user chose instead, or the relay path
  * silently stays the worst-looking one.
  */
+describe('openRelay base ICE servers', () => {
+  it('keeps base ICE servers on the fallback UDP attempt, not the TCP relay attempt', async () => {
+    const base = [{ urls: 'stun:stun.example.org' }]
+    lk.connect.mockRejectedValueOnce(new Error('tcp timeout')).mockResolvedValueOnce(undefined)
+    await openRelay('https://relay.example.com', 'tok', {}, {
+      pref: 'tcp',
+      turn: { host: 'relay.example.com', port: 20010, username: 'u', credential: 'p' },
+      baseIceServers: base,
+    })
+    expect(lk.connect.mock.calls[0][2]).toMatchObject({
+      rtcConfig: {
+        iceServers: [{ urls: ['turn:relay.example.com:20010?transport=tcp'], username: 'u', credential: 'p' }],
+        iceTransportPolicy: 'relay',
+      },
+    })
+    expect(lk.connect.mock.calls[1][2]).toMatchObject({
+      rtcConfig: { iceServers: base, iceTransportPolicy: 'all' },
+    })
+  })
+})
+
 describe('relayPublishDefaults', () => {
   it('publishes the screen at the chosen quality', () => {
     localStorage.setItem(SETTINGS_KEY_PREFIX + 'liveScreenBitrate', JSON.stringify('8'))

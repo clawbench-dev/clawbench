@@ -135,8 +135,12 @@ type Room struct {
 	// publisherReserved is set between ReservePublisher and AttachPublisher.
 	// Distinct from `publisher != nil` so viewers never see a phantom publisher.
 	publisherReserved bool
-	viewers           map[string]*Viewer
-	nextID            int
+	// reservedAt is when the current reservation was taken; Idle lets a
+	// reservation survive only reservedGrace, so an abandoned upgrade cannot
+	// hold the room open for the whole idle timeout.
+	reservedAt time.Time
+	viewers    map[string]*Viewer
+	nextID     int
 
 	// talkEnabled is the room-level switch. Per-viewer grants are on Viewer.
 	talkEnabled bool
@@ -661,6 +665,7 @@ func (r *Room) ReservePublisher() bool {
 		return false
 	}
 	r.publisherReserved = true
+	r.reservedAt = time.Now()
 	return true
 }
 
@@ -861,6 +866,13 @@ func (r *Room) BroadcastToViewers(msg any, skipID string) {
 	}
 }
 
+// reservedGrace is how long a publisher reservation (ReservePublisher without
+// AttachPublisher afterwards) protects an otherwise empty room from being
+// reaped. It covers the WebSocket handshake; a reservation older than this is
+// an abandoned upgrade that must not keep the room — and with it the meeting
+// relay port — alive for the full idle timeout.
+const reservedGrace = 30 * time.Second
+
 // Idle reports whether the room can be reaped: past the idle timeout with no
 // viewers AND no publisher attached.
 //
@@ -868,10 +880,19 @@ func (r *Room) BroadcastToViewers(msg any, skipID string) {
 // ONGOING share — the publisher may simply have no audience yet. Reaping it would
 // delete a room the publisher is still broadcasting to: the share link would
 // start 404ing while its UI still says "sharing".
+//
+// A reservation is protected only for reservedGrace after it was taken: the
+// socket between ReservePublisher and AttachPublisher is a failed upgrade (or
+// a client that created the room and never connected), and leaving it alive for
+// the whole idle timeout would keep the TCP relay listening with nobody in the
+// meeting.
 func (r *Room) Idle(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.viewers) > 0 || r.publisher != nil {
+		return false
+	}
+	if r.publisherReserved && now.Sub(r.reservedAt) < reservedGrace {
 		return false
 	}
 	return now.Sub(r.lastActive) > r.idleTimeout

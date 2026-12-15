@@ -71,6 +71,13 @@ describe('connectionAttempts', () => {
     expect(connectionAttempts('tcp', null).map((a) => a.label)).toEqual(['udp'])
     expect(connectionAttempts('udp', null).map((a) => a.label)).toEqual(['udp'])
   })
+
+  it('keeps base ICE servers on the UDP attempt', () => {
+    const base = [{ urls: 'stun:stun.example.org' }]
+    const list = connectionAttempts('tcp', TURN, undefined, base)
+    expect(list[0].rtcConfig).toEqual({ iceServers: [turnIceServer(TURN)], iceTransportPolicy: 'relay' })
+    expect(list[1].rtcConfig).toEqual({ iceServers: base, iceTransportPolicy: 'all' })
+  })
 })
 
 describe('transportForAttempt', () => {

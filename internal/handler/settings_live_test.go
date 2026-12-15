@@ -67,3 +67,64 @@ func TestServeConfig_Patch_LiveTCPPortValidation(t *testing.T) {
 		assert.Equal(t, 20010, model.ConfigInstance.Live.TCPPort, "invalid patch must not change the stored port")
 	}
 }
+
+func TestServeConfig_Patch_LiveTCPPortConflicts(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// Main port 20000, SSH tunnel default 20001.
+	model.ConfigInstance = model.Config{Port: 20000, Live: model.LiveConfig{TCPPort: 20010}}
+
+	for _, tc := range []struct {
+		body string
+		msg  string
+	}{
+		{`{"live":{"tcp_port":20000}}`, "main server port"},
+		{`{"live":{"tcp_port":20001}}`, "SSH tunnel port"},
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		withAuthCookie(req, model.SessionToken)
+		w := callHandler(ServeConfig, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, tc.body)
+		assert.Contains(t, w.Body.String(), tc.msg, tc.body)
+		assert.Equal(t, 20010, model.ConfigInstance.Live.TCPPort, "conflicting patch must not change the stored port")
+	}
+
+	// A custom SSH port is respected too.
+	model.ConfigInstance.PortForward.Port = 2222
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(`{"live":{"tcp_port":2222}}`))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, 20010, model.ConfigInstance.Live.TCPPort)
+}
+
+func TestServeConfig_Patch_LiveSectionMustBeObject(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.ConfigInstance = model.Config{Port: 20000, Live: model.LiveConfig{TCPPort: 20010}}
+
+	// validatePatchValues itself rejects a non-object live section (the HTTP
+	// path already rejects it earlier, in validatePatchFields).
+	for _, raw := range []any{float64(1), "20010", []any{}} {
+		err := validatePatchValues(map[string]any{"live": raw})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "live must be an object")
+	}
+
+	for _, body := range []string{
+		`{"live":1}`,
+		`{"live":"20010"}`,
+		`{"live":[]}`,
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		withAuthCookie(req, model.SessionToken)
+		w := callHandler(ServeConfig, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, body)
+		assert.Equal(t, 20010, model.ConfigInstance.Live.TCPPort, "invalid patch must not change the stored port")
+	}
+}

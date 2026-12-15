@@ -288,7 +288,7 @@ describe('applyEncodeBudget', () => {
       maxFramerate: 30,
       scaleResolutionDownBy: 1,
     })
-    expect(sender.params.degradationPreference).toBe('maintain-resolution')
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
   })
 
   it('switches the degradation preference with the meeting priority', async () => {
@@ -328,6 +328,12 @@ describe('applyEncodeBudget', () => {
     await expect(applyEncodeBudget(null, screenBudget())).resolves.toBe(false)
     await expect(applyEncodeBudget({} as RTCRtpSender, screenBudget())).resolves.toBe(false)
   })
+
+  it('defaults to latency-first when no priority is passed', async () => {
+    const sender = new Sender()
+    await applyEncodeBudget(asSender(sender), screenBudget())
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+  })
 })
 
 describe('budgets from the picture-quality settings', () => {
@@ -359,6 +365,15 @@ describe('budgets from the picture-quality settings', () => {
 })
 
 describe('VideoLoadGovernor', () => {
+  it('defaults to latency-first when no priority is passed', async () => {
+    const sender = new Sender()
+    const governor = new VideoLoadGovernor(false)
+    governor.register('s0', asSender(sender), screenBudget())
+    await vi.waitFor(() => expect(sender.applied).toHaveLength(1))
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+    governor.stop()
+  })
+
   function makeGovernor(senders: Sender[]): { governor: VideoLoadGovernor; keys: string[] } {
     const governor = new VideoLoadGovernor()
     const keys = senders.map((s, i) => {

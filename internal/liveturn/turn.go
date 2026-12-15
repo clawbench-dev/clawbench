@@ -156,7 +156,7 @@ func (s *Server) Start() Status {
 	}
 	base.Running = true
 	s.status = base
-	slog.Info("live TCP relay started", "port", base.Port, "host", base.Host)
+	slog.Info("live TCP relay started", "port", base.Port, "bind_host", s.cfg.Host, "public_host", s.cfg.PublicHost)
 	return s.status
 }
 
@@ -200,6 +200,12 @@ func (s *Server) Issue(meetingToken string) (Credentials, bool) {
 }
 
 func (s *Server) authenticate(username, realm string) ([]byte, bool) {
+	// The realm is fixed: accepting a client-chosen realm would let a caller
+	// pick the credential key derivation input. The TURN spec requires the
+	// server to reject anything other than its configured realm.
+	if realm != Realm {
+		return nil, false
+	}
 	expRaw, token, ok := strings.Cut(username, ":")
 	if !ok || token == "" {
 		return nil, false
@@ -284,17 +290,27 @@ var (
 	defaultServer *Server
 )
 
-// Start replaces the process-wide relay with one configured from cfg.
-func Start(cfg Config) Status {
-	defaultMu.Lock()
-	prev := defaultServer
-	srv := NewServer(cfg)
+// startLocked replaces the process-wide relay with srv, stopping prev first.
+// The caller must hold defaultMu.
+//
+// prev.Stop() and srv.Start() both finish before defaultMu is released: a
+// concurrent Stop()/Ensure()/Start() therefore sees a settled state instead of
+// racing to close a relay another meeting has just bound. Server.Stop only
+// closes the listener and never calls back into this package, so holding
+// defaultMu across it cannot self-deadlock.
+func startLocked(prev, srv *Server) Status {
 	defaultServer = srv
-	defaultMu.Unlock()
 	if prev != nil {
 		prev.Stop()
 	}
 	return srv.Start()
+}
+
+// Start replaces the process-wide relay with one configured from cfg.
+func Start(cfg Config) Status {
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
+	return startLocked(defaultServer, NewServer(cfg))
 }
 
 // Ensure starts the process-wide relay if none is running, and returns the
@@ -303,28 +319,21 @@ func Start(cfg Config) Status {
 // failed start is retried (the port may have been freed since).
 func Ensure(cfg Config) Status {
 	defaultMu.Lock()
+	defer defaultMu.Unlock()
 	if defaultServer != nil {
 		if st := defaultServer.Status(); st.Running {
-			defaultMu.Unlock()
 			return st
 		}
 	}
-	prev := defaultServer
-	srv := NewServer(cfg)
-	defaultServer = srv
-	defaultMu.Unlock()
-	if prev != nil {
-		prev.Stop()
-	}
-	return srv.Start()
+	return startLocked(defaultServer, NewServer(cfg))
 }
 
 // Stop stops the process-wide relay.
 func Stop() {
 	defaultMu.Lock()
+	defer defaultMu.Unlock()
 	srv := defaultServer
 	defaultServer = nil
-	defaultMu.Unlock()
 	if srv != nil {
 		srv.Stop()
 	}

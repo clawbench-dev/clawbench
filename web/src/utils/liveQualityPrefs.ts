@@ -164,6 +164,9 @@ export function androidCaptureOptions(quality: LiveQuality = readLiveQuality()):
 export type MeetingTransportPref = 'tcp' | 'udp'
 export type MeetingPriorityPref = 'latency' | 'quality'
 
+// Single source for the meeting defaults: liveTransport.normalizePriority and
+// liveMediaPolicy's applyEncodeBudget / VideoLoadGovernor defaults all follow
+// this latency-first choice.
 export const MEETING_TRANSPORT_DEFAULTS = {
   transport: 'tcp' as MeetingTransportPref,
   priority: 'latency' as MeetingPriorityPref,

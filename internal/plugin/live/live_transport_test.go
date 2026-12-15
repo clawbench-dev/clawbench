@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -196,4 +197,91 @@ func TestMeetingStartsEvenWhenRelayPortIsBusy(t *testing.T) {
 	st := liveturn.CurrentStatus()
 	assert.False(t, st.Running)
 	assert.NotEmpty(t, st.Error)
+}
+
+func TestMeetingLifecycle_DisabledPortStopsRunningRelay(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+	port := freeTCPPort(t)
+	setLiveTCPPortForTest(t, port)
+
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/relay-off"), map[string]string{
+		"title": "Relay off",
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.True(t, liveturn.CurrentStatus().Running)
+
+	// The user disables the relay (tcp_port 0) while the meeting is running;
+	// the hot-reload reconfigure hook must stop the listener so the port is
+	// not kept exposed.
+	model.ConfigInstance.Live.TCPPort = 0
+	ReconcileLiveTransport()
+	assert.False(t, liveturn.CurrentStatus().Running, "disabling tcp_port must stop the running relay")
+
+	// A new meeting created afterwards gets no relay account and does not
+	// restart the listener.
+	w2 := httptest.NewRecorder()
+	ServeLiveShareManage(w2, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/relay-off2"), map[string]string{
+		"title": "Relay off 2",
+	}))
+	require.Equal(t, http.StatusOK, w2.Code)
+	var resp2 liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
+	assert.Nil(t, resp2.Turn)
+	assert.False(t, liveturn.CurrentStatus().Running)
+}
+
+// Meeting A ending must not close the relay a meeting B concurrently started:
+// both paths share liveTransportMu, so Len()==0 → Stop can never interleave
+// with Ensure for the new room.
+func TestMeetingLifecycle_EndAndCreateRaceKeepsRelay(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+	port := freeTCPPort(t)
+	setLiveTCPPortForTest(t, port)
+
+	// Create meeting A through the handler so the relay is running.
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/race-a"), map[string]string{
+		"title": "A",
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var a liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &a))
+	require.True(t, liveturn.CurrentStatus().Running)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			LiveRegistry.Delete(a.Token)
+			stopLiveTransportIfIdle()
+		}()
+		go func(i int) {
+			defer wg.Done()
+			_, _ = LiveRegistry.Create(projPath("/proj/race-b"), "B")
+			ensureLiveTransport()
+		}(i)
+	}
+	wg.Wait()
+
+	// Whichever order won, a room still exists, so the relay must be up and
+	// able to sign a credential for it (the exact failure was a Running=false
+	// relay with a room present, leaving every later Turn nil).
+	room, err := LiveRegistry.Create(projPath("/proj/race-final"), "final")
+	require.NoError(t, err)
+	ensureLiveTransport()
+	assert.True(t, liveturn.CurrentStatus().Running, "relay must be running while rooms exist")
+	assert.NotNil(t, turnInfoForRoom(room), "rooms must receive relay credentials after the race")
+
+	// Once everything is gone the relay closes again.
+	for _, p := range []string{"/proj/race-b", "/proj/race-final"} {
+		if r := LiveRegistry.FindByProject(p); r != nil {
+			LiveRegistry.Delete(r.Token())
+		}
+	}
+	stopLiveTransportIfIdle()
+	assert.False(t, liveturn.CurrentStatus().Running, "relay must stop once the last room is gone")
 }

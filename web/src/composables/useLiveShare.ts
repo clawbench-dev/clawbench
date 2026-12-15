@@ -134,6 +134,8 @@ const error = ref('')
 const transportPref = ref<TransportPref>('tcp')
 const priorityPref = ref<QualityPriority>('latency')
 const turnInfo = ref<TurnInfo | null>(null)
+/** Base ICE servers for the non-relayed attempt; the create reply has none today. */
+const baseIceServers = ref<RTCIceServer[]>([])
 /** Actual media path of the host's own connection (relay mode; P2P uses viewer rows). */
 const transportStatus = ref<ActualTransport | null>(null)
 
@@ -564,6 +566,7 @@ function resetSession(): void {
   lastRelaySpeakers = []
   transportStatus.value = null
   turnInfo.value = null
+  baseIceServers.value = []
   transportPref.value = 'tcp'
   priorityPref.value = 'latency'
   for (const p of peers.values()) {
@@ -1113,6 +1116,7 @@ async function connectRelay(
       pref: transportPref.value,
       turn: turnInfo.value,
       hostFallback: typeof window !== 'undefined' ? window.location.hostname : '',
+      baseIceServers: baseIceServers.value,
       priority: priorityPref.value,
     },
   )
@@ -1713,6 +1717,7 @@ export function useLiveShare() {
         transport?: string
         priority?: string
         turn?: TurnInfo | null
+        iceServers?: RTCIceServer[]
       }
       if (!data.token) {
         fail('create room returned no token')
@@ -1728,6 +1733,7 @@ export function useLiveShare() {
       transportPref.value = normalizeTransportPref(data.transport)
       priorityPref.value = normalizePriority(data.priority)
       turnInfo.value = data.turn ?? null
+      baseIceServers.value = data.iceServers ?? []
       transportStatus.value = null
       // Build from the server's address list, not window.location.origin: the
       // browser only knows the one address it used, which may not be reachable
@@ -2330,12 +2336,13 @@ export function useLiveShare() {
     }
   }
 
-  /** Attempt list for this room, in order. */
+  /** Attempt list for this room, in order (mirrors liveViewer's connectionAttempts call). */
   function peerAttempts(): AttemptConfig[] {
     return connectionAttempts(
       transportPref.value,
       turnInfo.value,
       typeof window !== 'undefined' ? window.location.hostname : '',
+      baseIceServers.value,
     )
   }
 

@@ -358,7 +358,21 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// Omitted means "main port + 10". An explicit 0 means disabled and must NOT
 	// be overwritten, which is why presence is consulted.
 	if !presence["live.tcp_port"] && cfg.Live.TCPPort == 0 {
-		cfg.Live.TCPPort = cfg.Port + DefaultLiveTCPPortOffset
+		port := cfg.Port + DefaultLiveTCPPortOffset
+		if port > 65535 {
+			// A main port near the top of the range (e.g. 65530) cannot use
+			// "main + 10". Clamp to the last usable port (still above the main
+			// port and below the range ceiling) rather than storing an invalid
+			// port that would make every meeting start with a failed relay
+			// bind. At port 65535 there is no port left above it: disable the
+			// relay (0) so the meeting goes straight to UDP.
+			if cfg.Port < 65535 {
+				port = 65535
+			} else {
+				port = 0
+			}
+		}
+		cfg.Live.TCPPort = port
 	}
 
 	cfg.PortForward.Enabled = true

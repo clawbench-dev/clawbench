@@ -7,6 +7,7 @@
 package live
 
 import (
+	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 )
 
@@ -18,5 +19,8 @@ func Register() {
 		// 会议记录与信令。会议"公开纪要"那条开关属于 share，不在这个前缀下。
 		APIPrefixes: []string{"/api/live-share/"},
 		MountRoutes: MountLiveRoutes,
+		// 热更新：live.tcp_port 改成 0（关闭中转）时立即停掉正在监听的 relay，
+		// 否则旧监听会一直占用端口并继续为中转签发凭据。
+		Reconfigure: func(_ model.Config) { ReconcileLiveTransport() },
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -206,4 +207,88 @@ func TestServerRejectsWrongCredentialThroughTURNListener(t *testing.T) {
 
 	_, err = client.Allocate()
 	assert.Error(t, err, "a wrong password must not get a relay allocation")
+}
+
+func TestAuthenticateRejectsForeignRealm(t *testing.T) {
+	port := freePort(t)
+	s := NewServer(Config{
+		Host:       "127.0.0.1",
+		Port:       port,
+		PublicHost: "meet.example.com",
+		ValidToken: func(tok string) bool { return tok == "meeting-token" },
+	})
+	t.Cleanup(s.Stop)
+	require.True(t, s.Start().Running)
+	cred, ok := s.Issue("meeting-token")
+	require.True(t, ok)
+
+	if _, ok := s.authenticate(cred.Username, Realm); !ok {
+		t.Fatalf("the configured realm must authenticate")
+	}
+	for _, bad := range []string{"", "evil", "ClawBench"} {
+		if _, ok := s.authenticate(cred.Username, bad); ok {
+			t.Fatalf("foreign realm %q must be rejected", bad)
+		}
+	}
+}
+
+// Two callers racing Ensure/Start/Stop must never leave the package pointing at
+// a closed server while Status reports Running, and must not trip the race
+// detector on the shared defaultServer pointer.
+func TestEnsureStartStopConcurrentIsConsistent(t *testing.T) {
+	t.Cleanup(Stop)
+	port := freePort(t)
+	cfg := Config{
+		Host:       "127.0.0.1",
+		Port:       port,
+		ValidToken: func(string) bool { return true },
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				switch i % 3 {
+				case 0:
+					Ensure(cfg)
+				case 1:
+					Start(cfg)
+				default:
+					Stop()
+				}
+				_ = CurrentStatus()
+				_, _ = IssueForMeeting("meeting")
+			}
+		}(i)
+	}
+	time.Sleep(150 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+
+	// Ensure alone must then start exactly one relay that signs credentials.
+	st := Ensure(cfg)
+	require.True(t, st.Running, st.Error)
+	if _, ok := IssueForMeeting("meeting"); !ok {
+		t.Fatal("Issue must succeed on a running relay")
+	}
+	// A second Ensure keeps the same listener (no rebind / address-in-use).
+	st2 := Ensure(cfg)
+	require.True(t, st2.Running, st2.Error)
+	assert.Equal(t, st.Port, st2.Port)
+
+	Stop()
+	if st := CurrentStatus(); st.Running {
+		t.Fatalf("relay still running after Stop: %+v", st)
+	}
+	if _, ok := IssueForMeeting("meeting"); ok {
+		t.Fatal("Issue must fail after Stop")
+	}
 }

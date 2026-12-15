@@ -1146,6 +1146,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 包（会成环），而配置包必须能被 handler 直接引用。
 	pluginconfig.ApplyDefaults(&cfg, presence)
 	model.ConfigInstance = cfg
+	// Close the embedded meeting TCP relay on normal exit (it is started lazily
+	// per meeting; Stop is a no-op when idle).
+	defer liveturn.Stop()
 	// Publish the MCP snapshot before any agent connection can be created:
 	// internal/ai reads the list through an atomic pointer rather than the
 	// mutable ConfigInstance (see model.PublishMCPSnapshot).
@@ -2265,6 +2268,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
+		// Release the embedded meeting TCP relay listener as well: it is
+		// normally bound only while a meeting is in progress, but a restart
+		// while one is running must not leave the port held by the outgoing
+		// process (same reasoning as the SSH port above).
+		liveturn.Stop()
 
 		// 1. Cancel running tasks and all interactive session contexts
 		//    so their executors can finalize. Must happen before the stream waits,

@@ -293,7 +293,7 @@ export function degradationPreferenceFor(priority: QualityPriority): RTCDegradat
 export async function applyEncodeBudget(
   sender: RTCRtpSender | null | undefined,
   budget: VideoEncodeBudget,
-  priority: QualityPriority = 'quality',
+  priority: QualityPriority = 'latency',
 ): Promise<boolean> {
   if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
     return false
@@ -395,7 +395,7 @@ export class VideoLoadGovernor {
   /** True while a sampling round is in flight (see sample()). */
   private sampling = false
 
-  constructor(autoDowngrade = true, priority: QualityPriority = 'quality') {
+  constructor(autoDowngrade = true, priority: QualityPriority = 'latency') {
     this.autoDowngrade = autoDowngrade
     this.priority = priority
   }
