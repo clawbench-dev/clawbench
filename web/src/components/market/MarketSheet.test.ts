@@ -154,7 +154,7 @@ describe('MarketSheet', () => {
     const wrapper = mountSheet({ kind: 'skills', startView: 'sources' })
     await flushPromises()
     const values = wrapper.findAll('[data-new-source-type] option').map((o) => (o.element as HTMLOptionElement).value)
-    expect(values).toEqual(['claude-marketplace'])
+    expect(values).toEqual(['claude-marketplace', 'clawbench-skill-index'])
   })
 
   it('requests the aggregate source by default and the chosen source after a click', async () => {

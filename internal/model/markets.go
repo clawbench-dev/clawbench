@@ -27,7 +27,8 @@ type MarketSource struct {
 	ID   string `yaml:"id"`
 	Name string `yaml:"name"`
 	// Type is one of mcp-registry / skills-sh / claude-marketplace /
-	// clawbench-app-index. It is validated per kind when saved.
+	// clawbench-app-index / clawbench-skill-index. It is validated per kind
+	// when saved.
 	Type string `yaml:"type"`
 	URL  string `yaml:"url"`
 	// Token authenticates against a private source. It is write-only: the API

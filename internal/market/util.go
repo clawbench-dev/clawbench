@@ -91,6 +91,27 @@ func isLoopbackURL(u *url.URL) bool {
 	return u.Scheme == schemeHTTP && (host == "127.0.0.1" || host == "localhost" || host == "::1")
 }
 
+// archiveURLAllowed reports whether a package download URL is acceptable:
+// https anywhere, plain http on loopback, or plain http on the same origin as
+// the source index (a company-hosted market on the intranet).
+func archiveURLAllowed(rawURL, sourceURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" || isLoopbackURL(u) {
+		return true
+	}
+	if u.Scheme != schemeHTTP {
+		return false
+	}
+	s, err := url.Parse(strings.TrimSpace(sourceURL))
+	if err != nil {
+		return false
+	}
+	return s.Scheme == schemeHTTP && strings.EqualFold(s.Host, u.Host)
+}
+
 // attrValue returns an element's attribute value ("" when absent).
 func attrValue(n *html.Node, name string) string {
 	for _, a := range n.Attr {

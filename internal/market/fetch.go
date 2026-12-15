@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -48,6 +49,36 @@ var fetchClient = &http.Client{
 	},
 }
 
+// loopbackTLSClient is used only for https URLs pointing at this machine.
+// A locally hosted market often uses a self-signed certificate (including the
+// Fleet platform's own certificate), and loopback traffic never leaves the
+// host. Non-loopback sources still go through the normal certificate check.
+var loopbackTLSClient = &http.Client{
+	Timeout: fetchTimeout,
+	Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	},
+	CheckRedirect: fetchClient.CheckRedirect,
+}
+
+func marketClientFor(rawURL string, timeout time.Duration) *http.Client {
+	if isLoopbackHTTPS(rawURL) {
+		return &http.Client{Timeout: timeout, Transport: loopbackTLSClient.Transport, CheckRedirect: fetchClient.CheckRedirect}
+	}
+	return &http.Client{Timeout: timeout, CheckRedirect: fetchClient.CheckRedirect}
+}
+
+func isLoopbackHTTPS(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := u.Hostname()
+	return host == loopbackIPv4 || host == "localhost" || host == "::1"
+}
+
+const loopbackIPv4 = "127.0.0.1"
+
 // getBytes fetches url with an optional bearer token and returns the body,
 // capped at max bytes. A body larger than max is an error, not a truncation:
 // a truncated JSON document would fail to parse with a misleading message.
@@ -62,7 +93,11 @@ func getBytes(src Source, url string, maxBytes int64) ([]byte, error) {
 	if src.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+src.Token)
 	}
-	resp, err := fetchClient.Do(req)
+	client := fetchClient
+	if isLoopbackHTTPS(url) {
+		client = loopbackTLSClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, newErr(ErrSource, src.ID, "could not reach %s: %v", hostOf(url), err)
 	}
@@ -125,7 +160,7 @@ func escapePathSegments(p string) string {
 // maxAppBytes; exceeding it aborts rather than truncating, because a
 // truncated archive would fail sha256 anyway.
 func downloadToFile(src Source, rawURL, path string) (sum string, size int64, err error) {
-	client := &http.Client{Timeout: downloadTimeout, CheckRedirect: fetchClient.CheckRedirect}
+	client := marketClientFor(rawURL, downloadTimeout)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return "", 0, newErr(ErrSource, src.ID, "bad archive url %q: %v", rawURL, err)

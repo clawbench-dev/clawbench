@@ -39,6 +39,8 @@ func InstallSkill(req InstallRequest) (*InstallResult, error) {
 			return nil, newErr(ErrConfig, src.ID, "not a skills.sh source")
 		}
 		return installSkillsSh(fetcher, src, req)
+	case TypeSkillIndex:
+		return installSkillIndex(src, req)
 	default:
 		return nil, newErr(ErrConfig, src.ID, "not a skill source")
 	}

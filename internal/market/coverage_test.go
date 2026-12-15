@@ -394,16 +394,16 @@ func TestInstallSkillsShClonesAndCopies(t *testing.T) {
 // TestSmallHelpers pins the pure helpers that shape names, paths and URLs.
 func TestSmallHelpers(t *testing.T) {
 	dir := marketTestEnv(t)
-	if latestLabel(KindSkills, LedgerRow{}, nil) != "" {
+	if latestLabel(KindSkills, Source{Type: TypeSkillsSh}, LedgerRow{}, nil) != "" {
 		t.Fatal("skills have no version label")
 	}
 	lookup := func(string, string) *Detail {
 		return &Detail{Item: Item{Version: "2.0.0"}}
 	}
-	if got := latestLabel(KindMCP, LedgerRow{}, lookup); got != "2.0.0" {
+	if got := latestLabel(KindMCP, Source{Type: TypeMCPRegistry}, LedgerRow{}, lookup); got != "2.0.0" {
 		t.Fatalf("latestLabel = %q", got)
 	}
-	if got := latestLabel(KindMCP, LedgerRow{}, func(string, string) *Detail { return nil }); got != "" {
+	if got := latestLabel(KindMCP, Source{Type: TypeMCPRegistry}, LedgerRow{}, func(string, string) *Detail { return nil }); got != "" {
 		t.Fatalf("missing detail label = %q", got)
 	}
 
