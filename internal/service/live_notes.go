@@ -2842,7 +2842,7 @@ func liveNotesMinutesQuestion(title string) string {
 // after. The minutes (not the transcript) are the input — they already hold the
 // summary, and they are a fraction of the size.
 func GenerateLiveNotesTitle(ctx context.Context, minutes string) (string, error) {
-	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMeetingTitle))
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAutoRename))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}

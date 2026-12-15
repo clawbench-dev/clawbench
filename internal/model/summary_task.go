@@ -21,18 +21,15 @@ const (
 	SummaryTaskTTSSummary SummaryTask = "tts_summary"
 	// SummaryTaskNextStep is the 「下一步建议」 shown after a turn completes.
 	SummaryTaskNextStep SummaryTask = "next_step"
-	// SummaryTaskSessionTitle is the auto-rename of a chat session plus the
-	// manual 「生成标题」 button.
-	SummaryTaskSessionTitle SummaryTask = "session_title"
-	// SummaryTaskAppAsk answers a hosted app's AI question (/_ask, /invoke).
+	// SummaryTaskAutoRename 自动命名：会话标题（自动改名 + 手动「生成标题」）和
+	// 会议标题（从纪要起名）共用一份配置。两者都是「给一段内容起个短名字」,
+	// 用的是同一类提示词，没必要分两个模型配两遍。
+	SummaryTaskAutoRename SummaryTask = "auto_rename"
+	// SummaryTaskAppAsk 顺便问问：应用页面上问 AI 的那个功能（/_ask, /invoke）。
 	SummaryTaskAppAsk SummaryTask = "app_ask"
-	// SummaryTaskMeetingProofread cleans up the transcript before the minutes
-	// are written from it.
-	SummaryTaskMeetingProofread SummaryTask = "meeting_proofread"
-	// SummaryTaskMeetingMinutes writes the minutes of a meeting.
+	// SummaryTaskMeetingMinutes 会议纪要：写纪要，也在写之前给逐字稿除错 ——
+	// 校对和纪要是同一段活的上下两步，共用一份配置。
 	SummaryTaskMeetingMinutes SummaryTask = "meeting_minutes"
-	// SummaryTaskMeetingTitle names a meeting from its minutes.
-	SummaryTaskMeetingTitle SummaryTask = "meeting_title"
 	// SummaryTaskSTTEnhance feeds context (names, jargon, project files) to the
 	// speech recognizer.
 	SummaryTaskSTTEnhance SummaryTask = "stt_enhance"
@@ -58,11 +55,9 @@ type SummaryTaskMeta struct {
 var summaryTasks = []SummaryTaskMeta{
 	{ID: SummaryTaskTTSSummary},
 	{ID: SummaryTaskNextStep},
-	{ID: SummaryTaskSessionTitle},
+	{ID: SummaryTaskAutoRename},
 	{ID: SummaryTaskAppAsk},
-	{ID: SummaryTaskMeetingProofread},
 	{ID: SummaryTaskMeetingMinutes},
-	{ID: SummaryTaskMeetingTitle},
 	{ID: SummaryTaskSTTEnhance},
 	{ID: SummaryTaskTranslate},
 }

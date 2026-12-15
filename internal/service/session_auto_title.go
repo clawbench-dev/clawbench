@@ -159,7 +159,7 @@ var (
 // unconfigured — the single source of truth for that check, shared by the
 // manual generate-title endpoint and the automatic rename path.
 func ConfigSummaryModelMissing() bool {
-	return !model.HelperModelConfiguredFor(model.SummaryTaskSessionTitle)
+	return !model.HelperModelConfiguredFor(model.SummaryTaskAutoRename)
 }
 
 // IsNoUserMessagesError reports whether err is the "nothing to summarize"
@@ -177,7 +177,7 @@ func IsNoUserMessagesError(err error) bool {
 // user text to summarize, or when the model call fails — callers on the
 // automatic path treat all of these as "keep the local title".
 func GenerateSessionTitleFromMessages(ctx context.Context, sessionID, extraText string) (string, error) {
-	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskSessionTitle))
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAutoRename))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}

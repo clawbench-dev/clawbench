@@ -64,16 +64,12 @@ const i18n = createI18n({
           helperSceneTtsSummaryDesc: '朗读用',
           helperSceneNextStep: '下一步建议',
           helperSceneNextStepDesc: '建议',
-          helperSceneSessionTitle: '会话标题',
-          helperSceneSessionTitleDesc: '标题',
-          helperSceneAppAsk: '应用内提问',
+          helperSceneAutoRename: '自动命名',
+          helperSceneAutoRenameDesc: '自动命名',
+          helperSceneAppAsk: '顺便问问',
           helperSceneAppAskDesc: '提问',
-          helperSceneMeetingProofread: '会议纪要校对',
-          helperSceneMeetingProofreadDesc: '校对',
           helperSceneMeetingMinutes: '会议纪要',
           helperSceneMeetingMinutesDesc: '纪要',
-          helperSceneMeetingTitle: '会议标题',
-          helperSceneMeetingTitleDesc: '会议标题',
           helperSceneSttEnhance: '语音识别增强',
           helperSceneSttEnhanceDesc: '增强',
           helperSceneTranslate: '翻译',
@@ -95,14 +91,13 @@ describe('HelperModelSetting', () => {
     mockPatch.mockResolvedValue({})
   })
 
-  it('lists all 9 scenes, each with its own row', () => {
+  it('lists all 7 scenes, each with its own row', () => {
     const wrapper = mountPage()
     const rows = wrapper.findAll('[data-scene]')
-    expect(rows.length).toBe(9)
+    expect(rows.length).toBe(7)
     expect(rows.map((r) => r.attributes('data-scene'))).toEqual([
-      'tts_summary', 'next_step', 'session_title', 'app_ask',
-      'meeting_proofread', 'meeting_minutes', 'meeting_title', 'stt_enhance',
-      'translate',
+      'tts_summary', 'next_step', 'auto_rename', 'app_ask',
+      'meeting_minutes', 'stt_enhance', 'translate',
     ])
   })
 
@@ -116,11 +111,11 @@ describe('HelperModelSetting', () => {
       helper_model: {
         provider_id: 1,
         model: 'general',
-        tasks: { session_title: { provider_id: 9, model: 'm' } },
+        tasks: { auto_rename: { provider_id: 9, model: 'm' } },
       },
     }
     const wrapper = mountPage()
-    expect(wrapper.text()).toContain('已单独配 1 / 9')
+    expect(wrapper.text()).toContain('已单独配 1 / 7')
   })
 
   it('writes a scene choice under helper_model.tasks.<scene>', async () => {

@@ -16,11 +16,11 @@ func TestResolveHelperModelConfig_TaskWins(t *testing.T) {
 		ProviderID: &general,
 		Model:      "general-model",
 		Tasks: map[SummaryTask]SummaryTaskConfig{
-			SummaryTaskSessionTitle: {ProviderID: &task, Model: "title-model"},
+			SummaryTaskAutoRename: {ProviderID: &task, Model: "title-model"},
 		},
 	}
 
-	if got := ResolveHelperModelConfig(SummaryTaskSessionTitle).Model; got != "title-model" {
+	if got := ResolveHelperModelConfig(SummaryTaskAutoRename).Model; got != "title-model" {
 		t.Errorf("session title model = %q, want title-model (the scene's own)", got)
 	}
 	if got := ResolveHelperModelConfig(SummaryTaskNextStep).Model; got != "general-model" {
@@ -55,8 +55,8 @@ func TestClearHelperModelTasks(t *testing.T) {
 	a, b := int64(1), int64(2)
 	ConfigInstance.HelperModel = HelperModelConfig{
 		Tasks: map[SummaryTask]SummaryTaskConfig{
-			SummaryTaskSessionTitle: {ProviderID: &a, Model: "m1"},
-			SummaryTaskNextStep:     {ProviderID: &b, Model: "m2"},
+			SummaryTaskAutoRename: {ProviderID: &a, Model: "m1"},
+			SummaryTaskNextStep:   {ProviderID: &b, Model: "m2"},
 		},
 	}
 	if n := HelperModelTaskCount(); n != 2 {
@@ -79,13 +79,13 @@ func TestSetHelperModelTask_Clear(t *testing.T) {
 	t.Cleanup(func() { ConfigInstance.HelperModel = prev })
 
 	pid := int64(5)
-	SetHelperModelTask(SummaryTaskSessionTitle, &pid, "m")
-	if !TaskBinding(SummaryTaskSessionTitle).HasOwnBinding() {
+	SetHelperModelTask(SummaryTaskAutoRename, &pid, "m")
+	if !TaskBinding(SummaryTaskAutoRename).HasOwnBinding() {
 		t.Fatal("task should have its own binding after Set")
 	}
 
-	SetHelperModelTask(SummaryTaskSessionTitle, nil, "")
-	if TaskBinding(SummaryTaskSessionTitle).HasOwnBinding() {
+	SetHelperModelTask(SummaryTaskAutoRename, nil, "")
+	if TaskBinding(SummaryTaskAutoRename).HasOwnBinding() {
 		t.Error("task still has its own binding after being cleared")
 	}
 	if n := HelperModelTaskCount(); n != 0 {
@@ -109,8 +109,8 @@ func TestSummaryTaskOrder_UniqueAndResolvable(t *testing.T) {
 			t.Errorf("SummaryTaskByID(%q) = %v, %v", m.ID, got, ok)
 		}
 	}
-	if len(seen) != 9 {
-		t.Errorf("%d tasks, want 9", len(seen))
+	if len(seen) != 7 {
+		t.Errorf("%d tasks, want 7", len(seen))
 	}
 	if _, ok := SummaryTaskByID("nope"); ok {
 		t.Error("an unknown task id must not resolve")

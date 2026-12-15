@@ -20,13 +20,10 @@ export default [
     // and the chat), and it is deliberately independent of
     // 设置 → 身份 → 我的称谓, which is how agents address you in a chat.
     { type: 'item', spec: { labelKey: 'settings.items.meetingAttendeeName', descriptionKey: 'settings.items.meetingAttendeeNameDesc', key: 'meeting.attendee_name', type: 'text', source: 'server', maxLength: 32, sectionHeader: 'settings.items.meetingAttendeeSection' } },
-    // AI 纪要的三个场景各一行模型选择：校对（先给逐字稿除错）、纪要（写正文）、
-    // 标题（从纪要起名）。它们是三段不同的提示词、三种不同的产出，所以分开配 ——
-    // 以前三行共用一个模型，只能一起换。没单独配的那一个跟随通用辅助模型
-    // （设置在 设置 → 智能体 → 辅助模型 / 设置 → 工具 → 翻译）。
-    { type: 'item', spec: { labelKey: 'settings.items.helperSceneMeetingProofread', descriptionKey: 'settings.items.helperSceneMeetingProofreadDesc', key: 'helperTask:meeting_proofread', type: 'helperTask', source: 'local', showSummaryModelStatus: true, disableUnless: { key: 'meeting.proofread', value: true }, sectionHeader: 'settings.items.meetingSummarySection' } },
+    // AI 纪要的模型：校（先给逐字稿除错）和写纪要共用一行、一个模型 ——
+    // 它们是同一段活的上下两步。会议标题不在这里：它归「自动命名」那一项，
+    // 和会话标题共用（在 设置 → 模型 → 辅助模型 里配）。
     { type: 'item', spec: { labelKey: 'settings.items.helperSceneMeetingMinutes', descriptionKey: 'settings.items.helperSceneMeetingMinutesDesc', key: 'helperTask:meeting_minutes', type: 'helperTask', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.meetingSummarySection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.helperSceneMeetingTitle', descriptionKey: 'settings.items.helperSceneMeetingTitleDesc', key: 'helperTask:meeting_title', type: 'helperTask', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingAutoMinutes', descriptionKey: 'settings.items.meetingAutoMinutesDesc', key: 'meeting.auto_minutes', type: 'switch', source: 'server', sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingProofread', descriptionKey: 'settings.items.meetingProofreadDesc', key: 'meeting.proofread', type: 'switch', source: 'server', sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingLanguage', descriptionKey: 'settings.items.meetingLanguageDesc', key: 'meeting.language', type: 'select', source: 'server', sectionHeader: 'settings.items.meetingSummarySection', options: [

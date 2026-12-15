@@ -79,8 +79,8 @@ func TestHelperModelTasks_PatchLeavesOtherScenesAlone(t *testing.T) {
 	pid := testHelperProvider(t, "https://gw.example/v1")
 
 	patchHelperModelTasks(t, map[string]any{
-		"next_step":     map[string]any{"provider_id": pid, "model": "a"},
-		"session_title": map[string]any{"provider_id": pid, "model": "b"},
+		"next_step":   map[string]any{"provider_id": pid, "model": "a"},
+		"auto_rename": map[string]any{"provider_id": pid, "model": "b"},
 	})
 	patchHelperModelTasks(t, map[string]any{
 		"next_step": map[string]any{"provider_id": pid, "model": "c"},
@@ -89,7 +89,7 @@ func TestHelperModelTasks_PatchLeavesOtherScenesAlone(t *testing.T) {
 	tasks := model.ConfigInstance.HelperModel.Tasks
 	require.Len(t, tasks, 2, "both scenes must survive")
 	assert.Equal(t, "c", tasks[model.SummaryTaskNextStep].Model)
-	assert.Equal(t, "b", tasks[model.SummaryTaskSessionTitle].Model,
+	assert.Equal(t, "b", tasks[model.SummaryTaskAutoRename].Model,
 		"the scene not in the second patch must keep its value")
 }
 
@@ -123,8 +123,8 @@ func TestHelperModelTasks_ClearAll(t *testing.T) {
 	pid := testHelperProvider(t, "https://gw.example/v1")
 
 	patchHelperModelTasks(t, map[string]any{
-		"next_step":     map[string]any{"provider_id": pid, "model": "a"},
-		"session_title": map[string]any{"provider_id": pid, "model": "b"},
+		"next_step":   map[string]any{"provider_id": pid, "model": "a"},
+		"auto_rename": map[string]any{"provider_id": pid, "model": "b"},
 	})
 	require.Len(t, model.ConfigInstance.HelperModel.Tasks, 2)
 

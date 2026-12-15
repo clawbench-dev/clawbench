@@ -777,7 +777,7 @@ viewer:<id> 每个观众的麦克风，一人一条
 | 新会议默认 | 听记 / 关键画面 / 允许观众发言 / 允许成员共享屏幕 | 都开 | 只作为创建页的初始值，会议中仍可改 |
 | 中继服务 | 地址 / API Key / API Secret | 未配置 | 服务器级共用；保存前先测通；Secret 只写不回显。创建页只留「本次使用中继服务」开关 |
 
-**纪要模型**：三个会议场景（`meeting_proofread` / `meeting_minutes` / `meeting_title`）各自可以在 `helper_model.tasks` 里单独配模型 —— 它们要的上下文长度和产出都不一样。没配的场景跟随通用辅助模型 `helper_model`。凭据（provider + key）仍然是 `helper_model.provider_id` 那一份，场景只覆写「用哪个模型」，所以轮换密钥还是一处。
+**纪要模型**：写纪要和写之前给逐字稿除错共用 `helper_model.tasks.meeting_minutes` 这一份 —— 它们是同一段活的上下两步。会议标题归 `auto_rename`（和会话标题共用，都是「给一段内容起个短名字」）。没配的场景跟随通用辅助模型 `helper_model`。凭据（provider + key）仍然是 `helper_model.provider_id` 那一份，场景只覆写「用哪个模型」，所以轮换密钥还是一处。
 
 **输出上限只作用于最终 pass**：长会议的 map-reduce 分段提取仍有自己的固定预算（24000 runes / 4800 tokens 每段）。调大上限会让纪要写得更展开，但不会找回分段提取时已压掉的信息；调得过低会触发 `ErrLiveNotesBudget`（`errorCode=budget`），详情页的产物条会提示调大上限并提供「去设置」。
 

@@ -92,10 +92,9 @@ describe('settingsFieldMap', () => {
       // 参会称呼 leads the page: it is the meeting's OWN name for the user, not
       // the chat nickname in 设置 → 身份.
       'meeting.attendee_name',
-      // 三个场景各一行模型选择（helper_model.tasks.*）：校对、纪要、标题。
-      'helperTask:meeting_proofread',
+      // 只剩一行模型选择：会议纪要（校对和纪要共用同一个模型）。
+      // 会议标题不在这页：它归「自动命名」，和会话标题共用。
       'helperTask:meeting_minutes',
-      'helperTask:meeting_title',
       'meeting.auto_minutes',
       'meeting.proofread',
       'meeting.language',
@@ -120,16 +119,12 @@ describe('settingsFieldMap', () => {
       'meetingRelay',
     ])
 
-    // 会议这一页有三个场景各自的模型行（校对 / 纪要 / 标题）。它们以前共用
-    // 一行 summaryModel —— 那意味着三个场景只能用同一个模型。
+    // 会议这一页只有一行模型行：会议纪要 —— 校对（先给逐字稿除错）和写纪要
+    // 共用它。会议标题在「自动命名」那一项，跟会话标题共用一个模型。
     const modelRows = meeting
       .filter(e => e.type === 'item' && e.spec.key?.startsWith('helperTask:'))
       .map(e => (e as { spec: { key: string } }).spec.key)
-    expect(modelRows).toEqual([
-      'helperTask:meeting_proofread',
-      'helperTask:meeting_minutes',
-      'helperTask:meeting_title',
-    ])
+    expect(modelRows).toEqual(['helperTask:meeting_minutes'])
   })
 
   /**
@@ -711,7 +706,7 @@ describe('settingsFieldMap', () => {
     // nothing to call without that model. It selects in place instead of
     // navigating to a separate page.
     const picker = items.find(
-      e => e.type === 'item' && e.spec.key === 'helperTask:session_title'
+      e => e.type === 'item' && e.spec.key === 'helperTask:auto_rename'
         && (e.spec.disableUnless as { key?: string } | undefined)?.key === 'chat.auto_rename_enabled',
     )
     expect(picker).toBeDefined()
@@ -1395,7 +1390,7 @@ describe('辅助模型场景行（helperTask）', () => {
    */
   const SCENE_ROWS: Array<[category: string, scene: string]> = [
     ['chat', 'next_step'], // 推荐回复
-    ['sessions', 'session_title'], // 自动命名
+    ['sessions', 'auto_rename'], // 自动命名
     ['tts', 'tts_summary'], // 语音摘要
   ]
 
@@ -1747,7 +1742,7 @@ describe('chat and session management are separate pages', () => {
   // 每个场景的模型行跟着它自己的功能开关一起灰：会话标题跟自动命名，下一步
   // 建议跟推荐回复。
   it('puts the auto-rename scene row in 会话管理 and the recommend one in 聊天', () => {
-    const sessionModel = specs('sessions').find(s => s.key === 'helperTask:session_title')
+    const sessionModel = specs('sessions').find(s => s.key === 'helperTask:auto_rename')
     const chatModel = specs('chat').find(s => s.key === 'helperTask:next_step')
     expect(sessionModel!.disableUnless).toEqual({ key: 'chat.auto_rename_enabled', value: true })
     expect(chatModel!.disableUnless).toEqual({ key: 'chat.recommend_enabled', value: true })
