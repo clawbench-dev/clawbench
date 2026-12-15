@@ -117,7 +117,9 @@ func pdfPageBlocks(r *pdf.Reader, pageNum int) (blocks []PDFTextBlock, err error
 	}
 	paraGap := leading * 1.25
 
-	paragraphs := groupIntoParas(lines, paraGap, leading)
+	lines = foldFragments(lines, leading*0.6)
+
+	paragraphs := groupIntoParas(lines, paraGap, leading, bodySize)
 	for _, para := range paragraphs {
 		text := para.text
 		// A heading like "2 Background" is 11 non-space characters, so a
@@ -136,7 +138,7 @@ func pdfPageBlocks(r *pdf.Reader, pageNum int) (blocks []PDFTextBlock, err error
 			Text: text,
 			X:    para.x,
 			X2:   para.x2,
-			Y:    para.yBottom,
+			Y:    para.yBottom - descent(para.size),
 			Y2:   para.yTop,
 		})
 	}
@@ -193,6 +195,26 @@ func groupIntoLines(chars []pdf.Text) []line {
 		}
 		l := line{y: ch.Y, x: ch.X, x2: ch.X + ch.W}
 		appendToLine(&l, ch)
+		out = append(out, l)
+	}
+	return dropBlankLines(out)
+}
+
+// dropBlankLines removes lines that carry no visible text.
+//
+// An arXiv paper has an invisible stamp beside the text column (zero width,
+// zero font size, one character per glyph). Those glyphs make a "line" of
+// their own with no text, and because the whole run sits at one x, that empty
+// line then owns the paragraph's x — the next real line looks like a column
+// switch and the paragraph is cut in two. Nothing is lost by dropping them:
+// paragraph breaks are decided by vertical gaps, so a line with no text can
+// only ever hide a gap.
+func dropBlankLines(lines []line) []line {
+	out := lines[:0]
+	for _, l := range lines {
+		if strings.TrimSpace(l.text) == "" {
+			continue
+		}
 		out = append(out, l)
 	}
 	return out
@@ -327,27 +349,38 @@ type paragraph struct {
 }
 
 // groupIntoParas splits lines into paragraphs by line spacing and column.
-func groupIntoParas(lines []line, paraGap, leading float64) []paragraph {
+//
+// Fragments are handled first (see foldFragments): a super/subscript, a formula
+// piece or a footnote marker joins the line it touches, so it never opens a
+// paragraph, never becomes a block of its own, and never owns a paragraph's x.
+// That last part is what used to cut prose in two — the column rule measured
+// the next real line against the fragment's x and read it as a column switch.
+func groupIntoParas(lines []line, paraGap, leading, bodySize float64) []paragraph {
 	var out []paragraph
 	for _, l := range lines {
 		last := len(out) - 1
 		if last < 0 {
-			out = append(out, paragraph{
-				text: l.text, x: l.x, x2: l.x2,
-				yTop: l.y + l.size, yBottom: l.y, size: l.size,
-			})
+			out = append(out, newParagraph(l))
 			continue
 		}
 		cur := &out[last]
 		gap := cur.yBottom - l.y
-		// A line whose columns jump (x moved by more than four leadings) is a
-		// different column of the same page → new paragraph.
-		columnJump := math.Abs(l.x-cur.x) > leading*4
-		if gap > paraGap || columnJump {
-			out = append(out, paragraph{
-				text: l.text, x: l.x, x2: l.x2,
-				yTop: l.y + l.size, yBottom: l.y, size: l.size,
-			})
+		// The paragraph threshold scales with the text: a 12pt notice line
+		// (the arXiv permission notice) spaces its lines 14pt apart, and at a
+		// fixed threshold that reads as a paragraph break on every line.
+		threshold := paraGap
+		if refSize := math.Min(cur.size, l.size); refSize > 0 && bodySize > 0 {
+			threshold = paraGap * (refSize / bodySize)
+		}
+		// A line whose columns jump (x moved by more than four leadings and
+		// sharing no horizontal space with the paragraph) is a different
+		// column of the same page → new paragraph. The overlap test is what
+		// keeps a centered line ("scholarly works.") with its paragraph: its x
+		// sits well right of the text, but it runs across the column.
+		columnJump := math.Abs(l.x-cur.x) > leading*4 &&
+			(l.x > cur.x2 || l.x2 < cur.x)
+		if gap > threshold || columnJump {
+			out = append(out, newParagraph(l))
 			continue
 		}
 		// Same paragraph: extend it.
@@ -364,6 +397,129 @@ func groupIntoParas(lines []line, paraGap, leading float64) []paragraph {
 		}
 	}
 	return out
+}
+
+// foldFragments folds every fragment line into the line it touches.
+//
+// A fragment is a line that is much narrower than the text column or set in a
+// smaller size, and it sits closer to its neighbor than the leading: the
+// square-root sign and the exponent of a formula, a footnote marker, the
+// superscript of d_k. The PDF emits those as separate "lines", sometimes above
+// the line they belong to and sometimes below. Left alone they do real damage:
+// they become blocks of their own, and their x (a few points from the left
+// margin) makes the next real line look like a column switch, so the paragraph
+// they sat in arrives at the translator in pieces.
+//
+// A fragment only folds into a neighbor it overlaps horizontally — otherwise a
+// two-column page would have the left column's fragment swallowed by the right
+// column's line.
+func foldFragments(lines []line, fragmentGap float64) []line {
+	maxWidth := widestLine(lines)
+	for {
+		merged := false
+		for i, l := range lines {
+			if !isFragmentLine(l, maxWidth) {
+				continue
+			}
+			j := fragmentHost(lines, i, maxWidth, fragmentGap)
+			if j < 0 {
+				continue
+			}
+			lines[j] = absorbFragment(lines[j], l, j < i)
+			lines = append(lines[:i], lines[i+1:]...)
+			merged = true
+			break
+		}
+		if !merged {
+			return lines
+		}
+	}
+}
+
+// isFragmentLine reports whether a line looks like a piece of another line:
+// much narrower than the text column, or set in a smaller size. Both signals
+// are needed — a superscript is small but a square-root sign in a formula is
+// body size, and a superscript inside a table is narrow but not small.
+func isFragmentLine(l line, maxWidth float64) bool {
+	if maxWidth <= 0 {
+		return false
+	}
+	return l.x2-l.x < maxWidth*0.35 || !l.isBody
+}
+
+// fragmentHost finds the line a fragment belongs to: the nearest neighbor
+// within fragmentGap that is a normal line. Returns -1 when there is none, in
+// which case the line stands on its own.
+//
+// No horizontal test: an exponent printed at the end of a formula can sit just
+// past the line's right edge, and a superscript before its line can sit just
+// left of it — demanding overlap loses those, and a small line right next to a
+// big one is a fragment wherever it is.
+func fragmentHost(lines []line, i int, maxWidth, fragmentGap float64) int {
+	best, bestGap := -1, fragmentGap
+	for _, j := range []int{i - 1, i + 1} {
+		if j < 0 || j >= len(lines) {
+			continue
+		}
+		if isFragmentLine(lines[j], maxWidth) {
+			continue
+		}
+		gap := math.Abs(lines[j].y - lines[i].y)
+		if gap >= bestGap {
+			continue
+		}
+		best, bestGap = j, gap
+	}
+	return best
+}
+
+// absorbFragment adds a fragment's text to its host line, above or below as
+// the fragment was printed. The host keeps its own geometry: the fragment must
+// not move the line's box or its baseline.
+func absorbFragment(host, fragment line, fragmentAbove bool) line {
+	if fragmentAbove {
+		host.text = joinLines(fragment.text, host.text)
+		return host
+	}
+	host.text = joinLines(host.text, fragment.text)
+	return host
+}
+
+// newParagraph starts a paragraph from one line.
+func newParagraph(l line) paragraph {
+	return paragraph{
+		text: l.text, x: l.x, x2: l.x2,
+		yTop: l.y + l.size, yBottom: l.y, size: l.size,
+	}
+}
+
+// The box of a block has to cover the glyphs, and a line's baseline is not
+// the bottom of its text: descenders (p, g, y, the tail of a comma) hang below
+// it. Measured on the test paper at 288dpi, 10pt body text hangs 2.1pt below
+// the baseline, 12pt text 2.3pt, and a 17pt heading 2.4pt. The ratio below is
+// that measurement rounded up, so the highlight box clears every glyph.
+//
+// It is a ratio and not a flat offset for exactly that heading: a fixed 1pt
+// pad would still clip its 2.4pt tail.
+//
+// Only the bottom needs padding: the top of the box is already
+// baseline + font size (see newParagraph), which sits above the tallest
+// ascender by construction.
+const descentRatio = 0.24
+
+// descent is how far a line of the given size hangs below its baseline.
+func descent(size float64) float64 { return size * descentRatio }
+
+// widestLine is the width of the widest line on the page: the text column,
+// which is what "narrow" is measured against.
+func widestLine(lines []line) float64 {
+	best := 0.0
+	for _, l := range lines {
+		if w := l.x2 - l.x; w > best {
+			best = w
+		}
+	}
+	return best
 }
 
 // joinLines appends one line's text to a paragraph, undoing a hyphenated

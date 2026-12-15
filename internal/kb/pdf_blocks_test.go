@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ledongthuc/pdf"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,6 +78,279 @@ func TestPDFPagesText_RealPaper(t *testing.T) {
 		"formula page fragmented into %d blocks: the leading threshold took the "+
 			"minimum gap instead of the most common one", len(p4.Blocks))
 	require.Greater(t, len(p4.Blocks), 3)
+}
+
+// TestPDFPagesText_InlineFragmentsDoNotSplitParagraph pins the fragment rule:
+// a super/subscript or a formula piece that sits off the line grid must not
+// cut the paragraph it belongs to in two.
+//
+// This is what the page-4 formula paragraphs used to look like: the √ sign and
+// the superscript "T" each started a block of their own, and the real text line
+// under them was then measured against the fragment's x — the column rule read
+// that as a column switch, so one sentence arrived at the translator as three
+// disconnected pieces.
+func TestPDFPagesText_InlineFragmentsDoNotSplitParagraph(t *testing.T) {
+	path := "../../.clawbench/generated/pdf-translate-demo/attention.pdf"
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Skip("demo paper not present; see .clawbench/generated/pdf-translate-demo/")
+	}
+
+	pages, err := PDFPagesText(path)
+	require.NoError(t, err)
+
+	// Page 4, the sentence the fragments used to cut in two: "We call our
+	// particular attention … We compute the dot products of the query with all
+	// keys, divide each by dk, and apply a softmax function to obtain the
+	// weights on the values." Both halves must land in ONE block — asserting on
+	// the second half alone would pass even while the split exists. The √ sign
+	// the PDF drops into the middle of that line stays in the text, so the
+	// halves are matched separately.
+	require.True(t, hasBlockWith(pages[3].Blocks,
+		"We call our particular attention",
+		"apply a softmax function to obtain the weights on the values"),
+		"the formula fragment split this sentence into two blocks")
+
+	// Every fragment that used to become a block of its own is now part of the
+	// paragraph it sits in — no block is just the square-root sign.
+	for _, b := range pages[3].Blocks {
+		require.NotEqual(t, "√⊗", strings.TrimSpace(b.Text),
+			"a lone formula fragment is still a block of its own")
+	}
+
+	// Same failure, second form: page 5's "Similarly to other sequence
+	// transduction models … we multiply those weights by dmodel" paragraph was
+	// cut at the √ sign on its last line.
+	require.True(t, hasBlockWith(pages[4].Blocks,
+		"Similarly to other sequence transduction models",
+		"we multiply those weights by dmodel"),
+		"the fragment on the last line split this paragraph")
+
+	// The page-1 notice (12pt text, 14pt line spacing) used to lose a block
+	// per line: the threshold did not scale with the font size. All three
+	// lines must arrive as ONE block.
+	require.True(t, hasBlockWith(pages[0].Blocks,
+		"Provided proper attribution",
+		"scholarly works"),
+		"the notice's line spacing must scale with its font size")
+
+	// The abstract must be one block — the invisible arXiv stamp used to cut
+	// it in two (generalizes well to / other tasks).
+	require.True(t, hasBlockWith(pages[0].Blocks,
+		"generalizes well to", "other tasks by applying it successfully"),
+		"the invisible stamp split the abstract")
+
+	// The centered last line of the notice must stay with its paragraph: its x
+	// is far right of the column, which the column rule used to read as a
+	// column switch.
+	require.Len(t, pages[0].Blocks, 8,
+		"page 1 fragments into %d blocks", len(pages[0].Blocks))
+
+	// The block count must stay sane: page 4 is prose plus two display
+	// formulas, so a fragment rule that never split would also be wrong.
+	require.LessOrEqual(t, len(pages[3].Blocks), 16,
+		"page 4 still fragments into %d blocks", len(pages[3].Blocks))
+}
+
+// hasBlockWith reports whether ONE block carries both halves of a sentence.
+// That is the whole point of these assertions: the two halves must live in the
+// same block, not merely somewhere on the page.
+func hasBlockWith(blocks []PDFTextBlock, first, second string) bool {
+	for _, b := range blocks {
+		if strings.Contains(b.Text, first) && strings.Contains(b.Text, second) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPDFPagesText_BoxCoversDescenders pins the highlight box against the
+// glyphs: a line's baseline is NOT the bottom of its text. Descenders (p, g,
+// y, a comma's tail) hang below it, so a box that ends at the last baseline
+// leaves the bottom sliver of the last line outside — which is what the reader
+// saw as "the last line sticks out of the box".
+//
+// The numbers are measured on the rendered page at 288dpi: 10pt body text
+// hangs 2.1pt below its baseline, 12pt text 2.3pt, and a 17pt heading 2.4pt.
+func TestPDFPagesText_BoxCoversDescenders(t *testing.T) {
+	path := "../../.clawbench/generated/pdf-translate-demo/attention.pdf"
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Skip("demo paper not present; see .clawbench/generated/pdf-translate-demo/")
+	}
+
+	pages, err := PDFPagesText(path)
+	require.NoError(t, err)
+
+	// Block p2-1: its last line sits on baseline 641.72 and the glyphs reach
+	// down to 639.57 (poppler's word box). The box must not stop at 641.72.
+	b := pages[1].Blocks[1]
+	require.Less(t, b.Y, 641.72,
+		"the box still ends on the last baseline — descenders hang outside it")
+	require.LessOrEqual(t, b.Y, 639.57,
+		"the box bottom %.2f does not clear the glyph bottom 639.57", b.Y)
+
+	// The box must not grow without bound either: it stays inside its own
+	// lines' neighborhood (the paragraph above ends well before it).
+	require.Greater(t, b.Y, 630.0,
+		"the box bottom %.2f has grown past its own last line", b.Y)
+
+	// The top already carried the font size, so it must not have moved: a
+	// second pad there would make the box 10pt too tall.
+	require.InDelta(t, 695.52, b.Y2, 0.01,
+		"the top must stay at baseline+size, not gain a second pad")
+
+	// Every block on the page must clear its own last line's glyphs.
+	for _, blk := range pages[1].Blocks {
+		require.Greater(t, blk.Y2, blk.Y, "block %q has an inverted box", blk.ID)
+	}
+}
+
+// TestBoxPadding_ScalesWithSize pins the padding rule itself: the hanging
+// depth is a fraction of the font size, not a fixed offset — a 17pt heading
+// hangs 2.4pt, which a flat 1pt pad would still clip.
+func TestBoxPadding_ScalesWithSize(t *testing.T) {
+	require.InDelta(t, 10*descentRatio, descent(10), 1e-9)
+	require.InDelta(t, 17*descentRatio, descent(17), 1e-9)
+	require.Greater(t, descent(17), descent(10),
+		"the pad must grow with the font size")
+	// The pad must clear the measured hanging depth of body text (2.1pt at
+	// 10pt) with a little room, without eating the line gap (10.91pt).
+	require.GreaterOrEqual(t, descent(10), 2.1)
+	require.Less(t, descent(10), 3.5)
+}
+
+// TestFoldFragments pins the fragment rule on hand-built lines, without a PDF
+// in the way: a small or narrow line closer than the leading joins the line it
+// touches, and it may sit ABOVE that line or BELOW it — a footnote marker and
+// a superscript are emitted in different orders. A short line on the normal
+// line grid is a line of its own and must stay one.
+func TestFoldFragments(t *testing.T) {
+	const leading = 11.0
+	const fragmentGap = leading * 0.6
+	body := func(text string, y, x, x2 float64) line {
+		return line{text: text, y: y, x: x, x2: x2, size: 10, isBody: true}
+	}
+
+	lines := []line{
+		body("A real body line that fills the column", 300, 108, 504),
+		// A superscript fragment 3pt below the baseline: not on the line grid.
+		{text: "T", y: 297, x: 372, x2: 378, size: 7, isBody: false},
+		// The next real line: same column, so it must join the same paragraph.
+		body("and the sentence continues here", 289, 108, 504),
+		// A footnote marker ABOVE the line it belongs to (it overlaps the
+		// line's left edge, as a real superscript does).
+		{text: "4", y: 250, x: 108, x2: 116, size: 6, isBody: false},
+		body("the footnote line itself", 247, 112, 504),
+		// A genuinely short last line on the grid: a line of its own, since
+		// nothing sits within the fragment gap.
+		body("works.", 220, 108, 160),
+	}
+
+	got := foldFragments(lines, fragmentGap)
+	require.Len(t, got, 4, "two fragments should have been folded away")
+	require.Contains(t, got[0].text, "A real body line")
+	require.Contains(t, got[0].text, "T", "the fragment text must survive")
+	require.Equal(t, got[0].y, 300.0, "the host line keeps its own geometry")
+	require.Contains(t, got[2].text, "the footnote line itself")
+	require.Contains(t, got[2].text, "4", "a fragment above its line must survive too")
+	require.Equal(t, "works.", got[3].text)
+
+	paras := groupIntoParas(got, leading*1.25, leading, 10)
+	require.Len(t, paras, 3, "the fragments must not have split any paragraph")
+	require.Contains(t, paras[0].text, "A real body line")
+	require.Contains(t, paras[0].text, "and the sentence continues here")
+}
+
+// TestIsFragmentLine pins the two signals the fragment rule needs, and the
+// limit of the rule: a line that fills the column is text, whatever its size.
+func TestIsFragmentLine(t *testing.T) {
+	const maxWidth = 396.0
+	require.True(t, isFragmentLine(
+		line{text: "T", y: 297, x: 372, x2: 378, size: 7, isBody: false}, maxWidth),
+		"a superscript is narrow and small")
+	require.True(t, isFragmentLine(
+		line{text: "√", y: 297, x: 250, x2: 266, size: 10, isBody: true}, maxWidth),
+		"a square-root sign is body size but narrow")
+	require.False(t, isFragmentLine(
+		line{text: "a body line", y: 289, x: 108, x2: 504, size: 10, isBody: true}, maxWidth),
+		"a full-width body line is not a fragment")
+}
+
+// TestFragmentHost_NearestLine pins the host choice: the nearest normal line
+// wins, above or below — an exponent can sit just past its line's right edge,
+// so the rule must not demand horizontal overlap.
+func TestFragmentHost_NearestLine(t *testing.T) {
+	const maxWidth = 396.0
+	const fragmentGap = 6.6
+	above := line{text: "line above", y: 300, x: 108, x2: 504, size: 10, isBody: true}
+	below := line{text: "line below", y: 289, x: 108, x2: 504, size: 10, isBody: true}
+	// The fragment sits 4pt above `below` and 7pt under `above`… but 4 < 6.6,
+	// so only the near one is in reach.
+	frag := line{text: "T", y: 293, x: 280, x2: 288, size: 7, isBody: false}
+	lines := []line{above, frag, below}
+
+	require.Equal(t, 2, fragmentHost(lines, 1, maxWidth, fragmentGap),
+		"the nearest normal line within the gap must win")
+}
+
+// TestFoldFragments_LeavesStandaloneFragmentAlone pins what happens when a
+// fragment has no host: it stays as it is, so no text is ever dropped.
+func TestFoldFragments_LeavesStandaloneFragmentAlone(t *testing.T) {
+	lines := []line{
+		{text: "T", y: 700, x: 372, x2: 378, size: 7, isBody: false},
+		{text: "a body line far below", y: 400, x: 108, x2: 504, size: 10, isBody: true},
+	}
+	got := foldFragments(lines, 6.6)
+	require.Len(t, got, 2)
+	require.Equal(t, "T", got[0].text)
+}
+
+// TestDropBlankLines pins the other half of the same failure, the one the
+// abstract of the test paper shows: an arXiv paper carries an invisible stamp
+// beside the text column — zero-width, zero-size glyphs all at one x. They form
+// a "line" with no text, and because that line sits at x=32 it then owns the
+// paragraph's x: the next real line (x=144) looks like a column switch and the
+// paragraph is cut in two.
+func TestDropBlankLines(t *testing.T) {
+	lines := []line{
+		{
+			text: "best models from the literature. We show that the Transformer generalizes well to",
+			y:    240.13, x: 143.87, x2: 468.13, size: 9.92, isBody: true,
+		},
+		// The invisible stamp: no text, and an x nowhere near the column.
+		{y: 237.00, x: 32.00, x2: 32.00},
+		{
+			text: "other tasks by applying it successfully to English constituency parsing both with",
+			y:    229.22, x: 143.87, x2: 468.14, size: 10.11, isBody: true,
+		},
+	}
+
+	got := dropBlankLines(lines)
+	require.Len(t, got, 2, "the empty line survived")
+
+	paras := groupIntoParas(got, 11*1.25, 11, 10)
+	require.Len(t, paras, 1,
+		"an empty line's x must not be read as a column switch")
+	require.Contains(t, paras[0].text, "generalizes well to other tasks")
+}
+
+// TestGroupIntoLines_DropsBlankLine is the same rule one step earlier: the
+// invisible stamp has to be gone by the time paragraph grouping sees the lines.
+func TestGroupIntoLines_DropsBlankLine(t *testing.T) {
+	chars := []pdf.Text{
+		{S: "b", X: 144, W: 5, Y: 240, FontSize: 10},
+		{S: "a", X: 149, W: 5, Y: 240, FontSize: 10},
+		// The stamp glyphs: zero width and zero size, all at x=32.
+		{S: "a", X: 32, W: 0, Y: 237, FontSize: 0},
+		{S: "r", X: 32, W: 0, Y: 237, FontSize: 0},
+		{S: "c", X: 32, W: 0, Y: 237, FontSize: 0},
+		{S: "o", X: 144, W: 5, Y: 229, FontSize: 10},
+		{S: "d", X: 149, W: 5, Y: 229, FontSize: 10},
+	}
+
+	lines := groupIntoLines(chars)
+	require.Len(t, lines, 2, "a line with no text must not reach the grouper")
+	require.Equal(t, "ba", lines[0].text)
+	require.Equal(t, "od", lines[1].text)
 }
 
 // TestPDFPagesText_MissingTextPageIsImage pins the scanned-page marker: a page

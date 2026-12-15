@@ -82,9 +82,22 @@ func openAISSE(t *testing.T, text string) *httptest.Server {
 
 func TestServePDFPageText_TranscribesWithVisionHelperModel(t *testing.T) {
 	var sawImage bool
+	var system string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		sawImage = strings.Contains(string(raw), "data:image/png;base64,")
+		// 系统提示词随请求发出：抓下来断言它要求了 Markdown 排版。
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		if json.Unmarshal(raw, &body) == nil && len(body.Messages) > 0 {
+			if s, ok := body.Messages[0].Content.(string); ok {
+				system = s
+			}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Attention Is All You Need\"}}]}\n\ndata: [DONE]\n\n")
 	}))
@@ -99,6 +112,14 @@ func TestServePDFPageText_TranscribesWithVisionHelperModel(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Equal(t, "Attention Is All You Need", resp.Text)
 	require.True(t, sawImage, "the model call must carry the page image")
+	// 提示词必须让模型用 Markdown 排版（标题/列表/表格），否则认出来的页面
+	// 是一坨平铺的文字，译文栏也没法渲染结构。断言的是一整句要求，不是
+	// 单独的 "Markdown" 一词——同一段里还有「只在页面确实有结构时才用」的
+	// 那句限制，只查单词会让删掉要求的改动照样通过。
+	require.Contains(t, system, "Use Markdown so the page keeps its structure",
+		"the transcription prompt must ask for Markdown")
+	require.Contains(t, system, `"##" for a heading`)
+	require.Contains(t, system, "pipe tables")
 }
 
 func TestServePDFPageText_HelperTextOnlyFallsBackToProviderVisionModel(t *testing.T) {

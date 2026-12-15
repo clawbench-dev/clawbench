@@ -20,6 +20,15 @@
           <span class="settings-item__switch-track"></span>
         </span>
       </label>
+      <button
+        class="pdf-trans-close"
+        type="button"
+        :title="t('common.close')"
+        :aria-label="t('common.close')"
+        @click="$emit('close')"
+      >
+        <X :size="13" />
+      </button>
     </header>
 
     <div v-if="!pages.length" class="pdf-trans-empty">
@@ -44,7 +53,10 @@
           :data-block-id="block.id"
           @click="$emit('pick', block)"
         >
-          <span class="pdf-trans-zh">{{ textOf(block) }}</span>
+          <!-- 译文按 Markdown 渲染：图片页是模型认出来的，它被要求用
+               ## 标题、- 列表、表格排版，照搬源码会把那些符号显示出来。
+               原文仍是纯文本（PDF 提取出来的没有 Markdown）。 -->
+          <span class="pdf-trans-zh" v-html="textHtml(block)"></span>
           <span v-if="showOriginal" class="pdf-trans-en">{{ block.text }}</span>
         </p>
       </section>
@@ -55,7 +67,9 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Languages } from 'lucide-vue-next'
+import { Languages, X } from 'lucide-vue-next'
+import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { escapeHtml } from '@/utils/html'
 
 const { t } = useI18n()
 
@@ -72,7 +86,7 @@ const props = defineProps({
   filePath: { type: String, default: '' },
 })
 
-defineEmits(['pick'])
+defineEmits(['pick', 'close'])
 
 const bodyRef = ref(null)
 
@@ -97,6 +111,24 @@ function textOf(block) {
   if (props.translations[block.id]) return props.translations[block.id]
   if (props.pending[block.id]) return t('file.pdfTrans.translating')
   return block.text
+}
+
+/**
+ * 同一块内容，渲染成 HTML：译文走 Markdown，未译/翻译中仍是纯文本。
+ *
+ * 只对译文开 Markdown：原文是 PDF 里抠出来的（或模型照图抄的），里面的
+ * `#`、`*`、`|` 就是字符本身，渲染它会把公式和代码改样。译文是我们让模型
+ * 排的版，才需要按 Markdown 解释。
+ */
+function textHtml(block) {
+  if (props.translations[block.id]) {
+    return renderMarkdownHtml(props.translations[block.id], {
+      sanitize: true,
+      skipEnhancements: true,
+      wrapTables: false,
+    })
+  }
+  return `<p>${escapeHtml(textOf(block))}</p>`
 }
 
 /**
@@ -140,6 +172,22 @@ function pageNote(page) {
   color: var(--text-secondary);
   font-size: var(--font-size-xs, 11px);
   user-select: none;
+}
+.pdf-trans-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: calc(2 * var(--dp));
+  border: none;
+  border-radius: var(--radius-xs, 3px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.pdf-trans-close:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 .pdf-trans-empty {
   flex: 1;
@@ -189,6 +237,61 @@ function pageNote(page) {
 }
 /* 中英对照：译文在上，原文缩一格、浅色压在下面，一眼能对上。 */
 .pdf-trans-zh { display: block; }
+/* 译文是渲染后的 Markdown（图片页由模型排版）：块级元素要挤进这一块
+   的小字号节奏里，不然 .markdown-body 的默认外边距会把一块撑成一篇。 */
+.pdf-trans-zh :deep(p),
+.pdf-trans-zh :deep(ul),
+.pdf-trans-zh :deep(ol),
+.pdf-trans-zh :deep(blockquote),
+.pdf-trans-zh :deep(pre),
+.pdf-trans-zh :deep(table) {
+  margin: calc(4 * var(--dp)) 0;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.pdf-trans-zh :deep(h1),
+.pdf-trans-zh :deep(h2),
+.pdf-trans-zh :deep(h3),
+.pdf-trans-zh :deep(h4),
+.pdf-trans-zh :deep(h5),
+.pdf-trans-zh :deep(h6) {
+  margin: calc(6 * var(--dp)) 0 calc(3 * var(--dp));
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: var(--font-weight-semibold);
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+.pdf-trans-zh :deep(> :first-child) { margin-top: 0; }
+.pdf-trans-zh :deep(> :last-child) { margin-bottom: 0; }
+.pdf-trans-zh :deep(ul),
+.pdf-trans-zh :deep(ol) { padding-left: calc(18 * var(--dp)); }
+.pdf-trans-zh :deep(li) { margin: calc(2 * var(--dp)) 0; }
+.pdf-trans-zh :deep(code) {
+  font-size: 0.95em;
+  padding: 0 2px;
+  border-radius: var(--radius-xs, 3px);
+  background: var(--bg-tertiary);
+}
+.pdf-trans-zh :deep(pre) {
+  padding: calc(6 * var(--dp)) calc(8 * var(--dp));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-tertiary);
+  overflow-x: auto;
+  white-space: pre;
+}
+.pdf-trans-zh :deep(table) {
+  border-collapse: collapse;
+  width: 100%;
+}
+.pdf-trans-zh :deep(th),
+.pdf-trans-zh :deep(td) {
+  padding: calc(2 * var(--dp)) calc(4 * var(--dp));
+  border: 1px solid var(--border-color);
+  text-align: left;
+}
 .pdf-trans-en {
   display: block;
   margin-top: calc(2 * var(--dp));

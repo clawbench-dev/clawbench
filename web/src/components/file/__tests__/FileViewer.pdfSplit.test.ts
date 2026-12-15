@@ -53,15 +53,19 @@ const stubs = {
   },
   PdfPreview: {
     name: 'PdfPreview',
-    methods: { pageImageBlob: (...a: unknown[]) => pageImageBlob(...a) },
+    methods: {
+      pageImageBlob: (...a: unknown[]) => pageImageBlob(...a),
+      clearHighlight: vi.fn(),
+      highlightBlock: vi.fn(),
+    },
     template: '<div class="pdf-preview-stub" />',
   },
   // 用真组件：要验证内侧的宽度样式确实落在这个元素上。
   PdfTranslationPanel: {
     name: 'PdfTranslationPanel',
     props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath'],
-    emits: ['pick'],
-    template: '<aside class="pdf-trans-panel-stub" />',
+    emits: ['pick', 'close'],
+    template: '<aside class="pdf-trans-panel-stub"><button class="panel-close" @click="$emit(\'close\')" /></aside>',
   },
   SplitDivider: {
     name: 'SplitDivider',
@@ -303,5 +307,36 @@ describe('FileViewer — PDF 译文栏', () => {
     divider.vm.$emit('dragmove', 1000)
     await wrapper.vm.$nextTick()
     expect((wrapper.find('.pdf-trans-panel-stub').element as HTMLElement).style.width).toBe('240px')
+  })
+
+  /**
+   * 译文栏右上角的关闭按钮。
+   *
+   * 关掉只是把栏收起来：译文留着（服务端按内容缓存，下次点翻译直接铺上），
+   * 页面上那个框要跟着撤掉——它是点栏里某一段画的，栏没了它就没有对应物了。
+   */
+  it('hides the translation rail when its close button is clicked', async () => {
+    const wrapper = mountViewer()
+    await openTranslation(wrapper)
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
+
+    await wrapper.find('.panel-close').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(false)
+    // 关掉之后不该还留着上一份译文：重新打开时由服务端缓存铺回来
+    const preview = wrapper.findComponent({ name: 'PdfPreview' })
+    expect(preview.exists()).toBe(true)
+  })
+
+  it('re-opens the rail on a second click after it was closed', async () => {
+    const wrapper = mountViewer()
+    await openTranslation(wrapper)
+    await wrapper.find('.panel-close').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(false)
+
+    await openTranslation(wrapper)
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
   })
 })

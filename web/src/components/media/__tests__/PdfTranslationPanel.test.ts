@@ -141,4 +141,48 @@ describe('PdfTranslationPanel', () => {
     expect(wrapper.find('.pdf-trans-note').exists()).toBe(false)
     expect(wrapper.find('.pdf-trans-block').text()).toContain('Scanned text')
   })
+
+  it('has a close button in the header that emits close', async () => {
+    const wrapper = mountPanel()
+    const btn = wrapper.find('.pdf-trans-close')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('aria-label')).toBe('关闭')
+
+    await btn.trigger('click')
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  /**
+   * 图片页的译文是模型认出来再翻的，模型被要求用 Markdown 排版（标题、列表、
+   * 表格）。译文栏必须把它渲染成 HTML——照搬源码会把 `##` 和 `|` 显示出来。
+   */
+  it('renders the translation as Markdown, not as raw source', () => {
+    const wrapper = mountPanel({
+      translations: { 'p1-0': '## 标题\n\n- 第一项\n- 第二项' },
+    })
+    const zh = wrapper.findAll('.pdf-trans-block')[0].find('.pdf-trans-zh')
+    expect(zh.find('h2').exists()).toBe(true)
+    expect(zh.find('h2').text()).toBe('标题')
+    expect(zh.findAll('li')).toHaveLength(2)
+    // 源码里的 ## 和 - 不该原样留在文本里
+    expect(zh.text()).not.toContain('##')
+  })
+
+  it('keeps the untranslated source as plain text, not Markdown', () => {
+    const wrapper = mountPanel()
+    const zh = wrapper.findAll('.pdf-trans-block')[0].find('.pdf-trans-zh')
+    // 还没翻的块显示原文：原文里的 # 就是字符本身，不该变成标题
+    expect(zh.find('h2').exists()).toBe(false)
+    expect(zh.text()).toContain('Attention Is All You Need')
+  })
+
+  it('keeps the original in the compare row as plain text', async () => {
+    const wrapper = mountPanel({ translations: { 'p1-0': '**译文**' } })
+    const checkbox = wrapper.find('.pdf-trans-orig-toggle input[type="checkbox"]')
+    await checkbox.setValue(true)
+    const first = wrapper.findAll('.pdf-trans-block')[0]
+    // 译文按 Markdown 渲染（** → 粗体），原文仍是纯文本
+    expect(first.find('.pdf-trans-zh strong').exists()).toBe(true)
+    expect(first.find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
+  })
 })

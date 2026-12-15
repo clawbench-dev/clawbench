@@ -34,13 +34,21 @@ var (
 )
 
 // pageTextSystemPrompt asks the model to transcribe a rendered page.
+//
+// Markdown is allowed (and asked for) because a scanned page is not a wall of
+// prose: headings, lists, tables and code blocks all appear in it, and a
+// transcription flattened to plain lines loses the structure the reader needs
+// to make sense of the page. The prompt says what to mark up and, just as
+// importantly, what not to: a model told "use Markdown" will happily invent
+// headings and tables that are not in the picture.
 const pageTextSystemPrompt = `You transcribe text from images of document pages.
 
 Rules:
 1. Output only the text visible in the image, in reading order — no explanation, preface, notes, or summary.
-2. Preserve paragraph breaks and meaningful line breaks.
-3. Keep numbers, formulas, code, proper nouns and punctuation exactly as they appear.
-4. If the image contains no readable text, return an empty string.`
+2. Use Markdown so the page keeps its structure: "##" for a heading, "-" or "1." for list items, pipe tables for tabular data, fenced code blocks for code, and **bold** where the page itself is bold. Use Markdown ONLY where the page shows that structure — never invent a heading or a table that is not in the image.
+3. Preserve paragraph breaks. Do not add line breaks inside a sentence.
+4. Keep numbers, formulas, code, proper nouns and punctuation exactly as they appear. Write formulas in plain text or LaTeX as the page shows them.
+5. If the image contains no readable text, return an empty string.`
 
 // ServePDFPageText handles POST /api/fs/pdf-page-text: transcribe one rendered
 // PDF page image with a vision-capable model.

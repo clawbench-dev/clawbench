@@ -445,6 +445,12 @@ func (c *openAIClient) buildMessages(req Request) ([]oaMessage, error) {
 
 // buildUserParts renders user/system content: a plain string when there are no
 // images (the form every endpoint accepts) and a part array when there are.
+//
+// The text part is only emitted when there IS text. A request whose content is
+// one picture carries no words at all — that is what the PDF page transcriber
+// sends — and a text item with an empty `text` is rejected outright by the
+// gateways this talks to (code 11101, "missing text field in text item at
+// index 0"). Omitting the part is the form they accept.
 func (c *openAIClient) buildUserParts(parts []Part) (any, error) {
 	var text strings.Builder
 	var images []Image
@@ -468,7 +474,10 @@ func (c *openAIClient) buildUserParts(parts []Part) (any, error) {
 		// 400. The caller turns this into a tool error the model can read.
 		return nil, ErrVisionUnsupported
 	}
-	out := []oaContentPart{{Type: oaPartText, Text: text.String()}}
+	var out []oaContentPart
+	if s := text.String(); s != "" {
+		out = append(out, oaContentPart{Type: oaPartText, Text: s})
+	}
 	for _, img := range images {
 		out = append(out, oaContentPart{
 			Type:     oaPartImageURL,

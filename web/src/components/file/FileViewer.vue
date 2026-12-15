@@ -99,6 +99,7 @@
             :loading="pdfTransLoading"
             :file-path="file.path"
             @pick="pickPdfBlock"
+            @close="closePdfTranslation"
           />
         </template>
       </div>
@@ -792,6 +793,18 @@ function pickPdfBlock(block) {
     pdfPreviewRef.value?.highlightBlock?.(block)
 }
 
+/**
+ * 关掉译文栏。
+ *
+ * 只把栏收起来，译文本身留着：重新点「翻译」时直接铺已缓存的译文，
+ * 不用再翻一遍。页面上那个框要跟着撤掉——它是点栏里某一段画的。
+ */
+function closePdfTranslation() {
+    pdfTransOpen.value = false
+    pdfTransSelected.value = ''
+    pdfPreviewRef.value?.clearHighlight?.()
+}
+
 /** The markdown preview reads the file it is given; swap in the translation. */
 const translatedMarkdownFile = computed(() => {
     const f = props.file
@@ -879,6 +892,14 @@ watch(() => props.file?.path, () => {
     textTranslation.value = ''
     tableTranslation.value = null
     htmlTranslateRefresh.value = false
+    // The PDF translation rail belongs to the file that was open: leaving it
+    // up would show the previous document's paragraphs beside a new page.
+    pdfTransOpen.value = false
+    pdfTransPages.value = []
+    pdfTransMap.value = {}
+    pdfTransPending.value = {}
+    pdfTransSelected.value = ''
+    pdfPreviewRef.value?.clearHighlight?.()
 })
 
 // HTML preview loads the document through /api/fs/raw/ rather than inlining it

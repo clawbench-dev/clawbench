@@ -1148,3 +1148,105 @@ func TestAnthropic_RemoteImageIsPassedAsURL(t *testing.T) {
 		t.Fatal("a remote picture must not be inlined")
 	}
 }
+
+// A request whose content is ONE PICTURE and no words must not carry an empty
+// text item. The PDF page transcriber sends exactly that shape (one image,
+// nothing else), and a gateway rejected it with `missing text field in text
+// item at index 0` — the empty `text` key was omitted from the JSON, so the
+// item had no text at all.
+func TestOpenAI_ImageOnlyRequestHasNoEmptyTextPart(t *testing.T) {
+	var gotBody oaRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolOpenAI, BaseURL: srv.URL, Model: "m", SupportsVision: true})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{
+		{Role: RoleUser, Parts: []Part{
+			{Image: &Image{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		}},
+	}})
+	collectEvents(t, ch)
+
+	parts, ok := gotBody.Messages[0].Content.([]any)
+	if !ok {
+		t.Fatalf("expected a part array, got %T", gotBody.Messages[0].Content)
+	}
+	if len(parts) != 1 {
+		t.Fatalf("an image-only request must carry one part, got %d: %#v", len(parts), parts)
+	}
+	pm, _ := parts[0].(map[string]any)
+	if pm["type"] != "image_url" {
+		t.Fatalf("the only part must be the image, got %#v", pm)
+	}
+	if _, hasText := pm["text"]; hasText {
+		t.Fatalf("an image part must not carry a text key: %#v", pm)
+	}
+}
+
+// The words-plus-picture case must still keep its text item — the fix only
+// drops the item when there is nothing to say.
+func TestOpenAI_TextAndImageKeepsTheTextPart(t *testing.T) {
+	var gotBody oaRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolOpenAI, BaseURL: srv.URL, Model: "m", SupportsVision: true})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{
+		{Role: RoleUser, Parts: []Part{
+			{Text: "look"},
+			{Image: &Image{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		}},
+	}})
+	collectEvents(t, ch)
+
+	parts, ok := gotBody.Messages[0].Content.([]any)
+	if !ok {
+		t.Fatalf("expected a part array, got %T", gotBody.Messages[0].Content)
+	}
+	if len(parts) != 2 {
+		t.Fatalf("expected text + image, got %d: %#v", len(parts), parts)
+	}
+	first, _ := parts[0].(map[string]any)
+	if first["type"] != "text" || first["text"] != "look" {
+		t.Fatalf("the text item must stay first and keep its words, got %#v", first)
+	}
+}
+
+// The Anthropic side of the same shape: an image-only message must be one
+// image block, not an image block plus an empty text block.
+func TestAnthropic_ImageOnlyRequestHasNoEmptyTextBlock(t *testing.T) {
+	var gotBody anRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "claude-x", SupportsVision: true})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{
+		{Role: RoleUser, Parts: []Part{
+			{Image: &Image{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		}},
+	}})
+	collectEvents(t, ch)
+
+	blocks := gotBody.Messages[0].Content
+	if len(blocks) != 1 {
+		t.Fatalf("an image-only request must carry one block, got %d: %#v", len(blocks), blocks)
+	}
+	if blocks[0].Type != "image" {
+		t.Fatalf("the only block must be the image, got %+v", blocks[0])
+	}
+}

@@ -1275,6 +1275,18 @@ function highlightBlock(block) {
   if (!renderedPages.has(block.page)) void renderPage(block.page)
 }
 
+/**
+ * 撤掉页面上那个框。
+ *
+ * 译文栏关掉时调：框是点译文栏里某一段画上去的，栏没了它就没有对应物了，
+ * 留着只会让人以为还选中着什么。
+ */
+function clearHighlight() {
+  clearTimeout(hlTimer)
+  hlEl?.remove()
+  hlEl = null
+}
+
 // Expose outline and scrollToPage for TOC integration
 defineExpose({
   outline,
@@ -1282,6 +1294,7 @@ defineExpose({
   fitWidth,
   renderPage,
   highlightBlock,
+  clearHighlight,
   pageImageBlob,
   focusSearch() {
     searchBarRef.value?.focus()
@@ -1337,13 +1350,17 @@ defineExpose({
 /* 译文栏点一段 → 页面框出它对应的原文段落。
    线条比背景醒目，但半透明，底下的文字仍然读得出来。
 
+   The border is mixed down to 55% like the active search mark, not the solid
+   accent: a solid 2px frame reads as a hard edge drawn over the page, and the
+   paragraph inside it stops looking like text.
+
    :deep() because the element is created with document.createElement (not by
    the template): it never gets the scoped attribute, so a plain `.pdf-hl`
    selector here would not match it and the box would be drawn with no border
    and no background — present in the DOM and invisible on screen. */
 :deep(.pdf-hl) {
   position: absolute;
-  border: 2px solid var(--accent-color);
+  border: 1px solid color-mix(in srgb, var(--accent-color) 55%, transparent);
   background: color-mix(in srgb, var(--accent-color) 16%, transparent);
   border-radius: 2px;
   pointer-events: none;
