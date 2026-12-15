@@ -13667,24 +13667,6 @@ paths:
       responses:
         "200":
           description: 托管技能
-  /api/self-improve/skills/checkup:
-    get:
-      tags: [SelfImprove]
-      summary: 技能体检（只出提示，不改任何文件）
-      description: 返回很久没改动 / 简介与正文对不上 / 多个技能简介几乎相同三类提示，带上限计数。
-      operationId: selfImproveSkillCheckup
-      parameters:
-        - name: project_id
-          in: query
-          schema:
-            type: integer
-        - name: project_path
-          in: query
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 形如 {at, total, global, project, projectId, stale, mismatched, duplicates, staleCount, neverEdited}
   /api/self-improve/skills/{name}:
     patch:
       tags: [SelfImprove]
@@ -13759,24 +13741,6 @@ paths:
       responses:
         "200":
           description: "两份列表，形如 {global: [...], project: [...]}"
-  /api/self-improve/memory/checkup:
-    get:
-      tags: [SelfImprove]
-      summary: 记忆体检（只出提示，不改内容）
-      description: 返回久未确认（stale）、可合并（mergeHints）、可升全局（promoteHints）三类提示与两个作用域的计数。
-      operationId: selfImproveMemoryCheckup
-      parameters:
-        - name: project_id
-          in: query
-          schema:
-            type: integer
-        - name: project_path
-          in: query
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 形如 {at, global, project, projectId, stale, mergeHints, promoteHints}
   /api/self-improve/memory/history:
     get:
       tags: [SelfImprove]

@@ -571,39 +571,6 @@ func NewMemoryID(now time.Time) string {
 	return "mem-" + now.Format("20060102") + "-" + hex.EncodeToString(b)
 }
 
-// MemoryCounts is the per-scope statistics the checkup reports.
-type MemoryCounts struct {
-	Total    int `json:"total"`
-	Live     int `json:"live"`
-	Pending  int `json:"pending"`
-	Merged   int `json:"merged"`
-	Archived int `json:"archived"`
-	Stale    int `json:"stale"`
-}
-
-// CountMemory stats one scope.
-func CountMemory(scope Scope, projectID int64, staleBefore time.Time) MemoryCounts {
-	list, _ := ListMemory(scope, projectID)
-	var c MemoryCounts
-	for _, e := range list {
-		c.Total++
-		switch {
-		case e.MergedInto != "":
-			c.Merged++
-		case e.ArchivedAt != nil:
-			c.Archived++
-		case e.Status == MemoryPending:
-			c.Pending++
-		case e.Status == MemoryApplied:
-			c.Live++
-			if e.StaleBefore(staleBefore) {
-				c.Stale++
-			}
-		}
-	}
-	return c
-}
-
 // sortedByInjectOrder is the injection ordering: preference > fact >
 // environment; within a kind, newest confirmation first, then most confirmed.
 func sortedByInjectOrder(list []MemoryEntry) []MemoryEntry {

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 技能的手工编辑 / 删除 / 体检 —— 记忆那侧对应的测试在 memory_test.go 里。
+// 技能的手工编辑 / 删除 —— 记忆那侧对应的测试在 memory_test.go 里。
 
 func TestEditManagedSkill_DescriptionOnly(t *testing.T) {
 	useTempDataDir(t)
@@ -171,57 +171,6 @@ func TestReplaceFrontmatterDescription_KeepsOtherKeys(t *testing.T) {
 	assert.Contains(t, out, "# 标题", "body untouched")
 	// Quoting: a colon inside the value must not break the YAML line.
 	assert.True(t, strings.Contains(out, `description: "新：简介"`) || strings.Contains(out, `description: 新：简介`))
-}
-
-func TestRunSkillCheckup_StaleAndMismatchAndDuplicates(t *testing.T) {
-	useTempDataDir(t)
-
-	// A skill never edited: named as "从没改动过".
-	_, err := CreateManagedSkill(ScopeProject, 4, "never-touched", "这套规则讲前端构建产物放哪", "# 规则\n\n## 构建\n\n- 产物放 .clawbench-web\n")
-	require.NoError(t, err)
-
-	// A skill edited long ago: "很久没改动".
-	_, err = CreateManagedSkill(ScopeProject, 4, "old", "很老的规则讲测试怎么跑", "# 规则\n\n## 测试\n\n- 先评估成本\n")
-	require.NoError(t, err)
-	old := time.Now().AddDate(0, 0, -(skillStaleDays + 10))
-	_, err = Snapshot(ScopeProject, 4, "old", "旧内容", "手工修改", "manual", "")
-	require.NoError(t, err)
-	// Rewrite the snapshot's timestamp so it is beyond the stale threshold.
-	backdateSnapshots(t, ScopeProject, 4, "old", old)
-
-	// Two skills whose descriptions are almost the same sentence.
-	_, err = CreateManagedSkill(ScopeProject, 4, "dup-a", "这个项目的开发约定与测试怎么跑", "# A\n\n## 测试\n\n- 先评估成本\n")
-	require.NoError(t, err)
-	_, err = CreateManagedSkill(ScopeProject, 4, "dup-b", "这个项目的开发约定与测试怎么跑一", "# B\n\n## 测试\n\n- 先评估成本\n")
-	require.NoError(t, err)
-
-	// A description naming something the body never mentions.
-	_, err = CreateManagedSkill(ScopeProject, 4, "mismatch", "讲发布流程", "# 规则\n\n## 构建\n\n- 产物放 .clawbench-web\n")
-	require.NoError(t, err)
-
-	rep := RunSkillCheckup(4, time.Now())
-	assert.Equal(t, 5, rep.Total)
-	assert.GreaterOrEqual(t, rep.NeverEdited, 1)
-
-	names := func(items []SkillCheckupItem) []string {
-		out := make([]string, 0, len(items))
-		for _, it := range items {
-			out = append(out, it.Name)
-		}
-		return out
-	}
-	assert.Contains(t, names(rep.Stale), "old", "edited long ago")
-	assert.Contains(t, names(rep.Stale), "never-touched", "never edited")
-	// Both "never edited" and "not edited for ages" land in the same list (they
-	// are the same actionable hint: go look at it); the counters tell them apart.
-	// Only "old" has a backdated snapshot, the other four were just created.
-	assert.Equal(t, 4, rep.NeverEdited)
-	assert.Equal(t, 1, rep.StaleCount)
-
-	require.NotEmpty(t, rep.Duplicates)
-	assert.Equal(t, []string{"dup-a", "dup-b"}, rep.Duplicates[0].Names)
-
-	assert.Contains(t, names(rep.Mismatched), "mismatch", "description names 发布流程, body does not")
 }
 
 // backdateSnapshots rewrites a skill's snapshot timestamps so a test can create

@@ -266,8 +266,6 @@ func TestMount_NilGuards(t *testing.T) {
 		switch r.URL.Path {
 		case "/status":
 			ServeStatus(w, r)
-		case "/memory/checkup":
-			ServeMemoryCheckup(w, r)
 		case "/memory":
 			ServeMemory(w, r)
 		case "/skills":
@@ -276,7 +274,7 @@ func TestMount_NilGuards(t *testing.T) {
 			ServeHistory(w, r)
 		}
 	})
-	for _, p := range []string{"/status", "/memory/checkup", "/memory", "/skills", "/history"} {
+	for _, p := range []string{"/status", "/memory", "/skills", "/history"} {
 		req := httptest.NewRequest(http.MethodDelete, p, http.NoBody)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -572,7 +570,7 @@ func TestServeRevertSkill_MethodAndProjectPath(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-// ── 技能的手工编辑 / 删除 / 体检 ─────────────────────────────────
+// ── 技能的手工编辑 / 删除 ─────────────────────────────────────
 
 func TestServeSkillAction_EditAndDelete(t *testing.T) {
 	useTestDB(t)
@@ -637,23 +635,6 @@ func TestServeSkillAction_BadCases(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-}
-
-func TestServeSkillCheckup_ReturnsReport(t *testing.T) {
-	useTestDB(t)
-	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "讲测试怎么跑", "# 规则\n\n## 测试\n")
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/skills/checkup", http.NoBody)
-	req = withProjectCookie(req)
-	w := httptest.NewRecorder()
-	ServeSkillCheckup(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-	var rep core.SkillCheckup
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
-	assert.Equal(t, 1, rep.Total)
-	assert.NotEmpty(t, rep.Stale, "从没改动过的技能应当在 stale 里")
 }
 
 // withProjectCookie scopes a request to the seeded project the way the browser

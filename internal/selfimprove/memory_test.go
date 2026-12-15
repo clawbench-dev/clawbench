@@ -260,8 +260,6 @@ func TestStaleMarking(t *testing.T) {
 	e.LastConfirmedAt = &at
 	assert.False(t, e.StaleBefore(base.AddDate(0, 0, -staleDays)))
 
-	c := CountMemory(ScopeProject, 2, base.AddDate(0, 0, -staleDays))
-	_ = c
 }
 
 func TestConfirmMemory_MetadataOnly(t *testing.T) {
@@ -284,45 +282,6 @@ func TestConfirmMemory_MetadataOnly(t *testing.T) {
 	assert.Len(t, list[0].Sources, 2, "the same message is not recorded twice")
 }
 
-func TestCheckup_HintsOnly(t *testing.T) {
-	useTempDataDir(t)
-	base := nowFixture()
-	old := base.AddDate(0, 0, -120)
-	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "旧事", "很久没确认", old), old)
-	require.NoError(t, err)
-	// Same subject in two project scopes -> promotion hint.
-	_, _, err = UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "共用", "两个项目都有", base), base)
-	require.NoError(t, err)
-	_, _, err = UpsertMemory(memEntry(ScopeProject, 4, MemoryFact, "共用", "两个项目都有", base), base)
-	require.NoError(t, err)
-
-	origPromote := model.ConfigInstance.SelfImprove.AllowPromoteGlobal
-	t.Cleanup(func() { model.ConfigInstance.SelfImprove.AllowPromoteGlobal = origPromote })
-	model.ConfigInstance.SelfImprove.AllowPromoteGlobal = true
-
-	before, _ := ListMemory(ScopeProject, 2)
-	rep := RunCheckup(2, memoryProjectIDs(), base)
-	assert.Contains(t, rep.Stale, rep.Stale[0])
-	found := false
-	for _, s := range rep.Stale {
-		if s.Subject == "旧事" {
-			found = true
-		}
-	}
-	assert.True(t, found, "120 days without confirmation is stale")
-	found = false
-	for _, p := range rep.PromoteHints {
-		if p.Subject == "共用" && len(p.ProjectIDs) == 2 {
-			found = true
-		}
-	}
-	assert.True(t, found, "same subject confirmed in two projects is a promotion hint")
-
-	after, _ := ListMemory(ScopeProject, 2)
-	assert.Equal(t, len(before), len(after), "checkup changes nothing")
-	assert.Equal(t, before[0].Content, after[0].Content)
-}
-
 func TestUpsertMemory_CapacityIsAHardStop(t *testing.T) {
 	useTempDataDir(t)
 	orig := model.ConfigInstance.SelfImprove.MemoryMaxEntries
@@ -340,20 +299,6 @@ func TestUpsertMemory_CapacityIsAHardStop(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "记忆已满")
 	assert.Contains(t, err.Error(), "一", "the error names the entry to archive")
-}
-
-func TestCheckupDue(t *testing.T) {
-	useTempDataDir(t)
-	orig := model.ConfigInstance.SelfImprove.MemoryCheckupDays
-	t.Cleanup(func() { model.ConfigInstance.SelfImprove.MemoryCheckupDays = orig })
-	model.ConfigInstance.SelfImprove.MemoryCheckupDays = 7
-
-	now := nowFixture()
-	assert.True(t, CheckupDue(now), "never run -> due")
-	_, err := RunAndSaveCheckup(0, now)
-	require.NoError(t, err)
-	assert.False(t, CheckupDue(now.AddDate(0, 0, 6)))
-	assert.True(t, CheckupDue(now.AddDate(0, 0, 7)))
 }
 
 func TestRedactMemoryText(t *testing.T) {
@@ -528,15 +473,6 @@ func TestMemoryHistory_InvalidVersion(t *testing.T) {
 	_, err = ReadMemoryVersion(ScopeProject, 2, "missing")
 	assert.Error(t, err)
 	assert.Empty(t, ListMemoryVersions(ScopeProject, 0))
-}
-
-func TestLoadCheckupState_Corrupt(t *testing.T) {
-	dir := useTempDataDir(t)
-	st := LoadCheckupState()
-	assert.Nil(t, st.At)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "self-improve", "memory-health.json"), []byte("{broken"), 0o644))
-	st = LoadCheckupState()
-	assert.Nil(t, st.At, "a corrupt file reads as never, not a crash")
 }
 
 func TestProgressListOrderAndInvalidID(t *testing.T) {

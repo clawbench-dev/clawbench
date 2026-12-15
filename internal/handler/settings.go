@@ -593,7 +593,6 @@ type configSelfImprove struct {
 	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
 	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
-	MemoryCheckupDays   int    `json:"memory_checkup_days"`
 }
 
 type configShellEnv struct {
@@ -2035,7 +2034,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
 			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
-			MemoryCheckupDays:   cfg.SelfImprove.MemoryCheckupDays,
 		},
 	}
 

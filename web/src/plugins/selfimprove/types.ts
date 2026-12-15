@@ -139,17 +139,6 @@ export function isLiveMemory(e: MemoryEntry): boolean {
   return e.status === 'applied' && !e.merged_into && !e.archived_at
 }
 
-/** Counts for one scope in the checkup report (`MemoryCounts` in Go). */
-export interface MemoryCounts {
-  total: number
-  /** Injected right now. */
-  live: number
-  pending: number
-  merged: number
-  archived: number
-  stale: number
-}
-
 /** One memory snapshot in the history list (design 7.10 / 8.6). */
 export interface MemoryHistoryVersion {
   id: string
@@ -170,19 +159,6 @@ export interface MemoryHistoryGroup {
   scope: MemoryScope
   projectId: number
   versions: MemoryHistoryVersion[]
-}
-
-/**
- * The weekly checkup (design 8.8). It is advisory only: the lists are the
- * entries themselves, shown as "这些可以整理一下", nothing is changed.
- */
-export interface MemoryCheckup {
-  at?: string | null
-  global?: MemoryCounts
-  project?: MemoryCounts
-  stale?: MemoryEntry[]
-  mergeHints?: { subject: string; ids: string[]; reason: string }[]
-  promoteHints?: { subject: string; projectId: number; ids: string[]; reason: string }[]
 }
 
 export interface SelfImproveStatus {
@@ -281,32 +257,6 @@ export interface DeletedSkill {
   /** 不是用户点删除时，为什么删。 */
   reason?: string
   description?: string
-}
-
-/** 技能体检的一条提示（名字 + 原因）。 */
-export interface SkillCheckupItem {
-  name: string
-  scope: SuggestionScope
-  reason: string
-  summary: string
-}
-
-/** 几个技能简介几乎一样，列成一组。 */
-export interface SkillDuplicateGroup {
-  names: string[]
-  reason: string
-}
-
-export interface SkillCheckup {
-  at?: string | null
-  total?: number
-  global?: number
-  project?: number
-  stale?: SkillCheckupItem[]
-  mismatched?: SkillCheckupItem[]
-  duplicates?: SkillDuplicateGroup[]
-  staleCount?: number
-  neverEdited?: number
 }
 
 export interface ApplyResult {

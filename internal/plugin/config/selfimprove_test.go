@@ -25,7 +25,6 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 	assert.True(t, s.MemoryInjectEnabled)
 	assert.Equal(t, 1500, s.MemoryInjectLimit)
 	assert.Equal(t, 100, s.MemoryMaxEntries)
-	assert.Equal(t, 7, s.MemoryCheckupDays)
 	assert.Equal(t, 2, s.PromoteMinProjects)
 	assert.Equal(t, 20, s.HistoryKeepVersions)
 	assert.Equal(t, 30, s.HistoryKeepDays)
@@ -45,7 +44,7 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 }
 
 func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
-	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, HistoryKeepVersions: 20, HistoryKeepDays: 30, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryInjectLimit: 1500, MemoryMaxEntries: 100, MemoryCheckupDays: 7}}
+	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, HistoryKeepVersions: 20, HistoryKeepDays: 30, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryInjectLimit: 1500, MemoryMaxEntries: 100}}
 	patch := map[string]any{
 		"self_improve": map[string]any{
 			"enabled":               false,
@@ -73,7 +72,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 			"memory_inject_enabled": false,
 			"memory_inject_limit":   float64(900),
 			"memory_max_entries":    float64(40),
-			"memory_checkup_days":   float64(3),
 		},
 	}
 	require.NoError(t, SelfImprove.Validate(patch))
@@ -104,7 +102,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.False(t, s.MemoryInjectEnabled)
 	assert.Equal(t, 900, s.MemoryInjectLimit)
 	assert.Equal(t, 40, s.MemoryMaxEntries)
-	assert.Equal(t, 3, s.MemoryCheckupDays)
 
 	// Explicit null clears provider_id; a wrong type leaves everything alone.
 	SelfImprove.Apply(cfg, map[string]any{"self_improve": map[string]any{"provider_id": nil, "model": float64(1)}})

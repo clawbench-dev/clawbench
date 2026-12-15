@@ -187,17 +187,6 @@
         :description="t('settings.items.selfImproveMemoryMaxEntriesDesc')"
         @update:model-value="(v) => saveNumber('memory_max_entries', v)"
       />
-      <SettingsItem
-        :label="t('settings.items.selfImproveMemoryCheckupDays')"
-        setting-key="self_improve.memory_checkup_days"
-        type="number"
-        :model-value="cfg.memory_checkup_days"
-        :min="1"
-        :max="90"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveMemoryCheckupDaysDesc')"
-        @update:model-value="(v) => saveNumber('memory_checkup_days', v)"
-      />
       <p class="si-desc">{{ t('selfImprove.memory.privacy') }}</p>
     </SettingsCard>
 
@@ -363,7 +352,6 @@ const DEFAULTS: Block = {
   memory_inject_enabled: true,
   memory_inject_limit: 1500,
   memory_max_entries: 100,
-  memory_checkup_days: 7,
   delete_retention_days: 7,
 }
 

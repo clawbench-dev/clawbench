@@ -23,12 +23,10 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/history", ServeHistory)
 	m.Auth("/api/self-improve/history/", ServeHistoryAction)
 	m.Auth("/api/self-improve/skills", ServeSkills)
-	m.Auth("/api/self-improve/skills/checkup", ServeSkillCheckup)
 	m.Auth("/api/self-improve/skills/", ServeSkillAction)
 	m.Auth("/api/self-improve/deleted-skills", ServeDeletedSkills)
 	m.Auth("/api/self-improve/deleted-skills/", ServeDeletedSkillsAction)
 	m.Auth("/api/self-improve/memory", ServeMemory)
-	m.Auth("/api/self-improve/memory/checkup", ServeMemoryCheckup)
 	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
 	m.Auth("/api/self-improve/memory/history/", ServeMemoryHistoryAction)
 	m.Auth("/api/self-improve/memory/", ServeMemoryAction)
@@ -349,20 +347,6 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// ServeSkillCheckup runs the skill health report on demand: long-untouched
-// skills, descriptions that do not match the body, and skills whose
-// descriptions are almost the same text. It only reports; nothing is changed.
-//
-// The memory tab has had this for a while (memory/checkup); this is its
-// counterpart so the two tabs offer the same actions.
-func ServeSkillCheckup(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	rep := core.RunSkillCheckup(projectID(r), time.Now())
-	httpx.WriteJSON(w, http.StatusOK, rep)
-}
-
 // ServeSkillAction edits or deletes one managed skill:
 //   - PATCH  /api/self-improve/skills/{name}  {"name":"新名字","description":"新简介"}
 //   - DELETE /api/self-improve/skills/{name}
@@ -578,30 +562,6 @@ func writeMemoryErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, http.StatusConflict, err.Error())
-}
-
-// ServeMemoryCheckup runs the weekly health report on demand: stale entries,
-// possible merges and possible global promotions, plus per-scope counts. It
-// only reports; nothing is changed.
-func ServeMemoryCheckup(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	rep, err := core.RunAndSaveCheckup(projectID(r), time.Now())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if rep.Stale == nil {
-		rep.Stale = []core.MemoryEntry{}
-	}
-	if rep.MergeHints == nil {
-		rep.MergeHints = []core.MergeHint{}
-	}
-	if rep.PromoteHints == nil {
-		rep.PromoteHints = []core.PromoteHint{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, rep)
 }
 
 // ServeMemoryHistory lists the snapshot history per scope. Memory edits keep a

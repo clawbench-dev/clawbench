@@ -5,7 +5,7 @@ import { computed, h, reactive, ref } from 'vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type {
-  ApplyResult, DeletedSkill, ManagedSkill, MemoryCheckup, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
+  ApplyResult, DeletedSkill, ManagedSkill, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
 } from '@/plugins/selfimprove/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -41,11 +41,9 @@ const deletedSkills = ref<DeletedSkill[]>([])
 const runNow = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
-const fetchCheckup = vi.fn()
 const fetchVersion = vi.fn()
 const revertSkill = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
-const fetchSkillCheckup = vi.fn()
 const updateSkill = vi.fn()
 const deleteSkill = vi.fn().mockResolvedValue(undefined)
 const restoreMemory = vi.fn().mockResolvedValue(undefined)
@@ -95,13 +93,11 @@ vi.mock('@/plugins/selfimprove/store', () => {
     fetchDeletedSkills: () => Promise.resolve(deletedSkills.value),
     restoreMemory: (...args: unknown[]) => restoreMemory(...args),
     restoreDeletedSkill: (...args: unknown[]) => restoreDeletedSkill(...args),
-    fetchSkillCheckup: (...a: unknown[]) => fetchSkillCheckup(...a),
     updateSkill: (...a: unknown[]) => updateSkill(...a),
     deleteSkill: (...a: unknown[]) => deleteSkill(...a),
     runNow: (...args: unknown[]) => runNow(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
-    fetchCheckup: (...args: unknown[]) => fetchCheckup(...args),
     fetchMemoryHistory: () => Promise.resolve([]),
     fetchMemorySnapshot: () => Promise.resolve([]),
     revertMemory: vi.fn(),
@@ -368,27 +364,6 @@ describe('SelfImprovePanel', () => {
     expect(deleteSkill).toHaveBeenCalledWith('clawbench-dev')
   })
 
-  it('技能体检：三类提示和统计都显示', async () => {
-    skills.value = [skill({ name: 'clawbench-dev' })]
-    fetchSkillCheckup.mockResolvedValue({
-      at: '2026-12-14T03:00:00Z', total: 1, global: 0, project: 1,
-      stale: [{ name: 'clawbench-dev', scope: 'project', reason: '从没改动过', summary: '' }],
-      mismatched: [{ name: 'clawbench-dev', scope: 'project', reason: '简介没提到正文里的这些章节：测试', summary: '' }],
-      duplicates: [],
-      staleCount: 0, neverEdited: 1,
-    })
-    const w = mountPanel()
-    await flushPromises()
-    await tabNext(w, 1)
-
-    await w.find('[data-action="open-skill-checkup"]').trigger('click')
-    await flushPromises()
-    expect(fetchSkillCheckup).toHaveBeenCalled()
-    expect(w.find('[data-skill-checkup]').text()).toContain('托管技能 1 个')
-    expect(w.find('[data-skill-checkup]').text()).toContain('从没改动过')
-    expect(w.find('[data-skill-checkup]').text()).toContain('简介没提到')
-  })
-
   it('未开启时显示提示与「去设置」，点击发 open-settings', async () => {
     status.value = { ...HOIST.DEFAULT_STATUS, enabled: false }
     const w = mountPanel()
@@ -410,12 +385,13 @@ describe('SelfImprovePanel', () => {
     expect(line.text()).toContain('模型超时')
   })
 
-  it('记忆页签顶部有「体检」和「历史」两个入口，点历史打开弹窗', async () => {
+  it('记忆页签顶部有「历史」入口，点了打开弹窗（体检已下线）', async () => {
     memories.value = [mem({ id: 'm1' })]
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 0)
     expect(w.find('[data-action="open-memory-history"]').exists()).toBe(true)
+    expect(w.find('[data-action="open-checkup"]').exists()).toBe(false)
     expect(w.find('[data-history-scope]').exists()).toBe(false)
     await w.find('[data-action="open-memory-history"]').trigger('click')
     await new Promise((r) => setTimeout(r, 0))
@@ -468,34 +444,6 @@ describe('SelfImprovePanel', () => {
     await w.find('[data-memory-id="m1"] [data-action="delete-memory"]').trigger('click')
     await flushPromises()
     expect(deleteMemory).toHaveBeenCalledWith('m1')
-  })
-
-  it('体检入口拉到三类提示与统计', async () => {
-    memories.value = [mem({ id: 'm1' })]
-    const checkup: MemoryCheckup = {
-      at: '2026-12-20T03:10:00Z',
-      global: { total: 2, live: 1, stale: 1, archived: 0 },
-      stale: [mem({ id: 'old1', subject: '旧端口', content: '20000 是主服务端口' })],
-      mergeHints: [{ subject: '产物目录', ids: ['a', 'b'], reason: '主题不同其实是一件事' }],
-      promoteHints: [],
-    }
-    fetchCheckup.mockResolvedValue(checkup)
-    const w = mountPanel()
-    await flushPromises()
-    await tabNext(w, 0)
-    await w.find('[data-action="open-checkup"]').trigger('click')
-    await flushPromises()
-
-    expect(fetchCheckup).toHaveBeenCalled()
-    const box = w.find('[data-checkup]')
-    expect(box.exists()).toBe(true)
-    const stale = box.find('[data-checkup-type="stale"]')
-    expect(stale.text()).toContain('旧端口')
-    expect(box.find('[data-checkup-type="mergeable"]').text()).toContain('产物目录')
-    // Nothing to promote ⇒ no rows under that heading (the three headings are
-    // fixed so the user can tell "none" apart from "not checked").
-    expect(box.find('[data-checkup-type="promotable"]').text()).not.toContain('·')
-    expect(box.text()).toContain('全局 2 条')
   })
 
   // The real runNow resolves only after the server's pass ends (minutes), so the

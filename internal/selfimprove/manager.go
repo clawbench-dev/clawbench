@@ -245,19 +245,6 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 		slog.Info("self-improve: purged deleted entries", slog.Int("count", removed))
 	}
 
-	// Weekly checkup rides on the same pass (design 8.8): at most once per
-	// MemoryCheckupDays, even when tonight had no sessions. RunAndSaveCheckup
-	// stamps the time, which is what makes CheckupDue false tomorrow; it never
-	// fails the pass.
-	now := time.Now()
-	if CheckupDue(now) {
-		if rep, err := RunAndSaveCheckup(projectID, now); err == nil && rep != nil {
-			slog.Info("self-improve: memory checkup",
-				slog.Int("stale", len(rep.Stale)),
-				slog.Int("mergeHints", len(rep.MergeHints)),
-				slog.Int("promoteHints", len(rep.PromoteHints)))
-		}
-	}
 	return state
 }
 

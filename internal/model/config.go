@@ -434,8 +434,6 @@ type SelfImproveConfig struct {
 	// MemoryMaxEntries caps stored entries per scope. Beyond the injection
 	// limit extra entries are never used, so the store stays small and exact.
 	MemoryMaxEntries int `yaml:"memory_max_entries"`
-	// MemoryCheckupDays is how often the weekly checkup runs (7 = weekly).
-	MemoryCheckupDays int `yaml:"memory_checkup_days"`
 	// DeleteRetentionDays is how long a deleted memory or skill stays listed
 	// as "已删除" before it is really thrown away. One window for both: a
 	// deletion is a deletion, whoever made it.

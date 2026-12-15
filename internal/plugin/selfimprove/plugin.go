@@ -38,7 +38,7 @@ func Register() {
 			"GET /api/self-improve/memory",
 			// Subtree entries, so editing or archiving an entry (PATCH/DELETE)
 			// and restoring a version (POST .../revert) stay gated while the
-			// list, the checkup report and the history stay readable.
+			// list and the history stay readable.
 			"GET /api/self-improve/memory/",
 		},
 		Start: func(_ model.Config) {

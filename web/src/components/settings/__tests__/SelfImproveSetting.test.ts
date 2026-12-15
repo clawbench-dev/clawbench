@@ -32,7 +32,6 @@ const serverConfig = ref<Record<string, unknown>>({
     memory_inject_enabled: true,
     memory_inject_limit: 1500,
     memory_max_entries: 100,
-    memory_checkup_days: 7,
     delete_retention_days: 7,
     analyze_prompt: '',
     write_prompt: '',
@@ -103,7 +102,6 @@ describe('SelfImproveSetting', () => {
       'self_improve.memory_inject_enabled',
       'self_improve.memory_inject_limit',
       'self_improve.memory_max_entries',
-      'self_improve.memory_checkup_days',
     ]) {
       expect(all).toContain(k)
     }
@@ -117,7 +115,6 @@ describe('SelfImproveSetting', () => {
     expect(val('self_improve.memory_inject_enabled')).toBe('true')
     expect(val('self_improve.memory_inject_limit')).toBe('1500')
     expect(val('self_improve.memory_max_entries')).toBe('100')
-    expect(val('self_improve.memory_checkup_days')).toBe('7')
   })
 
   it('改一个记忆开关会把整块 self_improve 带回去', async () => {

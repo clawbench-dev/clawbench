@@ -21,12 +21,10 @@ import { bumpDataRevision } from '@/composables/useDataRevision'
 import type {
   DeletedSkill,
   LastRun,
-  MemoryCheckup,
   MemoryEntry,
   MemoryHistoryGroup,
   MemoryScope,
   ManagedSkill,
-  SkillCheckup,
   RunNowResult,
   SelfImproveStatus,
   SessionSummary,
@@ -222,22 +220,6 @@ export async function restoreDeletedSkill(name: string): Promise<void> {
   await apiPost(withProject(`/api/self-improve/deleted-skills/${encodeURIComponent(name)}/restore`), {})
 }
 
-/** The skill health report: long-untouched, description/body mismatch, duplicates. */
-export async function fetchSkillCheckup(): Promise<SkillCheckup> {
-  const data = await apiGet<SkillCheckup>(withProject('/api/self-improve/skills/checkup'))
-  return {
-    at: data.at ?? null,
-    total: data.total ?? 0,
-    global: data.global ?? 0,
-    project: data.project ?? 0,
-    stale: Array.isArray(data.stale) ? data.stale : [],
-    mismatched: Array.isArray(data.mismatched) ? data.mismatched : [],
-    duplicates: Array.isArray(data.duplicates) ? data.duplicates : [],
-    staleCount: data.staleCount ?? 0,
-    neverEdited: data.neverEdited ?? 0,
-  }
-}
-
 export async function fetchVersion(skill: string, versionId: string): Promise<VersionDetail> {
   return apiGet<VersionDetail>(
     withProject(`/api/self-improve/history/${encodeURIComponent(skill)}?version=${encodeURIComponent(versionId)}`),
@@ -292,19 +274,6 @@ export async function deleteMemory(id: string): Promise<void> {
  */
 export async function restoreMemory(id: string): Promise<void> {
   await apiPost(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/restore`), {})
-}
-
-/** The weekly checkup: stale / merge / promote hints plus per-scope counts. */
-export async function fetchCheckup(): Promise<MemoryCheckup> {
-  const data = await apiGet<MemoryCheckup>(withProject('/api/self-improve/memory/checkup'))
-  return {
-    at: data.at ?? null,
-    global: data.global,
-    project: data.project,
-    stale: Array.isArray(data.stale) ? data.stale : [],
-    mergeHints: Array.isArray(data.mergeHints) ? data.mergeHints : [],
-    promoteHints: Array.isArray(data.promoteHints) ? data.promoteHints : [],
-  }
 }
 
 /**

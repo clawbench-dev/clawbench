@@ -73,51 +73,11 @@
             <button
               class="si-litebtn si-membar__btn"
               type="button"
-              data-action="open-checkup"
-              @click="openCheckup"
-            >
-              <Stethoscope :size="13" /> {{ t('selfImprove.memory.checkup.title') }}
-            </button>
-            <button
-              class="si-litebtn si-membar__btn"
-              type="button"
               data-action="open-memory-history"
               @click="memoryHistoryOpen = true"
             >
               <History :size="13" /> {{ t('selfImprove.memory.history.title') }}
             </button>
-          </div>
-
-          <!-- 体检：久未确认 / 可合并 / 可升全局 三类提示 + 统计。
-               只出提示，不改内容，所以入口是按钮不是开关。 -->
-          <div v-if="checkupOpen" class="si-checkup" data-checkup>
-            <div v-if="checkupLoading" class="si-version__loading">
-              <LoaderCircle :size="14" class="si-spin" /> {{ t('selfImprove.loading') }}
-            </div>
-            <div v-else-if="checkupError" class="si-error-line">{{ checkupError }}</div>
-            <template v-else-if="checkup">
-              <p class="si-checkup__at">
-                {{ checkup.at ? t('selfImprove.memory.checkup.at', { at: formatDateTime(checkup.at) }) : t('selfImprove.memory.checkup.never') }}
-              </p>
-              <!-- Counts are per scope on the wire; the card shows one line per
-                   scope so "全局 30 / 本项目 12" reads without mental addition. -->
-              <ul class="si-checkup__stats">
-                <li>{{ t('selfImprove.memory.checkup.statGlobal', { n: checkup.global?.total ?? 0 }) }}</li>
-                <li>{{ t('selfImprove.memory.checkup.statProject', { n: checkup.project?.total ?? 0 }) }}</li>
-                <li>{{ t('selfImprove.memory.checkup.statStale', { n: (checkup.global?.stale ?? 0) + (checkup.project?.stale ?? 0) }) }}</li>
-                <li>{{ t('selfImprove.memory.checkup.statArchived', { n: (checkup.global?.archived ?? 0) + (checkup.project?.archived ?? 0) }) }}</li>
-              </ul>
-              <p v-if="!checkupGroups.some((g) => g.rows.length)" class="si-note">{{ t('selfImprove.memory.checkup.none') }}</p>
-              <div v-for="group in checkupGroups" v-else :key="group.type" class="si-checkup__group" :data-checkup-type="group.type">
-                <div v-if="group.rows.length" class="si-checkup__group-head">
-                  <span class="si-badge si-badge--action">{{ t(`selfImprove.memory.checkup.type.${group.type}`) }}</span>
-                  <span class="si-checkup__group-n">{{ group.rows.length }}</span>
-                </div>
-                <ul v-if="group.rows.length" class="si-checkup__items">
-                  <li v-for="(row, i) in group.rows" :key="i">{{ row }}</li>
-                </ul>
-              </div>
-            </template>
           </div>
 
           <EmptyState
@@ -256,39 +216,6 @@
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
             </div>
-            <button
-              class="si-litebtn si-membar__btn"
-              type="button"
-              data-action="open-skill-checkup"
-              @click="openSkillCheckup"
-            >
-              <Stethoscope :size="13" /> {{ t('selfImprove.skill.checkup.title') }}
-            </button>
-          </div>
-
-          <div v-if="skillCheckupOpen" class="si-checkup" data-skill-checkup>
-            <div v-if="skillCheckupLoading" class="si-version__loading">
-              <LoaderCircle :size="14" class="si-spin" /> {{ t('selfImprove.loading') }}
-            </div>
-            <div v-else-if="skillCheckupError" class="si-error-line">{{ skillCheckupError }}</div>
-            <template v-else-if="skillCheckup">
-              <ul class="si-checkup__stats">
-                <li>{{ t('selfImprove.skill.checkup.statTotal', { n: skillCheckup.total ?? 0 }) }}</li>
-                <li>{{ t('selfImprove.skill.checkup.statStale', { n: skillCheckup.stale?.length ?? 0 }) }}</li>
-                <li>{{ t('selfImprove.skill.checkup.statMismatch', { n: skillCheckup.mismatched?.length ?? 0 }) }}</li>
-                <li>{{ t('selfImprove.skill.checkup.statDup', { n: skillCheckup.duplicates?.length ?? 0 }) }}</li>
-              </ul>
-              <p v-if="!hasSkillHints" class="si-note">{{ t('selfImprove.skill.checkup.none') }}</p>
-              <div v-for="g in skillHintGroups" v-else :key="g.type" class="si-checkup__group" :data-checkup-type="g.type">
-                <div v-if="g.rows.length" class="si-checkup__group-head">
-                  <span class="si-badge si-badge--action">{{ t(`selfImprove.skill.checkup.type.${g.type}`) }}</span>
-                  <span class="si-checkup__group-n">{{ g.rows.length }}</span>
-                </div>
-                <ul v-if="g.rows.length" class="si-checkup__items">
-                  <li v-for="(row, i) in g.rows" :key="i">{{ row }}</li>
-                </ul>
-              </div>
-            </template>
           </div>
 
           <EmptyState
@@ -497,7 +424,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2, History,
   Folder, Globe, LoaderCircle, AlertCircle,
-  Brain, Play, Pencil, Sparkles, Stethoscope, RotateCcw,
+  Brain, Play, Pencil, Sparkles, RotateCcw,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -511,13 +438,11 @@ import { useDialog } from '@/composables/useDialog'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
-import { formatDateTime, formatRelativeTime } from '@/utils/format'
+import { formatRelativeTime } from '@/utils/format'
 import {
   deleteMemory,
-  fetchCheckup,
   fetchDeletedSkills,
   fetchMemories,
-  fetchSkillCheckup,
   fetchSkills,
   deleteSkill,
   restoreDeletedSkill,
@@ -532,10 +457,8 @@ import {
 import type {
   DeletedSkill,
   ManagedSkill,
-  MemoryCheckup,
   MemoryEntry,
   RunNowResult,
-  SkillCheckup,
 } from '@/plugins/selfimprove/types'
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
@@ -578,10 +501,6 @@ let runTicker: ReturnType<typeof setInterval> | null = null
 const editingMemory = ref('')
 const editDraft = ref('')
 const savingMemory = ref(false)
-const checkupOpen = ref(false)
-const checkup = ref<MemoryCheckup | null>(null)
-const checkupLoading = ref(false)
-const checkupError = ref('')
 const memoryHistoryOpen = ref(false)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
@@ -602,22 +521,6 @@ const memoryGroups = computed(() => {
 })
 const memoryList = computed(() => liveMemories.value)
 
-/** The checkup's three hint groups, ready to render. */
-const checkupGroups = computed(() => {
-  const c = checkup.value
-  if (!c) return []
-  return [
-    { type: 'stale', rows: (c.stale ?? []).map((e) => `${e.subject} — ${e.content}`) },
-    {
-      type: 'mergeable',
-      rows: (c.mergeHints ?? []).map((h) => `${h.subject} × ${h.ids.length}${h.reason ? ' · ' + h.reason : ''}`),
-    },
-    {
-      type: 'promotable',
-      rows: (c.promoteHints ?? []).map((h) => `${h.subject}${h.reason ? ' · ' + h.reason : ''}`),
-    },
-  ]
-})
 
 
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
@@ -651,43 +554,6 @@ const skillScopeGroups = computed(() => {
   return [
     ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
     ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
-  ]
-})
-
-// ── 技能体检 ─────────────────────────────────────────────────
-const skillCheckupOpen = ref(false)
-const skillCheckup = ref<SkillCheckup | null>(null)
-const skillCheckupLoading = ref(false)
-const skillCheckupError = ref('')
-
-async function openSkillCheckup(): Promise<void> {
-  skillCheckupOpen.value = !skillCheckupOpen.value
-  if (!skillCheckupOpen.value || skillCheckup.value) return
-  skillCheckupLoading.value = true
-  skillCheckupError.value = ''
-  try {
-    skillCheckup.value = await fetchSkillCheckup()
-  } catch (e) {
-    appLog.w(TAG, 'skill checkup failed', e)
-    skillCheckupError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    skillCheckupLoading.value = false
-  }
-}
-
-const hasSkillHints = computed(() => {
-  const c = skillCheckup.value
-  return !!c && (c.stale?.length || c.mismatched?.length || c.duplicates?.length) !== 0
-})
-
-/** The checkup's three hint groups, ready to render. */
-const skillHintGroups = computed(() => {
-  const c = skillCheckup.value
-  if (!c) return []
-  return [
-    { type: 'stale', rows: (c.stale ?? []).map((it) => `${it.name} — ${it.reason}`) },
-    { type: 'mismatch', rows: (c.mismatched ?? []).map((it) => `${it.name} — ${it.reason}`) },
-    { type: 'duplicate', rows: (c.duplicates ?? []).map((g) => `${g.names.join(' / ')} — ${g.reason}`) },
   ]
 })
 
@@ -932,21 +798,6 @@ async function removeMemory(m: MemoryEntry): Promise<void> {
 /** A whole-scope revert rewrote memory: reload the list and the badge counts. */
 function onMemoryReverted(): void {
   void loadAll(true)
-}
-
-async function openCheckup(): Promise<void> {
-  checkupOpen.value = !checkupOpen.value
-  if (!checkupOpen.value || checkup.value) return
-  checkupLoading.value = true
-  checkupError.value = ''
-  try {
-    checkup.value = await fetchCheckup()
-  } catch (e) {
-    appLog.w(TAG, 'checkup failed', e)
-    checkupError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    checkupLoading.value = false
-  }
 }
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -1671,56 +1522,6 @@ onMounted(() => {
 
 .si-skill__input:focus {
   border-color: var(--accent-color);
-}
-
-.si-checkup {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color);
-  background: var(--bg-tertiary);
-  font-size: var(--font-size-sm);
-}
-
-.si-checkup__at {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-checkup__stats {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.si-checkup__items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.si-checkup__group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.si-checkup__group-n {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
 }
 
 .si-memgroup__title {

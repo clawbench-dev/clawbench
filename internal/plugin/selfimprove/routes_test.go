@@ -119,34 +119,6 @@ func memoryByID(t *testing.T, scope core.Scope, projectID int64, id string) core
 	return core.MemoryEntry{}
 }
 
-func TestServeMemoryCheckup_ReportsLiveEntries(t *testing.T) {
-	useTempDataDir(t)
-	save := func(scope core.Scope, pid int64, subject string) {
-		_, _, err := core.UpsertMemory(core.MemoryEntry{
-			Scope: scope, ProjectID: pid, Kind: core.MemoryFact, Subject: subject,
-			Content: subject + " 的说明。",
-			Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: time.Now()}},
-		}, time.Now())
-		require.NoError(t, err)
-	}
-	save(core.ScopeGlobal, 0, "全局约定")
-	save(core.ScopeProject, 9, "项目约定")
-
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/checkup?project_id=9", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryCheckup(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-
-	var rep core.Checkup
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
-	assert.False(t, rep.At.IsZero())
-	assert.Equal(t, 1, rep.Global.Live)
-	assert.Equal(t, 1, rep.Project.Live)
-	// Empty hint slices must be [] on the wire, not null.
-	assert.NotContains(t, w.Body.String(), `"stale":null`)
-	assert.NotContains(t, w.Body.String(), `"mergeHints":null`)
-}
-
 func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
 	useTempDataDir(t)
 	// Two snapshots: the first is taken by Upsert's pre-write snapshot (empty

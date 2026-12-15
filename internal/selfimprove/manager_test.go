@@ -114,32 +114,6 @@ func TestManagerPassHelpers(t *testing.T) {
 	assert.Error(t, m.RevertSkill(1, "missing", "v"))
 }
 
-// TestRunPass_CheckupRunsAtMostOncePerPeriod: two passes in a row, only the
-// first may run the weekly checkup.
-func TestRunPass_CheckupRunsAtMostOncePerPeriod(t *testing.T) {
-	useTempDataDir(t)
-	f := &fakeSummarizer{reply: `{"items":[]}`}
-	useFakeModel(t, f)
-	model.ConfigInstance.SelfImprove.MemoryCheckupDays = 7
-	SetSessionSource(&fakeSource{})
-	t.Cleanup(func() { SetSessionSource(nil) })
-
-	now := time.Now()
-	m := &Manager{}
-	m.runPass(context.Background(), 0, now)
-	first := LoadCheckupState()
-	require.NotNil(t, first.At, "the first pass runs the checkup and stamps the time")
-	assert.False(t, CheckupDue(time.Now().Add(time.Hour)))
-
-	// Same day, another empty pass: the checkup must not run again.
-	before := *first.At
-	model.ConfigInstance.SelfImprove.MemoryCheckupDays = 7
-	m.runPass(context.Background(), 0, now.Add(time.Hour))
-	second := LoadCheckupState()
-	require.NotNil(t, second.At)
-	assert.Equal(t, before, *second.At, "the timestamp did not move: no second checkup")
-}
-
 // ── On-demand summary of one session ("总结经验") ────────────────────────────
 //
 // The button now runs the same learning agent the nightly pass runs: it exports
