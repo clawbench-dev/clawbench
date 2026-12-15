@@ -129,6 +129,40 @@ func TestPDFPagesText_ImageOnlySample(t *testing.T) {
 	require.Empty(t, pages[0].Blocks)
 }
 
+// TestPDFPagesText_TextSample pins the text-bearing counterpart of the scanned
+// sample: the same page, but with the characters really in the file.
+//
+// The pair exists so a reader can compare what the two paths do on the same
+// content — one page boils down to paragraphs with coordinates, the other to
+// the "image" marker above.
+func TestPDFPagesText_TextSample(t *testing.T) {
+	path := "../../test/pdf/text-pdf-with-text.pdf"
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Skip("text sample not present; see test/pdf/")
+	}
+
+	pages, err := PDFPagesText(path)
+	require.NoError(t, err)
+	require.Len(t, pages, 1)
+	require.Equal(t, "text", pages[0].Kind,
+		"a page whose characters are in the file must be classified as text")
+	require.NotEmpty(t, pages[0].Blocks)
+
+	// Every block carries a coordinate box — that box is what the reading
+	// rail uses to point back at the page.
+	for _, b := range pages[0].Blocks {
+		require.NotEmpty(t, b.ID)
+		require.Greater(t, b.X2, b.X, "block %q has no width", b.Text)
+		require.GreaterOrEqual(t, b.Y2, b.Y, "block %q has an inverted box", b.Text)
+	}
+
+	joined := ""
+	for _, b := range pages[0].Blocks {
+		joined += " " + b.Text
+	}
+	require.Contains(t, joined, "Attention Is All You Need")
+}
+
 // minimalPDFWithEmptyPage builds a well-formed 1-page PDF whose content stream
 // is empty: a scanned page, as far as text extraction is concerned.
 func minimalPDFWithEmptyPage() []byte {
