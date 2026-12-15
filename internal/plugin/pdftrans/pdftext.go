@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,8 +47,10 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 		}
 		projectPath = p
 	}
-	if archiveAbs, inner, isVirtual := resolveVirtualPDFPath(req.Path, projectPath); isVirtual {
-		serveVirtualPDFText(w, r, archiveAbs, inner)
+	// A PDF entry inside an archive: the same shared resolution the other
+	// archive-aware endpoints use, then a short-lived temp file for the parser.
+	if archiveAbs, inner, isVirtual := filex.ResolveVirtualArchivePath(projectPath, req.Path); isVirtual && inner != "" {
+		serveVirtualPDFText(w, r, archiveAbs, inner, req.TargetLang)
 		return
 	}
 	absPath, ok := httpx.ResolveAbsPath(w, r, req.Path)
@@ -114,35 +115,14 @@ func cachedBlockTranslations(pages []kb.PDFPage, targetLang string) map[string]s
 	return out
 }
 
-// resolveVirtualPDFPath detects a PDF entry inside an archive.
-func resolveVirtualPDFPath(reqPath, projectPath string) (archiveAbs, inner string, ok bool) {
-	if reqPath == "" {
-		return "", "", false
-	}
-	if filepath.IsAbs(reqPath) {
-		archiveAbs, inner, ok = filex.SplitVirtualArchivePath(reqPath)
-		if !ok || inner == "" || !httpx.IsPathUnderAnyRoot(archiveAbs) {
-			return "", "", false
-		}
-		return archiveAbs, inner, true
-	}
-	if projectPath == "" {
-		return "", "", false
-	}
-	basePath, err := filepath.Abs(projectPath)
-	if err != nil {
-		return "", "", false
-	}
-	archiveAbs, inner, ok = filex.SplitVirtualArchivePath(filepath.Join(basePath, path.Clean(reqPath)))
-	if !ok || inner == "" || !httpx.IsPathUnderBase(archiveAbs, basePath) {
-		return "", "", false
-	}
-	return archiveAbs, inner, true
-}
-
 // serveVirtualPDFText parses a PDF entry from an archive (via a short-lived
 // temp file, since the PDF reader takes a path).
-func serveVirtualPDFText(w http.ResponseWriter, r *http.Request, archiveAbs, inner string) {
+//
+// It answers with the same shape the on-disk branch does, cached translations
+// included: the reading rail opens with whatever was already paid for instead
+// of re-requesting every paragraph. The parse itself is NOT cached — a temp
+// path is different on every call, so the path+mtime key could never hit.
+func serveVirtualPDFText(w http.ResponseWriter, r *http.Request, archiveAbs, inner, targetLang string) {
 	if !strings.EqualFold(filepath.Ext(inner), ".pdf") {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPath")
 		return
@@ -194,7 +174,11 @@ func serveVirtualPDFText(w http.ResponseWriter, r *http.Request, archiveAbs, inn
 		writePDFTextError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"pages": pages})
+	resp := map[string]any{"pages": pages}
+	if cached := cachedBlockTranslations(pages, targetLang); len(cached) > 0 {
+		resp["translations"] = cached
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // writePDFTextError maps the PDF extractor's reason codes onto localized

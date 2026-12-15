@@ -514,17 +514,13 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		if !ok {
 			return nil, false
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
-			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
-			if !isVirtual || kind == "none" {
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
-				return nil, false
-			}
-			validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: kind == "dir"})
-			continue
+		info, statErr := os.Stat(fAbsPath)
+		kind := attachmentKind(virtualScope(basePath, fp), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
+			return nil, false
 		}
-		validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: info.IsDir()})
+		validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: kind == entryTypeDir})
 	}
 
 	// files (structured entries with optional line ranges) → validated entries.
@@ -561,24 +557,15 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		if !ok {
 			return nil, false
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
-			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
-			if !isVirtual || kind == "none" {
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
-				return nil, false
-			}
-			validated = append(validated, model.FileEntry{
-				Path:      fAbsPath,
-				IsDir:     kind == "dir",
-				StartLine: fEntry.StartLine,
-				EndLine:   fEntry.EndLine,
-			})
-			continue
+		info, statErr := os.Stat(fAbsPath)
+		kind := attachmentKind(virtualScope(basePath, fEntry.Path), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
+			return nil, false
 		}
 		validated = append(validated, model.FileEntry{
 			Path:      fAbsPath,
-			IsDir:     info.IsDir(),
+			IsDir:     kind == entryTypeDir,
 			StartLine: fEntry.StartLine,
 			EndLine:   fEntry.EndLine,
 		})

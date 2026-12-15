@@ -385,23 +385,15 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
-			// A path inside an archive has no stat entry: take the entry's kind
-			// from the archive listing so attaching one still works.
-			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
-			if !isVirtual || kind == "none" {
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
-				return
-			}
-			if kind == "dir" {
-				validatedDirPaths = append(validatedDirPaths, fAbsPath)
-			} else {
-				validatedFilePaths = append(validatedFilePaths, fAbsPath)
-			}
-			continue
+		info, statErr := os.Stat(fAbsPath)
+		// A path inside an archive has no stat entry: take the entry's kind
+		// from the archive listing so attaching one still works.
+		kind := attachmentKind(virtualScope(basePath, fp), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
+			return
 		}
-		if info.IsDir() {
+		if kind == entryTypeDir {
 			validatedDirPaths = append(validatedDirPaths, fAbsPath)
 		} else {
 			validatedFilePaths = append(validatedFilePaths, fAbsPath)
@@ -438,24 +430,15 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
-			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
-			if !isVirtual || kind == "none" {
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
-				return
-			}
-			validatedFileEntries = append(validatedFileEntries, model.FileEntry{
-				Path:      fAbsPath,
-				IsDir:     kind == "dir",
-				StartLine: fEntry.StartLine,
-				EndLine:   fEntry.EndLine,
-			})
-			continue
+		info, statErr := os.Stat(fAbsPath)
+		kind := attachmentKind(virtualScope(basePath, fEntry.Path), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
+			return
 		}
 		validatedFileEntries = append(validatedFileEntries, model.FileEntry{
 			Path:      fAbsPath,
-			IsDir:     info.IsDir(),
+			IsDir:     kind == entryTypeDir,
 			StartLine: fEntry.StartLine,
 			EndLine:   fEntry.EndLine,
 		})
@@ -1269,25 +1252,19 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 				filePaths = append(filePaths, fp)
 				continue
 			}
-			info, err := os.Stat(absPath)
-			if err != nil {
-				// A path inside an archive has no stat entry; keep it as-is so
-				// the AI still receives the path it can read through the API.
-				if kind, isVirtual := virtualPathKind(basePath, absPath); isVirtual && kind != "none" {
-					if kind == "dir" {
-						dirPaths = append(dirPaths, absPath)
-					} else {
-						filePaths = append(filePaths, absPath)
-					}
-					continue
-				}
-				filePaths = append(filePaths, fp)
-				continue
-			}
-			if info.IsDir() {
+			info, statErr := os.Stat(absPath)
+			// A path inside an archive has no stat entry; attachmentKind asks
+			// the archive listing so the AI still receives the path it can read
+			// through the API. An unresolvable path falls back to the raw string
+			// so a drained message never loses an attachment.
+			kind := attachmentKind(virtualScope(basePath, fp), absPath, infoIfNoErr(info, statErr))
+			switch kind {
+			case entryTypeDir:
 				dirPaths = append(dirPaths, absPath)
-			} else {
+			case entryTypeFile:
 				filePaths = append(filePaths, absPath)
+			default:
+				filePaths = append(filePaths, fp)
 			}
 		}
 	}

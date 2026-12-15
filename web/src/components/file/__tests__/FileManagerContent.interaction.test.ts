@@ -3148,3 +3148,63 @@ describe('FileManagerContent — add to knowledge base', () => {
     wrapper.unmount()
   })
 })
+
+describe('multi-select excludes archive entries', () => {
+  // A file inside an archive has no disk path of its own: deleting, cutting,
+  // copying or packing it can only fail. The single-item context menu hides
+  // those actions for a virtual row, but "select all" puts virtual rows into
+  // the selection, so the batch actions must filter them out too.
+  // Inside an archive directory, so every row's path is `bundle.zip/<name>`.
+  const archiveDir = 'bundle.zip'
+  const virtualEntries = [
+    { name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0, virtual: true },
+    { name: 'test.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 100, virtual: true },
+    { name: 'readme.md', type: 'file', modified: '2025-01-02T00:00:00Z', size: 500, virtual: true },
+  ]
+  const realEntries = [
+    { name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0 },
+    { name: 'test.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 100 },
+  ]
+
+  it('doBatchDelete emits only the real paths', async () => {
+    mocks.mockDialogConfirm.mockResolvedValue(true)
+    const wrapper = mountContent({ entries: realEntries })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchDelete()
+    await nextTick()
+
+    expect(wrapper.emitted('batchDelete')).toBeTruthy()
+    expect(wrapper.emitted('batchDelete')![0][0]).toEqual(['test.ts'])
+  })
+
+  it('doBatchDelete does nothing when only archive entries are selected', async () => {
+    mocks.mockDialogConfirm.mockResolvedValue(true)
+    const wrapper = mountContent({ entries: virtualEntries, currentDir: archiveDir })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchDelete()
+    await nextTick()
+
+    expect(wrapper.emitted('batchDelete')).toBeFalsy()
+  })
+
+  it('doBatchCopy copies only the real paths', async () => {
+    const wrapper = mountContent({ entries: realEntries })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchCopy()
+    await nextTick()
+
+    expect(wrapper.vm.clipboard.entries).toHaveLength(1)
+    expect(wrapper.vm.clipboard.entries[0].path).toBe('test.ts')
+  })
+})

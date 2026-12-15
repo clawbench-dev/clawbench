@@ -1003,54 +1003,70 @@ func ServeFileBatchExists(w http.ResponseWriter, r *http.Request) {
 
 	results := make(map[string]string, len(req.Paths))
 	for _, p := range req.Paths {
-		// Short-circuit glob patterns and template variables
-		if containsGlobChars(p) {
-			results[p] = "none"
-			continue
-		}
-		// Expand ~ to home directory so paths like ~/.bashrc resolve correctly
-		p = platform.ExpandTilde(p)
-		var absPath string
-		if strings.HasPrefix(p, "/") || filepath.IsAbs(p) {
-			// Absolute path — stat directly without project scoping
-			var err error
-			absPath, err = filepath.Abs(p)
-			if err != nil {
-				results[p] = "none"
-				continue
-			}
-		} else {
-			// Relative path — resolve against project root. A path inside an
-			// archive has no stat entry, so the normal resolver rejects it;
-			// answer those from the archive listing instead.
-			absPath, ok = resolveReadPath(baseAbs, p)
-			if !ok {
-				if kind, isVirtual := virtualPathKind(baseAbs, filepath.Join(baseAbs, filepath.FromSlash(p))); isVirtual {
-					results[p] = kind
-					continue
-				}
-				results[p] = "none"
-				continue
-			}
-		}
-		info, err := os.Stat(absPath)
-		if err != nil {
-			// A path inside an archive has no os.Stat entry: answer from the
-			// archive listing instead, so "open containing folder" and the
-			// annotation chips keep working for archive entries.
-			if kind, ok := virtualPathKind(baseAbs, absPath); ok {
-				results[p] = kind
-				continue
-			}
-			results[p] = "none"
-		} else if info.IsDir() {
-			results[p] = "dir"
-		} else {
-			results[p] = "file"
-		}
+		results[p] = pathKindFor(baseAbs, p)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{"results": results})
+}
+
+// pathKindFor answers the existence endpoint's question for ONE path:
+// "file" / "dir" / "none". Split out of the handler so the endpoint's own
+// branch count stays readable — the archive fallback alone adds three.
+//
+// A path inside an archive has no os.Stat entry (the archive is the file), so
+// after the on-disk attempt fails the archive listing is asked instead. That
+// keeps "open containing folder" and the chat annotation chips working for
+// archive entries. An absolute path is checked against the configured roots
+// rather than the project, because the file manager browses the whole machine.
+func pathKindFor(baseAbs, raw string) string {
+	// Short-circuit glob patterns and template variables
+	if containsGlobChars(raw) {
+		return kindNone
+	}
+	// Expand ~ to home directory so paths like ~/.bashrc resolve correctly
+	p := platform.ExpandTilde(raw)
+
+	var absPath string
+	absolute := strings.HasPrefix(p, "/") || filepath.IsAbs(p)
+	if absolute {
+		// Absolute path — stat directly without project scoping
+		resolved, err := filepath.Abs(p)
+		if err != nil {
+			return kindNone
+		}
+		absPath = resolved
+	} else {
+		resolved, ok := resolveReadPath(baseAbs, p)
+		if !ok {
+			// The resolver refuses a path inside an archive (there is nothing
+			// on disk to validate), so ask the archive listing about it.
+			return virtualKindOrNone(baseAbs, filepath.Join(baseAbs, filepath.FromSlash(p)))
+		}
+		absPath = resolved
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil {
+		scope := baseAbs
+		if absolute {
+			scope = ""
+		}
+		return virtualKindOrNone(scope, absPath)
+	}
+	if info.IsDir() {
+		return entryTypeDir
+	}
+	return entryTypeFile
+}
+
+// virtualKindOrNone answers "file"/"dir"/"none" for a path that is not on
+// disk. "none" is returned both for a genuinely missing entry and for a path
+// that is not inside an archive at all.
+func virtualKindOrNone(scope, absPath string) string {
+	if kind, isVirtual := virtualPathKind(scope, absPath); isVirtual {
+		return kind
+	}
+	return kindNone
 }
 
 // imageBase64Exts is the set of image extensions allowed in the batch-base64 endpoint.

@@ -3,7 +3,6 @@ package mail
 import (
 	"errors"
 	"net/http"
-	"path"
 	"path/filepath"
 
 	"clawbench/internal/filex"
@@ -59,7 +58,7 @@ func ServeMailAttachments(w http.ResponseWriter, r *http.Request) {
 		// A path inside an archive is not a file on disk: the composer needs a
 		// real path to send, so copy the entry out to a scratch file first.
 		// Checked before the on-disk resolver, which rejects the path outright.
-		if archiveAbs, inner, isVirtual := resolveVirtualArchivePath(projectPath, p); isVirtual && inner != "" {
+		if archiveAbs, inner, isVirtual := filex.ResolveVirtualArchivePath(projectPath, p); isVirtual && inner != "" {
 			materialized, ok := materializeArchiveEntry(w, r, archiveAbs, inner)
 			if !ok {
 				return
@@ -83,34 +82,6 @@ func ServeMailAttachments(w http.ResponseWriter, r *http.Request) {
 		atts = []service.MailStagedAttachment{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "attachments": atts})
-}
-
-// resolveVirtualArchivePath reports whether pathStr (project-relative or
-// absolute) points inside an archive file rather than at a file on disk. The
-// archive itself must sit under the project or under a configured root.
-func resolveVirtualArchivePath(projectPath, pathStr string) (archiveAbs, inner string, ok bool) {
-	if pathStr == "" {
-		return "", "", false
-	}
-	if filepath.IsAbs(pathStr) {
-		archiveAbs, inner, ok = filex.SplitVirtualArchivePath(pathStr)
-		if !ok || !httpx.IsPathUnderAnyRoot(archiveAbs) {
-			return "", "", false
-		}
-		return archiveAbs, inner, true
-	}
-	if projectPath == "" {
-		return "", "", false
-	}
-	basePath, err := filepath.Abs(projectPath)
-	if err != nil {
-		return "", "", false
-	}
-	archiveAbs, inner, ok = filex.SplitVirtualArchivePath(filepath.Join(basePath, filepath.FromSlash(path.Clean(pathStr))))
-	if !ok || !httpx.IsPathUnderBase(archiveAbs, basePath) {
-		return "", "", false
-	}
-	return archiveAbs, inner, true
 }
 
 // materializeArchiveEntry copies one archive entry to a scratch file under the

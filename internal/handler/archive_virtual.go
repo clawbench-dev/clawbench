@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -332,15 +335,44 @@ func readVirtualArchiveFile(archiveAbs, inner string, maxBytes int64) ([]byte, e
 	return data, nil
 }
 
+// kindNone is the "this path is not there" answer the existence endpoint and
+// the attachment validators share. Named because the same three-value contract
+// ("file" / "dir" / "none") is produced in more than one place.
+const kindNone = "none"
+
+// virtualScope returns the containment root to use for a path that may point
+// inside an archive: the project root for a project-relative path, and "" for
+// an absolute one ("" means "check against the configured roots instead").
+//
+// An absolute path was already checked against the configured roots by the
+// resolver that produced absPath, and the file manager browses the whole
+// machine — so refusing an external archive entry for sitting outside the
+// project would break every read-only action on it.
+func virtualScope(basePath, raw string) string {
+	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") {
+		return ""
+	}
+	return basePath
+}
+
 // virtualPathKind answers the "file"/"dir"/"none" question for a path that
 // lives inside an archive (os.Stat cannot: the archive is a file, so every
-// path below it is virtual). The archive itself must stay under baseAbs.
+// path below it is virtual).
+//
+// Containment: baseAbs is the project root for a project-relative input, and
+// empty for an absolute one — an absolute path was already checked against the
+// configured roots by the caller, so it is checked against those roots again
+// here rather than being wrongly refused for sitting outside the project.
 func virtualPathKind(baseAbs, absPath string) (kind string, ok bool) {
 	archiveAbs, inner, isVirtual := splitVirtualArchivePath(absPath)
 	if !isVirtual {
 		return "", false
 	}
-	if baseAbs != "" && !isPathUnderBase(archiveAbs, baseAbs) {
+	if baseAbs != "" {
+		if !isPathUnderBase(archiveAbs, baseAbs) {
+			return "", false
+		}
+	} else if !isPathUnderAnyRoot(archiveAbs) {
 		return "", false
 	}
 	if inner == "" {
@@ -356,17 +388,48 @@ func virtualPathKind(baseAbs, absPath string) (kind string, ok bool) {
 		name := normalizeVirtualEntryName(e.Name)
 		if name == want {
 			if e.IsDir {
-				return "dir", true
+				return entryTypeDir, true
 			}
-			return "file", true
+			return entryTypeFile, true
 		}
 		if strings.HasPrefix(name, want+"/") {
 			// No explicit directory entry (common in zips built without one),
 			// but files live under it — it is a directory either way.
-			return "dir", true
+			return entryTypeDir, true
 		}
 	}
-	return "none", true
+	return kindNone, true
+}
+
+// attachmentKind answers "is this attachment a file or a directory?" for a
+// path that may live inside an archive. os.Stat cannot see archive entries
+// (the archive is the file), so the archive listing is consulted as a fallback;
+// anything else is reported as "none".
+//
+// scope is the project root for a project-relative path, and "" for an absolute
+// one — an absolute path is already checked against the configured roots by
+// resolveAttachmentPath, so it must not be refused for sitting outside the
+// project.
+func attachmentKind(scope, absPath string, info os.FileInfo) string {
+	if info != nil {
+		if info.IsDir() {
+			return entryTypeDir
+		}
+		return entryTypeFile
+	}
+	if kind, isVirtual := virtualPathKind(scope, absPath); isVirtual {
+		return kind
+	}
+	return kindNone
+}
+
+// infoIfNoErr returns info only when the stat succeeded, so callers can hand
+// "what os.Stat said, if anything" to attachmentKind in one expression.
+func infoIfNoErr(info os.FileInfo, err error) os.FileInfo {
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 // writeArchiveVirtualDirError maps archive-directory errors to responses.
@@ -442,6 +505,12 @@ func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m f
 
 // serveVirtualArchiveRaw serves raw bytes (images/media/download) for an entry
 // inside an archive.
+//
+// An explicit download is STREAMED with no size cap, matching the on-disk
+// download path (`/api/fs/raw/?download=1`): a 40 MB entry inside a zip must
+// download like the same file on disk. Only the inline preview is buffered and
+// bounded — it has to be handed to http.ServeContent as one block, and a
+// preview has no use for a file that big.
 func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, inner string) {
 	stream, err := filex.OpenArchiveEntryByName(archiveAbs, inner)
 	if err != nil {
@@ -449,6 +518,25 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 		return
 	}
 	defer func() { _ = stream.Close() }()
+	name := path.Base(normalizeVirtualEntryName(inner))
+	ext := strings.ToLower(filepath.Ext(name))
+	mime := mimeForLocalFile(ext)
+	download := r.URL.Query().Get("download") == "1"
+	if download {
+		w.Header().Set("Content-Disposition", filex.ContentDispositionAttachment(name))
+	}
+
+	if download {
+		w.Header().Set("Content-Type", mime)
+		if stream.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(stream.Size, 10))
+		}
+		if _, copyErr := io.Copy(w, stream); copyErr != nil {
+			slog.Warn("archive entry stream failed", "entry", inner, "err", copyErr)
+		}
+		return
+	}
+
 	if stream.Size > maxArchiveRawBytes {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
 		return
@@ -461,12 +549,6 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 	if len(data) > maxArchiveRawBytes {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
 		return
-	}
-	name := path.Base(normalizeVirtualEntryName(inner))
-	ext := strings.ToLower(filepath.Ext(name))
-	mime := mimeForLocalFile(ext)
-	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", filex.ContentDispositionAttachment(name))
 	}
 	w.Header().Set("Content-Type", mime)
 	http.ServeContent(w, r, filex.SanitizeArchiveName(name), time.Time{}, bytes.NewReader(data))

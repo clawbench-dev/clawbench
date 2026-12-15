@@ -316,3 +316,75 @@ func TestAIChat_MissingArchiveEntryAttachment_Is404(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 }
+
+// An archive browsed from OUTSIDE the project (the file manager browses the
+// whole machine) must work like one inside it: the entry is checked against
+// the configured roots, not against the project, so attach-to-chat and
+// reveal-in-file-manager keep working there.
+func TestAIChat_ExternalArchiveEntryAttachment_Accepted(t *testing.T) {
+	env, sessionID, got := setupAbsAttach(t)
+	origRoots := model.RootPaths
+	model.RootPaths = platform.ListRootPaths()
+	t.Cleanup(func() { model.RootPaths = origRoots })
+
+	extDir := t.TempDir()
+	writeTestZip(t, filepath.Join(extDir, "bundle.zip"), map[string][]byte{
+		"docs/readme.md": []byte("# hi"),
+	})
+	entryPath := filepath.Join(extDir, "bundle.zip", "docs", "readme.md")
+
+	body := map[string]any{
+		"message":   "看这个项目外的压缩包",
+		"agentId":   "absattach-agent-" + t.Name(),
+		"filePaths": []string{entryPath},
+	}
+	req := newRequest(t, http.MethodPost, "/api/ai/chat?session_id="+sessionID, body)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(AIChat, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, waitPrompt(t, got).Prompt, entryPath)
+	waitTurnEnd(t, sessionID)
+}
+
+// A queued message must accept an archive entry the same way the direct send
+// does: the queue path has its own validator, and missing this branch is what
+// makes an attachment work in a live send but 404 once the session is busy.
+func TestQueueHandler_ArchiveEntryAttachment_Accepted(t *testing.T) {
+	env, sessionID, _ := setupAbsAttach(t)
+	writeTestZip(t, filepath.Join(env.ProjectDir, "bundle.zip"), map[string][]byte{
+		"docs/readme.md": []byte("# hi"),
+	})
+	entryPath := filepath.Join(env.ProjectDir, "bundle.zip", "docs", "readme.md")
+
+	body := map[string]any{
+		"message":   "排队的压缩包文件",
+		"filePaths": []string{entryPath},
+		"files":     []model.FileEntry{{Path: entryPath}},
+	}
+	req := newRequest(t, http.MethodPost, "/api/ai/queue?session_id="+sessionID, body)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(QueueHandler, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+// A path that is neither on disk nor inside an archive is still a 404 on the
+// queue path too — the archive fallback must not accept every missing path.
+func TestQueueHandler_MissingArchiveEntryAttachment_Is404(t *testing.T) {
+	env, sessionID, _ := setupAbsAttach(t)
+	writeTestZip(t, filepath.Join(env.ProjectDir, "bundle.zip"), map[string][]byte{
+		"docs/readme.md": []byte("# hi"),
+	})
+	missing := filepath.Join(env.ProjectDir, "bundle.zip", "docs", "nope.md")
+
+	body := map[string]any{
+		"message":   "排队的缺失文件",
+		"filePaths": []string{missing},
+	}
+	req := newRequest(t, http.MethodPost, "/api/ai/queue?session_id="+sessionID, body)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(QueueHandler, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+}

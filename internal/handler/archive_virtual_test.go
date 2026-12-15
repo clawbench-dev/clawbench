@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -338,4 +339,27 @@ func TestBatchBase64VirtualArchive(t *testing.T) {
 	assert.Equal(t, "image/png", resp.Results["test/archives/sample.zip/images/dot.png"].Mime)
 	assert.NotEmpty(t, resp.Results["test/archives/sample.zip/images/dot.png"].Data)
 	assert.Len(t, resp.Skipped, 1)
+}
+
+// A download of an entry bigger than the inline-preview cap must still work:
+// the on-disk download path has no cap, so an archive entry must not either.
+func TestServeLocalFileVirtualArchive_LargeDownloadStreams(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	big := bytes.Repeat([]byte("A"), maxArchiveRawBytes+1024)
+	writeTestZip(t, filepath.Join(env.ProjectDir, "big.zip"), map[string][]byte{
+		"huge.txt": big,
+	})
+
+	// Download form streams the whole entry.
+	req := archiveTestReq(t, http.MethodGet, "/api/fs/raw/big.zip/huge.txt?download=1", env.ProjectDir)
+	w := callHandler(ServeLocalFile, req)
+	assertOK(t, w)
+	assert.Equal(t, len(big), w.Body.Len())
+
+	// Inline preview stays bounded and says why.
+	req = archiveTestReq(t, http.MethodGet, "/api/fs/raw/big.zip/huge.txt", env.ProjectDir)
+	w = callHandler(ServeLocalFile, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "FileTooLarge")
 }

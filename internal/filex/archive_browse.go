@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"clawbench/internal/httpx"
+
 	"github.com/bodgit/sevenzip"
 	"github.com/nwaples/rardecode/v2"
 	"github.com/ulikunitz/xz"
@@ -456,6 +458,48 @@ func SplitVirtualArchivePath(absPath string) (archiveAbs, inner string, ok bool)
 	}
 }
 
+// ResolveVirtualArchivePath resolves a path that may point inside an archive
+// file. `pathStr` may be project-relative or absolute; projectPath is the
+// current project root (empty when there is no project cookie).
+//
+// The archive itself must stay inside the boundary the caller's path form
+// implies: an absolute path is checked against the configured roots (the file
+// manager browses the whole machine), a project-relative one against the
+// project. ok is false for any path that is not inside an archive, or whose
+// archive would escape that boundary.
+//
+// Shared by every plugin that accepts an archive entry by path (mail
+// attachments, knowledge-base import, PDF text): three copies of this rule
+// would drift apart on the first boundary change.
+func ResolveVirtualArchivePath(projectPath, pathStr string) (archiveAbs, inner string, ok bool) {
+	if pathStr == "" {
+		return "", "", false
+	}
+	if filepath.IsAbs(pathStr) || strings.HasPrefix(pathStr, "/") {
+		abs, err := filepath.Abs(pathStr)
+		if err != nil {
+			return "", "", false
+		}
+		archiveAbs, inner, ok = SplitVirtualArchivePath(abs)
+		if !ok || !httpx.IsPathUnderAnyRoot(archiveAbs) {
+			return "", "", false
+		}
+		return archiveAbs, inner, true
+	}
+	if projectPath == "" {
+		return "", "", false
+	}
+	basePath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return "", "", false
+	}
+	archiveAbs, inner, ok = SplitVirtualArchivePath(filepath.Join(basePath, filepath.FromSlash(path.Clean(pathStr))))
+	if !ok || !httpx.IsPathUnderBase(archiveAbs, basePath) {
+		return "", "", false
+	}
+	return archiveAbs, inner, true
+}
+
 // OpenArchiveEntryByName opens the regular file whose archive path matches
 // name (normalized to forward slashes, no leading "./").
 func OpenArchiveEntryByName(absPath, name string) (*ArchiveEntryStream, error) {
@@ -491,6 +535,10 @@ func normalizeArchiveName(name string) string {
 // real file (mail attachments, a native share sheet, a PDF reader) use this
 // instead of teaching every consumer to read archives. The caller owns the
 // returned file.
+//
+// The bytes are capped at maxBytes while copying: an archive header can claim
+// a small size and still decompress to something huge, so the limit is enforced
+// on what was actually read, not on the declared size alone.
 func MaterializeArchiveEntry(absPath, name, dir string, maxBytes int64) (string, error) {
 	stream, err := OpenArchiveEntryByName(absPath, name)
 	if err != nil {
@@ -500,15 +548,15 @@ func MaterializeArchiveEntry(absPath, name, dir string, maxBytes int64) (string,
 	if maxBytes > 0 && stream.Size > maxBytes {
 		return "", ErrArchiveExtractLimit
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+	if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+		return "", mkErr
 	}
 	slot, err := os.MkdirTemp(dir, "entry-")
 	if err != nil {
 		return "", err
 	}
 	target := filepath.Join(slot, sanitizeMaterializedName(path.Base(normalizeArchiveName(name))))
-	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // scratch copy of a user's own file
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		_ = os.RemoveAll(slot)
 		return "", err

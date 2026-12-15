@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/model"
+
 	"github.com/bodgit/sevenzip"
 	"github.com/nwaples/rardecode/v2"
 	"github.com/stretchr/testify/assert"
@@ -546,4 +548,77 @@ func TestMaterializeArchiveEntry(t *testing.T) {
 	// A missing entry reports the archive's own "not found".
 	_, err = MaterializeArchiveEntry(archive, "docs/nope.md", t.TempDir(), 1<<20)
 	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+}
+
+// A `..` segment in the inner path must never survive: the archive is the
+// boundary, so a path that walks above the entry is refused outright.
+func TestSplitVirtualArchivePath_RejectsDotDot(t *testing.T) {
+	dir := t.TempDir()
+	archive := makeZipFile(t, map[string]string{"docs/a.txt": "a"})
+	target := filepath.Join(dir, "bundle.zip")
+	require.NoError(t, os.Rename(archive, target))
+
+	// A plain traversal below the archive is refused.
+	_, _, ok := SplitVirtualArchivePath(filepath.Join(target, "docs", "..", "..", "etc", "passwd"))
+	assert.False(t, ok)
+}
+
+func TestResolveVirtualArchivePath(t *testing.T) {
+	projectDir := t.TempDir()
+	archive := makeZipFile(t, map[string]string{"docs/a.txt": "a"})
+	require.NoError(t, os.Rename(archive, filepath.Join(projectDir, "bundle.zip")))
+
+	// Project-relative: the archive sits inside the project.
+	archiveAbs, inner, ok := ResolveVirtualArchivePath(projectDir, "bundle.zip/docs/a.txt")
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(projectDir, "bundle.zip"), archiveAbs)
+	assert.Equal(t, "docs/a.txt", inner)
+
+	// The archive itself resolves with an empty inner path (callers reject it).
+	_, inner, ok = ResolveVirtualArchivePath(projectDir, "bundle.zip")
+	require.True(t, ok)
+	assert.Equal(t, "", inner)
+
+	// A relative path that escapes the project is refused.
+	_, _, ok = ResolveVirtualArchivePath(projectDir, "../bundle.zip/docs/a.txt")
+	assert.False(t, ok)
+
+	// A relative path without a project cannot be resolved.
+	_, _, ok = ResolveVirtualArchivePath("", "bundle.zip/docs/a.txt")
+	assert.False(t, ok)
+
+	// An absolute path is checked against the configured roots, not the project
+	// — an archive outside the project is still a legitimate archive.
+	prevRoots := model.RootPaths
+	model.RootPaths = []string{"/"}
+	t.Cleanup(func() { model.RootPaths = prevRoots })
+	extDir := t.TempDir()
+	extArchive := makeZipFile(t, map[string]string{"docs/a.txt": "a"})
+	require.NoError(t, os.Rename(extArchive, filepath.Join(extDir, "bundle.zip")))
+	archiveAbs, inner, ok = ResolveVirtualArchivePath(projectDir, filepath.Join(extDir, "bundle.zip", "docs", "a.txt"))
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(extDir, "bundle.zip"), archiveAbs)
+	assert.Equal(t, "docs/a.txt", inner)
+}
+
+// The declared entry size can lie: a zip header may claim a tiny size while the
+// compressed stream expands to far more. The cap must be enforced on what was
+// actually copied, not only on the declared size.
+func TestMaterializeArchiveEntry_EnforcesCapOnActualBytes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lying.zip")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("big.txt")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(strings.Repeat("A", 4096)))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	// 4096 real bytes with a 100-byte cap: refused, and no partial file left.
+	out, err := MaterializeArchiveEntry(path, "big.txt", t.TempDir(), 100)
+	assert.ErrorIs(t, err, ErrArchiveExtractLimit)
+	assert.Empty(t, out)
 }

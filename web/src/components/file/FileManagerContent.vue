@@ -922,7 +922,7 @@ import { useFileSearch } from '@/composables/useFileSearch'
 import { requestAttachmentTarget } from '@/composables/useConversationTarget.ts'
 import { sendPathsByMail } from '@/utils/mailAttach'
 import { toDisplayEntry, highlightName } from '@/utils/fileSearchMark'
-import { isArchiveVirtualPath } from '@/utils/archivePreview'
+import { isArchiveVirtualPath, isInsideArchive } from '@/utils/archivePreview'
 
 const toast = inject('toast', null)
 // Host axis (which shell) + input axis (touch vs mouse). See usePlatformDetect.
@@ -3106,8 +3106,30 @@ function createFolderInCurrentDir() {
 
 // ── Batch operations (multi-select) ──
 
+/**
+ * Whether a path is an archive entry rather than a real file on disk.
+ *
+ * A virtual entry (a file inside a zip) has no disk path of its own, so every
+ * mutating batch action — copy, cut, delete, pack — would fail on it. The
+ * single-item context menu hides those actions for the same reason; the batch
+ * toolbar has to filter them out too, because "select all" puts virtual rows
+ * in the selection.
+ *
+ * Detected from the PATH (an archive segment above the entry) rather than from
+ * the entry object: `browseToDisplay` does not carry the backend's `virtual`
+ * flag, and a selection can outlive the listing that produced it.
+ */
+function isVirtualEntry(path) {
+    return isInsideArchive(path)
+}
+
+/** The selected paths that are real files/dirs on disk. */
+function selectedRealPaths() {
+    return [...multiSelect.selected].filter(p => !isVirtualEntry(p))
+}
+
 function doBatchCopy() {
-    const entries = [...multiSelect.selected].map(path => {
+    const entries = selectedRealPaths().map(path => {
         const meta = metaForPath(path)
         return { type: meta.type, name: meta.name, path }
     }).filter(Boolean)
@@ -3117,7 +3139,7 @@ function doBatchCopy() {
 }
 
 function doBatchCut() {
-    const entries = [...multiSelect.selected].map(path => {
+    const entries = selectedRealPaths().map(path => {
         const meta = metaForPath(path)
         return { type: meta.type, name: meta.name, path }
     }).filter(Boolean)
@@ -3127,7 +3149,9 @@ function doBatchCut() {
 }
 
 async function doBatchDelete() {
-    const paths = [...multiSelect.selected]
+    // Archive entries cannot be deleted (they are not files on disk), so a
+    // selection that mixes them with real files only deletes the real ones.
+    const paths = selectedRealPaths()
     if (!paths.length) return
     const confirmed = await dialog.confirm(t('file.multiSelect.confirmDelete', { n: paths.length }), { dangerous: true })
     if (!confirmed) return
@@ -3664,7 +3688,9 @@ function doDownloadTree() {
 }
 
 function doBatchArchive() {
-    const paths = [...multiSelect.selected]
+    // Packing walks the filesystem, so archive entries (which have no disk
+    // path) are left out of the batch.
+    const paths = selectedRealPaths()
     if (!paths.length) return
     const zipName = paths.length === 1
         ? paths[0].split('/').pop() + '.zip'
