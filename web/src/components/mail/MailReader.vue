@@ -171,6 +171,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import { appLog } from '@/utils/appLog'
 import { buildMailDocument, hasRemoteImages } from '@/utils/mailHtml'
 import {
@@ -292,9 +293,11 @@ const translation = ref<MailTranslation | null>(null)
 /** Which body is on screen once a translation exists. */
 const showTranslated = ref(false)
 
-/** The label of a language code, for the translated-view chip. */
+/** The label of a language code, for the translated-view chip. Native names:
+ *  the chip names a language inside a translation, so it must not read as an
+ *  English string on a Chinese reader's screen. */
 const langLabel = (code: string): string =>
-  SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+  NATIVE_LANG_LABELS[code] ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
 
 /**
  * The language a translation lands in.

@@ -250,6 +250,7 @@ import { appLog } from '@/utils/appLog'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import { apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import { useToast } from '@/composables/useToast'
 import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 
@@ -315,7 +316,9 @@ const showCommentTranslation = ref<Record<number, boolean>>({})
 const commentTranslating = ref<Record<number, boolean>>({})
 
 function langLabel(code: string): string {
-  return SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+  // Native names: the chip names a language inside a translation, so it must
+  // not read as an English string on a Chinese reader's screen.
+  return NATIVE_LANG_LABELS[code] ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
 }
 
 /** The target language of a translation: the interface's own language. There

@@ -30,7 +30,9 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
 }))
 
-/** The list the server exposes — a subset is enough for these tests. */
+/** The list the server exposes — a subset is enough for these tests. The
+ *  server's labels are English names (see internal/texttrans); the bar must
+ *  display native names instead of using these directly. */
 const SERVER_LANGS = ['zh', 'en', 'ja', 'ko'].map((code) => ({
   code,
   label: { zh: 'Simplified Chinese', en: 'English', ja: 'Japanese', ko: 'Korean' }[code],
@@ -376,6 +378,11 @@ describe('QuoteQuestionBar', () => {
         expect(targets).not.toContain('en')
         // One chip per language, so a reader can pick which one they meant.
         expect(wrapper.findAll('.qq-translation-lang')).toHaveLength(3)
+        // Chips name languages in their own language — a native label is part
+        // of the translation; the server's English name must not surface here.
+        const chipTexts = wrapper.findAll('button.qq-translation-lang').map((el) => el.text())
+        expect(chipTexts).toEqual(['简体中文', '日本語', '한국어'])
+        expect(chipTexts.join(' ')).not.toMatch(/Simplified Chinese|Japanese|Korean/)
       })
 
       it('does not send an empty or absent selection', async () => {

@@ -25,6 +25,26 @@
 export type GuessedLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | ''
 
 /**
+ * Self-names of the languages the translator accepts (codes from
+ * `internal/texttrans`). The language a translation names itself is part of
+ * the translation: the server's label is an English name ("Simplified
+ * Chinese"), which is exactly wrong on a chip next to Chinese text.
+ *
+ * A missing code falls back to the server label — this table is display
+ * sugar, not the source of truth for what can be translated into.
+ */
+export const NATIVE_LANG_LABELS: Readonly<Record<string, string>> = {
+  zh: '简体中文',
+  en: 'English',
+  ja: '日本語',
+  ko: '한국어',
+  de: 'Deutsch',
+  fr: 'Français',
+  es: 'Español',
+  ru: 'Русский',
+}
+
+/**
  * Characters that carry a language signal, per script family.
  *
  * The ranges are the Unicode blocks normal prose uses. Compatibility /

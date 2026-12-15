@@ -252,6 +252,7 @@ import { appLog } from '@/utils/appLog'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { translationTargets } from '@/utils/textLanguage'
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
+import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -589,6 +590,14 @@ const langLabelOf = (code) =>
   ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label
   ?? code
 
+/** Language names written in their own language: the chip that names a
+ *  language is part of the translation, so a Chinese reader must not see
+ *  "Simplified Chinese". The server's label is an English name and is kept
+ *  only for languages missing here (the table lives beside SUPPORTED_LOCALES
+ *  so the two lists do not drift). */
+const nativeLangLabelOf = (code) =>
+  NATIVE_LANG_LABELS[code] ?? langLabelOf(code)
+
 /** What the panel currently shows: only after a translation has produced text. */
 const hasTranslation = computed(() => translations.value.length > 0)
 const activeTranslation = computed(
@@ -646,7 +655,7 @@ async function onTranslateClick() {
     const results = await Promise.all(
       targets.map(async (code) => {
         const res = await apiPost('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
-        return { code, label: langLabelOf(code), text: String(res?.translation?.text || '') }
+        return { code, label: nativeLangLabelOf(code), text: String(res?.translation?.text || '') }
       }),
     )
     const usable = results.filter((r) => r.text)
