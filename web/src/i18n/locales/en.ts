@@ -297,6 +297,7 @@ export default {
     selfImprove: 'Self-improvement',
     portForward: 'Port Mapping',
     webdav: 'WebDAV Share',
+    pdfTranslate: 'PDF translation',
 
     refresh: 'Refresh',
     refreshed: 'Refreshed',
@@ -2903,6 +2904,15 @@ export default {
       retranslate: 'Translate again',
       failed: 'Translation failed. Try again in a moment.',
     },
+    pdfTrans: {
+      title: 'Translation',
+      page: 'Page {n}',
+      translating: 'Translating…',
+      noText: 'This page has no extractable text.',
+      needVisionModel: 'This page is an image — a model that can see images is needed.',
+      noModel: 'No helper model is configured yet. Set one in Settings.',
+      failed: 'Translation failed. Try again in a moment.',
+    },
     viewer: {
       fileTooLarge: 'File too large to preview in browser',
       binaryFile: 'Binary file, cannot preview in browser',
@@ -3992,6 +4002,7 @@ export default {
       mail: 'Mail',
       share: 'Share Center',
       webdav: 'WebDAV Share',
+      pdftrans: 'PDF translation',
 
       forgeIntegration: 'Software Forge',
       skills: 'Skills',

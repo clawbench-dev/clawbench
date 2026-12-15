@@ -351,3 +351,50 @@ func TestConfigDefaults_SelfImproveProjectContextPresence(t *testing.T) {
 		t.Error("self_improve.project_context should default to true when the section is absent")
 	}
 }
+
+// TestConfigDefaults_PdfTransPresence pins the bool zero-value trap for the
+// PDF translation rail.
+//
+// The feature is on by default: an install that never wrote pdftrans.enabled
+// must still get the translation entry point (it costs nothing until the user
+// asks for a translation). Only an explicit false turns it off.
+func TestConfigDefaults_PdfTransPresence(t *testing.T) {
+	cfg := model.Config{}
+	ApplyDefaults(&cfg, nil)
+	if !cfg.PdfTrans.Enabled {
+		t.Error("pdftrans.enabled should default to true when absent from config")
+	}
+
+	cfg = model.Config{}
+	ApplyDefaults(&cfg, map[string]bool{"pdftrans.enabled": true})
+	if cfg.PdfTrans.Enabled {
+		t.Error("pdftrans.enabled must stay false when explicitly set")
+	}
+
+	// An old config.yaml with no pdftrans section at all is the upgrade case.
+	cfg = model.Config{}
+	ApplyDefaults(&cfg, map[string]bool{})
+	if !cfg.PdfTrans.Enabled {
+		t.Error("pdftrans.enabled should default to true when the section is absent")
+	}
+}
+
+// TestPdfTrans_FieldsAndApply covers the PATCH path: the settings page must be
+// able to switch the feature off, and what it sends must reach the config.
+func TestPdfTrans_FieldsAndApply(t *testing.T) {
+	if !Fields("pdftrans")["pdftrans.enabled"] {
+		t.Fatal("pdftrans.enabled must be PATCH-able")
+	}
+	cfg := model.Config{}
+	cfg.PdfTrans.Enabled = true
+	applyPdfTrans(&cfg, map[string]any{"pdftrans": map[string]any{"enabled": false}})
+	if cfg.PdfTrans.Enabled {
+		t.Error("applyPdfTrans must write the submitted enabled value")
+	}
+	// A patch without the section must change nothing.
+	cfg.PdfTrans.Enabled = true
+	applyPdfTrans(&cfg, map[string]any{"mail": map[string]any{"enabled": false}})
+	if !cfg.PdfTrans.Enabled {
+		t.Error("a patch for another feature must not touch pdftrans")
+	}
+}

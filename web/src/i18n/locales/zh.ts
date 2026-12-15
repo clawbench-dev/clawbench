@@ -294,6 +294,7 @@ export default {
     selfImprove: '自我提升',
     portForward: '端口映射',
     webdav: 'WebDAV 共享',
+    pdfTranslate: 'PDF 译文',
 
     refresh: '刷新',
     refreshed: '已刷新',
@@ -2909,6 +2910,15 @@ export default {
       retranslate: '重新翻译',
       failed: '翻译失败，请稍后重试',
     },
+    pdfTrans: {
+      title: '译文',
+      page: '第 {n} 页',
+      translating: '翻译中…',
+      noText: '这一页没有可提取的文字。',
+      needVisionModel: '这一页是图片，需要配置一个能看图的模型。',
+      noModel: '还没有配置辅助模型，请先到「设置」里配置。',
+      failed: '翻译失败，请稍后重试。',
+    },
     viewer: {
       fileTooLarge: '文件过大，无法在浏览器中预览',
       binaryFile: '二进制文件，无法在浏览器中预览',
@@ -3990,6 +4000,7 @@ export default {
       mail: '邮件',
       share: '分享中心',
       webdav: 'WebDAV 共享',
+      pdftrans: 'PDF 译文',
 
       // 统一口径：功能名是「代码托管集成」，具体平台（GitHub / GitLab / Gitea）
       // 不进标题，只在说明文字里出现。设置首页的分类名由 dock 页签名派生

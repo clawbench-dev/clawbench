@@ -48,4 +48,5 @@ export const TEST_DOCK_FEATURES: readonly string[] = [
   'kb.enabled',
   'share.enabled',
   'webdav.enabled',
+  'pdftrans.enabled',
 ]

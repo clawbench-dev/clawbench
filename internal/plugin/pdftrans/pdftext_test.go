@@ -1,0 +1,178 @@
+package pdftrans
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"clawbench/internal/handlertest"
+
+	"github.com/stretchr/testify/require"
+)
+
+// withProject attaches the project cookie the handler needs to resolve a
+// relative path.
+func withProject(t *testing.T, r *http.Request, dir string) *http.Request {
+	t.Helper()
+	return handlertest.WithProjectCookie(r, dir)
+}
+
+// call drives ServePDFText and returns the recorder.
+func call(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return handlertest.Call(ServePDFText, handlertest.NewRequest(t, method, path, body))
+}
+
+// minimalPDF writes a well-formed 1-page PDF whose content stream is empty: a
+// scanned page, as far as text extraction is concerned.
+//
+// The xref table must be real: the pdf library rejects a file it cannot
+// resolve the cross-reference table for, and reports it as "encrypted".
+func minimalPDF(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, emptyPagePDF(), 0o644))
+	return path
+}
+
+// emptyPagePDF builds a valid 1-page PDF with no text.
+func emptyPagePDF() []byte {
+	var b strings.Builder
+	b.WriteString("%PDF-1.4\n")
+	offsets := make([]int, 5)
+	writeObj := func(i int, body string) {
+		offsets[i] = b.Len()
+		b.WriteString(itoa(i) + " 0 obj\n" + body + "\nendobj\n")
+	}
+	writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+	writeObj(4, "<< /Length 0 >>\nstream\n\nendstream")
+	xref := b.Len()
+	b.WriteString("xref\n0 5\n0000000000 65535 f \n")
+	for i := 1; i <= 4; i++ {
+		off := itoa(offsets[i])
+		for len(off) < 10 {
+			off = "0" + off
+		}
+		b.WriteString(off + " 00000 n \n")
+	}
+	b.WriteString("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n" + itoa(xref) + "\n%%EOF\n")
+	return []byte(b.String())
+}
+
+// itoa formats an int the way the xref table wants it (no padding here; the
+// caller pads).
+func itoa(i int) string {
+	return strconv.Itoa(i)
+}
+
+// TestServePDFText_ImagePageIsMarked pins the scanned-page marker: a page with
+// no extractable text must come back as kind "image" with no blocks, so the
+// caller can route it to a vision model instead of translating nothing.
+func TestServePDFText_ImagePageIsMarked(t *testing.T) {
+	projectDir := t.TempDir()
+	minimalPDF(t, projectDir, "scan.pdf")
+
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "scan.pdf"}), projectDir)
+	w := handlertest.Call(ServePDFText, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp struct {
+		Pages []struct {
+			Page   int    `json:"page"`
+			Kind   string `json:"kind"`
+			Blocks []any  `json:"blocks"`
+		} `json:"pages"`
+	}
+	require.NoError(t, json.NewDecoder(strings.NewReader(w.Body.String())).Decode(&resp))
+	require.Len(t, resp.Pages, 1)
+	require.Equal(t, 1, resp.Pages[0].Page)
+	require.Equal(t, "image", resp.Pages[0].Kind)
+	require.Empty(t, resp.Pages[0].Blocks)
+}
+
+// TestServePDFText_RejectsNonPDF pins the extension check: this endpoint only
+// parses PDFs, anything else has its own extractor.
+func TestServePDFText_RejectsNonPDF(t *testing.T) {
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "a.txt"), []byte("hi"), 0o644))
+
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "a.txt"}), projectDir)
+	w := handlertest.Call(ServePDFText, req)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestServePDFText_MissingFileIs404 pins the "not found" answer, which the
+// panel relies on to show a disappeared file rather than an internal error.
+func TestServePDFText_MissingFileIs404(t *testing.T) {
+	projectDir := t.TempDir()
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "nope.pdf"}), projectDir)
+	w := handlertest.Call(ServePDFText, req)
+	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// TestServePDFText_RejectsBadMethod pins the POST-only contract.
+func TestServePDFText_RejectsBadMethod(t *testing.T) {
+	w := call(t, http.MethodGet, "/api/fs/pdf-text", nil)
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// TestServePDFText_RejectsEmptyPath pins that an absent path is a client
+// error, not a read of the project directory.
+func TestServePDFText_RejectsEmptyPath(t *testing.T) {
+	projectDir := t.TempDir()
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": ""}), projectDir)
+	w := handlertest.Call(ServePDFText, req)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestPDFTextCache_SkipsReparseForUnchangedFile pins the cache key: a second
+// call with the same (path, mtime) must not re-parse. We cannot count parses
+// directly, so we assert the observable invariant — the same page list comes
+// back and the cache entry exists.
+func TestPDFTextCache_SkipsReparseForUnchangedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := minimalPDF(t, dir, "cached.pdf")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	first, err := pdfTextCache.pages(path, info.ModTime())
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+
+	second, err := pdfTextCache.pages(path, info.ModTime())
+	require.NoError(t, err)
+	require.Equal(t, len(first), len(second))
+
+	pdfTextCache.mu.Lock()
+	_, cached := pdfTextCache.entries[path]
+	pdfTextCache.mu.Unlock()
+	require.True(t, cached, "the parse must be kept for an unchanged file")
+}
+
+// TestPDFTextCache_EvictsWhenFull pins the bound: a session that opens many
+// papers must not keep every parse alive.
+func TestPDFTextCache_EvictsWhenFull(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < maxPDFTextCacheEntries+1; i++ {
+		path := minimalPDF(t, dir, filepath.Base(t.TempDir())+".pdf")
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		_, err = pdfTextCache.pages(path, info.ModTime())
+		require.NoError(t, err)
+	}
+	pdfTextCache.mu.Lock()
+	n := len(pdfTextCache.entries)
+	pdfTextCache.mu.Unlock()
+	require.LessOrEqual(t, n, maxPDFTextCacheEntries)
+}

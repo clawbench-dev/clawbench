@@ -1166,12 +1166,54 @@ watch(() => props.searchOpen, (open) => {
   }
 })
 
+// ── 译文栏 ↔ 页面联动 ────────────────────────────────────────
+// 译文栏在 FileViewer 里（PDF 页面的右侧）。点其中一段译文，就要在页面这
+// 边把它对应的原文段落框出来：坐标是 PDF 点（y 朝上），页面元素用的是
+// CSS 像素（y 朝下），换算只在这一处做。
+let hlEl = null
+let hlTimer = 0
+
+/**
+ * 在页面上框出一段原文。
+ *
+ * block 是 /api/fs/pdf-text 给的一块：page + x/x2/y/y2（PDF 坐标）。
+ * 「一跳 + 一闪」：先滚到那一页，再画框——框在视口外时画了也看不见。
+ */
+function highlightBlock(block) {
+  if (!block || !block.page) return
+  const wrap = scrollRef.value?.querySelector(`[data-page="${block.page}"]`)
+  if (!wrap) return
+  const vp = pageViewports.value[block.page - 1]
+  if (!vp || !vp.scale) return
+
+  // 同一页、且这一页刚画过（scale 未变）：直接用它当前的比例。
+  const k = scale.value
+  hlEl?.remove()
+  hlEl = document.createElement('div')
+  hlEl.className = 'pdf-hl'
+  const top = (vp.height - block.y2) * k
+  hlEl.style.left = `${block.x * k}px`
+  hlEl.style.top = `${top}px`
+  hlEl.style.width = `${(block.x2 - block.x) * k}px`
+  hlEl.style.height = `${Math.max(1, (block.y2 - block.y) * k)}px`
+  wrap.appendChild(hlEl)
+  hlEl.classList.add('pdf-hl-pulse')
+  clearTimeout(hlTimer)
+  hlTimer = setTimeout(() => { hlEl?.classList.remove('pdf-hl-pulse') }, 900)
+
+  // Scroll the HIGHLIGHT into view, not the page: a paragraph can sit near the
+  // bottom of a tall page, and scrolling the page to the middle would leave
+  // the highlighted line below the fold.
+  hlEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
 // Expose outline and scrollToPage for TOC integration
 defineExpose({
   outline,
   scrollToPage,
   fitWidth,
   renderPage,
+  highlightBlock,
   focusSearch() {
     searchBarRef.value?.focus()
   },
@@ -1222,6 +1264,22 @@ defineExpose({
   height: 100%;
   border-radius: var(--radius-xs);
 }
+
+/* 译文栏点一段 → 页面框出它对应的原文段落。
+   线条比背景醒目，但半透明，底下的文字仍然读得出来。 */
+.pdf-hl {
+  position: absolute;
+  border: 2px solid var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+@keyframes pdf-hl-pulse {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-color) 85%, transparent); }
+  100% { box-shadow: 0 0 0 12px transparent; }
+}
+.pdf-hl-pulse { animation: pdf-hl-pulse .9s ease-out; }
 
 .pdf-detail-layer {
   position: absolute;

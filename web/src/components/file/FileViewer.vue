@@ -74,14 +74,27 @@
         <span>{{ file.error }}</span>
       </div>
 
-      <!-- PDF -->
-      <PdfPreview
-        v-else-if="file.isPdf"
-        ref="pdfPreviewRef"
-        :file="file"
-        :search-open="searchOpen"
-        @close-search="emit('closeSearch')"
-      />
+      <!-- PDF:原页 + 右侧译文栏（译文栏只在这份文件有译文时出现） -->
+      <div v-else-if="file.isPdf" class="pdf-trans-split">
+        <PdfPreview
+          ref="pdfPreviewRef"
+          :file="file"
+          :search-open="searchOpen"
+          @close-search="emit('closeSearch')"
+        />
+        <PdfTranslationPanel
+          v-if="pdfTransOpen"
+          :pages="pdfTransPages"
+          :translations="pdfTransMap"
+          :pending="pdfTransPending"
+          :selected-id="pdfTransSelected"
+          :loading="pdfTransLoading"
+          :busy="pdfTransBusy"
+          :file-path="file.path"
+          @pick="pickPdfBlock"
+          @retranslate="retranslatePdf"
+        />
+      </div>
 
       <!-- Image -->
       <ImagePreview
@@ -367,6 +380,7 @@ import UnsupportedFileBody from './UnsupportedFileBody.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ImagePreview from '@/components/media/ImagePreview.vue'
 import PdfPreview from '@/components/media/PdfPreview.vue'
+import PdfTranslationPanel from '@/components/media/PdfTranslationPanel.vue'
 import AudioPreview from '@/components/media/AudioPreview.vue'
 import VideoPreview from '@/components/media/VideoPreview.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent.ts'
@@ -402,10 +416,12 @@ import { exportMarkdownToHtml, imageIssueReasonKey } from '@/utils/exportMarkdow
 import { DRAWIO_EXPORT_FORMATS, downloadExport, exportedFileName, saveExportToProject } from '@/utils/drawioExport.ts'
 import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
 import { buildHtmlPreviewSrc, buildTranslatedHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
+import { stripModelPreamble } from '@/utils/translationCleanup.ts'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
 import { useToast } from '@/composables/useToast.ts'
+import { useFeatureFlags } from '@/composables/useFeatureFlags'
 import { useCodeEditorSave } from '@/composables/useCodeEditorSave.ts'
 import { wysiwygBlockReason } from '@/utils/markdownWysiwyg.ts'
 import { getNative } from '@/utils/clawbenchNative'
@@ -543,11 +559,97 @@ const canTranslate = computed(() => {
     const f = props.file
     if (!f || editing.value || f.untitled || f.isBinary || f.tooLarge || f.error) return false
     if (isOpenapi.value) return false
+    // A PDF has no text `content` — the preview renders the raw file. Its
+    // translation is the reading rail beside the page, gated by the feature
+    // switch (see pdfTransOpen below).
+    if (f.isPdf) return pdfTransEnabled.value
     // The raw source of an HTML document is markup, not prose; only the
     // rendered page is worth translating.
     if (isHtml.value) return props.markdownViewMode === 'rendered'
     return !!f.content
 })
+
+// ── PDF 译文栏 ───────────────────────────────────────────────
+// 译文按段翻、按段缓存：译文以块 id 为键，与按内容哈希缓存的服务端译文
+// 配合使用。段落来自 /api/fs/pdf-text（每段带页内坐标），点某段回 PDF 框出
+// 对应原文——这就是「点哪看哪」收进整篇译文里的那一半功能。
+const { pdfTransEnabled } = useFeatureFlags()
+
+/** Whether the translation rail is showing. */
+const pdfTransOpen = ref(false)
+/** Parsed paragraphs per page, as returned by /api/fs/pdf-text. */
+const pdfTransPages = ref([])
+/** block.id -> 中文译文 */
+const pdfTransMap = ref({})
+/** 正在翻的块：block.id -> true */
+const pdfTransPending = ref({})
+/** 当前选中的块 id（画在 PDF 上的高亮跟着它走）。 */
+const pdfTransSelected = ref('')
+const pdfTransLoading = ref(false)
+const pdfTransBusy = ref(false)
+
+/** PDF 的翻译走译文栏，不换掉预览本身。 */
+async function collectPdfTranslation(refresh = false) {
+    if (pdfTransBusy.value) return
+    pdfTransBusy.value = true
+    pdfTransLoading.value = true
+    try {
+        const res = await apiPost('/api/fs/pdf-text', { path: props.file?.path ?? '' }, {
+            timeoutMs: TRANSLATE_TIMEOUT_MS,
+        })
+        const rawPages = Array.isArray(res?.pages) ? res.pages : []
+        // Every block carries its page number: 点某一段译文要知道跳回哪一页。
+        // 后端给的是「页 → 块」，这里摊平成块自己的字段，点击路径就只有一层。
+        const pages = rawPages.map((p) => ({
+            ...p,
+            blocks: (p.blocks ?? []).map((b) => ({ ...b, page: p.page })),
+        }))
+        pdfTransPages.value = pages
+        pdfTransOpen.value = true
+        if (refresh) pdfTransMap.value = {}
+        void translatePdfBlocks(pages)
+    } catch (e) {
+        appLog.w('FileViewer', 'pdf text extraction failed', e)
+        toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'error', icon: 'warning' })
+    } finally {
+        pdfTransBusy.value = false
+        pdfTransLoading.value = false
+    }
+}
+
+/** 把页面上的块翻成中文（逐块，翻好的记在 pdfTransMap 里）。 */
+async function translatePdfBlocks(pages) {
+    const blocks = (pages ?? []).flatMap((p) => p.blocks ?? [])
+    for (const block of blocks) {
+        const id = block.id
+        if (pdfTransMap.value[id]) continue
+        pdfTransPending.value = { ...pdfTransPending.value, [id]: true }
+        try {
+            const res = await apiPost('/api/ai/translate', {
+                text: block.text,
+                targetLang: translateLang.value || uiLang(),
+            }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+            const zh = stripModelPreamble(res?.translation?.text ?? res?.translation ?? '')
+            pdfTransMap.value = { ...pdfTransMap.value, [id]: zh }
+        } catch (e) {
+            appLog.w('FileViewer', 'pdf block translation failed', e)
+        } finally {
+            const next = { ...pdfTransPending.value }
+            delete next[id]
+            pdfTransPending.value = next
+        }
+    }
+}
+
+/** 点右侧某一段译文 → 左边跳到那一页并框出对应原文。 */
+function pickPdfBlock(block) {
+    pdfTransSelected.value = block.id
+    pdfPreviewRef.value?.highlightBlock?.(block)
+}
+
+function retranslatePdf() {
+    if (props.file) void collectPdfTranslation(true)
+}
 
 /** The markdown preview reads the file it is given; swap in the translation. */
 const translatedMarkdownFile = computed(() => {
@@ -580,6 +682,14 @@ async function translateTo(lang = uiLang(), refresh = false) {
             showingTranslation.value = true
             htmlTranslateRefresh.value = refresh
             htmlTranslateTs.value = Date.now()
+            return
+        }
+        if (f.isPdf) {
+            // PDF: the translation is a rail beside the page, not a replacement
+            // for it — the page itself must stay readable (formulas and
+            // figures live there as vector content).
+            translateLang.value = lang
+            await collectPdfTranslation(refresh)
             return
         }
         if (isTableRenderedView.value) {
@@ -1529,6 +1639,34 @@ defineExpose({
     flex-direction: column;
     min-height: 0;
     min-width: 0;
+}
+
+/* PDF 译文栏：原页在左、译文在右。
+   The page keeps at least half the width — formulas and figures live there
+   and must stay readable while the translation is open. */
+.pdf-trans-split {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+.pdf-trans-split > :first-child {
+    flex: 1;
+    min-width: 0;
+}
+.pdf-trans-split > .pdf-trans-panel {
+    width: min(42%, 440px);
+    flex-shrink: 0;
+}
+@media (max-width: 720px) {
+    .pdf-trans-split { flex-direction: column; }
+    .pdf-trans-split > .pdf-trans-panel {
+        width: auto;
+        height: 45%;
+        border-left: 0;
+        border-top: 1px solid var(--border-color);
+    }
 }
 
 /* TOC dock side: reorder the flex children so the dock renders on the left

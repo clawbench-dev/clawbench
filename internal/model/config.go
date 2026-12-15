@@ -322,6 +322,11 @@ type Config struct {
 	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
 	Drawio      DrawioConfig      `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
 	WebDAV      WebDAVConfig      `yaml:"webdav"`      // WebDAV share of one server-side directory
+	// PdfTrans controls the PDF reading view's translation rail: per-page
+	// Chinese blocks beside the original page, selectable for 引用/讨论.
+	// Defaults to ON (see plugin/config/pdftrans.go) — unlike most features,
+	// its absence from an old config.yaml must mean "on", not "off".
+	PdfTrans PdfTransConfig `yaml:"pdftrans"`
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -332,6 +337,22 @@ type Config struct {
 	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
+}
+
+// PdfTransConfig is the configuration of the PDF reading view's translation
+// rail — per-page Chinese blocks beside the original page.
+//
+// It has one field on purpose: unlike self-improve this feature writes
+// nothing and costs nothing until the user asks for a translation, so the
+// only question is "is the entry point there at all".
+//
+// Zero value is "off", but a config that never wrote this block must read as
+// ON — see internal/plugin/config/pdftrans.go, which is the single place that
+// default is applied.
+type PdfTransConfig struct {
+	// Enabled is the master switch. Defaults to TRUE (via the config
+	// defaults, not the zero value).
+	Enabled bool `yaml:"enabled"`
 }
 
 // SelfImproveConfig is the configuration of the skill self-improvement loop.

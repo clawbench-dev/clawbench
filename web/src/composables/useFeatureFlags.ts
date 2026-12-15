@@ -178,6 +178,8 @@ export function useFeatureFlags() {
     shareAllowSessions: useFeatureFlag('share.allow_sessions'),
     shareAllowMeetings: useFeatureFlag('share.allow_meetings'),
     shareAllowDownload: useFeatureFlag('share.allow_download'),
+    /** PDF 译文栏（右侧整篇中文译文）。默认开，用户可以在功能编排里关掉。 */
+    pdfTransEnabled: useFeatureFlag('pdftrans.enabled'),
   }
 }
 
