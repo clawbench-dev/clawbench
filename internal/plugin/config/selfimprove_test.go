@@ -1,7 +1,6 @@
 package config
 
 import (
-	"strings"
 	"testing"
 
 	"clawbench/internal/model"
@@ -97,7 +96,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.False(t, s.InjectManagedOnly)
 	assert.False(t, s.InjectPinned)
 	assert.False(t, s.LogReads)
-	assert.False(t, s.ApplyOnTimer)
 	assert.Equal(t, 9, s.HistoryKeepVersions)
 	assert.Equal(t, 8, s.HistoryKeepDays)
 	assert.Equal(t, 7, s.RejectedKeep)
@@ -140,32 +138,3 @@ func TestSelfImprove_Validate(t *testing.T) {
 // TestSelfImprove_PromptRoundTrip: the two editable prompts are ordinary string
 // fields, so a PATCH of either must reach the config and an empty value must
 // clear it (which is how the UI says "back to the built-in brief").
-func TestSelfImprove_PromptRoundTrip(t *testing.T) {
-	cfg := &model.Config{}
-	patch := map[string]any{"self_improve": map[string]any{
-		"analyze_prompt": "只看用户自己说过的话。",
-		"write_prompt":   "改技能时少动别的段落。",
-	}}
-	require.NoError(t, SelfImprove.Validate(patch))
-	SelfImprove.Apply(cfg, patch)
-	assert.Equal(t, "只看用户自己说过的话。", cfg.SelfImprove.AnalyzePrompt)
-	assert.Equal(t, "改技能时少动别的段落。", cfg.SelfImprove.WritePrompt)
-
-	SelfImprove.Apply(cfg, map[string]any{"self_improve": map[string]any{"analyze_prompt": ""}})
-	assert.Equal(t, "", cfg.SelfImprove.AnalyzePrompt, "an empty value restores the built-in brief")
-	assert.Equal(t, "改技能时少动别的段落。", cfg.SelfImprove.WritePrompt, "the other brief is untouched")
-}
-
-// TestSelfImprove_ValidatePromptBound: an unbounded prompt would be paid for on
-// every model call the loop makes, so each brief has a hard ceiling.
-func TestSelfImprove_ValidatePromptBound(t *testing.T) {
-	atLimit := strings.Repeat("字", model.MaxSelfImprovePromptRunes)
-	assert.NoError(t, SelfImprove.Validate(map[string]any{"self_improve": map[string]any{"analyze_prompt": atLimit}}))
-
-	tooLong := strings.Repeat("字", model.MaxSelfImprovePromptRunes+1)
-	for _, key := range []string{"analyze_prompt", "write_prompt"} {
-		err := SelfImprove.Validate(map[string]any{"self_improve": map[string]any{key: tooLong}})
-		require.Error(t, err, key)
-		assert.Contains(t, err.Error(), "self_improve."+key)
-	}
-}

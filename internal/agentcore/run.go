@@ -50,6 +50,14 @@ type Spec struct {
 	SessionID string
 	// WorkDir confines every file path the tools touch.
 	WorkDir string
+	// AllowedPaths widens the confinement beyond WorkDir: a list of directories
+	// (anything under them) and files (that exact file) the file tools may also
+	// reach when the policy confines to the working directory.
+	//
+	// Empty means "WorkDir is the only allowed path" — the behavior this had
+	// before the list existed. WorkDir stays the base for RELATIVE paths; this
+	// list only widens what an absolute path may reach.
+	AllowedPaths []string
 	// Policy decides which tools exist at all.
 	Policy model.ToolPolicy
 	// ExtraTools are tools supplied by the caller — MCP servers today, whose
@@ -71,6 +79,16 @@ type Spec struct {
 	// ticked must keep working when the file tools are confined, which is why
 	// they exist instead of pointing the model at read.
 	Skills tools.SkillLookup
+	// SkillWrite, when set, adds the skill_write tool: the one way this run may
+	// change a managed skill. Nil means "read-only skills" (the default for
+	// every turn that is not the self-improvement loop).
+	//
+	// It is a pointer because the hook is optional but NOT nil-able as a value:
+	// setting it at all means "this run is allowed to edit managed skills".
+	SkillWrite *tools.SkillWriter
+	// SkillWriteCreate lets skill_write's create action through. Off by default
+	// (the self-improve setting allow_create_skill decides).
+	SkillWriteCreate bool
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -403,7 +421,11 @@ type runner struct {
 	messages  []llm.Message
 	toolList  []tools.Tool
 	toolIndex map[string]tools.Tool
-	usage     llm.Usage
+	// skillReadMarks is the run's "which skills did skill_read open" set, shared
+	// by skill_read (which marks) and skill_write (which refuses an unmarked
+	// skill). One per run: a mark from another turn must not count.
+	skillReadMarks *tools.SkillReadMarks
+	usage          llm.Usage
 	// system is the prompt built for this run, kept so the terminal event can
 	// report how much of the window the conversation occupies. Compaction uses
 	// the same string, so the number the UI shows is the number that triggers
@@ -535,6 +557,7 @@ func (r *runner) run(ctx context.Context) {
 
 	env := tools.Env{
 		Root:              r.spec.WorkDir,
+		AllowedPaths:      r.spec.AllowedPaths,
 		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
 		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
 		Ctx:               runCtx,
@@ -838,9 +861,25 @@ func (r *runner) buildTools() {
 	// source (a sub-agent of an agent with no skills, a bare unit test) would
 	// otherwise advertise two tools that can only ever answer "nothing".
 	if r.spec.Skills != nil {
+		// One mark set for the whole run: skill_read records what it opened and
+		// skill_write refuses to patch a skill this run never opened. The two
+		// halves have to share it or the rule cannot be enforced.
+		marks := r.skillReadMarks
+		if marks == nil {
+			marks = tools.NewSkillReadMarks()
+			r.skillReadMarks = marks
+		}
 		r.toolList = append(r.toolList,
 			tools.SkillListTool{Lookup: r.spec.Skills},
-			tools.SkillReadTool{Lookup: r.spec.Skills})
+			tools.SkillReadTool{Lookup: r.spec.Skills, Marks: marks})
+		if r.spec.SkillWrite != nil {
+			r.toolList = append(r.toolList, tools.SkillWriteTool{
+				Lookup:      r.spec.Skills,
+				Writer:      *r.spec.SkillWrite,
+				AllowCreate: r.spec.SkillWriteCreate,
+				ReadMarks:   marks,
+			})
+		}
 	}
 
 	// Caller-supplied tools come last. A name that already exists is dropped

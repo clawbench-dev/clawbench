@@ -21,20 +21,6 @@ import "time"
 // string a second time.
 const SectionID = "self_improve"
 
-// Status is the lifecycle state of one suggestion.
-//
-// "writing" is transient and only ever set while the serial applier owns the
-// record; a crash leaves it as "agreed" on the next load (see RecoverWriting).
-type Status string
-
-const (
-	StatusPending  Status = "pending"
-	StatusAgreed   Status = "agreed"
-	StatusWriting  Status = "writing"
-	StatusApplied  Status = "applied"
-	StatusRejected Status = "rejected"
-)
-
 // Scope decides where a managed skill lives and who sees it.
 type Scope string
 
@@ -54,80 +40,6 @@ const (
 	ConfidenceFact  Confidence = "fact"
 	ConfidenceGuess Confidence = "guess"
 )
-
-// SuggestionType tells the review UI (and the applier) which half of the loop
-// a record belongs to. Empty in old records means "skill": that is all the
-// queue held before memory existed.
-type SuggestionType string
-
-const (
-	SuggestionSkill  SuggestionType = "skill"
-	SuggestionMemory SuggestionType = "memory"
-)
-
-// SuggestionAction is what applying a record will do to its target.
-//
-//   - skill: "add" only today (write a rule into the skill).
-//   - memory add / revise / merge / promote: see design 8.1 and 8.7.
-type SuggestionAction string
-
-// Suggestion is one intent-level proposal. It says which skill, which section,
-// what is wrong, and what it should become — never "change line N", because a
-// line number stops being true the moment anyone edits the file.
-//
-// Memory suggestions reuse the same queue (design 7.11: "建议相关接口不变，靠
-// type 字段区分"), carrying Memory instead of the skill fields.
-type Suggestion struct {
-	ID        string           `json:"id"`
-	ProjectID int64            `json:"projectId"`
-	Scope     Scope            `json:"scope"`
-	Type      SuggestionType   `json:"type,omitempty"`
-	Action    SuggestionAction `json:"action,omitempty"`
-	// Memory is set when Type == memory: subject / kind / content to write.
-	Memory *MemoryProposal `json:"memory,omitempty"`
-	// MemorySource is the message this memory was learned from.
-	MemorySource *MemorySource `json:"memorySource,omitempty"`
-	// MemoryID is the existing entry a revise touches ("" for an add).
-	MemoryID string `json:"memoryId,omitempty"`
-	// Replaces is the existing entry a revise/merge/promote will change, so
-	// the card can show "old → new" without a second lookup.
-	Replaces   *MemoryEntry `json:"replaces,omitempty"`
-	Skill      string       `json:"skill"`
-	Section    string       `json:"section"`
-	Problem    string       `json:"problem"`
-	Desired    string       `json:"desired"`
-	Evidence   string       `json:"evidence"`
-	Confidence Confidence   `json:"confidence"`
-	Status     Status       `json:"status"`
-	// RejectReason is filled when the user rejects; it is shown in the
-	// "rejected" list so the user can decide whether to undo.
-	RejectReason string     `json:"rejectReason,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	DecidedAt    *time.Time `json:"decidedAt,omitempty"`
-	AppliedAt    *time.Time `json:"appliedAt,omitempty"`
-	// Error is the last apply failure, kept on an "agreed" record so the UI
-	// can explain why it did not land.
-	Error string `json:"error,omitempty"`
-	// VersionID points at the history snapshot created by a successful apply.
-	VersionID string `json:"versionId,omitempty"`
-	// NewSkill marks a suggestion that proposes creating a skill that does not
-	// exist yet. Only possible when allow_create_skill is on; the description
-	// becomes the new skill's frontmatter description.
-	NewSkill            bool   `json:"newSkill,omitempty"`
-	NewSkillDescription string `json:"newSkillDescription,omitempty"`
-	// MemoryKeep is set on a merge: the entry whose content survives.
-	MemoryKeep string `json:"memoryKeep,omitempty"`
-	// MemoryDrop lists the entries a merge folds into MemoryKeep.
-	MemoryDrop []string `json:"memoryDrop,omitempty"`
-}
-
-// MemoryProposal is the memory payload of a suggestion. It mirrors the subset
-// of MemoryEntry a candidate carries before it is written.
-type MemoryProposal struct {
-	Kind    MemoryKind `json:"kind"`
-	Subject string     `json:"subject"`
-	Content string     `json:"content"`
-}
 
 // RunState is the outcome of the last nightly pass, surfaced in the UI so a
 // failed pass is never silently "there was nothing to learn".
@@ -150,14 +62,8 @@ type RunState struct {
 
 // Summary is the aggregate the dock badge and the panel header read.
 type Summary struct {
-	Enabled  bool `json:"enabled"`
-	Running  bool `json:"running"`
-	Pending  int  `json:"pending"`
-	Agreed   int  `json:"agreed"`
-	Rejected int  `json:"rejected"`
-	// PendingMemory / PendingSkill split Pending by type for the filter.
-	PendingMemory int `json:"pendingMemory"`
-	PendingSkill  int `json:"pendingSkill"`
+	Enabled bool `json:"enabled"`
+	Running bool `json:"running"`
 	// Memories is how many memory entries are live (injected) right now.
 	Memories        int        `json:"memories"`
 	LastRun         RunState   `json:"lastRun"`
@@ -177,7 +83,14 @@ type Version struct {
 	At           time.Time `json:"at"`
 	Summary      string    `json:"summary"`
 	Kind         string    `json:"kind"` // apply | revert | manual | snapshot
-	SuggestionID string    `json:"suggestionId,omitempty"`
+	// SessionID is the conversation this change came from. It is what lets the
+	// history say "this rule came out of that chat" and offer a jump back to it
+	// — the only link to the origin now that there is no suggestion record
+	// holding it.
+	//
+	// Empty for a change made outside a learning pass (a manual edit, a revert,
+	// the very first snapshot).
+	SessionID string `json:"sessionId,omitempty"`
 	// Current marks the newest snapshot of a scope. Only the memory timeline
 	// sets it (the skill timeline computes "current" when it builds the group).
 	Current bool `json:"current,omitempty"`
@@ -210,11 +123,13 @@ type DiffLine struct {
 // VersionView is one row in the history timeline.
 type VersionView struct {
 	ID           string    `json:"id"`
-	At           time.Time `json:"at"`
-	Summary      string    `json:"summary"`
-	Kind         string    `json:"kind"`
-	SuggestionID string    `json:"suggestionId,omitempty"`
-	Current      bool      `json:"current"`
+	At    time.Time `json:"at"`
+	Summary string  `json:"summary"`
+	Kind    string  `json:"kind"`
+	// SessionID is the conversation this version came from (empty for a manual
+	// change); the history panel offers a jump back to it.
+	SessionID string `json:"sessionId,omitempty"`
+	Current   bool   `json:"current"`
 }
 
 // HistorySkill is one skill group in the history tab.

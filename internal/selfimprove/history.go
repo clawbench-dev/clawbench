@@ -39,7 +39,7 @@ func historyDir(scope Scope, projectID int64, skillName string) string {
 
 // Snapshot stores one version and its sidecar. Caller must hold storeMu when
 // this is part of an apply/revert (the exported helpers below do).
-func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, kind, suggestionID string) (Version, error) {
+func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, kind, sessionID string) (Version, error) {
 	dir := historyDir(scope, projectID, skillName)
 	if dir == "" {
 		return Version{}, errors.New("history directory not available")
@@ -53,7 +53,7 @@ func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, k
 		At:           now,
 		Summary:      strings.TrimSpace(summary),
 		Kind:         kind,
-		SuggestionID: suggestionID,
+		SessionID: sessionID,
 	}
 	meta, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -69,10 +69,10 @@ func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, k
 }
 
 // Snapshot is snapshotLocked with the package lock taken.
-func Snapshot(scope Scope, projectID int64, skillName, content, summary, kind, suggestionID string) (Version, error) {
+func Snapshot(scope Scope, projectID int64, skillName, content, summary, kind, sessionID string) (Version, error) {
 	storeMu.Lock()
 	defer storeMu.Unlock()
-	return snapshotLocked(scope, projectID, skillName, content, summary, kind, suggestionID)
+	return snapshotLocked(scope, projectID, skillName, content, summary, kind, sessionID)
 }
 
 // ListVersions returns the skill's snapshots, newest first. Corrupt sidecars are

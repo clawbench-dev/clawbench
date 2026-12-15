@@ -70,38 +70,7 @@ describe('previousVersionOf', () => {
   })
 })
 
-describe('默认勾选', () => {
-  it('fact 勾选、guess 不勾选', () => {
-    expect(defaultChecked(suggestion({ confidence: 'fact' }))).toBe(true)
-    expect(defaultChecked(suggestion({ confidence: 'guess' }))).toBe(false)
-  })
 
-  it('writing 中的条目不可再采纳', () => {
-    expect(defaultChecked(suggestion({ status: 'writing' }))).toBe(false)
-  })
-})
-
-describe('批量采纳', () => {
-  it('只提交已勾选且仍在待审的行', () => {
-    const items = [
-      suggestion({ id: 'a' }),
-      suggestion({ id: 'b' }),
-      suggestion({ id: 'c' }),
-      suggestion({ id: 'd', status: 'writing' }),
-    ]
-    const checked = new Set(['a', 'c', 'd', 'zzz'])
-    expect(bulkAcceptIds(items, checked)).toEqual(['a', 'c'])
-  })
-
-  it('pendingRows 把 writing 也算在内（仍占着待审的位置）', () => {
-    const items = [
-      suggestion({ id: 'a' }),
-      suggestion({ id: 'b', status: 'writing' }),
-      suggestion({ id: 'c', status: 'agreed' }),
-    ]
-    expect(pendingRows(items).map((s) => s.id)).toEqual(['a', 'b'])
-  })
-})
 
 describe('diff 行', () => {
   it('add 绿、del 红、ctx 灰，未知类型按 ctx', () => {
@@ -130,57 +99,8 @@ function memory(over: Partial<MemoryEntry>): MemoryEntry {
   }
 }
 
-describe('建议的类型与动作', () => {
-  it('缺 type 的旧记录按技能处理，缺 action 的按新增处理', () => {
-    expect(suggestionType(suggestion({}))).toBe('skill')
-    expect(suggestionType(suggestion({ type: 'memory' }))).toBe('memory')
-    expect(suggestionAction(suggestion({}))).toBe('add')
-    expect(suggestionAction(suggestion({ type: 'memory', action: 'revise' }))).toBe('revise')
-  })
 
-  it('只有修订和合并需要摆出「旧 → 新」', () => {
-    expect(actionShowsReplacement('revise')).toBe(true)
-    expect(actionShowsReplacement('merge')).toBe(true)
-    expect(actionShowsReplacement('add')).toBe(false)
-    expect(actionShowsReplacement('promote')).toBe(false)
-    expect(actionShowsReplacement('archive')).toBe(false)
-  })
 
-  it('徽标文案键相互独立', () => {
-    expect(typeBadgeKey('memory')).toBe('selfImprove.type.memory')
-    expect(actionKey('revise')).toBe('selfImprove.action.revise')
-    expect(memoryKindKey('environment')).toBe('selfImprove.memory.kind.environment')
-    expect(memoryScopeKey('project')).toBe('selfImprove.scope.project')
-  })
-})
-
-describe('类型筛选', () => {
-  const items = [
-    suggestion({ id: 's1' }),
-    suggestion({ id: 's2', type: 'skill' }),
-    suggestion({ id: 'm1', type: 'memory', status: 'agreed' }),
-  ]
-
-  it('全部不过滤；只看记忆/只看技能按 type 分', () => {
-    expect(filterByType(items, 'all').map((s) => s.id)).toEqual(['s1', 's2', 'm1'])
-    expect(filterByType(items, 'skill').map((s) => s.id)).toEqual(['s1', 's2'])
-    expect(filterByType(items, 'memory').map((s) => s.id)).toEqual(['m1'])
-  })
-
-  it('胶囊计数按筛选后的行算', () => {
-    expect(tabCounts(items)).toEqual({ pending: 2, agreed: 1, rejected: 0 })
-    expect(tabCounts(filterByType(items, 'memory'))).toEqual({ pending: 0, agreed: 1, rejected: 0 })
-  })
-})
-
-describe('依据来源', () => {
-  it('记忆建议用单条 memorySource，技能建议用 sources 列表', () => {
-    const src = { session_id: 'a', message_id: 1, quote: 'q' }
-    expect(suggestionSources(suggestion({ type: 'memory', memorySource: src }))).toEqual([src])
-    expect(suggestionSources(suggestion({ sources: [src] }))).toEqual([src])
-    expect(suggestionSources(suggestion({}))).toEqual([])
-  })
-})
 
 describe('记忆分组与过期', () => {
   it('全局在前、本项目在后', () => {

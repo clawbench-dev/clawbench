@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	core "clawbench/internal/selfimprove"
+	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -29,6 +30,11 @@ type dbsource struct{}
 // model the project's own description file (AGENTS.md / README.md) so it knows
 // what the project IS, and only this package may reach the database that
 // answers "which directory is project 7?".
+//
+// The learning agent is installed too: the pass hands each conversation to a
+// built-in agent (design §5) instead of one cheap model call. SetSessionLearner
+// takes an interface from internal/selfimprove, and the implementation lives in
+// internal/service (it owns the built-in agent), which this package may import.
 func InstallSource() {
 	core.SetSessionSource(dbsource{})
 	core.SetProjectPathResolver(func(id int64) (string, bool) {
@@ -38,6 +44,7 @@ func InstallSource() {
 		}
 		return path, true
 	})
+	core.SetSessionLearner(service.NewSelfImproveLearner())
 }
 
 func (dbsource) ListPending(projectID int64, limit int) ([]core.SourceSession, error) {

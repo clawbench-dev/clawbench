@@ -13298,67 +13298,6 @@ paths:
       responses:
         "200":
           description: 待审/已同意/已拒绝计数、上次整理结果、下次运行时间
-  /api/self-improve/suggestions:
-    get:
-      tags: [SelfImprove]
-      summary: 按状态列出建议
-      operationId: selfImproveSuggestions
-      parameters:
-        - name: status
-          in: query
-          description: pending / agreed / rejected；缺省为全部
-          schema:
-            type: string
-            enum: [pending, agreed, rejected]
-        - name: project_id
-          in: query
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: 建议列表
-  /api/self-improve/suggestions/{id}/decision:
-    post:
-      tags: [SelfImprove]
-      summary: 采纳 / 拒绝 / 撤回 / 永久删除 / 取消采纳
-      operationId: selfImproveDecide
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                decision:
-                  type: string
-                  enum: [accept, reject, unreject, delete, cancel]
-      responses:
-        "200":
-          description: 更新后的建议
-        "409":
-          description: 状态不允许该操作
-  /api/self-improve/apply:
-    post:
-      tags: [SelfImprove]
-      summary: 把已同意的建议写进技能（串行，可能耗时）
-      operationId: selfImproveApply
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                projectId:
-                  type: integer
-      responses:
-        "200":
-          description: 已写入条数与逐条失败原因
   /api/self-improve/run:
     post:
       tags: [SelfImprove]

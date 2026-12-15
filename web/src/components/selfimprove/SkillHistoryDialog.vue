@@ -54,6 +54,14 @@
                 {{ t(versionBadgeKey(v.kind)) }}
               </span>
               <span v-if="isCurrent(v)" class="sh-badge is-current">{{ t('selfImprove.skill.history.current') }}</span>
+              <!-- 这次改动来自哪个会话：点过去跳回那段对话（设计 2026-12-15）。 -->
+              <button
+                v-if="v.sessionId"
+                class="shbtn sh-row__source"
+                type="button"
+                data-action="open-source"
+                @click.stop="openSource(v.sessionId)"
+              >{{ t('selfImprove.evidence.openSession') }}</button>
               <ChevronDown :size="13" class="sh-row__chevron" :class="{ 'is-open': openKey === v.id }" />
               <button
                 class="shbtn sh-row__revert"
@@ -133,6 +141,7 @@ import ModalDialog from '@/components/common/ModalDialog.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
+import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { appLog } from '@/utils/appLog'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { fetchHistory, fetchVersion, revertSkill } from '@/plugins/selfimprove/store'
@@ -159,7 +168,16 @@ const emit = defineEmits<{ close: []; reverted: [] }>()
 const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
+const identity = useSessionIdentity()
 const TAG = 'SelfImproveSkillHistory'
+
+/** Jump to the conversation this version came from (the change came out of it). */
+function openSource(sessionId: string): void {
+  if (!sessionId) return
+  void identity.switchSession(sessionId)
+  identity.openChatPanel()
+  emit('close')
+}
 
 const visible = computed(() => props.open)
 

@@ -1,0 +1,539 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+
+	"clawbench/internal/skill"
+)
+
+// skill_write — the ONE way the self-improvement loop may change a skill.
+//
+// It exists next to skill_list / skill_read because the ordinary write and edit
+// tools are the wrong instrument for a skill: they would let the agent overwrite
+// a whole SKILL.md, edit a skill the user owns, or write without ever having
+// read the file. Every rule the loop depends on is enforced HERE rather than
+// asked for in a prompt, because a rule the model can forget is not a rule.
+//
+// The rules, in the order the code applies them:
+//
+//  1. only MANAGED skills are writable (Source.Managed) — the user's own, a git
+//     checkout, a market install are all off limits, even though they show up in
+//     skill_list;
+//  2. read before write — a skill this run has not opened with skill_read is
+//     refused, so a patch can never be based on a quote from the transcript;
+//  3. exactly one match — old_string must occur exactly once in the file, never
+//     zero and never several;
+//  4. no whole-file rewrite — the only edit is a targeted replacement;
+//  5. after the write the file must still be a skill: frontmatter with a name
+//     and a description, and a non-empty body;
+//  6. every write is snapshotted (the SkillWriter hook saves the previous
+//     content so the user can revert).
+//
+// The name is resolved through the same trusted index skill_read uses: the model
+// never supplies a path, so it cannot steer a write at a file of its choosing.
+const (
+	toolSkillWriteName = "skill_write"
+	argOldString       = "old_string"
+	argNewString       = "new_string"
+	argBody            = "body"
+
+	// skillWriteMaxBodyRunes bounds the text a single patch may add. Mirrors the
+	// self-improve writer's own cap: a rule is a sentence or a short paragraph,
+	// not a document.
+	skillWriteMaxBodyRunes = 8000
+
+	// skillWriteDescRunes is the description budget. The skill table in the
+	// system prompt truncates a description past this, so anything longer is
+	// routing signal that can never be read.
+	skillWriteDescRunes = 60
+)
+
+// skillWriteActions.
+const (
+	skillActionPatch  = "patch"
+	skillActionCreate = "create"
+)
+
+// SkillWriter is the hook the loop installs to snapshot and announce a write.
+//
+// It is a function rather than an implementation detail so this package stays a
+// leaf: the tools package knows what a skill file must look like, the
+// self-improve package knows where snapshots live. Snapshot must be called with
+// the content BEFORE the write (that is what makes the change revertible);
+// Announce is optional.
+type SkillWriter struct {
+	// Snapshot records the pre-write content of a skill. Called once per write,
+	// before the file is replaced. A nil hook skips it (tests, a run with no
+	// history store).
+	Snapshot func(name, previous string)
+	// Announce is called with a one-line description of what was written, so the
+	// caller can log it. Optional.
+	Announce func(line string)
+}
+
+// SkillWriteTool changes one managed skill: patch a section, or create a new
+// skill.
+type SkillWriteTool struct {
+	Lookup SkillLookup
+	Writer SkillWriter
+	// AllowCreate gates action="create". False means the tool advertises only
+	// patch and refuses create with an explanation.
+	AllowCreate bool
+	// ReadMarks records which skill files this run has opened. A patch of a
+	// skill that is not marked is refused (rule 2).
+	ReadMarks *SkillReadMarks
+}
+
+func (SkillWriteTool) Name() string { return toolSkillWriteName }
+
+func (SkillWriteTool) Snippet() string { return "Create or patch a managed skill (skill_write)" }
+
+func (SkillWriteTool) Guidelines() []string {
+	return []string{
+		"Use skill_write to change a skill; never write or edit a SKILL.md with the file tools.",
+		"patch replaces ONE exact occurrence of old_string: quote it verbatim from what skill_read returned this turn.",
+		"Open a skill with skill_read before you patch it: an unread skill is refused.",
+		"Add a new rule as a new sentence or bullet inside the section it belongs to; do not restate a rule the skill already carries.",
+	}
+}
+
+func (t SkillWriteTool) Spec() Spec {
+	actions := "patch"
+	desc := "Change one managed skill. " +
+		"action=patch replaces ONE exact occurrence of old_string with new_string (old_string must be quoted verbatim from the skill_read output). "
+	if t.AllowCreate {
+		actions = "patch, create"
+		desc += "action=create makes a new skill and needs name, description and body. "
+	}
+	desc += "Only skills owned by the self-improvement loop can be changed; use skill_list to see which ones those are."
+	return Spec{
+		Name:        toolSkillWriteName,
+		Description: desc,
+		Parameters: map[string]any{
+			schemaType: schemaObject,
+			schemaProperties: map[string]any{
+				argSkillName: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "Skill name, exactly as skill_list reports it.",
+				},
+				"action": map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "patch (default) replaces one occurrence of old_string; " + actions + ".",
+				},
+				argOldString: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "For patch: the exact text to replace. Must occur exactly once in the file.",
+				},
+				argNewString: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "For patch: the text that replaces old_string.",
+				},
+				argDescription: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: fmt.Sprintf("For create: one sentence describing when to use the skill (max %d characters).", skillWriteDescRunes),
+				},
+				argBody: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "For create: the markdown body of the new skill.",
+				},
+			},
+			schemaRequired: []string{argSkillName},
+		},
+	}
+}
+
+type skillWriteArgs struct {
+	Name        string `json:"name"`
+	Action      string `json:"action"`
+	OldString   string `json:"old_string"`
+	NewString   string `json:"new_string"`
+	Description string `json:"description"`
+	Body        string `json:"body"`
+}
+
+func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
+	_ = env
+	var args skillWriteArgs
+	if err := decodeArgs(raw, &args); err != nil {
+		return Result{Text: err.Error(), IsError: true}
+	}
+	want := strings.TrimSpace(args.Name)
+	if want == "" {
+		return Result{Text: "name is required: pass a skill name exactly as skill_list reports it.", IsError: true}
+	}
+
+	action := strings.TrimSpace(args.Action)
+	if action == "" {
+		action = skillActionPatch
+	}
+	switch action {
+	case skillActionPatch, skillActionCreate:
+	default:
+		return Result{
+			Text:    fmt.Sprintf("unknown action %q: use patch (or create, when it is offered).", action),
+			IsError: true,
+		}
+	}
+	if action == skillActionCreate {
+		return t.create(want, args)
+	}
+	return t.patch(want, args)
+}
+
+// resolveManaged resolves a skill name to the registry entry and refuses
+// anything that is not a managed skill.
+//
+// Three refusals, each naming its own cause: not found, ambiguous, or found but
+// not owned by the loop. The last one is the important one — a model that reads
+// skill_list sees every skill and would otherwise try to patch a user skill.
+func (t SkillWriteTool) resolveManaged(want string) (skill.Skill, *Result) {
+	matches := matchSkills(lookupSkills(t.Lookup), want)
+	switch len(matches) {
+	case 0:
+		r := Result{
+			Text:    fmt.Sprintf("No skill named %q is available to this agent. Call %s to see the names.", want, toolSkillListName),
+			IsError: true,
+		}
+		return skill.Skill{}, &r
+	case 1:
+	default:
+		r := Result{
+			Text: fmt.Sprintf("%q matches %d skills (%d of them are editable). Use a name that names exactly one managed skill.",
+				want, len(matches), managedCount(matches)),
+			IsError: true,
+		}
+		return skill.Skill{}, &r
+	}
+	s := matches[0]
+	if !s.Source.Managed {
+		r := Result{
+			Text: fmt.Sprintf("%s is not a skill the self-improvement loop owns, so it cannot be changed. "+
+				"Only managed skills are writable; the ones listed without a source are the managed ones.",
+				skillNameForModel(s)),
+			IsError: true,
+		}
+		return skill.Skill{}, &r
+	}
+	if !isMarkdownFile(s.Path) {
+		r := Result{
+			Text:    fmt.Sprintf("%s does not point at a SKILL.md (%s); it cannot be written as a skill.", skillNameForModel(s), s.Path),
+			IsError: true,
+		}
+		return skill.Skill{}, &r
+	}
+	return s, nil
+}
+
+func managedCount(list []skill.Skill) int {
+	n := 0
+	for _, s := range list {
+		if s.Source.Managed {
+			n++
+		}
+	}
+	return n
+}
+
+func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
+	s, bad := t.resolveManaged(want)
+	if bad != nil {
+		return *bad
+	}
+	oldStr := args.OldString
+	newStr := args.NewString
+	if strings.TrimSpace(oldStr) == "" {
+		return Result{Text: "old_string is required for patch: quote the exact text you want to replace.", IsError: true}
+	}
+	if strings.TrimSpace(newStr) == "" {
+		return Result{Text: "new_string is required for patch: a patch that removes text is not allowed (the rule being replaced has to stay readable).", IsError: true}
+	}
+	if len([]rune(newStr)) > skillWriteMaxBodyRunes {
+		return Result{
+			Text:    fmt.Sprintf("new_string is %d characters, over the %d-character limit for one patch.", len([]rune(newStr)), skillWriteMaxBodyRunes),
+			IsError: true,
+		}
+	}
+
+	// Rule 2: read before write. A patch must be based on what skill_read just
+	// returned, not on a quote carried over from the transcript.
+	if t.ReadMarks != nil && !t.ReadMarks.Has(skillNameForModel(s)) {
+		return Result{
+			Text: fmt.Sprintf("%s has not been opened in this session: call %s on it first, then patch what it returns.",
+				skillNameForModel(s), toolSkillReadName),
+			IsError: true,
+		}
+	}
+
+	content, err := os.ReadFile(s.Path)
+	if err != nil {
+		return Result{Text: fmt.Sprintf("cannot read %s: %v", s.Path, err), IsError: true}
+	}
+	cur := string(content)
+
+	// Rule 3: exactly one match. Zero is "quote it again", several is "be more
+	// specific" — both are refusals, never a best guess.
+	count := strings.Count(cur, oldStr)
+	if count == 0 {
+		return Result{
+			Text: "old_string does not occur in the skill as it is now. " +
+				"Call skill_read again and quote what it returns verbatim (whitespace and line breaks count).",
+			IsError: true,
+		}
+	}
+	if count > 1 {
+		return Result{
+			Text: fmt.Sprintf("old_string occurs %d times in the skill. Quote a longer, unique passage so the change lands in exactly one place.", count),
+			IsError: true,
+		}
+	}
+	next := strings.Replace(cur, oldStr, newStr, 1)
+	if next == cur {
+		return Result{Text: "the patch would not change the skill: new_string is identical to old_string.", IsError: true}
+	}
+
+	// Rule 5: the file must still be a skill afterwards.
+	if why := validateSkillContent(next); why != "" {
+		return Result{Text: "that patch would break the skill: " + why, IsError: true}
+	}
+
+	if why := writeSkillFile(s.Path, cur, next, t.Writer, skillNameForModel(s)); why != "" {
+		return Result{Text: why, IsError: true}
+	}
+	return Result{
+		Text:    fmt.Sprintf("Patched %s in skill %s.", clipForResult(oldStr), skillNameForModel(s)),
+		Display: skillNameForModel(s),
+	}
+}
+
+func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
+	if !t.AllowCreate {
+		return Result{
+			Text:    "creating a new skill is turned off in the self-improvement settings (allow_create_skill).",
+			IsError: true,
+		}
+	}
+	// A new skill must not already exist under this name.
+	if len(matchSkills(lookupSkills(t.Lookup), want)) > 0 {
+		return Result{
+			Text:    fmt.Sprintf("a skill named %q already exists: patch it instead of creating it again.", want),
+			IsError: true,
+		}
+	}
+
+	desc := strings.TrimSpace(args.Description)
+	if desc == "" {
+		return Result{Text: "description is required for create: one sentence saying when to use the skill.", IsError: true}
+	}
+	if n := len([]rune(desc)); n > skillWriteDescRunes {
+		return Result{
+			Text: fmt.Sprintf("description is %d characters, over the %d-character budget: the skill table cuts it off "+
+				"and the part past %d can never be read. Say the one thing in fewer words and move detail into the body.",
+				n, skillWriteDescRunes, skillWriteDescRunes),
+			IsError: true,
+		}
+	}
+	body := strings.TrimSpace(args.Body)
+	if body == "" {
+		return Result{Text: "body is required for create: the markdown body of the new skill.", IsError: true}
+	}
+	if len([]rune(body)) > skillWriteMaxBodyRunes {
+		return Result{
+			Text:    fmt.Sprintf("body is %d characters, over the %d-character limit.", len([]rune(body)), skillWriteMaxBodyRunes),
+			IsError: true,
+		}
+	}
+
+	// The new skill lives next to the skill it is named after: the sibling
+	// directory of any managed skill this run can see. That keeps the write
+	// inside the managed root without this package knowing where that root is.
+	dir, why := t.siblingDir()
+	if why != "" {
+		return Result{Text: why, IsError: true}
+	}
+	path := dir + "/" + want + "/SKILL.md"
+	content := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", want, desc, body)
+	if why := validateSkillContent(content); why != "" {
+		return Result{Text: "that skill would be invalid: " + why, IsError: true}
+	}
+	if _, err := os.Stat(path); err == nil {
+		return Result{Text: fmt.Sprintf("a skill named %q already exists at %s.", want, path), IsError: true}
+	}
+	if why := writeSkillFile(path, "", content, t.Writer, want); why != "" {
+		return Result{Text: why, IsError: true}
+	}
+	return Result{
+		Text:    fmt.Sprintf("Created skill %s.", want),
+		Display: want,
+	}
+}
+
+// siblingDir returns the managed skills root, derived from any managed skill
+// this run can see (its SKILL.md is <root>/<scope>/<name>/SKILL.md). Creating a
+// skill is only offered when such a skill exists — that is also how the
+// AllowCreate gate stays honest: no managed skill visible means no place to
+// create one.
+func (t SkillWriteTool) siblingDir() (string, string) {
+	for _, s := range lookupSkills(t.Lookup) {
+		if !s.Source.Managed {
+			continue
+		}
+		dir := s.Path
+		// strip <name>/SKILL.md → <root>/<scope>
+		if i := strings.LastIndexAny(dir, `/\`); i >= 0 {
+			dir = dir[:i]
+		}
+		if i := strings.LastIndexAny(dir, `/\`); i >= 0 {
+			return dir[:i], ""
+		}
+	}
+	return "", "there is no managed skill to create next to, so a new skill has nowhere to live."
+}
+
+// writeSkillFile performs the write and reports a failure as a message.
+// Caller has already validated next.
+//
+// The write is TEMP-FILE-THEN-RENAME: a skill is read by every later session, so
+// a half-written SKILL.md (process killed mid-write) is a broken skill rather
+// than a lost update.
+func writeSkillFile(path, previous, next string, w SkillWriter, name string) string {
+	dir := dirOf(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Sprintf("cannot create the skill directory: %v", err)
+	}
+	// Snapshot BEFORE the write: the previous content is what a revert restores.
+	if w.Snapshot != nil {
+		w.Snapshot(name, previous)
+	}
+	if err := writeFileAtomic(path, []byte(next)); err != nil {
+		return fmt.Sprintf("cannot write %s: %v", path, err)
+	}
+	if w.Announce != nil {
+		w.Announce(fmt.Sprintf("skill_write: %s", name))
+	}
+	return ""
+}
+
+// writeFileAtomic writes data to path via a temporary file in the same
+// directory and a rename, so a reader sees either the old file or the new one.
+func writeFileAtomic(path string, data []byte) error {
+	dir := dirOf(path)
+	tmp, err := os.CreateTemp(dir, ".skillwrite-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// validateSkillContent enforces rule 5: after a write the file must still be a
+// skill — a frontmatter block carrying name and description, and a non-empty
+// body after it.
+func validateSkillContent(content string) string {
+	if !strings.HasPrefix(content, "---") {
+		return "it no longer starts with the YAML frontmatter (---)."
+	}
+	rest := content[3:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return "the frontmatter is not closed: a closing --- line is missing."
+	}
+	front := rest[:end]
+	body := strings.TrimSpace(strings.TrimPrefix(rest[end+len("\n---"):], "\n"))
+	if body == "" {
+		return "the body after the frontmatter is empty: a skill needs instructions."
+	}
+	if !frontmatterHas(front, "name") {
+		return "the frontmatter has no name field."
+	}
+	if !frontmatterHas(front, "description") {
+		return "the frontmatter has no description field."
+	}
+	return ""
+}
+
+// frontmatterHas reports whether a key appears in the raw frontmatter text.
+// Deliberately a line-prefix check rather than a YAML parse: this package has no
+// YAML dependency, and the question is "is the key there at all", which a
+// missing key answers unambiguously.
+func frontmatterHas(front, key string) bool {
+	for _, line := range strings.Split(front, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), key+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// clipForResult shortens a quoted string for the reply line.
+func clipForResult(s string) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= 40 {
+		return string(r)
+	}
+	return string(r[:40]) + "…"
+}
+
+// dirOf returns the directory of a file path (filepath.Dir without the import
+// churn in callers that only need this).
+func dirOf(p string) string {
+	if i := strings.LastIndexAny(p, `/\`); i > 0 {
+		return p[:i]
+	}
+	return "."
+}
+
+// SkillReadMarks remembers which skills this run has opened with skill_read.
+//
+// It is the enforcement of "read before write": the guard lives here rather than
+// in a prompt because the failure it prevents — a patch built from a quote in
+// the conversation instead of the file — is silent and permanent.
+//
+// One struct per run; a nil *SkillReadMarks disables the check (tests, and a
+// caller that has some other way of knowing the file is current).
+type SkillReadMarks struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+// NewSkillReadMarks returns an empty read-mark set for one run.
+func NewSkillReadMarks() *SkillReadMarks {
+	return &SkillReadMarks{seen: make(map[string]bool)}
+}
+
+// Mark records that this run has read the named skill.
+func (m *SkillReadMarks) Mark(name string) {
+	if m == nil || name == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.seen == nil {
+		m.seen = make(map[string]bool)
+	}
+	m.seen[name] = true
+	m.mu.Unlock()
+}
+
+// Has reports whether this run has read the named skill.
+func (m *SkillReadMarks) Has(name string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seen[name]
+}

@@ -63,333 +63,8 @@
           </div>
         </div>
 
-        <!-- 类型筛选：只作用于待审/已同意/已拒绝（记忆页签有自己的分组）。
-             `.seg` 还是同一个共享控件，只是小一档。 -->
-        <div
-          v-if="showTypeFilter"
-          class="seg si-typefilter"
-          role="group"
-          :aria-label="t('selfImprove.filter.label')"
-        >
-          <button
-            v-for="f in typeFilters"
-            :key="f.id"
-            type="button"
-            class="seg-btn"
-            :class="{ active: typeFilter === f.id }"
-            :data-filter="f.id"
-            @click="typeFilter = f.id"
-          >{{ f.label }}</button>
-        </div>
-
-        <!-- ── 待审 ── -->
-        <section v-if="activeTab === 'pending'" class="si-section">
-          <div v-if="visiblePending.length" class="si-bulkbar">
-            <label class="si-check-all">
-              <input
-                type="checkbox"
-                :checked="allBulkChecked"
-                :indeterminate.prop="someBulkChecked"
-                @change="toggleAll($event)"
-              />
-              <span>{{ t('selfImprove.pending.selectAll') }}</span>
-            </label>
-            <span class="si-bulkbar__count">{{ t('selfImprove.pending.selected', { n: checked.size }) }}</span>
-            <button
-              class="fbtn fbtn-primary si-bulkbar__action"
-              type="button"
-              :disabled="!status.enabled || checked.size === 0 || deciding.length > 0"
-              data-action="accept-all"
-              @click="acceptChecked"
-            >
-              <Check :size="14" />
-              {{ t('selfImprove.pending.acceptAll') }}
-            </button>
-            <button
-              class="fbtn si-bulkbar__action"
-              type="button"
-              :disabled="!status.enabled || checked.size === 0 || deciding.length > 0"
-              data-action="discard-all"
-              @click="discardChecked"
-            >
-              <X :size="14" />
-              {{ t('selfImprove.pending.discardAll') }}
-            </button>
-          </div>
-
-          <PanelSkeleton v-if="loading && !visiblePending.length" variant="list" :rows="5" :meta="true" :label="t('selfImprove.loading')" />
-
-          <EmptyState
-            v-else-if="!visiblePending.length"
-            :icon="CheckCircle2"
-            :title="t('selfImprove.pending.empty')"
-            :desc="t('selfImprove.pending.emptyHint')"
-          />
-
-          <ul v-else class="si-list">
-            <li
-              v-for="s in visiblePending"
-              :key="s.id"
-              class="si-card"
-              :class="{ 'is-open': expanded.has(s.id) }"
-              :data-suggestion-id="s.id"
-              :data-suggestion-type="suggestionType(s)"
-            >
-              <div class="si-card__head" @click="toggleExpand(s.id)">
-                <input
-                  v-if="s.status === 'pending'"
-                  type="checkbox"
-                  class="si-card__check"
-                  :checked="checked.has(s.id)"
-                  @click.stop
-                  @change="toggleCheck(s.id)"
-                />
-                <span v-else class="si-card__check-placeholder"></span>
-                <TypeBadges :suggestion="s" />
-                <span class="si-card__title">
-                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
-                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
-                </span>
-                <span v-if="s.confidence === 'guess'" class="si-badge is-warn" :title="t('selfImprove.guessHint')">
-                  {{ t('selfImprove.guess') }}
-                </span>
-                <span class="si-badge si-badge--scope">
-                  <component :is="s.scope === 'global' ? Globe : Folder" :size="11" />
-                  {{ s.scope === 'global' ? t('selfImprove.scope.global') : t('selfImprove.scope.project') }}
-                </span>
-                <span class="si-card__date">{{ formatRelativeTime(s.createdAt) }}</span>
-                <ChevronDown :size="14" class="si-card__chevron" />
-              </div>
-
-              <div v-if="expanded.has(s.id)" class="si-card__detail">
-                <template v-if="suggestionType(s) === 'memory'">
-                  <!-- 修订/合并必须把「旧 → 新」摆出来：不摆就会被当成新增，
-                       用户采纳后才发现替换掉了原来那条 (design 8.3 / 8.10)。 -->
-                  <div
-                    v-if="actionShowsReplacement(suggestionAction(s)) && s.replaces"
-                    class="si-replace"
-                    data-replace-block
-                  >
-                    <div class="si-replace__row is-old">
-                      <span class="si-replace__tag">{{ t('selfImprove.field.old') }}</span>
-                      <span class="si-replace__text">{{ s.replaces.content }}</span>
-                    </div>
-                    <div class="si-replace__arrow">{{ t('selfImprove.field.replacedBy') }}</div>
-                    <div class="si-replace__row is-new">
-                      <span class="si-replace__tag">{{ t('selfImprove.field.new') }}</span>
-                      <span class="si-replace__text">{{ memoryText(s) }}</span>
-                    </div>
-                  </div>
-
-                  <dl class="si-detail">
-                    <dt>{{ t('selfImprove.field.subject') }}</dt>
-                    <dd>{{ cardTitle(s) || '—' }}</dd>
-                    <dt>{{ t('selfImprove.field.kind') }}</dt>
-                    <dd>{{ t(memoryKindKey(memoryKindOf(s))) }}</dd>
-                    <dt v-if="!actionShowsReplacement(suggestionAction(s))">{{ t('selfImprove.field.content') }}</dt>
-                    <dd v-if="!actionShowsReplacement(suggestionAction(s))">{{ memoryText(s) }}</dd>
-                    <template v-if="s.problem">
-                      <dt>{{ t('selfImprove.field.problem') }}</dt>
-                      <dd>{{ s.problem }}</dd>
-                    </template>
-                  </dl>
-                  <p class="si-detail__note">{{ t('selfImprove.memory.injectNote') }}</p>
-                </template>
-
-                <dl v-else class="si-detail">
-                  <dt>{{ t('selfImprove.field.section') }}</dt>
-                  <dd>{{ s.section }}</dd>
-                  <dt>{{ t('selfImprove.field.problem') }}</dt>
-                  <dd>{{ s.problem }}</dd>
-                  <dt>{{ t('selfImprove.field.desired') }}</dt>
-                  <dd>{{ s.desired }}</dd>
-                </dl>
-                <p v-if="suggestionType(s) !== 'memory'" class="si-detail__note">{{ t('selfImprove.field.writeNote') }}</p>
-
-                <!-- 依据：原话摘录 + 来源会话；会话没了就标「会话已删除」，
-                     不给跳转（点进去一无所获比不给入口更糟）。 -->
-                <details v-if="s.evidence || suggestionSources(s).length" class="si-evidence" data-evidence>
-                  <summary class="si-evidence__summary">{{ t('selfImprove.field.evidence') }}</summary>
-                  <p v-if="s.evidence" class="si-evidence__quote">{{ s.evidence }}</p>
-                  <ul v-if="suggestionSources(s).length" class="si-evidence__sources">
-                    <li
-                      v-for="(src, i) in suggestionSources(s)"
-                      :key="src.session_id + '/' + src.message_id + '/' + i"
-                      class="si-evidence__source"
-                    >
-                      <span v-if="src.sessionExists === false" class="si-badge" data-source-deleted>
-                        {{ t('selfImprove.evidence.sessionDeleted') }}
-                      </span>
-                      <button
-                        v-else
-                        class="si-linkbtn"
-                        type="button"
-                        data-action="open-source"
-                        @click="openSource(src.session_id)"
-                      >{{ t('selfImprove.evidence.openSession') }}</button>
-                      <span class="si-evidence__quote">{{ src.quote }}</span>
-                    </li>
-                  </ul>
-                </details>
-                <div v-if="s.error" class="si-error-line">{{ s.error }}</div>
-
-                <div v-if="s.status === 'pending'" class="si-card__actions">
-                  <button
-                    class="si-litebtn is-primary"
-                    type="button"
-                    :disabled="!status.enabled || deciding.includes(s.id)"
-                    data-action="accept"
-                    @click="decide(s, 'accept')"
-                  >
-                    <Check :size="13" /> {{ t('selfImprove.accept') }}
-                  </button>
-                  <button
-                    class="si-litebtn"
-                    type="button"
-                    :disabled="!status.enabled || deciding.includes(s.id)"
-                    data-action="reject"
-                    @click="decide(s, 'reject')"
-                  >
-                    <X :size="13" /> {{ t('selfImprove.reject') }}
-                  </button>
-                </div>
-              </div>
-            </li>
-          </ul>
-        </section>
-
-        <!-- ── 已同意 ── -->
-        <section v-else-if="activeTab === 'agreed'" class="si-section">
-          <div class="si-applybar">
-            <div class="si-applybar__text">
-              <span class="si-applybar__count">{{ t('selfImprove.agreed.count', { n: visibleAgreed.length }) }}</span>
-              <span class="si-applybar__hint">{{ t('selfImprove.agreed.hint') }}</span>
-            </div>
-            <button
-              class="fbtn fbtn-primary si-applybar__btn"
-              type="button"
-              :disabled="!status.enabled || applying || visibleAgreed.length === 0"
-              data-action="apply"
-              @click="applyNow"
-            >
-              <component :is="applying ? LoaderCircle : UploadCloud" :size="14" :class="{ 'si-spin': applying }" />
-              {{ applying ? t('selfImprove.agreed.applying') : t('selfImprove.agreed.apply') }}
-            </button>
-          </div>
-
-          <div v-if="applyResult && applyResult.failed?.length" class="si-banner is-error">
-            <AlertCircle :size="14" />
-            <span class="si-banner__text">{{ t('selfImprove.agreed.partialFailed', { n: applyResult.failed.length }) }}</span>
-          </div>
-
-          <EmptyState
-            v-if="!visibleAgreed.length && !(loading && !statusLoaded)"
-            :icon="Inbox"
-            :title="t('selfImprove.agreed.empty')"
-            :desc="t('selfImprove.agreed.emptyHint')"
-          />
-
-          <ul v-else class="si-list">
-            <li
-              v-for="s in visibleAgreed"
-              :key="s.id"
-              class="si-card is-flat"
-              :data-suggestion-id="s.id"
-              :data-suggestion-type="suggestionType(s)"
-            >
-              <div class="si-card__head is-static">
-                <TypeBadges :suggestion="s" />
-                <span class="si-card__title">
-                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
-                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
-                </span>
-                <span class="si-badge is-ok">
-                  <Check :size="11" />
-                  {{ s.status === 'writing' ? t('selfImprove.agreed.writing') : t('selfImprove.agreed.badge') }}
-                </span>
-                <button
-                  class="si-litebtn si-card__inline-btn"
-                  type="button"
-                  :disabled="!status.enabled || s.status === 'writing' || deciding.includes(s.id)"
-                  data-action="cancel"
-                  @click="decide(s, 'cancel')"
-                >
-                  {{ t('selfImprove.agreed.cancel') }}
-                </button>
-              </div>
-              <div v-if="s.error" class="si-error-line">{{ s.error }}</div>
-              <div v-else-if="failedFor(s.id)" class="si-error-line">{{ failedFor(s.id) }}</div>
-            </li>
-          </ul>
-
-          <!-- 应用结果逐条列出：只 toast 一句「N 条失败」，用户不知道是哪几条、
-               为什么失败。失败条目仍留在「已同意」里（服务端已退回），这里把
-               各自的错误贴出来，可稍后重试。 -->
-          <div v-if="applyResult && applyResult.failed?.length" class="si-failed">
-            <div class="si-failed__title">{{ t('selfImprove.agreed.failedTitle') }}</div>
-            <ul class="si-failed__list">
-              <li v-for="f in applyResult.failed" :key="f.id" :data-failed-id="f.id">
-                <span class="si-failed__skill">{{ failedLabel(f.id) }}</span>
-                <span class="si-failed__error">{{ f.error }}</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <!-- ── 已拒绝 ── -->
-        <section v-else-if="activeTab === 'rejected'" class="si-section">
-          <p class="si-note">{{ t('selfImprove.rejected.note') }}</p>
-
-          <EmptyState
-            v-if="!visibleRejected.length && !(loading && !statusLoaded)"
-            :icon="Trash2"
-            :title="t('selfImprove.rejected.empty')"
-            :desc="t('selfImprove.rejected.emptyHint')"
-          />
-
-          <ul v-else class="si-list">
-            <li
-              v-for="s in visibleRejected"
-              :key="s.id"
-              class="si-card is-flat"
-              :data-suggestion-id="s.id"
-              :data-suggestion-type="suggestionType(s)"
-            >
-              <div class="si-card__head is-static">
-                <TypeBadges :suggestion="s" />
-                <span class="si-card__title">
-                  <span class="si-card__skill">{{ cardTitle(s) }}</span>
-                  <span class="si-card__brief">{{ cardBrief(s) }}</span>
-                </span>
-                <span class="si-card__date">{{ formatRelativeTime(s.createdAt) }}</span>
-              </div>
-              <div v-if="s.rejectReason" class="si-reason">{{ t('selfImprove.rejected.reason', { reason: s.rejectReason }) }}</div>
-              <div class="si-card__actions">
-                <button
-                  class="si-litebtn"
-                  type="button"
-                  :disabled="!status.enabled || deciding.includes(s.id)"
-                  data-action="unreject"
-                  @click="decide(s, 'unreject')"
-                >
-                  <Undo2 :size="13" /> {{ t('selfImprove.rejected.unreject') }}
-                </button>
-                <button
-                  class="si-litebtn"
-                  type="button"
-                  :disabled="!status.enabled || deciding.includes(s.id)"
-                  data-action="delete"
-                  @click="deleteForever(s)"
-                >
-                  <Trash2 :size="13" /> {{ t('selfImprove.rejected.delete') }}
-                </button>
-              </div>
-            </li>
-          </ul>
-        </section>
-
         <!-- ── 记忆 ── -->
-        <section v-else-if="activeTab === 'memory'" class="si-section">
+        <section v-if="activeTab === 'memory'" class="si-section">
           <div class="si-membar">
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
@@ -734,11 +409,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Lightbulb, Check, X, CheckCircle2, Inbox, Trash2, Undo2, History, ChevronDown,
-  Folder, Globe, LoaderCircle, UploadCloud, AlertCircle,
+  Lightbulb, CheckCircle2, Trash2, History,
+  Folder, Globe, LoaderCircle, AlertCircle,
   Brain, Play, Pencil, Sparkles, Stethoscope,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -746,19 +421,15 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
-import TypeBadges from './TypeBadges.vue'
 import MemoryHistoryDialog from './MemoryHistoryDialog.vue'
 import SkillHistoryDialog from './SkillHistoryDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
-import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import {
-  applyAgreed,
-  decideSuggestion,
   deleteMemory,
   fetchCheckup,
   fetchMemories,
@@ -766,7 +437,6 @@ import {
   fetchSkills,
   deleteSkill,
   updateSkill,
-  fetchSuggestions,
   refreshStatus,
   runNow,
   setSelfImproveProjectRoot,
@@ -774,32 +444,20 @@ import {
   useSelfImprove,
 } from '@/plugins/selfimprove/store'
 import type {
-  ApplyResult,
-  DecisionKind,
   ManagedSkill,
   MemoryCheckup,
   MemoryEntry,
   RunNowResult,
   SkillCheckup,
-  Suggestion,
 } from '@/plugins/selfimprove/types'
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
-  actionShowsReplacement,
-  bulkAcceptIds,
-  defaultChecked,
-  filterByType,
   groupMemories,
   isStale,
   memoryKindKey,
   memoryScopeKey,
-  suggestionAction,
-  suggestionSources,
-  suggestionType,
-  tabCounts,
   versionBadgeKey,
   type PanelTab,
-  type TypeFilter,
 } from '@/plugins/selfimprove/helpers'
 
 const props = defineProps<{ active?: boolean }>()
@@ -811,16 +469,13 @@ const dialog = useDialog()
 const { status, statusLoaded, running } = useSelfImprove()
 const TAG = 'SelfImprove'
 
-const activeTab = ref<PanelTab>('pending')
+const activeTab = ref<PanelTab>('memory')
 const loading = ref(false)
 const loadError = ref('')
 
-// Three lists are kept side by side: the segmented tabs switch instantly and
-// the badge/status counts come from the same response, so re-fetching on every
-// tab click would make the panel flicker for no reason.
-const pendingRaw = ref<Suggestion[]>([])
-const agreedRaw = ref<Suggestion[]>([])
-const rejectedRaw = ref<Suggestion[]>([])
+// The two lists the panel still shows: what is injected (记忆) and what the
+// loop may edit (技能). There is no review queue any more — the learning agent
+// writes as it goes — so there is nothing to list "pending".
 const skillList = ref<ManagedSkill[]>([])
 const memoryRaw = ref<MemoryEntry[]>([])
 
@@ -838,35 +493,6 @@ const checkup = ref<MemoryCheckup | null>(null)
 const checkupLoading = ref(false)
 const checkupError = ref('')
 const memoryHistoryOpen = ref(false)
-
-/** 全部 / 只看记忆 / 只看技能 — only meaningful when both kinds exist. */
-const typeFilter = ref<TypeFilter>('all')
-const typeFilters = computed<{ id: TypeFilter; label: string }[]>(() => [
-  { id: 'all', label: t('selfImprove.filter.all') },
-  { id: 'memory', label: t('selfImprove.filter.memory') },
-  { id: 'skill', label: t('selfImprove.filter.skill') },
-])
-// The type filter narrows what each status tab shows. `counts` is computed
-// from the same filtered rows, so the capsule number and the list can never
-// disagree.
-const pendingItems = computed(() => filterByType(pendingRaw.value, typeFilter.value))
-const agreedItems = computed(() => filterByType(agreedRaw.value, typeFilter.value))
-const rejectedItems = computed(() => filterByType(rejectedRaw.value, typeFilter.value))
-const allSuggestionRows = computed(() => [...pendingItems.value, ...agreedItems.value, ...rejectedItems.value])
-const counts = computed(() => tabCounts(allSuggestionRows.value))
-const hasBothTypes = computed(() => {
-  let memory = false
-  let skill = false
-  for (const s of allSuggestionRows.value) {
-    if (suggestionType(s) === 'memory') memory = true
-    else skill = true
-    if (memory && skill) return true
-  }
-  return false
-})
-const showTypeFilter = computed(
-  () => hasBothTypes.value && activeTab.value !== 'memory' && activeTab.value !== 'skill',
-)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
@@ -896,22 +522,15 @@ const checkupGroups = computed(() => {
   ]
 })
 
-const checked = reactive(new Set<string>())
-const expanded = reactive(new Set<string>())
-const deciding = ref<string[]>([])
-const applying = ref(false)
-const applyResult = ref<ApplyResult | null>(null)
 
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
 const skillHistoryOpen = ref(false)
 const skillHistorySkill = ref('')
 
-// 五个胶囊：待审 / 已同意 / 已拒绝 / 记忆 / 技能 (design 10). Counts follow the
-// type filter so the number always matches the rows below it.
+// 两个胶囊：记忆 / 技能。原来是五个（待审 / 已同意 / 已拒绝 / 记忆 / 技能），
+// 那条审核队列没了——学习智能体边读边写，没有「待审」可言——所以这里只剩两个
+// （设计 2026-12-15 §6）。
 const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
-  { id: 'pending', label: t('selfImprove.tab.pending', { n: counts.value.pending }) },
-  { id: 'agreed', label: t('selfImprove.tab.agreed', { n: counts.value.agreed }) },
-  { id: 'rejected', label: t('selfImprove.tab.rejected', { n: counts.value.rejected }) },
   // Same source as `si-membar__count` below the tabs: archived / merged entries
   // stay in `memoryRaw` (the API returns them all) but are not injected, so
   // counting the raw list showed 「记忆 8」 on a tab whose own header said
@@ -920,41 +539,6 @@ const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
   { id: 'skill', label: t('selfImprove.tab.skill', { n: skillList.value.length }) },
 ])
 
-function cardTitle(s: Suggestion): string {
-  if (suggestionType(s) === 'memory') {
-    // A merge keeps one of several entries: name it by the subject that survives.
-    return s.memory?.subject || s.replaces?.subject || memoryText(s)
-  }
-  return s.skill
-}
-
-function cardBrief(s: Suggestion): string {
-  if (suggestionType(s) === 'memory') {
-    return actionShowsReplacement(suggestionAction(s)) ? s.problem || memoryText(s) : memoryText(s)
-  }
-  return `${s.section} · ${s.problem}`
-}
-
-/** The one-sentence statement of a memory suggestion. */
-function memoryText(s: Suggestion): string {
-  return s.memory?.content || s.desired || ''
-}
-
-function memoryKindOf(s: Suggestion): MemoryEntry['kind'] {
-  return s.memory?.kind || s.replaces?.kind || 'fact'
-}
-
-const pendingCount = computed(() => visiblePending.value.filter((s) => s.status === 'pending').length)
-const identity = useSessionIdentity()
-const visiblePending = pendingItems
-const visibleAgreed = agreedItems
-const visibleRejected = rejectedItems
-const allBulkChecked = computed(
-  () => pendingCount.value > 0 && bulkAcceptIds(visiblePending.value, checked).length === pendingCount.value,
-)
-const someBulkChecked = computed(
-  () => !allBulkChecked.value && bulkAcceptIds(visiblePending.value, checked).length > 0,
-)
 
 /**
  * The 技能 tab lists the managed skills (the same set the memory tab lists
@@ -1093,21 +677,9 @@ async function loadAll(silent = false): Promise<void> {
   loadError.value = ''
   try {
     if (!statusLoaded.value) await refreshStatus()
-    const [p, a, r, m, sk] = await Promise.all([
-      fetchSuggestions('pending'),
-      fetchSuggestions('agreed'),
-      fetchSuggestions('rejected'),
-      fetchMemories(),
-      fetchSkills(),
-    ])
-    pendingRaw.value = p
-    agreedRaw.value = a
-    rejectedRaw.value = r
+    const [m, sk] = await Promise.all([fetchMemories(), fetchSkills()])
     memoryRaw.value = m
     skillList.value = sk
-    // New pending rows default to "fact ticked, guess not".
-    checked.clear()
-    for (const s of p) if (defaultChecked(s)) checked.add(s.id)
   } catch (e) {
     appLog.w(TAG, 'load failed', e)
     loadError.value = e instanceof Error ? e.message : String(e)
@@ -1122,118 +694,6 @@ function refreshAll(): void {
 
 function openSettings(): void {
   emit('open-settings')
-}
-
-function toggleExpand(id: string): void {
-  if (expanded.has(id)) expanded.delete(id)
-  else expanded.add(id)
-}
-
-function toggleCheck(id: string): void {
-  if (checked.has(id)) checked.delete(id)
-  else checked.add(id)
-}
-
-function toggleAll(e: Event): void {
-  const on = (e.target as HTMLInputElement).checked
-  // "全选" means the rows on screen: with a type filter on, ticking rows the
-  // filter hid would silently accept suggestions the user cannot see.
-  checked.clear()
-  if (on) {
-    for (const s of visiblePending.value) if (defaultChecked(s)) checked.add(s.id)
-  }
-}
-
-async function decide(s: Suggestion, decision: DecisionKind): Promise<void> {
-  deciding.value = [...deciding.value, s.id]
-  try {
-    await decideSuggestion(s.id, decision)
-    await loadAll(true)
-  } catch (e) {
-    appLog.w(TAG, `decision ${decision} failed`, e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
-  } finally {
-    deciding.value = deciding.value.filter((x) => x !== s.id)
-  }
-}
-
-async function acceptChecked(): Promise<void> {
-  const ids = bulkAcceptIds(visiblePending.value, checked)
-  await decideChecked(ids, 'accept')
-}
-
-/** 「全部放弃」: the same batch, rejecting instead of accepting. Rows that were
- *  already agreed in an earlier pass (status !== 'pending') are skipped — they
- *  are no longer pending suggestions, and 已同意 has its own 「取消采纳」. */
-async function discardChecked(): Promise<void> {
-  const ids = visiblePending.value
-    .filter((s) => checked.has(s.id) && s.status === 'pending')
-    .map((s) => s.id)
-  await decideChecked(ids, 'reject')
-}
-
-async function decideChecked(ids: string[], decision: DecisionKind): Promise<void> {
-  if (!ids.length) return
-  applying.value = true
-  try {
-    // Serial on purpose: each decision is an independent write and the server
-    // applies them one at a time; firing them in parallel only races the
-    // status refresh at the end.
-    for (const id of ids) await decideSuggestion(id, decision)
-    toast.show(
-      t(decision === 'accept' ? 'selfImprove.pending.accepted' : 'selfImprove.pending.discarded', { n: ids.length }),
-      { icon: 'success', type: 'success' },
-    )
-    await loadAll(true)
-  } catch (e) {
-    appLog.w(TAG, `bulk ${decision} failed`, e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
-    await loadAll(true)
-  } finally {
-    applying.value = false
-  }
-}
-
-async function deleteForever(s: Suggestion): Promise<void> {
-  const ok = await dialog.confirm(t('selfImprove.rejected.deleteConfirm'), {
-    title: t('selfImprove.rejected.delete'),
-    confirmText: t('selfImprove.rejected.delete'),
-    dangerous: true,
-  })
-  if (!ok) return
-  await decide(s, 'delete')
-}
-
-/** The apply error for a suggestion, if this is one of the rows that failed. */
-function failedFor(id: string): string {
-  return applyResult.value?.failed?.find((f) => f.id === id)?.error ?? ''
-}
-
-/** "skill · section" for a failed id, falling back to the id itself. */
-function failedLabel(id: string): string {
-  const row = agreedRaw.value.find((s) => s.id === id)
-  return row ? `${row.skill} · ${row.section}` : id
-}
-
-async function applyNow(): Promise<void> {
-  if (applying.value) return
-  applying.value = true
-  applyResult.value = null
-  try {
-    const result = await applyAgreed()
-    applyResult.value = result
-    if (result.failed?.length) {
-      toast.show(t('selfImprove.agreed.partialFailed', { n: result.failed.length }), { type: 'error' })
-    } else {
-      toast.show(t('selfImprove.agreed.applied', { n: result.applied }), { icon: 'success', type: 'success' })
-    }
-    await loadAll(true)
-  } catch (e) {
-    appLog.w(TAG, 'apply failed', e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
-  } finally {
-    applying.value = false
-  }
 }
 
 // ── Manual run ─────────────────────────────────────────────────────────────
@@ -1359,13 +819,6 @@ async function openCheckup(): Promise<void> {
   } finally {
     checkupLoading.value = false
   }
-}
-
-/** Jump to the session a piece of evidence came from. */
-function openSource(sessionId: string): void {
-  if (!sessionId) return
-  void identity.switchSession(sessionId)
-  identity.openChatPanel()
 }
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────

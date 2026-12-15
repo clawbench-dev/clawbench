@@ -70,30 +70,6 @@ func TestProjectID_Sources(t *testing.T) {
 	})
 }
 
-func TestServeApply_EmptyBodyAndBadProject(t *testing.T) {
-	useTestDB(t)
-	// Nothing queued: an empty body is valid and applies the global scope.
-	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/apply", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeApply(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	var got struct {
-		Applied int              `json:"applied"`
-		Failed  []map[string]any `json:"-"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, 0, got.Applied)
-
-	// A body that names a project path resolves it; a bogus one is project 0.
-	for _, path := range []string{"/proj/one", "/nope"} {
-		body, _ := json.Marshal(map[string]any{"projectPath": path})
-		req = httptest.NewRequest(http.MethodPost, "/api/self-improve/apply", bytes.NewReader(body))
-		w = httptest.NewRecorder()
-		ServeApply(w, req)
-		require.Equal(t, http.StatusOK, w.Code)
-	}
-}
-
 func TestServeRun_RefusesWhenBusy(t *testing.T) {
 	useTestDB(t)
 	orig := model.ConfigInstance.SelfImprove
@@ -290,8 +266,6 @@ func TestMount_NilGuards(t *testing.T) {
 		switch r.URL.Path {
 		case "/status":
 			ServeStatus(w, r)
-		case "/suggestions":
-			ServeSuggestions(w, r)
 		case "/memory/checkup":
 			ServeMemoryCheckup(w, r)
 		case "/memory":
@@ -302,7 +276,7 @@ func TestMount_NilGuards(t *testing.T) {
 			ServeHistory(w, r)
 		}
 	})
-	for _, p := range []string{"/status", "/suggestions", "/memory/checkup", "/memory", "/skills", "/history"} {
+	for _, p := range []string{"/status", "/memory/checkup", "/memory", "/skills", "/history"} {
 		req := httptest.NewRequest(http.MethodDelete, p, http.NoBody)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -497,8 +471,14 @@ func TestServeSessionSummary_DisabledAndNoModelPaths(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), "SelfImproveNoSessionSource")
 
-	// A source that reads nothing: with no model bound the core refuses at the
-	// model gate first (412), which is also part of the mapping.
+	// A source that reads nothing: with no learning agent installed the core
+	// refuses at that gate first (412), which is also part of the mapping.
+	//
+	// InstallSource (above) wires the learner, so clear it explicitly: this is
+	// the "nothing can run a pass" case the 412 answers.
+	origLearner := core.DefaultLearner()
+	core.SetSessionLearner(nil)
+	t.Cleanup(func() { core.SetSessionLearner(origLearner) })
 	core.SetSessionSource(emptyPullSource{})
 	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/s1/summary", http.NoBody)
 	w = httptest.NewRecorder()

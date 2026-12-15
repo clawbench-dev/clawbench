@@ -18,9 +18,6 @@ import (
 // MountSelfImproveRoutes 挂载自我提升的 HTTP 接口。
 func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/status", ServeStatus)
-	m.Auth("/api/self-improve/suggestions", ServeSuggestions)
-	m.Auth("/api/self-improve/suggestions/", ServeSuggestionAction)
-	m.Auth("/api/self-improve/apply", ServeApply)
 	m.Auth("/api/self-improve/run", ServeRun)
 	m.Auth("/api/self-improve/sessions/", ServeSessionSummary)
 	m.Auth("/api/self-improve/history", ServeHistory)
@@ -72,87 +69,16 @@ func ServeStatus(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, core.Default().StatusOf(projectID(r)))
 }
 
-// ServeSuggestions lists one status bucket. status="" lists everything (used by
-// the analysis dedupe, not by the UI).
-func ServeSuggestions(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	status := core.Status(strings.TrimSpace(r.URL.Query().Get("status")))
-	switch status {
-	case "", core.StatusPending, core.StatusAgreed, core.StatusRejected:
-	default:
-		writeErr(w, http.StatusBadRequest, "未知的状态")
-		return
-	}
-	items, err := core.ListSuggestions(projectID(r), status)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if items == nil {
-		items = []core.Suggestion{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
+// ServeSuggestions / ServeSuggestionAction are gone: the loop writes as it goes,
+// so there is no review queue to list or decide on (design §6).
 
-// ServeSuggestionAction handles /api/self-improve/suggestions/{id}/decision.
-func ServeSuggestionAction(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
-		return
-	}
-	rest := strings.TrimPrefix(r.URL.Path, "/api/self-improve/suggestions/")
-	parts := strings.Split(strings.Trim(rest, "/"), "/")
-	if len(parts) != 2 || parts[1] != "decision" || parts[0] == "" {
-		writeErr(w, http.StatusNotFound, "接口不存在")
-		return
-	}
-	var body struct {
-		Decision string `json:"decision"`
-	}
-	if !httpx.DecodeJSON(w, r, &body) {
-		return
-	}
-	sg, err := core.Default().Decide(parts[0], body.Decision)
-	if err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, sg)
-}
-
-// ServeApply writes the accepted backlog for one project.
-func ServeApply(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
-		return
-	}
-	var body struct {
-		ProjectID   int64  `json:"projectId"`
-		ProjectPath string `json:"projectPath"`
-	}
-	// An empty body is valid and means project 0 (globals only).
-	_ = httpx.DecodeOptionalJSON(r, &body)
-	pid := body.ProjectID
-	if pid <= 0 && body.ProjectPath != "" {
-		if id, ok, err := store.ProjectIDByPath(body.ProjectPath); err == nil && ok {
-			pid = id
-		}
-	}
-	if pid < 0 {
-		pid = 0
-	}
-	applied, failed := core.Default().Apply(r.Context(), pid)
-	if failed == nil {
-		failed = []core.ApplyFailure{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"applied": applied, "failed": failed})
-}
+// ServeApply is gone: the loop writes as it goes and there is no "agreed
+// backlog" left to apply (design §6). The route is removed from RegisterRoutes.
 
 // ServeRun starts one pass in the background: a pass reads this project's
-// pending archived / soft-deleted sessions, one model call each, and turns them
-// into memory and skill suggestions (all pending until the user decides). The
-// UI polls status; the call itself returns immediately because a pass can take
-// minutes.
+// pending archived / soft-deleted sessions, hands each to the learning agent,
+// and the agent writes what it learned as it goes. The UI polls status; the
+// call itself returns immediately because a pass can take minutes.
 func ServeRun(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
@@ -241,19 +167,17 @@ func ServeSessionSummary(w http.ResponseWriter, r *http.Request) {
 		writeSummaryErr(w, r, err)
 		return
 	}
-	// A summary that read NOTHING is not "nothing new to learn": the model was
-	// never called on a single message. Confirmations do not change that — they
-	// are metadata and the conversation still was not reviewed — but they DO
-	// mean something was written, so the 200 path must survive them.
+	// A pass that read NOTHING is not "nothing new to learn": the agent was
+	// never called on a single message. A pass that read something and changed
+	// nothing is a real answer ("nothing to save").
 	if res.Messages == 0 {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveNothingToSummarize")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"suggestions": res.Suggestions,
-		"skills":      res.Skills,
-		"memory":      res.Memory,
-		"confirmed":   res.Confirmed,
+		"skills": res.Skills,
+		"memory": res.Memory,
+		"report": res.Report,
 	})
 }
 

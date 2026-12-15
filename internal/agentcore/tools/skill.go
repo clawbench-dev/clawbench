@@ -106,6 +106,10 @@ type skillReadArgs struct {
 // SkillReadTool reads one skill's SKILL.md by name.
 type SkillReadTool struct {
 	Lookup SkillLookup
+	// Marks, when set, records that this run has read the skill. It is what
+	// makes skill_write's "read before write" rule enforceable: the write tool
+	// refuses a skill this run never opened.
+	Marks *SkillReadMarks
 }
 
 func (SkillReadTool) Name() string { return toolSkillReadName }
@@ -203,6 +207,10 @@ func (t SkillReadTool) Run(env Env, raw json.RawMessage) Result {
 			IsError: true,
 		}
 	}
+	// The read succeeded, so this run may now patch it (see skill_write rule 2).
+	// Marked here rather than in the write tool because "has seen it" is a fact
+	// only this tool can establish.
+	t.Marks.Mark(display)
 	return readText(s.Path, display, args.Offset, args.Limit)
 }
 

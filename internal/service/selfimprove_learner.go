@@ -1,0 +1,105 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/model"
+	"clawbench/internal/selfimprove"
+)
+
+// The learning agent, service-side: it owns the built-in agent, so this is where
+// the self-improve loop's SessionLearner is implemented.
+//
+// Design (docs/plans/2026-12-15-self-improve-builtin-agent-design.md) §5: the
+// loop exports one archived conversation to a file, and this runs a built-in
+// agent over it with the skill_* and memory_* tools in hand. It reads, decides
+// and writes — there is no review queue in between any more.
+//
+// It rides the normal background-task entry (RunBuiltinAgentTask): no chat
+// session, no WS events, no user watching. What makes it different is the tool
+// set and the fence built below.
+
+// selfImproveMaxSubagents bounds the helpers one learning pass may spawn: the
+// job is small, and an unbounded task tool can spawn without limit.
+const selfImproveMaxSubagents = 2
+
+// selfImproveLearnRounds / Calls bound one session's pass. Generous on purpose:
+// reading a long transcript takes several tool calls, and a pass that gives up
+// halfway leaves the library half-updated.
+const (
+	selfImproveLearnRounds = 24
+	selfImproveLearnCalls  = 80
+)
+
+// SelfImproveLearnerAdapter implements selfimprove.SessionLearner.
+type SelfImproveLearnerAdapter struct{}
+
+// NewSelfImproveLearner returns the adapter installed on the self-improve loop.
+func NewSelfImproveLearner() selfimprove.SessionLearner { return SelfImproveLearnerAdapter{} }
+
+// Learn runs one learning pass over one conversation.
+func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.LearnSpec) (selfimprove.LearnOutcome, error) {
+	task := BuiltinAgentTask{
+		SystemPrompt: spec.SystemPrompt,
+		Prompt:       spec.Prompt,
+		WorkDir:      spec.WorkDir,
+		AllowedPaths: spec.AllowedPaths,
+		// The fence: file read + file write, and NO shell. exec would make the
+		// work-dir fence meaningless (one `cat` reads the whole disk), so the
+		// run is limited to what the policy can actually confine.
+		Policy: model.ToolPolicy{
+			Allow: []string{model.CapFSRead, model.CapFSWrite},
+			// The work-dir fence is what makes AllowedPaths mean anything.
+			RestrictToWorkDir: true,
+			MaxRounds:         selfImproveLearnRounds,
+			MaxToolCalls:      selfImproveLearnCalls,
+			MaxSubagents:      selfImproveMaxSubagents,
+		},
+		Skills:      spec.Skills,
+		SkillWrite:  &spec.SkillWriter,
+		// The skill_write tool's read-mark set is created by the engine and
+		// shared with skill_read, so "read before write" holds without the
+		// caller wiring two tools together.
+		ExtraTools: []tools.Tool{
+			tools.MemoryWriteTool{
+				Store:     spec.MemoryStore,
+				Scope:     spec.MemoryScope,
+				ProjectID: spec.ProjectID,
+				SessionID: spec.SessionID,
+			},
+		},
+		Timeout: selfImproveLearnTimeout(),
+		Model:   selfImproveModelOverride(),
+	}
+	task.SkillWriteCreate = spec.AllowCreateSkill
+
+	text, err := RunBuiltinAgentTask(ctx, task)
+	if err != nil {
+		return selfimprove.LearnOutcome{Error: err.Error()}, err
+	}
+	// The agent's closing text is its own report ("nothing to save", or what it
+	// changed). The pass log keeps it; the snapshot history is the record.
+	return selfimprove.LearnOutcome{Report: strings.TrimSpace(text)}, nil
+}
+
+// selfImproveLearnTimeout bounds one session's pass. It follows the feature's
+// own max_duration so a stuck run cannot hold the whole night.
+func selfImproveLearnTimeout() time.Duration {
+	if d, err := time.ParseDuration(model.ConfigInstance.SelfImprove.MaxDuration); err == nil && d > 0 {
+		return d
+	}
+	return 30 * time.Minute
+}
+
+// selfImproveModelOverride is the model the self-improve settings pick; empty
+// means "use the built-in agent's own model".
+func selfImproveModelOverride() string {
+	cfg := model.ConfigInstance.SelfImprove
+	if m := strings.TrimSpace(cfg.Model); m != "" {
+		return m
+	}
+	return ""
+}

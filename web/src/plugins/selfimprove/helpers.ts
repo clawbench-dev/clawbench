@@ -1,12 +1,8 @@
 import type {
-  MemoryAction,
   MemoryEntry,
   MemoryKind,
   MemoryScope,
-  MemorySource,
   SkillHistory,
-  Suggestion,
-  SuggestionType,
 } from '@/plugins/selfimprove/types'
 
 /**
@@ -17,40 +13,7 @@ import type {
  * are unit-testable without mounting the whole panel.
  */
 
-export type PanelTab = 'pending' | 'agreed' | 'rejected' | 'memory' | 'skill'
-
-/** The 全部 / 只看记忆 / 只看技能 filter above the suggestion lists. */
-export type TypeFilter = 'all' | 'memory' | 'skill'
-
-/** A suggestion's type, with pre-memory records (no `type`) read as skills. */
-export function suggestionType(s: Suggestion): SuggestionType {
-  return s.type === 'memory' ? 'memory' : 'skill'
-}
-
-export function filterByType(items: Suggestion[], filter: TypeFilter): Suggestion[] {
-  if (filter === 'all') return items
-  return items.filter((s) => suggestionType(s) === filter)
-}
-
-/** A memory suggestion's action, with older records read as plain additions. */
-export function suggestionAction(s: Suggestion): MemoryAction {
-  return s.action ?? 'add'
-}
-
-/** Whether this action replaces/absorbs existing entries (needs 旧 → 新). */
-export function actionShowsReplacement(action: MemoryAction): boolean {
-  return action === 'revise' || action === 'merge'
-}
-
-/** i18n key for a suggestion's type badge. */
-export function typeBadgeKey(type: SuggestionType): string {
-  return `selfImprove.type.${type}`
-}
-
-/** i18n key for a memory suggestion's action badge. */
-export function actionKey(action: MemoryAction): string {
-  return `selfImprove.action.${action}`
-}
+export type PanelTab = 'memory' | 'skill'
 
 /** i18n key for a memory entry's kind (preference / fact / environment). */
 export function memoryKindKey(kind: MemoryKind): string {
@@ -110,52 +73,6 @@ export function previousVersionOf(versions: SkillHistory['versions']): RevertTar
   return { versionId: previous.id, currentVersionId: versions[currentIdx].id }
 }
 
-/** Suggestion rows that belong in the "待审" tab. */
-export function pendingRows(items: Suggestion[]): Suggestion[] {
-  return items.filter((s) => s.status === 'pending' || s.status === 'writing')
-}
-
-/**
- * The number on each status capsule. It is computed from the rows on screen,
- * NOT from the server total: a type filter is a view of the same rows, so a
- * filtered list that still says "待审 7" while showing 2 is a lie.
- */
-export function tabCounts(items: Suggestion[]): { pending: number; agreed: number; rejected: number } {
-  let pending = 0
-  let agreed = 0
-  let rejected = 0
-  for (const s of items) {
-    if (s.status === 'pending' || s.status === 'writing') pending++
-    else if (s.status === 'agreed') agreed++
-    else if (s.status === 'rejected') rejected++
-  }
-  return { pending, agreed, rejected }
-}
-
-/**
- * Session pointers behind a suggestion's 「依据」. A skill suggestion carries
- * several; a memory suggestion carries exactly one (`memorySource`).
- */
-export function suggestionSources(s: Suggestion): MemorySource[] {
-  if (s.memorySource?.session_id) return [s.memorySource]
-  return Array.isArray(s.sources) ? s.sources : []
-}
-
-/**
- * Default tick state for a pending row: facts are worth a bulk accept, guesses
- * are not (design 4.3/4.4) — an un-evidenced proposal is the one most likely to
- * be wrong, so it must be an explicit opt-in.
- */
-export function defaultChecked(s: Suggestion): boolean {
-  return s.confidence !== 'guess' && s.status === 'pending'
-}
-
-/** A "全选采纳" that skips guesses: only what the bulk button should send. */
-export function bulkAcceptIds(items: Suggestion[], checked: ReadonlySet<string>): string[] {
-  return items.filter((s) => checked.has(s.id) && s.status === 'pending').map((s) => s.id)
-}
-
-/** CSS class for one diff line: add → green, del → red, ctx → muted. */
 export function diffLineClass(type: string): string {
   switch (type) {
     case 'add':

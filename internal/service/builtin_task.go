@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/llm"
+	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
@@ -75,12 +76,36 @@ type BuiltinAgentTask struct {
 	// tools", which is the safe default for a task that only needs the text it
 	// was handed.
 	WorkDir string
+	// AllowedPaths widens the confinement beyond WorkDir: extra directories (or
+	// files) the file tools may reach. Empty keeps WorkDir as the only allowed
+	// path.
+	AllowedPaths []string
 	// Policy decides which tools exist. Zero value = no tools (text only).
 	Policy model.ToolPolicy
+	// ExtraTools are caller-supplied tools (the skill_* / memory_* family for
+	// the self-improvement run). They travel the same declaration path as the
+	// capability-derived ones.
+	ExtraTools []tools.Tool
+	// Skills, when set, adds the skill_list / skill_read tools.
+	Skills tools.SkillLookup
+	// SkillWrite, when set, adds the skill_write tool (the one way this run may
+	// change a managed skill). Its read-mark set is created by the engine and
+	// shared with skill_read, so "read before write" holds without the caller
+	// having to wire two tools together.
+	SkillWrite *tools.SkillWriter
+	// SkillWriteCreate lets skill_write's create action through.
+	SkillWriteCreate bool
 	// MaxOutputTokens caps the reply. Zero follows the model.
 	MaxOutputTokens int
 	// Timeout bounds the whole run. Zero means no extra bound.
 	Timeout time.Duration
+	// Model overrides which model the task runs on. Empty uses the built-in
+	// agent's default model (the behavior every earlier background task had).
+	//
+	// This exists for the self-improvement run, which has its own model choice
+	// (the "cheap" one bound in its settings): a task that names a model runs on
+	// it, while a task that does not keeps the built-in agent's own binding.
+	Model string
 }
 
 // RunBuiltinAgentTask runs one background task on the built-in agent and returns
@@ -100,7 +125,7 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 		return "", err
 	}
 
-	client, modelID, err := builtinAgentClient(agent)
+	client, modelID, err := builtinAgentClientForModel(agent, task.Model)
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +143,12 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 		SystemPrompt:    task.SystemPrompt,
 		Prompt:          task.Prompt,
 		WorkDir:         task.WorkDir,
+		AllowedPaths:    task.AllowedPaths,
 		Policy:          task.Policy.Normalized(),
+		ExtraTools:      task.ExtraTools,
+		Skills:          task.Skills,
+		SkillWrite:      task.SkillWrite,
+		SkillWriteCreate: task.SkillWriteCreate,
 		MaxOutputTokens: maxOut,
 		Timeout:         task.Timeout,
 		ContextWindow:   model.ModelContextWindow(modelID),
@@ -158,10 +188,25 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 // would produce answers the user cannot account for ("why is this minutes
 // document written by a model I never chose?").
 func builtinAgentClient(agent *model.Agent) (llm.Client, string, error) {
+	return builtinAgentClientForModel(agent, "")
+}
+
+// builtinAgentClientForModel is builtinAgentClient with an optional model
+// override: when modelOverride is non-empty the task runs on that model instead
+// of the agent's default one (the self-improvement run binds its own "cheap"
+// model this way).
+//
+// The override must name a model the bound provider serves — the same rule the
+// agent's own default follows — so a stale id is a clear error rather than a
+// request the endpoint refuses.
+func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.Client, string, error) {
 	if agent.Provider() == nil {
 		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	modelID := agent.DefaultModelID()
+	if override := strings.TrimSpace(modelOverride); override != "" {
+		modelID = override
+	}
 	if modelID == "" {
 		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoModel"))
 	}

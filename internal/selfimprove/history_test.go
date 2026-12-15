@@ -145,19 +145,3 @@ func TestManager_HistoryVersionDetailRevert(t *testing.T) {
 	assert.Error(t, m.RevertSkill(1, "cli", "20990101-000000"))
 }
 
-func TestManager_StopAndRecoverWriting(t *testing.T) {
-	useTempDataDir(t)
-	m := Default()
-	m.Stop() // idempotent on a manager that never started
-	// A suggestion stuck in "writing" (the process died mid-apply) goes back
-	// to "agreed" on recovery.
-	require.NoError(t, SaveSuggestion(Suggestion{ID: "w1", ProjectID: 1, Status: StatusWriting, CreatedAt: time.Now()}))
-	m.RecoverWriting()
-	list, _ := ListSuggestions(1, StatusAgreed)
-	for _, s := range list {
-		if s.ID == "w1" {
-			return
-		}
-	}
-	t.Fatal("writing suggestion was not moved back to agreed")
-}

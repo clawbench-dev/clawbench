@@ -223,7 +223,8 @@ export interface HistoryVersion {
   at: string
   summary: string
   kind: VersionKind
-  suggestionId?: string
+  /** 这次改动来自哪个会话（没有就是手工改的）；历史里可以点过去跳转。 */
+  sessionId?: string
   current?: boolean
 }
 

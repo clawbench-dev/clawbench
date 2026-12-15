@@ -585,7 +585,6 @@ type configSelfImprove struct {
 	InjectManagedOnly   bool   `json:"inject_managed_only"`
 	InjectPinned        bool   `json:"inject_pinned"`
 	LogReads            bool   `json:"log_reads"`
-	ApplyOnTimer        bool   `json:"apply_on_timer"`
 	HistoryKeepVersions int    `json:"history_keep_versions"`
 	HistoryKeepDays     int    `json:"history_keep_days"`
 	RejectedKeep        int    `json:"rejected_keep"`
@@ -595,8 +594,6 @@ type configSelfImprove struct {
 	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
 	MemoryCheckupDays   int    `json:"memory_checkup_days"`
-	AnalyzePrompt       string `json:"analyze_prompt"`
-	WritePrompt         string `json:"write_prompt"`
 }
 
 type configShellEnv struct {
@@ -1917,7 +1914,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			InjectManagedOnly:   cfg.SelfImprove.InjectManagedOnly,
 			InjectPinned:        cfg.SelfImprove.InjectPinned,
 			LogReads:            cfg.SelfImprove.LogReads,
-			ApplyOnTimer:        cfg.SelfImprove.ApplyOnTimer,
 			HistoryKeepVersions: cfg.SelfImprove.HistoryKeepVersions,
 			HistoryKeepDays:     cfg.SelfImprove.HistoryKeepDays,
 			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
@@ -1927,8 +1923,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
 			MemoryCheckupDays:   cfg.SelfImprove.MemoryCheckupDays,
-			AnalyzePrompt:       cfg.SelfImprove.AnalyzePrompt,
-			WritePrompt:         cfg.SelfImprove.WritePrompt,
 		},
 	}
 

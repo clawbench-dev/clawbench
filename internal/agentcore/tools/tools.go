@@ -109,9 +109,11 @@ type Image struct {
 // agent's policy, so a tool cannot widen its own reach.
 type Env struct {
 	// Root is the working directory. It is the base for relative paths, and —
-	// when ConfineToWorkDir is set — the fence every path must stay inside.
+	// when ConfineToWorkDir is set and AllowedPaths is empty — the fence every
+	// path must stay inside.
 	Root string
-	// ConfineToWorkDir refuses any path that resolves outside Root.
+	// ConfineToWorkDir refuses any path that resolves outside the allowed set
+	// (see AllowedPaths; with an empty list it falls back to Root alone).
 	//
 	// The zero value (false) lets the file tools reach anywhere the process
 	// can: absolute paths, ".." outside the project, symlinks pointing out.
@@ -123,6 +125,18 @@ type Env struct {
 	// the user does not want read. It covers the FILE TOOLS only; a shell can
 	// read the whole disk whatever this says.
 	ConfineToWorkDir bool
+	// AllowedPaths is the set of paths the file tools may touch when
+	// ConfineToWorkDir is on. An entry is either a directory (anything under it
+	// is allowed) or a file (only that exact path is allowed).
+	//
+	// Empty means "Root is the only allowed path", which is the behavior this
+	// field was added with — a caller that never sets AllowedPaths keeps the
+	// single-directory fence exactly as before.
+	//
+	// Root stays the base for RELATIVE paths; this list only widens what an
+	// absolute path may reach. So a turn can say "your working directory is
+	// /tmp/export, and you may also read /data/proj/AGENTS.md".
+	AllowedPaths []string
 	// CommandTimeoutSec bounds one shell command.
 	CommandTimeoutSec int
 	// Ctx is the turn's context. A tool that spawns a process must honor it,
@@ -182,86 +196,187 @@ type Spec struct {
 // turn's confinement rule.
 //
 // Every tool goes through here rather than calling resolvePath directly, so the
-// "may it leave the working directory" decision has exactly one implementation
-// and cannot drift between tools.
+// "may it leave the allowed set" decision has exactly one implementation and
+// cannot drift between tools.
 func (e Env) resolve(p string) (string, error) {
 	if e.ConfineToWorkDir {
-		return resolvePath(e.Root, p)
+		return resolvePathIn(e.Root, e.allowedPaths(), p)
 	}
 	return resolveAnywhere(e.Root, p)
+}
+
+// allowedPaths is the confinement set: AllowedPaths when set, otherwise Root
+// alone (the single-directory fence this started as).
+func (e Env) allowedPaths() []string {
+	if len(e.AllowedPaths) > 0 {
+		return e.AllowedPaths
+	}
+	if e.Root == "" {
+		return nil
+	}
+	return []string{e.Root}
 }
 
 // walkOptions is the directory-walk policy for this turn: what Entry.Rel is
 // relative to, and whether a directory reached through a symlink may be entered.
 //
-// With ConfineToWorkDir on, a link that resolves outside the working directory is
-// not entered. That is the same fence every other tool's path check applies: a
+// With ConfineToWorkDir on, a link that resolves outside the allowed set is not
+// entered. That is the same fence every other tool's path check applies: a
 // poisoned repository's `resources -> /etc` must not become readable just because
-// the model asked glob or grep instead of read. With the fence off, any target is
-// fine — that is the "project with a link to another disk" layout the fence
+// the model asked glob or grep instead of read. With the fence off, any target
+// is fine — that is the "project with a link to another disk" layout the fence
 // exists to allow.
 func (e Env) walkOptions(relBase string) symwalk.Options {
 	opts := symwalk.Options{Base: relBase}
 	if !e.ConfineToWorkDir {
 		return opts
 	}
-	realRoot := e.Root
-	if abs, absErr := filepath.Abs(e.Root); absErr == nil {
-		realRoot = abs
-	}
-	if resolved, evalErr := filepath.EvalSymlinks(realRoot); evalErr == nil {
-		realRoot = resolved
-	}
-	opts.CanEnter = func(realPath string) bool { return isWithin(realRoot, realPath) }
+	reals := realAllowed(e.allowedPaths())
+	opts.CanEnter = func(realPath string) bool { return withinAny(reals, realPath) }
 	return opts
 }
 
-// resolvePath turns a caller-supplied path into an absolute path that is
-// guaranteed to be inside root.
+// realAllowed resolves each allowed entry the same way a candidate is resolved:
+// absolute, then symlinks followed on the deepest existing prefix.
+//
+// The result is INDEX-ALIGNED with the input (one output per input, in order):
+// pathAllowed pairs the raw and the resolved form of the same entry, so a
+// dropped element here would silently compare one entry against another's
+// resolved path. An entry that cannot be resolved keeps its cleaned absolute
+// form — a missing path still fences (nothing is inside it) rather than
+// silently disabling the check.
+func realAllowed(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		abs := p
+		if a, err := filepath.Abs(p); err == nil {
+			abs = a
+		}
+		abs = filepath.Clean(abs)
+		if resolved, evalErr := filepath.EvalSymlinks(abs); evalErr == nil {
+			out = append(out, resolved)
+			continue
+		}
+		// Follow symlinks on the deepest existing ancestor (the entry may not
+		// exist yet), which is what keeps a symlinked data directory usable.
+		if resolved, resErr := resolveExistingPrefix(abs); resErr == nil && resolved != "" {
+			out = append(out, resolved)
+			continue
+		}
+		out = append(out, abs)
+	}
+	return out
+}
+
+// pathAllowed reports whether candidate is inside the allowed set: inside any
+// entry that names a directory, or exactly equal to an entry that names a file.
+//
+// absPaths is the cleaned absolute form of the set, realPaths their
+// symlink-resolved form (index-aligned, from realAllowed). BOTH must hold, for
+// the SAME entry: the raw form catches the obvious escape, the resolved form
+// catches one that only appears after following a symlink (root/resources ->
+// /etc makes root/resources/secret.txt look inside while it is not).
+//
+// Testing the two independently ("either one is inside") was the first version
+// and it let a symlink escape straight through: the raw check said "inside
+// root" and returned true before the resolved check ran.
+func pathAllowed(absPaths, realPaths []string, candidate, resolved string) bool {
+	for i := range absPaths {
+		if !isWithin(absPaths[i], candidate) {
+			continue
+		}
+		if i >= len(realPaths) || !isWithin(realPaths[i], resolved) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// withinAny reports whether p is at or inside any root.
+func withinAny(roots []string, p string) bool {
+	for _, r := range roots {
+		if isWithin(r, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolvePathIn turns a caller-supplied path into an absolute path that is
+// guaranteed to be inside one of allowed (when that list is non-empty), and
+// always inside root.
 //
 // It deliberately does NOT use filepath-securejoin (an indirect dependency
-// today): the check needed here is "after cleaning, is this still under root",
-// and doing it explicitly keeps the failure mode visible in this file instead
-// of behind a library call.
+// today): the check needed here is "after cleaning, is this still under an
+// allowed entry", and doing it explicitly keeps the failure mode visible in this
+// file instead of behind a library call.
 //
-// Both the root AND the candidate are compared in their symlink-resolved form.
-// Comparing a raw root against a resolved candidate is what broke the whole
-// sandbox when the working directory itself is a link (macOS "/tmp",
-// "~/work/proj -> /data/proj"): every path then resolved to somewhere outside
-// the raw root string, so read/write/edit/glob/grep all failed with "outside the
-// working directory" and nothing the user could do made it work.
+// Both the allowed entries AND the candidate are compared in their
+// symlink-resolved form. Comparing a raw root against a resolved candidate is
+// what broke the whole sandbox when the working directory itself is a link
+// (macOS "/tmp", "~/work/proj -> /data/proj"): every path then resolved to
+// somewhere outside the raw root string, so read/write/edit/glob/grep all
+// failed with "outside the working directory" and nothing the user could do
+// made it work.
 //
-// The escape check is unaffected: a symlink escaping root is caught by resolving
-// the DEEPEST EXISTING ancestor and re-checking containment against the resolved
-// root — a write to root/link/new.txt where link points at /etc still fails even
-// though the final component does not exist yet.
-func resolvePath(root, p string) (string, error) {
+// The escape check is unaffected: a symlink escaping the set is caught by
+// resolving the DEEPEST EXISTING ancestor and re-checking containment against
+// the resolved entries — a write to root/link/new.txt where link points at
+// /etc still fails even though the final component does not exist yet.
+func resolvePathIn(root string, allowed []string, p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", fmt.Errorf("path is required")
 	}
-	if root == "" {
+	if root == "" && len(allowed) == 0 {
 		return "", fmt.Errorf("no working directory is set for this turn")
 	}
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return "", fmt.Errorf("resolve working directory: %w", err)
-	}
-	// Fall back to the raw absolute path when the root does not exist (yet):
-	// a missing root then fails at the tool's own stat/open with a message about
-	// the file, instead of a containment error that is not the real problem.
-	realRoot := absRoot
-	if resolved, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
-		realRoot = resolved
+	// Relative paths resolve against root ONLY. AllowedPaths widens what an
+	// absolute path may reach; it does not add a second base for relative ones
+	// (two bases would make "src/x.go" ambiguous).
+	absRoot := root
+	if absRoot != "" {
+		abs, err := filepath.Abs(absRoot)
+		if err != nil {
+			return "", fmt.Errorf("resolve working directory: %w", err)
+		}
+		absRoot = abs
 	}
 
 	candidate := p
 	if !filepath.IsAbs(candidate) {
+		if absRoot == "" {
+			return "", fmt.Errorf("no working directory is set for this turn, so a relative path cannot be resolved")
+		}
 		candidate = filepath.Join(absRoot, candidate)
 	}
 	candidate = filepath.Clean(candidate)
 
-	if !isWithin(absRoot, candidate) {
-		return "", fmt.Errorf("path %q is outside the working directory (%s)", p, absRoot)
+	// The allowed entries: AllowedPaths when set, otherwise root alone.
+	entries := allowed
+	if len(entries) == 0 {
+		if absRoot == "" {
+			return "", fmt.Errorf("no working directory is set for this turn")
+		}
+		entries = []string{absRoot}
+	}
+	// A relative AllowedPaths entry means "relative to root", same as a path
+	// argument would. Make them absolute once so the checks below compare like
+	// with like. The result keeps ONE ELEMENT PER INPUT (blank ones resolved to
+	// the base) because realAllowed is index-aligned with it and pathAllowed
+	// pairs the two by index.
+	absEntries := make([]string, 0, len(entries))
+	for _, e := range entries {
+		switch {
+		case strings.TrimSpace(e) == "":
+			absEntries = append(absEntries, "")
+		case filepath.IsAbs(e):
+			absEntries = append(absEntries, filepath.Clean(e))
+		case absRoot != "":
+			absEntries = append(absEntries, filepath.Clean(filepath.Join(absRoot, e)))
+		default:
+			absEntries = append(absEntries, "")
+		}
 	}
 
 	// Re-check after following the deepest existing ancestor's symlinks.
@@ -269,10 +384,22 @@ func resolvePath(root, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !isWithin(realRoot, resolved) {
-		return "", fmt.Errorf("path %q resolves outside the working directory (to %s)", p, resolved)
+	if !pathAllowed(absEntries, realAllowed(absEntries), candidate, resolved) {
+		// A single allowed entry IS the working directory, and the sentence says
+		// so (that is what users read and what the tests pin). Only when the set
+		// is genuinely wider does the message have to talk about a set.
+		if len(absEntries) == 1 {
+			return "", fmt.Errorf("path %q is outside the working directory (%s)", p, absEntries[0])
+		}
+		return "", fmt.Errorf("path %q is outside the allowed directories (%s)", p, strings.Join(absEntries, ", "))
 	}
 	return candidate, nil
+}
+
+// resolvePath is the single-directory form of resolvePathIn, kept for the
+// existing tests and for callers that have exactly one directory to allow.
+func resolvePath(root, p string) (string, error) {
+	return resolvePathIn(root, nil, p)
 }
 
 // resolveAnywhere is resolvePath without the fence: the path is still made

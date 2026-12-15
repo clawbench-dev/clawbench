@@ -45,7 +45,6 @@ func Register() {
 			// The database reader must be installed before the scheduler can
 			// fire a pass; without it the core package has no sessions to read.
 			InstallSource()
-			core.Default().RecoverWriting()
 			core.Default().Start()
 		},
 		Stop:        func() { core.Default().Stop() },

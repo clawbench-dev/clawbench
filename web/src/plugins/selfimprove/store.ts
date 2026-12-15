@@ -19,8 +19,6 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { bumpDataRevision } from '@/composables/useDataRevision'
 import type {
-  ApplyResult,
-  DecisionKind,
   LastRun,
   MemoryCheckup,
   MemoryEntry,
@@ -32,8 +30,6 @@ import type {
   SelfImproveStatus,
   SessionSummary,
   SkillHistory,
-  Suggestion,
-  SuggestionStatus,
   VersionDetail,
 } from './types'
 
@@ -42,8 +38,6 @@ const TAG = 'SelfImprove'
 /** One minute: a badge that lags a nightly run by a minute is still useful. */
 const POLL_MS = 60_000
 
-/** Applying edits skills one at a time; a batch easily outlives the 10s default. */
-const APPLY_TIMEOUT_MS = 120_000
 /** Reverting rewrites one file and takes a snapshot first — give it a margin. */
 const REVERT_TIMEOUT_MS = 30_000
 /** Memory revert replaces one memory file (tiny); same order of work. */
@@ -176,31 +170,6 @@ export function stopSelfImprovePolling(): void {
     clearInterval(timer)
     timer = null
   }
-}
-
-export async function fetchSuggestions(statusFilter: SuggestionStatus): Promise<Suggestion[]> {
-  const data = await apiGet<{ items?: Suggestion[] }>(
-    withProject(`/api/self-improve/suggestions?status=${statusFilter}`),
-  )
-  return Array.isArray(data.items) ? data.items : []
-}
-
-export async function decideSuggestion(id: string, decision: DecisionKind): Promise<void> {
-  await apiPost(`/api/self-improve/suggestions/${encodeURIComponent(id)}/decision`, {
-    decision,
-    projectPath: projectRoot,
-  })
-  await refreshStatus()
-}
-
-export async function applyAgreed(): Promise<ApplyResult> {
-  const result = await apiPost<ApplyResult>(
-    '/api/self-improve/apply',
-    { projectPath: projectRoot },
-    { timeoutMs: APPLY_TIMEOUT_MS },
-  )
-  await refreshStatus()
-  return result
 }
 
 export async function fetchHistory(): Promise<SkillHistory[]> {

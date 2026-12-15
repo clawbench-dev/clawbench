@@ -1,7 +1,6 @@
 package selfimprove
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -418,9 +417,11 @@ func TestPruneOrphanProgress(t *testing.T) {
 	assert.True(t, ok)
 }
 
-// TestApplyMemory_SuggestionsByAction covers design 9.3 for each action the
-// applier can see: add, revise, merge and promote.
-func TestApplyMemory_SuggestionsByAction(t *testing.T) {
+// TestMemoryStore_ReviseAddMergePromote covers design 9.3 for the store's own
+// operations. It used to go through the suggestion applier; that path is gone
+// (the loop writes as it goes), so the four outcomes are asserted against the
+// store directly — which is what the agent's memory_write tool reaches.
+func TestMemoryStore_ReviseAddMergePromote(t *testing.T) {
 	useTempDataDir(t)
 	now := nowFixture()
 	existing, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "产物目录", "输出到 dist/", now), now)
@@ -428,28 +429,12 @@ func TestApplyMemory_SuggestionsByAction(t *testing.T) {
 	second, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "构建输出", "输出到 dist/", now), now)
 	require.NoError(t, err)
 
-	src := &MemorySource{SessionID: "s9", MessageID: 7, Quote: "改到 .clawbench-web"}
-	mk := func(id string, action SuggestionAction, subject, content string) Suggestion {
-		return Suggestion{
-			ID: id, ProjectID: 2, Scope: ScopeProject, Type: SuggestionMemory, Action: action,
-			Memory:       &MemoryProposal{Kind: MemoryFact, Subject: subject, Content: content},
-			MemorySource: src, Confidence: ConfidenceFact, Status: StatusAgreed, CreatedAt: now,
-		}
-	}
-	revise := mk("rev-1", SuggestionAction(memRevise), "产物目录", "输出到 .clawbench-web/")
-	revise.MemoryID = existing.ID
-	add := mk("add-1", SuggestionAction(memAdd), "测试运行", "用 npx vitest")
-	merge := mk("merge-1", SuggestionAction(memMerge), "产物目录", "输出到 .clawbench-web/")
-	merge.MemoryKeep, merge.MemoryDrop = existing.ID, []string{second.ID}
-	promote := mk("pro-1", SuggestionAction(memPromote), "沟通", "先给结论")
-	promote.Scope = ScopeGlobal
-	for _, sg := range []Suggestion{revise, add, merge, promote} {
-		require.NoError(t, SaveSuggestion(sg))
-	}
-
-	n, failed := ApplyAgreed(context.Background(), 2)
-	assert.Empty(t, failed)
-	assert.Equal(t, 4, n)
+	// revise: same subject, new content replaces in place.
+	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+	// add: a new subject appends.
+	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "测试运行", "用 npx vitest", now), now)
+	require.NoError(t, err)
 
 	list, err := ListMemory(ScopeProject, 2)
 	require.NoError(t, err)
@@ -459,44 +444,33 @@ func TestApplyMemory_SuggestionsByAction(t *testing.T) {
 	}
 	assert.Equal(t, "输出到 .clawbench-web/", bySubject["产物目录"].Content, "revise replaced the content")
 	assert.Equal(t, "用 npx vitest", bySubject["测试运行"].Content, "add appended")
-	assert.Equal(t, existing.ID, bySubject["构建输出"].MergedInto, "merge folded the loser in")
+
+	// merge: fold the loser into the winner.
+	require.NoError(t, MergeMemory(ScopeProject, 2, existing.ID, []string{second.ID}, now))
 	_, p := ListLiveMemory(2)
 	assert.Len(t, p, 2, "merged entry is out of injection")
+	list, err = ListMemory(ScopeProject, 2)
+	require.NoError(t, err)
+	for _, e := range list {
+		if e.ID == second.ID {
+			assert.Equal(t, existing.ID, e.MergedInto, "merge folded the loser in")
+		}
+	}
+
+	// promote: write the same thing into the global scope.
+	_, _, err = UpsertMemory(memEntry(ScopeGlobal, 0, MemoryFact, "沟通", "先给结论", now), now)
+	require.NoError(t, err)
 	g, _ := ListLiveMemory(2)
 	assert.Len(t, g, 1, "promote wrote the global scope")
-
-	// Each suggestion is now applied, so a second apply is a no-op instead of
-	// re-writing the same entries.
-	n, _ = ApplyAgreed(context.Background(), 2)
-	assert.Equal(t, 0, n)
 }
 
-func TestApplyMemory_RequiresSource(t *testing.T) {
+// TestMemoryStore_ThenInjected pins the other end: what the store holds is what
+// the prompt shows.
+func TestMemoryStore_ThenInjected(t *testing.T) {
 	useTempDataDir(t)
-	sg := Suggestion{
-		ID: "x", ProjectID: 2, Scope: ScopeProject, Type: SuggestionMemory, Action: SuggestionAction(memAdd),
-		Memory: &MemoryProposal{Kind: MemoryFact, Subject: "s", Content: "c"}, Status: StatusAgreed,
-	}
-	require.NoError(t, SaveSuggestion(sg))
-	_, failed := ApplyAgreed(context.Background(), 2)
-	require.Len(t, failed, 1)
-	got, ok, err := GetSuggestion("x")
+	now := nowFixture()
+	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "端口", "20000 是主服务端口", now), now)
 	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, StatusAgreed, got.Status, "a failed write stays agreed and explains why")
-	assert.NotEmpty(t, got.Error)
-}
-
-func TestApplyMemory_ThenInjected(t *testing.T) {
-	useTempDataDir(t)
-	sg := Suggestion{
-		ID: "m1", ProjectID: 2, Scope: ScopeProject, Type: SuggestionMemory, Action: SuggestionAction(memAdd),
-		Memory:       &MemoryProposal{Kind: MemoryFact, Subject: "端口", Content: "20000 是主服务端口"},
-		MemorySource: &MemorySource{SessionID: "s", MessageID: 3, Quote: "20000"}, Confidence: ConfidenceFact, Status: StatusAgreed,
-	}
-	require.NoError(t, SaveSuggestion(sg))
-	_, failed := ApplyAgreed(context.Background(), 2)
-	require.Empty(t, failed)
 	g, p := ListLiveMemory(2)
 	assert.Empty(t, g)
 	section := RenderMemorySection(g, p, 1500)

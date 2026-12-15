@@ -35,31 +35,20 @@ func Default() *Manager { return defaultManager }
 
 // StatusOf is the aggregate the dock badge and the panel header read.
 func (m *Manager) StatusOf(projectID int64) Summary {
-	counts, _ := CountSuggestions(projectID)
 	state, _ := LoadRunState()
-	_, modelName := summarizerFactory()
 	managed, _ := ListManagedSkills(projectID)
-	pendingMemory, pendingSkill := 0, 0
-	for _, sg := range mustListSuggestions(projectID, StatusPending) {
-		if sg.Type == SuggestionMemory {
-			pendingMemory++
-		} else {
-			pendingSkill++
-		}
-	}
 	global, project := ListLiveMemory(projectID)
 	out := Summary{
-		PendingMemory:   pendingMemory,
-		PendingSkill:    pendingSkill,
-		Memories:        len(global) + len(project),
-		Enabled:         model.ConfigInstance.SelfImprove.Enabled,
-		Pending:         counts[StatusPending],
-		Agreed:          counts[StatusAgreed],
-		Rejected:        counts[StatusRejected],
-		LastRun:         state,
-		ModelConfigured: modelName != "",
-		Model:           modelName,
-		ManagedSkills:   len(managed),
+		Memories:      len(global) + len(project),
+		Enabled:       model.ConfigInstance.SelfImprove.Enabled,
+		LastRun:       state,
+		ManagedSkills: len(managed),
+	}
+	// The badge shows whether a model is available to run a pass at all: the
+	// learning agent (the built-in one) is what the loop needs now.
+	out.ModelConfigured = DefaultLearner() != nil
+	if cfg := model.ConfigInstance.SelfImprove; strings.TrimSpace(cfg.Model) != "" {
+		out.Model = strings.TrimSpace(cfg.Model)
 	}
 	m.stateMu.Lock()
 	out.Running = m.running
@@ -72,101 +61,34 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 	return out
 }
 
-// Decide applies one user decision, enforcing the state machine. Invalid
-// transitions are errors, not silent no-ops: a double click on "accept" must
-// not create a second agreement.
-func (m *Manager) Decide(id, decision string) (Suggestion, error) {
-	sg, ok, err := GetSuggestion(id)
-	if err != nil {
-		return Suggestion{}, err
-	}
-	if !ok {
-		return Suggestion{}, errors.New("这条建议不存在")
-	}
-	now := time.Now()
-	switch decision {
-	case "accept":
-		if sg.Status != StatusPending {
-			return sg, errors.New("只有待审的建议可以采纳")
-		}
-		sg.Status = StatusAgreed
-		sg.DecidedAt = &now
-	case "reject":
-		if sg.Status != StatusPending {
-			return sg, errors.New("只有待审的建议可以拒绝")
-		}
-		sg.Status = StatusRejected
-		sg.DecidedAt = &now
-		if sg.Confidence == ConfidenceGuess {
-			sg.RejectReason = "没有证据，只是它自己推断的"
-		} else {
-			sg.RejectReason = "你手动拒绝的"
-		}
-	case "unreject":
-		if sg.Status != StatusRejected {
-			return sg, errors.New("只有已拒绝的建议可以撤回")
-		}
-		sg.Status = StatusAgreed
-		sg.RejectReason = ""
-		sg.DecidedAt = &now
-	case "delete":
-		if sg.Status != StatusRejected {
-			return sg, errors.New("只有已拒绝的建议可以永久删除")
-		}
-		return sg, DeleteSuggestion(id)
-	case "cancel":
-		if sg.Status != StatusAgreed {
-			return sg, errors.New("只有已同意的建议可以取消采纳")
-		}
-		sg.Status = StatusPending
-		sg.DecidedAt = nil
-		sg.Error = ""
-	default:
-		return sg, errors.New("未知的操作")
-	}
-	if err := SaveSuggestion(sg); err != nil {
-		return sg, err
-	}
-	_ = PruneRejected(model.ConfigInstance.SelfImprove.RejectedKeep)
-	return sg, nil
-}
-
-// Apply writes the agreed backlog for one project. It returns how many landed
-// and the per-record failures.
-func (m *Manager) Apply(ctx context.Context, projectID int64) (int, []ApplyFailure) {
-	return ApplyAgreed(ctx, projectID)
-}
-
 // AnalyzeSummary is what one on-demand pass over a single session produced.
 type AnalyzeSummary struct {
-	// Suggestions is how many records entered the review queue (skills +
-	// memories). 0 is a real answer: "this conversation taught nothing new".
-	Suggestions int `json:"suggestions"`
-	Skills      int `json:"skills"`
-	Memory      int `json:"memory"`
-	// Confirmed counts memories whose metadata was bumped. It is metadata only
-	// and deliberately does not consume the per-session budget.
-	Confirmed int `json:"confirmed"`
+	// Skills / Memory are how many changes the learning agent left behind. 0 is
+	// a real answer: "this conversation taught nothing new".
+	Skills int `json:"skills"`
+	Memory int `json:"memory"`
 	// Messages is how much the pass had to read. 0 means the session held
-	// nothing the model could use (or the model was never called) — the UI must
-	// not read that as "this conversation taught nothing new".
+	// nothing the model could use — the UI must not read that as "this
+	// conversation taught nothing new".
 	Messages int `json:"-"`
+	// Report is the agent's own closing words (what it changed, or "nothing to
+	// save"), shown to the person who pressed the button.
+	Report string `json:"report,omitempty"`
 }
 
-// AnalyzeOne turns one session the user picked into queue records, right now.
+// AnalyzeOne runs one session through the learning agent, right now.
 //
 // This is the "总结经验" button on the chat Action Bar, not a pass over the
 // archive: it reads exactly one session (running or archived, the stored
 // messages are the snapshot — a reply still streaming is not part of it) and
 // leaves no progress file behind, so the nightly pass has not "seen" it.
 //
-// It shares the nightly path on purpose — AnalyzeSession owns validation,
-// dedupe, the budget and the evidence rules, and a second entry point with its
-// own rules is how the queue would start disagreeing with itself.
+// It is the same agent the nightly pass uses (learnOne) on purpose: two entry
+// points with their own rules is how the library would start disagreeing with
+// itself.
 //
-// The pass lock is the same m.running flag: two analysis calls at once would
-// race on the queue's dedupe state (both would miss the other's new record and
-// queue the same rule twice).
+// The pass lock is the same m.running flag: two learning runs at once would race
+// on the same skill files.
 func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session SourceSession) (AnalyzeSummary, error) {
 	if !model.ConfigInstance.SelfImprove.Enabled {
 		return AnalyzeSummary{}, ErrDisabled
@@ -174,7 +96,7 @@ func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session Sou
 	if src == nil {
 		return AnalyzeSummary{}, ErrNoSource
 	}
-	if s, _ := summarizerFactory(); s == nil {
+	if DefaultLearner() == nil {
 		return AnalyzeSummary{}, errNoModel
 	}
 	m.stateMu.Lock()
@@ -190,8 +112,7 @@ func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session Sou
 		m.stateMu.Unlock()
 	}()
 
-	// The manual path is bounded by the same max_duration as the nightly pass;
-	// one session is a single model call, far inside that.
+	// The manual path is bounded by the same max_duration as the nightly pass.
 	timeout := 30 * time.Minute
 	if d, err := time.ParseDuration(model.ConfigInstance.SelfImprove.MaxDuration); err == nil && d > 0 {
 		timeout = d
@@ -199,22 +120,19 @@ func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session Sou
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	res, err := AnalyzeSession(ctx, src, session)
+	out, err := learnOne(ctx, src, session, model.ConfigInstance.SelfImprove)
 	if err != nil {
 		return AnalyzeSummary{}, err
 	}
 	slog.Info("self-improve: session summarized on demand",
 		slog.String("session", session.ID),
-		slog.Int("suggestions", res.Skills+res.Memory),
-		slog.Int("skills", res.Skills),
-		slog.Int("memory", res.Memory),
-		slog.Int("confirmed", res.Confirmed))
+		slog.Int("skills", out.SkillsWritten),
+		slog.Int("memory", out.MemoryWritten))
 	return AnalyzeSummary{
-		Suggestions: res.Skills + res.Memory,
-		Skills:      res.Skills,
-		Memory:      res.Memory,
-		Confirmed:   res.Confirmed,
-		Messages:    res.Messages,
+		Skills:   out.SkillsWritten,
+		Memory:   out.MemoryWritten,
+		Messages: out.Messages,
+		Report:   out.Report,
 	}, nil
 }
 
@@ -254,12 +172,10 @@ func (m *Manager) run(projectID int64, scheduled bool) error {
 		defer cancel()
 
 		started := time.Now()
-		applied := 0
-		if cfg.ApplyOnTimer {
-			applied, _ = m.Apply(ctx, projectID)
-		}
+		// No "apply the backlog first" step any more: there is no backlog. Each
+		// session the agent reads is written as it goes, so a pass is just the
+		// pass (design §6).
 		state := m.runPass(ctx, projectID, started)
-		state.Applied = applied
 		if scheduled {
 			state.ScheduledAt = &started
 		}
@@ -395,9 +311,9 @@ func hasNewWork(src SessionSource, sessionID string) bool {
 	return msgs[len(msgs)-1].ID > prog.LastMessageID
 }
 
-// processSession reads and analyzes one session, records its progress and adds
-// to the pass totals. The returned progress is always saved by the caller, so a
-// failure is never retried forever without a trace.
+// processSession reads one session, hands it to the learning agent, records
+// its progress and adds to the pass totals. The returned progress is always
+// saved by the caller, so a failure is never retried forever without a trace.
 func processSession(ctx context.Context, src SessionSource, s SourceSession, state *RunState) SessionProgress {
 	prog := SessionProgress{SessionID: s.ID, ProjectID: s.ProjectID, Processed: time.Now()}
 	msgs, err := src.ReadMessages(s.ID)
@@ -406,18 +322,17 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 	}
 	prog.Messages = len(msgs)
 	if err == nil {
-		var res SessionResult
-		res, err = AnalyzeSession(ctx, src, s)
-		prog.Proposed = res.Memory + res.Skills
-		prog.Memory = res.Memory
-		prog.Skills = res.Skills
-		prog.Confirmed = res.Confirmed
-		prog.Dropped = res.Dropped
-		// Suggestions is the TOTAL the user has to review; Memories is the
-		// memory subset, shown separately. Counting only skills here made the
-		// panel say "3 suggestions" while six cards sat in the queue.
-		state.Suggestions += res.Skills + res.Memory
-		state.Memories += res.Memory
+		var out LearnOutcome
+		out, err = learnOne(ctx, src, s, model.ConfigInstance.SelfImprove)
+		prog.Proposed = out.SkillsWritten + out.MemoryWritten
+		prog.Memory = out.MemoryWritten
+		prog.Skills = out.SkillsWritten
+		prog.Confirmed = 0
+		prog.Dropped = 0
+		// The pass totals: what the agent actually wrote (the snapshot history
+		// is the record, this is the one-line summary the panel shows).
+		state.Suggestions += out.SkillsWritten + out.MemoryWritten
+		state.Memories += out.MemoryWritten
 	}
 	prog.OK = err == nil
 	if err != nil {
@@ -521,13 +436,6 @@ func (m *Manager) Stop() {
 	close(stop)
 }
 
-// RecoverWriting repairs records left in "writing" by a crash.
-func (m *Manager) RecoverWriting() {
-	if err := RecoverWriting(); err != nil {
-		slog.Warn("self-improve: failed to recover writing records", slog.String("err", err.Error()))
-	}
-}
-
 func timePtr(t time.Time) *time.Time { return &t }
 
 // isRunning reports whether a pass is in flight (RunAllProjects waits on it).
@@ -535,11 +443,6 @@ func (m *Manager) isRunning() bool {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	return m.running
-}
-
-func mustListSuggestions(projectID int64, status Status) []Suggestion {
-	list, _ := ListSuggestions(projectID, status)
-	return list
 }
 
 // nextRunTime computes the next scheduled pass.
@@ -605,12 +508,12 @@ func (m *Manager) History(projectID int64) []HistorySkill {
 		views := make([]VersionView, 0, len(versions))
 		for i, v := range versions {
 			views = append(views, VersionView{
-				ID:           v.ID,
-				At:           v.At,
-				Summary:      v.Summary,
-				Kind:         v.Kind,
-				SuggestionID: v.SuggestionID,
-				Current:      i == 0,
+				ID:        v.ID,
+				At:        v.At,
+				Summary:   v.Summary,
+				Kind:      v.Kind,
+				SessionID: v.SessionID,
+				Current:   i == 0,
 			})
 		}
 		out = append(out, HistorySkill{
