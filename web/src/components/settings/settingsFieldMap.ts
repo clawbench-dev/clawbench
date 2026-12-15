@@ -502,19 +502,16 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // Model-provider list (endpoint + credential). Same shape as the MCP
     // section: the card body is ProviderSetting; this entry only opens it.
     { type: 'item', spec: { labelKey: 'settings.items.providerSection', descriptionKey: 'settings.items.providerDesc', key: 'providersCard', type: 'info', source: 'server', sectionHeader: 'settings.items.providerSection', cardBody: { load: () => import('./ProviderSetting.vue'), descriptionKey: 'settings.items.providerDesc', emits: ['navigate'] } } },
-    // 辅助模型：通用辅助模型 + 每个场景各自的模型。整块是一个自定义卡片
-    // （HelperModelSetting），因为每一行都要一个"选模型"的按钮，
-    // 通用设置行渲染器表达不了。
-    //
-    // 它排在模型提供商下面：这一页配的是「用哪个模型」，和提供商是同一件事的
-    // 两步（先有服务商，再挑模型）。以前它是「智能体」组里的独立一页，读起来
-    // 像智能体的设置。
+  ],
+  // 辅助模型：通用辅助模型 + 每个场景各自的模型。整块是一个自定义卡片
+  // （HelperModelSetting），因为每一行都要一个"选模型"的按钮，
+  // 通用设置行渲染器表达不了。
+  //
+  // 它是独立的一页（设置 → 模型 → 辅助模型），排在模型提供商下面：先有服务商，
+  // 再挑「小模型的活」用哪个模型。
+  helperModel: [
     { type: 'item', spec: { labelKey: 'settings.items.helperModelSection', descriptionKey: 'settings.items.helperModelDesc', key: 'helperModelCard', type: 'info', source: 'server', sectionHeader: 'settings.items.helperModelSection', cardBody: { load: () => import('./HelperModelSetting.vue'), descriptionKey: 'settings.items.helperModelDesc' } } },
   ],
-  // 辅助模型不再是独立一页 —— 它现在是「模型能力」里的一张卡片，见上面的
-  // providers。这里留空表，满足「每个设置分类都在这张表里」的契约（含
-  // SettingsIndex 的双向校验）。
-  helperModel: [],
   // 工具：截图 + 翻译。都不属于「功能编排」里的某个开关，也不属于客户端
   // 自身的行为，所以自己一页。
   tools: [

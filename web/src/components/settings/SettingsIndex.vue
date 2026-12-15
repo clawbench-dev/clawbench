@@ -190,9 +190,8 @@ const groupDefs = [
     id: 'modelCapability',
     items: [
       { id: 'providers', icon: Boxes },
-      // 辅助模型排在模型提供商下面：先有服务商，再挑「小模型的活」用哪个
-      // 模型。它以前属于「智能体」那一组，读起来像智能体自己的设置——而这一页
-      // 改的只是模型选择。
+      // 辅助模型排在模型提供商下面（独立一页）：这一页选的是「用哪个模型」，
+      // 和提供商是同一件事的两步 —— 先有服务商，再挑模型。
       { id: 'helperModel', icon: Sparkles },
       // The embedding service sits next to the providers because it IS one:
       // one endpoint, one model, one key. Both 会话索引 and 知识库 call it, so it
