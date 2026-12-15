@@ -1079,3 +1079,38 @@ func TestPersist_SelfImproveProjectContext(t *testing.T) {
 	assert.Equal(t, true, getNestedValue(cfg, "self_improve.project_context"))
 	assert.True(t, model.ConfigInstance.SelfImprove.ProjectContext)
 }
+
+// Old clients still send the retired archive-retention / RAG-retention keys.
+// They must keep getting a 200 (never a 400), must not mutate the in-memory
+// runtime config (they are ignored), and must not come back in config.yaml
+// (cfgwrite drops them).
+func TestPersist_LegacyRetentionKeysAcceptedAndIgnored(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+	// Seed non-zero values in memory so an accidental assignment is visible:
+	// the deprecated fields start at zero, so comparing the result to the
+	// patched value catches both "wrote it" and "zeroed it".
+	model.ConfigInstance.Session.ArchiveRetentionEnabled = true
+	model.ConfigInstance.Session.ArchiveRetentionDays = 9
+	model.ConfigInstance.RAG.RetentionDays = 11
+
+	cfg := patchAndReadConfig(t,
+		`{"session":{"archive_retention_enabled":false,"archive_retention_days":30},"rag":{"retention_days":90}}`)
+
+	assert.True(t, model.ConfigInstance.Session.ArchiveRetentionEnabled,
+		"deprecated archive_retention_enabled must not be written to the runtime config")
+	assert.Equal(t, 9, model.ConfigInstance.Session.ArchiveRetentionDays,
+		"deprecated archive_retention_days must not be written to the runtime config")
+	assert.Equal(t, 11, model.ConfigInstance.RAG.RetentionDays,
+		"deprecated rag.retention_days must not be written to the runtime config")
+
+	session, _ := cfg["session"].(map[string]any)
+	require.NotNil(t, session, "session section must exist")
+	assert.NotContains(t, session, "archive_retention_enabled")
+	assert.NotContains(t, session, "archive_retention_days")
+	rag, _ := cfg["rag"].(map[string]any)
+	require.NotNil(t, rag, "rag section must exist")
+	assert.NotContains(t, rag, "retention_days")
+}

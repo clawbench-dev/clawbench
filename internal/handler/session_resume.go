@@ -390,14 +390,20 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Restore the session
-		_, err = store.WriteExecContext(
+		// Restore the session. The guards are in the WHERE, not just in the read
+		// above: a concurrent DeleteSession can land between that read and this
+		// UPDATE, and clearing deleted_at here would resurrect the row.
+		res, err := store.WriteExecContext(
 			r.Context(),
-			"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+			"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND archived = 1 AND deleted_at IS NULL",
 			req.SessionID,
 		)
 		if err != nil {
 			model.WriteError(w, model.Internal(fmt.Errorf("failed to restore session %s: %w", req.SessionID, err)))
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 			return
 		}
 		slog.Info("session restored from archive",

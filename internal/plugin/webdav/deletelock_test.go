@@ -8,8 +8,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
+
+	"golang.org/x/net/webdav"
 )
 
 var testPathSeq atomic.Int64
@@ -125,4 +128,67 @@ func TestHandler_FailedDeleteKeepsLock(t *testing.T) {
 
 func lockToken(rec *httptest.ResponseRecorder) string {
 	return strings.Trim(rec.Header().Get("Lock-Token"), "<>")
+}
+
+// 账本的反向索引必须跟着 Create/Unlock 走：Unlock 成功清掉 byRoot/byTok
+// 两条记录，未知令牌不 panic、也不留下残影。释放后 byTok 里不应还留着它。
+func TestDeleteReleasingLS_TokenIndexTracksUnlock(t *testing.T) {
+	ls := newDeleteReleasingLS()
+	now := time.Now()
+	tok, err := ls.Create(now, webdav.LockDetails{Root: "/a/b.txt", Duration: -1, ZeroDepth: true})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	ls.mu.Lock()
+	if got := ls.byTok[tok]; got != "/a/b.txt" {
+		t.Fatalf("byTok[%q] = %q, want /a/b.txt", tok, got)
+	}
+	if _, ok := ls.byRoot["/a/b.txt"][tok]; !ok {
+		t.Fatalf("byRoot missing token %q", tok)
+	}
+	ls.mu.Unlock()
+
+	// 未知令牌（例如已被别的路径释放）：Unlock 返回 ErrNoSuchLock，账本不变。
+	if err := ls.Unlock(now, "no-such-token"); err == nil {
+		t.Fatal("unlock of unknown token must error")
+	}
+
+	if err := ls.Unlock(now, tok); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if _, ok := ls.byTok[tok]; ok {
+		t.Fatalf("byTok still has %q after Unlock", tok)
+	}
+	if _, ok := ls.byRoot["/a/b.txt"]; ok {
+		t.Fatalf("byRoot still has root after last token unlocked: %v", ls.byRoot)
+	}
+}
+
+// 临时锁（x/net 对无 If 头的 PUT/MKCOL/COPY 请求建的那种）即使不带 Duration
+// 也在索引里，Unlock 能 O(1) 把它清掉，不会让账本只增不减。
+func TestDeleteReleasingLS_TemporaryLockIsIndexedAndCleared(t *testing.T) {
+	ls := newDeleteReleasingLS()
+	now := time.Now()
+	tok, err := ls.Create(now, webdav.LockDetails{Root: "/tmp.txt", Duration: 30 * time.Second, ZeroDepth: true})
+	if err != nil {
+		t.Fatalf("Create temp: %v", err)
+	}
+	ls.mu.Lock()
+	if ls.byTok[tok] != "/tmp.txt" {
+		t.Fatalf("temp lock not indexed: byTok=%v", ls.byTok)
+	}
+	if _, ok := ls.byRoot["/tmp.txt"][tok]; !ok {
+		t.Fatalf("temp lock missing from byRoot")
+	}
+	ls.mu.Unlock()
+	if err := ls.Unlock(now, tok); err != nil {
+		t.Fatalf("Unlock temp: %v", err)
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if len(ls.byTok) != 0 || len(ls.byRoot) != 0 {
+		t.Fatalf("bookkeeping leaked after temp unlock: %v / %v", ls.byTok, ls.byRoot)
+	}
 }

@@ -45,8 +45,23 @@ var fetchClient = &http.Client{
 		if req.URL.Scheme != schemeHTTP && req.URL.Scheme != schemeHTTPS {
 			return fmt.Errorf("refusing redirect to non-http(s) URL %q", req.URL.Scheme)
 		}
+		// The transport copies Authorization across redirects to another
+		// host; a token for the private source must not follow a cross-host
+		// redirect. Same-host redirects (path/port-less canonicalization)
+		// keep it.
+		if len(via) > 0 && !sameOriginURL(via[0].URL, req.URL) {
+			req.Header.Del("Authorization")
+		}
 		return nil
 	},
+}
+
+// sameOriginURL reports whether a and b share scheme, host and port.
+func sameOriginURL(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
 }
 
 // loopbackTLSClient is used only for https URLs pointing at this machine.
@@ -79,38 +94,61 @@ func isLoopbackHTTPS(raw string) bool {
 
 const loopbackIPv4 = "127.0.0.1"
 
+// authAllowed reports whether url may receive src.Token. The token is a
+// credential for the source itself: sending it to an arbitrary host (a
+// package archive hosted on a CDN or a third-party domain an index points
+// at) would leak it. Only same-origin requests — scheme, host and port all
+// equal to the source URL — get the Authorization header. A hostname-only
+// comparison is not enough: http://same:80 vs :8080 are different origins
+// and a port change can point at another service (or a raw socket).
+func authAllowed(src Source, rawURL string) bool {
+	if src.Token == "" || src.URL == "" {
+		return false
+	}
+	s, err := url.Parse(strings.TrimSpace(src.URL))
+	if err != nil {
+		return false
+	}
+	t, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return sameOriginURL(s, t)
+}
+
 // getBytes fetches url with an optional bearer token and returns the body,
 // capped at max bytes. A body larger than max is an error, not a truncation:
 // a truncated JSON document would fail to parse with a misleading message.
-func getBytes(src Source, url string, maxBytes int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
+func getBytes(src Source, rawURL string, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
-		return nil, newErr(ErrSource, src.ID, "bad URL %q: %v", url, err)
+		return nil, newErr(ErrSource, src.ID, "bad URL %q: %v", rawURL, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	// A custom token authenticates against a private source. Built-ins carry
-	// none: the official registries are public.
-	if src.Token != "" {
+	// none: the official registries are public. Only the source's own origin
+	// gets it — archives/redirects to another host must not see the token.
+	if authAllowed(src, rawURL) {
 		req.Header.Set("Authorization", "Bearer "+src.Token)
 	}
 	client := fetchClient
-	if isLoopbackHTTPS(url) {
+	if isLoopbackHTTPS(rawURL) {
 		client = loopbackTLSClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, newErr(ErrSource, src.ID, "could not reach %s: %v", hostOf(url), err)
+		return nil, newErr(ErrSource, src.ID, "could not reach %s: %v", hostOf(rawURL), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, newErr(ErrSource, src.ID, "%s returned HTTP %d", hostOf(url), resp.StatusCode)
+		return nil, newErr(ErrSource, src.ID, "%s returned HTTP %d", hostOf(rawURL), resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, newErr(ErrSource, src.ID, "reading %s: %v", hostOf(url), err)
+		return nil, newErr(ErrSource, src.ID, "reading %s: %v", hostOf(rawURL), err)
 	}
 	if int64(len(body)) > maxBytes {
-		return nil, newErr(ErrSource, src.ID, "%s returned more than %d MiB", hostOf(url), maxBytes>>20)
+		return nil, newErr(ErrSource, src.ID, "%s returned more than %d MiB", hostOf(rawURL), maxBytes>>20)
 	}
 	return body, nil
 }
@@ -159,13 +197,17 @@ func escapePathSegments(p string) string {
 // the sha256 hex digest and the byte count. The body is capped at
 // maxAppBytes; exceeding it aborts rather than truncating, because a
 // truncated archive would fail sha256 anyway.
+//
+// The source token is only attached when url is on the same origin as
+// src.URL (see authAllowed): an archive hosted on a third-party CDN must
+// never receive the private source's credential.
 func downloadToFile(src Source, rawURL, path string) (sum string, size int64, err error) {
 	client := marketClientFor(rawURL, downloadTimeout)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return "", 0, newErr(ErrSource, src.ID, "bad archive url %q: %v", rawURL, err)
 	}
-	if src.Token != "" {
+	if authAllowed(src, rawURL) {
 		req.Header.Set("Authorization", "Bearer "+src.Token)
 	}
 	resp, err := client.Do(req)

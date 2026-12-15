@@ -3695,14 +3695,9 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := session["deleted_retention_days"].(float64); ok {
 			cfg.Session.DeletedRetentionDays = int(v)
 		}
-		// Deprecated keys: applied only so the patch is not a silent no-op for
-		// old clients. Nothing reads these values; cfgwrite drops them.
-		if v, ok := session["archive_retention_enabled"].(bool); ok {
-			cfg.Session.ArchiveRetentionEnabled = v
-		}
-		if v, ok := session["archive_retention_days"].(float64); ok {
-			cfg.Session.ArchiveRetentionDays = int(v)
-		}
+		// Deprecated session.archive_retention_* keys stay listed in
+		// PatchableConfigPaths so old clients keep getting 200, but are
+		// ignored here: cfgwrite drops them and nothing reads the fields.
 		if v, ok := session["delete_acp_on_destroy"].(bool); ok {
 			cfg.Session.DeleteACPOnDestroy = v
 		}
@@ -3923,10 +3918,8 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := rag["search_pool_size"].(float64); ok {
 			cfg.RAG.SearchPoolSize = int(v)
 		}
-		// Deprecated: see the session archive-retention fields above.
-		if v, ok := rag["retention_days"].(float64); ok {
-			cfg.RAG.RetentionDays = int(v)
-		}
+		// Deprecated rag.retention_days is accepted (PatchableConfigPaths) and
+		// ignored: nothing reads it and cfgwrite drops it on write.
 	}
 
 	if live, ok := patch["live"].(map[string]any); ok {

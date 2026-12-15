@@ -245,6 +245,37 @@ func TestSessionRemoval_BackfillsAndReportsReplacement(t *testing.T) {
 	}
 }
 
+// Moving a session out of the list must broadcast exactly once. A second
+// DELETE for the same session (another device retrying, a double click) is
+// idempotent at the API level but must not re-broadcast session_removed, and
+// must not create another replacement session.
+func TestDestroySession_SecondDeleteIsIdempotentAndSilent(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sub := installRemovalSubscriber(t)
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "codebuddy", "destroy-twice", "codebuddy", "", "default", "chat")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID, nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(DestroySession, req)
+	assertOK(t, w)
+	require.NotNil(t, findSessionRemoved(t, sub), "first delete must broadcast")
+
+	before := len(sub.GetBufferedEvents())
+	req2 := newRequest(t, http.MethodDelete, "/api/ai/session/destroy?session_id="+sessionID, nil)
+	withProjectCookie(req2, env.ProjectDir)
+	w2 := callHandler(DestroySession, req2)
+	assertOK(t, w2)
+
+	assert.Len(t, sub.GetBufferedEvents(), before, "a second delete must not re-broadcast anything")
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &result))
+	assert.Empty(t, result["replacementSessionId"], "a no-op delete must not backfill a replacement")
+}
+
 // Removing one of SEVERAL sessions must not create anything: the project is not
 // empty, so clients switch to a session that already existed.
 func TestSessionRemoval_NoBackfillWhenSessionsRemain(t *testing.T) {

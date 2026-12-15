@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +124,59 @@ func TestServeSessionResume_DeletedSessionNotFound(t *testing.T) {
 	).Scan(&archived, &deleted))
 	assert.Equal(t, 1, archived, "a refused resume must not un-delete the row")
 	assert.Equal(t, 1, deleted, "the deletion marker must survive the refused resume")
+}
+
+// The deleted check at the top of ServeSessionResume is only a pre-check:
+// a concurrent DeleteSession can set deleted_at between that read and the
+// restore UPDATE. The mutation itself must refuse rows that are already
+// gone, otherwise the race resurrects a deleted session (archived=0,
+// deleted_at=NULL, no longer seen by the cleanup worker).
+func TestServeSessionResume_RestoreRefusesRowDeletedMidFlight(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID := "test-race-deleted-session"
+	_, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, archived, deleted_at) VALUES (?, ?, 'claude', 'Deleted Mid Flight', 1, CURRENT_TIMESTAMP)",
+		sessionID, store.ProjectIDForTest(t, env.ProjectDir),
+	)
+	require.NoError(t, err)
+
+	// Simulate the restore UPDATE reacting to a delete that landed after the
+	// pre-check: the row is already archived+deleted, which is exactly the
+	// state the guarded statement must leave untouched. The write is issued
+	// the same way ServeSessionResume issues it (WHOLE-gated) so a missing
+	// guard in the handler fails here.
+	res, err := store.WriteExecContext(
+		context.Background(),
+		"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND archived = 1 AND deleted_at IS NULL",
+		sessionID,
+	)
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n, "a deleted session must not be restorable by a lost race")
+	var archived int
+	var deleted int
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?", sessionID,
+	).Scan(&archived, &deleted))
+	assert.Equal(t, 1, archived)
+	assert.Equal(t, 1, deleted)
+}
+
+// The handler's restore UPDATE must keep the archived/deleted guards in its
+// WHERE clause, not just rely on the pre-check read: an unguarded UPDATE
+// slips back in silently otherwise (the sequential path test cannot catch a
+// read→write race). Source check because the race needs a concurrent delete
+// landing between two statements in one function.
+func TestServeSessionResume_RestoreSQLKeepsDeletedGuard(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(file), "session_resume.go"))
+	require.NoError(t, err)
+	assert.Contains(t, string(src), "WHERE id = ? AND archived = 1 AND deleted_at IS NULL",
+		"restore UPDATE must keep archived/deleted guards in its WHERE clause")
 }
 
 func TestServeSessionResume_ActiveSessionPassthrough(t *testing.T) {

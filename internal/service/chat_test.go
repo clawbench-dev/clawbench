@@ -2550,6 +2550,76 @@ func TestPurgeDeletedData_NonExistentSessionID(t *testing.T) {
 	assert.Equal(t, int64(0), messagesPurged)
 }
 
+// A purge list is built from "expired deleted sessions" outside the write
+// lock, but a session can be restored (or still be active) by the time the
+// transaction runs. A mixed batch must purge only the rows still carrying
+// deleted_at — the active session and one restored mid-flight keep both
+// their row and their messages.
+func TestPurgeDeletedData_MixedBatchOnlyPurgesStillDeleted(t *testing.T) {
+	setupDB(t)
+
+	deletedID := helperCreateSession(t, "/project", "claude", "Deleted")
+	activeID := helperCreateSession(t, "/project", "claude", "Active")
+	restoredID := helperCreateSession(t, "/project", "claude", "Restored Midway")
+	for _, id := range []string{deletedID, activeID, restoredID} {
+		_, _ = service.AddChatMessage("/project", "claude", id, "user", "hello", nil, false, "NewSession")
+	}
+
+	// Only deletedID was deleted; restoredID was deleted then restored (the
+	// archive flag back to 0, deleted_at cleared) before the batch runs.
+	require.NoError(t, service.DeleteSession("/project", deletedID))
+	require.NoError(t, service.DeleteSession("/project", restoredID))
+	_, err := store.WriteExec(
+		"UPDATE chat_sessions SET archived = 0, deleted_at = NULL WHERE id = ?", restoredID,
+	)
+	require.NoError(t, err)
+
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{deletedID, activeID, restoredID})
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1), sessionsPurged, "only the still-deleted row may be purged")
+	assert.Equal(t, int64(1), messagesPurged, "only the still-deleted row's messages may be purged")
+
+	var rows int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", deletedID).Scan(&rows))
+	assert.Equal(t, 0, rows, "the deleted session must be gone")
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", deletedID).Scan(&rows))
+	assert.Equal(t, 0, rows, "the deleted session's messages must be gone")
+
+	for _, id := range []string{activeID, restoredID} {
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", id).Scan(&rows))
+		assert.Equal(t, 1, rows, "surviving session %s row must remain", id)
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", id).Scan(&rows))
+		assert.Equal(t, 1, rows, "surviving session %s messages must remain", id)
+	}
+}
+
+// DeleteSession must distinguish "the UPDATE claimed a live row" from "zero
+// rows" (already deleted, nonexistent, or another project's session): the
+// handler uses that distinction to skip teardown/RAG purge/broadcast. A
+// second delete is a no-op and must not touch the first deletion timestamp.
+func TestDeleteSession_SecondDeleteReturnsNotDeleted(t *testing.T) {
+	setupDB(t)
+
+	sid := helperCreateSession(t, "/project", "claude", "Delete Twice")
+	require.NoError(t, service.DeleteSession("/project", sid))
+
+	var firstDeletedAt string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT deleted_at FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&firstDeletedAt))
+
+	err := service.DeleteSession("/project", sid)
+	assert.ErrorIs(t, err, service.ErrSessionNotDeleted, "second delete must report that no row was claimed")
+
+	var afterDeletedAt string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT deleted_at FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&afterDeletedAt))
+	assert.Equal(t, firstDeletedAt, afterDeletedAt, "the first deletion timestamp must be preserved")
+
+	assert.ErrorIs(t, service.DeleteSession("/project", "no-such-session"), service.ErrSessionNotDeleted)
+}
+
 // Delete is a soft delete: the row is hidden immediately, side effects that
 // would otherwise outlive it are cleaned now, and only the physical purge is
 // deferred to the cleanup worker.

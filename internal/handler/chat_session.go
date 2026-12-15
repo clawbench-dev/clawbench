@@ -679,12 +679,27 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Capture the owning project before the row is deleted (see ArchiveSession).
-	// The cookie is only a fallback: the session's own project is what receivers
-	// must be told about.
+	// Capture the owning project and agent BEFORE the row is deleted (see
+	// ArchiveSession): GetSessionAgentID only sees active rows, and after the
+	// UPDATE the row is archived=1. The cookie is only a fallback: the
+	// session's own project is what receivers must be told about.
 	removedProject := service.GetSessionProjectPathIncludeArchived(sessionID)
 	if removedProject == "" {
 		removedProject = projectPath
+	}
+	agentID := service.GetSessionAgentID(sessionID)
+
+	// Claim the row first: DeleteSession's UPDATE is guarded by
+	// deleted_at IS NULL, so a second delete (or a concurrent one) gets
+	// ErrSessionNotDeleted and stops before repeating the side effects below.
+	if err := service.DeleteSession(removedProject, sessionID); err != nil {
+		if errors.Is(err, service.ErrSessionNotDeleted) {
+			sessionCount, _ := service.GetSessionCount(projectPath)
+			writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": ""})
+			return
+		}
+		model.WriteError(w, model.Internal(fmt.Errorf("failed to delete session")))
+		return
 	}
 
 	// Cancel the running session before destroying to kill the CLI process.
@@ -699,7 +714,6 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	// permanently removed. The call is best-effort: an agent without
 	// session/delete, or a failing call, is silently ignored (see
 	// ACPConn.deleteACPSession).
-	agentID := service.GetSessionAgentID(sessionID)
 	deleteNative := model.ConfigInstance.Session.DeleteACPOnDestroy
 	if agentID != "" {
 		if agent := model.GetAgent(agentID); agent != nil && agent.SupportsACP() {
@@ -718,11 +732,6 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("failed to delete RAG chunks for deleted session", "session_id", sessionID, "err", err)
 	} else if chunksDeleted > 0 {
 		slog.Info("deleted RAG chunks for deleted session", "session_id", sessionID, "chunks", chunksDeleted)
-	}
-
-	if err := service.DeleteSession(removedProject, sessionID); err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to delete session")))
-		return
 	}
 
 	// Tell other devices the session is gone (see ArchiveSession). If it was the

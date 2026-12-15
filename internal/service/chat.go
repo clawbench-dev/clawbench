@@ -2496,6 +2496,12 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 	return nil
 }
 
+// ErrSessionNotDeleted reports that DeleteSession matched no row: the session
+// does not exist, belongs to another project, or was already deleted. Callers
+// use it to keep delete idempotent while skipping side effects (RAG purge,
+// teardown, broadcast) that only make sense for the first successful delete.
+var ErrSessionNotDeleted = errors.New("session not found or already deleted")
+
 // DeleteSession soft-deletes a chat session: it disappears from the session
 // list, from search, and cannot be resumed, but the rows stay in the database
 // until the cleanup worker physically removes them after the retention period.
@@ -2504,6 +2510,10 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 // without a second predicate) and records the deletion time in deleted_at,
 // which is what the cleanup worker ages out. Archive is the same flag with
 // deleted_at NULL and is kept forever.
+//
+// Returns ErrSessionNotDeleted when the UPDATE affects zero rows (already
+// deleted, nonexistent, or in another project) so callers can stop before
+// repeating side effects.
 func DeleteSession(projectPath, sessionID string) error {
 	projectID, idErr := store.ProjectIDForPath(projectPath)
 	if idErr != nil {
@@ -2516,11 +2526,15 @@ func DeleteSession(projectPath, sessionID string) error {
 	defer store.WriteUnlock()
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(
+	res, err := tx.Exec(
 		"UPDATE chat_sessions SET archived = 1, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ? AND deleted_at IS NULL",
 		projectID, sessionID,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrSessionNotDeleted
 	}
 	// A task bound to this conversation ("in-chat" mode) must not keep pointing
 	// at a deleted session for the whole retention window — clear it now so the

@@ -17,6 +17,13 @@ import (
 //   - single chats only (session_type = 'chat'); group chats, group-member
 //     rows and scheduled-task sessions are not the user talking to an
 //     assistant and teach nothing.
+//   - deleted sessions (deleted_at set) are intentionally included: the
+//     design decision is "晚上批量过归档/软删除会话"
+//     (docs/plans/2026-12-15-self-improve-builtin-agent-design.md §3) — a
+//     lesson buried in a conversation the user chose to delete is still
+//     worth learning before the retention purge removes the rows. Do NOT add
+//     `AND s.deleted_at IS NULL`; if that product semantics ever changes,
+//     update the design doc and this comment together.
 //   - archived = 1 covers BOTH archived (deleted_at IS NULL, kept forever) and
 //     soft-deleted (deleted_at set, purged after the retention window).
 //   - oldest inactive first: COALESCE(deleted_at, updated_at) ascending, so the
