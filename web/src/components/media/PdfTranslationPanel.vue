@@ -35,7 +35,10 @@
           :class="{ 'is-selected': block.id === selectedId }"
           :data-block-id="block.id"
           @click="$emit('pick', block)"
-        >{{ textOf(block) }}</p>
+        >
+          <span class="pdf-trans-zh">{{ textOf(block) }}</span>
+          <span class="pdf-trans-en">{{ block.text }}</span>
+        </p>
       </section>
     </div>
   </aside>
@@ -158,6 +161,17 @@ function textOf(block) {
   padding: calc(2 * var(--dp)) calc(4 * var(--dp));
   margin-left: calc(-4 * var(--dp));
   transition: background .12s;
+}
+/* 中英对照：译文在上，原文缩一格、浅色压在下面，一眼能对上。 */
+.pdf-trans-zh { display: block; }
+.pdf-trans-en {
+  display: block;
+  margin-top: calc(2 * var(--dp));
+  padding-left: calc(10 * var(--dp));
+  border-left: 2px solid var(--border-color);
+  font-size: var(--font-size-xs, 11px);
+  line-height: 1.6;
+  color: var(--text-secondary);
 }
 .pdf-trans-block:hover { background: var(--bg-tertiary); }
 .pdf-trans-block.is-selected {

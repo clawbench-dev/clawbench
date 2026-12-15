@@ -1204,7 +1204,16 @@ function highlightBlock(block) {
   // Scroll the HIGHLIGHT into view, not the page: a paragraph can sit near the
   // bottom of a tall page, and scrolling the page to the middle would leave
   // the highlighted line below the fold.
-  hlEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  //
+  // `block: 'center'` with `behavior: 'auto'` — instant, like scrollToPage and
+  // the search jump use. Smooth scrolling here lost the race against the
+  // page's own re-render: the page the block was on had not been painted yet,
+  // so the smooth scroll had nothing to land on and the view stayed put.
+  hlEl.scrollIntoView({ behavior: 'auto', block: 'center' })
+
+  // A page far from the viewport may not be painted yet — make sure it is,
+  // otherwise the box is drawn on an empty canvas and the user sees nothing.
+  if (!renderedPages.has(block.page)) void renderPage(block.page)
 }
 
 // Expose outline and scrollToPage for TOC integration
@@ -1266,8 +1275,13 @@ defineExpose({
 }
 
 /* 译文栏点一段 → 页面框出它对应的原文段落。
-   线条比背景醒目，但半透明，底下的文字仍然读得出来。 */
-.pdf-hl {
+   线条比背景醒目，但半透明，底下的文字仍然读得出来。
+
+   :deep() because the element is created with document.createElement (not by
+   the template): it never gets the scoped attribute, so a plain `.pdf-hl`
+   selector here would not match it and the box would be drawn with no border
+   and no background — present in the DOM and invisible on screen. */
+:deep(.pdf-hl) {
   position: absolute;
   border: 2px solid var(--accent-color);
   background: color-mix(in srgb, var(--accent-color) 16%, transparent);
@@ -1279,7 +1293,7 @@ defineExpose({
   0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-color) 85%, transparent); }
   100% { box-shadow: 0 0 0 12px transparent; }
 }
-.pdf-hl-pulse { animation: pdf-hl-pulse .9s ease-out; }
+:deep(.pdf-hl-pulse) { animation: pdf-hl-pulse .9s ease-out; }
 
 .pdf-detail-layer {
   position: absolute;

@@ -53,9 +53,21 @@ describe('PdfTranslationPanel', () => {
       translations: { 'p1-0': '注意力就是你所需要的一切' },
     })
     const blocks = wrapper.findAll('.pdf-trans-block')
-    expect(blocks[0].text()).toBe('注意力就是你所需要的一切')
+    // The block now carries BOTH: the translation on top and the original
+    // underneath (中英对照). `.text()` concatenates them.
+    expect(blocks[0].find('.pdf-trans-zh').text()).toBe('注意力就是你所需要的一切')
+    expect(blocks[0].find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
     // 还没翻的那一块显示原文，不是空白
     expect(blocks[1].text()).toContain('Provided proper attribution')
+  })
+
+  it('shows the original text under every translation (中英对照)', () => {
+    const wrapper = mountPanel({
+      translations: { 'p1-0': '注意力就是你所需要的一切' },
+    })
+    const first = wrapper.findAll('.pdf-trans-block')[0]
+    expect(first.find('.pdf-trans-en').exists()).toBe(true)
+    expect(first.find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
   })
 
   it('shows a placeholder while a block is being translated', () => {

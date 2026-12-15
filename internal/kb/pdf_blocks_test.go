@@ -130,11 +130,11 @@ func TestPDFPagesText_ImageOnlySample(t *testing.T) {
 }
 
 // TestPDFPagesText_TextSample pins the text-bearing counterpart of the scanned
-// sample: the same page, but with the characters really in the file.
+// sample: the full paper (15 pages) with the characters really in the file.
 //
-// The pair exists so a reader can compare what the two paths do on the same
-// content — one page boils down to paragraphs with coordinates, the other to
-// the "image" marker above.
+// The pair exists so a reader can compare what the two paths do: the full
+// paper boils down to paragraphs with coordinates, the one-page scanned copy
+// to the "image" marker above.
 func TestPDFPagesText_TextSample(t *testing.T) {
 	path := "../../test/pdf/text-pdf-with-text.pdf"
 	if _, statErr := os.Stat(path); statErr != nil {
@@ -143,17 +143,22 @@ func TestPDFPagesText_TextSample(t *testing.T) {
 
 	pages, err := PDFPagesText(path)
 	require.NoError(t, err)
-	require.Len(t, pages, 1)
-	require.Equal(t, "text", pages[0].Kind,
-		"a page whose characters are in the file must be classified as text")
-	require.NotEmpty(t, pages[0].Blocks)
+	require.Len(t, pages, 15, "the sample is the full 15-page paper")
+
+	// Every page carries text — this paper has no image-only pages.
+	for _, p := range pages {
+		require.Equal(t, "text", p.Kind, "page %d must be a text page", p.Page)
+		require.NotEmpty(t, p.Blocks, "page %d lost all its text", p.Page)
+	}
 
 	// Every block carries a coordinate box — that box is what the reading
 	// rail uses to point back at the page.
-	for _, b := range pages[0].Blocks {
-		require.NotEmpty(t, b.ID)
-		require.Greater(t, b.X2, b.X, "block %q has no width", b.Text)
-		require.GreaterOrEqual(t, b.Y2, b.Y, "block %q has an inverted box", b.Text)
+	for _, p := range pages {
+		for _, b := range p.Blocks {
+			require.NotEmpty(t, b.ID)
+			require.Greater(t, b.X2, b.X, "block %q has no width", b.Text)
+			require.GreaterOrEqual(t, b.Y2, b.Y, "block %q has an inverted box", b.Text)
+		}
 	}
 
 	joined := ""
