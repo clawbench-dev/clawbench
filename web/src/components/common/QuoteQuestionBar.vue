@@ -673,11 +673,18 @@ async function onTranslateClick() {
     const targets = supported.length
       ? translationTargets(text, String(locale.value || 'zh'), supported)
       : [String(locale.value || 'zh')]
-    if (!targets.length) return
+    if (!targets.length) {
+      // Nothing to translate into (the interface language is not supported and
+      // the text is already in it): tell the user instead of silently doing
+      // nothing after the button flash.
+      throw new Error(t('quoteBar.translateNoTarget'))
+    }
 
     // One call per target, in parallel: the server caches per (text, language),
-    // so a language that was already translated answers instantly.
-    const results = await Promise.all(
+    // so a language that was already translated answers instantly. allSettled:
+    // one language failing must not throw away the others that succeeded (a
+    // 7-language round with one 429 is not a total failure).
+    const settled = await Promise.allSettled(
       targets.map(async (code) => {
         const res = await apiPost('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
         return { code, label: nativeLangLabelOf(code), text: String(res?.translation?.text || '') }
@@ -686,8 +693,14 @@ async function onTranslateClick() {
     // The bar moved on to another selection (or closed) while the model worked:
     // this reply belongs to text the user is no longer looking at.
     if (seq !== translateSeq) return
+    const results = []
+    let firstError = null
+    for (const r of settled) {
+      if (r.status === 'fulfilled') results.push(r.value)
+      else if (!firstError) firstError = r.reason
+    }
     const usable = results.filter((r) => r.text)
-    if (!usable.length) throw new Error(t('quoteBar.translateFailed'))
+    if (!usable.length) throw firstError instanceof Error ? firstError : new Error(t('quoteBar.translateFailed'))
     translations.value = usable
     activeLang.value = usable[0].code
   } catch (e) {

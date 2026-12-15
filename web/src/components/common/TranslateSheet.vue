@@ -53,7 +53,7 @@
         />
       </div>
 
-      <div v-else class="qts-empty">{{ t('quoteBar.translateFailed') }}</div>
+      <div v-else-if="error" class="qts-empty">{{ error }}</div>
     </div>
   </BottomSheet>
 </template>
@@ -66,7 +66,7 @@
  * here the entry point is the Android native text-selection menu, which cannot
  * host arbitrary content. This component performs the same request as the
  * toolbar (`onTranslateClick` in QuoteQuestionBar) so both paths agree on the
- * target languages, the busy state and the failure toast.
+ * target languages, the busy state and the failure caption.
  */
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -78,7 +78,6 @@ import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { translationTargets, NATIVE_LANG_LABELS } from '@/utils/textLanguage'
-import { useToast } from '@/composables/useToast'
 
 const props = defineProps({
   open: Boolean,
@@ -87,15 +86,23 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const { t, locale } = useI18n()
-const toast = useToast()
+
+interface SheetLang { code: string; label?: string }
+interface SheetTranslation { code: string; label: string; text: string }
 
 const translating = ref(false)
 /** code → translation, in the order the languages were resolved. */
-const translations = ref([])
+const translations = ref<SheetTranslation[]>([])
 const activeLang = ref('')
+/**
+ * Why the last attempt failed (instead of a generic "translation failed"
+ * caption): shown ONCE, in the panel — the toast is gone, since the panel is
+ * already on screen and the old code showed both.
+ */
+const error = ref('')
 
 const activeTranslation = computed(
-  () => translations.value.find((tr) => tr.code === activeLang.value) ?? translations.value[0] ?? null,
+  () => translations.value.find((tr: SheetTranslation) => tr.code === activeLang.value) ?? translations.value[0] ?? null,
 )
 
 /** Bumped whenever a request goes stale (sheet closed, text changed), so a
@@ -103,15 +110,15 @@ const activeTranslation = computed(
 let translateSeq = 0
 
 /** Language codes the server accepts, cached for the session. */
-const serverLangs = ref([])
-let langsPromise = null
+const serverLangs = ref<SheetLang[]>([])
+let langsPromise: Promise<SheetLang[]> | null = null
 
 function loadServerLangs() {
   if (serverLangs.value.length) return Promise.resolve(serverLangs.value)
   if (!langsPromise) {
-    langsPromise = apiGet('/api/ai/translate/langs')
+    langsPromise = apiGet<{ langs?: SheetLang[] }>('/api/ai/translate/langs')
       .then((res) => {
-        const langs = Array.isArray(res?.langs) ? res.langs : []
+        const langs: SheetLang[] = Array.isArray(res?.langs) ? res.langs : []
         if (langs.length) serverLangs.value = langs
         return langs
       })
@@ -125,9 +132,9 @@ function loadServerLangs() {
 
 /** Native language name for a code — the same table the toolbar uses: a chip
  *  names a language inside a translation, so it must read in that language. */
-function langLabelOf(code) {
-  return NATIVE_LANG_LABELS[code]
-    ?? serverLangs.value.find((l) => l.code === code)?.label
+function langLabelOf(code: string): string {
+  return (NATIVE_LANG_LABELS as Record<string, string>)[code]
+    ?? serverLangs.value.find((l: SheetLang) => l.code === code)?.label
     ?? code
 }
 
@@ -136,32 +143,46 @@ async function runTranslate() {
   if (!text || translating.value) return
   translations.value = []
   activeLang.value = ''
+  error.value = ''
   translating.value = true
   const seq = ++translateSeq
   try {
     const langs = await loadServerLangs()
-    const supported = langs.map((l) => l.code)
+    const supported = langs.map((l: SheetLang) => l.code)
     const targets = supported.length
       ? translationTargets(text, String(locale.value || 'zh'), supported)
       : [String(locale.value || 'zh')]
-    if (!targets.length) return
+    // Nothing the server supports can be a target (interface language not in
+    // the list and the text already in it): say so, instead of falling into
+    // the generic "translation failed" caption with no request sent.
+    if (!targets.length) {
+      if (seq === translateSeq) error.value = t('quoteBar.translateNoTarget')
+      return
+    }
 
-    const results = await Promise.all(
+    // allSettled, not all: one language failing must not hide the others that
+    // did succeed (a 7-language round with one 429 is not a total failure).
+    const settled = await Promise.allSettled(
       targets.map(async (code) => {
-        const res = await apiPost('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
-        return { code, label: langLabelOf(code), text: String(res?.translation?.text || '') }
+        const res = await apiPost<{ translation?: { text?: string } }>('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+        return { code, label: langLabelOf(code), text: String(res?.translation?.text || '') } as SheetTranslation
       }),
     )
     if (seq !== translateSeq) return
-    const usable = results.filter((r) => r.text)
-    if (!usable.length) throw new Error(t('quoteBar.translateFailed'))
+    const results: SheetTranslation[] = []
+    let firstError: unknown = null
+    for (const r of settled) {
+      if (r.status === 'fulfilled') results.push(r.value)
+      else if (!firstError) firstError = r.reason
+    }
+    const usable = results.filter((r: SheetTranslation) => r.text)
+    if (!usable.length) throw firstError instanceof Error ? firstError : new Error(t('quoteBar.translateFailed'))
     translations.value = usable
     activeLang.value = usable[0].code
   } catch (e) {
     if (seq !== translateSeq) return
     appLog.w('TranslateSheet', 'translate failed', e)
-    const message = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
-    toast.show(message, { type: 'error', icon: 'warning' })
+    error.value = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
   } finally {
     if (seq === translateSeq) translating.value = false
   }
@@ -176,6 +197,7 @@ watch(
     translateSeq++
     translations.value = []
     activeLang.value = ''
+    error.value = ''
     translating.value = false
     if (isOpen) void runTranslate()
   },

@@ -3371,6 +3371,7 @@ export default {
     // arrives, so pressing Translate visibly does something).
     translating: 'Translating…',
     translateFailed: 'Translation failed. Try again in a moment.',
+    translateNoTarget: 'No target language is available for translation',
     // Inspect mode: the pointer always lands on the innermost element, so
     // quoting a card's shell needs a way up.
     selectParent: 'Select parent',

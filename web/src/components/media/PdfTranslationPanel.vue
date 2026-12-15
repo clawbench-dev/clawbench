@@ -12,7 +12,7 @@
         <span class="pdf-trans-orig-label">{{ t('file.pdfTrans.original') }}</span>
         <span class="settings-item__switch">
           <input
-            v-model="showOriginal"
+            v-model="showOriginalChecked"
             type="checkbox"
             class="settings-item__switch-input"
             :aria-label="t('file.pdfTrans.original')"
@@ -40,7 +40,7 @@
          quotableContainer in useQuoteQuestion). Without it a selection in the
          translation is invisible to the quote system. -->
     <div v-else class="pdf-trans-body" ref="bodyRef" data-quotable :data-file-path="filePath">
-      <section v-for="page in pages" :key="page.page" class="pdf-trans-page">
+      <section v-for="page in pages" :key="page.page" class="pdf-trans-page" v-bind="pageObserveAttrs(page)">
         <div class="pdf-trans-page-label">{{ t('file.pdfTrans.page', { n: page.page }) }}</div>
         <p v-if="page.kind === 'image' && !(page.blocks && page.blocks.length)" class="pdf-trans-note">
           {{ pageNote(page) }}
@@ -65,13 +65,20 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Languages, X } from 'lucide-vue-next'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { escapeHtml } from '@/utils/html'
 
 const { t } = useI18n()
+
+/** 是否在译文下面同时显示原文；默认只显示译文。 */
+const showOriginal = ref(false)
+const showOriginalChecked = computed({
+  get: () => showOriginal.value,
+  set: (v) => { showOriginal.value = !!v },
+})
 
 const props = defineProps({
   /** 按页的段落（来自 /api/fs/pdf-text），每块带坐标。 */
@@ -84,14 +91,12 @@ const props = defineProps({
   selectedId: { type: String, default: '' },
   loading: Boolean,
   filePath: { type: String, default: '' },
+  /**
+   * 懒翻译：一块进入可视区后才向父组件要它的译文（emit `need`）。
+   * 没有这一步，打开一份 100 段的 PDF 会把 100 段逐块串行送给模型。
+   */
+  lazy: { type: Boolean, default: true },
 })
-
-defineEmits(['pick', 'close'])
-
-const bodyRef = ref(null)
-
-/** 是否在译文下面同时显示原文；默认只显示译文。 */
-const showOriginal = ref(false)
 
 /** 总块数 / 已译数 —— 翻译是一段一段来的，所以进度要能看见。 */
 const blockCount = computed(() =>
@@ -100,6 +105,170 @@ const blockCount = computed(() =>
 const doneCount = computed(() => Object.keys(props.translations).length)
 
 const emptyText = computed(() => t('file.pdfTrans.noText'))
+
+const emit = defineEmits(['pick', 'close', 'need', 'need-page'])
+
+const bodyRef = ref(null)
+
+/** 已经报给父组件要过的块 id：只报一次，父组件负责去重（已在翻/已翻好）。 */
+let requested = new Set()
+/** 上一次同步时的 pages 引用：换了引用 = 换了一份文档。 */
+let lastPages = null
+/** 可视区观察器：一块进入可视区就向父组件要它的译文（emit `need`）。 */
+let blockObserver = null
+/** 正在被观察的块元素（块 id → 元素）。 */
+const watchedEls = new Map()
+/** 图片页（无文字块）：页元素进入可视区时才认字。 */
+let pageObserver = null
+const watchedPages = new Map()
+/** 图片页元素是否已经进过视口（认字由父组件派发，进了就不用再观察）。 */
+const pageSeen = new WeakSet()
+
+function pageNeedsRecognition(page) {
+  return !(page.kind !== 'image' || page.blocks?.length || page.error || page.ocrRequested || page.ocrPending)
+}
+
+function pageObserveAttrs(page) {
+  if (!props.lazy || typeof IntersectionObserver === 'undefined') return {}
+  if (!pageNeedsRecognition(page)) return {}
+  return { 'data-pdf-trans-page': String(page.page) }
+}
+
+function unobservePage(pageNum) {
+  const el = watchedPages.get(pageNum)
+  if (!el) return
+  watchedPages.delete(pageNum)
+  pageObserver?.unobserve(el)
+}
+
+function onPageVisible(entries) {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue
+    const el = entry.target
+    const num = Number(el.dataset?.pdfTransPage)
+    if (!num) continue
+    pageSeen.add(el)
+    unobservePage(num)
+    const page = props.pages.find((p) => p.page === num)
+    if (!page || !pageNeedsRecognition(page)) continue
+    emit('need-page', num)
+  }
+}
+
+function syncObservedPages(rootEl) {
+  const live = new Set()
+  for (const p of props.pages) {
+    if (pageNeedsRecognition(p)) live.add(p.page)
+  }
+  for (const [num, el] of [...watchedPages]) {
+    if (!el.isConnected || !live.has(num)) unobservePage(num)
+  }
+  if (!live.size) return
+  if (!pageObserver) {
+    pageObserver = new IntersectionObserver(onPageVisible, {
+      root: rootEl,
+      rootMargin: '100px 0px',
+    })
+  }
+  for (const el of rootEl.querySelectorAll('[data-pdf-trans-page]')) {
+    const num = Number(el.dataset.pdfTransPage)
+    if (!live.has(num) || pageSeen.has(el)) continue
+    if (watchedPages.get(num) === el) continue
+    unobservePage(num)
+    watchedPages.set(num, el)
+    pageObserver.observe(el)
+  }
+}
+
+function needsTranslation(block) {
+  return !props.translations[block.id] && !props.pending[block.id]
+}
+
+function unobserveBlock(id) {
+  const el = watchedEls.get(id)
+  if (!el) return
+  watchedEls.delete(id)
+  blockObserver?.unobserve(el)
+}
+
+function onBlockVisible(entries) {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue
+    const el = entry.target
+    const id = el.dataset?.blockId || ''
+    if (!id) continue
+    unobserveBlock(id)
+    if (requested.has(id)) continue
+    const page = props.pages.find((p) => (p.blocks || []).some((b) => b.id === id))
+    const block = page?.blocks?.find((b) => b.id === id)
+    if (!block || !needsTranslation(block)) continue
+    requested.add(id)
+    emit('need', id)
+  }
+}
+
+/**
+ * 每次渲染后同步观察列表：新出现的未译块开始观察；已译好或正在翻的块取消
+ * 观察；页数据整体替换（换文件）时清掉旧请求记录。环境没有
+ * IntersectionObserver（jsdom）时什么都不做——没有懒翻，由父组件照常翻译。
+ */
+function syncObservedBlocks() {
+  if (!props.lazy) return
+  if (typeof IntersectionObserver === 'undefined') return
+  const rootEl = bodyRef.value
+  if (!rootEl) return
+
+  // 页数据换了（文件切换 / 新请求）：上一份文档的请求记录整体作废。
+  if (props.pages !== lastPages) {
+    lastPages = props.pages
+    requested = new Set()
+  }
+
+  if (!blockObserver) {
+    blockObserver = new IntersectionObserver(onBlockVisible, {
+      root: rootEl,
+      rootMargin: '100px 0px',
+    })
+  }
+  const blocks = new Map()
+  for (const p of props.pages) {
+    for (const b of p.blocks || []) blocks.set(b.id, b)
+  }
+  for (const [id, el] of [...watchedEls]) {
+    if (!el.isConnected || !blocks.has(id)) unobserveBlock(id)
+  }
+  for (const el of rootEl.querySelectorAll('.pdf-trans-block')) {
+    const id = el.dataset?.blockId || ''
+    const block = blocks.get(id)
+    if (!block) continue
+    if (!needsTranslation(block) || requested.has(id)) {
+      unobserveBlock(id)
+      continue
+    }
+    if (watchedEls.get(id) === el) continue
+    unobserveBlock(id)
+    watchedEls.set(id, el)
+    blockObserver.observe(el)
+  }
+  syncObservedPages(rootEl)
+}
+
+watch(
+  () => [props.pages, props.translations, props.pending],
+  () => { nextTick(syncObservedBlocks) },
+  { immediate: true },
+)
+
+onMounted(() => { syncObservedBlocks() })
+onBeforeUnmount(() => {
+  blockObserver?.disconnect()
+  blockObserver = null
+  pageObserver?.disconnect()
+  pageObserver = null
+  watchedEls.clear()
+  watchedPages.clear()
+  requested = new Set()
+})
 
 /**
  * 一块显示什么：译好了显示译文，正在翻显示「翻译中…」，都没则显示原文。
@@ -139,6 +308,19 @@ function pageNote(page) {
   if (page.error) return page.error
   return t('file.pdfTrans.translating')
 }
+
+watch(
+  () => [props.pages, props.translations, props.pending, props.lazy],
+  () => nextTick(syncObservedBlocks),
+  { immediate: true, deep: false },
+)
+onMounted(() => nextTick(syncObservedBlocks))
+onBeforeUnmount(() => {
+  blockObserver?.disconnect()
+  blockObserver = null
+  for (const id of [...requested]) requested.delete(id)
+  for (const id of [...Object.keys(watchedEls || {})]) { /* WeakMap: nothing to clear */ void id }
+})
 </script>
 
 <style scoped>

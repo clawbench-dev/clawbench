@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { createI18n } from 'vue-i18n'
 import FileViewer from '../FileViewer.vue'
+import { syncServerFeatures } from '@/composables/useFeatureFlags'
 
 const i18n = createI18n({
   legacy: false,
@@ -64,7 +65,7 @@ const stubs = {
   PdfTranslationPanel: {
     name: 'PdfTranslationPanel',
     props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath'],
-    emits: ['pick', 'close'],
+    emits: ['pick', 'close', 'need', 'need-page'],
     template: '<aside class="pdf-trans-panel-stub"><button class="panel-close" @click="$emit(\'close\')" /></aside>',
   },
   SplitDivider: {
@@ -88,6 +89,21 @@ const stubs = {
   PanelSkeleton: true,
   DrawioExportDialog: true,
 }
+
+/** 让组件级 useI18n() 的 locale 读到指定语言（组件级 i18n 才有 locale，只装插件没有）。 */
+const i18nLocaleOverride = vi.hoisted(() => ({ value: '' }))
+const realI18n = vi.hoisted(() => ({ useI18n: null as null | (() => unknown) }))
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  realI18n.useI18n = actual.useI18n
+  return {
+    ...actual,
+    useI18n: (...args: unknown[]) => {
+      const base = (actual.useI18n as (...a: unknown[]) => { t: (k: string) => string; locale: { value: string } })(...args)
+      return { ...base, locale: { get value() { return i18nLocaleOverride.value || base.locale.value }, set value(v: string) { base.locale.value = v } } }
+    },
+  }
+})
 
 function mountViewer(props = {}) {
   return mount(FileViewer, {
@@ -183,6 +199,13 @@ describe('FileViewer — PDF 译文栏', () => {
     await wrapper.find('.translate-btn').trigger('click')
     await flushPromises()
     await flushPromises()
+    // 图片页懒认字：译文栏滚到那一页时才 emit need-page。
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need-page', 1)
+    await flushPromises()
+    // 认字完成后这一页有了第 0 块：译文栏看到它进入视口后 emit need 要译文。
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    await flushPromises()
+    await flushPromises()
 
     expect(pageImageBlob).toHaveBeenCalledWith(1)
     expect(apiPostForm).toHaveBeenCalledWith(
@@ -214,6 +237,9 @@ describe('FileViewer — PDF 译文栏', () => {
     await wrapper.find('.translate-btn').trigger('click')
     await flushPromises()
     await flushPromises()
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need-page', 1)
+    await flushPromises()
+    await flushPromises()
 
     const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
     const pages = panel.props('pages') as Array<{ error?: string }>
@@ -237,6 +263,177 @@ describe('FileViewer — PDF 译文栏', () => {
     expect(panel.props('translations')).toEqual({ 'p1-0': '你好' })
     expect(apiPost).toHaveBeenCalledTimes(1)
     expect(apiPost.mock.calls[0][1]).toMatchObject({ path: 'doc.pdf', targetLang: 'zh' })
+  })
+
+
+  /**
+   * 切到别的文件：A 的译文栏状态与在飞的请求必须一起作废。修之前切文件
+   * 只清 translateLang，译文栏还挂着 A 的段落，A 的延迟响应还会写进 B 的 map。
+   */
+  it('drops a PDF translation in flight when the file changes (late reply must not land on the new file)', async () => {
+    apiPost.mockReset()
+    let resolveA: (v: unknown) => void = () => {}
+    let resolveBlock: (v: unknown) => void = () => {}
+    apiPost.mockImplementation((url: string, body: { path?: string; targetLang?: string }) => {
+      if (url === '/api/fs/pdf-text') {
+        if (body.path === 'a.pdf') {
+          return new Promise((r) => { resolveA = r })
+        }
+        return Promise.resolve({ pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'B doc', page: 1 }] }] })
+      }
+      return new Promise((r) => { resolveBlock = r })
+    })
+
+    const aFile = { name: 'a.pdf', path: 'a.pdf', isPdf: true, content: null }
+    const bFile = { name: 'b.pdf', path: 'b.pdf', isPdf: true, content: null }
+    const wrapper = mountViewer({ file: aFile })
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+
+    // A's /pdf-text resolves: rail opens, A has one block.
+    resolveA({ pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'A doc', page: 1 }] }] })
+    await flushPromises()
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
+
+    // Ask for a block translation while on A (lazy request from the panel).
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    await flushPromises()
+
+    // Switch to B before A's block reply lands.
+    await wrapper.setProps({ file: bFile })
+    await flushPromises()
+
+    // The rail state is reset for the new file: no A paragraphs, no pending.
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    expect(panel.exists()).toBe(false)
+
+    // Now the stale reply for A arrives: it must not show up anywhere.
+    resolveBlock({ translation: { text: 'A 的译文' } })
+    await flushPromises()
+    expect(panel.exists()).toBe(false)
+    // Only the two /pdf-text calls (A and none for B yet) and A's one block call.
+    const blockCalls = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')
+    expect(blockCalls).toHaveLength(1)
+  })
+
+  it('resets the PDF rail when a new file is opened after A finished', async () => {
+    apiPost.mockReset()
+    apiPost.mockImplementation((url: string, body: { path?: string }) => {
+      if (url === '/api/fs/pdf-text') {
+        return Promise.resolve({ pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: body.path ?? '', page: 1 }] }] })
+      }
+      return Promise.resolve({ translation: { text: '译文' } })
+    })
+    const aFile = { name: 'a.pdf', path: 'a.pdf', isPdf: true, content: null }
+    const bFile = { name: 'b.pdf', path: 'b.pdf', isPdf: true, content: null }
+    const wrapper = mountViewer({ file: aFile })
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
+
+    await wrapper.setProps({ file: bFile })
+    await flushPromises()
+    // Closed for the new file: nothing of A's rail remains.
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(false)
+  })
+
+  it('does not request block translations just because a text document opened', async () => {
+    apiPost.mockReset()
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') {
+        return Promise.resolve({
+          pages: [{ page: 1, kind: 'text', blocks: [
+            { id: 'p1-0', text: 'First paragraph of the paper', page: 1 },
+            { id: 'p1-1', text: 'Second paragraph of the paper', page: 1 },
+          ] }],
+        })
+      }
+      return Promise.resolve({ translation: { text: '译文' } })
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Lazy: the panel decides which blocks are visible and asks for them via
+    // `need`; nothing is translated on open.
+    const blockCalls = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')
+    expect(blockCalls).toHaveLength(0)
+
+    // A visible block asks for its own translation once.
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    panel.vm.$emit('need', 'p1-0')
+    await flushPromises()
+    expect(apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')).toHaveLength(1)
+    expect(panel.props('translations')).toMatchObject({ 'p1-0': '译文' })
+
+    // Asking again for the same block does not re-send.
+    panel.vm.$emit('need', 'p1-0')
+    await flushPromises()
+    expect(apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')).toHaveLength(1)
+  })
+
+  it('folds the rail when the pdftrans feature is switched off while it is open', async () => {
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({
+      pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'Hello world', page: 1 }] }],
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
+
+    // The server reports the switch turned off (e.g. from another tab).
+    syncServerFeatures([{ id: 'pdftrans', enabled: false } as never])
+    await flushPromises()
+    expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(false)
+    syncServerFeatures([])
+  })
+
+  it('translates a Chinese text with a Chinese UI into English, not back into Chinese', async () => {
+    apiPost.mockReset()
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') {
+        return Promise.resolve({
+          pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: '本文提出了一种新的注意力机制', page: 1 }] }],
+        })
+      }
+      return Promise.resolve({ translation: { text: '译文' } })
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    await flushPromises()
+    const blockCall = apiPost.mock.calls.find((c) => c[0] === '/api/ai/translate')
+    expect(blockCall).toBeTruthy()
+    expect((blockCall![1] as { targetLang: string }).targetLang).toBe('en')
+  })
+
+  it('translates an English-UI PDF whose text is English into Chinese, not back into English', async () => {
+    // 英文界面 + 英文原文：源语言与界面语言相同 → 翻成另一个界面语言（zh）。
+    apiPost.mockReset()
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') {
+        return Promise.resolve({
+          pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'This is an English paper about attention.', page: 1 }] }],
+        })
+      }
+      return Promise.resolve({ translation: { text: '译文' } })
+    })
+    i18nLocaleOverride.value = 'en'
+    try {
+      const wrapper = mountViewer()
+      await wrapper.find('.translate-btn').trigger('click')
+      await flushPromises()
+      wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+      await flushPromises()
+      const blockCall = apiPost.mock.calls.find((c) => c[0] === '/api/ai/translate')
+      expect(blockCall).toBeTruthy()
+      expect((blockCall![1] as { targetLang: string }).targetLang).toBe('zh')
+    } finally {
+      i18nLocaleOverride.value = ''
+    }
   })
 
   it('stacks page above translation when the container is narrow and splits side by side when wide', async () => {

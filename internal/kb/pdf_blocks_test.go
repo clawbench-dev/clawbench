@@ -469,6 +469,109 @@ func minimalPDFWithEmptyPage() []byte {
 	return []byte(b.String())
 }
 
+func TestGroupIntoLines_NonTransitiveBaselinesStayOrdered(t *testing.T) {
+	// y = 0, 0.15, 0.3 with tol = 0.2: the old comparator said "same line" for
+	// (0, 0.15) and (0.15, 0.3) but "0 is above 0.3" — not a strict weak
+	// ordering, so sort.SliceStable's output was unspecified. Quantising the
+	// baseline into rows of height tol makes the ordering total: the result
+	// must not depend on input order.
+	chars := []pdf.Text{
+		{S: "c", X: 20, Y: 0, W: 5, FontSize: 10},
+		{S: "a", X: 0, Y: 0, W: 5, FontSize: 10},
+		{S: "b", X: 10, Y: 0, W: 5, FontSize: 10},
+		{S: "x", X: 0, Y: 0.15, W: 5, FontSize: 10},
+		{S: "y", X: 10, Y: 0.15, W: 5, FontSize: 10},
+		{S: "z", X: 0, Y: 0.3, W: 5, FontSize: 10},
+	}
+	perms := [][]int{
+		{0, 1, 2, 3, 4, 5},
+		{5, 4, 3, 2, 1, 0},
+		{3, 0, 5, 1, 4, 2},
+		{1, 5, 2, 4, 0, 3},
+	}
+	var want []string
+	for _, perm := range perms {
+		in := make([]pdf.Text, len(chars))
+		for i, idx := range perm {
+			in[i] = chars[idx]
+		}
+		lines := groupIntoLines(in)
+		got := make([]string, len(lines))
+		for i, l := range lines {
+			got[i] = l.text
+		}
+		if want == nil {
+			want = got
+			// Rows are 0.2 high: 0.3 is alone on top, 0.15 and 0 in the next.
+			require.Len(t, got, 1, "0.15 and 0 share a row; 0.3 chains onto it")
+		} else {
+			require.Equal(t, want, got, "result must not depend on input order")
+		}
+	}
+}
+
+func TestGroupIntoParas_ZeroHeightBox(t *testing.T) {
+	// A single line has yTop = y + size > y, so the box is never empty.
+	paras := groupIntoParas([]line{{text: "Hello world", x: 10, x2: 100, y: 50, size: 10}}, 15, 12, 10)
+	require.Len(t, paras, 1)
+	require.Equal(t, 60.0, paras[0].yTop)
+	require.Equal(t, 50.0, paras[0].yBottom)
+}
+
+func TestRecoverPageBlocks_PanicBecomesError(t *testing.T) {
+	// A panic while parsing one page must surface as an error naming the page,
+	// not as "no blocks" (which the caller would send to a vision model).
+	blocks, err := recoverPageBlocks(7, func() ([]PDFTextBlock, error) {
+		panic("boom")
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "PDF page 7 parse failed")
+	require.Contains(t, err.Error(), "boom")
+	require.Nil(t, blocks)
+
+	ok, err := recoverPageBlocks(7, func() ([]PDFTextBlock, error) {
+		return []PDFTextBlock{{ID: "p7-0"}}, nil
+	})
+	require.NoError(t, err)
+	require.Len(t, ok, 1)
+}
+
+func TestPageMarker(t *testing.T) {
+	// A page that failed to parse is reported as its own kind: the client must
+	// show the failure, not hand the page to a vision model as if it were a
+	// scan. No blocks and no error is the scanned-page marker; blocks are a
+	// text page.
+	broken := pageMarker(3, nil, fmt.Errorf("PDF page 3 parse failed: boom"))
+	require.Equal(t, "error", broken.Kind)
+	require.Contains(t, broken.Broken, "boom")
+	require.Empty(t, broken.Blocks)
+
+	empty := pageMarker(4, nil, nil)
+	require.Equal(t, "image", empty.Kind)
+	require.Empty(t, empty.Broken)
+
+	text := pageMarker(5, []PDFTextBlock{{ID: "p5-0", Text: "hi"}}, nil)
+	require.Equal(t, "text", text.Kind)
+	require.Len(t, text.Blocks, 1)
+	require.Empty(t, text.Broken)
+}
+
+func TestGroupPageBlocks_DescentsBelowBaseline(t *testing.T) {
+	// Body text: the block's bottom must sit 0.2em below the last baseline
+	// (descenders), and the top stays at the first line's top.
+	chars := pdf.Text{S: "x", X: 10, Y: 100, W: 5, FontSize: 10}
+	var row []pdf.Text
+	for i, r := range "Opening paragraph ten" {
+		chars.S = string(r)
+		chars.X = 10 + float64(i)*6
+		row = append(row, chars)
+	}
+	blocks := groupPageBlocks(1, row)
+	require.Len(t, blocks, 1)
+	require.InDelta(t, 100-descent(10), blocks[0].Y, 0.001)
+	require.InDelta(t, 110, blocks[0].Y2, 0.001)
+}
+
 func TestNormalizeChar(t *testing.T) {
 	require.Equal(t, "fi", normalizeChar("\ufb01"))
 	require.Equal(t, "fl", normalizeChar("\ufb02"))

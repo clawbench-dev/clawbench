@@ -209,11 +209,11 @@ func TestPDFTextCache_SkipsReparseForUnchangedFile(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 
-	first, err := pdfTextCache.pages(path, info.ModTime())
+	first, err := pdfTextCache.pages(path, info.ModTime(), info.Size())
 	require.NoError(t, err)
 	require.Len(t, first, 1)
 
-	second, err := pdfTextCache.pages(path, info.ModTime())
+	second, err := pdfTextCache.pages(path, info.ModTime(), info.Size())
 	require.NoError(t, err)
 	require.Equal(t, len(first), len(second))
 
@@ -231,7 +231,7 @@ func TestPDFTextCache_EvictsWhenFull(t *testing.T) {
 		path := minimalPDF(t, dir, filepath.Base(t.TempDir())+".pdf")
 		info, err := os.Stat(path)
 		require.NoError(t, err)
-		_, err = pdfTextCache.pages(path, info.ModTime())
+		_, err = pdfTextCache.pages(path, info.ModTime(), info.Size())
 		require.NoError(t, err)
 	}
 	pdfTextCache.mu.Lock()
@@ -418,4 +418,27 @@ func TestServePDFText_VirtualArchiveEntryReturnsCachedTranslations(t *testing.T)
 	}
 	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &withCached))
 	require.Equal(t, "译文", withCached.Translations[block.ID])
+}
+
+// TestPDFTextCache_ReparsesWhenSizeChanges pins the size component of the
+// cache key: a file rewritten in place with the same mtime (rsync -t,
+// checkout) but a different length must not serve the old parse.
+func TestPDFTextCache_ReparsesWhenSizeChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := minimalPDF(t, dir, "rewritten.pdf")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	first, err := pdfTextCache.pages(path, info.ModTime(), info.Size())
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+
+	// Same path, same mtime, different size → cache miss → re-parse.
+	second, err := pdfTextCache.pages(path, info.ModTime(), info.Size()+1)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	pdfTextCache.mu.Lock()
+	e := pdfTextCache.entries[path]
+	pdfTextCache.mu.Unlock()
+	require.Equal(t, info.Size()+1, e.size, "entry must be refreshed for the new size")
 }

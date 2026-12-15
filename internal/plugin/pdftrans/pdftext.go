@@ -73,7 +73,7 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pages, err := pdfTextCache.pages(absPath, info.ModTime())
+	pages, err := pdfTextCache.pages(absPath, info.ModTime(), info.Size())
 	if err != nil {
 		writePDFTextError(w, r, err)
 		return
@@ -206,11 +206,15 @@ func MountRoutes(m plugins.Mount) {
 
 // ── parse cache ──────────────────────────────────────────────────────────
 
-// pdfTextCacheStore keeps the last parse of a file keyed by path + mtime.
+// pdfTextCacheStore keeps the last parse of a file keyed by path + mtime + size.
 //
 // Only the PARSE is cached: the translation itself is cached by content hash
 // in texttrans, which is what actually costs money. Re-parsing an unchanged
 // PDF on every panel open would just burn CPU.
+//
+// Size rides along with mtime because rsync / checkout / build tools happily
+// produce a rewritten file whose mtime equals the old one; the parse would then
+// describe a document that no longer exists.
 type pdfTextCacheStore struct {
 	mu      sync.Mutex
 	entries map[string]pdfTextEntry
@@ -218,6 +222,7 @@ type pdfTextCacheStore struct {
 
 type pdfTextEntry struct {
 	modTime time.Time
+	size    int64
 	pages   []kb.PDFPage
 }
 
@@ -227,9 +232,9 @@ var pdfTextCache = &pdfTextCacheStore{entries: map[string]pdfTextEntry{}}
 // should not keep every parse alive forever.
 const maxPDFTextCacheEntries = 32
 
-func (c *pdfTextCacheStore) pages(absPath string, modTime time.Time) ([]kb.PDFPage, error) {
+func (c *pdfTextCacheStore) pages(absPath string, modTime time.Time, size int64) ([]kb.PDFPage, error) {
 	c.mu.Lock()
-	if e, ok := c.entries[absPath]; ok && e.modTime.Equal(modTime) {
+	if e, ok := c.entries[absPath]; ok && e.modTime.Equal(modTime) && e.size == size {
 		c.mu.Unlock()
 		return e.pages, nil
 	}
@@ -246,7 +251,7 @@ func (c *pdfTextCacheStore) pages(absPath string, modTime time.Time) ([]kb.PDFPa
 		// to rebuild and a session rarely holds more than a few papers.
 		c.entries = map[string]pdfTextEntry{}
 	}
-	c.entries[absPath] = pdfTextEntry{modTime: modTime, pages: pages}
+	c.entries[absPath] = pdfTextEntry{modTime: modTime, size: size, pages: pages}
 	c.mu.Unlock()
 	return pages, nil
 }

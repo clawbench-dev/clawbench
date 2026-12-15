@@ -100,6 +100,8 @@
             :file-path="file.path"
             @pick="pickPdfBlock"
             @close="closePdfTranslation"
+            @need="requestPdfBlock"
+            @need-page="requestPdfPage"
           />
         </template>
       </div>
@@ -434,6 +436,7 @@ import { DRAWIO_EXPORT_FORMATS, downloadExport, exportedFileName, saveExportToPr
 import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
 import { buildHtmlPreviewSrc, buildTranslatedHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
 import { stripModelPreamble } from '@/utils/translationCleanup.ts'
+import { guessTextLang } from '@/utils/textLanguage'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
@@ -605,6 +608,34 @@ const pdfTransPending = ref({})
 const pdfTransSelected = ref('')
 const pdfTransLoading = ref(false)
 const pdfTransBusy = ref(false)
+/**
+ * Generation of the PDF translation state. Bumped whenever the file changes,
+ * the feature is switched off or a new translation round starts, so a reply
+ * that lands afterwards (a block translation of the previous file, a late
+ * /pdf-text) is dropped instead of written into the new file's map.
+ */
+let pdfSeq = 0
+/**
+ * Blocks whose translation request is in flight (block id → AbortController).
+ * Kept apart from the reactive `pdfTransPending` so aborting is a plain map
+ * lookup; the reactive map mirrors it for the UI.
+ */
+const pdfTransInflight = new Map()
+/** Block ids of the current document: block id → block (for lazy requests). */
+const pdfTransBlockById = computed(() => {
+    const out = {}
+    for (const page of pdfTransPages.value) {
+        for (const block of page.blocks || []) out[block.id] = block
+    }
+    return out
+})
+/**
+ * 文档语言（页面原文的主要语言）：懒翻译是逐块翻的，语言不是整篇先取，
+ * 而是用第一块有信号的原文猜 —— 只用于「原文已是目标语言」的提示。
+ */
+const pdfTransDocLang = ref('')
+/** 图片页（认字）的请求控制器：page → AbortController，切文件 / 关功能时中止。 */
+const pdfOcrInflight = new Map()
 
 /**
  * 译文栏宽度（px）。0 = 还没拖过，走 CSS 里的默认宽度
@@ -673,19 +704,66 @@ function onPdfSplitDrag(clientPos) {
     pdfTransWidth.value = Math.min(max, Math.max(min, rect.right - clientPos))
 }
 
-/** PDF 的翻译走译文栏，不换掉预览本身。 */
+/** 清空全部 PDF 译文栏状态，并中止所有在飞的请求（换文件 / 关功能 / 重开）。 */
+function resetPdfTranslation() {
+    pdfSeq++
+    for (const controller of pdfTransInflight.values()) controller.abort()
+    pdfTransInflight.clear()
+    for (const controller of pdfOcrInflight.values()) controller.abort()
+    pdfOcrInflight.clear()
+    pdfTransOpen.value = false
+    pdfTransPages.value = []
+    pdfTransMap.value = {}
+    pdfTransPending.value = {}
+    pdfTransSelected.value = ''
+    pdfTransLoading.value = false
+    pdfTransBusy.value = false
+    pdfTransDocLang.value = ''
+}
+
+/**
+ * 目标语言：用户显式选过的优先，否则界面语言。若原文（第一块有语言的
+ * 文字）已经是这个语言，翻过去只会逐段原样返回 —— 改用 translationTargets
+ * 的规则（翻成其它支持的语言里的第一个），与划词工具条保持一致。
+ */
+
+/**
+ * 译文目标语言：用户显式选过的优先，否则界面语言。
+ *
+ * 原文的第一块文字语言若已经等于目标语言（典型：英文界面打开中文 PDF），
+ * 翻回去只会逐段原样返回 —— 这时改用另一个界面语言（zh ↔ en）。与划词工具条
+ * 的 translationTargets 规则一致。
+ */
+function pdfTargetLang() {
+    const ui = translateLang.value || uiLang()
+    const firstText = pdfTransPages.value.flatMap((p) => (p.blocks || []).map((b) => b.text || ''))[0] || ''
+    const src = guessTextLang(firstText)
+    // 源语言与界面语言不同 → 翻成界面语言；相同（如英文界面打开中文文档）→
+    // 换另一个界面语言（zh ↔ en），否则模型把原文原样返回。
+    if (src !== '' && src === ui) return ui === 'zh' ? 'en' : 'zh'
+    return ui
+}
+
+/**
+ * 译文栏打开（或重新请求）后：只预置服务端缓存的译文；逐块翻译交给
+ * 译文栏的可见性观察（懒翻译）—— 哪段滚到眼前才翻哪段。
+ * `targetLang` 取一次快照：中途界面语言变了也不会让同一次打开混两种语言。
+ */
 async function collectPdfTranslation() {
     if (pdfTransBusy.value) return
+    const seq = ++pdfSeq
+    const startPath = props.file?.path ?? ''
     pdfTransBusy.value = true
     pdfTransLoading.value = true
     try {
         const targetLang = translateLang.value || uiLang()
         const res = await apiPost('/api/fs/pdf-text', {
-            path: props.file?.path ?? '',
+            path: startPath,
             targetLang,
         }, {
             timeoutMs: TRANSLATE_TIMEOUT_MS,
         })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         const rawPages = Array.isArray(res?.pages) ? res.pages : []
         // Every block carries its page number: 点某一段译文要知道跳回哪一页。
         // 后端给的是「页 → 块」，这里摊平成块自己的字段，点击路径就只有一层。
@@ -695,6 +773,8 @@ async function collectPdfTranslation() {
         }))
         pdfTransPages.value = pages
         pdfTransOpen.value = true
+        pdfTransSelected.value = ''
+        pdfTransDocLang.value = ''
         // 后端把已经翻过的段落译文一起带回来：先直接铺上，只翻没缓存的，
         // 这样重新打开同一份 PDF 时计数不会又从 0 往上爬。
         const cached = res?.translations && typeof res.translations === 'object' ? res.translations : {}
@@ -704,53 +784,75 @@ async function collectPdfTranslation() {
         }
         pdfTransMap.value = prefilled
         pdfTransPending.value = {}
-        // Use the reactive proxy so per-page status updates (image
-        // recognition, errors) reach the panel.
-        void translatePdfPages(pdfTransPages.value)
+        pdfTransDocLang.value = pdfDocLangOf(pages)
+        // 文字块由译文栏按可见性逐块要（requestPdfBlock），图片页在滚到那一页时
+        // 才认字（requestPdfPage）：打开一份文档不发任何模型请求。
     } catch (e) {
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         appLog.w('FileViewer', 'pdf text extraction failed', e)
         toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'error', icon: 'warning' })
     } finally {
-        pdfTransBusy.value = false
-        pdfTransLoading.value = false
+        if (seq === pdfSeq) {
+            pdfTransBusy.value = false
+            pdfTransLoading.value = false
+        }
     }
 }
 
-/** 按页处理：图片页先认字（变成一块），再逐块翻译。 */
-async function translatePdfPages(pages) {
-    for (const page of pages) {
-        if (page.kind === 'image' && !(page.blocks?.length) && !page.error) {
-            await recognizePdfPage(page)
+/** 整篇原文的粗猜语言：取前几块里第一段能猜出来的文字。 */
+function pdfDocLangOf(pages) {
+    for (const page of pages ?? []) {
+        for (const block of page.blocks ?? []) {
+            const guess = guessTextLang(block.text || '')
+            if (guess) return guess
         }
-        if (page.blocks?.length) await translatePdfBlocks([page])
     }
+    return ''
 }
+
+/**
+ * 图片页不在这里主动认字：认字一次要把整页渲染成 PNG 发给视觉模型，
+ * 几十页扫描件一打开就全发是浪费。译文栏滚到那一页时 emit need-page，
+ * 由 requestPdfPage 按需发起（同一页只认一次，切文件/关功能时中止）。
+ */
 
 /**
  * 图片页：把这一页渲染成图片发给后端，让能看图的模型认出原文，
  * 认出来的文字当作这一页唯一的一块，后面照常翻译。
+ * 同一页只认一次（ocrRequested / ocrPending）；seq 变了（换文件 / 关功能）
+ * 迟到的结果直接丢弃。
  */
-async function recognizePdfPage(page) {
+async function recognizePdfPage(page, seq = pdfSeq, startPath = props.file?.path ?? '') {
+    if (page.ocrPending || page.ocrRequested) return
+    page.ocrRequested = true
     page.ocrPending = true
     page.error = ''
+    const controller = new AbortController()
+    pdfOcrInflight.set(page.page, controller)
     try {
         const blob = await pdfPreviewRef.value?.pageImageBlob?.(page.page)
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         if (!blob) throw new Error(t('file.pdfTrans.failed'))
         const form = new FormData()
         form.append('page', String(page.page))
         form.append('image', blob, `page-${page.page}.png`)
-        const res = await apiPostForm('/api/fs/pdf-page-text', form, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+        const res = await apiPostForm('/api/fs/pdf-page-text', form, { timeoutMs: TRANSLATE_TIMEOUT_MS, signal: controller.signal })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         const text = String(res?.text ?? '').trim()
         if (!text) {
             page.error = t('file.pdfTrans.noText')
             return
         }
         page.blocks = [{ id: `p${page.page}-0`, text, page: page.page }]
+        page.error = ''
     } catch (e) {
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        if (controller.signal.aborted) return
         appLog.w('FileViewer', 'pdf page recognition failed', e)
         page.error = pdfPageErrorText(e)
     } finally {
-        page.ocrPending = false
+        if (pdfOcrInflight.get(page.page) === controller) pdfOcrInflight.delete(page.page)
+        if (seq === pdfSeq) page.ocrPending = false
     }
 }
 
@@ -763,23 +865,81 @@ function pdfPageErrorText(e) {
     return t('file.pdfTrans.failed')
 }
 
-/** 把页面上的块翻成中文（逐块，翻好的记在 pdfTransMap 里）。 */
-async function translatePdfBlocks(pages) {
-    const blocks = (pages ?? []).flatMap((p) => p.blocks ?? [])
-    for (const block of blocks) {
-        const id = block.id
-        if (pdfTransMap.value[id]) continue
-        pdfTransPending.value = { ...pdfTransPending.value, [id]: true }
-        try {
-            const res = await apiPost('/api/ai/translate', {
-                text: block.text,
-                targetLang: translateLang.value || uiLang(),
-            }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
-            const zh = stripModelPreamble(res?.translation?.text ?? res?.translation ?? '')
-            pdfTransMap.value = { ...pdfTransMap.value, [id]: zh }
-        } catch (e) {
-            appLog.w('FileViewer', 'pdf block translation failed', e)
-        } finally {
+/**
+ * 译文栏要某一块的译文（懒翻译：滚到眼前才要）。
+ *
+ * 去重：已经译好、正在翻、或已在队列里的块不重发；每一块一个 HTTP 请求
+ *（后端只有单段接口），并发上限 PDF_TRANSLATE_CONCURRENCY，其余排队按
+ * 到达顺序发送。切文件 / 关功能 / 重开时通过 AbortController 中止在飞的
+ * 请求，迟到的结果按 seq 丢弃。
+ */
+const PDF_TRANSLATE_CONCURRENCY = 2
+let pdfTranslateActive = 0
+const pdfTranslateQueue = []
+
+function requestPdfBlock(blockOrId) {
+    if (!pdfTransOpen.value) return
+    const id = typeof blockOrId === 'string' ? blockOrId : blockOrId?.id
+    const block = (id && pdfTransBlockById.value[id]) || (typeof blockOrId === 'string' ? null : blockOrId)
+    if (!block || !block.text) return
+    enqueuePdfBlock(block)
+}
+
+/** 译文栏滚到了某页：图片页（还没认过字）这时才去认。 */
+function requestPdfPage(pageNum) {
+    if (!pdfTransOpen.value) return
+    const page = pdfTransPages.value.find((p) => p.page === pageNum)
+    if (!page) return
+    if (page.kind === 'image' && !page.blocks?.length && !page.error && !page.ocrRequested && !page.ocrPending) {
+        void recognizePdfPage(page, pdfSeq, props.file?.path ?? '')
+    }
+}
+
+function enqueuePdfBlock(block) {
+    const id = block.id
+    if (!id) return
+    if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
+    if (pdfTranslateQueue.some((item) => item.id === id)) return
+    // 图片页（整页无块）：先交给认字，认出文字后它自己按块翻。
+    pdfTranslateQueue.push({ id, block })
+    void pumpPdfTranslateQueue()
+}
+
+async function pumpPdfTranslateQueue() {
+    while (pdfTranslateActive < PDF_TRANSLATE_CONCURRENCY && pdfTranslateQueue.length) {
+        const item = pdfTranslateQueue.shift()
+        pdfTranslateActive++
+        void translatePdfBlock(item.id, item.block).finally(() => {
+            pdfTranslateActive--
+            void pumpPdfTranslateQueue()
+        })
+    }
+}
+
+/** 翻一块（已在 pdfTransMap 或 pending 里的不重发）。 */
+async function translatePdfBlock(id, block) {
+    if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
+    const seq = pdfSeq
+    const startPath = props.file?.path ?? ''
+    const targetLang = pdfTargetLang()
+    const controller = new AbortController()
+    pdfTransInflight.set(id, controller)
+    pdfTransPending.value = { ...pdfTransPending.value, [id]: true }
+    try {
+        const res = await apiPost('/api/ai/translate', {
+            text: block.text,
+            targetLang,
+        }, { timeoutMs: TRANSLATE_TIMEOUT_MS, signal: controller.signal })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        const zh = stripModelPreamble(res?.translation?.text ?? res?.translation ?? '')
+        if (!zh) return
+        pdfTransMap.value = { ...pdfTransMap.value, [id]: zh }
+    } catch (e) {
+        if (seq !== pdfSeq || controller.signal.aborted) return
+        appLog.w('FileViewer', 'pdf block translation failed', e)
+    } finally {
+        if (pdfTransInflight.get(id) === controller) pdfTransInflight.delete(id)
+        if (seq === pdfSeq) {
             const next = { ...pdfTransPending.value }
             delete next[id]
             pdfTransPending.value = next
@@ -894,12 +1054,14 @@ watch(() => props.file?.path, () => {
     htmlTranslateRefresh.value = false
     // The PDF translation rail belongs to the file that was open: leaving it
     // up would show the previous document's paragraphs beside a new page.
-    pdfTransOpen.value = false
-    pdfTransPages.value = []
-    pdfTransMap.value = {}
-    pdfTransPending.value = {}
-    pdfTransSelected.value = ''
+    resetPdfTranslation()
     pdfPreviewRef.value?.clearHighlight?.()
+})
+
+// Turning the feature off must fold a rail that is already open (and stop the
+// per-block requests that would now be rejected with 409 anyway).
+watch(pdfTransEnabled, (enabled) => {
+    if (!enabled) resetPdfTranslation()
 })
 
 // HTML preview loads the document through /api/fs/raw/ rather than inlining it
@@ -1486,6 +1648,7 @@ onBeforeUnmount(() => {
     pdfSplitResizeObserver?.disconnect()
     pdfSplitResizeObserver = null
     window.removeEventListener(UI_SCALE_EVENT, onPdfSplitScaleChange)
+    resetPdfTranslation()
     scrollRestore.dispose()
     // The bridge lives in the previewed document; leaving it attached would
     // keep listeners alive on a document nothing can see.

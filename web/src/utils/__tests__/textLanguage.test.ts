@@ -42,6 +42,21 @@ describe('guessTextLang', () => {
     expect(guessTextLang('—— · ——')).toBe('')
   })
 
+  it('does not call code with one stray Han character Chinese', () => {
+    // Share + prose-run gate: a single Han character inside Latin code is not
+    // Chinese prose. Without it a Chinese UI fired 7 translation requests for
+    // "// 获取用户 getUsers".
+    expect(guessTextLang('// err 表 getUsersById return value')).toBe('en')
+    expect(guessTextLang('const x = 1 // 表')).toBe('en')
+  })
+
+  it('still reads a Chinese sentence that quotes English identifiers as Chinese', () => {
+    // 6 Han vs 27 Latin letters (18%) — below the share threshold, but the
+    // contiguous Han run is prose, so it stays Chinese.
+    expect(guessTextLang('用 getUserById 查一下，返回 ProviderRegistry')).toBe('zh')
+    expect(guessTextLang('把这段文字翻译一下')).toBe('zh')
+  })
+
   it('reads Latin characters inside a URL as English (they are letters)', () => {
     // Documented rather than wished away: a URL is Latin characters, so the
     // guess is "en". `translationTargets` still lands on the interface language
@@ -81,6 +96,11 @@ describe('translationTargets', () => {
     // An interface language outside the supported list would be rejected by the
     // server; answer "nothing to do" instead of firing a doomed request.
     expect(translationTargets('hello', 'xx', SUPPORTED)).toEqual([])
+  })
+
+  it('uses the Latin guess for code with an isolated Chinese word (targets the UI language only)', () => {
+    // "already in the UI language" must not be triggered by one Han character.
+    expect(translationTargets('// err 表 getUsersById return value', 'zh', SUPPORTED)).toEqual(['zh'])
   })
 
   it('returns nothing when the only supported language is the interface language', () => {

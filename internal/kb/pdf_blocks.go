@@ -2,6 +2,7 @@ package kb
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -16,7 +17,8 @@ import (
 // Y is the baseline of the block's LAST line, Y2 the top of its first line.
 // The caller converts to screen coordinates (which measure from the top) —
 // keeping the PDF's own convention here means nothing has to be un-flipped
-// twice.
+// twice. The box is in the page's own (unrotated) user space: a page carrying
+// a /Rotate entry is drawn rotated by the viewer, not here.
 type PDFTextBlock struct {
 	// ID is stable for one page's block: "p<page>-<index>". The translation
 	// panel keys its per-block results on it, so it must be unique within a
@@ -35,9 +37,13 @@ type PDFPage struct {
 	Page int `json:"page"`
 	// Kind is "text" when Blocks holds paragraphs, "image" when the page
 	// carries no text at all (the caller then sends the rendered page to a
-	// vision model instead).
+	// vision model instead), or "error" when the page's content could not be
+	// parsed (Broken). An unreadable page is never sent to the vision model:
+	// that would pay for an answer the page's own text already contradicts.
 	Kind   string         `json:"kind"`
 	Blocks []PDFTextBlock `json:"blocks,omitempty"`
+	// Broken says why Kind is "error" — shown to the user under that page.
+	Broken string `json:"broken,omitempty"`
 }
 
 // PDFPagesText extracts paragraph blocks per page, keeping coordinates.
@@ -46,10 +52,14 @@ type PDFPage struct {
 // a whole page to one string for indexing, while a translated reading view
 // needs to point back at "this paragraph, on this page".
 //
-// Malformed pages are skipped rather than failing the document, and the
-// library's panics on broken cross-reference tables are recovered — same
-// policy as extractPDF, for the same reason (an uncaught panic in a goroutine
-// takes the server down).
+// A page whose content fails to parse (the library panics on broken content
+// streams) is reported as Kind "error" with its own Broken reason, NOT as an
+// image page: the two look the same to a caller ("no blocks") but mean
+// different things, and sending an unreadable page to a vision model spends
+// the user's money to get text that was never really missing. A panic outside
+// any single page (the cross-reference table itself) still fails the whole
+// document — same policy as extractPDF, for the same reason (an uncaught panic
+// in a goroutine takes the server down).
 func PDFPagesText(path string) (pages []PDFPage, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -70,36 +80,55 @@ func PDFPagesText(path string) (pages []PDFPage, err error) {
 	}
 	for i := 1; i <= n; i++ {
 		blocks, pageErr := pdfPageBlocks(r, i)
-		if pageErr != nil || len(blocks) == 0 {
-			pages = append(pages, PDFPage{Page: i, Kind: "image"})
-			continue
+		if pageErr != nil {
+			slog.Warn("kb: PDF page content failed to parse", "path", path, "page", i, "err", pageErr)
 		}
-		pages = append(pages, PDFPage{Page: i, Kind: "text", Blocks: blocks})
+		pages = append(pages, pageMarker(i, blocks, pageErr))
 	}
 	return pages, nil
 }
 
 // pdfPageBlocks reads one page's characters, groups them into lines, then
 // groups lines into paragraphs.
+//
+// A panic while reading this page is recovered and returned as an error, which
+// the caller reports as Kind "error". It is NOT reported as "no text": "no
+// text" (nil error, no blocks) is the scanned-page case the caller sends to a
+// vision model, and a broken page is not one.
 func pdfPageBlocks(r *pdf.Reader, pageNum int) (blocks []PDFTextBlock, err error) {
+	return recoverPageBlocks(pageNum, func() ([]PDFTextBlock, error) {
+		p := r.Page(pageNum)
+		if p.V.IsNull() {
+			return nil, nil
+		}
+		chars := p.Content().Text
+		if len(chars) == 0 {
+			return nil, nil
+		}
+		return groupPageBlocks(pageNum, chars), nil
+	})
+}
+
+// recoverPageBlocks runs one page's parse and turns a panic into an error
+// naming the page. Split out so the recover contract is testable without a
+// corrupt PDF (the library's own failure modes are not reliably triggerable).
+func recoverPageBlocks(pageNum int, parse func() ([]PDFTextBlock, error)) (blocks []PDFTextBlock, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			blocks = nil
-			err = fmt.Errorf("PDF page %d parse failed", pageNum)
+			err = fmt.Errorf("PDF page %d parse failed: %v", pageNum, rec)
 		}
 	}()
-	p := r.Page(pageNum)
-	if p.V.IsNull() {
-		return nil, nil
-	}
-	chars := p.Content().Text
-	if len(chars) == 0 {
-		return nil, nil
-	}
+	return parse()
+}
 
+// groupPageBlocks is the pure part of pdfPageBlocks: characters in, paragraph
+// blocks out.
+func groupPageBlocks(pageNum int, chars []pdf.Text) []PDFTextBlock {
+	var blocks []PDFTextBlock
 	lines := groupIntoLines(chars)
 	if len(lines) == 0 {
-		return nil, nil
+		return nil
 	}
 
 	bodySize := dominantSize(lines)
@@ -131,6 +160,11 @@ func pdfPageBlocks(r *pdf.Reader, pageNum int) (blocks []PDFTextBlock, err error
 		if isPageFurniture(text) {
 			continue
 		}
+		// The box must cover the glyphs, not just the baseline-to-top span:
+		// the descenders of g/p/q/y sit ~0.2em BELOW the last baseline.
+		// Without it the highlight clips the bottom of the last line. The top
+		// stays where it was (never raised above the first line's top, which
+		// the real-paper test pins below 800pt).
 		blocks = append(blocks, PDFTextBlock{
 			// The id keys the translation panel's per-block result: it must be
 			// unique in this page and stable for an unchanged file.
@@ -142,7 +176,20 @@ func pdfPageBlocks(r *pdf.Reader, pageNum int) (blocks []PDFTextBlock, err error
 			Y2:   para.yTop,
 		})
 	}
-	return blocks, nil
+	return blocks
+}
+
+// pageMarker builds the PDFPage for one page from a parse result: blocks →
+// text page, parse error → error page (with its reason), no blocks → image
+// page (a scanned page the caller recognises).
+func pageMarker(pageNum int, blocks []PDFTextBlock, pageErr error) PDFPage {
+	if pageErr != nil {
+		return PDFPage{Page: pageNum, Kind: "error", Broken: pageErr.Error()}
+	}
+	if len(blocks) == 0 {
+		return PDFPage{Page: pageNum, Kind: "image"}
+	}
+	return PDFPage{Page: pageNum, Kind: "text", Blocks: blocks}
 }
 
 // line is one baseline's worth of text.
@@ -173,15 +220,38 @@ func groupIntoLines(chars []pdf.Text) []line {
 		tol = 1.2
 	}
 
-	// Sort by baseline (descending = top to bottom), then x.
+	// Sort by baseline (descending = top to bottom), then x, within rows of
+	// height tol.
+	//
+	// The obvious comparator — "same line when |dy| <= tol, else higher y
+	// first" — is NOT a strict weak ordering (y = 0, 0.15, 0.3 with tol = 0.2
+	// gives 0 < 0.15 < 0.3 but 0 > 0.3), so sort.SliceStable's result would be
+	// unspecified and depend on input order. Two steps give a sound ordering:
+	//  1. stable-sort by baseline descending;
+	//  2. group into chains — a new chain starts when the next baseline is
+	//     more than tol below the chain's lowest baseline so far (a line of
+	//     text is a chain of individually-close baselines: a subscript sits
+	//     1.4pt off, a hyphenated fragment may sit on a neighbour) — and
+	//     stable-sort each chain by x.
+	// Chain membership depends only on the set of baselines, never on which
+	// comparator pair the sort happens to ask about.
 	sorted := make([]pdf.Text, len(chars))
 	copy(sorted, chars)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if math.Abs(sorted[i].Y-sorted[j].Y) > tol {
-			return sorted[i].Y > sorted[j].Y
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Y > sorted[j].Y })
+	start := 0
+	for start < len(sorted) {
+		end := start + 1
+		low := sorted[start].Y
+		for end < len(sorted) && low-sorted[end].Y <= tol {
+			low = sorted[end].Y
+			end++
 		}
-		return sorted[i].X < sorted[j].X
-	})
+		if end-start > 1 {
+			chain := sorted[start:end]
+			sort.SliceStable(chain, func(a, b int) bool { return chain[a].X < chain[b].X })
+		}
+		start = end
+	}
 
 	var out []line
 	for _, ch := range sorted {

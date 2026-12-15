@@ -409,6 +409,35 @@ describe('QuoteQuestionBar', () => {
         }, expect.objectContaining({ timeoutMs: expect.any(Number) }))
       })
 
+      it('keeps the languages that succeeded when one of them fails', async () => {
+        mockApiPost.mockImplementation((_url: string, body: { targetLang: string }) =>
+          body.targetLang === 'zh'
+            ? Promise.resolve({ translation: { text: '中文译文' } })
+            : Promise.reject(new Error('429')))
+        const wrapper = mountBar({ quoteData: QUOTE })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
+
+        // 3 targets (zh/ja/ko), one succeeded → one chip and that text; no failure toast.
+        expect(wrapper.findAll('.qq-translation-lang')).toHaveLength(1)
+        expect(wrapper.find('.qq-translation').text()).toContain('中文译文')
+        expect(mockToastShow).not.toHaveBeenCalled()
+      })
+
+      it('tells the user when there is no target language to translate into', async () => {
+        // Server offers only a language the text is already in: the targets
+        // list is empty. Before this it returned silently after the button flash.
+        mockApiGet.mockResolvedValue({ langs: [{ code: 'en', label: 'English' }] })
+        const wrapper = mountBar({ quoteData: QUOTE, locale: 'en' })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
+
+        expect(mockApiPost).not.toHaveBeenCalled()
+        expect(mockToastShow).toHaveBeenCalled()
+      })
+
       it('shows the failure instead of an empty panel when the request fails', async () => {
         mockApiPost.mockRejectedValue(new Error('no summary model'))
         const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })

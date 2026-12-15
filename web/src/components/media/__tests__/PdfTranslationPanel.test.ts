@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { nextTick } from 'vue'
 import PdfTranslationPanel from '../PdfTranslationPanel.vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
@@ -127,6 +128,108 @@ describe('PdfTranslationPanel', () => {
       pages: [{ page: 1, kind: 'image', blocks: [], error: '这一页是图片，需要配置一个能看图的模型。' }],
     })
     expect(failed.find('.pdf-trans-note').text()).toContain('能看图')
+  })
+
+
+  /**
+   * 懒翻译：块进入可视区才向父组件要译文（emit need）。修之前打开 PDF 就把
+   * 整篇所有块串行逐块发给模型（100 段 = 100 次调用）。
+   */
+  describe('lazy translation by visibility', () => {
+    const origIO = globalThis.IntersectionObserver
+    let callbacks: Array<(entries: Array<{ target: Element; isIntersecting: boolean }>) => void>
+    let observed: Element[]
+    let unobserved: Element[]
+
+    afterEach(() => {
+      globalThis.IntersectionObserver = origIO
+    })
+
+    function installIO() {
+      callbacks = []
+      observed = []
+      unobserved = []
+      globalThis.IntersectionObserver = class {
+        constructor(cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+          callbacks.push(cb)
+        }
+        observe(el: Element) { observed.push(el) }
+        unobserve(el: Element) { unobserved.push(el) }
+        disconnect() {}
+      } as unknown as typeof IntersectionObserver
+    }
+
+    function fireVisible(els: Element[]) {
+      for (const cb of callbacks) cb(els.map((target) => ({ target, isIntersecting: true })))
+    }
+
+    async function mountLazy(props = {}) {
+      installIO()
+      const wrapper = mountPanel(props)
+      await nextTick()
+      await nextTick()
+      return wrapper
+    }
+
+    it('observes blocks but requests none until they enter the viewport', async () => {
+      const wrapper = await mountLazy()
+      // 3 块都被观察，但还没进视口 → 一条请求都不发。
+      expect(observed.length).toBeGreaterThanOrEqual(3)
+      expect(callbacks.length).toBeGreaterThan(0)
+      expect(wrapper.emitted('need')).toBeUndefined()
+    })
+
+    it('requests a block exactly once when it becomes visible, and not again while pending', async () => {
+      const wrapper = await mountLazy()
+      const first = wrapper.findAll('.pdf-trans-block')[0].element
+      const second = wrapper.findAll('.pdf-trans-block')[1].element
+
+      fireVisible([first])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0']])
+
+      // 同一块再报一次可见（观察器重发/重渲染）：不重复请求。
+      fireVisible([first])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0']])
+
+      // 正在翻（pending）：即使被重新观察也不发第二次。
+      await wrapper.setProps({ pending: { 'p1-0': true } })
+      await nextTick()
+      fireVisible([first])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0']])
+
+      // 另一块进入视口：单独发一次。
+      fireVisible([second])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0'], ['p1-1']])
+    })
+
+    it('does not request blocks that already have a translation', async () => {
+      const wrapper = await mountLazy({ translations: { 'p1-0': '已译' } })
+      const first = wrapper.findAll('.pdf-trans-block')[0].element
+      fireVisible([first])
+      await nextTick()
+      expect(wrapper.emitted('need')).toBeUndefined()
+    })
+
+    it('forgets old requests when the document is replaced', async () => {
+      const wrapper = await mountLazy()
+      fireVisible([wrapper.findAll('.pdf-trans-block')[0].element])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0']])
+
+      // 换了一篇文档，恰好也有 p1-0：这是新文档的块，要重新请求。
+      await wrapper.setProps({
+        pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'New doc', page: 1 }] }],
+      })
+      await nextTick()
+      await nextTick()
+      fireVisible([wrapper.findAll('.pdf-trans-block')[0].element])
+      await nextTick()
+      expect(wrapper.emitted('need')).toEqual([['p1-0'], ['p1-0']])
+    })
   })
 
   it('renders the recognized text of an image page as a normal block', () => {

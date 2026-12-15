@@ -60,6 +60,37 @@ const CYRILLIC = /[\u0400-\u04ff]/
 const LATIN = /[A-Za-z]/
 
 /**
+ * Minimum share of letters that must be East-Asian (Han/Kana/Hangul) for the
+ * guess to call the text East-Asian: roughly one third, the same 2:1 bar the
+ * Cyrillic branch uses below.
+ *
+ * `guessTextLang` reads this threshold in the comment below.
+ */
+export const EAST_ASIAN_MIN_SHARE = 0.3
+/**
+ * Minimum length of a contiguous Han/Kana run that counts as prose regardless
+ * of the share. Three characters ("翻译一下") is already a phrase; a code
+ * comment's single "用户"/"错误" (2) is not. Latin text never contains such a
+ * run.
+ */
+export const EAST_ASIAN_PROSE_RUN = 3
+
+/** Length of the longest contiguous run of Han/Kana/Hangul characters. */
+function longestEastAsianRun(text: string): number {
+  let best = 0
+  let run = 0
+  for (const ch of text) {
+    if (HAN.test(ch) || KANA.test(ch) || HANGUL.test(ch)) {
+      run++
+      if (run > best) best = run
+    } else {
+      run = 0
+    }
+  }
+  return best
+}
+
+/**
  * guessTextLang returns a coarse language code for `text`, or '' when the text
  * carries no usable signal.
  *
@@ -86,11 +117,33 @@ export function guessTextLang(text: string): GuessedLang {
     else if (LATIN.test(ch)) latin++
   }
 
+  // East-Asian scripts must make up a meaningful SHARE of the letters, not
+  // merely be present: "// err 表 getUsersById return value" is code with one
+  // Chinese word, not Chinese prose. Below the threshold the text counts as
+  // Latin (or nothing) — the old rule turned one Han character into a
+  // 7-language round in a Chinese UI. The threshold mirrors the Cyrillic rule
+  // below (must beat Latin by 2:1).
+  const cisLetters = han + kana + hangul
+  const totalLetters = cisLetters + latin + cyrillic
+  const eastAsianShare = totalLetters > 0 ? cisLetters / totalLetters : 0
+  // A full Chinese/Japanese/Korean sentence is prose even when it quotes a lot
+  // of English identifiers ("用 getUserById 查一下，返回 ProviderRegistry" is 6
+  // Han + 27 Latin ≈ 18%): below the plain share threshold, a run of at least
+  // EAST_ASIAN_PROSE_RUN Han/Kana/Hangul characters still counts as prose —
+  // one or two stray characters in code do not.
+  const proseRun = longestEastAsianRun(src)
+  const eastAsianWins = eastAsianShare >= EAST_ASIAN_MIN_SHARE
+    || proseRun >= EAST_ASIAN_PROSE_RUN
+
   // Japanese is Han + Kana; kana is what separates it from Chinese. A bare Han
   // string is Chinese (the UI's own language), not Japanese.
-  if (kana > 0 && kana + han > 0) return 'ja'
-  if (hangul > 0) return 'ko'
-  if (han > 0) return 'zh'
+  if (eastAsianWins) {
+    if (kana > 0 && kana + han > 0) return 'ja'
+    if (hangul > 0) return 'ko'
+    if (han > 0) return 'zh'
+  }
+  // East-Asian characters below the threshold (and a short run) mean there is
+  // nothing left to classify: the text was essentially Latin (or a number).
   if (cyrillic > latin * 2 && cyrillic > 0) return 'ru'
   if (latin > 0) return 'en'
   return ''
@@ -116,14 +169,16 @@ export function translationTargets(
 ): string[] {
   const ui = (uiLang || '').trim()
   // Never ask the server for a language it does not accept.
-  if (ui && !supported.includes(ui)) return []
+  if (!supported.includes(ui)) return []
 
   const src = guessTextLang(text)
   // Unknown (a number, a URL, an emoji) — translate into the interface language
   // exactly as before; there is no evidence it is already there.
-  if (src === '' || src !== ui) return ui ? [ui] : []
-
-  return supported.filter((code) => code !== ui)
+  // Already in the interface language → the OTHER supported languages, in
+  // display order (the interface language itself would be a no-op). Anything
+  // else (another language, or no signal) → the interface language itself.
+  if (src !== '' && src === ui) return supported.filter((c) => c !== ui)
+  return ui ? [ui] : []
 }
 
 /** Whether a guess reads as an East-Asian script (used by tests and docs). */

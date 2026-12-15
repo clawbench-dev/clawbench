@@ -71,6 +71,15 @@ func ServePDFPageText(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
+	// ParseMultipartForm spills parts above maxMemory to temp files on disk and
+	// net/http never removes them; without this a scanned book leaves one page
+	// image per request in os.TempDir() until reboot.
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+			r.MultipartForm = nil
+		}
+	}()
 	file, _, err := r.FormFile("image")
 	if err != nil {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")

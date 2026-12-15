@@ -137,13 +137,43 @@ describe('TranslateSheet', () => {
     expect(wrapper.find('.qts-text').text()).toBe(`text-${code}`)
   })
 
-  it('shows the failure text and a toast when the request fails', async () => {
+  it('shows the failure text ONCE (in the panel, no toast) when the request fails', async () => {
     mockApiPost.mockRejectedValue(new Error('no summary model'))
     const wrapper = mountSheet()
     await flushPromises()
 
-    expect(mockToastShow).toHaveBeenCalled()
+    // The sheet is on screen: a toast would be the same error a second time.
+    expect(mockToastShow).not.toHaveBeenCalled()
     expect(wrapper.find('.qts-empty').exists()).toBe(true)
+    expect(wrapper.find('.qts-empty').text()).toBe('no summary model')
+  })
+
+  it('keeps the successful languages when some fail (allSettled)', async () => {
+    mockApiPost.mockImplementation((_url: string, body: { targetLang: string }) =>
+      body.targetLang === 'en'
+        ? Promise.resolve({ translation: { text: 'text-en' } })
+        : Promise.reject(new Error('429')))
+    const wrapper = mountSheet({ text: '主分支上构建失败' })
+    await flushPromises()
+
+    expect(wrapper.find('.qts-empty').exists()).toBe(false)
+    // Only the language that succeeded is offered.
+    const buttons = wrapper.findAll('button.qts-lang')
+    expect(buttons).toHaveLength(0) // a single result is shown as a plain label
+    expect(wrapper.find('.qts-text').text()).toBe('text-en')
+    expect(wrapper.text()).toContain('English')
+  })
+
+  it('does not say "translation failed" when there is no target language to translate into', async () => {
+    // Interface language not offered by the server + text already in it →
+    // translationTargets is empty. Nothing is requested and the caption names
+    // the real reason instead of the generic failure.
+    mockApiGet.mockResolvedValue({ langs: [{ code: 'xx', label: 'X' }] })
+    const wrapper = mountSheet({ text: '主分支上构建失败' })
+    await flushPromises()
+
+    expect(mockApiPost).not.toHaveBeenCalled()
+    expect(wrapper.find('.qts-empty').text()).toBe('quoteBar.translateNoTarget')
   })
 
   it('does nothing while closed', async () => {

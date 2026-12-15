@@ -3374,6 +3374,7 @@ export default {
     // arrives, so pressing 翻译 visibly does something).
     translating: '翻译中…',
     translateFailed: '翻译失败，请稍后重试',
+    translateNoTarget: '没有可翻译成的目标语言',
     // 检查元素模式：指针永远落在最里层元素上，引用整张卡片的外壳需要往上选。
     selectParent: '选父级',
     // 次级手势（issue #560）：轻点直接进当前对话；长按才弹会话选择器，
