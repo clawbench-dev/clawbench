@@ -85,13 +85,16 @@
                  says the same thing (same convention as the file viewer's
                  preview toggle). Round 2 note: it used to show the mode you
                  would switch TO — a lone icon has no label to contradict it,
-                 so a reader takes it for the current state. -->
+                 so a reader takes it for the current state.
+                 No `aria-pressed`: this is a two-state cycle, not an on/off
+                 switch — "pressed" would announce the tree view as "enabled"
+                 and the flat list as "disabled". The accessible name says
+                 what pressing it does ("切换到…"), the glyph says what is on. -->
             <button
               type="button"
               class="ghs-view-btn"
-              :aria-pressed="isTreeView"
-              :title="isTreeView ? t('git.history.treeView') : t('git.history.listView')"
-              :aria-label="isTreeView ? t('git.history.treeView') : t('git.history.listView')"
+              :title="isTreeView ? t('git.history.switchToListView') : t('git.history.switchToTreeView')"
+              :aria-label="isTreeView ? t('git.history.switchToListView') : t('git.history.switchToTreeView')"
               :data-view="fileViewMode"
               @click.stop="toggleFileViewMode"
             >

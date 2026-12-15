@@ -4229,11 +4229,16 @@ function scrollSelectedIntoView(path) {
    the listing would size to its own content and push the search dock below
    the visible area (the pane clips with `overflow: hidden`). Making the pane a
    definite-height column is what lets the listing scroll and keeps the dock
-   pinned under it — the same arrangement as when the pane is stacked. */
-.fm-split.fm-split--columns > :deep(.split-view__left) {
+   pinned under it — the same arrangement as when the pane is stacked.
+   The right pane gets the same treatment: it hosts the preview (file or
+   directory grid), which relies on `flex: 1; min-height: 0` to scroll inside
+   a definite-height column instead of growing past the viewport. */
+.fm-split.fm-split--columns > :deep(.split-view__left),
+.fm-split.fm-split--columns > :deep(.split-view__right) {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* ── File manager specific ── */

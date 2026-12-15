@@ -3,6 +3,22 @@ import { extractBlocks, computeMarkdownDiff, computeCharDiff, offscreenExtractBl
 import { onTabSwitch, resetTabDrawerState } from '@/composables/useTabDrawer'
 import { _setWideScreenForTest, resetWideScreenState } from '@/composables/useWideScreenLayout'
 
+// Tripwire around `diff.diffArrays`: every call is forwarded to the real
+// implementation; the spy only records how many whole-file diffs ran.
+const diffCalls = vi.hoisted(() => ({ fullFile: 0 }))
+vi.mock('diff', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('diff')>()
+  return {
+    ...actual,
+    diffArrays: (a: any, b: any, opts?: any) => {
+      if (Array.isArray(a) && Array.isArray(b) && a.length === 600 && b.length === 600) {
+        diffCalls.fullFile++
+      }
+      return actual.diffArrays(a, b, opts)
+    },
+  }
+})
+
 // Mock globals for renderMarkdown
 vi.mock('@/utils/globals', () => ({
   marked: {
@@ -783,9 +799,9 @@ describe('computeCodeDiffMarkers', () => {
     //
     // The observable contract is that marker count does NOT drive the amount of
     // full-file diffing. A 600-line file where every third line changed yields
-    // ~200 markers; the old code did 200 full diffs (~7 s), the fixed code does
-    // one. Assert on time with a generous bound so the test pins the algorithm
-    // (O(1) diffs) rather than the machine's speed.
+    // ~200 markers; the old code did 200 full diffs, the fixed code does one.
+    // The call count is the contract — a wall-clock bound just measures the
+    // machine (and flakes on a loaded CI runner).
     const n = 600
     const oldLines = Array.from({ length: n }, (_, i) => `line ${i + 1} original content`)
     const newLines = oldLines.map((l, i) => (i % 3 === 0 ? `NEW ${i} ${l}` : l))
@@ -801,12 +817,15 @@ describe('computeCodeDiffMarkers', () => {
         .filter((p): p is [number, number] => p !== null),
     }
 
-    const started = performance.now()
+    // Count real whole-file diffs: a diffArrays call over the full line arrays
+    // (the per-marker path would call it once per marker with a small slice).
+    diffCalls.fullFile = 0
     const markers = computeCodeDiffMarkers(lineDiff, oldContent, newContent)
-    const elapsed = performance.now() - started
 
-    expect(markers.length).toBeGreaterThan(100)
-    expect(elapsed, `${markers.length} markers took ${elapsed.toFixed(0)} ms`).toBeLessThan(1000)
+    // ~200 markers each carry a context window, i.e. a diffLines slice of the
+    // one shared full-file diff; none of them may trigger another full diff.
+    expect(markers.length).toBe(200)
+    expect(diffCalls.fullFile).toBe(1)
   })
 
   it('reuses one whole-file diff, so marker diffLines are still correct', () => {

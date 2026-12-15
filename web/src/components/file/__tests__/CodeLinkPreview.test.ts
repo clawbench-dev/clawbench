@@ -2737,6 +2737,63 @@ describe('CodeLinkPreview.vue — Markdown rendered document view', () => {
     wrapper.unmount()
   })
 
+  it('reloads once for a refresh of its own file, and ignores other files', async () => {
+    const { refreshTick, tickRefreshAnnouncement } = await import('@/composables/useFileRefresh.ts')
+    const targetPath = 'public/index.html'
+    const announce = (path: string, contentChanged: boolean) => {
+      tickRefreshAnnouncement.value = { path, contentChanged }
+      refreshTick.value += 1
+    }
+    const fileContent = ref<any>({
+      content: '<html><body>v1</body></html>',
+      name: 'index.html',
+      path: targetPath,
+      supported: true,
+      size: 30,
+    })
+    const preview = createMockPreviewController({
+      target: ref(makeHtmlTarget({ filePath: targetPath })),
+      isHtml: ref(true),
+      canRenderDocument: ref(true),
+      effectiveRenderMode: ref('rendered'),
+      fileContent,
+    })
+    const wrapper = mount(CodeLinkPreview, {
+      props: { preview },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const srcOf = () => {
+      const el = document.querySelector('iframe.html-preview-iframe') as HTMLIFrameElement
+      return el.getAttribute('src') || el.getAttribute('srcdoc') || ''
+    }
+
+    // Bytes changed: the content watcher already reloaded — the tick must not
+    // reload a second time.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
+    await flushPromises()
+    const afterContent = srcOf()
+    announce(targetPath, true)
+    await flushPromises()
+    expect(srcOf(), 'content-changed refresh must not reload twice').toBe(afterContent)
+
+    // No-op refresh: same bytes, the tick is the only signal → reload once.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
+    await flushPromises()
+    announce(targetPath, false)
+    await flushPromises()
+    expect(srcOf()).not.toBe(afterContent)
+
+    // Another file's refresh leaves this card alone.
+    const afterOwn = srcOf()
+    announce('public/other.html', false)
+    await flushPromises()
+    expect(srcOf()).toBe(afterOwn)
+
+    wrapper.unmount()
+  })
+
   it('falls back to srcdoc for an external (absolute-path) HTML file', async () => {
     const preview = createMockPreviewController({
       target: ref(makeHtmlTarget({ filePath: '/tmp/external/index.html' })),

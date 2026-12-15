@@ -3551,12 +3551,6 @@ onUnmounted(() => {
   color: inherit;
 }
 
-/* "×1" only: one failure stays a single compact unit, so the glyph and the
-   count read as one badge instead of two. */
-.tool-group-verdict .verdict-x-one {
-  margin-left: 0;
-}
-
 /* The × belongs to the verdict's colour, just a step back from the number. */
 .tool-group-verdict .verdict-x {
   font-size: var(--font-size-2xs, 10px);
@@ -3565,6 +3559,13 @@ onUnmounted(() => {
   opacity: 0.8;
   margin-left: calc(1 * var(--dp));
   transform: translateY(calc(0.4 * var(--dp)));
+}
+
+/* "×1" only: one failure stays a single compact unit, so the glyph and the
+   count read as one badge instead of two. Must follow `.verdict-x` — same
+   specificity, so source order decides the cascade. */
+.tool-group-verdict .verdict-x.verdict-x-one {
+  margin-left: 0;
 }
 
 .chat-tool-group-strip .tool-group-failed {

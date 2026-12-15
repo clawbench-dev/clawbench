@@ -78,15 +78,24 @@ vi.mock('@/utils/appLog.ts', () => ({
 // block: that resolves to a second copy of Vue, and its refs are invisible to
 // the component's `watch` (verified — the external watcher never fired either).
 // The factory therefore reads the ref through a getter that resolves lazily.
-const refreshTickHolder = vi.hoisted(() => ({ tick: null as any }))
+const refreshTickHolder = vi.hoisted(() => ({ tick: null as any, announcement: null as any }))
 vi.mock('@/composables/useFileRefresh.ts', () => ({
   get refreshTick() { return refreshTickHolder.tick },
+  readTickAnnouncement: () => refreshTickHolder.announcement.value,
 }))
 vi.mock('@/composables/useFileRefresh', () => ({
   get refreshTick() { return refreshTickHolder.tick },
+  readTickAnnouncement: () => refreshTickHolder.announcement.value,
 }))
 refreshTickHolder.tick = ref(0)
+refreshTickHolder.announcement = ref({ path: '', contentChanged: false })
 const refreshTick = refreshTickHolder.tick
+const refreshAnnouncement = refreshTickHolder.announcement
+/** Same order as the real refreshCurrentFile: announcement first, then tick. */
+function announceRefresh(path: string, contentChanged = false) {
+  refreshAnnouncement.value = { path, contentChanged }
+  refreshTick.value += 1
+}
 
 // Mock vue-office components (they require DOM + heavy deps)
 vi.mock('@vue-office/docx', () => ({
@@ -128,10 +137,19 @@ const stubs = {
   ExcelTableBody: {
     name: 'ExcelTableBody',
     props: ['src', 'activeSheet'],
-    emits: ['sheets', 'update:activeSheet'],
+    emits: ['sheets', 'update:activeSheet', 'update:error'],
     template: '<div class="mock-excel-table"></div>',
     mounted() {
       this.$emit('sheets', ['销售', '备注'])
+      // Table parse failure: the real body reports it so OfficePreview can
+      // mark `has-error` (the library scrollbars left behind must be hidden).
+      // Like the real body: it reports the failure once its fetch/parse
+      // rejects (and re-reports '' when a retry starts).
+      this.$watch(
+        () => this.src,
+        (src: string) => this.$emit('update:error', String(src).includes('bad-table') ? 'Corrupted zip' : ''),
+        { immediate: true },
+      )
     },
   },
 }
@@ -142,6 +160,7 @@ describe('OfficePreview', () => {
     roCallbacks = []
     pendingRafs = []
     refreshTick.value = 0
+    refreshAnnouncement.value = { path: '', contentChanged: false }
   })
 
   function mountOffice(props = {}) {
@@ -459,10 +478,52 @@ describe('OfficePreview', () => {
       const stamp = () => (wrapper.vm as any).mediaTimestamp
       const before = stamp()
 
-      refreshTick.value += 1
+      announceRefresh('deck.pptx')
       await nextTick()
 
       expect(stamp()).not.toBe(before)
+      wrapper.unmount()
+    })
+
+    it('ignores a refresh of another file', async () => {
+      const wrapper = mountOffice({ file: { name: 'deck.pptx', path: 'deck.pptx', isOffice: true } })
+      const stamp = () => (wrapper.vm as any).mediaTimestamp
+      const before = stamp()
+
+      announceRefresh('elsewhere.pptx')
+      await nextTick()
+
+      expect(stamp()).toBe(before)
+      wrapper.unmount()
+    })
+
+    it('does not reload twice when the refresh changed the bytes (URL already changed)', async () => {
+      const wrapper = mountOffice({ file: { name: 'deck.pptx', path: 'deck.pptx', isOffice: true } })
+      const stamp = () => (wrapper.vm as any).mediaTimestamp
+      const before = stamp()
+
+      announceRefresh('deck.pptx', true)
+      await nextTick()
+
+      expect(stamp()).toBe(before)
+      wrapper.unmount()
+    })
+
+    it('keeps the cache-buster monotonic when two reloads land in the same millisecond', async () => {
+      const wrapper = mountOffice({ file: { name: 'deck.pptx', path: 'deck.pptx', isOffice: true } })
+      const vm = wrapper.vm as any
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+      try {
+        const first = vm.mediaTimestamp
+        vm.reload()
+        const second = vm.mediaTimestamp
+        vm.reload()
+        const third = vm.mediaTimestamp
+        expect(second).toBeGreaterThan(first)
+        expect(third).toBeGreaterThan(second)
+      } finally {
+        now.mockRestore()
+      }
       wrapper.unmount()
     })
 
@@ -472,7 +533,7 @@ describe('OfficePreview', () => {
       await nextTick()
       expect(wrapper.find('.office-error-overlay').exists()).toBe(true)
 
-      refreshTick.value += 1
+      announceRefresh('test/office/report.docx')
       await nextTick()
 
       expect(wrapper.find('.office-error-overlay').exists()).toBe(false)
@@ -488,6 +549,16 @@ describe('OfficePreview', () => {
       expect(refreshTick.value).toBe(before)
       wrapper.unmount()
     })
+  })
+
+  it('marks the body as errored when the table view fails to parse', async () => {
+    const wrapper = mountOffice({
+      file: { name: 'broken.xlsx', path: 'bad-table.xlsx', isOffice: true },
+    })
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('.office-preview-body').classes()).toContain('has-error')
+    wrapper.unmount()
   })
 
   it('logs mount and unmount lifecycle', async () => {

@@ -159,6 +159,7 @@ import {
   refreshCurrentFile,
   isRefreshing,
   refreshTick,
+  readTickAnnouncement,
   flashRanges,
   flashType,
   markFileSaved,
@@ -368,6 +369,56 @@ describe('useFileRefresh deduplication', () => {
       await second
 
       expect(refreshTick.value, 'both completed passes must announce').toBe(before + 2)
+      globalThis.fetch = originalFetch
+    })
+
+    it('reports contentChanged=false for a no-op refresh and true when the bytes changed', async () => {
+      // URL-rendered previews reload off their own content watcher when bytes
+      // change; the announcement tells them whether the tick is their only
+      // remaining signal (no-op refresh) or a duplicate (content already
+      // reloaded them).
+      store.state.currentFile = { name: 'a.html', path: 'a.html', content: '<h1>x</h1>' }
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ content: '<h1>x</h1>' }),
+      })
+      store.selectFile.mockImplementation(async () => {
+        store.state.currentFile = { ...store.state.currentFile!, content: '<h1>x</h1>' }
+        return true
+      })
+      await refreshCurrentFile()
+      expect(readTickAnnouncement()).toEqual({ path: 'a.html', contentChanged: false })
+
+      store.state.currentFile = { name: 'a.html', path: 'a.html', content: '<h1>x</h1>' }
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ content: '<h1>changed</h1>' }),
+      })
+      store.selectFile.mockImplementation(async () => {
+        store.state.currentFile = { ...store.state.currentFile!, content: '<h1>changed</h1>' }
+        return true
+      })
+      await refreshCurrentFile()
+      expect(readTickAnnouncement()).toEqual({ path: 'a.html', contentChanged: true })
+
+      // The announcement is written before the tick, so a tick watcher reads
+      // the one that belongs to it.
+      let seen: ReturnType<typeof readTickAnnouncement> | null = null
+      const unwatch = watch(refreshTick, () => { seen = readTickAnnouncement() })
+      store.state.currentFile = { name: 'a.html', path: 'a.html', content: '<h1>changed</h1>' }
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ content: '<h1>again</h1>' }),
+      })
+      store.selectFile.mockImplementation(async () => {
+        store.state.currentFile = { ...store.state.currentFile!, content: '<h1>again</h1>' }
+        return true
+      })
+      await refreshCurrentFile()
+      await nextTick()
+      expect(seen).toEqual({ path: 'a.html', contentChanged: true })
+      unwatch()
       globalThis.fetch = originalFetch
     })
   })

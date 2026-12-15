@@ -506,11 +506,14 @@ describe('GitHistoryContent — files view rendering', () => {
     // and the header has no other segmented control, so a pair read as an
     // odd one out. The glyph shows the mode you are IN (a lone icon has no
     // label to contradict it, so "what you would get" reads as "what you
-    // have"), and `aria-pressed` says the same to assistive tech.
+    // have"). The accessible name says what pressing does ("switch to …");
+    // there is no `aria-pressed` — this is a two-state cycle, not an on/off
+    // switch, so "pressed" would call the flat list "disabled".
     expect(wrapper.findAll('.ghs-view-btn').length).toBe(1)
     expect(toggle.attributes('data-view')).toBe('tree')
-    expect(toggle.attributes('title')).toBe('git.history.treeView')
-    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(toggle.attributes('title')).toBe('git.history.switchToListView')
+    expect(toggle.attributes('aria-label')).toBe('git.history.switchToListView')
+    expect(toggle.attributes('aria-pressed')).toBeUndefined()
     // Tree mode folds shared directories.
     expect(wrapper.find('.gft-dir').exists()).toBe(true)
     wrapper.unmount()
@@ -530,10 +533,11 @@ describe('GitHistoryContent — files view rendering', () => {
     // second line instead of folding it into tree nodes.
     expect(row.find('.git-file-name').text()).toBe('foo.ts')
     expect(row.find('.git-file-dir').text()).toBe('web/src')
-    // The button now names the mode that is on screen.
+    // The glyph names the mode that is on screen; the label names the switch.
     expect(wrapper.find('.ghs-view-btn').attributes('data-view')).toBe('list')
-    expect(wrapper.find('.ghs-view-btn').attributes('title')).toBe('git.history.listView')
-    expect(wrapper.find('.ghs-view-btn').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('.ghs-view-btn').attributes('title')).toBe('git.history.switchToTreeView')
+    expect(wrapper.find('.ghs-view-btn').attributes('aria-label')).toBe('git.history.switchToTreeView')
+    expect(wrapper.find('.ghs-view-btn').attributes('aria-pressed')).toBeUndefined()
     wrapper.unmount()
   })
 

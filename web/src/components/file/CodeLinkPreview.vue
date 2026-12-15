@@ -564,7 +564,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick, i
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronUp, Download, Pin, X } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
-import { refreshTick } from '@/composables/useFileRefresh.ts'
+import { refreshTick, readTickAnnouncement } from '@/composables/useFileRefresh.ts'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import CodePreviewToolbar from '@/components/file/CodePreviewToolbar.vue'
 import CodePreviewBody from '@/components/file/CodePreviewBody.vue'
@@ -906,6 +906,11 @@ watch(isRenderedView, (rendered) => {
 // navigation) stayed identical and the card looked frozen. Monotonic rather than
 // `Date.now()` so two refreshes in one millisecond still differ.
 watch(refreshTick, () => {
+  // A refresh that rewrote the content already reloaded this preview through
+  // the watcher above; another file's refresh must not touch it.
+  const announcement = readTickAnnouncement()
+  if (announcement.contentChanged) return
+  if (announcement.path !== (props.preview.target.value?.filePath || '')) return
   if (isHtmlView.value) htmlPreviewTimestamp.value += 1
 })
 
