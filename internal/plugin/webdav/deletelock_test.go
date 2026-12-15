@@ -4,11 +4,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"clawbench/internal/model"
 )
+
+var testPathSeq atomic.Int64
 
 const lockBody = `<?xml version="1.0" encoding="utf-8" ?>
 <D:lockinfo xmlns:D="DAV:">
@@ -37,8 +41,9 @@ func TestHandler_DeleteReleasesLockSoPutSucceeds(t *testing.T) {
 	cfg.ReadOnly = false
 	setConfig(t, cfg)
 
-	const target = "/dav/win/real.bin"
 	mkdir(t, root+"/win")
+	// 锁表是进程级的，并发跑包内其它测试也不能撞同名路径。
+	target := "/dav/win/real-" + strconv.FormatInt(testPathSeq.Add(1), 10) + ".bin"
 	if rec := davReq(t, http.MethodPut, target, strings.NewReader(""), nil); rec.Code != http.StatusCreated {
 		t.Fatalf("PUT empty: got %d", rec.Code)
 	}
@@ -61,27 +66,28 @@ func TestHandler_DeleteOnlyReleasesLocksUnderDeletedPath(t *testing.T) {
 	cfg.ReadOnly = false
 	setConfig(t, cfg)
 
-	mkdir(t, root+"/d/sub")
-	for _, p := range []string{"/dav/d/file.txt", "/dav/d/other.txt", "/dav/d/sub/deep.txt"} {
+	dir := "d-" + strconv.FormatInt(testPathSeq.Add(1), 10)
+	mkdir(t, root+"/"+dir+"/sub")
+	for _, p := range []string{"/dav/" + dir + "/file.txt", "/dav/" + dir + "/other.txt", "/dav/" + dir + "/sub/deep.txt"} {
 		davReq(t, http.MethodPut, p, strings.NewReader("x"), nil)
 	}
-	rec := davReq(t, "LOCK", "/dav/d/file.txt", strings.NewReader(lockBody), nil)
+	rec := davReq(t, "LOCK", "/dav/"+dir+"/file.txt", strings.NewReader(lockBody), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("LOCK file: got %d", rec.Code)
 	}
-	for _, p := range []string{"/dav/d/other.txt", "/dav/d/sub/deep.txt"} {
+	for _, p := range []string{"/dav/" + dir + "/other.txt", "/dav/" + dir + "/sub/deep.txt"} {
 		if r := davReq(t, "LOCK", p, strings.NewReader(lockBody), nil); r.Code != http.StatusOK {
 			t.Fatalf("LOCK %s: got %d", p, r.Code)
 		}
 	}
 
-	if rec := davReq(t, http.MethodDelete, "/dav/d/file.txt", nil, map[string]string{"If": "(<" + lockToken(rec) + ">)"}); rec.Code != http.StatusNoContent {
+	if rec := davReq(t, http.MethodDelete, "/dav/"+dir+"/file.txt", nil, map[string]string{"If": "(<" + lockToken(rec) + ">)"}); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE: got %d", rec.Code)
 	}
-	if rec := davReq(t, http.MethodPut, "/dav/d/file.txt", strings.NewReader("y"), nil); rec.Code >= 400 {
+	if rec := davReq(t, http.MethodPut, "/dav/"+dir+"/file.txt", strings.NewReader("y"), nil); rec.Code >= 400 {
 		t.Fatalf("PUT deleted path: got %d, lock should be gone", rec.Code)
 	}
-	for _, p := range []string{"/dav/d/other.txt", "/dav/d/sub/deep.txt"} {
+	for _, p := range []string{"/dav/" + dir + "/other.txt", "/dav/" + dir + "/sub/deep.txt"} {
 		if rec := davReq(t, http.MethodPut, p, strings.NewReader("y"), nil); rec.Code != http.StatusLocked {
 			t.Fatalf("PUT %s: got %d, want 423 (sibling lock must stay)", p, rec.Code)
 		}
@@ -95,7 +101,7 @@ func TestHandler_FailedDeleteKeepsLock(t *testing.T) {
 	cfg.ReadOnly = false
 	setConfig(t, cfg)
 
-	const target = "/dav/held.txt"
+	target := "/dav/held-" + strconv.FormatInt(testPathSeq.Add(1), 10) + ".txt"
 	davReq(t, http.MethodPut, target, strings.NewReader("x"), nil)
 	rec := davReq(t, "LOCK", target, strings.NewReader(lockBody), nil)
 	if rec.Code != http.StatusOK {
