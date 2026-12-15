@@ -350,3 +350,40 @@ test('没有注入 id 时回退到地址栏（直接打开 /ui/ 的场景）', a
   await tick()
   assert.equal(fetched[0].url, '/api/apps/demo/api/todos')
 })
+
+test('openWorkflow 只把流程 id 交给宿主，不发请求', () => {
+  const got = []
+  const { api, fetched } = setup({
+    host: {
+      dataChanged: () => {},
+      injectChat: () => {},
+      dragItem: () => {},
+      dragItemEnd: () => {},
+      openWorkflow: (p) => got.push(p),
+    },
+  })
+
+  api.openWorkflow('weekly-report')
+  api.openWorkflow({ workflow: 'app.demo.weekly-report' })
+
+  assert.equal(JSON.stringify(got[0]), JSON.stringify({ workflow: 'weekly-report' }))
+  assert.equal(JSON.stringify(got[1]), JSON.stringify({ workflow: 'app.demo.weekly-report' }))
+  assert.equal(fetched.length, 0)
+})
+
+test('openWorkflow 没有流程 id 时不惊动宿主', () => {
+  const got = []
+  const { api } = setup({
+    host: {
+      dataChanged: () => {},
+      injectChat: () => {},
+      dragItem: () => {},
+      dragItemEnd: () => {},
+      openWorkflow: (p) => got.push(p),
+    },
+  })
+  api.openWorkflow('')
+  api.openWorkflow({})
+  api.openWorkflow(undefined)
+  assert.equal(got.length, 0)
+})

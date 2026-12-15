@@ -109,6 +109,10 @@ const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
 const readonly = ref(false)
+/** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
+const appOwned = ref(false)
+/** 编辑相关的锁定：运行中只读 或 来自应用。 */
+const locked = computed(() => readonly.value || appOwned.value)
 /** True while the in-place edits are programmatic (load / discard), so the
  *  deep watcher does not mark a freshly loaded graph as unsaved. */
 let suppressDirty = false
@@ -200,6 +204,7 @@ async function load() {
     const detail = await getWorkflow(props.workflowId)
     name.value = detail.name
     description.value = detail.description
+    appOwned.value = !!detail.sourceApp
     const flow = graphToFlow(detail.graph)
     suppressDirty = true
     nodes.value = flow.nodes
@@ -284,12 +289,12 @@ watch(
 )
 
 function markDirty() {
-  if (!suppressDirty && !readonly.value) dirty.value = true
+  if (!suppressDirty && !locked.value) dirty.value = true
 }
 
 // ── Node / edge operations ──
 function addNode(type: NodeType) {
-  if (readonly.value) return
+  if (locked.value) return
   const pos = screenToFlowCoordinate({ x: hostWidth() / 2, y: hostHeight() / 2 })
   const agentCount = currentGraph.value.nodes.filter((n) => n.type === 'agent').length
   const scriptCount = currentGraph.value.nodes.filter((n) => n.type === 'script').length
@@ -302,7 +307,7 @@ function addNode(type: NodeType) {
 }
 
 function onConnect(conn: Connection) {
-  if (readonly.value || !conn.source || !conn.target) return
+  if (locked.value || !conn.source || !conn.target) return
   const id = newEdgeId()
   const edge: Edge = {
     id,
@@ -343,7 +348,7 @@ const confirmDeleteText = computed(() =>
 )
 
 function deleteSelected() {
-  if (readonly.value) return
+  if (locked.value) return
   if (!selectedNodeId.value && !selectedEdgeId.value) return
   confirmDeleteOpen.value = true
 }
@@ -361,7 +366,7 @@ function confirmDelete() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (readonly.value) return
+  if (locked.value) return
   const tag = (e.target as HTMLElement)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
   if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedNodeId.value || selectedEdgeId.value)) {
@@ -473,7 +478,7 @@ function locateIssue(issue: CheckIssue) {
 
 // ── Save / run ──
 async function save(): Promise<boolean> {
-  if (saving.value) return false
+  if (saving.value || locked.value) return false
   saving.value = true
   try {
     await saveWorkflow(props.workflowId, {
@@ -534,7 +539,7 @@ async function startRunFromCanvas() {
 const leaveDialogOpen = ref(false)
 
 function requestBack() {
-  if (dirty.value && !readonly.value) {
+  if (dirty.value && !locked.value) {
     leaveDialogOpen.value = true
     return
   }
@@ -576,20 +581,21 @@ function onDrop(e: DragEvent) {
       <input
         v-model="name"
         class="wf-name-input"
-        :disabled="readonly"
+        :disabled="locked"
         :placeholder="t('workflow.list.namePlaceholder')"
       />
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')"></span>
 
       <div class="wf-header-actions">
         <span v-if="readonly" class="wf-run-banner">{{ t('workflow.canvas.runReadonly') }}</span>
-        <template v-else>
+        <span v-else-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+        <template v-if="!readonly">
           <button ref="checkBtn" class="wf-btn" data-action="workflow-check" :disabled="saving" @click="toggleIssues">
             <ListChecks :size="13" />
             <span>{{ t('workflow.check.button') }}</span>
             <span v-if="issueCount" class="wf-badge-count">{{ issueCount }}</span>
           </button>
-          <button class="wf-btn" data-action="workflow-save" :disabled="saving || !dirty" @click="save">
+          <button v-if="!appOwned" class="wf-btn" data-action="workflow-save" :disabled="saving || !dirty" @click="save">
             <Save :size="13" />
             <span>{{ saving ? t('workflow.canvas.saving') : t('common.save') }}</span>
           </button>
@@ -615,7 +621,7 @@ function onDrop(e: DragEvent) {
     </div>
 
     <div v-else class="wf-canvas-body">
-      <NodePalette :readonly="readonly" @add="addNode" />
+      <NodePalette :readonly="locked" @add="addNode" />
 
       <div ref="hostEl" class="wf-vueflow-host" @drop="onDrop" @dragover.prevent>
         <VueFlow
@@ -623,8 +629,8 @@ function onDrop(e: DragEvent) {
           v-model:edges="edges"
           :node-types="nodeTypes"
           :edge-types="edgeTypes"
-          :nodes-draggable="!readonly"
-          :nodes-connectable="!readonly"
+          :nodes-draggable="!locked"
+          :nodes-connectable="!locked"
           :edges-updatable="false"
           :elements-selectable="true"
           :delete-key-code="null"
@@ -666,7 +672,7 @@ function onDrop(e: DragEvent) {
           :from-name="nodeName(selectedEdge.from)"
           :to-name="nodeName(selectedEdge.to)"
           :is-back-edge="isBackEdge(selectedEdge)"
-          :readonly="readonly"
+          :readonly="locked"
           @delete="deleteSelected"
         />
         <NodeInspector
@@ -674,7 +680,7 @@ function onDrop(e: DragEvent) {
           :node="selectedNodeData"
           :upstream-agents="upstreamAgents"
           :prev-nodes="prevNodes"
-          :readonly="readonly"
+          :readonly="locked"
           @delete="deleteSelected"
         />
         <div v-else class="wf-inspector-empty">{{ t('workflow.canvas.selectHint') }}</div>

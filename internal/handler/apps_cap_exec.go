@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
+	"clawbench/internal/plugin/workflow"
 	"clawbench/internal/service"
 )
 
@@ -51,6 +52,8 @@ func execAppSelf(c *appCall) error {
 		// 这个应用自己的专家。页面据此渲染专家卡片，不用把名字写死；
 		// 只给摘要，不给提示词。停用的不出现。
 		"agents": appagents.SummariesFor(c.Manifest),
+		// 这个应用自带的流程（只读）：页面可以列出来、点开去运行。
+		"workflows": workflow.SummariesFor(c.Manifest),
 	})
 	return nil
 }

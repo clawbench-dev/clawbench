@@ -244,6 +244,7 @@ const emit = defineEmits<{
   (e: 'open-chat', payload: { appId: string; agent: string; text: string }): void
   /** 应用请求用平台的文件查看器打开一个文件。 */
   (e: 'open-file', payload: { path: string }): void
+  (e: 'open-workflow', payload: { appId: string; workflow: string }): void
 }>()
 
 const { t, locale } = useI18n()
@@ -475,6 +476,12 @@ function buildHostBridge(appId: string): Record<string, unknown> {
       setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(payload?.item), appId))
     },
     dragItemEnd: () => setPendingItemDrag(null),
+    // 应用页面请求打开它自带的某个流程（只读画布）。归属校验在 App.vue。
+    openWorkflow: (payload: { workflow?: string }) => {
+      const workflow = typeof payload?.workflow === 'string' ? payload.workflow : ''
+      if (!workflow) return
+      emit('open-workflow', { appId, workflow })
+    },
     // 应用请求"用平台查看器打开这个文件"。
     //
     // 与 openChat 同一条路子：真正能打开什么由主界面决定（它持有项目路径、

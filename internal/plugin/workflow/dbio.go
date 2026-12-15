@@ -35,7 +35,14 @@ var dbHooks = struct {
 }{}
 
 func init() {
-	dbHooks.read = func() dbReader { return store.ReadDB() }
+	dbHooks.read = func() dbReader {
+		// store 的读池是 *sql.DB 包成的接口：没初始化时返回的是「非 nil 接口 +
+		// nil 指针」，直接调会 panic。没就绪就返回 nil，让 dbReady 能判断。
+		if !store.ReadDBReady() {
+			return nil
+		}
+		return store.ReadDB()
+	}
 	dbHooks.write = func() dbWriter { return storeWriteAdapter{} }
 }
 
@@ -47,6 +54,10 @@ func (storeWriteAdapter) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func readDB() dbReader { return dbHooks.read() }
+
+// dbReady 报告数据库访问是否已经就绪。单测里 handler 可能没装库（store 未初始化），
+// 这时读库会拿到 nil 接口，调用方据此跳过而不是 panic。
+func dbReady() bool { return readDB() != nil }
 func writeExec(q string, args ...any) (sql.Result, error) {
 	return dbHooks.write().Exec(q, args...)
 }

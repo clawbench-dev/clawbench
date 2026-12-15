@@ -388,6 +388,7 @@
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
                     @open-chat="onHostAppOpenChat"
+                    @open-workflow="onHostAppOpenWorkflow"
                     @open-file="onHostAppOpenFile"
                     @runtime-changed="loadHostApps"
                   />
@@ -1573,6 +1574,26 @@ async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text
  * 不存在，再取内容、开查看器。source 传 `app` 让导航层记下"从哪个页签跳来的"，
  * 查看器里的返回按钮因此能回到应用，而不是掉到文件管理器。
  */
+/**
+ * 应用页面请求打开它自带的某个流程。
+ *
+ * 归属校验：只认这个应用清单里声明的流程（清单 key 或平台流程 id），避免一个
+ * 应用把用户带到任意流程上。打开的是流程页签里的只读画布（可以直接运行）。
+ */
+function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | null): void {
+  const appId = typeof payload?.appId === 'string' ? payload.appId : ''
+  const ref = typeof payload?.workflow === 'string' ? payload.workflow : ''
+  if (!appId || !ref) return
+  const app = hostApps.value.find((a) => a.id === appId)
+  const wf = app?.workflows?.find((w) => w.id === ref || w.workflowId === ref)
+  if (!wf) {
+    toast.show(t('hostApps.openWorkflowMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  showDockTab('workflow')
+  requestOpenWorkflow(wf.workflowId)
+}
+
 function onHostAppOpenFile(payload: { path?: string } | null): void {
   const path = typeof payload?.path === 'string' ? payload.path : ''
   if (!path.trim()) return
@@ -2140,7 +2161,7 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 const sessionIdentity = useSessionIdentity()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
-import { requestNewWorkflow } from '@/components/workflow/newRequest'
+import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it

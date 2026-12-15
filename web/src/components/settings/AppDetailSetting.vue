@@ -133,6 +133,31 @@
       </div>
     </SettingsCard>
 
+    <!-- ── 自带的工作流 ── -->
+    <SettingsCard v-if="detail?.workflows?.length" :title="t('appCenter.detail.workflows')">
+      <template #actions>
+        <span class="acd-count">{{ detail.workflows.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.workflowsHint') }}</p>
+        <button
+          v-for="w in detail.workflows"
+          :key="w.id"
+          type="button"
+          class="acd-agent acd-agent--link"
+          :title="t('appCenter.detail.openWorkflow')"
+          @click="openWorkflow(w.workflowId)"
+        >
+          <Network :size="20" class="acd-agent__avatar acd-agent__avatar--default" />
+          <div class="acd-agent__body">
+            <div class="acd-agent__name">{{ w.name }}</div>
+            <p v-if="w.description" class="acd-agent__desc">{{ w.description }}</p>
+          </div>
+          <ChevronRight :size="14" class="acd-agent__chevron" />
+        </button>
+      </div>
+    </SettingsCard>
+
     <!-- ── 自带的 MCP 服务 ── -->
     <SettingsCard v-if="detail?.mcp?.length" :title="t('appCenter.detail.mcp')">
       <div class="acd-block acd-block--plain">
@@ -303,12 +328,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Boxes, ChevronRight } from 'lucide-vue-next'
+import { ArrowLeft, Boxes, ChevronRight, Network } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import CardDemoPreview from './CardDemoPreview.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
+import { showDockTab } from '@/composables/useWideScreenLayout'
+import { requestOpenWorkflow } from '@/components/workflow/newRequest'
 import {
   deleteHostApp,
   loadHostAppDetail,
@@ -574,6 +601,13 @@ async function onDelete(): Promise<void> {
 watch(() => props.appId, () => { void refreshAll() }, { immediate: true })
 
 onMounted(() => { void refreshAll() })
+
+/** 打开应用自带的工作流：切到流程页签并直接进它的画布（只读，可运行）。 */
+function openWorkflow(workflowId: string) {
+  if (!workflowId) return
+  showDockTab('workflow')
+  requestOpenWorkflow(workflowId)
+}
 </script>
 
 <style scoped>

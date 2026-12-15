@@ -1514,6 +1514,21 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			return fmt.Errorf("failed to create workflow tables: %w", err)
 		}
 	}
+	// workflows.source_app / source_key：应用自带的工作流的归属（老库没有这两列）。
+	// 在 DDL 之后逐列补，顺序与上面 forge_sync_state 的理由相同：新库的 CREATE
+	// TABLE 已经声明了，老库的 IF NOT EXISTS 是空操作、只能靠 pragma 判断。
+	for _, col := range []string{"source_app", "source_key"} {
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name=?", col).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflows ADD COLUMN " + col + " TEXT NOT NULL DEFAULT ''"); err != nil {
+				return fmt.Errorf("failed to add workflows.%s column: %w", col, err)
+			}
+		}
+	}
+	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
+		return fmt.Errorf("failed to create workflows source index: %w", err)
+	}
 	// forge_sync_state split the single `watermark` column into one cursor per
 	// item type. The split is what stops the PR half of a sync (which cannot be
 	// time-filtered on GitHub and therefore walks the whole history every pass)

@@ -807,3 +807,122 @@ func TestManifestSupervisedDefault(t *testing.T) {
 		t.Fatal("frontend apps have no process to supervise")
 	}
 }
+
+func appWithWorkflows(ws ...AppWorkflow) *Manifest {
+	return &Manifest{ID: "a", Name: "A", Kind: KindFrontend, Workflows: ws}
+}
+
+func TestManifestWorkflowsValidation(t *testing.T) {
+	base := func() AppWorkflow {
+		return AppWorkflow{
+			ID:    "weekly-report",
+			Name:  "周报整理",
+			Graph: json.RawMessage(`{"version":1,"nodes":[{"id":"n1","type":"script","script":"echo hi"}],"edges":[]}`),
+		}
+	}
+
+	if err := appWithWorkflows(base()).Validate(); err != nil {
+		t.Fatalf("valid workflow rejected: %v", err)
+	}
+
+	// 非法 id（大写、下划线、空）都应被拒绝。
+	for _, bad := range []string{"Weekly", "weekly_report", "", "-x", "x-"} {
+		w := base()
+		w.ID = bad
+		if err := appWithWorkflows(w).Validate(); err == nil {
+			t.Errorf("workflow id %q should be rejected", bad)
+		}
+	}
+
+	// 应用内 id 不能重复。
+	dup := base()
+	dup.Name = "另一个"
+	if err := appWithWorkflows(base(), dup).Validate(); err == nil {
+		t.Error("duplicate workflow id should be rejected")
+	}
+
+	// 名字必填、长度有上限。
+	noName := base()
+	noName.Name = "  "
+	if err := appWithWorkflows(noName).Validate(); err == nil {
+		t.Error("empty workflow name should be rejected")
+	}
+	longName := base()
+	longName.Name = strings.Repeat("长", maxWorkflowNameRunes+1)
+	if err := appWithWorkflows(longName).Validate(); err == nil {
+		t.Error("overlong workflow name should be rejected")
+	}
+
+	// file 与 graph 二选一。
+	both := base()
+	both.File = "workflows/w.json"
+	if err := appWithWorkflows(both).Validate(); err == nil {
+		t.Error("file and graph together should be rejected")
+	}
+	neither := base()
+	neither.Graph = nil
+	if err := appWithWorkflows(neither).Validate(); err == nil {
+		t.Error("missing both file and graph should be rejected")
+	}
+
+	// file 必须留在应用目录里。
+	for _, bad := range []string{"../x.json", "/abs.json", `a\\b.json`, "a//b.json"} {
+		w := base()
+		w.Graph = nil
+		w.File = bad
+		if err := appWithWorkflows(w).Validate(); err == nil {
+			t.Errorf("workflow file %q should be rejected", bad)
+		}
+	}
+
+	// 内联图必须是 JSON 对象。
+	arr := base()
+	arr.Graph = json.RawMessage(`[1,2]`)
+	if err := appWithWorkflows(arr).Validate(); err == nil {
+		t.Error("non-object inline graph should be rejected")
+	}
+
+	// 数量上限。
+	many := make([]AppWorkflow, 0, maxAppWorkflows+1)
+	for i := 0; i <= maxAppWorkflows; i++ {
+		w := base()
+		w.ID = "wf-" + strings.Repeat("x", i+1)
+		many = append(many, w)
+	}
+	if err := appWithWorkflows(many...).Validate(); err == nil {
+		t.Error("more than the workflow cap should be rejected")
+	}
+}
+
+func TestManifestWorkflowsFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workflows", "weekly.json"), []byte(`{"version":1,"nodes":[],"edges":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/weekly.json"})
+	if err := m.Validate(); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	if err := m.ValidateFiles(dir); err != nil {
+		t.Fatalf("valid workflow file rejected: %v", err)
+	}
+
+	// 文件不存在。
+	missing := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/nope.json"})
+	if err := missing.ValidateFiles(dir); err == nil {
+		t.Error("missing workflow file should be rejected")
+	}
+
+	// 内容不是 JSON 对象。
+	if err := os.WriteFile(filepath.Join(dir, "workflows", "bad.json"), []byte(`[1]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badJSON := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/bad.json"})
+	if err := badJSON.ValidateFiles(dir); err == nil {
+		t.Error("non-object workflow file should be rejected")
+	}
+}

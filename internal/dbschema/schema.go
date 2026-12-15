@@ -794,6 +794,8 @@ CREATE TABLE IF NOT EXISTS workflows (
     name        TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     graph_json  TEXT NOT NULL,
+    source_app  TEXT NOT NULL DEFAULT '',
+    source_key  TEXT NOT NULL DEFAULT '',
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

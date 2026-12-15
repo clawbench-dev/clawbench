@@ -20,6 +20,7 @@ import (
 	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/plugin/workflow"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
 )
@@ -184,6 +185,8 @@ type appEntry struct {
 	MCP []appMCPEntry `json:"mcp,omitempty"`
 	// Agents 是这个应用提供的专家摘要。应用中心用它显示「提供 N 个专家」。
 	Agents []appagents.Summary `json:"agents,omitempty"`
+	// Workflows 是这个应用提供的工作流摘要（只读，装完出现在流程列表里）。
+	Workflows []workflow.AppWorkflowSummary `json:"workflows,omitempty"`
 	// AgentTools 是这些专家请求的工具权限并集（fs.read / fs.write / exec），
 	// 让用户在装之前就能看到这个应用要什么。
 	AgentTools []string `json:"agentTools,omitempty"`
@@ -216,6 +219,9 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	if err := appagents.Sync(appHost.Registry); err != nil {
 		slog.Warn("app agents sync failed", "error", err)
 	}
+	if err := workflow.SyncApps(appHost.Registry); err != nil {
+		slog.Warn("app workflows sync failed", "error", err)
+	}
 
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
@@ -236,6 +242,7 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Hidden:       m.Hidden,
 			MCP:          mcp,
 			Agents:       appagents.SummariesFor(m),
+			Workflows:    workflow.SummariesFor(m),
 			AgentTools:   appAgentTools(m),
 		})
 	}
@@ -831,6 +838,11 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 	if err := appagents.DeleteForApp(id); err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{strReqError: err.Error()})
 		return
+	}
+	// 应用自带的流程也一并收回：定义跟着应用走，留着只会变成没人管的孤儿行。
+	// 失败不挡删除：行还在也只是多一个只读流程，删掉目录才是用户要的结果。
+	if err := workflow.DeleteForApp(id); err != nil {
+		slog.Warn("delete app workflows failed", "app", id, "error", err)
 	}
 	for _, agentID := range appAgentIDs {
 		resetAutoProbeBookkeeping(agentID)

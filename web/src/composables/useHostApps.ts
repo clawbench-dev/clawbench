@@ -75,6 +75,8 @@ export interface HostApp {
    * installing the app adds; the actual agents live in the agents table.
    */
   agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
+  /** Workflows the app ships: read-only, appear in the workflow list after install. */
+  workflows?: Array<{ id: string; workflowId: string; name: string; description?: string }>
   /** Union of the tool grants the app's agents request (fs.read / fs.write / exec). */
   agentTools?: string[]
 }
@@ -433,6 +435,8 @@ export interface HostAppDetail {
   mcp?: Array<{ name: string; transport: string }>
   /** 这个应用自带的专家；详情页也要展示，不能只在列表里出现。 */
   agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
+  /** Workflows the app ships: read-only, appear in the workflow list after install. */
+  workflows?: Array<{ id: string; workflowId: string; name: string; description?: string }>
   /** 这些专家请求的工具权限并集。 */
   agentTools?: string[]
   /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */

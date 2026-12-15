@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
+	"clawbench/internal/plugin/workflow"
 )
 
 // 安装入口不是应用能力：能力是应用调平台，方向相反。这里是登录用户在设置里给
@@ -154,6 +155,14 @@ func commitApp(ctx context.Context, staged *apphost.Staged) (string, bool, error
 	// an upgrade keeps the new directory (the old one is already gone) and the
 	// next app-list scan retries.
 	if err := appagents.SyncAppOnInstall(appHost.Registry, staged.ID); err != nil {
+		if !staged.Replaced {
+			_ = appHost.Registry.Remove(staged.ID)
+			return "", false, &newInstallSyncErr{err: err}
+		}
+		return staged.Name, true, &agentSyncErr{err: err}
+	}
+	// 应用自带的工作流同样在这里落库：图不合法（结构错误）时与智能体同样处理。
+	if err := workflow.SyncApp(appHost.Registry, staged.ID); err != nil {
 		if !staged.Replaced {
 			_ = appHost.Registry.Remove(staged.ID)
 			return "", false, &newInstallSyncErr{err: err}

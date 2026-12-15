@@ -51,8 +51,11 @@ type workflowSummary struct {
 	Agents      []string      `json:"agents"`
 	Preview     *graphPreview `json:"preview,omitempty"`
 	LastRun     *runBrief     `json:"lastRun,omitempty"`
-	CreatedAt   string        `json:"createdAt"`
-	UpdatedAt   string        `json:"updatedAt"`
+	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
+	SourceApp string `json:"sourceApp,omitempty"`
+	SourceKey string `json:"sourceKey,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 // graphPreview 是列表卡片的形状图：按「第几层」把节点压成一组小方块，
@@ -112,8 +115,11 @@ type workflowDetail struct {
 	Graph       Graph    `json:"graph"`
 	NodeCount   int      `json:"nodeCount"`
 	Agents      []string `json:"agents"`
-	CreatedAt   string   `json:"createdAt"`
-	UpdatedAt   string   `json:"updatedAt"`
+	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
+	SourceApp string `json:"sourceApp,omitempty"`
+	SourceKey string `json:"sourceKey,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 // runSummary 是运行列表行。
@@ -191,6 +197,7 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			ID: wf.ID, Name: wf.Name, Description: wf.Description,
 			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
 			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
+			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 		}
 		if rb, ok := lastRuns[wf.ID]; ok {
@@ -266,10 +273,19 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeWorkflowDetail(w, wf)
 	case http.MethodPut:
+		if rejectAppOwnedWorkflow(w, r, wf) {
+			return
+		}
 		updateWorkflowRoute(w, r, wf, true)
 	case http.MethodPatch:
+		if rejectAppOwnedWorkflow(w, r, wf) {
+			return
+		}
 		updateWorkflowRoute(w, r, wf, false)
 	case http.MethodDelete:
+		if rejectAppOwnedWorkflow(w, r, wf) {
+			return
+		}
 		if err := deleteWorkflow(wf.ID); err != nil {
 			writeWorkflowError(w, r, err)
 			return
@@ -371,11 +387,25 @@ func loadOwnedWorkflow(w http.ResponseWriter, r *http.Request, project, id strin
 		writeWorkflowError(w, r, err)
 		return nil, false
 	}
-	if wf.ProjectID != projectID {
+	// 应用自带的工作流是全局的（project_id=0），哪个项目都能读、能运行。
+	if wf.ProjectID != projectID && wf.SourceApp == "" {
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusForbidden, Msg: "workflow belongs to another project"})
 		return nil, false
 	}
 	return wf, true
+}
+
+// rejectAppOwnedWorkflow 拒绝改写/删除来自应用的流程：它们由应用清单同步，
+// 用户改了也会在下次同步被覆盖。要改就复制一份（复制出来的是普通流程）。
+func rejectAppOwnedWorkflow(w http.ResponseWriter, r *http.Request, wf *Workflow) bool {
+	if wf.SourceApp == "" {
+		return false
+	}
+	writeWorkflowError(w, r, &GraphError{
+		Status: http.StatusForbidden,
+		Msg:    "来自应用「" + wf.SourceApp + "」的工作流只读：请复制一份再修改",
+	})
+	return true
 }
 
 func writeWorkflowDetail(w http.ResponseWriter, wf *Workflow) {
@@ -386,6 +416,7 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 	return workflowDetail{
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
 		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
+		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
 }

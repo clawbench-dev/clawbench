@@ -492,6 +492,18 @@
     },
 
     /**
+     * 打开本应用自带的某个工作流（只读画布，可以直接运行）。
+     *
+     * `workflow` 可以是清单里的 id，也可以是 app.self 返回的 workflowId。宿主会
+     * 校验它确实属于当前应用。
+     */
+    openWorkflow: function (payload) {
+      var workflow = typeof payload === 'string' ? payload : (payload && payload.workflow)
+      if (!workflow) return
+      notifyHost('openWorkflow', { workflow: String(workflow) })
+    },
+
+    /**
      * 用平台自己的文件查看器打开一个文件。
      *
      * `path` 相对项目根，也接受项目外的绝对路径（平台照常打开，并提示这是外部

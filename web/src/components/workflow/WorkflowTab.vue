@@ -23,10 +23,11 @@
  * "back from the canvas" and "a template was just created" both land on the
  * same, single piece of state; neither child needs to know the other exists.
  */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
+import { openWorkflowRequest } from './newRequest'
 
 defineProps<{ active: boolean }>()
 
@@ -74,6 +75,18 @@ async function onRunStarted(sessionId: string) {
 function onDeleted() {
   editing.value = null
 }
+
+// 外部（应用详情页 / 应用页面）要求打开某个流程：直接进它的画布。
+// immediate：页签是懒挂载的，请求可能先于组件挂载到达。
+watch(
+  openWorkflowRequest,
+  (id) => {
+    if (!id) return
+    editing.value = id
+    openWorkflowRequest.value = ''
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>

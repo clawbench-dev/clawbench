@@ -186,6 +186,9 @@ export interface WorkflowSummary {
   agents: string[]
   preview?: { nodes: WorkflowPreviewNode[]; edges: WorkflowPreviewEdge[] }
   lastRun?: WorkflowLastRun
+  /** 非空表示来自托管应用（只读，卸载应用时收回）。 */
+  sourceApp?: string
+  sourceKey?: string
   updatedAt: string
 }
 
@@ -227,6 +230,8 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
       : [...new Set(graphNodes.filter((n) => n.type === 'agent' && n.agentId).map((n) => n.agentId as string))],
     preview: (detail.preview as WorkflowSummary['preview']) ?? previewFromGraph(graph),
     lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
+    sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
+    sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
     updatedAt: String(detail.updatedAt ?? ''),
   }
 }

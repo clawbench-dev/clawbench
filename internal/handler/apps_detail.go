@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/cardkit"
+	"clawbench/internal/plugin/workflow"
 	"clawbench/internal/skill"
 )
 
@@ -37,6 +38,8 @@ type appDetail struct {
 	// Agents 是这个应用自带的专家。详情页要展示它们，用户才知道装完应用
 	// 会多出哪些专家；实际专家仍然在 agents 表里，这里只是摘要。
 	Agents []appagents.Summary `json:"agents,omitempty"`
+	// Workflows 是这个应用自带的工作流摘要（只读，装完出现在流程列表里）。
+	Workflows []workflow.AppWorkflowSummary `json:"workflows,omitempty"`
 	// AgentTools 是这些专家请求的工具权限并集（fs.read / fs.write / exec）。
 	AgentTools []string `json:"agentTools,omitempty"`
 	// Cards 是这个应用声明的全部聊天卡片。一个应用可以有多张。
@@ -151,6 +154,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		Hidden:           m.Hidden,
 		Capabilities:     m.Capabilities,
 		Agents:           appagents.SummariesFor(m),
+		Workflows:        workflow.SummariesFor(m),
 		AgentTools:       appAgentTools(m),
 		Skills:           appSkillsOf(dir),
 		Command:          m.Command,

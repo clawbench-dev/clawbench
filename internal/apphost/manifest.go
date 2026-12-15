@@ -128,6 +128,10 @@ type Manifest struct {
 	// 卸载时一起收回。技能和 MCP 只写名字，内容仍然留在应用目录里。
 	Agents []AppAgent `json:"agents,omitempty"`
 
+	// Workflows 是这个应用提供的工作流（流程）。装上应用时写成真流程
+	// （workflows 表），卸载时收回；图的内容留在清单或应用目录里。
+	Workflows []AppWorkflow `json:"workflows,omitempty"`
+
 	// Entry 是 KindFrontend 的入口页面，相对应用目录解析，默认 "index.html"。
 	Entry string `json:"entry,omitempty"`
 
@@ -315,6 +319,24 @@ func (t ToolRenderer) Bindings() []string {
 	return out
 }
 
+// AppWorkflow 是清单里声明的一条工作流。
+//
+// 它和 AppAgent 同一套归属：装上应用写成 workflows 表里的真流程，id 是
+// app.<应用id>.<id>，用户能在流程列表里看到并直接运行；升级时按清单覆盖，
+// 卸载时收回。与智能体不同的是流程**只读**：它属于应用，用户要改就复制一份。
+type AppWorkflow struct {
+	// ID 是应用内的稳定标识，同时拼进平台流程 id（app.<应用id>.<id>）。
+	ID string `json:"id"`
+	// Name 是流程显示名。
+	Name string `json:"name"`
+	// Description 是给用户看的一句话。
+	Description string `json:"description,omitempty"`
+	// File / Graph 二选一：图 JSON 的文件（相对应用目录），或内联对象。
+	// 图 JSON 与工作流编辑器保存的格式一致：{"version":1,"nodes":[...],"edges":[...]}。
+	File  string          `json:"file,omitempty"`
+	Graph json.RawMessage `json:"graph,omitempty"`
+}
+
 type Card struct {
 	// Tag 是模型要输出的标签名，如 "scheduled-task"。
 	Tag string `json:"tag"`
@@ -456,6 +478,10 @@ func (m *Manifest) Validate() error {
 	}
 
 	if err := m.validateAgents(); err != nil {
+		return err
+	}
+
+	if err := m.validateWorkflows(); err != nil {
 		return err
 	}
 
@@ -939,6 +965,63 @@ func validateAgentAssets(field string, a *AppAgent) error {
 	return nil
 }
 
+// workflowKeyPattern 与 agentKeyPattern 共用一条规则（见上），单独起名是为了
+// 校验报错时说清是哪一类。
+const (
+	maxAppWorkflows      = 20
+	maxWorkflowNameRunes = 64
+	maxWorkflowDescRunes = 512
+	MaxAppWorkflowBytes  = 256 * 1024
+)
+
+// validateWorkflows checks the workflow declarations. Graph semantics (nodes,
+// edges, reachability) are validated by the workflow plugin at sync time — this
+// function must stay pure so it can run before the app directory exists.
+func (m *Manifest) validateWorkflows() error {
+	if len(m.Workflows) > maxAppWorkflows {
+		return fmt.Errorf("workflows: at most %d workflows per app", maxAppWorkflows)
+	}
+	seenID := make(map[string]bool, len(m.Workflows))
+	for i := range m.Workflows {
+		w := &m.Workflows[i]
+		field := fmt.Sprintf("workflows[%d]", i)
+		if !agentKeyPattern.MatchString(w.ID) {
+			return fmt.Errorf("%s: id %q is invalid: lowercase letters, digits and hyphens, 1-48 chars, not starting or ending with a hyphen", field, w.ID)
+		}
+		if seenID[w.ID] {
+			return fmt.Errorf("%s: id %q is duplicated", field, w.ID)
+		}
+		seenID[w.ID] = true
+
+		name := strings.TrimSpace(w.Name)
+		if name == "" {
+			return fmt.Errorf("%s (%s): name is required", field, w.ID)
+		}
+		if utf8.RuneCountInString(name) > maxWorkflowNameRunes {
+			return fmt.Errorf("%s (%s): name is longer than %d characters", field, w.ID, maxWorkflowNameRunes)
+		}
+		if utf8.RuneCountInString(w.Description) > maxWorkflowDescRunes {
+			return fmt.Errorf("%s (%s): description is longer than %d characters", field, w.ID, maxWorkflowDescRunes)
+		}
+
+		hasFile := strings.TrimSpace(w.File) != ""
+		hasGraph := len(w.Graph) > 0 && string(w.Graph) != "null"
+		if hasFile == hasGraph {
+			return fmt.Errorf(`%s (%s): declare exactly one of "file" and "graph"`, field, w.ID)
+		}
+		if hasFile && !safeAppRelPath(w.File) {
+			return fmt.Errorf("%s (%s): file %q must be a relative path inside the app", field, w.ID, w.File)
+		}
+		if hasGraph {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(w.Graph, &obj); err != nil || obj == nil {
+				return fmt.Errorf("%s (%s): graph must be a JSON object", field, w.ID)
+			}
+		}
+	}
+	return nil
+}
+
 // ValidateFiles checks the things that need the app directory: the prompt file
 // exists and is readable, every declared skill directory has a SKILL.md, and the
 // welcome module really exists. Avatar problems are deliberately not errors —
@@ -949,6 +1032,42 @@ func (m *Manifest) ValidateFiles(appDir string) error {
 		if err := validateAgentFiles(i, &m.Agents[i], appDir); err != nil {
 			return err
 		}
+	}
+	for i := range m.Workflows {
+		if err := validateWorkflowFiles(i, &m.Workflows[i], appDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateWorkflowFiles checks a workflow's graph file: it exists inside the
+// app, is a regular file, fits the size cap and parses as a JSON object.
+func validateWorkflowFiles(i int, w *AppWorkflow, appDir string) error {
+	if strings.TrimSpace(w.File) == "" {
+		return nil
+	}
+	p, err := ResolveExistingPath(appDir, w.File)
+	if err != nil {
+		return fmt.Errorf("workflows[%d] (%s): file: %w", i, w.ID, err)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return fmt.Errorf("workflows[%d] (%s): file: %w", i, w.ID, err)
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("workflows[%d] (%s): file %q is not a file", i, w.ID, w.File)
+	}
+	if st.Size() > MaxAppWorkflowBytes {
+		return fmt.Errorf("workflows[%d] (%s): file is larger than 256KB", i, w.ID)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("workflows[%d] (%s): read file: %w", i, w.ID, err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+		return fmt.Errorf("workflows[%d] (%s): file must contain a JSON object", i, w.ID)
 	}
 	return nil
 }

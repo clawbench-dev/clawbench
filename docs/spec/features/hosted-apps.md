@@ -524,6 +524,25 @@ Use these receipts instead of the earlier card when describing progress.
 - 设置页的技能列表把来源显示为「应用 · <应用名>」（服务端把扫描器写的
   `app:<id>` 换成清单里的名字）；应用专家的这些行跟其他技能一样可勾选（默认勾上）。
 
+## 应用带的工作流（2026-12-15）
+
+应用可以在清单里声明 `workflows[]`，和 `agents[]` 同一套归属：
+
+- 清单字段见 [`docs/app-dev/manifest.md`](../../app-dev/manifest.md)：`id / name /
+  description / file（或 graph）`。图 JSON 与编辑器保存的格式一致。
+- 装应用时由 `plugin/workflow` 的 `SyncApp` 写成 `workflows` 表里的真流程：
+  `id = app.<应用id>.<清单 id>`，`source_app` + `source_key` 记归属，
+  `project_id = 0`（应用不属于任何项目，所有项目的流程列表都能看到它）。
+- **只读**：PUT / PATCH / DELETE 对应用流程一律 403，提示复制一份再改；
+  画布按只读打开（可检查、可运行）。复制走普通的新建流程。
+- 升级按清单覆盖（内容没变不写库，避免把 `updated_at` 顶到最新），清单里删掉的
+  同步时删除；卸载应用时 `DeleteForApp` 收回，运行记录保留（它们自带快照）。
+- 图结构错误（未知字段、边端点不存在等）在同步时用 `parseGraph + validateGraph`
+  校验：新装失败并回滚目录，升级只记告警（与智能体同步同一口径）。
+- 应用详情、应用列表与 `app.self` 都返回 `workflows` 摘要（`id / workflowId /
+  name / description`）；SDK 的 `clawbench.openWorkflow(id)` 让页面打开自己的
+  流程（宿主校验归属后切到流程页签）。
+
 ## 渲染方式（2026-12-10）
 
 这一节取代前面所有关于 iframe 的描述。

@@ -11,3 +11,13 @@ export const newWorkflowRequest = ref(0)
 export function requestNewWorkflow() {
   newWorkflowRequest.value += 1
 }
+
+/**
+ * 「打开某个已有流程」的外部请求（应用详情页、应用页面点了自带的流程）。
+ * 空串表示没有待处理的请求；消费方读到后清空，避免下次挂载又自动打开一遍。
+ */
+export const openWorkflowRequest = ref('')
+
+export function requestOpenWorkflow(id: string) {
+  openWorkflowRequest.value = id
+}

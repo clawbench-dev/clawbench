@@ -50,6 +50,7 @@
           <div class="workflow-card-top">
             <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
             <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
+            <span v-if="wf.sourceApp" class="wf-app-badge" :title="t('workflow.list.fromAppHint')">{{ t('workflow.list.fromApp') }}</span>
             <button
               class="workflow-card-more"
               :title="t('common.moreActions')"
@@ -167,10 +168,14 @@
         :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
         @click.stop
       >
-        <div class="context-menu-item" @click.stop="startRename()">{{ t('common.rename') }}</div>
+        <template v-if="!menu.target?.sourceApp">
+          <div class="context-menu-item" @click.stop="startRename()">{{ t('common.rename') }}</div>
+        </template>
         <div class="context-menu-item" @click.stop="startDuplicate()">{{ t('workflow.list.duplicate') }}</div>
-        <div class="context-menu-divider" />
-        <div class="context-menu-item danger" @click.stop="startDelete()">{{ t('common.delete') }}</div>
+        <template v-if="!menu.target?.sourceApp">
+          <div class="context-menu-divider" />
+          <div class="context-menu-item danger" @click.stop="startDelete()">{{ t('common.delete') }}</div>
+        </template>
       </div>
       <div v-if="menu.visible" class="ctx-overlay" @click="closeMenu" />
     </Teleport>

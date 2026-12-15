@@ -24,8 +24,12 @@ type Workflow struct {
 	Name        string
 	Description string
 	Graph       Graph
-	CreatedAt   string
-	UpdatedAt   string
+	// SourceApp / SourceKey 非空表示这条流程来自托管应用（source_key 是清单里的
+	// 工作流 id）。应用自带的流程是全局的（project_id=0）、只读，卸载时收回。
+	SourceApp string
+	SourceKey string
+	CreatedAt string
+	UpdatedAt string
 }
 
 // Run 是 workflow_runs 的一行。
@@ -147,7 +151,7 @@ func newID(prefix string) string {
 // workflows
 // ---------------------------------------------------------------------------
 
-const workflowCols = `id, project_id, name, description, graph_json, created_at, updated_at`
+const workflowCols = `id, project_id, name, description, graph_json, source_app, source_key, created_at, updated_at`
 
 // insertWorkflow 新建一行流程。
 func insertWorkflow(w *Workflow) error {
@@ -158,8 +162,8 @@ func insertWorkflow(w *Workflow) error {
 		return err
 	}
 	_, err = writeExec(
-		`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.ProjectID, w.Name, w.Description, gj, ts, ts,
+		`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.ProjectID, w.Name, w.Description, gj, w.SourceApp, w.SourceKey, ts, ts,
 	)
 	return err
 }
@@ -187,9 +191,11 @@ func getWorkflow(id string) (*Workflow, error) {
 }
 
 // listWorkflows 按项目列流程，最近更新的在前。
+//
+// 应用自带的工作流（source_app 非空）是全局的：每个项目都列出来。
 func listWorkflows(projectID int64) ([]*Workflow, error) {
 	rows, err := readDB().Query(
-		`SELECT `+workflowCols+` FROM workflows WHERE project_id = ? ORDER BY updated_at DESC, id`,
+		`SELECT `+workflowCols+` FROM workflows WHERE project_id = ? OR source_app <> '' ORDER BY updated_at DESC, id`,
 		projectID,
 	)
 	if err != nil {
@@ -219,7 +225,7 @@ func deleteWorkflow(id string) error {
 func scanWorkflow(s sqlScanner) (*Workflow, error) {
 	var w Workflow
 	var gj string
-	err := s.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &gj, &w.CreatedAt, &w.UpdatedAt)
+	err := s.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &gj, &w.SourceApp, &w.SourceKey, &w.CreatedAt, &w.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
