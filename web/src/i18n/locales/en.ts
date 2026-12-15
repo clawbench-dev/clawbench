@@ -3443,6 +3443,8 @@ export default {
       fileViewMode: 'File list view',
       treeView: 'Tree view',
       listView: 'Flat list',
+      switchToTreeView: 'Switch to tree view',
+      switchToListView: 'Switch to flat list',
     },
     breadcrumb: {
       fileHistory: 'File History',

@@ -1485,6 +1485,63 @@ describe('FileViewer', () => {
       host.remove()
     })
 
+    it('reloads an HTML preview exactly once for a refresh of its own file', async () => {
+      // A refresh rewrites `currentFile.content` (content watcher reloads —
+      // and `selectFile` replaces the object even for a no-op refresh), then
+      // `refreshCurrentFile` bumps `refreshTick`. If the tick watcher ALSO
+      // reloaded, a refresh that really changed the bytes parsed and ran the
+      // document twice. A no-op refresh (same bytes) has no content reload, so
+      // the tick must still reload it once — that is the refresh button.
+      const { refreshTick, tickRefreshAnnouncement } = await import('@/composables/useFileRefresh.ts')
+      const announce = (path: string, contentChanged: boolean) => {
+        tickRefreshAnnouncement.value = { path, contentChanged }
+        refreshTick.value += 1
+      }
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const wrapper = mountViewer(
+        { file: htmlFile(), markdownViewMode: 'rendered', chatQuote: false },
+        { attachTo: host },
+      )
+      await nextTick()
+      const vm = wrapper.vm as any
+      const stamp = () => vm._htmlPreviewTimestamp()
+
+      // Content changed: selectFile writes the new bytes (the watcher reloads),
+      // then the tick is announced with contentChanged=true — no second bump.
+      const pageFile = {
+        name: 'index.html', path: '/tmp/index.html', content: '<h1>hi</h1>',
+        isMarkdown: false, isHtml: true, isOpenapi: false,
+        isImage: false, isAudio: false, isVideo: false, isPdf: false, isOffice: false,
+        isBinary: false, tooLarge: false,
+      }
+      await wrapper.setProps({ file: { ...pageFile, content: '<h1>v2</h1>' } })
+      await nextTick()
+      const afterContent = stamp()
+      announce('/tmp/index.html', true)
+      await nextTick()
+      expect(stamp(), 'content-changed refresh must not reload twice').toBe(afterContent)
+
+      // No-op refresh: same path, same bytes, selectFile reassigns the object
+      // but the content watcher sees identical content and stays put; the
+      // tick is the reload.
+      await wrapper.setProps({ file: { ...pageFile, content: '<h1>v2</h1>' } })
+      await nextTick()
+      const beforeNoop = stamp()
+      announce('/tmp/index.html', false)
+      await nextTick()
+      expect(stamp(), 'no-op refresh must reload once via the tick').toBe(beforeNoop + 1)
+
+      // Another file's refresh must not touch this preview.
+      const beforeOther = stamp()
+      announce('/tmp/other.html', false)
+      await nextTick()
+      expect(stamp()).toBe(beforeOther)
+
+      wrapper.unmount()
+      host.remove()
+    })
+
     it('does not attach the bridge when chatQuote is off', async () => {
       // The share SPA renders no chat, so the bridge (and its quote bar) must
       // stay off there.

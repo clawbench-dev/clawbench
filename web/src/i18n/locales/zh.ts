@@ -3447,6 +3447,8 @@ export default {
       fileViewMode: '文件列表视图',
       treeView: '树状视图',
       listView: '平铺视图',
+      switchToTreeView: '切换到树状视图',
+      switchToListView: '切换到平铺视图',
     },
     breadcrumb: {
       fileHistory: '文件历史',

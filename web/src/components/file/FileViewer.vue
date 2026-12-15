@@ -417,7 +417,7 @@ import DiffDrawer from './DiffDrawer.vue'
 import { useDiffDrawer } from '@/composables/useDiffDrawer.ts'
 import { diffDrawer } from '@/composables/useMarkdownDiff.ts'
 import { useFileScrollRestore } from '@/composables/useFileScrollRestore'
-import { refreshTick } from '@/composables/useFileRefresh.ts'
+import { refreshTick, readTickAnnouncement } from '@/composables/useFileRefresh.ts'
 import FileHeader from './FileHeader.vue'
 import TocDock from './TocDock.vue'
 import { getFileType } from '@/utils/fileType.ts'
@@ -1754,6 +1754,12 @@ watch(() => [props.file?.path, props.file?.content], ([path, content]) => {
  * same millisecond still change the URL.
  */
 watch(refreshTick, () => {
+    // A refresh that rewrote the content already reloaded this preview via the
+    // content watcher above; reloading again would parse and run the document
+    // twice. Another file's refresh is none of our business.
+    const announcement = readTickAnnouncement()
+    if (announcement.contentChanged) return
+    if (announcement.path !== (props.file?.path || '')) return
     if (isHtml.value) htmlPreviewTimestamp.value += 1
 })
 
@@ -1895,6 +1901,8 @@ defineExpose({
     captureScroll,
     /** Test-only: how many times the HTML preview document was navigated. */
     _htmlPreviewReloads: () => htmlPreviewReloads,
+    /** Test-only: current cache-buster of the HTML preview URL. */
+    _htmlPreviewTimestamp: () => htmlPreviewTimestamp.value,
 })
 </script>
 
