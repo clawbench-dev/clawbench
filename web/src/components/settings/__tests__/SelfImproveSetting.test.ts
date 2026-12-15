@@ -54,7 +54,7 @@ vi.mock('@/plugins/selfimprove/store', () => ({ refreshStatus: vi.fn() }))
 vi.mock('../SettingsItem.vue', () => ({
   default: {
     name: 'SettingsItem',
-    props: ['label', 'settingKey', 'type', 'modelValue', 'description'],
+    props: ['label', 'settingKey', 'type', 'modelValue', 'description', 'warning', 'disabled', 'min', 'max'],
     template: '<div class="row" :data-setting-key="settingKey" :data-value="String(modelValue)" :data-type="type">{{ label }}</div>',
   },
 }))
@@ -209,5 +209,162 @@ describe('SelfImproveSetting · 项目说明开关', () => {
     await flushPromises()
     const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
     expect(block.project_context).toBe(false)
+  })
+})
+
+describe('SelfImproveSetting · 保存串行与回滚（审查回归）', () => {
+  function item(w: Awaited<ReturnType<typeof mountPage>>, key: string) {
+    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === key)
+    expect(row, key).toBeTruthy()
+    return row!
+  }
+
+  it('前一个 PATCH 还没回来时第二次修改排队，等第一次回来再发（串行）', async () => {
+    let releaseFirst: () => void = () => {}
+    patchConfig.mockReset()
+    patchConfig.mockImplementationOnce(() => new Promise<void>((r) => { releaseFirst = r }))
+    patchConfig.mockResolvedValue(undefined)
+    serverConfig.value = { self_improve: { enabled: true, memory_inject_enabled: true, project_context: true } }
+    const w = await mountPage()
+
+    // Two changes in quick succession: the second arrives while the first PATCH is in flight.
+    item(w, 'self_improve.memory_inject_enabled').vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(patchConfig).toHaveBeenCalledTimes(1)
+    item(w, 'self_improve.project_context').vm.$emit('update:modelValue', false)
+    await flushPromises()
+    // Still only the first request on the wire: the second is queued, not raced.
+    expect(patchConfig).toHaveBeenCalledTimes(1)
+
+    // First finishes: the second goes only now, built on the refreshed block
+    // (first change kept, second change applied).
+    serverConfig.value = { self_improve: { enabled: true, memory_inject_enabled: false, project_context: true } }
+    releaseFirst()
+    await flushPromises()
+    expect(patchConfig).toHaveBeenCalledTimes(2)
+    const second = (patchConfig.mock.calls[1][0] as { self_improve: Record<string, unknown> }).self_improve
+    expect(second.memory_inject_enabled).toBe(false)
+    expect(second.project_context).toBe(false)
+    w.unmount()
+  })
+
+  it('失败只回滚本次那个 key，回到服务端当前值（不会把另一个 key 带走）', async () => {
+    patchConfig.mockReset()
+    patchConfig.mockRejectedValueOnce(new Error('self_improve.max_skill_writes must be between 1 and 50'))
+    // The server-confirmed value differs from the built-in default on purpose:
+    // a rollback to the defaults would show `true` here and still pass by luck.
+    serverConfig.value = { self_improve: { project_context: false, max_skill_writes: 5 } }
+    const w = await mountPage()
+
+    item(w, 'self_improve.project_context').vm.$emit('update:modelValue', true)
+    await flushPromises()
+    // The optimistic value was applied locally, the PATCH went out…
+    expect(patchConfig).toHaveBeenCalledTimes(1)
+    // …failed, and only this key was rolled back to the server's value (not
+    // the default `true`, not the neighbour key's value).
+    expect(item(w, 'self_improve.project_context').props('modelValue')).toBe(false)
+    expect(item(w, 'self_improve.max_skill_writes').props('modelValue')).toBe(5)
+    // The server's reason is shown, not just the generic sentence.
+    const shown = toastShow.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(shown).toContain('保存失败')
+    expect(shown).toContain('must be between 1 and 50')
+    w.unmount()
+  })
+
+  it('排队的第二项不会把第一项失败的乐观值重新写回服务端', async () => {
+    let releaseFirst: () => void = () => {}
+    patchConfig.mockReset()
+    patchConfig.mockImplementationOnce(() => new Promise<void>((_r, rej) => { releaseFirst = () => rej(new Error('boom')) }))
+    patchConfig.mockResolvedValue(undefined)
+    serverConfig.value = { self_improve: { memory_inject_enabled: true, project_context: true } }
+    const w = await mountPage()
+
+    item(w, 'self_improve.memory_inject_enabled').vm.$emit('update:modelValue', false)
+    await flushPromises()
+    item(w, 'self_improve.project_context').vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(patchConfig).toHaveBeenCalledTimes(1)
+
+    releaseFirst()
+    await flushPromises()
+    expect(patchConfig).toHaveBeenCalledTimes(2)
+    const second = (patchConfig.mock.calls[1][0] as { self_improve: Record<string, unknown> }).self_improve
+    // First key failed and was rolled back: the second PATCH carries true.
+    expect(second.memory_inject_enabled).toBe(true)
+    expect(second.project_context).toBe(false)
+    w.unmount()
+  })
+
+  it('超出行的 min/max 的整数不发请求，并给出范围提示；范围内的正常保存', async () => {
+    patchConfig.mockReset()
+    patchConfig.mockResolvedValue(undefined)
+    serverConfig.value = { self_improve: { max_skill_writes: 5 } }
+    const w = await mountPage()
+    const row = item(w, 'self_improve.max_skill_writes')
+    // The row declares its own bounds and the guard uses them.
+    expect(row.props('min')).toBe(1)
+    expect(row.props('max')).toBe(50)
+    // 0 and 51 are ints, so only the range guard (not the NaN guard) can stop them.
+    row.vm.$emit('update:modelValue', 0)
+    await flushPromises()
+    expect(patchConfig).not.toHaveBeenCalled()
+    row.vm.$emit('update:modelValue', 51)
+    await flushPromises()
+    expect(patchConfig).not.toHaveBeenCalled()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('50'), expect.anything())
+    row.vm.$emit('update:modelValue', 7)
+    await flushPromises()
+    expect(patchConfig).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('at 格式不对时不发请求，保留输入并给出行内告警', async () => {
+    patchConfig.mockReset()
+    patchConfig.mockResolvedValue(undefined)
+    serverConfig.value = { self_improve: { at: '03:00' } }
+    const w = await mountPage()
+
+    item(w, 'self_improve.at').vm.$emit('update:modelValue', '25:99')
+    await flushPromises()
+    expect(patchConfig).not.toHaveBeenCalled()
+    // The typed text stays so it can be corrected, and the row shows the warning.
+    expect(item(w, 'self_improve.at').props('modelValue')).toBe('25:99')
+    expect(item(w, 'self_improve.at').props('warning')).toBeTruthy()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('HH:MM'), expect.anything())
+    w.unmount()
+  })
+
+  it('数字框清空或填了非数字不发请求（不会把空串变成 0）', async () => {
+    patchConfig.mockReset()
+    patchConfig.mockResolvedValue(undefined)
+    serverConfig.value = { self_improve: { max_skill_writes: 5 } }
+    const w = await mountPage()
+    patchConfig.mockClear()
+
+    // First with ints (0 and 51 prove the range guard, not a NaN check).
+    item(w, 'self_improve.max_skill_writes').vm.$emit('update:modelValue', 0)
+    await flushPromises()
+    if (patchConfig.mock.calls.length === 0) {
+      item(w, 'self_improve.max_skill_writes').vm.$emit('update:modelValue', 51)
+      await flushPromises()
+    }
+    expect((patchConfig.mock.calls[0]?.[0] as { self_improve?: Record<string, unknown> } | undefined)?.self_improve?.max_skill_writes).toBeUndefined()
+
+    item(w, 'self_improve.max_skill_writes').vm.$emit('update:modelValue', '')
+    await flushPromises()
+    item(w, 'self_improve.max_skill_writes').vm.$emit('update:modelValue', 'abc')
+    await flushPromises()
+    expect(patchConfig).not.toHaveBeenCalled()
+    // The emptied box also never lands 0 in the local value shown to the row.
+    expect(item(w, 'self_improve.max_skill_writes').props('modelValue')).toBe(5)
+
+    // Out of range is also rejected client-side (the server would 400), and
+    // the limit is the row's own `:max` (50 for max_skill_writes).
+    expect(item(w, 'self_improve.max_skill_writes').props('max')).toBe(50)
+    item(w, 'self_improve.max_skill_writes').vm.$emit('update:modelValue', '51')
+    await flushPromises()
+    expect(patchConfig).not.toHaveBeenCalled()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('50'), expect.anything())
+    w.unmount()
   })
 })

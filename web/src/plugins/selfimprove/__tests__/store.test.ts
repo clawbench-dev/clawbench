@@ -25,20 +25,19 @@ import {
   _resetSelfImproveStore,
   deleteMemory,
   fetchMemories,
+  fetchStatusStrict,
   runNow,
   running,
   setSelfImproveProjectRoot,
   summarizeSession,
   updateMemory,
+  useSelfImprove,
 } from '../store'
 
 function statusBody(over: Record<string, unknown> = {}) {
   return {
     enabled: true,
     running: false,
-    pending: 0,
-    agreed: 0,
-    rejected: 0,
     lastRun: { status: 'never', suggestions: 0, applied: 0 },
     modelConfigured: true,
     managedSkills: 0,
@@ -136,6 +135,95 @@ describe('runNow', () => {
     const result = await p
     expect(apiGet).toHaveBeenCalledTimes(2)
     expect(result.added).toBe(2)
+  })
+})
+
+describe('runNow · watcher 交叉（审查回归）', () => {
+  it('被取代的旧 watcher 不写回旧 status、不改 running，只让自己的 caller 退出', async () => {
+    apiPost.mockResolvedValue({ started: true })
+    let releaseOldPoll: (v: unknown) => void = () => {}
+    let polls = 0
+    apiGet.mockImplementation(() => {
+      polls++
+      // First watcher's first poll hangs with OLD status (running: false, never).
+      if (polls === 1) return new Promise((r) => { releaseOldPoll = r })
+      // Second watcher's polls: running then finished.
+      if (polls === 2) return Promise.resolve(statusBody({ running: true }))
+      return Promise.resolve(statusBody({
+        running: false,
+        lastRun: { status: 'ok', suggestions: 7, applied: 0, at: '2026-12-21T03:00:00Z' },
+      }))
+    })
+
+    const p1 = runNow()
+    await advanceRun() // first watcher's poll is now in flight (hung)
+    expect(polls).toBe(1)
+
+    // A second run starts while the first poll is still out: it supersedes p1.
+    const p2 = runNow()
+    await advanceRun()
+
+    // The old poll finally answers with the pre-run state: it must not
+    // overwrite the status the new watcher owns, nor clear its running flag.
+    releaseOldPoll(statusBody({ running: false, lastRun: { status: 'never', suggestions: 0, applied: 0 } }))
+    await Promise.resolve()
+
+    const r1 = await p1
+    expect(r1.added).toBe(0)
+    // Status still belongs to the second run (it has not finished yet).
+    expect(running.value).toBe(true)
+    expect(apiGet).toHaveBeenCalled()
+
+    await advanceRun()
+    const r2 = await p2
+    expect(r2.added).toBe(7)
+    expect(running.value).toBe(false)
+  })
+
+  it('reset 会清掉在飞的 watcher 定时器：之后不再轮询，也不写回状态', async () => {
+    apiPost.mockResolvedValue({ started: true })
+    apiGet.mockResolvedValue(statusBody({ running: true }))
+    const p = runNow()
+    p.catch(() => {})
+    // apiPost → watchRun → arm() all happen in microtasks; one flush takes them.
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(apiGet).not.toHaveBeenCalled()
+    // The timer was armed (one pending); after reset nothing is left armed.
+    expect(vi.getTimerCount()).toBe(1)
+    _resetSelfImproveStore()
+    expect(vi.getTimerCount()).toBe(0)
+    await advanceRun()
+    await advanceRun()
+    expect(apiGet).not.toHaveBeenCalled()
+    expect(useSelfImprove().statusLoaded.value).toBe(false)
+    expect(useSelfImprove().status.value.enabled).toBe(false)
+    expect(running.value).toBe(false)
+  })
+})
+
+describe('fetchStatusStrict', () => {
+  it('换项目时按新项目重新读状态', async () => {
+    apiGet.mockResolvedValueOnce(statusBody({ enabled: false }))
+    await fetchStatusStrict()
+    expect(useSelfImprove().status.value.enabled).toBe(false)
+
+    apiGet.mockResolvedValueOnce(statusBody({ enabled: true }))
+    setSelfImproveProjectRoot('/proj/new')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(apiGet).toHaveBeenLastCalledWith('/api/self-improve/status?project_path=%2Fproj%2Fnew')
+    expect(useSelfImprove().status.value.enabled).toBe(true)
+  })
+
+  it('请求失败返回 ok=false（面板据此区分「未开启」与「读不到」）', async () => {
+    apiGet.mockRejectedValueOnce(new Error('network down'))
+    const r = await fetchStatusStrict()
+    expect(r.ok).toBe(false)
+
+    apiGet.mockResolvedValueOnce(statusBody({ enabled: true }))
+    const ok = await fetchStatusStrict()
+    expect(ok.ok).toBe(true)
   })
 })
 

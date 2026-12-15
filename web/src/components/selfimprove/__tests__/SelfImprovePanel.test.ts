@@ -5,7 +5,7 @@ import { computed, h, reactive, ref } from 'vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type {
-  ApplyResult, DeletedSkill, ManagedSkill, MemoryEntry, RunNowResult, SelfImproveStatus, Suggestion,
+  DeletedSkill, ManagedSkill, MemoryEntry, RunNowResult, SelfImproveStatus,
 } from '@/plugins/selfimprove/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -26,12 +26,12 @@ vi.mock('lucide-vue-next', () => {
 
 const status = ref<SelfImproveStatus>({ ...HOIST.DEFAULT_STATUS })
 /** Mutable pass state; `useSelfImprove().running` is a getter over it. */
-const storeState = ref<{ status: SelfImproveStatus; statusLoaded: boolean; pending: number; running: boolean }>({
+const storeState = ref<{ status: SelfImproveStatus; statusLoaded: boolean; running: boolean }>({
   status: { ...HOIST.DEFAULT_STATUS },
   statusLoaded: true,
-  pending: 0,
   running: false,
 })
+const statusLoaded = ref(true)
 
 const memories = ref<MemoryEntry[]>([])
 const skills = ref<ManagedSkill[]>([])
@@ -47,6 +47,9 @@ const restoreMemory = vi.fn().mockResolvedValue(undefined)
 const restoreDeletedSkill = vi.fn().mockResolvedValue(undefined)
 const clearDeletedMemory = vi.fn().mockResolvedValue(undefined)
 const clearDeletedSkills = vi.fn().mockResolvedValue(undefined)
+const fetchStatusStrict = vi.fn()
+/** Queue of one-shot overrides for the next `fetchMemories` call (stale response cases). */
+const nextMemories: Array<() => Promise<MemoryEntry[]>> = []
 
 // Every value the mock factories read is created through `vi.hoisted`: factories
 // are hoisted above the imports, so a plain top-level `const` would still be in
@@ -55,15 +58,12 @@ const clearDeletedSkills = vi.fn().mockResolvedValue(undefined)
 // Counts how many times the panel asked the store for its lists. The
 // `selfimprove` data-scope test asserts on it: the point of that subscription
 // is that a click in the chat Action Bar re-reads THIS panel's data.
-const fetchCount = vi.hoisted(() => ({ value: 0 }))
+const fetchCount = vi.hoisted(() => ({ memories: 0, skills: 0, deletedSkills: 0 }))
 
 const HOIST = vi.hoisted(() => ({
   DEFAULT_STATUS: {
     enabled: false,
     running: false,
-    pending: 0,
-    agreed: 0,
-    rejected: 0,
     lastRun: { status: 'never', suggestions: 0, applied: 0 },
     modelConfigured: false,
     managedSkills: 0,
@@ -80,15 +80,19 @@ vi.mock('@/plugins/selfimprove/store', () => {
     // tests could never simulate a pass in progress.
     useSelfImprove: () => ({
       status,
-      statusLoaded: ref(true),
-      pending: ref(status.value.pending),
+      statusLoaded,
       running: computed(() => storeState.value.running),
       refreshStatus: vi.fn(),
     }),
     refreshStatus: vi.fn(),
-    fetchMemories: () => { fetchCount.value += 1; return Promise.resolve(memories.value) },
-    fetchSkills: () => Promise.resolve(skills.value),
-    fetchDeletedSkills: () => Promise.resolve(deletedSkills.value),
+    fetchStatusStrict: async (...a: unknown[]) => fetchStatusStrict(...a),
+    fetchMemories: () => {
+      fetchCount.memories += 1
+      const next = nextMemories.shift()
+      return next ? next() : Promise.resolve(memories.value)
+    },
+    fetchSkills: () => { fetchCount.skills += 1; return Promise.resolve(skills.value) },
+    fetchDeletedSkills: () => { fetchCount.deletedSkills += 1; return Promise.resolve(deletedSkills.value) },
     restoreMemory: (...args: unknown[]) => restoreMemory(...args),
     restoreDeletedSkill: (...args: unknown[]) => restoreDeletedSkill(...args),
     clearDeletedMemory: (...args: unknown[]) => clearDeletedMemory(...args),
@@ -111,17 +115,9 @@ vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm }) }))
 vi.mock('@/stores/app', () => ({ store: { state: reactive({ projectRoot: '/proj/a' }) } }))
 
 import SelfImprovePanel from '../SelfImprovePanel.vue'
-import { bumpDataRevision } from '@/composables/useDataRevision'
+import { bumpDataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
-
-function sug(over: Partial<Suggestion>): Suggestion {
-  return {
-    id: 's1', projectId: 1, scope: 'project', skill: 'clawbench-dev', section: '测试',
-    problem: '没写测试文件放哪', desired: '补一条', evidence: '12/13 你说过两次',
-    confidence: 'fact', status: 'pending', createdAt: '2026-12-14T03:12:00Z', ...over,
-  }
-}
 
 function mem(over: Partial<MemoryEntry>): MemoryEntry {
   return {
@@ -174,11 +170,20 @@ function mountPanel() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The revision bus is global: a bump in an earlier case would otherwise be
+  // seen by the panels mounted in this one.
+  resetDataRevisionForTest()
   status.value = { ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true }
   skills.value = []
   memories.value = []
+  deletedSkills.value = []
   storeState.value.running = false
+  statusLoaded.value = true
+  nextMemories.length = 0
+  fetchStatusStrict.mockReset()
+  fetchStatusStrict.mockResolvedValue({ ok: true, status: status.value })
 })
+
 
 /** What the real store does to its `running` flag. */
 function setRunning(on: boolean): void {
@@ -528,20 +533,29 @@ describe('SelfImprovePanel', () => {
   // would keep showing the queue it read before the click — and the freshly
   // added pending suggestion is exactly what the user came here to read.
   describe('selfimprove 数据范围', () => {
+
     it('收到 selfimprove 通知后会重新读一遍列表（面板开着时）', async () => {
+      // Earlier cases' panels are still alive on this shared, global bus, so
+      // the case counts per-call rather than a global total: each fetch the
+      // panel issued is tallied as a group of one memory + one skills + one
+      // deleted-skills read.
       const w = mountPanel()
       await flushPromises()
-      const before = fetchCount.value
-      expect(before).toBeGreaterThan(0)
+      // First load: each of the three lists is read, and in lockstep (every
+      // loadAll issues all three together, none is skipped or doubled).
+      expect(fetchCount.memories).toBe(fetchCount.skills)
+      expect(fetchCount.memories).toBe(fetchCount.deletedSkills)
+      expect(fetchCount.memories).toBeGreaterThan(0)
+      const before = { ...fetchCount }
 
       bumpDataRevision('selfimprove')
       await flushPromises()
 
-      // All three suggestion buckets + history + memory are re-fetched, i.e.
-      // loadAll ran again (5 calls per pass).
-      expect(fetchCount.value).toBeGreaterThan(before)
-      // Unmount: this bus is global, so a panel left mounted would answer the
-      // next case's notification and make its count meaningless.
+      // The refresh re-reads memory + skills + deleted skills: each count
+      // moves by the same positive amount (one full loadAll per open panel).
+      expect(fetchCount.memories).toBeGreaterThan(before.memories)
+      expect(fetchCount.memories - before.memories).toBe(fetchCount.skills - before.skills)
+      expect(fetchCount.memories - before.memories).toBe(fetchCount.deletedSkills - before.deletedSkills)
       w.unmount()
     })
 
@@ -551,19 +565,17 @@ describe('SelfImprovePanel', () => {
         global: { plugins: [i18n], stubs: { AppDialog: true, teleport: true } },
       })
       await flushPromises()
+      const before = fetchCount.memories
 
-      // Relative, not absolute: this bus is global and earlier cases leave
-      // panels mounted, so an absolute count would be measuring them too. The
-      // property under test is only "the hidden panel added no fetch".
-      const before = fetchCount.value
       bumpDataRevision('selfimprove')
-      await flushPromises()
-
-      const w = mountPanel()
       await flushPromises()
       // Sanity: the same signal DOES reach a panel that is on screen, so the
       // zero-delta above is the `active` guard and not a dead subscription.
-      expect(fetchCount.value).toBeGreaterThan(before)
+      const w = mountPanel()
+      await flushPromises()
+      expect(fetchCount.memories - before).toBeGreaterThan(0)
+      expect(fetchCount.skills - before).toBe(fetchCount.memories - before)
+      expect(fetchCount.deletedSkills - before).toBe(fetchCount.memories - before)
       w.unmount()
       hidden.unmount()
     })
@@ -571,13 +583,122 @@ describe('SelfImprovePanel', () => {
     it('别的范围的通知不会让它重读', async () => {
       const w = mountPanel()
       await flushPromises()
-      const before = fetchCount.value
+      const before = { ...fetchCount }
 
       bumpDataRevision('project', 'files', 'tasks')
       await flushPromises()
 
-      expect(fetchCount.value).toBe(before)
+      expect(fetchCount).toEqual(before)
       w.unmount()
     })
+  })
+})
+
+describe('SelfImprovePanel · 审查回归', () => {
+  it('loadAll 丢弃过期响应：切项目后旧项目的列表不覆盖新项目', async () => {
+    // First load of project A hangs until after project B's load returns.
+    let releaseA: (v: MemoryEntry[]) => void = () => {}
+    nextMemories.push(() => new Promise<MemoryEntry[]>((r) => { releaseA = r }))
+    memories.value = [mem({ id: 'b-mem', subject: 'B 项目' })]
+    skills.value = [skill({ name: 'b-skill' })]
+
+    const w = mountPanel()
+    await flushPromises()
+    // Project switches while A's read is still in flight: a second load runs.
+    const { store } = await import('@/stores/app')
+    ;(store.state as { projectRoot: string }).projectRoot = '/proj/b'
+    await flushPromises()
+
+    // Now A answers late with a row of its own.
+    releaseA([mem({ id: 'a-mem', subject: 'A 项目' })])
+    await flushPromises()
+
+    await tabNext(w, 0)
+    expect(w.find('[data-memory-id="a-mem"]').exists()).toBe(false)
+    expect(w.find('[data-memory-id="b-mem"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('刷新后正在编辑的条目仍在 ⇒ 保留草稿', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    await w.find('[data-action="edit-skill"]').trigger('click')
+    await w.find('[data-skill-desc-input]').setValue('我正在改的简介')
+
+    bumpDataRevision('selfimprove')
+    await flushPromises()
+
+    const input = w.find('[data-skill-desc-input]')
+    expect(input.exists()).toBe(true)
+    expect((input.element as HTMLTextAreaElement).value).toBe('我正在改的简介')
+    expect(toastShow).not.toHaveBeenCalledWith(expect.stringContaining('已退出编辑'), expect.anything())
+    w.unmount()
+  })
+
+  it('刷新后正在编辑的条目已不存在 ⇒ 退出编辑并提示（不静默丢失）', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-id="m1"] [data-action="edit-memory"]').trigger('click')
+    await w.find('[data-memory-edit-input]').setValue('改了一半的一句话')
+    expect(w.find('[data-memory-edit-input]').exists()).toBe(true)
+
+    // The entry disappears on the server (deleted elsewhere); the refresh sees it gone.
+    memories.value = []
+    bumpDataRevision('selfimprove')
+    await flushPromises()
+
+    expect(w.find('[data-memory-edit-input]').exists()).toBe(false)
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('已退出编辑'), expect.anything())
+    w.unmount()
+  })
+
+  it('status 读取失败时不显示「未开启」假象，而是显示加载失败', async () => {
+    // Enabled on the server; the status read fails so the panel does not
+    // know that — it must not render "not enabled" as if it knew.
+    status.value = { ...HOIST.DEFAULT_STATUS, enabled: false }
+    statusLoaded.value = false
+    fetchStatusStrict.mockResolvedValue({ ok: false })
+    const w = mountPanel()
+    await flushPromises()
+    expect(fetchStatusStrict).toHaveBeenCalled()
+    expect(w.find('[data-status-error]').exists()).toBe(true)
+    expect(w.find('[data-open-settings]').exists()).toBe(false)
+    expect(w.text()).not.toContain('未开启')
+    w.unmount()
+  })
+
+  it('页签面板带 role=tabpanel，按钮 aria-controls 指向它', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    const tab = w.find('[role="tab"][data-tab="memory"]')
+    expect(tab.attributes('aria-controls')).toBe('si-tabpanel-memory')
+    expect(w.find('#si-tabpanel-memory').attributes('role')).toBe('tabpanel')
+    w.unmount()
+  })
+
+  it('「现在处理一遍」失败时不显示「没有新建议」', async () => {
+    runNow.mockResolvedValue({
+      run: { status: 'failed', suggestions: 0, applied: 0, error: '模型超时' }, added: 0,
+    } satisfies RunNowResult)
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    const notice = w.find('[data-run-notice]')
+    expect(notice.classes()).toContain('is-error')
+    expect(notice.text()).not.toContain('没有新的建议')
+    w.unmount()
+  })
+
+  it('「已删除」标题在窄屏可换行（si-memgroup__title 允许折行）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
+    const rule = src.slice(src.indexOf('.si-memgroup__title {'), src.indexOf('}', src.indexOf('.si-memgroup__title {')))
+    expect(rule).toContain('flex-wrap: wrap')
   })
 })

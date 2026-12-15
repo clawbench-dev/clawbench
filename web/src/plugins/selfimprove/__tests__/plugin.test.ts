@@ -1,22 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * 自我提升插件：清单、懒加载入口、角标。
- *
- * 角标的失败方式是「明明有待审却不出数字」或「显示一个过期的数字」——
- * 前者让人以为没有新建议，后者让人以为还有。所以这里钉的是两件事：
- * 待审为 0 时返回 null（页签安静待着），以及角标读的是响应式值而不是快照。
+ * 自我提升插件：清单、懒加载入口、无角标。
  */
 // `vi.hoisted` puts the ref above the hoisted `vi.mock` factory: a plain
 // top-level `const` is still in the temporal dead zone when the factory runs.
-const { pending } = vi.hoisted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- hoisted factories cannot use top-level imports
-  const { ref } = require('vue') as typeof import('vue')
-  return { pending: ref(0) }
-})
-
 vi.mock('@/plugins/selfimprove/store', () => ({
-  pending,
   startSelfImprovePolling: vi.fn(),
   stopSelfImprovePolling: vi.fn(),
 }))
@@ -29,7 +18,7 @@ const lazyEntries: Array<[string, () => Promise<unknown>]> = [
 ]
 
 beforeEach(() => {
-  pending.value = 0
+  vi.clearAllMocks()
 })
 
 describe('selfimprove 插件资源', () => {
@@ -61,15 +50,10 @@ describe('selfimprove 插件资源', () => {
 })
 
 describe('selfimprove 角标', () => {
-  it('待审为 0 时不显示角标', () => {
-    expect(plugin.badge?.()).toBeNull()
-  })
-
-  it('有待审时显示计数，并随状态实时变化', () => {
-    pending.value = 3
-    expect(plugin.badge?.()).toEqual({ count: 3 })
-    pending.value = 0
-    expect(plugin.badge?.()).toBeNull()
+  it('审核队列已下线：没有待审角标', () => {
+    // pending count is gone from the backend (the learner writes as it goes),
+    // so the plugin must not declare a badge that could never show a number.
+    expect(plugin.badge).toBeUndefined()
   })
 })
 

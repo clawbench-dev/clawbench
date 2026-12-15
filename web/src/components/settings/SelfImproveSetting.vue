@@ -361,9 +361,10 @@ const DEFAULTS: Block = {
 /** Local copy of the block; the row controls bind here, saves go back to the server. */
 const cfg = reactive<Block>({ ...DEFAULTS })
 const saving = ref(false)
+const savingKey = ref('')
 const advancedOpen = ref(false)
 
-const atInvalid = computed(() => typeof cfg.at === 'string' && cfg.at !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.at))
+const atInvalid = computed(() => typeof cfg.at === 'string' && cfg.at !== '' && !isAtTime(cfg.at))
 
 /** 自我提升模型这一行的当前值：没单独配就显示「跟随通用辅助模型」。 */
 const modelLabel = computed(() => {
@@ -408,6 +409,12 @@ function readBlock(): void {
   Object.assign(cfg, DEFAULTS, raw ?? {})
 }
 
+/** The server's current value for one key (defaults when the block is absent). */
+function serverValue(key: string): unknown {
+  const raw = (serverConfig.value as Record<string, unknown>)?.self_improve as Block | undefined
+  return raw && key in raw ? raw[key] : DEFAULTS[key]
+}
+
 onMounted(async () => {
   if (!serverConfig.value || !(serverConfig.value as Record<string, unknown>).self_improve) {
     await loadConfig()
@@ -415,38 +422,128 @@ onMounted(async () => {
   readBlock()
 })
 
-async function persist(next: Block, revertKey: string): Promise<void> {
-  const previous = cfg[revertKey]
-  Object.assign(cfg, next)
+/**
+ * Saves are serialized: while one PATCH is in flight, later changes wait in
+ * this queue and run one after another against the latest `cfg` (which the
+ * previous PATCH refreshed from the server). Firing them in parallel let a
+ * failed first write be re-sent inside the second write's full block.
+ */
+const queue: Array<{ key: string; value: unknown }> = []
+let draining = false
+
+/**
+ * Write ONE key. The body is the whole `self_improve` block with the new value
+ * merged in — the same shape every other settings page sends — so a PATCH
+ * applies the block the user was looking at. Runs one at a time (see `drain`),
+ * so the block is always the freshest server state + this change.
+ */
+async function persist(key: string, value: unknown): Promise<void> {
+  if (saving.value && key === savingKey.value) return
   saving.value = true
+  savingKey.value = key
   try {
-    await patchConfig({ self_improve: next })
+    await patchConfig({ self_improve: { ...cfg, [key]: value } })
     readBlock()
     toast.show(t('settings.items.selfImproveSaved'), { icon: 'success', type: 'success' })
     // `enabled` changes what the panel says and whether the badge matters.
     void refreshStatus()
   } catch (e) {
     appLog.w(TAG, 'save failed', e)
-    cfg[revertKey] = previous
-    toast.show(t('settings.items.selfImproveSaveFailed'), { icon: 'warning', type: 'error' })
+    // Roll back only this key, to what the server last confirmed.
+    cfg[key] = serverValue(key)
+    const detail = e instanceof Error ? e.message : String(e)
+    const base = t('settings.items.selfImproveSaveFailed')
+    toast.show(detail ? `${base} ${detail}` : base, { icon: 'warning', type: 'error' })
   } finally {
     saving.value = false
+    savingKey.value = ''
   }
 }
 
-/** The whole block with one key replaced (PATCH is a partial merge). */
-function withChange(key: string, value: unknown): Block {
-  return { ...cfg, [key]: value }
+async function drain(): Promise<void> {
+  if (draining) return
+  draining = true
+  try {
+    while (queue.length) {
+      const item = queue.shift()!
+      // `save` already put the new value in `cfg` (optimistic); anything an
+      // earlier save read back from the server was written around it.
+      await persist(item.key, item.value)
+    }
+  } finally {
+    draining = false
+  }
 }
 
+/** Apply one change locally at once (the row binds to `cfg`) and queue its save. */
 function save(key: string, value: unknown): void {
-  void persist(withChange(key, value), key)
+  if (key === 'at' && typeof value === 'string' && !isAtTime(value)) {
+    // Reject before any request: the server would answer 400 and the user
+    // would only see "save failed". Keep the typed text so it can be fixed
+    // (the row shows `atInvalid` showing the warning); nothing is sent.
+    cfg.at = value
+    toast.show(t('settings.items.selfImproveAtInvalid'), { icon: 'warning', type: 'error' })
+    return
+  }
+  if (cfg[key] === value && savingKey.value !== key && !queue.some((q) => q.key === key)) return
+  // Optimistic: the row shows the new value before the PATCH answers. The
+  // next queued change builds on it; `readBlock()` on success, or the
+  // per-key rollback on failure, puts `cfg` back in sync with the server.
+  cfg[key] = value
+  // A newer value for the same key supersedes one that has not started yet.
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].key === key) queue.splice(i, 1)
+  }
+  queue.push({ key, value })
+  void drain()
+}
+
+const AT_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+function isAtTime(v: string): boolean {
+  return AT_RE.test(v)
+}
+
+/** Upper bounds mirror the row's `:max`; a number outside them is rejected. */
+const NUMBER_MAX: Record<string, number> = {
+  max_skill_writes: 50,
+  max_sessions_per_run: 200,
+  promote_min_projects: 50,
+  memory_inject_limit: 20000,
+  memory_max_entries: 1000,
+  history_keep_versions: 200,
+  history_keep_days: 365,
+  rejected_keep: 10000,
+  delete_retention_days: 365,
+  max_input_tokens: 2000000,
+}
+const NUMBER_MIN: Record<string, number> = {
+  max_skill_writes: 1,
+  max_sessions_per_run: 1,
+  promote_min_projects: 1,
+  memory_inject_limit: 100,
+  memory_max_entries: 10,
+  history_keep_versions: 1,
+  history_keep_days: 1,
+  rejected_keep: 10,
+  delete_retention_days: 1,
+  max_input_tokens: 0,
 }
 
 function saveNumber(key: string, raw: unknown): void {
+  // An emptied / non-numeric box must not become 0 (`Number('') === 0`).
+  if (typeof raw === 'string' && raw.trim() === '') return
+  if (raw === null || raw === undefined) return
   const n = Number(raw)
   if (!Number.isFinite(n)) return
-  save(key, Math.trunc(n))
+  const v = Math.trunc(n)
+  const min = NUMBER_MIN[key]
+  const max = NUMBER_MAX[key]
+  if ((min !== undefined && v < min) || (max !== undefined && v > max)) {
+    // Out of the row's range: show the structured warning instead of a 400.
+    toast.show(t('settings.items.selfImproveNumberRange', { min, max }), { icon: 'warning', type: 'error' })
+    return
+  }
+  save(key, v)
 }
 </script>
 

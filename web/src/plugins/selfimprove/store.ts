@@ -1,18 +1,13 @@
 /**
  * Shared self-improvement state for the dock plugin.
  *
- * One module-level store serves the badge (read on every dock render) and the
- * panel. It also owns the ONLY network access the plugin has, so both surfaces
- * agree on what "pending" means instead of each counting on its own.
+ * One module-level store serves the panel (and the background status poller).
+ * It owns the ONLY network access the plugin has.
  *
  * Scope is the project ROOT PATH, not the server's integer project id: the
  * server accepts `project_path=` (and the `clawbench_project` cookie for older
  * builds), and a path is what the shell actually has — an unregistered folder
  * has id 0, which cannot tell two folders apart.
- *
- * The badge reads `pending`, so anything that resolves a suggestion (accept /
- * reject / apply) calls `refreshStatus()` — a stale count on the tab is the
- * one thing the user will notice.
  */
 import { computed, readonly, ref } from 'vue'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
@@ -30,7 +25,7 @@ import type {
 
 const TAG = 'SelfImprove'
 
-/** One minute: a badge that lags a nightly run by a minute is still useful. */
+/** One minute: a status that lags a nightly run by a minute is still useful. */
 const POLL_MS = 60_000
 
 /**
@@ -46,8 +41,7 @@ const RUN_TIMEOUT_MS = 30_000
  *
  * Deliberately shorter than the server's own `max_duration` bound: if the
  * model is that slow the user gets an answer now rather than a spinner, and the
- * server's pass keeps running to completion on its own (its result still lands
- * in the queue, and the dock badge picks it up).
+ * server's pass keeps running to completion on its own.
  */
 const SESSION_SUMMARY_TIMEOUT_MS = 180_000
 /** How often the manual-run watcher asks the server whether the pass ended. */
@@ -60,9 +54,6 @@ const RUN_WATCH_MS = 35 * 60_000
 export const DEFAULT_STATUS: SelfImproveStatus = {
   enabled: false,
   running: false,
-  pending: 0,
-  agreed: 0,
-  rejected: 0,
   lastRun: { status: 'never', suggestions: 0, applied: 0 },
   modelConfigured: false,
   managedSkills: 0,
@@ -83,7 +74,8 @@ const statusLoaded = ref(false)
 let projectRoot = ''
 let timer: ReturnType<typeof setInterval> | null = null
 let inFlight = false
-let inFlightRefresh: Promise<SelfImproveStatus> = Promise.resolve(status.value)
+let statusSeq = 0
+let inFlightRefresh: Promise<StatusRead> = Promise.resolve({ ok: true, status: status.value })
 
 /**
  * Manual-run watcher. `runNow()` flips the local flag IMMEDIATELY instead of
@@ -93,9 +85,9 @@ let inFlightRefresh: Promise<SelfImproveStatus> = Promise.resolve(status.value)
  */
 const manualRunning = ref(false)
 let watchToken = 0
-let watchTimer: ReturnType<typeof setTimeout> | null = null
+/** Pending timers of the watcher(s) currently armed; a superseded watcher clears its own. */
+const watchTimers = new Set<ReturnType<typeof setTimeout>>()
 
-export const pending = computed(() => status.value.pending)
 /** True while today's pass is in progress, whether it started here or on the timer. */
 export const running = computed(() => manualRunning.value || status.value.running)
 
@@ -120,26 +112,56 @@ export function getSelfImproveProjectRoot(): string {
 }
 
 export async function refreshStatus(): Promise<SelfImproveStatus> {
+  const r = await refreshStatusShared(false)
+  return r.ok ? r.status : status.value
+}
+
+export type StatusRead = { ok: true; status: SelfImproveStatus } | { ok: false }
+
+/**
+ * Panel-facing read: tells a failed request apart from a valid "disabled"
+ * status. Joins an in-flight background poll instead of duplicating it; when
+ * that shared request fails this one retries once so the answer is its own.
+ */
+export async function fetchStatusStrict(): Promise<StatusRead> {
+  if (inFlight) {
+    const joined = await inFlightRefresh
+    if (joined.ok) return joined
+  }
+  return refreshStatusShared(true)
+}
+
+function refreshStatusShared(strict: boolean): Promise<StatusRead> {
   // A concurrent caller joins the in-flight request instead of issuing a
   // second one; `inFlightRefresh` is that shared wait.
   if (inFlight) return inFlightRefresh
   inFlight = true
-  inFlightRefresh = (async () => {
+  const root = projectRoot
+  const seq = ++statusSeq
+  inFlightRefresh = (async (): Promise<StatusRead> => {
     try {
-      status.value = adopt(await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status')))
+      const data = await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status'))
+      // A reset or project switch while this was in flight: the answer is for
+      // the old state — do not write it into the new one.
+      if (seq !== statusSeq || projectRoot !== root) {
+        return strict ? { ok: false } : { ok: true, status: status.value }
+      }
+      status.value = adopt(data)
       statusLoaded.value = true
+      return { ok: true, status: status.value }
     } catch (e) {
-      // A badge is not worth an error toast; keep the last known value.
+      // A poll is not worth an error toast; keep the last known value and let
+      // the panel tell "off" from "could not read".
       appLog.d(TAG, 'status refresh failed', e)
+      return { ok: false }
     } finally {
       inFlight = false
     }
-    return status.value
   })()
   return inFlightRefresh
 }
 
-/** A server response over the current defaults, nested `lastRun` included. */
+/** A server response over the defaults, nested `lastRun` included. */
 function adopt(data: Partial<SelfImproveStatus>): SelfImproveStatus {
   return {
     ...DEFAULT_STATUS,
@@ -289,7 +311,7 @@ export async function runNow(): Promise<RunNowResult> {
     )
     return await watchRun(token, before)
   } catch (e) {
-    manualRunning.value = false
+    if (token === watchToken) manualRunning.value = false
     throw e
   }
 }
@@ -334,14 +356,30 @@ export async function summarizeSession(sessionId: string): Promise<SessionSummar
 function watchRun(token: number, beforeAt: string | null): Promise<RunNowResult> {
   const startedAt = Date.now()
   return new Promise((resolve, reject) => {
+    // Superseded (reset, or a second click) — the newer watcher owns the flag
+    // and the status. This watcher only lets its caller exit; it writes nothing.
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const arm = (delay: number): void => {
+      timer = setTimeout(() => {
+        if (timer !== null) watchTimers.delete(timer)
+        timer = null
+        void tick()
+      }, delay)
+      watchTimers.add(timer)
+    }
     const tick = async (): Promise<void> => {
       if (token !== watchToken) {
-        // Superseded (reset, or a second click) — the newer watcher owns the flag.
         resolve({ run: status.value.lastRun, added: 0 })
         return
       }
       try {
         const next = adopt(await apiGet<Partial<SelfImproveStatus>>(withProject('/api/self-improve/status')))
+        // Re-check after the await: a reset or second run may have landed
+        // while the request was in flight; its status must not be overwritten.
+        if (token !== watchToken) {
+          resolve({ run: status.value.lastRun, added: 0 })
+          return
+        }
         status.value = next
         statusLoaded.value = true
         // The pass may not have flipped `running` yet on the very first tick
@@ -361,12 +399,12 @@ function watchRun(token: number, beforeAt: string | null): Promise<RunNowResult>
         reject(new Error('run did not finish in time'))
         return
       }
-      watchTimer = setTimeout(() => void tick(), RUN_POLL_MS)
+      arm(RUN_POLL_MS)
     }
     // The server starts the pass in a goroutine, so an immediate read still
     // says `running: false` with LAST night's state — which would read as
     // "finished". Wait a beat before the first read.
-    watchTimer = setTimeout(() => void tick(), RUN_FIRST_POLL_MS)
+    arm(RUN_FIRST_POLL_MS)
   })
 }
 
@@ -384,7 +422,6 @@ export function useSelfImprove() {
   return {
     status: readonly(status),
     statusLoaded: readonly(statusLoaded),
-    pending,
     running,
     refreshStatus,
   }
@@ -394,13 +431,13 @@ export function useSelfImprove() {
 export function _resetSelfImproveStore(): void {
   stopSelfImprovePolling()
   watchToken++
-  if (watchTimer !== null) {
-    clearTimeout(watchTimer)
-    watchTimer = null
-  }
+  for (const t of watchTimers) clearTimeout(t)
+  watchTimers.clear()
   manualRunning.value = false
   status.value = { ...DEFAULT_STATUS }
   statusLoaded.value = false
   projectRoot = ''
+  statusSeq++
   inFlight = false
+  inFlightRefresh = Promise.resolve({ ok: true, status: status.value })
 }

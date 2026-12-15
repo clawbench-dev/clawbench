@@ -47,49 +47,21 @@ description: ClawBench 开发约定（生产库演练）
 - 单元测试文件放在代码旁边
 `
 
-/** Re-seed the four review states so the suite is repeatable after a run. */
+/**
+ * Re-seed a managed skill so the suite is repeatable after a run.
+ *
+ * NOTE: the panel's review queue (pending / agreed / rejected tabs) is gone —
+ * the learner writes as it goes — so this spec no longer seeds suggestion
+ * records. It only asserts what still exists (panel opens, skill tab lists the
+ * managed skill, settings page). Extend against the 记忆 / 技能 panel (grouped
+ * lists, edit one line, delete → restore, clear) when the walkthrough is next
+ * run against a production copy.
+ */
 function seed(): void {
   const root = join(DATA_DIR, 'self-improve')
   rmSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true, force: true })
-  for (const id of ['prod-e2e-pending', 'prod-e2e-guess', 'prod-e2e-agreed', 'prod-e2e-rejected']) {
-    rmSync(join(root, 'suggestions', `${id}.json`), { force: true })
-  }
   mkdirSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true })
-  mkdirSync(join(root, 'suggestions'), { recursive: true })
-
   writeFileSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e', 'SKILL.md'), SKILL)
-
-  const suggestions = [
-    {
-      id: 'prod-e2e-pending', projectId: PROJECT_ID, scope: 'project', skill: 'prod-e2e',
-      section: '测试', problem: '没写测试文件放在哪', desired: '单元测试文件放在代码旁边，不要集中到单独的 test 目录',
-      evidence: '12/13 的对话里说过两次', confidence: 'fact', status: 'pending', createdAt: '2026-12-12T03:10:00Z',
-    },
-    {
-      id: 'prod-e2e-guess', projectId: PROJECT_ID, scope: 'project', skill: 'prod-e2e',
-      section: '沟通', problem: '解释太长', desired: '先给结论再解释', evidence: '只是推断',
-      confidence: 'guess', status: 'pending', createdAt: '2026-12-11T03:11:00Z',
-    },
-    {
-      id: 'prod-e2e-agreed', projectId: PROJECT_ID, scope: 'project', skill: 'prod-e2e',
-      section: '发布', problem: '没写发布前要跑什么', desired: '发布前先跑 pre-push 检查',
-      evidence: '12/10 的对话', confidence: 'fact', status: 'agreed',
-      createdAt: '2026-12-10T03:10:00Z', decidedAt: '2026-12-10T09:00:00Z',
-    },
-    {
-      id: 'prod-e2e-rejected', projectId: PROJECT_ID, scope: 'project', skill: 'prod-e2e',
-      section: '环境', problem: '项目里别用 pnpm', desired: '一律用 npm',
-      evidence: '没有证据', confidence: 'fact', status: 'rejected',
-      createdAt: '2026-12-09T03:10:00Z', decidedAt: '2026-12-09T09:00:00Z',
-      rejectReason: '环境问题，不是经验',
-    },
-  ]
-  for (const s of suggestions) {
-    writeFileSync(join(root, 'suggestions', `${s.id}.json`), JSON.stringify(s, null, 2))
-  }
-  writeFileSync(join(root, 'state.json'), JSON.stringify({
-    at: '2026-12-13T03:12:00Z', status: 'ok', suggestions: 4, applied: 0, durationMs: 12000,
-  }, null, 2))
 }
 
 async function openSelfImprove(page: import('@playwright/test').Page): Promise<void> {
@@ -112,7 +84,7 @@ test.describe.configure({ mode: 'serial' })
 test.describe('生产库副本 · 自我提升', () => {
   test.beforeAll(() => seed())
 
-  test('真实项目：审阅、采纳/撤回、历史对比、回退', async ({ page }) => {
+  test('真实项目：记忆与技能两个页签', async ({ page }) => {
     await page.goto('/')
 
     // 把作用域切到真实项目；顺带确认这个库里真有历史会话（不是空库）。
@@ -136,32 +108,10 @@ test.describe('生产库副本 · 自我提升', () => {
 
     await openSelfImprove(page)
     await expect(page.locator('.si-panel')).toBeVisible()
-
-    // 计数来自真实项目作用域，而不是全局。
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="pending"]')).toContainText('2')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('1')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="rejected"]')).toContainText('1')
-    await expect(page.locator('[data-suggestion-id="prod-e2e-pending"]')).toBeVisible()
-    await expect(page.locator('[data-suggestion-id="prod-e2e-guess"] .si-badge.is-warn')).toBeVisible()
-    await page.screenshot({ path: 'test-results/prod-self-improve-pending.png', fullPage: true })
-
-    await page.locator('[data-suggestion-id="prod-e2e-pending"] .si-card__head').click()
-    await expect(page.locator('[data-suggestion-id="prod-e2e-pending"] .si-card__detail')).toBeVisible()
-
-    await page.locator('[data-suggestion-id="prod-e2e-pending"] [data-action="accept"]').click()
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="pending"]')).toContainText('1')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('2')
-
-    // 已同意：按钮可用即可，这里不点（应用会调用真实模型，额度留给手动验证）。
-    await page.locator('.si-tabs .seg-btn[data-tab="agreed"]').click()
-    await expect(page.locator('.si-applybar__count')).toContainText('2')
-    await expect(page.locator('[data-action="apply"]')).toBeEnabled()
-    await page.screenshot({ path: 'test-results/prod-self-improve-agreed.png', fullPage: true })
-
-    await page.locator('.si-tabs .seg-btn[data-tab="rejected"]').click()
-    await expect(page.locator('[data-suggestion-id="prod-e2e-rejected"] .si-reason')).toBeVisible()
-    await page.locator('[data-suggestion-id="prod-e2e-rejected"] [data-action="unreject"]').click()
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('3')
+    // Only the 记忆 and 技能 tabs remain (the review queue was removed).
+    await expect(page.locator('.si-tabs .seg-btn')).toHaveCount(2)
+    await expect(page.locator('.si-tabs .seg-btn[data-tab="memory"]')).toBeVisible()
+    await page.screenshot({ path: 'test-results/prod-self-improve-memory.png', fullPage: true })
 
     await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
     await expect(page.locator('[data-skill="prod-e2e"]')).toBeVisible()

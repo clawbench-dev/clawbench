@@ -35,7 +35,16 @@
           </button>
         </div>
 
-        <div v-if="!status.enabled" class="si-banner">
+        <!-- Status read failed: never show "not enabled" as if it were the answer. -->
+        <div v-if="statusError && !loadError" class="si-banner is-error" data-status-error>
+          <AlertCircle :size="14" />
+          <span class="si-banner__text">{{ t('selfImprove.statusFailed') }}</span>
+          <button class="fbtn si-banner__action" type="button" @click="refreshAll">
+            {{ t('selfImprove.retry') }}
+          </button>
+        </div>
+
+        <div v-if="statusLoaded && !statusError && !status.enabled" class="si-banner">
           <Lightbulb :size="14" />
           <span class="si-banner__text">{{ t('selfImprove.disabledHint') }}</span>
           <button class="fbtn si-banner__action" type="button" data-open-settings @click="openSettings">
@@ -43,7 +52,7 @@
           </button>
         </div>
 
-        <LastRunLine :run="status.lastRun" />
+        <LastRunLine v-if="statusLoaded && !statusError" :run="status.lastRun" />
 
         <!-- Five status capsules. `.seg` is the shared segmented control, the
              same one the drawer toolbars use — no bespoke button row. -->
@@ -58,13 +67,14 @@
               role="tab"
               :aria-selected="activeTab === tab.id"
               :data-tab="tab.id"
+              :aria-controls="`si-tabpanel-${tab.id}`"
               @click="activeTab = tab.id"
             >{{ tab.label }}</button>
           </div>
         </div>
 
         <!-- ── 记忆 ── -->
-        <section v-if="activeTab === 'memory'" class="si-section">
+        <section v-if="activeTab === 'memory'" id="si-tabpanel-memory" class="si-section" role="tabpanel">
           <div class="si-membar">
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
@@ -211,7 +221,7 @@
         </section>
 
         <!-- ── 技能 ── -->
-        <section v-else class="si-section">
+        <section v-else id="si-tabpanel-skill" class="si-section" role="tabpanel">
           <div class="si-membar">
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
@@ -376,8 +386,8 @@
         <button
           class="fbtn si-runbar__btn"
           type="button"
-          :disabled="!status.enabled || !status.modelConfigured || running"
-          :title="!status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
+          :disabled="!statusLoaded || statusError || !status.enabled || !status.modelConfigured || running"
+          :title="statusLoaded && !status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
           data-action="run-now"
           @click="startRun"
         >
@@ -394,7 +404,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
@@ -423,7 +433,7 @@ import {
   restoreDeletedSkill,
   restoreMemory,
   updateSkill,
-  refreshStatus,
+  fetchStatusStrict,
   runNow,
   setSelfImproveProjectRoot,
   updateMemory,
@@ -457,6 +467,8 @@ const TAG = 'SelfImprove'
 const activeTab = ref<PanelTab>('memory')
 const loading = ref(false)
 const loadError = ref('')
+/** Status could not be read: the panel says so instead of "not enabled". */
+const statusError = ref(false)
 
 // The two lists the panel still shows: what is injected (记忆) and what the
 // loop may edit (技能). There is no review queue any more — the learning agent
@@ -671,20 +683,48 @@ async function restoreMemoryRow(m: MemoryEntry): Promise<void> {
  * background refresh (the panel polls status, but a list refresh should not
  * blank the pane the user is reading).
  */
+let loadSeq = 0
+
 async function loadAll(silent = false): Promise<void> {
+  const seq = ++loadSeq
   if (!silent) loading.value = true
   loadError.value = ''
   try {
-    if (!statusLoaded.value) await refreshStatus()
+    if (!statusLoaded.value) {
+      const read = await fetchStatusStrict()
+      if (seq !== loadSeq) return
+      statusError.value = !read.ok
+    }
     const [m, sk, ds] = await Promise.all([fetchMemories(), fetchSkills(), fetchDeletedSkills()])
+    // A newer load (project switch, refresh) started while this was in
+    // flight: its answer is the current one — drop this stale response.
+    if (seq !== loadSeq) return
     memoryRaw.value = m
     skillList.value = sk
     deletedSkills.value = ds
+    reconcileEdits()
   } catch (e) {
+    if (seq !== loadSeq) return
     appLog.w(TAG, 'load failed', e)
     loadError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+/**
+ * A refresh can remove the row being edited (renamed/deleted elsewhere). If
+ * the item is still there, keep the draft; if it is gone, end the edit so the
+ * draft does not vanish silently.
+ */
+function reconcileEdits(): void {
+  if (editingMemory.value && !memoryRaw.value.some((m) => m.id === editingMemory.value)) {
+    cancelEditMemory()
+    toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
+  }
+  if (editingSkill.value && !skillList.value.some((s) => s.name === editingSkill.value)) {
+    cancelEditSkill()
+    toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
   }
 }
 
@@ -846,6 +886,8 @@ useDataRefresh(['selfimprove'], () => {
 onMounted(() => {
   if (props.active === undefined) loadForCurrent()
 })
+
+onBeforeUnmount(stopTicker)
 </script>
 
 <style scoped>
@@ -1528,6 +1570,7 @@ onMounted(() => {
 
 .si-memgroup__title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 var(--space-2);

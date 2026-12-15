@@ -1,5 +1,5 @@
 /**
- * Wire types for the skill self-improvement loop (`/api/self-improve`).
+ * Wire types for the self-improvement loop (`/api/self-improve`).
  *
  * These mirror `internal/selfimprove/types.go` field-for-field. There is no
  * generated client for that package, so the shape is repeated here on purpose:
@@ -8,23 +8,7 @@
 
 export type SuggestionScope = 'project' | 'global'
 export type SuggestionConfidence = 'fact' | 'guess'
-export type SuggestionStatus = 'pending' | 'agreed' | 'writing' | 'applied' | 'rejected'
-export type DecisionKind = 'accept' | 'reject' | 'unreject' | 'delete' | 'cancel'
 export type RunStatus = 'ok' | 'failed' | 'running' | 'never'
-export type VersionKind = 'apply' | 'revert' | 'manual'
-
-/**
- * What a suggestion produces: a memory ("what is true") or a skill edit ("how
- * to do something") — design 3.1. Older records predate the field; the panel
- * treats a missing value as "skill" so they keep rendering unchanged.
- */
-export type SuggestionType = 'skill' | 'memory'
-
-/**
- * How a memory suggestion acts on the store — design 8.1. It is shown as its
- * own badge because a revise/merge read as "new" otherwise (design 8.10).
- */
-export type MemoryAction = 'add' | 'revise' | 'merge' | 'promote' | 'archive'
 
 export type MemoryScope = 'global' | 'project'
 export type MemoryKind = 'preference' | 'fact' | 'environment'
@@ -42,51 +26,6 @@ export interface MemorySource {
   at?: string
   /** False when the session (or message) is gone; the UI then offers no jump. */
   sessionExists?: boolean
-}
-
-/** The memory payload of a suggestion (mirrors `MemoryProposal`). */
-export interface MemoryProposal {
-  kind: MemoryKind
-  subject: string
-  content: string
-}
-
-export interface Suggestion {
-  id: string
-  projectId: number
-  scope: SuggestionScope
-  /** Defaults to `skill` on the wire for pre-memory records. */
-  type?: SuggestionType
-  /** Defaults to `add` on the wire. */
-  action?: MemoryAction
-  skill: string
-  section: string
-  problem: string
-  desired: string
-  /** Shown verbatim in the 「依据」 section (may quote several messages). */
-  evidence: string
-  /** Memory suggestions only: what to write (kind / subject / sentence). */
-  memory?: MemoryProposal
-  /** Memory suggestions only: the message it was learned from. */
-  memorySource?: MemorySource
-  /** The existing entry a revise touches ("" for an add). */
-  memoryId?: string
-  /** Revise/merge/promote: the entry being replaced, so the card can show 旧 → 新. */
-  replaces?: MemoryEntry
-  /** Merge only: the entry whose content survives. */
-  memoryKeep?: string
-  /** Merge only: the entries folded into `memoryKeep`. */
-  memoryDrop?: string[]
-  /** Skill suggestions: every message the evidence points at (design 10). */
-  sources?: MemorySource[]
-  confidence: SuggestionConfidence
-  status: SuggestionStatus
-  rejectReason?: string
-  createdAt: string
-  decidedAt?: string | null
-  appliedAt?: string | null
-  error?: string
-  versionId?: string
 }
 
 export interface LastRun {
@@ -142,17 +81,11 @@ export function isLiveMemory(e: MemoryEntry): boolean {
 export interface SelfImproveStatus {
   enabled: boolean
   running: boolean
-  pending: number
-  agreed: number
-  rejected: number
   lastRun: LastRun
   modelConfigured: boolean
   model?: string
   managedSkills: number
   nextRunAt?: string | null
-  /** Pending split by type, so the type filter can show its own numbers. */
-  pendingMemory?: number
-  pendingSkill?: number
   /** Live (injected) memory entries right now: global + this project. */
   memories?: number
 }
@@ -167,10 +100,8 @@ export interface RunNowResult {
 
 /**
  * Result of summarizing ONE conversation (the chat Action Bar's 「总结经验」).
- *
- * `suggestions` counts what entered the review queue; `confirmed` counts
- * memories that were restated (metadata only, no new card). 0/0 is the honest
- * "this conversation taught nothing new" — the server answers 409 with its own
+ * `skills` / `memory` count what was saved; 0/0 is the honest "this
+ * conversation taught nothing new" — the server answers 409 with its own
  * sentence when there was nothing to read at all.
  */
 export interface SessionSummary {
@@ -199,9 +130,4 @@ export interface DeletedSkill {
   /** 不是用户点删除时，为什么删。 */
   reason?: string
   description?: string
-}
-
-export interface ApplyResult {
-  applied: number
-  failed?: { id: string; error: string }[]
 }

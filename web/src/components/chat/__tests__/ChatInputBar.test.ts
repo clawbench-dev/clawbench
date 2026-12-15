@@ -5365,6 +5365,30 @@ describe('ChatInputBar', () => {
       expect(String(mockToastShow.mock.calls[0][0])).toBe('Failed to fetch')
     })
 
+    it('总结进行中再点一次被忽略：只发一次请求，结束后按钮恢复', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      let release: (v: unknown) => void = () => {}
+      const postMock = vi.fn(() => new Promise((r) => { release = r }))
+      vi.mocked(apiPost).mockImplementation(postMock as never)
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-45' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      // In flight: the button is disabled and a second click must not post again.
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeDefined()
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+      expect(postMock).toHaveBeenCalledTimes(1)
+
+      release({ suggestions: 1, skills: 1, memory: 0, confirmed: 0 })
+      await flushPromises()
+      expect(postMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeUndefined()
+    })
+
     // statusLoaded is part of the gate: `status` starts at DEFAULT_STATUS with
     // `enabled: false`, so gating on `enabled` alone would leave the button out
     // of the first paint on a page where the feature IS on, and then pop it in.

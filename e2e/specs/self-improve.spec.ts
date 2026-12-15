@@ -4,17 +4,20 @@ import { tmpdir } from 'os'
 import { test, expect } from '../fixtures/auth.fixture'
 
 /**
- * 自我提升：待审 / 已同意 / 已拒绝 / 技能 四个状态，以及回退。
+ * 自我提升：记忆 / 技能两个页签（已删除区、恢复、清空），以及设置页入口。
+ *
+ * NOTE: the panel was reworked (the review queue — pending / agreed / rejected
+ * tabs — is gone; the learner writes as it goes, leaving only 记忆 and 技能).
+ * This spec was trimmed to the parts that are still true instead of being
+ * rewritten blind: it does NOT cover the edit / delete / restore flows yet.
+ * Re-extend it against the new panel before adding new cases:
+ *   - 记忆：全局/本项目分组 + 改一句话 + 删除→已删除→恢复 + 清空
+ *   - 技能：分组 + 改简介/改名 + 删除→已删除→恢复 + 清空
+ *   - 页脚「现在处理一遍」禁用态；聊天框「总结经验」按钮
  *
  * The spec seeds the SERVER's data directory (read from the global-setup state
  * file) instead of driving the nightly model pass: the pass needs a configured
- * model and would be non-deterministic. Seeding is exactly the state the pass
- * would have produced — suggestion records plus skill snapshots — so the UI and
- * every mutating endpoint are still exercised for real.
- *
- * Apply is covered by the "no model configured" path: it must report the
- * failure per record, not silently do nothing. The successful write path is
- * covered by Go tests with an injected deterministic writer.
+ * model and would be non-deterministic.
  */
 
 interface ServerState {
@@ -30,7 +33,7 @@ function seedSelfImprove(): void {
   const root = join(dataDir(), 'self-improve')
   // Start clean so a retry does not double-count.
   rmSync(root, { recursive: true, force: true })
-  mkdirSync(join(root, 'suggestions'), { recursive: true })
+  mkdirSync(join(root, 'memory'), { recursive: true })
   mkdirSync(join(root, 'skills', 'global', 'e2e-dev'), { recursive: true })
 
   const skill = `---
@@ -43,45 +46,22 @@ description: E2E 开发约定
 ## 构建
 
 - 产物目录叫 .clawbench-web/
-
-## 测试
-
-- 跑全量测试前先评估成本
 `
   writeFileSync(join(root, 'skills', 'global', 'e2e-dev', 'SKILL.md'), skill)
 
-  const suggestions = [
+  // One live global memory (the memory file format is owned by the backend's
+  // memory_store.go; keep this minimal — id/scope/kind/subject/content/status).
+  writeFileSync(join(root, 'memory', 'global.json'), JSON.stringify([
     {
-      id: 'sg-e2e-pending', projectId: 0, scope: 'global', skill: 'e2e-dev',
-      section: '测试', problem: '没写测试文件放在哪', desired: '单元测试文件放在代码旁边',
-      evidence: '12/13 的对话里说过两次', confidence: 'fact', status: 'pending',
-      createdAt: '2026-12-12T03:10:00Z',
+      id: 'e2e-memory-1', scope: 'global', project_id: 0, kind: 'fact',
+      subject: 'E2E 产物目录', content: '前端产物必须叫 .clawbench-web/',
+      sources: [], confidence: 'fact', status: 'applied', version: 1,
+      confirmed_count: 1, created_at: '2026-12-12T03:10:00Z', updated_at: '2026-12-12T03:10:00Z',
     },
-    {
-      id: 'sg-e2e-guess', projectId: 0, scope: 'global', skill: 'e2e-dev',
-      section: '沟通', problem: '解释太长', desired: '先给结论再解释', evidence: '只是推断',
-      confidence: 'guess', status: 'pending', createdAt: '2026-12-11T03:11:00Z',
-    },
-    {
-      id: 'sg-e2e-agreed', projectId: 0, scope: 'global', skill: 'e2e-dev',
-      section: '发布', problem: '没写发布前要跑什么', desired: '发布前先跑 pre-push 检查',
-      evidence: '12/12 的对话', confidence: 'fact', status: 'agreed',
-      createdAt: '2026-12-10T03:10:00Z', decidedAt: '2026-12-10T09:00:00Z',
-    },
-    {
-      id: 'sg-e2e-rejected', projectId: 0, scope: 'global', skill: 'e2e-dev',
-      section: '环境', problem: '项目里别用 pnpm', desired: '一律用 npm',
-      evidence: '没有证据', confidence: 'fact', status: 'rejected',
-      createdAt: '2026-12-09T03:10:00Z', decidedAt: '2026-12-09T09:00:00Z',
-      rejectReason: '环境问题，不是经验',
-    },
-  ]
-  for (const s of suggestions) {
-    writeFileSync(join(root, 'suggestions', `${s.id}.json`), JSON.stringify(s, null, 2))
-  }
+  ], null, 2))
 
   writeFileSync(join(root, 'state.json'), JSON.stringify({
-    at: '2026-12-13T03:12:00Z', status: 'ok', suggestions: 4, applied: 0, durationMs: 12000,
+    at: '2026-12-13T03:12:00Z', status: 'ok', suggestions: 0, applied: 0, durationMs: 12000,
   }, null, 2))
 }
 
@@ -108,43 +88,16 @@ async function openTab(page: import('@playwright/test').Page): Promise<void> {
 test.describe('自我提升', () => {
   test.beforeAll(() => seedSelfImprove())
 
-  test('四个状态、采纳/撤回、技能列表', async ({ page }) => {
+  test('记忆与技能两个页签', async ({ page }) => {
     await openTab(page)
 
-    // ── 待审 ──
     await expect(page.locator('.si-panel')).toBeVisible()
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="pending"]')).toContainText('2')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('1')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="rejected"]')).toContainText('1')
-    await expect(page.locator('[data-suggestion-id="sg-e2e-pending"]')).toBeVisible()
-    await expect(page.locator('[data-suggestion-id="sg-e2e-guess"] .si-badge.is-warn')).toBeVisible()
-    await page.screenshot({ path: 'test-results/self-improve-pending.png', fullPage: true })
+    // Only two tabs remain: 记忆 and 技能 (the review queue tabs are gone).
+    await expect(page.locator('.si-tabs .seg-btn')).toHaveCount(2)
+    await expect(page.locator('.si-tabs .seg-btn[data-tab="memory"]')).toBeVisible()
+    await expect(page.locator('.si-tabs .seg-btn[data-tab="skill"]')).toBeVisible()
+    await page.screenshot({ path: 'test-results/self-improve-memory.png', fullPage: true })
 
-    // Expand shows the three intent lines.
-    await page.locator('[data-suggestion-id="sg-e2e-pending"] .si-card__head').click()
-    await expect(page.locator('[data-suggestion-id="sg-e2e-pending"] .si-card__detail')).toBeVisible()
-    await page.screenshot({ path: 'test-results/self-improve-detail.png', fullPage: true })
-
-    // Accept one: pending drops, agreed rises.
-    await page.locator('[data-suggestion-id="sg-e2e-pending"] [data-action="accept"]').click()
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="pending"]')).toContainText('1')
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('2')
-
-    // ── 已同意：apply with no model must fail visibly ──
-    await page.locator('.si-tabs .seg-btn[data-tab="agreed"]').click()
-    await expect(page.locator('.si-applybar__count')).toContainText('2')
-    await page.screenshot({ path: 'test-results/self-improve-agreed.png', fullPage: true })
-    await page.locator('[data-action="apply"]').click()
-    await expect(page.locator('.si-banner.is-error')).toBeVisible({ timeout: 20000 })
-
-    // ── 已拒绝：撤回改成已同意 ──
-    await page.locator('.si-tabs .seg-btn[data-tab="rejected"]').click()
-    await expect(page.locator('[data-suggestion-id="sg-e2e-rejected"] .si-reason')).toBeVisible()
-    await page.screenshot({ path: 'test-results/self-improve-rejected.png', fullPage: true })
-    await page.locator('[data-suggestion-id="sg-e2e-rejected"] [data-action="unreject"]').click()
-    await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('3')
-
-    // ── 技能：列出托管技能（历史功能已下线） ──
     await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
     await expect(page.locator('[data-skill="e2e-dev"]')).toBeVisible()
     await expect(page.locator('[data-action="open-skill-history"]')).toHaveCount(0)

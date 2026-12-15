@@ -1,39 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  actionKey,
-  actionShowsReplacement,
-  bulkAcceptIds,
-  defaultChecked,
-  filterByType,
-  groupMemories,
-  isStale,
-  memoryKindKey,
-  memoryScopeKey,
-  pendingRows,
-  suggestionAction,
-  suggestionSources,
-  suggestionType,
-  tabCounts,
-  typeBadgeKey,
-} from '../helpers'
-import type { MemoryEntry, Suggestion } from '../types'
-
-function suggestion(over: Partial<Suggestion>): Suggestion {
-  return {
-    id: 's1',
-    projectId: 1,
-    scope: 'project',
-    skill: 'clawbench-dev',
-    section: '测试',
-    problem: '没写测试文件放哪',
-    desired: '补一条',
-    evidence: '',
-    confidence: 'fact',
-    status: 'pending',
-    createdAt: '2026-12-14T03:12:00Z',
-    ...over,
-  }
-}
+import { deletedByKey, groupMemories, isStale, memoryKindKey, memoryScopeKey } from '../helpers'
+import type { MemoryEntry } from '../types'
 
 function memory(over: Partial<MemoryEntry>): MemoryEntry {
   return {
@@ -84,5 +51,14 @@ describe('记忆分组与过期', () => {
     expect(isStale(memory({ last_confirmed_at: '2026-09-01T00:00:00Z' }), now)).toBe(true)
     // Never confirmed ⇒ fall back to when it was applied.
     expect(isStale(memory({ applied_at: '2026-08-01T00:00:00Z', last_confirmed_at: null }), now)).toBe(true)
+  })
+})
+
+describe('谁删的标签', () => {
+  it('用户 / AI / 旧数据未知', () => {
+    expect(deletedByKey('user')).toBe('selfImprove.deleted.byUser')
+    expect(deletedByKey('ai')).toBe('selfImprove.deleted.byAI')
+    expect(deletedByKey('')).toBe('selfImprove.deleted.byUnknown')
+    expect(deletedByKey(undefined)).toBe('selfImprove.deleted.byUnknown')
   })
 })
