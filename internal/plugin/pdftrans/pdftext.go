@@ -2,13 +2,16 @@ package pdftrans
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
 	"clawbench/internal/kb"
 	"clawbench/internal/model"
@@ -32,6 +35,20 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
+	var projectPath string
+	if req.Path != "" && !filepath.IsAbs(req.Path) {
+		// Resolve the project once up front: a missing cookie writes one error,
+		// and the same value serves both the virtual probe and ResolveAbsPath.
+		p, ok := httpx.RequireProject(w, r)
+		if !ok {
+			return
+		}
+		projectPath = p
+	}
+	if archiveAbs, inner, isVirtual := resolveVirtualPDFPath(req.Path, projectPath); isVirtual {
+		serveVirtualPDFText(w, r, archiveAbs, inner)
+		return
+	}
 	absPath, ok := httpx.ResolveAbsPath(w, r, req.Path)
 	if !ok {
 		return
@@ -53,6 +70,89 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pages, err := pdfTextCache.pages(absPath, info.ModTime())
+	if err != nil {
+		writePDFTextError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"pages": pages})
+}
+
+// resolveVirtualPDFPath detects a PDF entry inside an archive.
+func resolveVirtualPDFPath(reqPath, projectPath string) (archiveAbs, inner string, ok bool) {
+	if reqPath == "" {
+		return "", "", false
+	}
+	if filepath.IsAbs(reqPath) {
+		archiveAbs, inner, ok = filex.SplitVirtualArchivePath(reqPath)
+		if !ok || inner == "" || !httpx.IsPathUnderAnyRoot(archiveAbs) {
+			return "", "", false
+		}
+		return archiveAbs, inner, true
+	}
+	if projectPath == "" {
+		return "", "", false
+	}
+	basePath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return "", "", false
+	}
+	archiveAbs, inner, ok = filex.SplitVirtualArchivePath(filepath.Join(basePath, path.Clean(reqPath)))
+	if !ok || inner == "" || !httpx.IsPathUnderBase(archiveAbs, basePath) {
+		return "", "", false
+	}
+	return archiveAbs, inner, true
+}
+
+// serveVirtualPDFText parses a PDF entry from an archive (via a short-lived
+// temp file, since the PDF reader takes a path).
+func serveVirtualPDFText(w http.ResponseWriter, r *http.Request, archiveAbs, inner string) {
+	if !strings.EqualFold(filepath.Ext(inner), ".pdf") {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPath")
+		return
+	}
+	stream, err := filex.OpenArchiveEntryByName(archiveAbs, inner)
+	if err != nil {
+		switch {
+		case errors.Is(err, filex.ErrArchiveEncrypted):
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveEncrypted")
+		case errors.Is(err, filex.ErrArchiveEntryNotFound):
+			httpx.WriteLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		default:
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
+		}
+		return
+	}
+	defer func() { _ = stream.Close() }()
+	if stream.Size > 64<<20 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(stream, 64<<20+1))
+	if err != nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
+		return
+	}
+	if int64(len(data)) > 64<<20 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+		return
+	}
+	tmp, err := os.CreateTemp("", "clawbench-pdf-*.pdf")
+	if err != nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, werr := tmp.Write(data); werr != nil {
+		_ = tmp.Close()
+		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	pages, err := kb.PDFPagesText(tmpPath)
 	if err != nil {
 		writePDFTextError(w, r, err)
 		return

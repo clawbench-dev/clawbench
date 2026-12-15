@@ -140,6 +140,7 @@ vi.mock('@/utils/mailAttach', () => ({
 // Mock getFileType
 vi.mock('@/utils/fileType.ts', () => ({
   getFileType: (name: string) => {
+    if (/\.(zip|rar|7z|tar|tgz|gz|bz2|xz)$/i.test(name)) return { isMarkdown: false, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false, isArchive: true }
     if (name.endsWith('.md')) return { isMarkdown: true, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false }
     if (name.endsWith('.html')) return { isMarkdown: false, isHtml: true, isImage: false, isAudio: false, isVideo: false, isPdf: false }
     if (name.endsWith('.png')) return { isMarkdown: false, isHtml: false, isImage: true, isAudio: false, isVideo: false, isPdf: false }
@@ -215,6 +216,35 @@ describe('FileHeader', () => {
 
   beforeEach(() => {
     mockOpenLightbox.mockClear()
+  })
+
+  it('hides write/mutation actions for files inside an archive but keeps translate', async () => {
+    const wrapper = mountHeader({
+      file: { name: 'readme.md', path: 'bundle.zip/docs/readme.md', content: '# hi' },
+      canTranslate: true,
+    })
+    const ids = renderedToolbarIds(wrapper)
+    expect(ids).not.toContain('edit')
+    expect(ids).not.toContain('attach')
+    expect(ids).not.toContain('sendByMail')
+    expect(ids).toContain('translate')
+    expect(ids).toContain('download')
+
+    const vm = wrapper.vm as any
+    for (const hidden of ['gitHistory', 'shareLink', 'exportHtml', 'setAsBackground', 'delete']) {
+      expect(vm.$.setupState.permanentMenuIds).not.toContain(hidden)
+    }
+    expect(vm.$.setupState.permanentMenuIds).toContain('openDirectory')
+    const items = await openMenuItems(wrapper)
+    const labels = items.map(i => i.text()).join('|')
+    expect(labels).not.toContain('Delete')
+    expect(labels).not.toContain('File history')
+    expect(labels).not.toContain('Share link')
+  })
+
+  it('still offers edit for ordinary text files', () => {
+    const wrapper = mountHeader({ file: { name: 'main.ts', path: '/tmp/main.ts', content: 'const x = 1' } })
+    expect(renderedToolbarIds(wrapper)).toContain('edit')
   })
 
   it('toggles menu open on dropdown button click', async () => {

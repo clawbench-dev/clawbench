@@ -1,6 +1,7 @@
 package pdftrans
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"clawbench/internal/handlertest"
+	"clawbench/internal/model"
 
 	"github.com/stretchr/testify/require"
 )
@@ -175,4 +177,126 @@ func TestPDFTextCache_EvictsWhenFull(t *testing.T) {
 	n := len(pdfTextCache.entries)
 	pdfTextCache.mu.Unlock()
 	require.LessOrEqual(t, n, maxPDFTextCacheEntries)
+}
+
+// TestServePDFText_VirtualArchiveEntry pins reading a PDF stored inside a zip:
+// the formal viewer's translation rail passes the virtual archive path.
+func TestServePDFText_VirtualArchiveEntry(t *testing.T) {
+	projectDir := t.TempDir()
+	zipPath := filepath.Join(projectDir, "bundle.zip")
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	entry, err := zw.Create("docs/scan.pdf")
+	require.NoError(t, err)
+	_, err = entry.Write(emptyPagePDF())
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bundle.zip/docs/scan.pdf"}), projectDir)
+	rec := httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var resp struct {
+		Pages []struct {
+			Page int    `json:"page"`
+			Kind string `json:"kind"`
+		} `json:"pages"`
+	}
+	require.NoError(t, json.NewDecoder(strings.NewReader(rec.Body.String())).Decode(&resp))
+	require.Len(t, resp.Pages, 1)
+	require.Equal(t, "image", resp.Pages[0].Kind)
+
+	// Non-PDF entries and missing entries are rejected cleanly.
+	req = withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bundle.zip/docs/scan.txt"}), projectDir)
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	req = withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bundle.zip/docs/nope.pdf"}), projectDir)
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func writeZipFile(t *testing.T, zipPath string, files map[string][]byte) {
+	t.Helper()
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	for name, body := range files {
+		entry, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = entry.Write(body)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+}
+
+func TestServePDFText_VirtualArchiveErrorsAndAbsolutePath(t *testing.T) {
+	projectDir := t.TempDir()
+	prevRoots := model.RootPaths
+	model.RootPaths = []string{projectDir}
+	t.Cleanup(func() { model.RootPaths = prevRoots })
+	zipPath := filepath.Join(projectDir, "bundle.zip")
+	writeZipFile(t, zipPath, map[string][]byte{
+		"docs/bad.pdf":  []byte("not a pdf"),
+		"docs/scan.pdf": emptyPagePDF(),
+	})
+
+	// Absolute virtual path works too.
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": filepath.Join(zipPath, "docs", "scan.pdf")}), projectDir)
+	rec := httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Malformed PDF inside the archive surfaces the extractor error.
+	req = withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bundle.zip/docs/bad.pdf"}), projectDir)
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.NotEqual(t, http.StatusOK, rec.Code)
+
+	// Corrupt archive fails cleanly.
+	corrupt := filepath.Join(projectDir, "bad.zip")
+	require.NoError(t, os.WriteFile(corrupt, []byte("not zip"), 0o644))
+	req = withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bad.zip/docs/scan.pdf"}), projectDir)
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Encrypted entry is rejected with the encrypted error.
+	encPath := filepath.Join(projectDir, "enc.zip")
+	ef, err := os.Create(encPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(ef)
+	hdr := &zip.FileHeader{Name: "secret.pdf", Method: zip.Store}
+	hdr.Flags |= 0x1
+	entry, err := zw.CreateHeader(hdr)
+	require.NoError(t, err)
+	_, err = entry.Write(emptyPagePDF())
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, ef.Close())
+	req = withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "enc.zip/secret.pdf"}), projectDir)
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "ArchiveEncrypted")
+
+	// Missing project cookie on a relative path is an auth error.
+	req = handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "bundle.zip/docs/scan.pdf"})
+	rec = httptest.NewRecorder()
+	ServePDFText(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
 }

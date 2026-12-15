@@ -89,3 +89,13 @@ export function archiveWatchDir(path: string): string {
   if (path.startsWith('/')) return '/' + parent.join('/')
   return parent.join('/')
 }
+
+/** Whether a path points to a file INSIDE an archive (not the archive itself). */
+export function isInsideArchive(path: string): boolean {
+  if (!path) return false
+  const segments = path.split(/[\\/]+/).filter(Boolean)
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (getFileType(segments[i]).isArchive) return true
+  }
+  return false
+}

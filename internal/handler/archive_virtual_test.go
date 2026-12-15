@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/dbschema"
+	"clawbench/internal/model"
+	"clawbench/internal/store"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -237,4 +241,53 @@ func TestServeLocalFileVirtualArchive(t *testing.T) {
 	w = callHandler(ServeLocalFile, req)
 	assertOK(t, w)
 	assert.Equal(t, "image/png", w.Header().Get("Content-Type"))
+}
+
+func TestServeFileSymbolsVirtualArchive(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	writeTestZip(t, filepath.Join(env.ProjectDir, "code.zip"), map[string][]byte{
+		"src/main.go": []byte("package main\n\nfunc Hello() {}\n"),
+		"note.txt":    []byte("plain text"),
+	})
+	req := archiveTestReq(t, http.MethodGet, "/api/file/symbols?path="+url.QueryEscape("code.zip/src/main.go"), env.ProjectDir)
+	w := callHandler(ServeFileSymbols, req)
+	assertOK(t, w)
+	var resp struct {
+		Lang    string `json:"lang"`
+		Symbols []struct {
+			Name string `json:"name"`
+		} `json:"symbols"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.NotEmpty(t, resp.Symbols)
+
+	// Missing entry is a 404.
+	req = archiveTestReq(t, http.MethodGet, "/api/file/symbols?path="+url.QueryEscape("code.zip/src/missing.go"), env.ProjectDir)
+	w = callHandler(ServeFileSymbols, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestTranslateHTMLPreviewVirtualArchive(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	_, err := store.WriteExec(dbschema.TextTranslationsDDL)
+	require.NoError(t, err)
+	writeTestZip(t, filepath.Join(env.ProjectDir, "page.zip"), map[string][]byte{
+		"docs/page.html": []byte("<html><body>hello</body></html>"),
+	})
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
+	req := archiveTestReq(t, http.MethodGet,
+		"/api/ai/translate/html-preview?path="+url.QueryEscape("page.zip/docs/page.html")+"&lang=zh", env.ProjectDir)
+	w := callHandler(ServeTranslateHTMLPreview, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "TranslateNoModel")
+
+	// Missing entry is a 404.
+	req = archiveTestReq(t, http.MethodGet,
+		"/api/ai/translate/html-preview?path="+url.QueryEscape("page.zip/docs/nope.html")+"&lang=zh", env.ProjectDir)
+	w = callHandler(ServeTranslateHTMLPreview, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }

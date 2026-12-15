@@ -503,3 +503,23 @@ func TestOpenArchiveEntryByName(t *testing.T) {
 	require.NoError(t, stream.Close())
 	assert.Equal(t, "nested\n", string(data))
 }
+
+func TestSplitVirtualArchivePath(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := makeZipFile(t, map[string]string{"docs/a.txt": "a"})
+	require.NoError(t, os.Rename(zipPath, filepath.Join(dir, "bundle.zip")))
+	zipPath = filepath.Join(dir, "bundle.zip")
+
+	archiveAbs, inner, ok := SplitVirtualArchivePath(zipPath)
+	require.True(t, ok)
+	assert.Equal(t, zipPath, archiveAbs)
+	assert.Equal(t, "", inner)
+
+	archiveAbs, inner, ok = SplitVirtualArchivePath(filepath.Join(zipPath, "docs", "a.txt"))
+	require.True(t, ok)
+	assert.Equal(t, zipPath, archiveAbs)
+	assert.Equal(t, "docs/a.txt", inner)
+
+	_, _, ok = SplitVirtualArchivePath(filepath.Join(dir, "plain.txt"))
+	assert.False(t, ok)
+}

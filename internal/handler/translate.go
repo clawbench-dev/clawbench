@@ -126,36 +126,8 @@ func ServeTranslateHTMLPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var absPath string
-	var baseHref string
-	if filepath.IsAbs(raw) {
-		if !isPathUnderAnyRoot(raw) {
-			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
-			return
-		}
-		absPath = filepath.Clean(raw)
-	} else {
-		basePath, _ := filepath.Abs(projectPath)
-		resolved, ok := validateAndResolveReadPath(w, r, basePath, path.Clean(raw))
-		if !ok {
-			return
-		}
-		absPath = resolved
-		baseHref = rawFileBaseHref(raw)
-	}
-
-	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() {
-		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
-		return
-	}
-	if info.Size() > 8<<20 {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
-		return
-	}
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+	data, baseHref, ok := loadHTMLPreviewSource(w, r, projectPath, raw)
+	if !ok {
 		return
 	}
 
@@ -174,6 +146,60 @@ func ServeTranslateHTMLPreview(w http.ResponseWriter, r *http.Request) {
 	// The response IS the user's own HTML file, translated; serving it as HTML
 	// is the entire point of this endpoint (same as /api/fs/raw/).
 	_, _ = w.Write([]byte(htmlOut)) //nolint:gosec // serving the requested file's own markup
+}
+
+// loadHTMLPreviewSource resolves and reads the HTML file (real path or archive
+// entry) for translation, plus the <base> href that keeps relative assets working.
+func loadHTMLPreviewSource(w http.ResponseWriter, r *http.Request, projectPath, raw string) (data []byte, baseHref string, ok bool) {
+	if archiveAbs, inner, isVirtual := resolveVirtualQueryPath(projectPath, raw); isVirtual && inner != "" {
+		var err error
+		data, err = readVirtualArchiveFile(archiveAbs, inner, 8<<20)
+		if err != nil {
+			if errors.Is(err, errVirtualTooLarge) {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+				return nil, "", false
+			}
+			writeArchiveReadError(w, r, err)
+			return nil, "", false
+		}
+		if !filepath.IsAbs(raw) {
+			baseHref = rawFileBaseHref(raw)
+		}
+		return data, baseHref, true
+	}
+
+	var absPath string
+	if filepath.IsAbs(raw) {
+		if !isPathUnderAnyRoot(raw) {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return nil, "", false
+		}
+		absPath = filepath.Clean(raw)
+	} else {
+		basePath, _ := filepath.Abs(projectPath)
+		resolved, valid := validateAndResolveReadPath(w, r, basePath, path.Clean(raw))
+		if !valid {
+			return nil, "", false
+		}
+		absPath = resolved
+		baseHref = rawFileBaseHref(raw)
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil || info.IsDir() {
+		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		return nil, "", false
+	}
+	if info.Size() > 8<<20 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+		return nil, "", false
+	}
+	data, err = os.ReadFile(absPath)
+	if err != nil {
+		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		return nil, "", false
+	}
+	return data, baseHref, true
 }
 
 // rawFileBaseHref builds the directory URL the preview's relative references

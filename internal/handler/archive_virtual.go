@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -21,38 +20,14 @@ const maxArchiveDirEntries = 20000
 var (
 	errVirtualNotDir    = errors.New("not a directory")
 	errVirtualEntryMiss = errors.New("archive entry not found")
+	errVirtualTooLarge  = errors.New("archive entry too large")
 )
 
 // splitVirtualArchivePath walks up from absPath looking for an existing archive
 // file. If one is found, it returns that archive plus the inner path below it
 // (forward-slash separated, empty for the archive root itself).
 func splitVirtualArchivePath(absPath string) (archiveAbs, inner string, ok bool) {
-	cur := filepath.Clean(absPath)
-	var parts []string
-	for {
-		if info, err := os.Stat(cur); err == nil && !info.IsDir() && filex.ArchiveFormat(filepath.Base(cur)) != "" {
-			for i := len(parts) - 1; i >= 0; i-- {
-				if inner != "" {
-					inner += "/"
-				}
-				inner += parts[i]
-			}
-			if inner != "" {
-				clean := path.Clean(inner)
-				if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
-					return "", "", false
-				}
-				inner = clean
-			}
-			return cur, inner, true
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", "", false
-		}
-		parts = append(parts, filepath.Base(cur))
-		cur = parent
-	}
+	return filex.SplitVirtualArchivePath(absPath)
 }
 
 func normalizeVirtualEntryName(name string) string {
@@ -319,6 +294,42 @@ func virtualRawFilePath(r *http.Request, projectPath string) (archiveAbs, inner 
 		return "", "", false
 	}
 	return archiveAbs, inner, true
+}
+
+// resolveVirtualQueryPath resolves a path query parameter (relative or
+// absolute) that points inside an archive.
+func resolveVirtualQueryPath(projectPath, rawPath string) (archiveAbs, inner string, ok bool) {
+	if rawPath == "" {
+		return "", "", false
+	}
+	if filepath.IsAbs(rawPath) {
+		return resolveAnyVirtualArchive(rawPath)
+	}
+	basePath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return "", "", false
+	}
+	return resolveProjectVirtualArchive(basePath, path.Clean(rawPath))
+}
+
+// readVirtualArchiveFile reads one archive entry into memory, capped at maxBytes.
+func readVirtualArchiveFile(archiveAbs, inner string, maxBytes int64) ([]byte, error) {
+	stream, err := filex.OpenArchiveEntryByName(archiveAbs, inner)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+	if maxBytes > 0 && stream.Size > maxBytes {
+		return nil, errVirtualTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(stream, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, errVirtualTooLarge
+	}
+	return data, nil
 }
 
 // writeArchiveVirtualDirError maps archive-directory errors to responses.

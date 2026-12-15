@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -421,6 +422,38 @@ func openTarEntry(absPath, format string, index int) (*ArchiveEntryStream, error
 	}
 	_ = closer.Close()
 	return nil, ErrArchiveEntryNotFound
+}
+
+// SplitVirtualArchivePath walks up from absPath looking for an existing archive
+// file. When found it returns that archive and the path inside it (forward
+// slashes, empty for the archive root itself).
+func SplitVirtualArchivePath(absPath string) (archiveAbs, inner string, ok bool) {
+	cur := filepath.Clean(absPath)
+	var parts []string
+	for {
+		if info, err := os.Stat(cur); err == nil && !info.IsDir() && ArchiveFormat(filepath.Base(cur)) != "" {
+			for i := len(parts) - 1; i >= 0; i-- {
+				if inner != "" {
+					inner += "/"
+				}
+				inner += parts[i]
+			}
+			if inner != "" {
+				clean := path.Clean(inner)
+				if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+					return "", "", false
+				}
+				inner = clean
+			}
+			return cur, inner, true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", "", false
+		}
+		parts = append(parts, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // OpenArchiveEntryByName opens the regular file whose archive path matches

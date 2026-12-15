@@ -3,6 +3,7 @@ import {
   archiveEntryPreviewKind,
   archiveWatchDir,
   buildArchiveEntryUrl,
+  isInsideArchive,
   buildArchiveListUrl,
   isArchiveVirtualPath,
 } from '../archivePreview'
@@ -51,5 +52,16 @@ describe('archive virtual path helpers', () => {
     expect(archiveWatchDir('/sample.zip')).toBe('/')
     expect(archiveWatchDir('src')).toBe('src')
     expect(archiveWatchDir('')).toBe('')
+  })
+})
+
+describe('isInsideArchive', () => {
+  it('is true only for entries inside an archive, not the archive itself', () => {
+    expect(isInsideArchive('test/archives/sample.zip/docs/readme.md')).toBe(true)
+    expect(isInsideArchive('sample.zip/readme.md')).toBe(true)
+    expect(isInsideArchive('/abs/sample.7z/a.txt')).toBe(true)
+    expect(isInsideArchive('test/archives/sample.zip')).toBe(false)
+    expect(isInsideArchive('src/main.ts')).toBe(false)
+    expect(isInsideArchive('')).toBe(false)
   })
 })
