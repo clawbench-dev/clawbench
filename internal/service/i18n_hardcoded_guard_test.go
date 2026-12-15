@@ -162,6 +162,12 @@ var allowedCJKFiles = map[string]string{
 	// building a CLI-wide locale mechanism first, which is a separate change.
 	"internal/cli/service.go":       "CLI terminal output; the CLI has no locale negotiation (see scripts/install.sh)",
 	"internal/cli/service_other.go": "same subcommand's non-Linux refusal message",
+	// Built-in agent's skill_write / memory_write tools: Result.Text is fed back
+	// to the MODEL (tool result, same audience as internal/selfimprove prompts
+	// and internal/mcpserver tool errors). The user-facing panel is the
+	// self-improve plugin route, which serves localized messages.
+	"internal/agentcore/tools/memorywrite.go": "built-in agent tool result text (shown to the model, not a human)",
+	"internal/agentcore/tools/skillwrite.go":  "built-in agent tool result text (shown to the model, not a human)",
 }
 
 // repoRoot walks up until it finds go.mod.
@@ -482,6 +488,15 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// in the title the BACKEND supplies (删除 / 发送 / 修改). These are parser
 		// patterns against external data, never strings of our own.
 		"components/McpToolConfirmDialog.vue": "matches Chinese verbs in backend-supplied titles (parser, not UI copy)",
+		// Not copy: the regex recognizes and strips a model preamble that a
+		// translation run prepended ("将上述文本翻译成简体中文。"). It is matched
+		// against model output, never rendered.
+		"utils/translationCleanup.ts": "model-preamble stripper regex (matched against model output, not displayed)",
+		// Not copy: the Japanese self-name of the Japanese language (语言标签
+		// 一律用本名). It names the language the text is written in; a
+		// translated label would be wrong (the server's English name for it is
+		// "Japanese").
+		"utils/textLanguage.ts": "native name of the detected language (日本語) used to classify script, never UI prose",
 	}
 
 	var offenders []string
