@@ -260,14 +260,19 @@ const state = reactive<AppState>({
 
 async function loadProject(): Promise<void> {
     try {
-        try {
-            const wd = await apiGet<{ roots: string[]; uploadMaxSizeMB: number; uploadMaxFiles: number; chatInitialMessages?: number; chatPageSize?: number; sessionMaxCount?: number; recentProjectsMaxCount?: number }>('/api/roots')
+        // The two requests are independent — issue them together so a weak
+        // network pays one round trip instead of two.
+        const rootsPromise = apiGet<{ roots: string[]; uploadMaxSizeMB: number; uploadMaxFiles: number; chatInitialMessages?: number; chatPageSize?: number; sessionMaxCount?: number; recentProjectsMaxCount?: number }>('/api/roots')
+            .catch((error) => {
+                appLog.e(TAG, '[loadProject] roots failed:', error)
+                return null
+            })
+        const projectPromise = apiGet<{ path: string; homeDir?: string }>('/api/project')
+        const [wd, data] = await Promise.all([rootsPromise, projectPromise])
+        if (wd) {
             state.rootPaths = wd.roots || []
             applyServerLimits(wd)
-        } catch (error) {
-            appLog.e(TAG, '[loadProject] roots failed:', error)
         }
-        const data = await apiGet<{ path: string; homeDir?: string }>('/api/project')
         if (!data.path) return
         state.projectRoot = data.path
         state.projectName = baseName(data.path)

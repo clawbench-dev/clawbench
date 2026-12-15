@@ -162,6 +162,6 @@ describe('dock renders a single ordered list', () => {
     expect(
       initBody.slice(0, initApplyAt),
       'cold start restores the panel before the app list lands',
-    ).toContain('await loadHostApps()')
+    ).toMatch(/await Promise\.all\(\[restoreProjectWorkspace\(\), loadHostApps\(\)\]\)/)
   })
 })

@@ -772,3 +772,40 @@ describe('setProject resets the cached forge binding', () => {
     expect(loaded.value).toBe(false)
   })
 })
+
+describe('loadProject', () => {
+  it('requests /api/roots and /api/project together instead of sequentially', async () => {
+    let resolveRoots!: (v: unknown) => void
+    let resolveProject!: (v: unknown) => void
+    const requested: string[] = []
+    vi.mocked(apiGet).mockReset()
+    vi.mocked(apiGet).mockImplementation((url: string) => {
+      requested.push(url)
+      if (url === '/api/roots') {
+        return new Promise((r) => { resolveRoots = r })
+      }
+      if (url === '/api/project') {
+        return new Promise((r) => { resolveProject = r })
+      }
+      return Promise.resolve({})
+    })
+    store.state.projectRoot = ''
+    store.state.rootPaths = []
+    store.state.uploadMaxSizeMB = 1024
+
+    const pending = store.loadProject()
+    await Promise.resolve()
+
+    // Sequential code would only have requested /api/roots at this point.
+    expect(requested).toEqual(['/api/roots', '/api/project'])
+
+    resolveRoots({ roots: ['/r1'], uploadMaxSizeMB: 10, uploadMaxFiles: 3 })
+    resolveProject({ path: '/proj/x', homeDir: '/home/u' })
+    await pending
+
+    expect(store.state.projectRoot).toBe('/proj/x')
+    expect(store.state.rootPaths).toEqual(['/r1'])
+    expect(store.state.uploadMaxSizeMB).toBe(10)
+    expect(store.state.uploadMaxFiles).toBe(3)
+  })
+})

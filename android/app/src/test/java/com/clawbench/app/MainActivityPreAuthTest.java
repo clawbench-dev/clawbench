@@ -35,6 +35,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -165,6 +166,57 @@ public class MainActivityPreAuthTest {
         Thread.sleep(500);
 
         verify(mockWebView).postDelayed(any(Runnable.class), anyLong());
+    }
+
+    @Test
+    public void authenticateAndNavigate_runsHealthCheckAlongsideLogin() throws Exception {
+        // The health check does not need the auth cookie, so it must already be
+        // running when the login request starts (parallel, not serial).
+        java.util.concurrent.CountDownLatch loginStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch loginDone = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch healthStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean healthWasRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        doAnswer(inv -> {
+            loginStarted.countDown();
+            try {
+                healthWasRunning.set(healthStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            } finally {
+                loginDone.countDown();
+            }
+            return new MainActivity.AuthResult(200, Collections.emptyList());
+        }).when(activity).performLoginRequest(anyString(), anyString());
+
+        doAnswer(inv -> {
+            healthStarted.countDown();
+            loginStarted.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            return MainActivity.HealthCheckResult.success("1.0.0");
+        }).when(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+
+        invokeAuthenticateAndNavigate(TEST_URL, "testpass");
+        assertTrue("login request did not finish", loginDone.await(3, java.util.concurrent.TimeUnit.SECONDS));
+
+        assertTrue("health check must start before login finishes",
+                healthWasRunning.get());
+        verify(mockWebView, timeout(2000)).loadUrl(TEST_URL);
+        // The prefetched result is reused — no second health check request.
+        verify(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+    }
+
+    @Test
+    public void authenticateAndNavigate_healthCheckException_showsLoginPage() throws Exception {
+        // The health check runs on its own thread; its failure must still reach
+        // the same login-page error path as the old sequential call.
+        doReturn(new MainActivity.AuthResult(200, Collections.emptyList()))
+                .when(activity).performLoginRequest(anyString(), anyString());
+        doThrow(new java.io.IOException("Connection refused"))
+                .when(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+
+        invokeAuthenticateAndNavigate(TEST_URL, "testpass");
+
+        verify(mockWebView, timeout(2000)).loadUrl(LOGIN_HTML_URL);
+        verify(mockWebView, never()).loadUrl(TEST_URL);
+        assertNotNull(getField(activity, "pendingLoginErrorMessage"));
     }
 
     // =====================================================

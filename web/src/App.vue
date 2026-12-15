@@ -3481,7 +3481,6 @@ async function initializeApp() {
   store.loadGitBranch().catch(() => {})
   // Restore last browsed directory + last opened file (per-project), falling
   // back to the project root if the saved dir/file no longer exists.
-  await restoreProjectWorkspace()
   // The remembered panel may be a runtime app (`app:<id>`), and the app list is
   // project-scoped data that startup used to fetch only after `isAuthenticated`
   // flipped. Await it here instead — the call after the flip stays and joins
@@ -3489,7 +3488,9 @@ async function initializeApp() {
   // such an id. Without the list the id is unknown, the restore falls back to
   // 'browse', and since the result is written back, the user's choice is gone
   // for good rather than just for this start.
-  await loadHostApps()
+  // Both are independent, so fetch them together: cold start waits for the
+  // slower one instead of the sum of both.
+  await Promise.all([restoreProjectWorkspace(), loadHostApps()])
   // Then restore the panel this project was last on. Done as state (not via a
   // component ref) because the app subtree is not mounted yet — isAuthenticated
   // only flips after this function resolves, so the dock/file manager do not

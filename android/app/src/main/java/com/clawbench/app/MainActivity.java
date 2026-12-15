@@ -1743,14 +1743,25 @@ public class MainActivity extends AppCompatActivity {
      */
     private void authenticateAndNavigate(String url, String password) {
         new Thread(() -> {
+            java.util.concurrent.FutureTask<HealthCheckResult> healthTask = null;
             try {
+                // The health check does not depend on the login result, so run
+                // it alongside the login request: on a weak network two serial
+                // round trips are the slowest part of cold start.
+                healthTask = new java.util.concurrent.FutureTask<>(() -> performHealthCheck(url,
+                        new OkHttpClient.Builder()
+                                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                                .build()));
+                new Thread(healthTask, "clawbench-health-check").start();
                 AuthResult result = performLoginRequest(url, password);
                 OkHttpClient standardClient = new OkHttpClient.Builder()
                         .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                         .build();
-                handleAuthResponse(result.statusCode, url, password, result.cookies, standardClient);
+                handleAuthResponse(result.statusCode, url, password, result.cookies, standardClient, healthTask);
             } catch (javax.net.ssl.SSLException e) {
+                cancelHealthCheck(healthTask);
                 // SSL error (self-signed cert, hostname mismatch, etc.)
                 //
                 // If this address was confirmed before, retry silently. Asking
@@ -1766,6 +1777,7 @@ public class MainActivity extends AppCompatActivity {
                 AppLog.w(TAG, "SSL error during pre-auth, showing confirmation dialog", e);
                 runOnUiThread(() -> showSslConfirmationDialog(url, () -> retryLoginWithTrustingClient(url, password)));
             } catch (Exception e) {
+                cancelHealthCheck(healthTask);
                 // Network error (DNS failure, connection refused, timeout, etc.)
                 // Go back to login page — never fallback to webView.loadUrl()
                 AppLog.w(TAG, "Pre-auth failed, returning to login page", e);
@@ -2556,6 +2568,15 @@ public class MainActivity extends AppCompatActivity {
      * @param cookies    Set-Cookie headers from the response (may be empty)
      */
     void handleAuthResponse(int statusCode, String url, String password, java.util.List<String> cookies, OkHttpClient client) {
+        handleAuthResponse(statusCode, url, password, cookies, client, null);
+    }
+
+    void handleAuthResponse(int statusCode, String url, String password, java.util.List<String> cookies, OkHttpClient client,
+                            java.util.concurrent.Future<HealthCheckResult> pendingHealth) {
+        if (statusCode != 200) {
+            // Login did not succeed — the prefetched health check is not needed.
+            cancelHealthCheck(pendingHealth);
+        }
         if (statusCode == 200) {
             // Extract Set-Cookie and inject into WebView CookieManager.
             // Before injecting, clear all ClawBench cookies for the target domain
@@ -2578,10 +2599,13 @@ public class MainActivity extends AppCompatActivity {
                 // CookieManager may be unavailable in test environments
                 AppLog.w(TAG, "Failed to inject auth cookie", e);
             }
-            // Auth success — verify this is a ClawBench server before navigating WebView
+            // Auth success — verify this is a ClawBench server before navigating WebView.
+            // Use the health check started alongside the login when there is one.
             HealthCheckResult healthResult;
             try {
-                healthResult = performHealthCheck(url, client);
+                healthResult = pendingHealth != null
+                        ? awaitHealthCheck(pendingHealth)
+                        : performHealthCheck(url, client);
                 if (healthResult.error != null) {
                     runOnUiThread(() -> showLoginPage(healthResult.error));
                     return;
@@ -2617,6 +2641,37 @@ public class MainActivity extends AppCompatActivity {
             }
             final String errorMsg = msg;
             runOnUiThread(() -> showLoginPage(errorMsg));
+        }
+    }
+
+    /**
+     * Cancel a prefetched health check that is no longer needed (login failed or
+     * threw), so a failed connect does not leave an extra request behind.
+     */
+    private static void cancelHealthCheck(java.util.concurrent.Future<HealthCheckResult> pendingHealth) {
+        if (pendingHealth != null) {
+            pendingHealth.cancel(true);
+        }
+    }
+
+    /**
+     * Wait for the health check started alongside the login request. Unwraps the
+     * execution exception so the caller's error handling sees the original
+     * network/SSL exception, same as a direct performHealthCheck() call.
+     */
+    private static HealthCheckResult awaitHealthCheck(
+            java.util.concurrent.Future<HealthCheckResult> pendingHealth) throws Exception {
+        try {
+            return pendingHealth.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         }
     }
 
