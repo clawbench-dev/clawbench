@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   archiveEntryPreviewKind,
+  archiveWatchDir,
   buildArchiveEntryUrl,
   buildArchiveListUrl,
+  isArchiveVirtualPath,
 } from '../archivePreview'
 
 describe('archivePreview utils', () => {
@@ -30,5 +32,24 @@ describe('archivePreview utils', () => {
     expect(archiveEntryPreviewKind('readme.md')).toBe('text')
     expect(archiveEntryPreviewKind('data.bin')).toBe('text')
     expect(archiveEntryPreviewKind('')).toBe('text')
+  })
+})
+
+describe('archive virtual path helpers', () => {
+  it('detects paths inside or at an archive', () => {
+    expect(isArchiveVirtualPath('test/archives/sample.zip')).toBe(true)
+    expect(isArchiveVirtualPath('test/archives/sample.zip/docs/readme.md')).toBe(true)
+    expect(isArchiveVirtualPath('/abs/sample.tar.gz/a.txt')).toBe(true)
+    expect(isArchiveVirtualPath('src/main.ts')).toBe(false)
+    expect(isArchiveVirtualPath('')).toBe(false)
+  })
+
+  it('maps virtual archive paths to the archive parent directory for watching', () => {
+    expect(archiveWatchDir('test/archives/sample.zip')).toBe('test/archives')
+    expect(archiveWatchDir('test/archives/sample.zip/docs')).toBe('test/archives')
+    expect(archiveWatchDir('/abs/sample.zip/docs/a.txt')).toBe('/abs')
+    expect(archiveWatchDir('/sample.zip')).toBe('/')
+    expect(archiveWatchDir('src')).toBe('src')
+    expect(archiveWatchDir('')).toBe('')
   })
 })

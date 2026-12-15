@@ -2833,6 +2833,7 @@ export default {
       openAsProject: 'Open as project',
       openTerminal: 'Open terminal here',
       archiveDir: 'Pack & download',
+      extractArchive: 'Extract',
       downloadTree: 'Download',
       shareExternal: 'Share',
       shareLink: 'Share link',

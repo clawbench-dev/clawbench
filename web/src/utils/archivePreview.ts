@@ -69,3 +69,23 @@ export function archiveEntryPreviewKind(name: string): ArchiveEntryPreviewKind {
   if (fileType.isVideo) return 'video'
   return 'text'
 }
+
+/** Whether a path points inside an archive (including the archive itself). */
+export function isArchiveVirtualPath(path: string): boolean {
+  if (!path) return false
+  return path.split(/[\\/]+/).filter(Boolean).some(seg => Boolean(getFileType(seg).isArchive))
+}
+
+/**
+ * For a virtual archive path, the real directory the file watcher should watch
+ * (the archive's parent directory). Non-archive paths are returned unchanged.
+ */
+export function archiveWatchDir(path: string): string {
+  if (!path) return path
+  const segments = path.split(/[\\/]+/).filter(Boolean)
+  const idx = segments.findIndex(seg => Boolean(getFileType(seg).isArchive))
+  if (idx < 0) return path
+  const parent = segments.slice(0, idx)
+  if (path.startsWith('/')) return '/' + parent.join('/')
+  return parent.join('/')
+}

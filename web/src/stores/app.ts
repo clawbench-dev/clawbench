@@ -105,6 +105,10 @@ interface DirEntry {
      *  excluded directory). Advisory only: the entry stays fully operable, the
      *  UI just dims it. Absent outside a git repository. */
     ignored?: boolean
+    /** Archive container listed as a directory so it can be browsed into. */
+    archive?: boolean
+    /** Entry that lives inside an archive, not on disk. */
+    virtual?: boolean
 }
 
 interface CurrentFile {

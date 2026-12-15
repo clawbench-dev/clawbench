@@ -944,6 +944,7 @@ import { usePortForward } from './composables/usePortForward.ts'
 import { useMeetingHistory } from './composables/useMeetingHistory.ts'
 import { useTerminalStatus } from './composables/useTerminalStatus.ts'
 import { useFileWatch } from './composables/useFileWatch.ts'
+import { archiveWatchDir, isArchiveVirtualPath } from '@/utils/archivePreview'
 import { useFileNavStack } from './composables/useFileNavStack'
 import { useMeetingFileVisibility } from './composables/useMeetingFileVisibility'
 import { useFileEditor } from './composables/useFileEditor'
@@ -2441,8 +2442,14 @@ watch(
 
 useFileWatch({
   fileManagerOpen: computed(() => leftPanelActive.value === 'browse' || leftPanelActive.value === 'view'),
-  currentDir: computed(() => store.state.currentDir),
-  currentFile: computed(() => store.state.currentFile),
+  // Archive paths are virtual (not real directories); watch the archive's
+  // parent directory instead so the watcher stays valid and archive changes
+  // still trigger a refresh.
+  currentDir: computed(() => archiveWatchDir(store.state.currentDir)),
+  currentFile: computed(() => {
+    const f = store.state.currentFile
+    return f && !isArchiveVirtualPath(f.path || '') ? f : null
+  }),
 })
 
 const fileNav = useFileNavStack()

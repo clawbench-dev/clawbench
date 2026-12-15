@@ -44,6 +44,7 @@ type ArchiveEntry struct {
 	Index int    `json:"index"`
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`
+	IsDir bool   `json:"isDir,omitempty"`
 }
 
 // ArchiveListing is the result of ListArchive.
@@ -96,23 +97,34 @@ func ArchiveFormat(name string) string {
 
 // entryCollector accumulates entries up to a cap, flagging truncation.
 type entryCollector struct {
-	entries   []ArchiveEntry
-	max       int
-	truncated bool
+	entries     []ArchiveEntry
+	max         int
+	truncated   bool
+	includeDirs bool
 }
 
-func (c *entryCollector) add(index int, name string, size int64) bool {
+func (c *entryCollector) add(index int, name string, size int64, isDir bool) bool {
 	if len(c.entries) >= c.max {
 		c.truncated = true
 		return false
 	}
-	c.entries = append(c.entries, ArchiveEntry{Index: index, Name: name, Size: size})
+	c.entries = append(c.entries, ArchiveEntry{Index: index, Name: name, Size: size, IsDir: isDir})
 	return true
 }
 
 // ListArchive lists the file entries of an archive, capped at maxEntries.
 // Directory entries are skipped (Index still counts them).
 func ListArchive(absPath string, maxEntries int) (*ArchiveListing, error) {
+	return listArchive(absPath, maxEntries, false)
+}
+
+// ListArchiveAll is ListArchive including directory entries (IsDir=true), used
+// to browse an archive like a directory tree.
+func ListArchiveAll(absPath string, maxEntries int) (*ArchiveListing, error) {
+	return listArchive(absPath, maxEntries, true)
+}
+
+func listArchive(absPath string, maxEntries int, includeDirs bool) (*ArchiveListing, error) {
 	format := ArchiveFormat(filepath.Base(absPath))
 	if format == "" {
 		return nil, ErrArchiveUnsupported
@@ -120,7 +132,7 @@ func ListArchive(absPath string, maxEntries int) (*ArchiveListing, error) {
 	if maxEntries <= 0 {
 		maxEntries = 1
 	}
-	c := &entryCollector{max: maxEntries, entries: []ArchiveEntry{}}
+	c := &entryCollector{max: maxEntries, entries: []ArchiveEntry{}, includeDirs: includeDirs}
 	var err error
 	switch format {
 	case archiveFormatZip:
@@ -149,10 +161,11 @@ func listZipEntries(absPath string, c *entryCollector) error {
 			c.truncated = true
 			break
 		}
-		if f.FileInfo().IsDir() {
+		isDir := f.FileInfo().IsDir()
+		if isDir && !c.includeDirs {
 			continue
 		}
-		if !c.add(i, f.Name, int64(f.UncompressedSize64)) { //nolint:gosec // archive entry sizes fit int64
+		if !c.add(i, f.Name, int64(f.UncompressedSize64), isDir) { //nolint:gosec // archive entry sizes fit int64
 			break
 		}
 	}
@@ -177,10 +190,10 @@ func listRarEntries(absPath string, c *entryCollector) error {
 		if err != nil {
 			return mapRarError(err)
 		}
-		if hdr.IsDir {
+		if hdr.IsDir && !c.includeDirs {
 			continue
 		}
-		if !c.add(i, hdr.Name, hdr.UnPackedSize) {
+		if !c.add(i, hdr.Name, hdr.UnPackedSize, hdr.IsDir) {
 			break
 		}
 	}
@@ -198,10 +211,11 @@ func listSevenZipEntries(absPath string, c *entryCollector) error {
 			c.truncated = true
 			break
 		}
-		if f.FileInfo().IsDir() {
+		isDir := f.FileInfo().IsDir()
+		if isDir && !c.includeDirs {
 			continue
 		}
-		if !c.add(i, f.Name, int64(f.UncompressedSize)) { //nolint:gosec // archive entry sizes fit int64
+		if !c.add(i, f.Name, int64(f.UncompressedSize), isDir) { //nolint:gosec // archive entry sizes fit int64
 			break
 		}
 	}
@@ -226,10 +240,14 @@ func listTarEntries(absPath, format string, c *entryCollector) error {
 		if err != nil {
 			return err
 		}
-		if !isTarFile(hdr) {
+		isDir := hdr.Typeflag == tar.TypeDir
+		if !isTarFile(hdr) && !isDir {
 			continue
 		}
-		if !c.add(i, hdr.Name, hdr.Size) {
+		if isDir && !c.includeDirs {
+			continue
+		}
+		if !c.add(i, hdr.Name, hdr.Size, isDir) {
 			break
 		}
 	}
@@ -403,6 +421,32 @@ func openTarEntry(absPath, format string, index int) (*ArchiveEntryStream, error
 	}
 	_ = closer.Close()
 	return nil, ErrArchiveEntryNotFound
+}
+
+// OpenArchiveEntryByName opens the regular file whose archive path matches
+// name (normalized to forward slashes, no leading "./").
+func OpenArchiveEntryByName(absPath, name string) (*ArchiveEntryStream, error) {
+	want := normalizeArchiveName(name)
+	listing, err := listArchive(absPath, maxArchiveScanEntries, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range listing.Entries {
+		if e.IsDir {
+			continue
+		}
+		if normalizeArchiveName(e.Name) == want {
+			return OpenArchiveEntry(absPath, e.Index)
+		}
+	}
+	return nil, ErrArchiveEntryNotFound
+}
+
+func normalizeArchiveName(name string) string {
+	n := strings.ReplaceAll(name, "\\", "/")
+	n = strings.TrimPrefix(n, "./")
+	n = strings.TrimSuffix(n, "/")
+	return n
 }
 
 // isTarFile reports whether a tar header is a regular file (directories,

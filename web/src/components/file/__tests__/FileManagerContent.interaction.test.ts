@@ -36,6 +36,73 @@ import {
 // the toast assertions below would miss the call.
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
 
+describe('FileManagerContent — archive entries', () => {
+  it('shows the extract action only for archive rows and extracts via the API', async () => {
+    const wrapper = mountContent({
+      entries: [
+        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
+      ],
+    })
+    mocks.mockApiPost.mockResolvedValue({ ok: true, dest: 'bundle', name: 'bundle', files: 2, bytes: 10 })
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'bundle.zip', path: 'bundle.zip', archive: true }
+    await nextTick()
+    const extract = wrapper.find('[data-menu-item="extract"]')
+    expect(extract.exists()).toBe(true)
+    await extract.trigger('click')
+    await nextTick()
+    expect(mocks.mockApiPost).toHaveBeenCalledWith(
+      '/api/file/archive/extract',
+      { path: 'bundle.zip' },
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    )
+    expect(mocks.mockToastShow).toHaveBeenCalledWith(
+      'file.archivePreview.extractDone',
+      expect.objectContaining({ type: 'success' }),
+    )
+  })
+
+  it('hides the extract action for normal directories', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'src', path: 'src' }
+    await nextTick()
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(false)
+  })
+
+  it('hides create/upload actions while browsing inside an archive', async () => {
+    const wrapper = mountContent({ currentDir: 'bundle.zip', entries: [] })
+    expect(wrapper.find('[title="新建文件"]').exists()).toBe(false)
+    expect(wrapper.find('[title="新建文件夹"]').exists()).toBe(false)
+  })
+
+  it('does not offer mutating actions for entries inside an archive', async () => {
+    const wrapper = mountContent({
+      currentDir: 'bundle.zip',
+      entries: [{ name: 'readme.md', type: 'file', virtual: true, modified: '2025-01-01T00:00:00Z', size: 10 }],
+    })
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'readme.md', path: 'bundle.zip/readme.md', virtual: true }
+    await nextTick()
+    const labels = wrapper.findAll('.context-menu-item').map(i => i.text())
+    expect(labels.some(t => t.includes('重命名') || t.includes('删除'))).toBe(false)
+  })
+
+  it('opens a double-clicked archive row like a directory', async () => {
+    mocks.mockIsTouchPrimary.value = false
+    const wrapper = mountContent({
+      entries: [{ name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 }],
+    })
+    const row = wrapper.find('.file-item')
+    expect(row.attributes('data-action')).toBe('dir')
+    await row.trigger('dblclick')
+    await nextTick()
+    expect(wrapper.emitted('navigateDir')).toBeTruthy()
+    expect(wrapper.emitted('navigateDir')![0][0]).toBe('bundle.zip')
+  })
+})
+
 describe('FileManagerContent — context menu', () => {
   it('opens context menu on right-click', async () => {
     const wrapper = mountContent()

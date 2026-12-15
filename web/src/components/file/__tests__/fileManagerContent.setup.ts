@@ -95,6 +95,12 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
 }))
 
+const { mockApiPost } = vi.hoisted(() => ({ mockApiPost: vi.fn() }))
+vi.mock('@/utils/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/api')>()
+  return { ...actual, apiPost: mockApiPost }
+})
+
 // "Add to knowledge base" calls these; keep the real module for everything else
 // (types and kbCreateCollection used by the picker).
 const { mockKbAddByPath, mockKbImportDirectory, mockKbPreviewDirectory } = vi.hoisted(() => ({
@@ -312,6 +318,7 @@ vi.mock('@/utils/fileType', () => ({
     isAudio: /\.(mp3|wav|ogg)$/i.test(name),
     isVideo: /\.(mp4|mov)$/i.test(name),
     isPdf: false,
+    isArchive: /\.(zip|rar|7z|tar|tgz|gz|bz2|xz)$/i.test(name),
     color: '#000',
   }),
 }))
@@ -673,6 +680,7 @@ beforeEach(() => {
   mockDialogPrompt.mockResolvedValue('newfile.txt')
   mockDialogAlert.mockReset()
   mockDownloadFileByPath.mockReset()
+  mockApiPost.mockReset()
   mockPostForBlob.mockReset()
   mockPostForBlob.mockResolvedValue({ blob: null })
   mockCopyText.mockReset()
@@ -777,6 +785,7 @@ export const mocks = {
   mockShowPreview,
   mockThumbable,
   mockToastShow,
+  mockApiPost,
   searchState,
   mockLocalConfig,
   mockLocalConfigProxy,

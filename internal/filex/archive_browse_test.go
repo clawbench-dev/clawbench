@@ -430,3 +430,76 @@ func TestArchiveScanCap(t *testing.T) {
 	_, err = OpenArchiveEntry(tarPath, 0)
 	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
 }
+
+func TestListArchiveAllIncludesDirs(t *testing.T) {
+	zipPath := makeZipFile(t, map[string]string{"dir/": "", "dir/a.txt": "a", "b.txt": "b"})
+	all, err := ListArchiveAll(zipPath, 100)
+	require.NoError(t, err)
+	dirs := 0
+	files := 0
+	for _, e := range all.Entries {
+		if e.IsDir {
+			dirs++
+			assert.Equal(t, "dir/", e.Name)
+		} else {
+			files++
+		}
+	}
+	assert.Equal(t, 1, dirs)
+	assert.Equal(t, 2, files)
+
+	// ListArchive keeps skipping directories.
+	flat, err := ListArchive(zipPath, 100)
+	require.NoError(t, err)
+	require.Len(t, flat.Entries, 2)
+	for _, e := range flat.Entries {
+		assert.False(t, e.IsDir)
+	}
+
+	raw := makeTarBytes(t, []struct {
+		name string
+		body string
+		typ  byte
+	}{{name: "sub/", typ: tar.TypeDir}, {name: "sub/a.txt", body: "a"}})
+	tarPath := filepath.Join(t.TempDir(), "dirs.tar")
+	require.NoError(t, os.WriteFile(tarPath, raw, 0o644))
+	allTar, err := ListArchiveAll(tarPath, 100)
+	require.NoError(t, err)
+	require.Len(t, allTar.Entries, 2)
+	assert.True(t, allTar.Entries[0].IsDir)
+	assert.False(t, allTar.Entries[1].IsDir)
+
+	all7z, err := ListArchiveAll(filepath.Join("testdata", "sample.7z"), 100)
+	require.NoError(t, err)
+	foundDir := false
+	for _, e := range all7z.Entries {
+		if e.IsDir && strings.TrimSuffix(e.Name, "/") == "dir" {
+			foundDir = true
+		}
+	}
+	assert.True(t, foundDir)
+}
+
+func TestOpenArchiveEntryByName(t *testing.T) {
+	zipPath := makeZipFile(t, map[string]string{"dir/a.txt": "alpha", "b.txt": "beta"})
+	for _, name := range []string{"dir/a.txt", "./dir/a.txt", "dir\\a.txt"} {
+		stream, err := OpenArchiveEntryByName(zipPath, name)
+		require.NoError(t, err, name)
+		data, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+		assert.Equal(t, "alpha", string(data), name)
+	}
+	_, err := OpenArchiveEntryByName(zipPath, "missing.txt")
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+	_, err = OpenArchiveEntryByName(zipPath, "dir")
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+
+	// 7z fixture uses a nested name.
+	stream, err := OpenArchiveEntryByName(filepath.Join("testdata", "sample.7z"), "dir/nested.txt")
+	require.NoError(t, err)
+	data, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	assert.Equal(t, "nested\n", string(data))
+}

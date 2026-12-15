@@ -1,16 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ArchivePreviewBody from '@/components/file/ArchivePreviewBody.vue'
-import { apiGet, apiPost } from '@/utils/api'
+import { apiGet } from '@/utils/api'
 
 vi.mock('@/utils/api', () => ({
   apiGet: vi.fn(),
-  apiPost: vi.fn(),
-}))
-
-const mockToastShow = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ show: mockToastShow }),
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -53,13 +47,10 @@ function mountBody(path = 'bundle.zip') {
 }
 
 const mockedGet = vi.mocked(apiGet)
-const mockedPost = vi.mocked(apiPost)
 
 describe('ArchivePreviewBody', () => {
   beforeEach(() => {
     mockedGet.mockReset()
-    mockedPost.mockReset()
-    mockToastShow.mockReset()
   })
 
   it('lists entries and previews a text file', async () => {
@@ -203,81 +194,5 @@ describe('ArchivePreviewBody', () => {
     await flushPromises()
     expect(wrapper.findAll('.archive-entry-row')).toHaveLength(1)
     expect(mockedGet.mock.calls[1][0]).toBe('/api/file/archive/list?path=b.zip')
-  })
-})
-
-describe('ArchivePreviewBody extraction', () => {
-  beforeEach(() => {
-    mockedGet.mockReset()
-    mockedPost.mockReset()
-    mockToastShow.mockReset()
-  })
-
-  it('extracts the archive and offers to open the destination folder', async () => {
-    mockedGet.mockResolvedValue(listing)
-    mockedPost.mockResolvedValue({ ok: true, dest: 'bundle', name: 'bundle', files: 4, bytes: 10 })
-    const wrapper = mountBody()
-    await flushPromises()
-
-    const btn = wrapper.find('.archive-extract-btn')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    await flushPromises()
-
-    expect(mockedPost).toHaveBeenCalledWith(
-      '/api/file/archive/extract',
-      { path: 'bundle.zip' },
-      expect.objectContaining({ timeoutMs: expect.any(Number) }),
-    )
-    expect(mockToastShow).toHaveBeenCalledTimes(1)
-    const [msg, opts] = mockToastShow.mock.calls[0]
-    expect(msg).toBe('file.archivePreview.extractDone bundle')
-    expect(typeof opts.onClick).toBe('function')
-
-    const listener = vi.fn()
-    window.addEventListener('open-directory-from-context', listener)
-    opts.onClick()
-    expect(listener).toHaveBeenCalledTimes(1)
-    expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ path: 'bundle' })
-    window.removeEventListener('open-directory-from-context', listener)
-  })
-
-  it('disables the button while extracting and reports failures', async () => {
-    mockedGet.mockResolvedValue(listing)
-    let resolvePost!: (value: unknown) => void
-    mockedPost.mockImplementationOnce(() => new Promise(resolve => { resolvePost = resolve }) as never)
-    const wrapper = mountBody()
-    await flushPromises()
-
-    const btn = wrapper.find('.archive-extract-btn')
-    await btn.trigger('click')
-    expect(btn.attributes('disabled')).toBeDefined()
-    expect(btn.text()).toContain('file.archivePreview.extracting')
-
-    mockedPost.mockRejectedValueOnce(Object.assign(new Error('x'), { msgKey: 'ArchiveExtractLimit' }))
-    resolvePost({ ok: true, dest: 'bundle', name: 'bundle', files: 0, bytes: 0 })
-    await flushPromises()
-    expect(btn.attributes('disabled')).toBeUndefined()
-
-    await btn.trigger('click')
-    await flushPromises()
-    expect(mockToastShow).toHaveBeenCalledWith('file.archivePreview.extractLimit', expect.objectContaining({ type: 'error' }))
-
-    mockedPost.mockRejectedValueOnce(new Error('boom'))
-    await btn.trigger('click')
-    await flushPromises()
-    expect(mockToastShow).toHaveBeenLastCalledWith('file.archivePreview.extractFailed', expect.objectContaining({ type: 'error' }))
-  })
-
-  it('disables extraction when the archive is empty or failed to load', async () => {
-    mockedGet.mockResolvedValueOnce({ ...listing, entries: [] })
-    const empty = mountBody()
-    await flushPromises()
-    expect(empty.find('.archive-extract-btn').attributes('disabled')).toBeDefined()
-
-    mockedGet.mockRejectedValueOnce(new Error('boom'))
-    const failed = mountBody()
-    await flushPromises()
-    expect(failed.find('.archive-extract-btn').attributes('disabled')).toBeDefined()
   })
 })

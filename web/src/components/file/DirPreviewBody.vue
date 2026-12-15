@@ -84,7 +84,7 @@
           <FileIcon
             v-else
             :path="entry.name"
-            :is-dir="entry.type === 'dir'"
+            :is-dir="entry.type === 'dir' && !entry.archive"
             :size="20"
             class="dir-preview-icon"
           />
@@ -177,7 +177,7 @@ function onThumbError(entry: DirPreviewEntry) {
 }
 
 function isThumbLoaded(entry: DirPreviewEntry): boolean {
-  if (!props.dirPath) return false
+  if (!props.dirPath || entry.virtual) return false
   return isThumbable(entry) && !thumbErrors.has(thumbKey(entry))
 }
 
