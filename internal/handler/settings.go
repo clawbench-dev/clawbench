@@ -2548,10 +2548,23 @@ func validateHelperModelTasks(tasks map[string]any) error {
 			}
 			return aiSummaryProviderError("helper_model.tasks."+id, "must be an object or null")
 		}
+		modelName := ""
+		if rm, present := entry["model"]; present {
+			s, ok := rm.(string)
+			if !ok {
+				return aiSummaryProviderError("helper_model.tasks."+id+".model", "must be a string")
+			}
+			modelName = s
+		}
 		var providerID int64
 		if rp, present := entry["provider_id"]; present {
 			if rp == nil {
-				// null = clear the scene's own model.
+				// null = clear the scene's own model. A stray model alongside it
+				// would be silently dropped by applyConfigPatch — reject it.
+				if modelName != "" {
+					return aiSummaryProviderError("helper_model.tasks."+id+".model",
+						"must be empty when provider_id is null")
+				}
 				continue
 			}
 			n, ok := rp.(float64)
@@ -2562,12 +2575,21 @@ func validateHelperModelTasks(tasks map[string]any) error {
 			providerID = int64(n)
 		}
 		if providerID == 0 {
-			// No provider named: only the model changed, which is not a
-			// binding. Nothing to validate against.
-			continue
+			// A scene entry without a provider is not a binding: applyConfigPatch
+			// would ignore it. Reject rather than return 200 for a no-op.
+			return aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+				"is required to bind a scene model")
 		}
-		modelName, _ := entry["model"].(string)
-		if err := validateHelperProviderBinding("helper_model.tasks."+id, providerID, modelName); err != nil {
+		// Switching the scene to another provider without naming a model keeps
+		// the previously stored model (see applyConfigPatch) — validate that
+		// effective pair, not the empty patch value.
+		effectiveModel := modelName
+		if effectiveModel == "" {
+			if tc, ok := model.ConfigInstance.HelperModel.Tasks[task]; ok {
+				effectiveModel = tc.Model
+			}
+		}
+		if err := validateHelperProviderBinding("helper_model.tasks."+id, providerID, effectiveModel); err != nil {
 			return err
 		}
 	}
@@ -3970,6 +3992,13 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if raw, present := aiSummary["provider_id"]; present {
 			if raw == nil {
 				cfg.HelperModel.ProviderID = nil
+				// Clearing the general model must also drop the legacy
+				// api/format fallback: SummaryEndpoint() reads them whenever
+				// provider_id is nil, so leaving them would keep calling the
+				// old endpoint (and make "configured" checks disagree with the
+				// provider_id-only ones). cfgwrite.Patch removes them on disk.
+				cfg.HelperModel.API = model.APIConfig{}
+				cfg.HelperModel.Format = ""
 			} else if n, ok := raw.(float64); ok && n > 0 {
 				pid := int64(n)
 				cfg.HelperModel.ProviderID = &pid
@@ -3997,8 +4026,10 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 					continue
 				}
 				var pid *int64
+				var prevModel string
 				if tc, ok := cfg.HelperModel.Tasks[task]; ok {
 					pid = tc.ProviderID
+					prevModel = tc.Model
 				}
 				if rp, present := entry["provider_id"]; present {
 					if rp == nil {
@@ -4022,7 +4053,13 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 				if cfg.HelperModel.Tasks == nil {
 					cfg.HelperModel.Tasks = make(map[model.SummaryTask]model.SummaryTaskConfig, len(tasks))
 				}
+				// patch 没带 model 时沿用旧值（校验层validateHelperModelTasks
+				// 校验的就是这个"生效对"）；旧的 `m, _ := entry["model"]` 会把
+				// model 置空，与校验口径不一致。
 				m, _ := entry["model"].(string)
+				if _, present := entry["model"]; !present {
+					m = prevModel
+				}
 				cfg.HelperModel.Tasks[task] = model.SummaryTaskConfig{ProviderID: pid, Model: m}
 			}
 		}
