@@ -150,10 +150,25 @@ func TestCleanExtractPath(t *testing.T) {
 		_, _, err := cleanExtractPath(in)
 		assert.ErrorIs(t, err, ErrArchiveUnsafeEntry, in)
 	}
+	for _, in := range []string{
+		"CON", "con", "CON.txt", "docs/CON.md", "PRN", "AUX.log", "NUL",
+		"COM1", "com9.txt", "LPT1", "LPT9.log", "sub/COM3.tar.gz",
+		"trailing.", "trailing ", "dir /file.txt", "dir./file.txt",
+	} {
+		_, _, err := cleanExtractPath(in)
+		assert.ErrorIs(t, err, ErrArchiveUnsafeEntry, in)
+	}
+	// Names that merely contain a reserved word are fine.
+	for _, in := range []string{"console.txt", "COM10.txt", "LPT0x.txt", "null.txt", "a.con"} {
+		rel, ok, err := cleanExtractPath(in)
+		require.NoError(t, err, in)
+		assert.True(t, ok, in)
+		assert.Equal(t, in, rel, in)
+	}
 }
 
 func TestExtractUnsafeEntries(t *testing.T) {
-	for _, name := range []string{"../evil.txt", "/abs.txt", "C:/win.txt", `..\evil2.txt`} {
+	for _, name := range []string{"../evil.txt", "/abs.txt", "C:/win.txt", `..\evil2.txt`, "CON.txt", "dir/foo."} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			archive := filepath.Join(dir, "bad.zip")

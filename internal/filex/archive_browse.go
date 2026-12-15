@@ -501,21 +501,170 @@ func ResolveVirtualArchivePath(projectPath, pathStr string) (archiveAbs, inner s
 }
 
 // OpenArchiveEntryByName opens the regular file whose archive path matches
-// name (normalized to forward slashes, no leading "./").
+// name (normalized to forward slashes, no leading "./"). It walks the archive
+// once and opens the matching entry while the reader is still positioned on
+// it, so RAR/7z/tar.xz archives are parsed a single time per open.
 func OpenArchiveEntryByName(absPath, name string) (*ArchiveEntryStream, error) {
+	format := ArchiveFormat(filepath.Base(absPath))
+	if format == "" {
+		return nil, ErrArchiveUnsupported
+	}
 	want := normalizeArchiveName(name)
-	listing, err := listArchive(absPath, maxArchiveScanEntries, true)
+	switch format {
+	case archiveFormatZip:
+		return openZipEntryByName(absPath, want)
+	case archiveFormatRar:
+		return openRarEntryByName(absPath, want)
+	case archiveFormat7z:
+		return openSevenZipEntryByName(absPath, want)
+	default:
+		return openTarEntryByName(absPath, format, want)
+	}
+}
+
+// openZipEntryByName uses the zip central directory: the entry is located by
+// name in a single pass over the directory (no full scan of file data).
+func openZipEntryByName(absPath, want string) (*ArchiveEntryStream, error) {
+	zr, err := zip.OpenReader(absPath)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range listing.Entries {
-		if e.IsDir {
+	for i, f := range zr.File {
+		if i >= maxArchiveScanEntries {
+			break
+		}
+		if f.FileInfo().IsDir() || normalizeArchiveName(f.Name) != want {
 			continue
 		}
-		if normalizeArchiveName(e.Name) == want {
-			return OpenArchiveEntry(absPath, e.Index)
+		if f.Flags&0x1 != 0 {
+			_ = zr.Close()
+			return nil, ErrArchiveEncrypted
 		}
+		rc, err := f.Open()
+		if err != nil {
+			_ = zr.Close()
+			return nil, err
+		}
+		return &ArchiveEntryStream{
+			Name: f.Name,
+			Size: int64(f.UncompressedSize64), //nolint:gosec // archive entry sizes fit int64
+			ReadCloser: &archiveReadCloser{
+				Reader: rc,
+				closeFn: func() error {
+					err1 := rc.Close()
+					err2 := zr.Close()
+					if err1 != nil {
+						return err1
+					}
+					return err2
+				},
+			},
+		}, nil
 	}
+	_ = zr.Close()
+	return nil, ErrArchiveEntryNotFound
+}
+
+func openRarEntryByName(absPath, want string) (*ArchiveEntryStream, error) {
+	rc, err := rardecode.OpenReader(absPath)
+	if err != nil {
+		return nil, mapRarError(err)
+	}
+	for range maxArchiveScanEntries {
+		hdr, err := rc.Next()
+		if errors.Is(err, io.EOF) {
+			_ = rc.Close()
+			return nil, ErrArchiveEntryNotFound
+		}
+		if err != nil {
+			_ = rc.Close()
+			return nil, mapRarError(err)
+		}
+		if hdr.IsDir || normalizeArchiveName(hdr.Name) != want {
+			continue
+		}
+		if hdr.Encrypted {
+			_ = rc.Close()
+			return nil, ErrArchiveEncrypted
+		}
+		return &ArchiveEntryStream{
+			Name: hdr.Name,
+			Size: hdr.UnPackedSize,
+			ReadCloser: &archiveReadCloser{
+				Reader:  rc,
+				closeFn: rc.Close,
+			},
+		}, nil
+	}
+	_ = rc.Close()
+	return nil, ErrArchiveEntryNotFound
+}
+
+func openSevenZipEntryByName(absPath, want string) (*ArchiveEntryStream, error) {
+	zr, err := sevenzip.OpenReader(absPath)
+	if err != nil {
+		return nil, mapSevenZipError(err)
+	}
+	for i, f := range zr.File {
+		if i >= maxArchiveScanEntries {
+			break
+		}
+		if f.FileInfo().IsDir() || normalizeArchiveName(f.Name) != want {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			_ = zr.Close()
+			return nil, mapSevenZipError(err)
+		}
+		return &ArchiveEntryStream{
+			Name: f.Name,
+			Size: int64(f.UncompressedSize), //nolint:gosec // archive entry sizes fit int64
+			ReadCloser: &archiveReadCloser{
+				Reader: rc,
+				closeFn: func() error {
+					err1 := rc.Close()
+					err2 := zr.Close()
+					if err1 != nil {
+						return err1
+					}
+					return err2
+				},
+			},
+		}, nil
+	}
+	_ = zr.Close()
+	return nil, ErrArchiveEntryNotFound
+}
+
+func openTarEntryByName(absPath, format, want string) (*ArchiveEntryStream, error) {
+	tr, closer, err := openTarReader(absPath, format)
+	if err != nil {
+		return nil, err
+	}
+	for range maxArchiveScanEntries {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			_ = closer.Close()
+			return nil, ErrArchiveEntryNotFound
+		}
+		if err != nil {
+			_ = closer.Close()
+			return nil, err
+		}
+		if !isTarFile(hdr) || normalizeArchiveName(hdr.Name) != want {
+			continue
+		}
+		return &ArchiveEntryStream{
+			Name: hdr.Name,
+			Size: hdr.Size,
+			ReadCloser: &archiveReadCloser{
+				Reader:  tr,
+				closeFn: closer.Close,
+			},
+		}, nil
+	}
+	_ = closer.Close()
 	return nil, ErrArchiveEntryNotFound
 }
 

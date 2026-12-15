@@ -44,9 +44,10 @@ func ListDir(w http.ResponseWriter, r *http.Request) {
 			writeArchiveVirtualDirError(w, r, listErr)
 			return
 		}
+		cleanRel := path.Clean(strings.TrimPrefix(filepath.ToSlash(relPath), "/"))
 		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"path":   relPath,
-			"parent": nil,
+			"path":   cleanRel,
+			"parent": virtualDirParentRel(cleanRel),
 			"items":  items,
 		})
 		return
@@ -907,7 +908,7 @@ func ServeProjects(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo //
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"path":   filepath.ToSlash(absPath),
-			"parent": nil,
+			"parent": virtualDirParent(absPath, archiveAbs, inner),
 			"items":  items,
 		})
 		return

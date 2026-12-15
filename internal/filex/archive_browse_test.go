@@ -622,3 +622,108 @@ func TestMaterializeArchiveEntry_EnforcesCapOnActualBytes(t *testing.T) {
 	assert.ErrorIs(t, err, ErrArchiveExtractLimit)
 	assert.Empty(t, out)
 }
+
+func TestOpenArchiveEntryByNameSingleScanFormats(t *testing.T) {
+	entries := []struct {
+		name string
+		body string
+		typ  byte
+	}{
+		{name: "sub/", typ: tar.TypeDir},
+		{name: "sub/a.txt", body: "alpha"},
+		{name: "link", body: "sub/a.txt", typ: tar.TypeSymlink},
+		{name: "b.txt", body: "beta"},
+	}
+	raw := makeTarBytes(t, entries)
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, data, 0o644))
+		return p
+	}
+	// tar.xz and tar.bz2 share the streaming tar path.
+	var xzBuf bytes.Buffer
+	xzw, err := xz.NewWriter(&xzBuf)
+	require.NoError(t, err)
+	_, err = xzw.Write(raw)
+	require.NoError(t, err)
+	require.NoError(t, xzw.Close())
+	xzPath := write("sample.tar.xz", xzBuf.Bytes())
+	bz2Path := filepath.Join("testdata", "sample.tar.bz2")
+
+	for _, tc := range []struct {
+		path string
+		name string
+		body string
+	}{
+		{xzPath, "b.txt", "beta"},
+		{xzPath, "./sub/a.txt", "alpha"},
+		{bz2Path, "sub/note.md", "# note\n"},
+	} {
+		stream, err := OpenArchiveEntryByName(tc.path, tc.name)
+		require.NoError(t, err, tc.path)
+		data, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+		assert.Equal(t, tc.body, string(data), tc.path)
+	}
+	for _, tc := range []struct{ path, name string }{
+		{xzPath, "missing.txt"},
+		{xzPath, "sub"},
+		{xzPath, "link"},
+		{bz2Path, "nope.md"},
+	} {
+		_, err := OpenArchiveEntryByName(tc.path, tc.name)
+		assert.ErrorIs(t, err, ErrArchiveEntryNotFound, tc.name)
+	}
+
+	// RAR and 7z resolve nested/exact names through the same entry point.
+	rarStream, err := OpenArchiveEntryByName(filepath.Join("testdata", "test.part01.rar"), "test.txt")
+	require.NoError(t, err)
+	rarData, err := io.ReadAll(rarStream)
+	require.NoError(t, err)
+	require.NoError(t, rarStream.Close())
+	assert.True(t, strings.HasPrefix(string(rarData), "0\n1\n2\n"))
+
+	sevenStream, err := OpenArchiveEntryByName(filepath.Join("testdata", "sample.7z"), "dir/nested.txt")
+	require.NoError(t, err)
+	sevenData, err := io.ReadAll(sevenStream)
+	require.NoError(t, err)
+	require.NoError(t, sevenStream.Close())
+	assert.Equal(t, "nested\n", string(sevenData))
+	_, err = OpenArchiveEntryByName(filepath.Join("testdata", "sample.7z"), "dir/missing.txt")
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+
+	// Encrypted entries keep reporting ErrArchiveEncrypted.
+	_, err = OpenArchiveEntryByName(filepath.Join("testdata", "enc.7z"), "secret.txt")
+	assert.ErrorIs(t, err, ErrArchiveEncrypted)
+
+	// Unsupported names fail before touching the archive.
+	_, err = OpenArchiveEntryByName(filepath.Join(dir, "notarchive.txt"), "x")
+	assert.ErrorIs(t, err, ErrArchiveUnsupported)
+
+	// Directory entries are never opened as files (zip).
+	dirZip := makeZipFile(t, map[string]string{"docs/": "", "docs/a.txt": "a"})
+	_, err = OpenArchiveEntryByName(dirZip, "docs")
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+}
+
+func TestOpenZipEntryByNameEncryptedAndMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "enc.zip")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	hdr := &zip.FileHeader{Name: "secret.txt", Method: zip.Store}
+	hdr.Flags |= 0x1
+	w, err := zw.CreateHeader(hdr)
+	require.NoError(t, err)
+	_, err = io.WriteString(w, "secret")
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	_, err = OpenArchiveEntryByName(path, "secret.txt")
+	assert.ErrorIs(t, err, ErrArchiveEncrypted)
+	_, err = OpenArchiveEntryByName(path, "other.txt")
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+}

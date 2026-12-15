@@ -53,6 +53,18 @@ describe('archive virtual path helpers', () => {
     expect(archiveWatchDir('src')).toBe('src')
     expect(archiveWatchDir('')).toBe('')
   })
+
+  it('keeps UNC share and Windows drive prefixes intact', () => {
+    expect(archiveWatchDir('//server/share/a.zip/inner')).toBe('//server/share')
+    expect(archiveWatchDir('//server/share/dir/a.zip/inner')).toBe('//server/share/dir')
+    expect(archiveWatchDir('\\\\server\\share\\dir\\a.zip\\inner')).toBe('//server/share/dir')
+    expect(archiveWatchDir('//server/a.zip')).toBe('//server/a.zip')
+    expect(archiveWatchDir('C:\\data\\a.zip\\inner')).toBe('C:/data')
+    expect(archiveWatchDir('C:/data/a.zip/inner')).toBe('C:/data')
+    expect(archiveWatchDir('C:/a.zip')).toBe('C:/')
+    expect(archiveWatchDir('C:/a.zip/inner')).toBe('C:/')
+    expect(archiveWatchDir('/a/b.zip/c')).toBe('/a')
+  })
 })
 
 describe('isInsideArchive', () => {

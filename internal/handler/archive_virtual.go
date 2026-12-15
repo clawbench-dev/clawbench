@@ -12,19 +12,150 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"clawbench/internal/filex"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 const maxArchiveDirEntries = 20000
+
+// maxArchiveTreeDepth bounds the archive recursion of /api/dir/tree. A
+// malicious archive can nest directories arbitrarily deep; the client already
+// stops rendering this far down, so recursion stops at the same depth.
+const maxArchiveTreeDepth = 20
 
 var (
 	errVirtualNotDir    = errors.New("not a directory")
 	errVirtualEntryMiss = errors.New("archive entry not found")
 	errVirtualTooLarge  = errors.New("archive entry too large")
 )
+
+// archiveListingRetryTTL is the interval after which the eviction bookkeeping
+// treats a cached entry as stale. The fingerprint of a cached archive is
+// checked on every get() (one stat), so a changed file is re-read immediately.
+const archiveListingRetryTTL = 30 * time.Second
+
+// listArchiveAllForCache is the archive reader used through listArchiveCached.
+// Tests swap it to count scans.
+var listArchiveAllForCache = filex.ListArchiveAll
+
+type archiveListingKey struct {
+	absPath string
+	size    int64
+	mtime   int64
+}
+
+type archiveListingEntry struct {
+	key       archiveListingKey
+	listing   *filex.ArchiveListing
+	checkedAt time.Time
+}
+
+// archiveListingCache remembers the last listing of each archive (at most max)
+// so browsing one directory level after another does not rescan RAR/7z/tar
+// streams from the top on every click. Keyed on the absolute path + mtime +
+// size: a modified archive is a different key and rescans.
+type archiveListingCache struct {
+	mu      sync.Mutex
+	entries map[string]*archiveListingEntry
+	max     int
+}
+
+var archiveListings = &archiveListingCache{
+	entries: map[string]*archiveListingEntry{},
+	max:     8,
+}
+
+// get returns the cached listing for archiveAbs when its file fingerprint still
+// matches the cached one. A cached file whose fingerprint changed is dropped.
+func (c *archiveListingCache) get(archiveAbs string) (*filex.ArchiveListing, bool) {
+	key, _, ok := archiveListingFingerprint(archiveAbs)
+	if !ok {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[archiveAbs]
+	if !ok {
+		return nil, false
+	}
+	if entry.key != key {
+		delete(c.entries, archiveAbs)
+		return nil, false
+	}
+	entry.checkedAt = time.Now()
+	return entry.listing, true
+}
+
+func archiveListingFingerprint(archiveAbs string) (archiveListingKey, os.FileInfo, bool) {
+	info, err := os.Stat(archiveAbs)
+	if err != nil || info.IsDir() {
+		return archiveListingKey{}, nil, false
+	}
+	key := archiveListingKey{absPath: archiveAbs, size: info.Size(), mtime: info.ModTime().UnixNano()}
+	return key, info, true
+}
+
+// put stores listing under archiveAbs. When the cache is full the stalest entry
+// (oldest fingerprint check) is evicted.
+func (c *archiveListingCache) put(archiveAbs string, info os.FileInfo, listing *filex.ArchiveListing) {
+	if info == nil {
+		return
+	}
+	key := archiveListingKey{absPath: archiveAbs, size: info.Size(), mtime: info.ModTime().UnixNano()}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[archiveAbs]; !exists && len(c.entries) >= c.max {
+		var oldest string
+		var oldestAt time.Time
+		for k, e := range c.entries {
+			if oldest == "" || e.checkedAt.Before(oldestAt) {
+				oldest, oldestAt = k, e.checkedAt
+			}
+		}
+		if oldest != "" {
+			delete(c.entries, oldest)
+		}
+	}
+	c.entries[archiveAbs] = &archiveListingEntry{key: key, listing: listing, checkedAt: time.Now()}
+}
+
+// clear drops every cached listing (used by tests).
+func (c *archiveListingCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = map[string]*archiveListingEntry{}
+}
+
+// listArchiveCached lists the archive through archiveListings. The cache is
+// keyed by path + mtime + size (checked on every call), so a replaced archive is
+// re-read. Listings are always fetched with the directory-tree cap.
+func listArchiveCached(archiveAbs string) (*filex.ArchiveListing, error) {
+	if listing, ok := archiveListings.get(archiveAbs); ok {
+		return listing, nil
+	}
+	_, info, ok := archiveListingFingerprint(archiveAbs)
+	if !ok {
+		return nil, errArchiveListingMissing(archiveAbs)
+	}
+	listing, err := listArchiveAllForCache(archiveAbs, maxArchiveDirEntries)
+	if err != nil {
+		return nil, err
+	}
+	archiveListings.put(archiveAbs, info, listing)
+	return listing, nil
+}
+
+func errArchiveListingMissing(archiveAbs string) error {
+	_, err := os.Stat(archiveAbs)
+	if err == nil {
+		err = errors.New("archive path is a directory")
+	}
+	return err
+}
 
 // splitVirtualArchivePath walks up from absPath looking for an existing archive
 // file. If one is found, it returns that archive plus the inner path below it
@@ -48,7 +179,7 @@ func normalizeVirtualEntryName(name string) string {
 // exactly like a normal /api/dir listing so the file manager can reuse its
 // list/grid/tree views.
 func listArchiveDirEntries(archiveAbs, inner string, maxEntries int) ([]filex.DirEntry, error) {
-	listing, err := filex.ListArchiveAll(archiveAbs, maxEntries)
+	listing, err := listArchiveCached(archiveAbs)
 	if err != nil {
 		return nil, err
 	}
@@ -56,16 +187,23 @@ func listArchiveDirEntries(archiveAbs, inner string, maxEntries int) ([]filex.Di
 }
 
 // buildArchiveDirTree builds the bulk "/api/dir/tree" shape from a single
-// archive listing.
+// archive listing. It shares the caller's node budget (and the depth cap) so
+// an archive cannot make /api/dir/tree return more nodes than asked for.
 func buildArchiveDirTree(archiveAbs, inner string, showHidden bool, budget *int, truncated *bool) []DirTreeNode {
-	listing, err := filex.ListArchiveAll(archiveAbs, maxArchiveDirEntries)
+	listing, err := listArchiveCached(archiveAbs)
 	if err != nil {
 		return nil
 	}
-	return buildArchiveTreeLevel(listing.Entries, strings.Trim(normalizeVirtualEntryName(inner), "/"), showHidden, budget, truncated)
+	return buildArchiveTreeLevel(listing.Entries, strings.Trim(normalizeVirtualEntryName(inner), "/"), showHidden, budget, truncated, 0)
 }
 
-func buildArchiveTreeLevel(entries []filex.ArchiveEntry, inner string, showHidden bool, budget *int, truncated *bool) []DirTreeNode {
+func buildArchiveTreeLevel(entries []filex.ArchiveEntry, inner string, showHidden bool, budget *int, truncated *bool, depth int) []DirTreeNode {
+	if depth >= maxArchiveTreeDepth {
+		if len(entries) > 0 {
+			*truncated = true
+		}
+		return nil
+	}
 	items, err := archiveChildrenFromEntries(entries, inner)
 	if err != nil {
 		return nil
@@ -86,7 +224,7 @@ func buildArchiveTreeLevel(entries []filex.ArchiveEntry, inner string, showHidde
 			if inner != "" {
 				nextInner = inner + "/" + item.Name
 			}
-			node.Children = buildArchiveTreeLevel(entries, nextInner, showHidden, budget, truncated)
+			node.Children = buildArchiveTreeLevel(entries, nextInner, showHidden, budget, truncated, depth+1)
 		}
 		out = append(out, node)
 		if *truncated {
@@ -503,6 +641,56 @@ func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m f
 	})
 }
 
+// virtualDirParentRel computes the "parent" field of a /api/dir response for a
+// project-relative virtual path (the archive itself or a directory inside it).
+// The archive root's parent is the archive's containing directory; a nested
+// virtual directory's parent is the virtual directory above it (which may be
+// the archive path itself). Mirrors projectDirMeta: a top-level entry's parent
+// is "". Returns nil only for a path with no parent to offer.
+func virtualDirParentRel(cleanRel string) *string {
+	if cleanRel == "" || cleanRel == "." || cleanRel == "/" {
+		return nil
+	}
+	parentDir := path.Dir(cleanRel)
+	if parentDir == "." {
+		empty := ""
+		return &empty
+	}
+	return &parentDir
+}
+
+// virtualDirParent computes the "parent" field of a /api/projects response for
+// an absolute virtual path. archiveAbs is the archive file that contains the
+// path, inner is the archive-relative directory ("" for the archive root).
+// For the archive root the parent is the archive's containing directory
+// (unless that directory is itself a configured root level, mirroring the
+// regular branch); for a nested virtual directory the parent is the virtual
+// path one level up (the archive path itself at the first level).
+func virtualDirParent(absPath, archiveAbs, inner string) *string {
+	cleanInner := strings.Trim(normalizeVirtualEntryName(inner), "/")
+	if cleanInner != "" {
+		p := path.Dir(cleanInner)
+		var parent string
+		switch p {
+		case ".", "":
+			parent = filepath.ToSlash(filepath.Clean(archiveAbs))
+		default:
+			parent = filepath.ToSlash(filepath.Clean(archiveAbs)) + "/" + p
+		}
+		return &parent
+	}
+	dir := filepath.ToSlash(filepath.Clean(filepath.Dir(archiveAbs)))
+	if platform.IsWindows() && platform.IsUNCShareRoot(filepath.Dir(archiveAbs)) {
+		return nil
+	}
+	for _, root := range model.RootPaths {
+		if filepath.Clean(dir) == filepath.Clean(filepath.ToSlash(root)) {
+			return nil
+		}
+	}
+	return &dir
+}
+
 // serveVirtualArchiveRaw serves raw bytes (images/media/download) for an entry
 // inside an archive.
 //
@@ -510,7 +698,9 @@ func writeArchiveVirtualFileResponse(w http.ResponseWriter, r *http.Request, m f
 // download path (`/api/fs/raw/?download=1`): a 40 MB entry inside a zip must
 // download like the same file on disk. Only the inline preview is buffered and
 // bounded — it has to be handed to http.ServeContent as one block, and a
-// preview has no use for a file that big.
+// preview has no use for a file that big. Inline responses go through the same
+// whitelist and safety headers as the legacy archive entry endpoint (see
+// archiveRawResponseHeaders).
 func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, inner string) {
 	stream, err := filex.OpenArchiveEntryByName(archiveAbs, inner)
 	if err != nil {
@@ -519,15 +709,10 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 	}
 	defer func() { _ = stream.Close() }()
 	name := path.Base(normalizeVirtualEntryName(inner))
-	ext := strings.ToLower(filepath.Ext(name))
-	mime := mimeForLocalFile(ext)
+	mime := archiveRawResponseHeaders(w, name, r.URL.Query().Get("download") == "1")
 	download := r.URL.Query().Get("download") == "1"
-	if download {
-		w.Header().Set("Content-Disposition", filex.ContentDispositionAttachment(name))
-	}
 
 	if download {
-		w.Header().Set("Content-Type", mime)
 		if stream.Size >= 0 {
 			w.Header().Set("Content-Length", strconv.FormatInt(stream.Size, 10))
 		}
@@ -550,6 +735,6 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
 		return
 	}
-	w.Header().Set("Content-Type", mime)
+	_ = mime
 	http.ServeContent(w, r, filex.SanitizeArchiveName(name), time.Time{}, bytes.NewReader(data))
 }

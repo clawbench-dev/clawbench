@@ -103,10 +103,48 @@ func cleanExtractPath(name string) (rel string, ok bool, err error) {
 		return "", false, nil
 	}
 	if strings.HasPrefix(n, "/") || n == ".." || strings.HasPrefix(n, "../") ||
-		strings.ContainsRune(n, 0) || (len(n) >= 2 && n[1] == ':') {
+		strings.ContainsRune(n, 0) || (len(n) >= 2 && n[1] == ':') ||
+		hasUnsafeWindowsSegment(n) {
 		return "", false, ErrArchiveUnsafeEntry
 	}
 	return n, true, nil
+}
+
+// hasUnsafeWindowsSegment rejects the path components that Windows would
+// mis-handle on extraction, regardless of the host OS: device names (CON, PRN,
+// AUX, NUL, COM1-9, LPT1-9 — with or without an extension, case-insensitively;
+// COM0/LPT0 are reserved too on some Windows builds) and components ending in
+// a space or a dot, which Windows silently strips.
+func hasUnsafeWindowsSegment(rel string) bool {
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" {
+			continue
+		}
+		if strings.HasSuffix(seg, " ") || strings.HasSuffix(seg, ".") {
+			return true
+		}
+		base := seg
+		if i := strings.IndexByte(base, '.'); i >= 0 {
+			base = base[:i]
+		}
+		if isWindowsReservedDeviceName(base) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWindowsReservedDeviceName(seg string) bool {
+	upper := strings.ToUpper(strings.TrimRight(seg, " "))
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(upper) == 4 && (strings.HasPrefix(upper, "COM") || strings.HasPrefix(upper, "LPT")) {
+		c := upper[3]
+		return (c >= '0' && c <= '9')
+	}
+	return false
 }
 
 func (s *extractState) countEntry() error {

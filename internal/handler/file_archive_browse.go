@@ -19,19 +19,11 @@ import (
 const svgExt = ".svg"
 
 const (
-	// maxArchiveListEntries caps the number of entries returned for one archive.
-	maxArchiveListEntries = 2000
 	// maxArchiveTextBytes bounds the text returned by the JSON preview endpoint.
 	maxArchiveTextBytes = 2 * 1024 * 1024
 	// maxArchiveRawBytes bounds a raw entry download/preview (images, media).
 	maxArchiveRawBytes = 32 * 1024 * 1024
 )
-
-// resolveArchivePath resolves the ?path= query parameter (project-relative or
-// absolute) using the same access rules as the file endpoints.
-func resolveArchivePath(w http.ResponseWriter, r *http.Request) (absPath, projectPath string, isExternal bool, ok bool) {
-	return resolveArchivePathValue(w, r, r.URL.Query().Get("path"))
-}
 
 // resolveArchivePathValue resolves an archive path supplied either in a query
 // parameter or a JSON body.
@@ -63,118 +55,6 @@ func resolveArchivePathValue(w http.ResponseWriter, r *http.Request, rawPath str
 		return "", "", false, false
 	}
 	return abs, projectPath, false, true
-}
-
-// ServeFileArchiveList handles GET /api/file/archive/list?path=...
-// It returns the archive's file entries (directories skipped, capped).
-func ServeFileArchiveList(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodGet) {
-		return
-	}
-	absPath, projectPath, isExternal, ok := resolveArchivePath(w, r)
-	if !ok {
-		return
-	}
-	if filex.ArchiveFormat(filepath.Base(absPath)) == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveUnsupported")
-		return
-	}
-	info, err := os.Stat(absPath)
-	if err != nil {
-		handleStatError(w, r, absPath, err)
-		return
-	}
-	if info.IsDir() {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotAFile")
-		return
-	}
-	listing, err := filex.ListArchive(absPath, maxArchiveListEntries)
-	if err != nil {
-		writeArchiveReadError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Name      string               `json:"name"`
-		Path      string               `json:"path"`
-		Format    string               `json:"format"`
-		Entries   []filex.ArchiveEntry `json:"entries"`
-		Truncated bool                 `json:"truncated"`
-	}{
-		Name:      info.Name(),
-		Path:      filex.ResponsePath(absPath, projectPath, isExternal),
-		Format:    listing.Format,
-		Entries:   listing.Entries,
-		Truncated: listing.Truncated,
-	})
-}
-
-// ServeFileArchiveEntry handles GET /api/file/archive/entry?path=...&index=N
-// Without raw=1 it answers a JSON preview payload (text or isBinary); with
-// raw=1 it streams the entry bytes (images/audio/video inline, others as a
-// download).
-func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodGet) {
-		return
-	}
-	absPath, projectPath, isExternal, ok := resolveArchivePath(w, r)
-	if !ok {
-		return
-	}
-	idx, err := strconv.Atoi(r.URL.Query().Get("index"))
-	if err != nil || idx < 0 {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
-		return
-	}
-	stream, err := filex.OpenArchiveEntry(absPath, idx)
-	if err != nil {
-		writeArchiveReadError(w, r, err)
-		return
-	}
-	defer func() { _ = stream.Close() }()
-
-	if r.URL.Query().Get("raw") == "1" {
-		serveRawArchiveEntry(w, r, stream, r.URL.Query().Get("download") == "1")
-		return
-	}
-
-	data, err := io.ReadAll(io.LimitReader(stream, maxArchiveTextBytes+1))
-	if err != nil {
-		writeArchiveReadError(w, r, err)
-		return
-	}
-	truncated := len(data) > maxArchiveTextBytes
-	if truncated {
-		data = data[:maxArchiveTextBytes]
-	}
-	isBinary := filex.HasBinaryContent(data)
-	content := ""
-	if !isBinary {
-		if model.IsTextFile(stream.Name) {
-			data = []byte(strings.ToValidUTF8(string(data), "\uFFFD"))
-		} else {
-			var sanitizeTruncated bool
-			data, sanitizeTruncated = filex.SanitizeTextContent(data)
-			truncated = truncated || sanitizeTruncated
-		}
-		content = string(data)
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Name      string `json:"name"`
-		Path      string `json:"path"`
-		Index     int    `json:"index"`
-		Size      int64  `json:"size"`
-		Content   string `json:"content"`
-		IsBinary  bool   `json:"isBinary"`
-		Truncated bool   `json:"truncated"`
-	}{
-		Name:      stream.Name,
-		Path:      filex.ResponsePath(absPath, projectPath, isExternal),
-		Index:     idx,
-		Size:      stream.Size,
-		Content:   content,
-		IsBinary:  isBinary,
-		Truncated: truncated,
-	})
 }
 
 // ServeFileArchiveExtract handles POST /api/file/archive/extract
@@ -332,6 +212,20 @@ func serveRawArchiveEntry(w http.ResponseWriter, r *http.Request, stream *filex.
 		return
 	}
 	name := path.Base(strings.ReplaceAll(stream.Name, "\\", "/"))
+	archiveRawResponseHeaders(w, name, download)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(data); err != nil { //nolint:gosec // entry bytes are attachment-only unless passive media
+		slog.Warn("archive entry write failed", "name", stream.Name, "err", err)
+	}
+}
+
+// archiveRawResponseHeaders sets the safety headers shared by every raw-byte
+// archive response (the virtual /api/fs/raw path and the legacy archive entry
+// endpoint). Only passive media types are ever served inline — never SVG,
+// HTML, JS or SVG-looking types — and a download=1 request always forces an
+// attachment. Returns the Content-Type that was set.
+func archiveRawResponseHeaders(w http.ResponseWriter, name string, download bool) string {
 	ext := strings.ToLower(filepath.Ext(name))
 	mime := filex.MimeTypes[ext]
 	if mime == "" {
@@ -344,15 +238,11 @@ func serveRawArchiveEntry(w http.ResponseWriter, r *http.Request, stream *filex.
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	if inline {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename=%q`, filex.SanitizeArchiveName(name)))
+		w.Header().Set("Content-Disposition", filex.ContentDispositionInline(name))
 	} else {
 		w.Header().Set("Content-Disposition", filex.ContentDispositionAttachment(name))
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(data); err != nil { //nolint:gosec // entry bytes are attachment-only unless passive media
-		slog.Warn("archive entry write failed", "name", stream.Name, "err", err)
-	}
+	return mime
 }
 
 // writeArchiveReadError maps archive browsing errors to localized responses.
