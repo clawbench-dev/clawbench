@@ -44,6 +44,7 @@ const i18n = createI18n({
           summaryModelProbeFailed: '未能获取模型清单（{reason}），可直接输入模型 ID。',
           summaryModelUse: '使用',
           helperModelFollowGeneral: '跟随通用辅助模型',
+          helperModelClearGeneral: '不配置（清空）',
           helperModelPickScene: '用哪个模型',
           providerModelsLoading: '正在获取模型…',
           providerModelsNoMatch: '没有匹配的模型',
@@ -109,7 +110,7 @@ describe('HelperModelPicker', () => {
     const wrapper = mountPicker()
     await flushPromises()
 
-    const rows = wrapper.findAll('.summary-row').map((n) => n.text())
+    const rows = wrapper.findAll('.summary-row:not(.summary-row--follow)').map((n) => n.text())
     expect(rows).toEqual(['MiniMax-M2.7'])
   })
 
@@ -121,7 +122,7 @@ describe('HelperModelPicker', () => {
     const wrapper = mountPicker()
     await flushPromises()
 
-    await wrapper.find('.summary-row').trigger('click')
+    await wrapper.find('.summary-row:not(.summary-row--follow)').trigger('click')
     await flushPromises()
 
     // The picker only reports the choice: the caller owns the PATCH, because the
@@ -209,6 +210,22 @@ describe('HelperModelPicker', () => {
     expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: null, model: '' }])
   })
 
+  it('offers clearing the general model (no follow-general row in general mode)', async () => {
+    mockServerConfig.value = { helper_model: { provider_id: 1, model: 'general' } }
+    routeGet({
+      '/api/providers': { providers: [{ id: 1, name: 'GW', protocol: 'openai', baseUrl: 'https://gw.example/v1', models: ['general'] }] },
+    })
+    const wrapper = mountPicker()
+    await flushPromises()
+
+    expect(wrapper.find('[data-action="follow-general"]').exists()).toBe(false)
+    const clear = wrapper.find('[data-action="clear-general"]')
+    expect(clear.exists()).toBe(true)
+    expect(clear.text()).toContain('不配置（清空）')
+    await clear.trigger('click')
+    expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: null, model: '' }])
+  })
+
   it('says so when no provider can back the summary at all', async () => {
     routeGet({
       '/api/providers': { providers: [{ id: 4, name: 'Gemini only', protocol: 'gemini', baseUrl: 'https://gem.example', models: ['g1'] }] },
@@ -239,7 +256,7 @@ describe('HelperModelPicker', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('该提供商没有 API 端点')
-    const rows = wrapper.findAll('.summary-row')
+    const rows = wrapper.findAll('.summary-row:not(.summary-row--follow)')
     expect(rows).toHaveLength(1)
     expect(rows[0].text()).toContain('gpt-4o-mini')
     expect(wrapper.findAll('.summary-manual')).toHaveLength(0)
@@ -270,7 +287,7 @@ describe('HelperModelPicker', () => {
     // The provider list is re-read (it may have changed), the models are not.
     expect(mockGet).toHaveBeenCalledWith('/api/providers')
     expect(mockGet).not.toHaveBeenCalledWith('/api/providers/1/models')
-    expect(wrapper.findAll('.summary-row').map((n) => n.text())).toEqual(['m1'])
+    expect(wrapper.findAll('.summary-row:not(.summary-row--follow)').map((n) => n.text())).toEqual(['m1'])
   })
 
   it('probes at most three providers at a time', async () => {

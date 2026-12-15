@@ -2576,6 +2576,11 @@ paths:
         已知类别：`summarize_voice`、`rag`、`dingtalk`、`feishu`、
         `port_forward`、`tts`、`stt`、`mcp`。
 
+        `summarize_voice` 可选带 `values["helper_model.scene"]`（场景 id，如
+        `translate`）：带了就探测这个场景实际会用的模型（`helper_model.tasks.<scene>`
+        自己的绑定，草稿值优先于已存值，没有就回落通用辅助模型）；不带则探测通用
+        辅助模型。
+
         `mcp` 类别的语义与其它不同：它测**单个**服务，服务名由
         `values["mcp.name"]` 指定，定义取自 `values["mcp.servers"]`
         （缺省则回落到已保存的配置）。探测执行真实的 MCP 握手

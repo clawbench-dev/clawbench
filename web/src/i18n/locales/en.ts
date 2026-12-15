@@ -5113,6 +5113,8 @@ export default {
       helperModelNotPicked: 'No model picked yet',
       helperModelPickScene: 'Which model',
       helperModelFollowGeneral: 'Follow the general helper model',
+      providerFallbackName: 'Provider #{id}',
+      helperModelClearGeneral: 'None (clear)',
       helperModelReminderTitle: 'The general helper model is still unset',
       helperModelReminderMessage: 'The general helper model is the default for every small job: session titles, next-step suggestions, voice reading summaries, quick ask, meeting minutes, speech recognition boost, translation and the self-improvement model — 8 scenes depend on it. None of them work without it. Each of the 8 can name its own model; whichever does not, uses this one.',
       helperModelReminderGo: 'Set it up',

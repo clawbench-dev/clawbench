@@ -158,8 +158,19 @@ var (
 // ConfigSummaryModelMissing reports whether the shared AI summary model is
 // unconfigured — the single source of truth for that check, shared by the
 // manual generate-title endpoint and the automatic rename path.
+//
+// It answers for the auto-rename scene specifically: a user who configured only
+// `helper_model.tasks.auto_rename` (leaving the general model empty) has a
+// usable title generator, so that must not read as "missing". Other scenes
+// gate on model.HelperModelConfiguredFor(<their task>) themselves.
 func ConfigSummaryModelMissing() bool {
-	return !model.HelperModelConfiguredFor(model.SummaryTaskAutoRename)
+	return ConfigSummaryModelMissingFor(model.SummaryTaskAutoRename)
+}
+
+// ConfigSummaryModelMissingFor reports whether the given helper-model scene has
+// no usable endpoint (neither its own binding nor a configured general model).
+func ConfigSummaryModelMissingFor(task model.SummaryTask) bool {
+	return !model.HelperModelConfiguredFor(task)
 }
 
 // IsNoUserMessagesError reports whether err is the "nothing to summarize"

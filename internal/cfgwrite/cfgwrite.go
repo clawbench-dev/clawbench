@@ -120,6 +120,19 @@ func Patch(patch map[string]any) error {
 	// not survive in the sibling file.
 	backup(configPath, bakPath, raw, strippingAutoPassword)
 
+	// Whether this patch clears the general helper model's provider. Read
+	// BEFORE the merge, because the merge keeps an explicit null and a missing
+	// key looks the same afterwards. Clearing the provider means the legacy
+	// api/format fallback must go too, or SummaryEndpoint() silently keeps
+	// calling the old endpoint.
+	helperModelPatched, _ := patch["helper_model"].(map[string]any)
+	clearingHelperProvider := false
+	if helperModelPatched != nil {
+		if pid, present := helperModelPatched["provider_id"]; present && pid == nil {
+			clearingHelperProvider = true
+		}
+	}
+
 	// Merge patch into raw map (only touched fields are modified)
 	MergePatchIntoRaw(raw, patch)
 
@@ -135,6 +148,11 @@ func Patch(patch map[string]any) error {
 	// self_improve.provider_id / .model 不能留在文件里，否则手改它会看起来有效，
 	// 其实没人在读。
 	model.DropLegacySelfImproveModelKeys(raw)
+	// `tasks_cleared` 是 PATCH 的控制字段，不是配置：不能留在文件里。
+	model.DropTransientHelperModelKeys(raw)
+	if clearingHelperProvider {
+		model.DropLegacyHelperModelEndpoint(raw)
+	}
 	// Retention keys from the removed archive-cleanup feature. The settings API
 	// still accepts them from older clients, but they must not accumulate in
 	// config.yaml where a hand-edit would look effective while nothing reads it.

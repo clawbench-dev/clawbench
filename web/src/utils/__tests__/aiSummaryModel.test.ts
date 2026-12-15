@@ -22,4 +22,18 @@ describe('isSummaryModelConfigured', () => {
   it('is true when a provider is bound', () => {
     expect(isSummaryModelConfigured({ helper_model: { provider_id: 7 } })).toBe(true)
   })
+
+  it('accepts a scene-specific binding when the general model is empty', () => {
+    const cfg = { helper_model: { tasks: { auto_rename: { provider_id: 7, model: 'm' } } } }
+    expect(isSummaryModelConfigured(cfg)).toBe(false)
+    expect(isSummaryModelConfigured(cfg, 'auto_rename')).toBe(true)
+    expect(isSummaryModelConfigured(cfg, 'translate')).toBe(false)
+  })
+
+  it('ignores a cleared or invalid scene entry', () => {
+    expect(isSummaryModelConfigured({ helper_model: { tasks: { app_ask: null } } }, 'app_ask')).toBe(false)
+    expect(
+      isSummaryModelConfigured({ helper_model: { tasks: { app_ask: { provider_id: 0 } } } }, 'app_ask'),
+    ).toBe(false)
+  })
 })

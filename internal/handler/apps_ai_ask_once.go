@@ -16,7 +16,7 @@ import (
 // 摘要模型缺失时直接报错——不能悄悄退回到某个 agent，那样调用方拿到的是
 // "成功但有副作用"的结果，比失败更难查。
 func askOnce(ctx context.Context, prompt string) (string, error) {
-	if service.ConfigSummaryModelMissing() {
+	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
 		return "", service.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
@@ -35,7 +35,7 @@ func askOnce(ctx context.Context, prompt string) (string, error) {
 // 两条入口（带后台应用的 /_ask、纯前端应用的 /invoke）共用它，避免流式与非
 // 流式在“用哪个模型、系统提示词、输出上限”上各写一份。
 func askOnceStream(ctx context.Context, prompt string, onDelta func(string) error) (string, bool, string, error) {
-	if service.ConfigSummaryModelMissing() {
+	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
 		return "", false, "", service.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))

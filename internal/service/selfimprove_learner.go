@@ -157,5 +157,10 @@ func selfImproveModelOverride() string {
 	if pid := cfg.ProviderID; pid != nil && *pid > 0 {
 		return model.ProviderScopedModelID(*pid, modelID)
 	}
-	return modelID
+	// No provider bound (only possible via a legacy helper_model.api endpoint
+	// block, since clearing the provider also clears api/format): a bare model
+	// id would be read against the built-in agent's own provider, which is a
+	// different endpoint than the user configured. Fall back to the agent's own
+	// model rather than silently calling the wrong provider.
+	return ""
 }

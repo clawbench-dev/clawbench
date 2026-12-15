@@ -177,3 +177,41 @@ func TestServeGenerateSessionTitle_ModelFailure(t *testing.T) {
 	// The upstream error text must not leak to the client.
 	assert.NotContains(t, strings.ToLower(w.Body.String()), "unauthorized")
 }
+
+// 只配场景模型 auto_rename（通用留空）时，手动「生成标题」必须可用。
+func TestServeGenerateSessionTitle_SceneOnlyAutoRenameIsConfigured(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"场景标题"}}]}`))
+	}))
+	defer srv.Close()
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 4242, Name: "rename-gw", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "sk-test", Models: []string{"rename-model"},
+	}})
+	prev := model.ConfigInstance.HelperModel
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev; model.ReplaceProviders(nil) })
+	pid := int64(4242)
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{
+			model.SummaryTaskAutoRename: {ProviderID: &pid, Model: "rename-model"},
+		},
+	}
+
+	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sid, "user", "登录一直超时", nil, false, "")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/ai/session/generate-title?session_id="+sid, nil)
+	req = withProjectCookie(req, env.ProjectDir)
+
+	w := callHandler(ServeGenerateSessionTitle, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, "场景标题", body["title"])
+}

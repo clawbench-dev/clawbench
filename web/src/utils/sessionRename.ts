@@ -12,8 +12,9 @@ import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
  * second copy of this logic would drift: a changed config path or i18n key
  * would silently apply to only one of them. See `sessionRename.test.ts`.
  *
- * The button is offered only when the user has configured the shared AI summary
- * model (`helper_model.provider_id`) — the only LLM this feature can call.
+ * The button is offered only when the auto-rename scene has a model: either its
+ * own `helper_model.tasks.auto_rename` binding or the general
+ * `helper_model.provider_id` it falls back to.
  * Returns an empty object otherwise, which the dialog treats as "no button".
  *
  * Errors surface as a toast (the dialog's generic generate handler only logs),
@@ -21,7 +22,7 @@ import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
  */
 export function buildRenameGenerateOptions(sessionId: string) {
   const { serverConfig } = useSettingsConfig()
-  if (!isSummaryModelConfigured(serverConfig.value)) return {}
+  if (!isSummaryModelConfigured(serverConfig.value, 'auto_rename')) return {}
 
   const toast = useToast()
   return {

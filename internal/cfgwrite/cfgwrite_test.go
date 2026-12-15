@@ -264,3 +264,32 @@ func TestPatch_RefusesEnterpriseLoginWithoutLocalPassword(t *testing.T) {
 	model.SessionToken = "sha256:abc"
 	require.NoError(t, Patch(map[string]any{"auth": map[string]any{"enterprise": map[string]any{"default": true}}}))
 }
+
+// helper_model 的瞬态控制键 tasks_cleared 不落盘；provider_id 写成 null 时
+// 旧 api/format 块也一并从磁盘删掉；写成数字时 legacy 块同样不再保留（本来
+// 会被 provider 顶替，留着就是手改 provider_id: null 时悄悄切回去）。
+func TestPatch_HelperModelCleanup(t *testing.T) {
+	dir := withDataDir(t)
+	cfgDir := filepath.Join(dir, "config")
+	require.NoError(t, os.MkdirAll(cfgDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(
+		"helper_model:\n  model: old\n  format: openai\n  api:\n    base_url: https://legacy.example/v1\n    key: k\n",
+	), 0o600))
+
+	require.NoError(t, Patch(map[string]any{
+		"helper_model": map[string]any{"tasks_cleared": true, "provider_id": nil, "model": ""},
+	}))
+
+	raw := readYAML(t, dir)
+	hm, ok := raw["helper_model"].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, hm, "tasks_cleared", "tasks_cleared must never be persisted")
+	assert.NotContains(t, hm, "api", "clearing provider_id must drop the legacy api block on disk")
+	assert.NotContains(t, hm, "format", "clearing provider_id must drop the legacy format key on disk")
+
+	// A later unrelated patch must not bring anything back.
+	require.NoError(t, Patch(map[string]any{"mail": map[string]any{"enabled": true}}))
+	hm, _ = readYAML(t, dir)["helper_model"].(map[string]any)
+	assert.NotContains(t, hm, "tasks_cleared")
+	assert.NotContains(t, hm, "api")
+}

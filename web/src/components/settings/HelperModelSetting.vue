@@ -132,7 +132,8 @@ const generalModel = computed(() => cfg.value.model ?? '')
 const generalLabel = computed(() => {
   const model = generalModel.value
   if (!model) return ''
-  const provider = providerNameOf(cfg.value.provider_id)
+  const provider =
+    providerNameOf(cfg.value.provider_id) || t('settings.items.providerFallbackName', { id: cfg.value.provider_id })
   return provider ? `${provider} · ${model}` : model
 })
 
@@ -148,10 +149,12 @@ function hasOwn(id: string): boolean {
 function sceneLabel(id: string): string {
   const entry = (cfg.value.tasks ?? {})[id]
   if (!entry || !entry.provider_id) return t('settings.items.helperModelFollowGeneral')
-  const provider = providerNameOf(entry.provider_id)
+  // A stale provider_id (deleted provider) has no name yet: fall back to the
+  // id instead of an empty string, or the row reads blank.
+  const provider =
+    providerNameOf(entry.provider_id) || t('settings.items.providerFallbackName', { id: entry.provider_id })
   const model = entry.model ?? ''
-  if (!model) return provider ?? ''
-  return provider ? `${provider} · ${model}` : model
+  return model ? `${provider} · ${model}` : provider
 }
 
 const pickerSceneLabel = computed(() => {

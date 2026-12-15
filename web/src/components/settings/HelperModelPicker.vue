@@ -36,6 +36,18 @@
           <span class="summary-row-model">{{ t('settings.items.helperModelFollowGeneral') }}</span>
           <Check v-if="!currentProviderId" :size="16" class="summary-row-check" />
         </button>
+        <!-- 通用辅助模型：清空（所有没单独配的场景一起回到「未配置」）。 -->
+        <button
+          v-else
+          type="button"
+          class="summary-row summary-row--follow"
+          :class="{ 'summary-row--active': !currentProviderId }"
+          data-action="clear-general"
+          @click="clearGeneral"
+        >
+          <span class="summary-row-model">{{ t('settings.items.helperModelClearGeneral') }}</span>
+          <Check v-if="!currentProviderId" :size="16" class="summary-row-check" />
+        </button>
         <div
           v-for="group in groups"
           :key="group.provider.id"
@@ -367,6 +379,12 @@ async function choose(providerId: number, model: string) {
 
 /** 场景回到「跟随通用辅助模型」：providerId 传 null，由调用方清掉这个场景的配置。*/
 function followGeneral() {
+  emit('picked', { providerId: null, model: '' })
+  close()
+}
+
+/** 通用辅助模型清空：providerId 传 null，由调用方写 provider_id: null。*/
+function clearGeneral() {
   emit('picked', { providerId: null, model: '' })
   close()
 }

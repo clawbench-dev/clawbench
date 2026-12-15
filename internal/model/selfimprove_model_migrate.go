@@ -40,20 +40,49 @@ func MigrateLegacySelfImproveModel(raw map[string]any, cfg *Config, presence map
 	modelName, _ := section["model"].(string)
 	// Nothing to move: an empty pair means "follow the general helper model",
 	// which is exactly what the missing task entry already means.
-	if pid == 0 && modelName == "" {
+	//
+	// A model name WITHOUT a provider is also nothing to move: a scene entry
+	// only counts when it names a provider (ResolveHelperModelConfig falls back
+	// to the general model otherwise, and a bare model id would be sent to
+	// whatever provider the built-in agent happens to be bound to). Keeping it
+	// would leave a half-configured entry that looks effective but never is.
+	if pid == 0 {
+		if modelName != "" {
+			slog.Warn("dropping legacy self_improve.model without a provider_id: a helper-model scene needs a provider",
+				"model", modelName)
+		}
 		return
 	}
 	if cfg.HelperModel.Tasks == nil {
 		cfg.HelperModel.Tasks = make(map[SummaryTask]SummaryTaskConfig, 1)
 	}
-	entry := SummaryTaskConfig{Model: modelName}
-	if pid > 0 {
-		id := pid
-		entry.ProviderID = &id
-	}
-	cfg.HelperModel.Tasks[SummaryTaskSelfImprove] = entry
+	id := pid
+	cfg.HelperModel.Tasks[SummaryTaskSelfImprove] = SummaryTaskConfig{ProviderID: &id, Model: modelName}
 	markPresence(presence, "helper_model.tasks.self_improve.provider_id")
 	markPresence(presence, "helper_model.tasks.self_improve.model")
+}
+
+// DropUnknownHelperModelTasks removes scene entries under
+// `helper_model.tasks` whose id is not in SummaryTaskOrder(), in place on cfg.
+//
+// Intermediate development builds used scene names that no longer exist
+// (text_translate, mail_translate, session_title, …). yaml.Unmarshal happily
+// keeps them in the map, where GET hides them, resolution never reads them, and
+// a merge-write copies them back forever. Dropping them at load (with a log
+// line) keeps the file and the scene table in agreement.
+func DropUnknownHelperModelTasks(cfg *Config) {
+	if len(cfg.HelperModel.Tasks) == 0 {
+		return
+	}
+	for id := range cfg.HelperModel.Tasks {
+		if _, known := SummaryTaskByID(id); !known {
+			slog.Warn("dropping unknown helper_model.tasks scene", "scene", string(id))
+			delete(cfg.HelperModel.Tasks, id)
+		}
+	}
+	if len(cfg.HelperModel.Tasks) == 0 {
+		cfg.HelperModel.Tasks = nil
+	}
 }
 
 // DropLegacySelfImproveModelKeys removes the old `self_improve.provider_id` /

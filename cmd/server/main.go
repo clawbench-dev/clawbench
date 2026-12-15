@@ -1133,6 +1133,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 成员已经不存在，不搬就等于升级后明明配过整理模型却变成跟随通用辅助模型。
 	model.MigrateLegacySelfImproveModel(rawConfigMap, &cfg, presence)
 
+	// 中间开发版本用过的旧场景名（text_translate / session_title …）不在
+	// SummaryTaskOrder() 里：不认识的场景直接丢掉，否则会一直躺在 map 和
+	// config.yaml 里，谁都不读。
+	model.DropUnknownHelperModelTasks(&cfg)
+
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
 	// 功能自己的默认值（开关缺省为开、调参范围等）住在

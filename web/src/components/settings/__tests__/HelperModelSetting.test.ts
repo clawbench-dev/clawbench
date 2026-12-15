@@ -151,6 +151,20 @@ describe('HelperModelSetting', () => {
     })
   })
 
+  it('writes provider_id: null when the general model is cleared', async () => {
+    const wrapper = mountPage()
+    await wrapper.find('.helper-pick').trigger('click')
+    wrapper.findComponent({ name: 'HelperModelPicker' }).vm.$emit('picked', {
+      providerId: null,
+      model: '',
+    })
+    await flushPromises()
+
+    expect(mockPatch).toHaveBeenCalledWith('/api/config', {
+      helper_model: { provider_id: null, model: '' },
+    })
+  })
+
   // 「全部用同一个」= 清掉每个场景自己的配置 —— 所以它发的是一条 clear 指令，
   // 不是给每个场景各发一条赋值（那会让每行都显示成"单独配了"）。
   it('clears every scene with one request when 全部用同一个 is pressed', async () => {

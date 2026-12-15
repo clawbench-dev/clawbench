@@ -372,10 +372,12 @@ const modelLabel = computed(() => {
     | undefined)?.tasks
   const own = tasks?.self_improve
   if (!own?.provider_id) return t('settings.items.helperModelFollowGeneral')
-  const provider = providerNameOf(own.provider_id)
+  // A stale provider_id (deleted provider) has no name yet: fall back to the
+  // id instead of an empty string, or the row reads blank.
+  const provider =
+    providerNameOf(own.provider_id) || t('settings.items.providerFallbackName', { id: own.provider_id })
   const model = own.model ?? ''
-  if (!model) return provider ?? ''
-  return provider ? `${provider} · ${model}` : model
+  return model ? `${provider} · ${model}` : provider
 })
 
 const pickerOpen = ref(false)

@@ -5118,6 +5118,8 @@ export default {
       helperModelNotPicked: '还没选模型',
       helperModelPickScene: '用哪个模型',
       helperModelFollowGeneral: '跟随通用辅助模型',
+      providerFallbackName: '提供商 #{id}',
+      helperModelClearGeneral: '不配置（清空）',
       helperModelReminderTitle: '还没有配置通用辅助模型',
       helperModelReminderMessage: '通用辅助模型是给所有「小模型的活」当默认的：语音朗读摘要、下一步建议、自动命名、顺便问问、会议纪要、语音识别增强、翻译、自我提升模型 —— 这 8 个场景都靠它。没配的话，这些功能用不了。这 8 个场景每一个都能单独配自己的模型，不配的那个才用这个通用的。',
       helperModelReminderGo: '去配置',

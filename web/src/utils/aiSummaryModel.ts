@@ -20,7 +20,16 @@
  */
 export function isSummaryModelConfigured(
   serverConfig: Record<string, unknown> | undefined,
+  scene?: string,
 ): boolean {
-  const summary = serverConfig?.helper_model as { provider_id?: number } | undefined
-  return typeof summary?.provider_id === 'number' && summary.provider_id > 0
+  const summary = serverConfig?.helper_model as
+    | { provider_id?: number; tasks?: Record<string, { provider_id?: number } | null> }
+    | undefined
+  if (typeof summary?.provider_id === 'number' && summary.provider_id > 0) return true
+  // A scene can have its own model without a general one: the backend resolves
+  // per scene first (ResolveHelperModelConfig), so that counts as configured
+  // for that scene only.
+  if (!scene) return false
+  const own = summary?.tasks?.[scene]?.provider_id
+  return typeof own === 'number' && own > 0
 }

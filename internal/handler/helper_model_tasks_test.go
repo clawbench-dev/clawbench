@@ -215,3 +215,146 @@ func TestHelperModelTasks_GetEchoesTasks(t *testing.T) {
 	require.True(t, ok, "the scene just patched must be echoed")
 	assert.Equal(t, "gpt-4o-mini", entry["model"])
 }
+
+// 只配场景模型（tasks.app_ask）、通用辅助模型留空：顺便问问必须能用。
+func TestAskOnce_SceneOnlyAppAskIsConfigured(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"scene answer"}}]}`))
+	}))
+	defer srv.Close()
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 4242, Name: "ask-gw", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "sk-test", Models: []string{"ask-model"},
+	}})
+	prev := model.ConfigInstance.HelperModel
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev; model.ReplaceProviders(nil) })
+
+	pid := int64(4242)
+	// 通用留空，只配 app_ask。
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{
+			model.SummaryTaskAppAsk: {ProviderID: &pid, Model: "ask-model"},
+		},
+	}
+	answer, err := askOnce(context.Background(), "what is this")
+	require.NoError(t, err, "a scene-only app_ask config must be usable")
+	assert.Equal(t, "scene answer", answer)
+
+	// 场景换成别的（如只配 next_step）时 app_ask 仍应报未配置。
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{
+			model.SummaryTaskNextStep: {ProviderID: &pid, Model: "ask-model"},
+		},
+	}
+	_, err = askOnce(context.Background(), "what is this")
+	assert.ErrorIs(t, err, service.ErrSummaryModelNotConfigured)
+}
+
+// 「全部用同一个」的控制键 tasks_cleared 不能被写进 config.yaml。
+func TestHelperModelTasks_ClearAllDoesNotPersistControlKey(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step": map[string]any{"provider_id": pid, "model": "a"},
+	})
+	body := `{"helper_model":{"tasks_cleared":true}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code, "PATCH tasks_cleared should succeed: %s", w.Body.String())
+
+	data, err := os.ReadFile(filepath.Join(model.DataDir, "config", "config.yaml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "tasks_cleared",
+		"tasks_cleared is a PATCH instruction, not config; it must not reach config.yaml")
+}
+
+// 清空通用辅助模型（provider_id: null）时必须同时清掉 legacy api/format：
+// 内存里 SummaryEndpoint 不再回落到旧端点，磁盘上的旧键也要删掉。
+func TestHelperModel_ProviderNullClearsLegacyEndpoint(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	prev := model.ConfigInstance.HelperModel
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Model:  "old-model",
+		Format: "openai",
+		API:    model.APIConfig{BaseURL: "https://legacy.example/v1", Key: "k"},
+	}
+	// 磁盘上也有旧块（模拟升级自 ai_summary 的安装）。
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o755))
+	require.NoError(t, os.WriteFile(cfgPath, []byte("helper_model:\n  model: old-model\n  format: openai\n  api:\n    base_url: https://legacy.example/v1\n    key: k\n"), 0o600))
+
+	body := `{"helper_model":{"provider_id":null,"model":""}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	assert.False(t, model.ConfigInstance.HelperModel.SummaryConfigured(),
+		"clearing provider_id must make the model unconfigured, even with a legacy api block")
+	assert.Empty(t, model.ConfigInstance.HelperModel.API.BaseURL)
+	assert.Empty(t, model.ConfigInstance.HelperModel.Format)
+
+	data, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "legacy.example", "the legacy api block must be removed from disk")
+}
+
+func patchRawConfig(t *testing.T, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	return callHandler(ServeConfig, req)
+}
+
+// 场景条目没有 provider_id（只带 model）或 model 非字符串都要 400，不能静默丢弃。
+func TestHelperModelTasks_InvalidShapesRejected(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1", "only-model")
+
+	w := patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"model":"gpt-4o"}}}}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "model without provider_id must be rejected")
+	assert.Empty(t, model.ConfigInstance.HelperModel.Tasks)
+
+	w = patchRawConfig(t, fmt.Sprintf(`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":123}}}}`, pid))
+	assert.Equal(t, http.StatusBadRequest, w.Code, "a non-string model must be rejected")
+
+	w = patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"provider_id":null,"model":"x"}}}}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "provider_id null with a model must be rejected")
+
+	w = patchRawConfig(t, fmt.Sprintf(`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":"only-model"}}}}`, pid))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "only-model", model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep].Model)
+
+	// 换提供商但沿用旧 model：旧 model 不在新提供商的模型表里 → 400，不能绕过校验。
+	model.ReplaceProviders([]*model.Provider{
+		{ID: pid, Name: "test-gw", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw.example/v1", APIKey: "k", Models: []string{"only-model"}},
+		{ID: 4243, Name: "other-gw", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw2.example/v1", APIKey: "k", Models: []string{"other-model"}},
+	})
+	w = patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"provider_id":4243}}}}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "carried-over model must be validated against the new provider")
+	assert.Equal(t, "only-model", model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep].Model,
+		"a rejected patch must not change the stored entry")
+
+	// 新提供商的清单里没有旧 model 时（未列清单），沿用旧 model 可以成功。
+	model.ReplaceProviders([]*model.Provider{
+		{ID: pid, Name: "test-gw", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw.example/v1", APIKey: "k", Models: []string{"only-model"}},
+		{ID: 4243, Name: "other-gw", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw2.example/v1", APIKey: "k"},
+	})
+	w = patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"provider_id":4243}}}}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	entry := model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep]
+	require.NotNil(t, entry.ProviderID)
+	assert.Equal(t, int64(4243), *entry.ProviderID)
+	assert.Equal(t, "only-model", entry.Model, "switching provider without a model keeps the stored model")
+}

@@ -46,6 +46,21 @@ describe('buildRenameGenerateOptions', () => {
     expect(typeof opts.onGenerate).toBe('function')
   })
 
+  it('offers the button when only the auto_rename scene is configured', () => {
+    holder.serverConfig.value = {
+      helper_model: { tasks: { auto_rename: { provider_id: 7, model: 'm' } } },
+    }
+    const opts = buildRenameGenerateOptions('s1')
+    expect(opts.generateText).toBe('chat.sessionRename.generate')
+  })
+
+  it('hides the button when only another scene is configured', () => {
+    holder.serverConfig.value = {
+      helper_model: { tasks: { app_ask: { provider_id: 7, model: 'm' } } },
+    }
+    expect(buildRenameGenerateOptions('s1')).toEqual({})
+  })
+
   it('offers the generate button with a one-line field and Enter-to-submit', () => {
     holder.serverConfig.value = { helper_model: { provider_id: 7 } }
     const opts = buildRenameGenerateOptions('s1')

@@ -190,7 +190,44 @@ func resolveIntValue(values map[string]any, key string, defaultVal int) int {
 // feeds both voice summarization and conversation recommendation, so the test
 // always probes the helper_model.api endpoint regardless of summarize.tts_backend.
 func testSummarizeVoice(ctx context.Context, values map[string]any) ConnectivityTestResult {
-	modelName := resolveStringValue(values, "helper_model.model", model.ConfigInstance.HelperModel.Model)
+	// Optional scene (`values["helper_model.scene"]` = e.g. "translate"): probe
+	// what that scene would actually call — its own helper_model.tasks.<scene>
+	// binding (draft value first, then saved config), falling back to the
+	// general model exactly like ResolveHelperModelConfig does at run time.
+	// A scene-only configuration (general left empty) must test as configured.
+	scene, _ := values["helper_model.scene"].(string)
+	sceneField := "helper_model.tasks." + scene
+	var sceneValid bool
+	if scene != "" {
+		_, sceneValid = model.SummaryTaskByID(model.SummaryTask(scene))
+	}
+	var scenePID int64
+	sceneModel := ""
+	if sceneValid {
+		scenePID = summaryTaskProviderID(values, sceneField)
+		if tc, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTask(scene)]; ok && tc.ProviderID != nil {
+			sceneModel = tc.Model
+		}
+		if v := resolveStringValue(values, sceneField+".model", sceneModel); v != "" {
+			sceneModel = v
+		}
+	}
+
+	modelName := ""
+	providerID := int64(0)
+	if sceneValid && scenePID > 0 {
+		modelName = sceneModel
+		providerID = scenePID
+	} else {
+		modelName = resolveStringValue(values, "helper_model.model", model.ConfigInstance.HelperModel.Model)
+		providerID = summaryProviderID(values)
+	}
+	if modelName == "" {
+		// A bound provider resolves its own default model, same as at run time.
+		if p := model.GetProvider(providerID); p != nil {
+			modelName = p.DefaultModel
+		}
+	}
 	if modelName == "" {
 		modelName = "gpt-4o-mini"
 	}
@@ -198,7 +235,7 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 	// The provider is the supported configuration: its protocol also decides the
 	// request shape, which a URL heuristic cannot recover for Anthropic-style
 	// gateways that do not contain "anthropic" in the host.
-	if p := model.GetProvider(summaryProviderID(values)); p != nil && p.BaseURL != "" {
+	if p := model.GetProvider(providerID); p != nil && p.BaseURL != "" {
 		if p.Protocol != model.ProviderProtocolAnthropic && p.Protocol != model.ProviderProtocolOpenAI {
 			return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Provider %q uses the %s protocol, which the summary model does not support", p.Name, p.Protocol)}
 		}
@@ -216,6 +253,26 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 		return ConnectivityTestResult{Success: false, Message: "AI summary provider is required"}
 	}
 	return testAPISummarizer(ctx, baseURL, apiKey, modelName, "")
+}
+
+// summaryTaskProviderID reads a scene's draft provider_id (`<field>.provider_id`)
+// first, then that scene's saved binding.
+func summaryTaskProviderID(values map[string]any, field string) int64 {
+	if raw, ok := values[field+".provider_id"]; ok {
+		switch v := raw.(type) {
+		case float64:
+			return int64(v)
+		case int64:
+			return v
+		case int:
+			return int64(v)
+		}
+	}
+	scene := strings.TrimPrefix(field, "helper_model.tasks.")
+	if tc, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTask(scene)]; ok && tc.ProviderID != nil {
+		return *tc.ProviderID
+	}
+	return 0
 }
 
 // summaryProviderID reads the draft value first, then the saved config.

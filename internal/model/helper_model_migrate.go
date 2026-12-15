@@ -69,3 +69,35 @@ func MigrateLegacyHelperModel(raw map[string]any, cfg *Config, presence map[stri
 func DropLegacyHelperModelKey(raw map[string]any) {
 	delete(raw, legacyHelperModelKey)
 }
+
+// DropTransientHelperModelKeys removes write-only control keys from the
+// `helper_model` block, in place. `tasks_cleared` is a PATCH instruction
+// ("clear every scene's own binding"), not configuration: persisting it would
+// leave a key that looks effective when hand-edited but is only ever read from
+// a request body.
+func DropTransientHelperModelKeys(raw map[string]any) {
+	hm, ok := raw["helper_model"].(map[string]any)
+	if !ok {
+		return
+	}
+	delete(hm, "tasks_cleared")
+}
+
+// DropLegacyHelperModelEndpoint removes the legacy `helper_model.api` /
+// `helper_model.format` endpoint fallback once `provider_id` has been cleared:
+// raw is the existing file BEFORE the patch merged in, and the patch carried an
+// explicit `provider_id: null`. SummaryEndpoint() only reads those
+// fields while provider_id is absent, so leaving them behind means a cleared
+// general model keeps calling the old endpoint and "%s is configured" checks
+// disagree with each other.
+func DropLegacyHelperModelEndpoint(raw map[string]any) {
+	hm, ok := raw["helper_model"].(map[string]any)
+	if !ok {
+		return
+	}
+	if pid, present := hm["provider_id"]; present && pid != nil {
+		return
+	}
+	delete(hm, "api")
+	delete(hm, "format")
+}
