@@ -4685,7 +4685,7 @@ func IsRunningUnderSupervisor() bool {
 // parentPIDOf returns the parent PID of pid, or 0 when it cannot be read.
 // It is a package-level var so tests can stub the ancestor chain without
 // depending on the real process tree.
-var parentPIDOf = func(pid int) int {
+func readParentPID(pid int) int {
 	// Linux: /proc/<pid>/stat's PPid field (cheaper and always present when
 	// /proc exists).
 	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
@@ -4700,7 +4700,9 @@ var parentPIDOf = func(pid int) int {
 		}
 	}
 	// macOS/BSD: ps -o ppid= -p <pid>.
-	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	cmd := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid))
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return 0
 	}
@@ -4710,6 +4712,9 @@ var parentPIDOf = func(pid int) int {
 	}
 	return ppid
 }
+
+// parentPIDOf reads the parent PID of pid; a var so tests can stub the chain.
+var parentPIDOf = readParentPID
 
 // ancestorWithinHops reports whether target is pid itself or one of its
 // ancestors within hops levels (hops=1 => self or direct parent).
@@ -4794,7 +4799,9 @@ func systemctlShowMainPID(unit string) string {
 	defer cancel()
 	// No shell is involved: exec.CommandContext passes argv directly, and the
 	// unit name is constrained by systemdUnitNamePattern above.
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "MainPID", "--value", unit).Output() //nolint:gosec // validated above; argv-only, no shell
+	cmd := exec.CommandContext(ctx, "systemctl", "show", "-p", "MainPID", "--value", unit) //nolint:gosec // validated above; argv-only, no shell
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

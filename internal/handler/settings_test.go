@@ -1106,6 +1106,11 @@ var ignoredOnPurpose = map[string]bool{
 	// frontend still PATCHes and reads the field, so it must stay whitelisted;
 	// it just no longer reaches ConfigInstance.
 	"port_forward.transport": true,
+	// Legacy retention keys: accepted for old clients (200), deliberately not
+	// applied — cfgwrite drops them and nothing reads the fields.
+	"session.archive_retention_enabled": true,
+	"session.archive_retention_days":    true,
+	"rag.retention_days":                true,
 }
 
 // An unsupported language would make every background-localized string fall
