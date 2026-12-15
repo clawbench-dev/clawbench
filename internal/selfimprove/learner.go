@@ -57,6 +57,11 @@ type LearnSpec struct {
 	SkillWriter tools.SkillWriter
 	// AllowCreateSkill mirrors the feature setting of the same name.
 	AllowCreateSkill bool
+	// CreateDir is the managed skills directory a NEW skill is written into:
+	// the scope directory of this project (or global). The first skill has to
+	// be creatable while the library is still empty, so this is passed in
+	// rather than derived from an existing skill.
+	CreateDir string
 	// MemoryStore is the memory_* tool's backend.
 	MemoryStore tools.MemoryStore
 	// Scope / ProjectID for memory writes. A run works on one conversation in
@@ -285,6 +290,7 @@ func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model
 		Skills:           SkillLookupFor(s.ProjectID),
 		SkillWriter:      skillWriterHook(s.ID),
 		AllowCreateSkill: cfg.AllowCreateSkill,
+		CreateDir:        ManagedScopeDir(scopeForSession(s.ProjectID), s.ProjectID),
 		MemoryStore:      NewMemoryToolStore(),
 		MemoryScope:      string(scopeForSession(s.ProjectID)),
 	}
@@ -307,7 +313,8 @@ func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model
 
 // learnAllowedPaths is the fence for one run: the transcript's directory, the
 // project's own directory (so the agent can read AGENTS.md), and the managed
-// skills root (so skill_write's snapshot/sibling logic finds its place).
+// skills root (so a skill_write that creates a directory stays inside the fence
+// the file tools enforce).
 //
 // Anything else is refused by the file tools. The order matters: the FIRST
 // entry is the base for relative paths (design §8.3).

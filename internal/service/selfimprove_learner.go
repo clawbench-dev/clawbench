@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/model"
 	"clawbench/internal/selfimprove"
@@ -42,6 +43,7 @@ func NewSelfImproveLearner() selfimprove.SessionLearner { return SelfImproveLear
 
 // Learn runs one learning pass over one conversation.
 func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.LearnSpec) (selfimprove.LearnOutcome, error) {
+	var w writes
 	task := BuiltinAgentTask{
 		SystemPrompt: spec.SystemPrompt,
 		Prompt:       spec.Prompt,
@@ -75,14 +77,52 @@ func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.Lea
 		Model:   selfImproveModelOverride(),
 	}
 	task.SkillWriteCreate = spec.AllowCreateSkill
+	task.SkillWriteCreateDir = spec.CreateDir
 
-	text, err := RunBuiltinAgentTask(ctx, task)
+	text, res, err := RunBuiltinAgentTaskStats(ctx, task, countWrites(&w))
 	if err != nil {
 		return selfimprove.LearnOutcome{Error: err.Error()}, err
 	}
 	// The agent's closing text is its own report ("nothing to save", or what it
 	// changed). The pass log keeps it; the snapshot history is the record.
-	return selfimprove.LearnOutcome{Report: strings.TrimSpace(text)}, nil
+	//
+	// Rounds / ToolCalls and the two write counts come from the run itself, so
+	// the pass log tells a pass that wrote something apart from one that did
+	// nothing. They are counted from the tool results, not from the closing
+	// sentence: a model that says it saved something it never wrote is exactly
+	// the case this has to survive.
+	return selfimprove.LearnOutcome{
+		Rounds:        res.Rounds,
+		ToolCalls:     res.ToolCalls,
+		SkillsWritten: w.skills,
+		MemoryWritten: w.memories,
+		Report:        strings.TrimSpace(text),
+	}, nil
+}
+
+// writes counts the successful skill_write / memory_write calls of one pass.
+type writes struct {
+	skills   int
+	memories int
+}
+
+// countWrites returns the event hook that fills a writes counter.
+//
+// Only a call that SUCCEEDED counts: a refused skill_write (a skill the loop
+// does not own, a patch that matched nothing) is the tool working correctly,
+// not a change to the library.
+func countWrites(w *writes) func(agentcore.Event) {
+	return func(ev agentcore.Event) {
+		if ev.Kind != agentcore.EventToolEnd || ev.ToolIsError || ev.ParentToolCallID != "" {
+			return
+		}
+		switch ev.ToolName {
+		case "skill_write":
+			w.skills++
+		case "memory_write":
+			w.memories++
+		}
+	}
 }
 
 // selfImproveLearnTimeout bounds one session's pass. It follows the feature's

@@ -95,6 +95,9 @@ type BuiltinAgentTask struct {
 	SkillWrite *tools.SkillWriter
 	// SkillWriteCreate lets skill_write's create action through.
 	SkillWriteCreate bool
+	// SkillWriteCreateDir is the directory a new skill is written into. Empty
+	// means create has nowhere to write and is refused.
+	SkillWriteCreateDir string
 	// MaxOutputTokens caps the reply. Zero follows the model.
 	MaxOutputTokens int
 	// Timeout bounds the whole run. Zero means no extra bound.
@@ -120,14 +123,30 @@ type BuiltinAgentTask struct {
 // The task is bounded on three axes (rounds, tool calls, wall clock) because
 // nobody is there to press stop. See model.ToolPolicy and Task.Timeout.
 func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, error) {
+	text, _, err := runBuiltinAgentTask(ctx, task, nil)
+	return text, err
+}
+
+// RunBuiltinAgentTaskStats is RunBuiltinAgentTask plus the run's own counters
+// and a hook for every event.
+//
+// The self-improvement pass needs both: its pass log reports how many rounds and
+// tool calls the agent used, and the write counts come from the tool calls
+// themselves rather than from the model's closing sentence.
+func RunBuiltinAgentTaskStats(ctx context.Context, task BuiltinAgentTask, onEvent func(agentcore.Event)) (string, agentcore.RunResult, error) {
+	return runBuiltinAgentTask(ctx, task, onEvent)
+}
+
+// runBuiltinAgentTask is the shared body of both entry points.
+func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent func(agentcore.Event)) (string, agentcore.RunResult, error) {
 	agent, err := builtinAgentAvailable()
 	if err != nil {
-		return "", err
+		return "", agentcore.RunResult{}, err
 	}
 
 	client, modelID, err := builtinAgentClientForModel(agent, task.Model)
 	if err != nil {
-		return "", err
+		return "", agentcore.RunResult{}, err
 	}
 
 	// A caller that sets no budget must not fall through to the provider's
@@ -139,24 +158,25 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 	}
 
 	spec := agentcore.Spec{
-		Client:           client,
-		SystemPrompt:     task.SystemPrompt,
-		Prompt:           task.Prompt,
-		WorkDir:          task.WorkDir,
-		AllowedPaths:     task.AllowedPaths,
-		Policy:           task.Policy.Normalized(),
-		ExtraTools:       task.ExtraTools,
-		Skills:           task.Skills,
-		SkillWrite:       task.SkillWrite,
-		SkillWriteCreate: task.SkillWriteCreate,
-		MaxOutputTokens:  maxOut,
-		Timeout:          task.Timeout,
-		ContextWindow:    model.ModelContextWindow(modelID),
+		Client:              client,
+		SystemPrompt:        task.SystemPrompt,
+		Prompt:              task.Prompt,
+		WorkDir:             task.WorkDir,
+		AllowedPaths:        task.AllowedPaths,
+		Policy:              task.Policy.Normalized(),
+		ExtraTools:          task.ExtraTools,
+		Skills:              task.Skills,
+		SkillWrite:          task.SkillWrite,
+		SkillWriteCreate:    task.SkillWriteCreate,
+		SkillWriteCreateDir: task.SkillWriteCreateDir,
+		MaxOutputTokens:     maxOut,
+		Timeout:             task.Timeout,
+		ContextWindow:       model.ModelContextWindow(modelID),
 	}
 
-	res, err := agentcore.RunSync(ctx, spec, nil)
+	res, err := agentcore.RunSync(ctx, spec, onEvent)
 	if err != nil {
-		return "", err
+		return "", res, err
 	}
 	// A run that stopped on a budget is not a failure, but it IS an incomplete
 	// answer. Returning it silently would hand the caller half a document that
@@ -168,17 +188,17 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 	if res.StopReason != agentcore.StopComplete {
 		detail := strings.TrimSpace(res.Text)
 		if detail == "" {
-			return "", fmt.Errorf("the built-in agent stopped before answering (%s)", res.StopReason)
+			return "", res, fmt.Errorf("the built-in agent stopped before answering (%s)", res.StopReason)
 		}
-		return "", fmt.Errorf("the built-in agent stopped before finishing (%s): %s", res.StopReason, detail)
+		return "", res, fmt.Errorf("the built-in agent stopped before finishing (%s): %s", res.StopReason, detail)
 	}
 	// A reply still cut off at the output cap is a prefix. The chat path tells
 	// the user and offers "continue"; an artifact has nobody to ask, so it is a
 	// failure like any other incomplete run.
 	if res.Truncated {
-		return "", fmt.Errorf("the built-in agent's answer was cut off at the model's output limit")
+		return "", res, fmt.Errorf("the built-in agent's answer was cut off at the model's output limit")
 	}
-	return strings.TrimSpace(res.Text), nil
+	return strings.TrimSpace(res.Text), res, nil
 }
 
 // builtinAgentClient resolves the model endpoint for the built-in agent.

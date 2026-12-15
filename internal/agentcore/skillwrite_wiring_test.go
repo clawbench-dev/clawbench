@@ -97,3 +97,31 @@ func TestBuildTools_SkillReadAndWriteShareTheMarks(t *testing.T) {
 		t.Fatal("skill_read and skill_write must share ONE mark set, not two")
 	}
 }
+
+// TestBuildTools_SkillWriteCreateDirReachesTheTool pins the wiring of the
+// directory a new skill is written into. The tool no longer infers it from an
+// existing managed skill (an empty library could never get its first skill), so
+// the spec has to carry it all the way to the tool.
+func TestBuildTools_SkillWriteCreateDirReachesTheTool(t *testing.T) {
+	dir := "/tmp/self-improve/skills/p7"
+	r := &runner{spec: Spec{
+		Client:              &scriptedClient{},
+		Policy:              model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		Skills:              skillLookupForTest(),
+		SkillWrite:          &tools.SkillWriter{},
+		SkillWriteCreate:    true,
+		SkillWriteCreateDir: dir,
+	}}
+	r.buildTools()
+
+	write, ok := r.toolIndex["skill_write"].(tools.SkillWriteTool)
+	if !ok {
+		t.Fatalf("skill_write is not the expected tool type: %T", r.toolIndex["skill_write"])
+	}
+	if write.CreateDir != dir {
+		t.Fatalf("skill_write must carry the configured create dir, got %q", write.CreateDir)
+	}
+	if !write.AllowCreate {
+		t.Fatal("skill_write must carry the create switch")
+	}
+}

@@ -89,6 +89,10 @@ type Spec struct {
 	// SkillWriteCreate lets skill_write's create action through. Off by default
 	// (the self-improve setting allow_create_skill decides).
 	SkillWriteCreate bool
+	// SkillWriteCreateDir is the directory a newly created skill is written
+	// into (the managed skills root for the scope this run may write). Empty
+	// means create has nowhere to write and is refused with an explanation.
+	SkillWriteCreateDir string
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -877,6 +881,7 @@ func (r *runner) buildTools() {
 				Lookup:      r.spec.Skills,
 				Writer:      *r.spec.SkillWrite,
 				AllowCreate: r.spec.SkillWriteCreate,
+				CreateDir:   r.spec.SkillWriteCreateDir,
 				ReadMarks:   marks,
 			})
 		}

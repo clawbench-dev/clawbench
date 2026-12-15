@@ -190,17 +190,16 @@ func TestSkillWrite_SnapshotsBeforeWriting(t *testing.T) {
 // sets a skill up that still validates, and is gated on AllowCreate.
 func TestSkillWrite_Create(t *testing.T) {
 	root := t.TempDir()
-	// A managed skill must exist so the tool knows where new ones live.
 	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
 
 	lookup := staticLookup(anchor)
-	if res := (SkillWriteTool{Lookup: lookup}).Run(Env{}, mustArgs(t, map[string]any{
+	if res := (SkillWriteTool{Lookup: lookup, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
 		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
 	})); !res.IsError {
 		t.Fatal("create must be refused when AllowCreate is off")
 	}
 
-	res := (SkillWriteTool{Lookup: lookup, AllowCreate: true}).Run(Env{}, mustArgs(t, map[string]any{
+	res := (SkillWriteTool{Lookup: lookup, AllowCreate: true, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
 		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
 	}))
 	if res.IsError {
@@ -216,6 +215,70 @@ func TestSkillWrite_Create(t *testing.T) {
 	}
 }
 
+// TestSkillWrite_CreateWithEmptyLibrary pins the bug this fix is about: the
+// FIRST skill has to be creatable.
+//
+// The create directory used to be derived from an existing managed skill's
+// path, so an empty library could never receive a skill — the tool answered
+// "there is no managed skill to create next to" forever. The directory is now
+// passed in, so an empty lookup is enough.
+func TestSkillWrite_CreateWithEmptyLibrary(t *testing.T) {
+	root := t.TempDir()
+
+	res := (SkillWriteTool{
+		Lookup:      staticLookup(), // nothing managed yet
+		AllowCreate: true,
+		CreateDir:   root,
+	}).Run(Env{}, mustArgs(t, map[string]any{
+		"name": "release-notes", "action": "create",
+		"description": "How to write release notes.", "body": "- group by user-visible change",
+	}))
+	if res.IsError {
+		t.Fatalf("the first skill must be creatable, got %q", res.Text)
+	}
+	if _, err := os.ReadFile(filepath.Join(root, "release-notes", "SKILL.md")); err != nil {
+		t.Fatalf("the first skill was not written: %v", err)
+	}
+}
+
+// TestSkillWrite_CreateNeedsADirectory pins that create does not silently fall
+// back to some other place when the caller named no directory: a skill written
+// outside the managed root would be invisible to the panel and to injection.
+func TestSkillWrite_CreateNeedsADirectory(t *testing.T) {
+	root := t.TempDir()
+	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
+
+	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true}).Run(Env{}, mustArgs(t, map[string]any{
+		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
+	}))
+	if !res.IsError {
+		t.Fatal("create must be refused when no directory was configured")
+	}
+	if !strings.Contains(res.Text, "managed skills directory") {
+		t.Fatalf("the refusal must name the missing directory, got %q", res.Text)
+	}
+}
+
+// TestSkillWrite_CreateRefusesAnUnusableName pins the path fence: the name
+// becomes a directory, so anything that could escape the root or that the
+// scanner could not read back is refused rather than written.
+func TestSkillWrite_CreateRefusesAnUnusableName(t *testing.T) {
+	root := t.TempDir()
+	tool := SkillWriteTool{Lookup: staticLookup(), AllowCreate: true, CreateDir: root}
+
+	for _, name := range []string{"../escape", "has space", "UPPER", "a/b", ""} {
+		res := tool.Run(Env{}, mustArgs(t, map[string]any{
+			"name": name, "action": "create", "description": "Do a thing.", "body": "- do it",
+		}))
+		if !res.IsError {
+			t.Fatalf("name %q must be refused", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "escape")); err == nil {
+		t.Fatal("a name with ../ must not write outside the configured directory")
+	}
+}
+
 // TestSkillWrite_CreateRefusesALongDescription pins the description budget: the
 // skill table cuts a long description off, so anything past it is routing signal
 // that can never be read.
@@ -223,7 +286,7 @@ func TestSkillWrite_CreateRefusesALongDescription(t *testing.T) {
 	root := t.TempDir()
 	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
 
-	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true}).Run(Env{}, mustArgs(t, map[string]any{
+	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
 		"name":        "brand-new",
 		"action":      "create",
 		"description": strings.Repeat("字", skillWriteDescRunes+1),
@@ -243,7 +306,7 @@ func TestSkillWrite_RefusesToCreateAnExistingSkill(t *testing.T) {
 	root := t.TempDir()
 	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
 
-	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true}).Run(Env{}, mustArgs(t, map[string]any{
+	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
 		"name": "anchor", "action": "create", "description": "Do a thing.", "body": "- do it",
 	}))
 	if !res.IsError || !strings.Contains(res.Text, "already exists") {

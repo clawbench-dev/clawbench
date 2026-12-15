@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -52,6 +54,14 @@ const (
 	skillWriteDescRunes = 60
 )
 
+// skillWriteNameRE is the shape of a skill name on the create path.
+//
+// The name becomes a directory under the managed root, so this is also the
+// path fence: no separators, no "..", nothing the scanner would fail to find
+// again. It matches what internal/selfimprove accepts for a managed skill, so a
+// skill created here is addressable the same way as one written there.
+var skillWriteNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
 // skillWriteActions.
 const (
 	skillActionPatch  = "patch"
@@ -83,6 +93,11 @@ type SkillWriteTool struct {
 	// AllowCreate gates action="create". False means the tool advertises only
 	// patch and refuses create with an explanation.
 	AllowCreate bool
+	// CreateDir is the directory a new skill is written into: the managed
+	// skills root for the scope this run may write. It is passed in rather than
+	// derived from an existing managed skill — the first skill has to be
+	// creatable while the library is still empty.
+	CreateDir string
 	// ReadMarks records which skill files this run has opened. A patch of a
 	// skill that is not marked is refused (rule 2).
 	ReadMarks *SkillReadMarks
@@ -323,6 +338,15 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 			IsError: true,
 		}
 	}
+	// The name becomes a directory under CreateDir, so it is validated here:
+	// a name the scanner cannot read back would be "created" but never found.
+	if !skillWriteNameRE.MatchString(want) {
+		return Result{
+			Text: fmt.Sprintf("%q is not a usable skill name: use lowercase letters, digits, and - _ . only, "+
+				"starting with a letter or digit, at most 64 characters (for example \"git-commits\").", want),
+			IsError: true,
+		}
+	}
 
 	desc := strings.TrimSpace(args.Description)
 	if desc == "" {
@@ -347,10 +371,10 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 		}
 	}
 
-	// The new skill lives next to the skill it is named after: the sibling
-	// directory of any managed skill this run can see. That keeps the write
-	// inside the managed root without this package knowing where that root is.
-	dir, why := t.siblingDir()
+	// The new skill lives in the managed skills directory the caller named.
+	// Nothing is inferred from the existing skills: an empty library must still
+	// be able to receive its first skill.
+	dir, why := t.createDir()
 	if why != "" {
 		return Result{Text: why, IsError: true}
 	}
@@ -371,26 +395,21 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 	}
 }
 
-// siblingDir returns the managed skills root, derived from any managed skill
-// this run can see (its SKILL.md is <root>/<scope>/<name>/SKILL.md). Creating a
-// skill is only offered when such a skill exists — that is also how the
-// AllowCreate gate stays honest: no managed skill visible means no place to
-// create one.
-func (t SkillWriteTool) siblingDir() (string, string) {
-	for _, s := range lookupSkills(t.Lookup) {
-		if !s.Source.Managed {
-			continue
-		}
-		dir := s.Path
-		// strip <name>/SKILL.md → <root>/<scope>
-		if i := strings.LastIndexAny(dir, `/\`); i >= 0 {
-			dir = dir[:i]
-		}
-		if i := strings.LastIndexAny(dir, `/\`); i >= 0 {
-			return dir[:i], ""
-		}
+// createDir returns the directory a new skill goes into, or the reason it
+// cannot be created at all.
+//
+// The caller passes the managed skills directory for the scope this run may
+// write (see internal/selfimprove.ManagedScopeDir). It used to be derived from
+// an existing managed skill's path, which made the first skill impossible to
+// create: with an empty library there was nothing to derive it from.
+func (t SkillWriteTool) createDir() (string, string) {
+	dir := strings.TrimSpace(t.CreateDir)
+	if dir == "" {
+		return "", "no managed skills directory was configured for this run, so a new skill has nowhere to live."
 	}
-	return "", "there is no managed skill to create next to, so a new skill has nowhere to live."
+	// Clean, so a trailing slash or a ".." in the configured path cannot move
+	// the write somewhere the caller did not name.
+	return filepath.Clean(dir), ""
 }
 
 // writeSkillFile performs the write and reports a failure as a message.
