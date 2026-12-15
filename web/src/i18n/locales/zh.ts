@@ -5187,7 +5187,7 @@ export default {
       // ── 工具页 ──
       toolsScreenshotSection: '截图',
       toolsScreenshotDesc: '全局截图快捷键',
-      toolsScreenshotDesktopOnly: '截图只在桌面客户端里可用。',
+      toolsScreenshotDesktopOnly: '截图快捷键只在桌面客户端生效；这里显示的是已保存的设置，浏览器里按不了。',
       toolsTranslateSection: '翻译',
       toolsTranslateDesc: '翻译用哪个模型（文本、邮件正文、PDF 都用它）',
       summaryModelTitle: '选择摘要模型',

@@ -17,22 +17,30 @@
             type="checkbox"
             class="settings-item__switch-input"
             :checked="!!localConfig.screenshotHotkeyEnabled"
+            :disabled="!available"
             :data-setting-key="row.key"
             @change="onToggle(row.key, ($event.target as HTMLInputElement).checked)"
           />
           <span class="settings-item__switch-track"></span>
         </label>
+        <!-- 浏览器里也能按：把按键记下来（和使用中显示的值一致），只是不生效。
+             置灰而不是隐藏 —— 藏起来用户只会以为这功能没了。 -->
         <input
           v-else
           type="text"
           class="tools-shortcut"
-          :value="String(localConfig.screenshotHotkey ?? 'F1')"
+          :class="{ 'tools-shortcut--inactive': !available }"
+          :value="shortcutLabel"
+          :disabled="!available"
           :data-setting-key="row.key"
           readonly
           @keydown="onShortcutKey"
         />
       </div>
     </div>
+    <!-- 这两行在任何环境都显示。浏览器里全局快捷键不可能生效（网页抢不到
+         页面之外的按键），但把它藏起来只会让人以为功能被删了 —— 所以照常
+         显示已存的绑定，只置灰，并在下面说清「只在桌面客户端生效」。 -->
     <p v-if="!available" class="tools-screenshot-note">{{ t('settings.items.toolsScreenshotDesktopOnly') }}</p>
   </div>
 </template>
@@ -48,25 +56,27 @@ defineProps<{ description?: string }>()
 const { t } = useI18n()
 const { localConfig, setLocalConfig } = useSettingsConfig()
 
-/** 截图是桌面壳的能力：桥接方法不在就说明这个环境没有截图工具，两行都不显示。 */
+/** 截图是桌面壳的能力：桥接方法不在就说明这个环境没有截图工具 ——
+ *  行照常显示，只是控件置灰，并带上一句「只在桌面客户端生效」。 */
 const available = computed(() => typeof getNative()?.getScreenshotHotkey === 'function')
 
-const rows = computed(() =>
-  available.value
-    ? [
-        {
-          key: 'screenshotHotkeyEnabled',
-          labelKey: 'settings.items.screenshotHotkeyEnabled',
-          descKey: 'settings.items.screenshotHotkeyEnabledDesc',
-        },
-        {
-          key: 'screenshotHotkey',
-          labelKey: 'settings.items.screenshotHotkey',
-          descKey: 'settings.items.screenshotHotkeyDesc',
-        },
-      ]
-    : [],
-)
+const rows = computed(() => [
+  {
+    key: 'screenshotHotkeyEnabled',
+    labelKey: 'settings.items.screenshotHotkeyEnabled',
+    descKey: 'settings.items.screenshotHotkeyEnabledDesc',
+  },
+  {
+    key: 'screenshotHotkey',
+    labelKey: 'settings.items.screenshotHotkey',
+    descKey: 'settings.items.screenshotHotkeyDesc',
+  },
+])
+
+/** 已存的绑定原样显示（`F1` / `Ctrl+Shift+A`）。它是壳自己存的
+ *  同一种手写格式，不要拿语音快捷键的解析器去过一遍 —— 那套只认「能按住
+ *  的组合」，解析不了就退回默认值，会把用户真正的设置显示成 F1。 */
+const shortcutLabel = computed(() => String(localConfig.screenshotHotkey ?? 'F1'))
 
 function onToggle(key: string, value: boolean) {
   setLocalConfig(key, value)
@@ -123,6 +133,13 @@ function onShortcutKey(e: KeyboardEvent) {
   text-align: center;
   color: inherit;
   background: var(--bg-primary);
+}
+/* 环境做不到（浏览器）时的样子：值照常显示，但一眼看得出按不动。 */
+.tools-shortcut--inactive {
+  opacity: var(--opacity-muted);
+}
+.tools-screenshot-ctl :deep(.settings-item__switch-input:disabled + .settings-item__switch-track) {
+  opacity: var(--opacity-muted);
 }
 .tools-screenshot-note {
   margin: var(--space-2) 0 0;

@@ -5181,7 +5181,7 @@ export default {
       // ── Tools page ──
       toolsScreenshotSection: 'Screenshot',
       toolsScreenshotDesc: 'Global screenshot shortcut',
-      toolsScreenshotDesktopOnly: 'Screenshots are only available in the desktop client.',
+      toolsScreenshotDesktopOnly: 'The screenshot shortcut only works in the desktop client. What you see here is the saved setting; it cannot be triggered from a browser.',
       toolsTranslateSection: 'Translation',
       toolsTranslateDesc: 'Which model translation uses (text, email bodies and PDFs all share it)',
       summaryModelTitle: 'Choose a summary model',
