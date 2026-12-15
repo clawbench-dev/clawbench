@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // unescapeGitPath decodes git's C-style octal escape sequences in quoted paths.
@@ -183,6 +184,7 @@ func parseDecorateRefs(s string) []string {
 // isGitRepo checks if the given path is inside a git repository.
 func isGitRepo(projectPath string) bool {
 	cmd := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	_, err := cmd.Output()
 	return err == nil
@@ -209,6 +211,7 @@ const projectHistoryCacheTTL = 30 * time.Second
 // part of the cache key. Returns "" if HEAD cannot be resolved (e.g. empty repo).
 func projectHistoryHeadSHA(projectPath string) string {
 	cmd := exec.Command("git", "rev-parse", "HEAD")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -234,6 +237,7 @@ func resolveRefCommit(projectPath, ref string) (string, error) {
 		return sha, nil
 	}
 	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+ref+"^{commit}")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -284,6 +288,7 @@ func getProjectHistory(projectPath string, skip int, refSHA string) ([]commitInf
 		logArgs = append(logArgs, refSHA)
 	}
 	cmd := exec.Command("git", logArgs...)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 
@@ -396,6 +401,7 @@ func ServeGitBranch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	branch := ""
@@ -406,6 +412,7 @@ func ServeGitBranch(w http.ResponseWriter, r *http.Request) {
 	// but symbolic-ref --short HEAD can still read the branch name.
 	if branch == "" {
 		srCmd := exec.Command("git", "symbolic-ref", "--short", "HEAD")
+		platform.HideWindow(srCmd)
 		srCmd.Dir = projectPath
 		srOutput, srErr := srCmd.Output()
 		if srErr == nil {
@@ -414,7 +421,9 @@ func ServeGitBranch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	headSHA := ""
-	shaOutput, shaErr := exec.Command("git", "rev-parse", "HEAD").Output()
+	revCmd := exec.Command("git", "rev-parse", "HEAD")
+	platform.HideWindow(revCmd)
+	shaOutput, shaErr := revCmd.Output()
 	if shaErr == nil {
 		headSHA = strings.TrimSpace(string(shaOutput))
 	}
@@ -424,6 +433,7 @@ func ServeGitBranch(w http.ResponseWriter, r *http.Request) {
 	dirty := false
 	changeCount := 0
 	statusCmd := exec.Command("git", "status", "--porcelain")
+	platform.HideWindow(statusCmd)
 	statusCmd.Dir = projectPath
 	statusOutput, _ := statusCmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(statusOutput))
@@ -458,6 +468,7 @@ func gitDiff(projectPath, relPath, commit string) ([]byte, error) {
 	// With --format="" (empty commit message format), git show produces proper unified diff
 	// including @@ -0,0 +1,N @@ hunks for new files, and works for the initial commit too.
 	cmd := exec.Command("git", "show", "--format=", commit, "--", relPath)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	return cmd.CombinedOutput()
 }
@@ -467,10 +478,12 @@ func gitDiff(projectPath, relPath, commit string) ([]byte, error) {
 // uncommitted modifications. Untracked files diff against /dev/null.
 func workingTreeDiff(projectPath, relPath string) ([]byte, error) {
 	lsCmd := exec.Command("git", "ls-files", "--error-unmatch", relPath)
+	platform.HideWindow(lsCmd)
 	lsCmd.Dir = projectPath
 	if _, lsErr := lsCmd.CombinedOutput(); lsErr != nil {
 		// File is untracked: diff against /dev/null to show full content as added
 		cmd := exec.Command("git", "diff", "--no-index", "/dev/null", relPath)
+		platform.HideWindow(cmd)
 		cmd.Dir = projectPath
 		out, err := cmd.CombinedOutput()
 		// git diff --no-index exits with code 1 when there are differences, which is not an error
@@ -482,11 +495,13 @@ func workingTreeDiff(projectPath, relPath string) ([]byte, error) {
 
 	// Staged changes (diff between HEAD and index)
 	cmdCached := exec.Command("git", "diff", "--cached", "--", relPath)
+	platform.HideWindow(cmdCached)
 	cmdCached.Dir = projectPath
 	cached, cachedErr := cmdCached.CombinedOutput()
 
 	// Unstaged changes (diff between index and working tree)
 	cmdUnstaged := exec.Command("git", "diff", "--", relPath)
+	platform.HideWindow(cmdUnstaged)
 	cmdUnstaged.Dir = projectPath
 	unstaged, unstagedErr := cmdUnstaged.CombinedOutput()
 
@@ -519,6 +534,7 @@ func workingTreeDiff(projectPath, relPath string) ([]byte, error) {
 func mergeCommitDiff(projectPath, relPath, commit string, parents []string) ([]byte, error) {
 	for _, parent := range parents {
 		parentCmd := exec.Command("git", "diff", parent, commit, "--", relPath)
+		platform.HideWindow(parentCmd)
 		parentCmd.Dir = projectPath
 		out, err := parentCmd.CombinedOutput()
 		if err != nil {
@@ -620,6 +636,7 @@ func ServeGitCommitFiles(w http.ResponseWriter, r *http.Request) {
 	// -m splits merge commits so their diffs are shown (otherwise empty)
 	// -c core.quotePath=false prevents octal escaping of non-ASCII paths
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "diff-tree", "-m", "--no-commit-id", "--name-status", "-r", sha)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.CombinedOutput()
 
@@ -727,6 +744,7 @@ func ServeGitCommitDetail(w http.ResponseWriter, r *http.Request) {
 func readCommitDetail(projectPath, sha string) (commitDetail, bool) {
 	format := strings.Join([]string{"%H", "%P", "%an", "%ad", "%s", "%b", "%d"}, commitDetailFieldSep)
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "log", "-1", "--date=iso-strict", "--format="+format, sha, "--")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -784,6 +802,7 @@ func readCommitFileCounts(projectPath, sha string, parents []string) (files []co
 
 	counts := make(map[string]commitDetailFile, 16)
 	numstat := exec.Command("git", numstatArgs...)
+	platform.HideWindow(numstat)
 	numstat.Dir = projectPath
 	if out, err := numstat.Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -804,6 +823,7 @@ func readCommitFileCounts(projectPath, sha string, parents []string) (files []co
 	}
 
 	status := exec.Command("git", statusArgs...)
+	platform.HideWindow(status)
 	status.Dir = projectPath
 	out, err := status.Output()
 	if err != nil {
@@ -845,6 +865,7 @@ func readCommitFileCounts(projectPath, sha string, parents []string) (files []co
 // getCommitParents returns the parent SHAs of a commit.
 func getCommitParents(projectPath, sha string) []string {
 	cmd := exec.Command("git", "cat-file", "-p", sha)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -878,6 +899,7 @@ type mergeFileInfo struct {
 func buildMergeFileGroups(projectPath, sha string, parents []string) map[string]interface{} { //nolint:gocognit // complex merge analysis
 	// Get merge-base between first two parents
 	cmd := exec.Command("git", "merge-base", parents[0], parents[1])
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -895,6 +917,7 @@ func buildMergeFileGroups(projectPath, sha string, parents []string) map[string]
 	for i, parent := range parents {
 		// -c core.quotePath=false prevents octal escaping of non-ASCII paths
 		diffCmd := exec.Command("git", "-c", "core.quotePath=false", "diff", "--name-status", mergeBase, parent)
+		platform.HideWindow(diffCmd)
 		diffCmd.Dir = projectPath
 		diffOutput, diffErr := diffCmd.Output()
 		if diffErr != nil {
@@ -935,6 +958,7 @@ func buildMergeFileGroups(projectPath, sha string, parents []string) map[string]
 	// Also include files only in the merge result (conflict resolutions)
 	// -c core.quotePath=false prevents octal escaping of non-ASCII paths
 	cmd = exec.Command("git", "-c", "core.quotePath=false", "diff", "--name-status", mergeBase, sha)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err = cmd.Output()
 	if err == nil {
@@ -979,6 +1003,7 @@ func extractMergeLabels(projectPath, sha string, parents []string) []string { //
 	labels := make([]string, len(parents))
 
 	cmd := exec.Command("git", "log", "--format=%s", "-1", sha)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -1026,6 +1051,7 @@ func extractMergeLabels(projectPath, sha string, parents []string) []string { //
 	for i, label := range labels {
 		if label == "" && i < len(parents) {
 			cmd := exec.Command("git", "rev-parse", "--short", parents[i])
+			platform.HideWindow(cmd)
 			cmd.Dir = projectPath
 			output, err := cmd.Output()
 			if err == nil {
@@ -1041,6 +1067,7 @@ func extractMergeLabels(projectPath, sha string, parents []string) []string { //
 func fallbackMergeFiles(projectPath, sha string) map[string]interface{} {
 	// -c core.quotePath=false prevents octal escaping of non-ASCII paths
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "diff-tree", "-m", "--no-commit-id", "--name-status", "-r", sha)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, err := cmd.CombinedOutput()
 
@@ -1116,12 +1143,14 @@ func ServeGitHistory(w http.ResponseWriter, r *http.Request) {
 	// git ls-files --error-unmatch exits with code 0 and produces no output
 	// only when the file is tracked. Otherwise it exits with code 128.
 	lsCmd := exec.Command("git", "ls-files", "--error-unmatch", relPath)
+	platform.HideWindow(lsCmd)
 	lsCmd.Dir = projectPath
 	lsOut, lsErr := lsCmd.CombinedOutput()
 	untracked := lsErr != nil || len(lsOut) == 0
 
 	// git log --format="%H|%P|%s|%ad|%an%d" --date=iso-strict --topo-order -- <path>
 	cmd := exec.Command("git", "log", "--format=%H|%P|%s|%ad|%an%d", "--date=iso-strict", "--topo-order", "--decorate-refs-exclude=refs/remotes", "--", relPath)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 
@@ -1274,6 +1303,7 @@ func ServeGitVerifyCommits(w http.ResponseWriter, r *http.Request) { //nolint:go
 	logArgs = append(logArgs, body.SHAs...)
 
 	logCmd := exec.Command("git", logArgs...)
+	platform.HideWindow(logCmd)
 	logCmd.Dir = projectPath
 	logOutput, _ := logCmd.Output()
 
@@ -1349,12 +1379,14 @@ func ServeGitWorkingTreeFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cmd := exec.Command("git", "diff", "--name-status", "HEAD", "--", relPath)
+		platform.HideWindow(cmd)
 		cmd.Dir = projectPath
 		output, err := cmd.CombinedOutput()
 		hasUncommitted := err == nil && strings.TrimSpace(string(output)) != ""
 		// Also check untracked
 		if !hasUncommitted {
 			lsCmd := exec.Command("git", "ls-files", "--error-unmatch", relPath)
+			platform.HideWindow(lsCmd)
 			lsCmd.Dir = projectPath
 			_, lsErr := lsCmd.CombinedOutput()
 			hasUncommitted = lsErr != nil // not tracked = untracked file
@@ -1366,6 +1398,7 @@ func ServeGitWorkingTreeFiles(w http.ResponseWriter, r *http.Request) {
 	// For project: return all uncommitted files using git status --porcelain
 	// -c core.quotePath=false prevents octal escaping of non-ASCII paths
 	cmd := exec.Command("git", "-c", "core.quotePath=false", "status", "--porcelain")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 	allFiles := parseGitStatusPorcelain(string(output))
@@ -1530,6 +1563,7 @@ func parseBranchForEachRef(output string) []branchInfo {
 func detectDefaultBranch(projectPath string) string {
 	// Try symbolic-ref for origin/HEAD
 	cmd := exec.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	if err == nil {
@@ -1545,6 +1579,7 @@ func detectDefaultBranch(projectPath string) string {
 
 	// Fallback: check if "main" exists
 	cmd = exec.Command("git", "rev-parse", "--verify", "main")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	if err := cmd.Run(); err == nil {
 		return "main"
@@ -1552,6 +1587,7 @@ func detectDefaultBranch(projectPath string) string {
 
 	// Fallback: check if "master" exists
 	cmd = exec.Command("git", "rev-parse", "--verify", "master")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	if err := cmd.Run(); err == nil {
 		return "master"
@@ -1582,12 +1618,14 @@ func ServeGitBranches(w http.ResponseWriter, r *http.Request) {
 
 	// Get all branches with tracking info
 	cmd := exec.Command("git", "for-each-ref", "--format=%(refname:short)|%(upstream:short)|%(upstream:track)", "refs/heads/")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 	branches := parseBranchForEachRef(string(output))
 
 	// Get current branch
 	cmd = exec.Command("git", "symbolic-ref", "--short", "HEAD")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	curOut, curErr := cmd.Output()
 	currentBranch := ""
@@ -1607,6 +1645,7 @@ func ServeGitBranches(w http.ResponseWriter, r *http.Request) {
 	// Get stash count
 	stashCount := 0
 	stashListCmd := exec.Command("git", "stash", "list")
+	platform.HideWindow(stashListCmd)
 	stashListCmd.Dir = projectPath
 	stashListOut, _ := stashListCmd.Output()
 	for _, ch := range string(stashListOut) {
@@ -1659,6 +1698,7 @@ func ServeGitWorktrees(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cmd := exec.Command("git", "worktree", "list", "--porcelain")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 
@@ -1684,6 +1724,7 @@ func ServeGitWorktrees(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			statusCmd := exec.CommandContext(ctx, "git", "-C", path, "status", "--porcelain")
+			platform.HideWindow(statusCmd)
 			out, err := statusCmd.CombinedOutput()
 			if err != nil {
 				results <- dirtyResult{Index: idx}
@@ -1770,6 +1811,7 @@ func ServeGitCheckout(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 
 	// Check dirty status
 	statusCmd := exec.Command("git", "status", "--porcelain")
+	platform.HideWindow(statusCmd)
 	statusCmd.Dir = projectPath
 	statusOut, _ := statusCmd.CombinedOutput()
 	dirtyLines := 0
@@ -1793,6 +1835,7 @@ func ServeGitCheckout(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 	stashed := false
 	if body.Stash && isDirty {
 		stashCmd := exec.Command("git", "stash")
+		platform.HideWindow(stashCmd)
 		stashCmd.Dir = projectPath
 		stashOut, stashErr := stashCmd.CombinedOutput()
 		if stashErr != nil {
@@ -1814,6 +1857,7 @@ func ServeGitCheckout(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 	}
 	switchArgs = append(switchArgs, "--", body.Branch)
 	switchCmd := exec.Command("git", switchArgs...)
+	platform.HideWindow(switchCmd)
 	switchCmd.Dir = projectPath
 	switchOut, switchErr := switchCmd.CombinedOutput()
 
@@ -1837,6 +1881,7 @@ func ServeGitCheckout(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 
 	// Get stash count
 	stashListCmd := exec.Command("git", "stash", "list")
+	platform.HideWindow(stashListCmd)
 	stashListCmd.Dir = projectPath
 	stashListOut, _ := stashListCmd.Output()
 	stashCount := 0
@@ -1898,6 +1943,7 @@ func ServeGitFetch(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "git", "fetch", "--all")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.CombinedOutput()
 	msg := strings.TrimSpace(string(out))
@@ -1963,6 +2009,7 @@ type divergenceInfo struct {
 // Returns an error when there is none (detached HEAD, or never pushed).
 func gitUpstreamOf(projectPath, target string) (string, error) {
 	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", target+"@{upstream}")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	if err != nil {
@@ -1978,6 +2025,7 @@ func gitUpstreamOf(projectPath, target string) (string, error) {
 // gitOutput runs a read-only git command and returns its stdout.
 func gitOutput(projectPath string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	return string(out), err
@@ -2155,6 +2203,7 @@ func ServeGitTags(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.Command("git", "for-each-ref",
 		"--format=%(refname:short)|%(objectname)|%(creatordate:iso)|%(creator)",
 		"refs/tags/")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 
@@ -2186,6 +2235,7 @@ func ServeGitTags(w http.ResponseWriter, r *http.Request) {
 		// Get tag message (annotated tags have messages, lightweight tags don't)
 		msg := ""
 		msgCmd := exec.Command("git", "tag", "-n1", name)
+		platform.HideWindow(msgCmd)
 		msgCmd.Dir = projectPath
 		msgOut, _ := msgCmd.Output()
 		if len(msgOut) > 0 {
@@ -2251,6 +2301,7 @@ func serveGitDeleteBranch(w http.ResponseWriter, r *http.Request) {
 
 	// Check if it's the current branch
 	cmd := exec.Command("git", "symbolic-ref", "--short", "HEAD")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	curOut, _ := cmd.Output()
 	currentBranch := strings.TrimSpace(string(curOut))
@@ -2275,12 +2326,14 @@ func serveGitDeleteBranch(w http.ResponseWriter, r *http.Request) {
 	// Try safe delete first (-d), fall back to force (-D)
 	// Use "--" separator to prevent branch name from being interpreted as a flag (ISS-151)
 	cmd = exec.Command("git", "branch", "-d", "--", body.Name)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		errMsg := strings.TrimSpace(string(out))
 		if strings.Contains(errMsg, "not fully merged") || strings.Contains(errMsg, "not merged") {
 			cmd = exec.Command("git", "branch", "-D", "--", body.Name)
+			platform.HideWindow(cmd)
 			cmd.Dir = projectPath
 			out, err = cmd.CombinedOutput()
 		}
@@ -2363,6 +2416,7 @@ func resolveSymlinkPath(p string) string {
 // Returns true if validation passes (and writes error JSON if not).
 func validateWorktreePath(w http.ResponseWriter, projectPath, deletePath string) bool {
 	cmd := exec.Command("git", "worktree", "list", "--porcelain")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	output, _ := cmd.CombinedOutput()
 	trees := parseWorktreePorcelain(string(output), projectPath)
@@ -2390,6 +2444,7 @@ func validateWorktreePath(w http.ResponseWriter, projectPath, deletePath string)
 // Returns true if removal succeeded.
 func removeWorktree(w http.ResponseWriter, projectPath, deletePath string, force bool) bool {
 	cmd := exec.Command("git", "worktree", "remove", deletePath)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
@@ -2428,6 +2483,7 @@ func isDirtyWorktreeError(errMsg string) bool {
 // forceRemoveWorktree force-removes a dirty worktree.
 func forceRemoveWorktree(w http.ResponseWriter, projectPath, deletePath string) bool {
 	cmd := exec.Command("git", "worktree", "remove", "--force", deletePath)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
@@ -2478,6 +2534,7 @@ func serveGitDeleteTag(w http.ResponseWriter, r *http.Request) {
 
 	// Use "--" separator to prevent tag name from being interpreted as a flag (ISS-152)
 	cmd := exec.Command("git", "tag", "-d", "--", body.Name)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.CombinedOutput()
 	if err != nil {

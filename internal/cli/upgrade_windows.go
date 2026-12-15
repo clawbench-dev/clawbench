@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
+
+	"clawbench/internal/platform"
 )
 
 func processAlive(pid int) bool {
@@ -21,9 +23,12 @@ func processAlive(pid int) bool {
 
 func killProcessForce(pid int) {
 	cmd := exec.Command("taskkill", "/F", "/PID", fmt.Sprintf("%d", pid))
+	platform.HideWindow(cmd)
 	_ = cmd.Run()
 }
 
-func setNewProcessGroup(_ *exec.Cmd) {
-	// No Setpgid on Windows
+// setNewProcessGroup：Windows 上没有 Setpgid，但要把控制台窗口藏掉——
+// 理由见 platform.HideWindow。
+func setNewProcessGroup(cmd *exec.Cmd) {
+	platform.HideWindow(cmd)
 }

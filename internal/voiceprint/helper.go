@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"clawbench/internal/platform"
 )
 
 // Segment is one diarization span, in seconds from the start of the audio.
@@ -114,6 +116,7 @@ func Diarize(ctx context.Context, wav string, clusters int, threshold float64) (
 	cmd.Env = helperEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	platform.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		msg := stderr.String()
@@ -137,6 +140,7 @@ func ensureClientLocked() error {
 	}
 	cmd := exec.CommandContext(context.Background(), HelperPath(), "serve")
 	cmd.Env = helperEnv()
+	platform.HideWindow(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

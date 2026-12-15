@@ -37,6 +37,7 @@ import (
 	"clawbench/internal/httpx"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/service"
 )
 
@@ -459,6 +460,7 @@ func failLiveNoteImport(token string, cause error) {
 // selection around it is the part that can actually be wrong.
 var runMediaCommand = func(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	platform.HideWindow(cmd)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf

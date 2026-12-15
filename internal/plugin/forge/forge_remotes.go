@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/forge"
+	"clawbench/internal/platform"
 	"clawbench/internal/service"
 )
 
@@ -26,6 +27,7 @@ func listGitRemotes(projectPath string) ([]gitRemote, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "remote", "-v")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	if err != nil {

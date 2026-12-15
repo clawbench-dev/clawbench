@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // ---------------------------------------------------------------------------
@@ -71,7 +72,9 @@ func clinePackageRoots() []string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "npm", "root", "-g").Output(); err == nil {
+	cmd := exec.CommandContext(ctx, "npm", "root", "-g")
+	platform.HideWindow(cmd)
+	if out, err := cmd.Output(); err == nil {
 		if p := strings.TrimSpace(string(out)); p != "" {
 			roots = append(roots, p)
 		}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // discoverGrokModels lists models by running `grok models`.
@@ -19,7 +20,9 @@ func discoverGrokModels() ([]model.AgentModel, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, "grok", "models").Output()
+	cmd := exec.CommandContext(ctx, "grok", "models")
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return GrokCatalog, fmt.Sprintf("grok: `grok models` failed: %v", err)
 	}

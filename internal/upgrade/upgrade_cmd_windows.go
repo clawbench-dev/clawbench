@@ -2,8 +2,14 @@
 
 package upgrade
 
-import "os/exec"
+import (
+	"os/exec"
 
-func setCmdProcessGroup(_ *exec.Cmd) {
-	// No Setpgid on Windows
+	"clawbench/internal/platform"
+)
+
+// setCmdProcessGroup：Windows 上没有 Setpgid，但要把控制台窗口藏掉——
+// 理由见 platform.HideWindow。
+func setCmdProcessGroup(cmd *exec.Cmd) {
+	platform.HideWindow(cmd)
 }

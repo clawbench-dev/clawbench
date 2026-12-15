@@ -695,7 +695,14 @@ function clearPointer(): void {
  */
 function spawnDetachedConfirmed(bin: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, currentInstanceArgs(), { detached: true, stdio: 'ignore' })
+    // windowsHide 与 localServer.ts 的同款：Windows 上 detached 给的是
+    // DETACHED_PROCESS，本来就没有控制台，但再叠一层 windowsHide 才保证
+    // 那个空窗口不会闪出来（这个 spawn 的 stdio 是 ignore，窗口里什么也没有）。
+    const child = spawn(bin, currentInstanceArgs(), {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    })
     child.unref()
     const timer = setTimeout(resolve, SPAWN_CONFIRM_TIMEOUT_MS)
     child.once('spawn', () => {

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/platform"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
 	"clawbench/internal/voiceprint"
@@ -596,6 +597,7 @@ func convertToWav(ctx context.Context, src string) (string, func(), error) {
 		"-i", src,
 		"-af", "aresample=async=1:first_pts=0",
 		"-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", dst)
+	platform.HideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", func() {}, fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(string(out)))

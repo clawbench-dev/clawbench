@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // gitTimeout bounds a single clone/fetch. A hung remote must not wedge the
@@ -191,6 +192,7 @@ func runGit(dir string, args ...string) error {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "git", args...)
+	platform.HideWindow(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/platform"
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
@@ -1093,6 +1094,7 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 // parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
 func parseLsof() []detectedPortInfo {
 	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
+	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
 		slog.Debug("lsof command failed", slog.String("err", err.Error()))
@@ -1142,6 +1144,7 @@ func parseLsof() []detectedPortInfo {
 // parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
 func parseNetstat() []detectedPortInfo {
 	cmd := exec.Command("netstat", "-ano")
+	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
 		slog.Debug("netstat command failed", slog.String("err", err.Error()))
@@ -1206,6 +1209,7 @@ func resolveWindowsPIDs(portPID map[int]int) map[int]string {
 
 	// Run tasklist to get process names
 	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
+	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
 		slog.Debug("tasklist command failed", slog.String("err", err.Error()))
