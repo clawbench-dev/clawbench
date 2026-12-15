@@ -179,6 +179,20 @@ const lastSelectionQuote = ref<QuoteData | null>(null)
 const expandRequest = ref(0)
 
 /**
+ * Text the Android native selection menu asked us to translate.
+ *
+ * The native menu dismisses as soon as an item is tapped, so there is nothing
+ * left on screen to show the answer next to (the web toolbar shows its
+ * translation inline, under the actions). The frontend instead opens a bottom
+ * sheet — the same surface the app already uses for selection pickers — and
+ * renders the translation panel inside it with the toolbar's own look.
+ *
+ * A ref rather than a boolean: the sheet reads the text directly, and clearing
+ * it on close is what marks the request as handled.
+ */
+const nativeTranslateText = ref('')
+
+/**
  * Whether this host supplies its own selection menu.
  *
  * Read LAZILY, not at module scope: usePlatformDetect() latches its axes on
@@ -1196,7 +1210,8 @@ export function useQuoteQuestion() {
    * Called via window.__clawbenchSelectionAction (installed in App.vue).
    */
   function handleNativeSelectionAction(action: string) {
-    if (action !== 'quote' && action !== 'comment' && action !== 'search-file') {
+    if (action !== 'quote' && action !== 'comment' && action !== 'search-file'
+      && action !== 'translate') {
       appLog.w(TAG, 'native selection action: unknown action', action)
       return
     }
@@ -1227,6 +1242,13 @@ export function useQuoteQuestion() {
     // asked to navigate, not to quote.
     if (action === 'search-file') {
       openSelectionAsFile(data.text)
+      return
+    }
+
+    // "翻译" has no inline place to show its answer: the native menu is gone by
+    // the time we run, so the panel is opened in a bottom sheet instead.
+    if (action === 'translate') {
+      nativeTranslateText.value = data.text || ''
       return
     }
 
@@ -1444,6 +1466,9 @@ export function useQuoteQuestion() {
     composerAttachment,
     // Bumped by the Android native menu to ask the bar to open its input.
     expandRequest,
+    // Selection text the Android native menu asked to translate (the sheet
+    // reads it, and clearing it closes the request).
+    nativeTranslateText,
     openSheet: () => { sheetOpen.value = true },
     closeSheet,
     openComposer,

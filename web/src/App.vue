@@ -633,6 +633,16 @@
         @close="cancelTarget()"
       />
 
+      <!-- Translation result from the Android native selection menu. The menu
+           dismisses before the reply arrives and cannot host content, so the
+           answer opens in a sheet that mirrors the toolbar's translation
+           panel. Removing the text closes the request. -->
+      <TranslateSheet
+        :open="!!quoteQuestion.nativeTranslateText.value"
+        :text="quoteQuestion.nativeTranslateText.value"
+        @close="quoteQuestion.nativeTranslateText.value = ''"
+      />
+
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
       <McpToolConfirmDialog />
 
@@ -894,6 +904,7 @@ import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
 import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge.ts'
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
+import TranslateSheet from './components/common/TranslateSheet.vue'
 import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
 import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'

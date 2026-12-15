@@ -420,6 +420,66 @@ describe('QuoteQuestionBar', () => {
         expect(wrapper.find('.qq-translation').exists()).toBe(false)
       })
 
+      it('shows a busy state while the model works', async () => {
+        // The request takes seconds; without a visible sign the button just
+        // looked disabled and the press read as "nothing happened".
+        let resolve
+        mockApiPost.mockReturnValue(new Promise((r) => { resolve = r }))
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await wrapper.vm.$nextTick()
+
+        const busy = wrapper.find('.qq-translation--busy')
+        expect(busy.exists(), 'a translation in flight must be visible').toBe(true)
+        expect(busy.find('.loading-indicator').exists()).toBe(true)
+        expect(busy.text()).toContain('quoteBar.translating')
+        const btn = wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX]
+        expect(btn.attributes('disabled')).toBeDefined()
+        expect(btn.attributes('aria-busy')).toBe('true')
+
+        resolve({ translation: { text: '译文' } })
+        await flushPromises()
+
+        expect(wrapper.find('.qq-translation--busy').exists()).toBe(false)
+        expect(wrapper.find('.qq-translation').exists()).toBe(true)
+      })
+
+      it('pins the bar while translating so the selection stays alive', async () => {
+        mockApiPost.mockReset()
+        let resolve
+        mockApiPost.mockReturnValue(new Promise((r) => { resolve = r }))
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
+        const pinsBefore = (wrapper.emitted('pin') || []).length
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await wrapper.vm.$nextTick()
+        expect((wrapper.emitted('pin') || []).length).toBe(pinsBefore + 1)
+
+        resolve({ translation: { text: '译文' } })
+        await flushPromises()
+      })
+
+      it('keeps the bar open when a language chip is clicked', async () => {
+        const wrapper = mountBar({ quoteData: QUOTE })
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
+
+        const chips = wrapper.findAll('button.qq-translation-lang')
+        expect(chips.length).toBeGreaterThan(1)
+
+        const pinsBefore = (wrapper.emitted('pin') || []).length
+        await chips[1].trigger('pointerdown')
+        await chips[1].trigger('click')
+
+        // Switching languages is still the same selection: nothing may close,
+        // and the pressed chip must pin so the global selection handler cannot
+        // hide the bar under the click.
+        expect(wrapper.emitted('close')).toBeFalsy()
+        expect((wrapper.emitted('pin') || []).length).toBe(pinsBefore + 1)
+        expect(chips[1].classes()).toContain('is-active')
+      })
+
       it('drops the result when the selection changes', async () => {
         const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
 

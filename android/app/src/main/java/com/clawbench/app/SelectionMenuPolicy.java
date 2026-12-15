@@ -70,7 +70,14 @@ public final class SelectionMenuPolicy {
          * rendered markdown, but for ANY string the user selects, including
          * text the renderer did not annotate.
          */
-        SEARCH_FILE
+        SEARCH_FILE,
+        /**
+         * Translate the selection into the interface language. The result
+         * cannot be shown in the native menu (the menu dismisses as soon as an
+         * item is tapped), so the frontend answers with a bottom sheet that
+         * mirrors the web toolbar's translation panel.
+         */
+        TRANSLATE
     }
 
     /**
@@ -89,6 +96,7 @@ public final class SelectionMenuPolicy {
     public static final int ID_QUOTE = 0x00010011;
     public static final int ID_COMMENT = 0x00010021;
     public static final int ID_SEARCH_FILE = 0x00010031;
+    public static final int ID_TRANSLATE = 0x00010041;
 
     /**
      * The items the LONG-PRESS wrapper installs, in order.
@@ -96,7 +104,7 @@ public final class SelectionMenuPolicy {
      * Copy is absent on purpose: Chromium's selection controller builds that
      * menu and already provides it (see {@link Action#COPY}).
      */
-    public static final int[] MENU_ORDER = {ID_QUOTE, ID_COMMENT, ID_SEARCH_FILE};
+    public static final int[] MENU_ORDER = {ID_QUOTE, ID_COMMENT, ID_SEARCH_FILE, ID_TRANSLATE};
 
     /**
      * The items the PROGRAMMATIC (double-tap) menu installs, in order.
@@ -119,7 +127,7 @@ public final class SelectionMenuPolicy {
      * menu shows fifth, which is the inconsistency this order removes.
      */
     public static final int[] FLOATING_MENU_ORDER = {
-            ID_QUOTE, ID_COMMENT, ID_SEARCH_FILE, ID_COPY};
+            ID_QUOTE, ID_COMMENT, ID_SEARCH_FILE, ID_TRANSLATE, ID_COPY};
 
     /**
      * Menu order for an action — always 0, for both.
@@ -135,6 +143,7 @@ public final class SelectionMenuPolicy {
             case QUOTE:
             case COMMENT:
             case SEARCH_FILE:
+            case TRANSLATE:
                 return 0;
             default:
                 throw new IllegalArgumentException("unknown action: " + action);
@@ -152,6 +161,8 @@ public final class SelectionMenuPolicy {
                 return ID_COMMENT;
             case SEARCH_FILE:
                 return ID_SEARCH_FILE;
+            case TRANSLATE:
+                return ID_TRANSLATE;
             default:
                 throw new IllegalArgumentException("unknown action: " + action);
         }
@@ -166,7 +177,8 @@ public final class SelectionMenuPolicy {
      */
     public static boolean isOurItem(int itemId) {
         return itemId == ID_COPY || itemId == ID_QUOTE
-                || itemId == ID_COMMENT || itemId == ID_SEARCH_FILE;
+                || itemId == ID_COMMENT || itemId == ID_SEARCH_FILE
+                || itemId == ID_TRANSLATE;
     }
 
     /** The action for one of our item ids, or null when the id is not ours. */
@@ -175,6 +187,7 @@ public final class SelectionMenuPolicy {
         if (itemId == ID_QUOTE) return Action.QUOTE;
         if (itemId == ID_COMMENT) return Action.COMMENT;
         if (itemId == ID_SEARCH_FILE) return Action.SEARCH_FILE;
+        if (itemId == ID_TRANSLATE) return Action.TRANSLATE;
         return null;
     }
 
@@ -189,6 +202,8 @@ public final class SelectionMenuPolicy {
                 return R.string.selection_action_comment;
             case SEARCH_FILE:
                 return R.string.selection_action_search_file;
+            case TRANSLATE:
+                return R.string.selection_action_translate;
             default:
                 throw new IllegalArgumentException("unknown action: " + action);
         }
@@ -267,6 +282,8 @@ public final class SelectionMenuPolicy {
                 return "comment";
             case SEARCH_FILE:
                 return "search-file";
+            case TRANSLATE:
+                return "translate";
             default:
                 throw new IllegalArgumentException("unknown action: " + action);
         }

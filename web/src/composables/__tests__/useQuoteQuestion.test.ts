@@ -2792,6 +2792,59 @@ describe('useQuoteQuestion', () => {
       wrapper.unmount()
     })
 
+    it('translate hands the selected text to the translation sheet', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('主分支上构建失败')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      qq.handleNativeSelectionAction('translate')
+
+      // The native menu is gone by now and has nowhere to draw the answer, so
+      // the text lands in the sheet's input instead of the quote state.
+      expect(qq.nativeTranslateText.value).toBe('主分支上构建失败')
+      expect(ctx.stagedQuotes.value).toHaveLength(0)
+      expect(usePendingTarget().pickerOpen.value).toBe(false)
+
+      wrapper.unmount()
+    })
+
+    it('translate uses the snapshot when the selection already vanished', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      // The normal Android order: the action mode finishes first.
+      window.getSelection()?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+
+      const qq = useQuoteQuestion()
+      qq.handleNativeSelectionAction('translate')
+      expect(qq.nativeTranslateText.value).toBe('build failed on main')
+
+      wrapper.unmount()
+    })
+
+    it('translate does not open the comment composer', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('hello there')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+       const qq = useQuoteQuestion()
+      const wasVisible = qq.visible.value
+      const before = qq.expandRequest.value
+
+      qq.handleNativeSelectionAction('translate')
+      expect(qq.expandRequest.value,
+        'falling through would open the comment input').toBe(before)
+      expect(qq.visible.value, 'the bar must not surface for 翻译').toBe(wasVisible)
+
+      wrapper.unmount()
+    })
+
     // ── search-file: reveal the selected text as a path ──
 
     it('search-file opens the same drawer a dashed path opens', () => {

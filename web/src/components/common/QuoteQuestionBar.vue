@@ -68,9 +68,11 @@
           :disabled="translating"
           :title="t('quoteBar.translateHint')"
           :aria-label="t('quoteBar.translate')"
+          :aria-busy="translating"
           @click.stop="onTranslateClick"
         >
-          <Languages :size="14" />
+          <LoadingIndicator v-if="translating" size="sm" inline />
+          <Languages v-else :size="14" />
           <span>{{ t('quoteBar.translate') }}</span>
         </button>
         <!-- Inspect mode only: the pointer always lands on the innermost
@@ -85,6 +87,17 @@
           <ArrowUp :size="14" />
           <span>{{ t('quoteBar.selectParent') }}</span>
         </button>
+        </div>
+        <!-- Translation in flight: the panel is reserved BEFORE the reply
+             arrives, so pressing 翻译 visibly does something during the (often
+             several-second) model call. Without this the only signal was a
+             button that looked identical while disabled, and the bar read as
+             unresponsive. -->
+        <div v-if="translating" class="qq-translation qq-translation--busy" @pointerdown="onRowPointerDown">
+          <div class="qq-translation-loading">
+            <LoadingIndicator size="sm" inline />
+            <span>{{ t('quoteBar.translating') }}</span>
+          </div>
         </div>
         <!-- Translation result. Sits UNDER the actions, in the toolbar's own
              width: the bar is `max-content` and anchored, so a long translation
@@ -103,6 +116,7 @@
               type="button"
               class="qq-translation-lang"
               :class="{ 'is-active': tr.code === activeLang }"
+              @pointerdown.stop="onRowPointerDown"
               @click.stop="activeLang = tr.code"
             >{{ tr.label }}</button>
           </div>
@@ -112,6 +126,7 @@
             :text="activeTranslation?.text || ''"
             class="qq-translation-copy"
             :title-key="'common.copy'"
+            @pointerdown.stop="onRowPointerDown"
           />
         </div>
       </div>
@@ -256,6 +271,7 @@ import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 
 const { t, locale } = useI18n()
 const toast = useToast()
@@ -579,6 +595,9 @@ function onCopyAction() {
 // interface ships two languages while the translator accepts eight, and "the
 // other ones" has to mean what the server can actually produce.
 const translating = ref(false)
+/** Bumped whenever a translation becomes stale (new selection / bar hidden),
+ *  so a late reply cannot overwrite the panel or leave the button disabled. */
+let translateSeq = 0
 /** code → translation, in the order the languages were resolved. */
 const translations = ref([])
 /** Which of the translations the panel is showing. */
@@ -634,12 +653,18 @@ function loadServerLangs() {
 async function onTranslateClick() {
   const text = props.quoteData?.text || ''
   if (!text || translating.value) return
+  // Pin while the model works: the request can take several seconds and the
+  // selection may be lost meanwhile (clicking anywhere, a scroll). Without the
+  // pin the global selection handler would tear the bar down mid-request and
+  // the translation would land nowhere.
+  emit('pin')
   // The result belongs to THIS selection: a stale one from the previous
   // selection must go the moment a new request starts, otherwise the panel
   // shows the old translation while the new one is still in flight.
   translations.value = []
   activeLang.value = ''
   translating.value = true
+  const seq = ++translateSeq
   try {
     const langs = await loadServerLangs()
     const supported = langs.map((l) => l.code)
@@ -658,25 +683,33 @@ async function onTranslateClick() {
         return { code, label: nativeLangLabelOf(code), text: String(res?.translation?.text || '') }
       }),
     )
+    // The bar moved on to another selection (or closed) while the model worked:
+    // this reply belongs to text the user is no longer looking at.
+    if (seq !== translateSeq) return
     const usable = results.filter((r) => r.text)
     if (!usable.length) throw new Error(t('quoteBar.translateFailed'))
     translations.value = usable
     activeLang.value = usable[0].code
   } catch (e) {
+    if (seq !== translateSeq) return
     appLog.w('QuoteQuestionBar', 'translate failed', e)
     const message = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
     toast.show(message, { type: 'error', icon: 'warning' })
   } finally {
-    translating.value = false
+    if (seq === translateSeq) translating.value = false
   }
 }
 
 // A new selection (or hiding the bar) must not show the previous selection's
-// translation — the toolbar describes whichever words are selected NOW.
+// translation — the toolbar describes whichever words are selected NOW. The
+// visible→false leg also cancels in-flight work: the bar is gone, so a reply
+// landing later would be shown to no one (and a stale `translating` would
+// disable the button for the next selection).
 watch(() => [props.quoteData?.text, props.visible], () => {
   translations.value = []
   activeLang.value = ''
   translating.value = false
+  translateSeq++
 })
 
 function autoResizeTextarea() {
@@ -1016,6 +1049,20 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
   border-top: 1px solid var(--border-color);
   width: calc(280 * var(--dp));
   max-width: 100%;
+}
+
+/* Busy panel: same frame as the result panel, so the bar does not jump when
+   the text arrives. */
+.qq-translation--busy {
+  padding-bottom: var(--space-3);
+}
+
+.qq-translation-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 
 .qq-translation-lang {
