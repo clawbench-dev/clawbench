@@ -2834,6 +2834,13 @@ export default {
       binary: '该文件是二进制内容，无法预览，可下载查看',
       truncatedEntry: '内容较长，仅显示前 2 MB',
       previewFailed: '预览失败',
+      extract: '解压',
+      extracting: '解压中…',
+      extractHint: '解压到压缩包旁边的同名新目录',
+      extractDone: '已解压到「{name}」，点击打开',
+      extractFailed: '解压失败',
+      extractLimit: '解压内容超过大小或文件数上限',
+      extractUnsafe: '压缩包内包含不安全的路径',
     },
     context: {
       addToKB: '加入知识库',

@@ -60,6 +60,16 @@ type ArchiveEntryStream struct {
 	io.ReadCloser
 }
 
+const (
+	archiveFormatZip    = "zip"
+	archiveFormatTar    = "tar"
+	archiveFormatTarGz  = "tar.gz"
+	archiveFormatTarBz2 = "tar.bz2"
+	archiveFormatTarXz  = "tar.xz"
+	archiveFormatRar    = "rar"
+	archiveFormat7z     = "7z"
+)
+
 // ArchiveFormat returns the archive format implied by name, or "" when the name
 // is not a supported archive. .docx/.xlsx/.pptx are zip containers but belong
 // to the office preview, so only explicit archive extensions match.
@@ -67,19 +77,19 @@ func ArchiveFormat(name string) string {
 	lower := strings.ToLower(name)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
-		return "zip"
+		return archiveFormatZip
 	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
-		return "tar.gz"
+		return archiveFormatTarGz
 	case strings.HasSuffix(lower, ".tar.bz2"), strings.HasSuffix(lower, ".tbz2"), strings.HasSuffix(lower, ".tbz"):
-		return "tar.bz2"
+		return archiveFormatTarBz2
 	case strings.HasSuffix(lower, ".tar.xz"), strings.HasSuffix(lower, ".txz"):
-		return "tar.xz"
+		return archiveFormatTarXz
 	case strings.HasSuffix(lower, ".tar"):
-		return "tar"
+		return archiveFormatTar
 	case strings.HasSuffix(lower, ".rar"):
-		return "rar"
+		return archiveFormatRar
 	case strings.HasSuffix(lower, ".7z"):
-		return "7z"
+		return archiveFormat7z
 	}
 	return ""
 }
@@ -113,11 +123,11 @@ func ListArchive(absPath string, maxEntries int) (*ArchiveListing, error) {
 	c := &entryCollector{max: maxEntries, entries: []ArchiveEntry{}}
 	var err error
 	switch format {
-	case "zip":
+	case archiveFormatZip:
 		err = listZipEntries(absPath, c)
-	case "rar":
+	case archiveFormatRar:
 		err = listRarEntries(absPath, c)
-	case "7z":
+	case archiveFormat7z:
 		err = listSevenZipEntries(absPath, c)
 	default:
 		err = listTarEntries(absPath, format, c)
@@ -236,11 +246,11 @@ func OpenArchiveEntry(absPath string, index int) (*ArchiveEntryStream, error) {
 		return nil, ErrArchiveEntryNotFound
 	}
 	switch format {
-	case "zip":
+	case archiveFormatZip:
 		return openZipEntry(absPath, index)
-	case "rar":
+	case archiveFormatRar:
 		return openRarEntry(absPath, index)
-	case "7z":
+	case archiveFormat7z:
 		return openSevenZipEntry(absPath, index)
 	default:
 		return openTarEntry(absPath, format, index)
@@ -420,7 +430,7 @@ func openTarReader(absPath, format string) (*tar.Reader, io.Closer, error) {
 		return firstErr
 	}
 	switch format {
-	case "tar.gz":
+	case archiveFormatTarGz:
 		gz, err := gzip.NewReader(f)
 		if err != nil {
 			_ = closeAll()
@@ -428,9 +438,9 @@ func openTarReader(absPath, format string) (*tar.Reader, io.Closer, error) {
 		}
 		r = gz
 		closers = append(closers, gz)
-	case "tar.bz2":
+	case archiveFormatTarBz2:
 		r = bzip2.NewReader(f)
-	case "tar.xz":
+	case archiveFormatTarXz:
 		xr, err := xz.NewReader(f)
 		if err != nil {
 			_ = closeAll()

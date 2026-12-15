@@ -3,39 +3,53 @@
     <div class="archive-preview-split">
       <!-- Entry list -->
       <div class="archive-preview-list">
-        <div v-if="loading" class="archive-preview-skeleton">
-          <PanelSkeleton variant="list" :rows="8" :meta="false" :label="t('common.loading')" />
-        </div>
-        <EmptyState
-          v-else-if="errorKey"
-          :icon="AlertTriangle"
-          :title="t(errorKey)"
-          :fill="true"
-        />
-        <EmptyState
-          v-else-if="!entries.length"
-          :icon="Archive"
-          :title="t('file.archivePreview.empty')"
-          :fill="true"
-        />
-        <template v-else>
-          <div v-if="truncated" class="archive-preview-notice">
-            {{ t('file.archivePreview.truncatedList', { n: entries.length }) }}
-          </div>
+        <div class="archive-preview-toolbar">
           <button
-            v-for="entry in entries"
-            :key="entry.index"
             type="button"
-            class="archive-entry-row"
-            :class="{ 'is-active': selectedEntry?.index === entry.index }"
-            :title="entry.name"
-            @click="selectEntry(entry)"
+            class="archive-extract-btn"
+            :disabled="extracting || loading || !!errorKey || !entries.length"
+            :title="t('file.archivePreview.extractHint')"
+            @click="extractAll"
           >
-            <FileIcon :path="entry.name" :size="16" class="archive-entry-icon" />
-            <span class="archive-entry-name">{{ entry.name }}</span>
-            <span class="archive-entry-size">{{ formatFileSize(entry.size) }}</span>
+            <FolderOutput :size="13" />
+            <span>{{ extracting ? t('file.archivePreview.extracting') : t('file.archivePreview.extract') }}</span>
           </button>
-        </template>
+        </div>
+        <div class="archive-preview-list-scroll">
+          <div v-if="loading" class="archive-preview-skeleton">
+            <PanelSkeleton variant="list" :rows="8" :meta="false" :label="t('common.loading')" />
+          </div>
+          <EmptyState
+            v-else-if="errorKey"
+            :icon="AlertTriangle"
+            :title="t(errorKey)"
+            :fill="true"
+          />
+          <EmptyState
+            v-else-if="!entries.length"
+            :icon="Archive"
+            :title="t('file.archivePreview.empty')"
+            :fill="true"
+          />
+          <template v-else>
+            <div v-if="truncated" class="archive-preview-notice">
+              {{ t('file.archivePreview.truncatedList', { n: entries.length }) }}
+            </div>
+            <button
+              v-for="entry in entries"
+              :key="entry.index"
+              type="button"
+              class="archive-entry-row"
+              :class="{ 'is-active': selectedEntry?.index === entry.index }"
+              :title="entry.name"
+              @click="selectEntry(entry)"
+            >
+              <FileIcon :path="entry.name" :size="16" class="archive-entry-icon" />
+              <span class="archive-entry-name">{{ entry.name }}</span>
+              <span class="archive-entry-size">{{ formatFileSize(entry.size) }}</span>
+            </button>
+          </template>
+        </div>
       </div>
 
       <!-- Entry preview -->
@@ -101,14 +115,15 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, Archive, Download } from 'lucide-vue-next'
+import { AlertTriangle, Archive, Download, FolderOutput } from 'lucide-vue-next'
 import FileIcon from '@/components/common/FileIcon.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { apiGet } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { baseName } from '@/utils/path'
 import { formatFileSize } from '@/utils/fileType'
+import { useToast } from '@/composables/useToast'
 import {
   archiveEntryPreviewKind,
   buildArchiveEntryUrl,
@@ -116,6 +131,7 @@ import {
   type ArchiveEntry,
   type ArchiveEntryContentResponse,
   type ArchiveEntryPreviewKind,
+  type ArchiveExtractResponse,
   type ArchiveListingResponse,
 } from '@/utils/archivePreview'
 
@@ -125,6 +141,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 
 const loading = ref(false)
 const errorKey = ref('')
@@ -137,13 +154,14 @@ const entryLoading = ref(false)
 const entryErrorKey = ref('')
 const entryData = ref<ArchiveEntryContentResponse | null>(null)
 const imageFailed = ref(false)
+const extracting = ref(false)
 
 let listSeq = 0
 let entrySeq = 0
 let listAbort: AbortController | null = null
 let entryAbort: AbortController | null = null
 
-function archiveErrorKey(err: unknown): string {
+function archiveErrorKey(err: unknown, fallback = 'file.archivePreview.loadFailed'): string {
   const msgKey = (err as { msgKey?: string } | null)?.msgKey
   switch (msgKey) {
     case 'ArchiveEncrypted':
@@ -154,8 +172,40 @@ function archiveErrorKey(err: unknown): string {
       return 'file.archivePreview.entryNotFound'
     case 'ArchiveInvalid':
       return 'file.archivePreview.invalid'
+    case 'ArchiveExtractLimit':
+      return 'file.archivePreview.extractLimit'
+    case 'ArchiveUnsafeEntry':
+      return 'file.archivePreview.extractUnsafe'
+    case 'ArchiveExtractFailed':
+      return 'file.archivePreview.extractFailed'
     default:
-      return 'file.archivePreview.loadFailed'
+      return fallback
+  }
+}
+
+async function extractAll() {
+  if (extracting.value || !props.path) return
+  extracting.value = true
+  try {
+    const data = await apiPost<ArchiveExtractResponse>(
+      '/api/file/archive/extract',
+      { path: props.path },
+      { timeoutMs: 120_000 },
+    )
+    const dest = data?.dest || ''
+    toast.show(t('file.archivePreview.extractDone', { name: data?.name || dest }), {
+      icon: 'folder',
+      type: 'success',
+      duration: 4000,
+      onClick: dest ? () => {
+        window.dispatchEvent(new CustomEvent('open-directory-from-context', { detail: { path: dest } }))
+      } : undefined,
+    })
+  } catch (err) {
+    appLog.w('ArchivePreviewBody', 'Failed to extract archive', { path: props.path, error: err })
+    toast.show(t(archiveErrorKey(err, 'file.archivePreview.extractFailed')), { icon: 'error', type: 'error', duration: 3000 })
+  } finally {
+    extracting.value = false
   }
 }
 
@@ -270,9 +320,55 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--border-color, #e0e0e0);
+}
+
+.archive-preview-toolbar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-2) 0;
+}
+
+.archive-extract-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary, #5f6368);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--duration-base), color var(--duration-base);
+}
+
+.archive-extract-btn:hover:not(:disabled) {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+  color: var(--text-primary, #202124);
+}
+
+.archive-extract-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.archive-extract-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -1px;
+}
+
+.archive-preview-list-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   padding: var(--space-2);
-  border-right: 1px solid var(--border-color, #e0e0e0);
 }
 
 .archive-preview-skeleton {

@@ -6429,6 +6429,44 @@ paths:
         "404":
           description: 压缩包内找不到该文件
 
+  /api/file/archive/extract:
+    post:
+      tags: [Files]
+      summary: 解压压缩包到同级目录
+      description: 解压到压缩包旁边的同名新目录；同名目录已存在时自动追加序号，不覆盖已有文件。
+      operationId: fileArchiveExtract
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: 压缩包路径（项目相对路径或绝对路径）
+      responses:
+        "200":
+          description: 解压结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  dest:
+                    type: string
+                  name:
+                    type: string
+                  files:
+                    type: integer
+                  bytes:
+                    type: integer
+        "400":
+          description: 路径、格式、加密或解压限制错误
+
   /api/file/symbols:
     get:
       tags: [Files]

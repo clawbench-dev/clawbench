@@ -140,6 +140,9 @@ ArchiveUnsupported: 不支持的压缩包格式
 ArchiveEncrypted: 暂不支持加密压缩包
 ArchiveInvalid: 压缩包读取失败
 ArchiveEntryNotFound: 压缩包内找不到该文件
+ArchiveUnsafeEntry: 压缩包内包含不安全的路径
+ArchiveExtractLimit: 解压内容超过大小或文件数上限
+ArchiveExtractFailed: 解压失败
 MissingShaOrPath: 缺少sha或路径
 MissingSha: 缺少sha
 NotAGitRepoShort: 不是Git仓库

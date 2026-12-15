@@ -141,6 +141,9 @@ ArchiveUnsupported: Unsupported archive format
 ArchiveEncrypted: Encrypted archives are not supported
 ArchiveInvalid: Failed to read archive
 ArchiveEntryNotFound: File not found in archive
+ArchiveUnsafeEntry: Archive contains an unsafe entry path
+ArchiveExtractLimit: Extracted content exceeds the size or file-count limit
+ArchiveExtractFailed: Failed to extract archive
 MissingShaOrPath: missing sha or path
 MissingSha: missing sha
 NotAGitRepoShort: not a git repository

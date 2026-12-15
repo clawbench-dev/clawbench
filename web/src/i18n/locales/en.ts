@@ -2826,6 +2826,13 @@ export default {
       binary: 'This entry is binary and cannot be previewed — download it to open it',
       truncatedEntry: 'Content is long — showing the first 2 MB',
       previewFailed: 'Preview failed',
+      extract: 'Extract',
+      extracting: 'Extracting…',
+      extractHint: 'Extract to a new folder next to the archive',
+      extractDone: 'Extracted to "{name}" — click to open',
+      extractFailed: 'Failed to extract archive',
+      extractLimit: 'Extracted content exceeds the size or file-count limit',
+      extractUnsafe: 'Archive contains an unsafe entry path',
     },
     context: {
       addToKB: 'Add to knowledge base',

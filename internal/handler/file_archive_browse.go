@@ -30,11 +30,17 @@ const (
 // resolveArchivePath resolves the ?path= query parameter (project-relative or
 // absolute) using the same access rules as the file endpoints.
 func resolveArchivePath(w http.ResponseWriter, r *http.Request) (absPath, projectPath string, isExternal bool, ok bool) {
+	return resolveArchivePathValue(w, r, r.URL.Query().Get("path"))
+}
+
+// resolveArchivePathValue resolves an archive path supplied either in a query
+// parameter or a JSON body.
+func resolveArchivePathValue(w http.ResponseWriter, r *http.Request, rawPath string) (absPath, projectPath string, isExternal bool, ok bool) {
 	projectPath, ok = requireProject(w, r)
 	if !ok {
 		return "", "", false, false
 	}
-	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	p := strings.TrimSpace(rawPath)
 	if p == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
 		return "", "", false, false
@@ -169,6 +175,141 @@ func ServeFileArchiveEntry(w http.ResponseWriter, r *http.Request) {
 		IsBinary:  isBinary,
 		Truncated: truncated,
 	})
+}
+
+// ServeFileArchiveExtract handles POST /api/file/archive/extract
+// Body: {"path": "..."}. Extracts the archive into a new sibling directory named
+// after the archive (with a numeric suffix when that name already exists).
+func ServeFileArchiveExtract(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req struct {
+		Path string `json:"path"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	absPath, projectPath, isExternal, ok := resolveArchivePathValue(w, r, req.Path)
+	if !ok {
+		return
+	}
+	if filex.ArchiveFormat(filepath.Base(absPath)) == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveUnsupported")
+		return
+	}
+	info, err := os.Stat(absPath)
+	if err != nil {
+		handleStatError(w, r, absPath, err)
+		return
+	}
+	if info.IsDir() {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotAFile")
+		return
+	}
+	dest, err := createExtractDir(absPath)
+	if err != nil {
+		slog.Warn("archive extract: create directory failed", "path", absPath, "err", err)
+		model.WriteError(w, model.Internal(fmt.Errorf("create extraction directory: %w", err)))
+		return
+	}
+	result, err := filex.ExtractArchive(absPath, dest, filex.DefaultExtractLimits)
+	if err != nil {
+		_ = os.RemoveAll(dest)
+		writeArchiveExtractError(w, r, req.Path, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Ok    bool   `json:"ok"`
+		Dest  string `json:"dest"`
+		Name  string `json:"name"`
+		Files int    `json:"files"`
+		Bytes int64  `json:"bytes"`
+	}{
+		Ok:    true,
+		Dest:  filex.ResponsePath(dest, projectPath, isExternal),
+		Name:  filepath.Base(dest),
+		Files: result.Files,
+		Bytes: result.Bytes,
+	})
+}
+
+// createExtractDir creates a fresh sibling directory for the archive's contents.
+// It never reuses an existing directory or overwrites existing files.
+func createExtractDir(absPath string) (string, error) {
+	parent := filepath.Dir(absPath)
+	base := archiveExtractBaseName(filepath.Base(absPath))
+	for i := 1; i <= 1000; i++ {
+		name := base
+		if i > 1 {
+			name = fmt.Sprintf("%s (%d)", base, i)
+		}
+		dest := filepath.Join(parent, name)
+		err := os.Mkdir(dest, 0o755)
+		if err == nil {
+			return dest, nil
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("too many existing directories named %q", base)
+}
+
+// archiveExtractBaseName strips the archive suffix (including multi-volume
+// .partNN.rar) to derive the extraction folder name.
+func archiveExtractBaseName(name string) string {
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".rar") {
+		if idx := strings.LastIndex(lower, ".part"); idx > 0 {
+			mid := name[idx+5 : len(name)-4]
+			if allDigits(mid) {
+				return sanitizeExtractBase(name[:idx])
+			}
+		}
+	}
+	for _, suffix := range []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tbz", ".tar.xz", ".txz", ".tar", ".zip", ".rar", ".7z"} {
+		if strings.HasSuffix(lower, suffix) {
+			return sanitizeExtractBase(name[:len(name)-len(suffix)])
+		}
+	}
+	return sanitizeExtractBase(name)
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeExtractBase(base string) string {
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, "/\\") {
+		return "archive"
+	}
+	return base
+}
+
+// writeArchiveExtractError maps extraction errors to localized responses.
+func writeArchiveExtractError(w http.ResponseWriter, r *http.Request, reqPath string, err error) {
+	switch {
+	case errors.Is(err, filex.ErrArchiveEncrypted):
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveEncrypted")
+	case errors.Is(err, filex.ErrArchiveUnsupported):
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveUnsupported")
+	case errors.Is(err, filex.ErrArchiveUnsafeEntry):
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveUnsafeEntry")
+	case errors.Is(err, filex.ErrArchiveExtractLimit):
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveExtractLimit")
+	default:
+		slog.Warn("archive extract failed", "path", reqPath, "err", err)
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveExtractFailed")
+	}
 }
 
 // serveRawArchiveEntry writes an entry's bytes. Only passive media types are
