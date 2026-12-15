@@ -1,12 +1,16 @@
 package selfimprove
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
+	"clawbench/internal/model"
 	"clawbench/internal/skill"
 )
 
@@ -177,30 +181,244 @@ func mustSkillPath(scope Scope, projectID int64, name string) string {
 	return p
 }
 
-// DeleteManagedSkill removes a managed skill and its history.
+// DeletedSkill records one deleted managed skill: what it was and when it went.
+// The skill's directory is moved under the deleted root, so it leaves the skill
+// list (and injection) at once but is still on disk until the retention window
+// runs out — the same rule as a deleted memory.
+type DeletedSkill struct {
+	Name      string    `json:"name"`
+	Scope     Scope     `json:"scope"`
+	ProjectID int64     `json:"projectId"`
+	DeletedAt time.Time `json:"deletedAt"`
+	// DeletedBy is who deleted it (user click or the review agent).
+	DeletedBy DeletedBy `json:"deletedBy"`
+	// Reason is why, when the deletion was not the user's own click.
+	Reason      string `json:"reason,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// DeletedSkillsRoot is where deleted-but-not-yet-purged skills wait out their
+// retention window.
+func DeletedSkillsRoot() string {
+	if model.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(model.DataDir, "self-improve", "deleted-skills")
+}
+
+// DeleteManagedSkill takes a managed skill out of the skill list.
 //
-// Delete is a real removal here, unlike memory's archive: a skill is a file the
-// user can see in the skill list, and the panel has no "archived skills" view.
-// The caller must confirm (the UI asks first) — this is the irreversible one.
-func DeleteManagedSkill(scope Scope, projectID int64, name string) error {
+// It is NOT a purge: the skill's directory (and its history) is moved under
+// DeletedSkillsRoot with a sidecar recording who deleted it and when. The
+// skill is gone from injection and from the list immediately, and RestoreSkill
+// can bring it back while the retention window is still open; PurgeDeletedSkills
+// throws it away for good once that window passes.
+func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy, reason string) error {
 	if !managedSkillNameRE.MatchString(name) {
 		return fmt.Errorf("invalid skill name %q", name)
 	}
 	dir := filepath.Dir(mustSkillPath(scope, projectID, name))
+	st, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrSkillNotFound
+		}
+		return err
+	}
+	_ = st
+	deleted, err := readManagedDescription(scope, projectID, name)
+	if err != nil {
+		deleted = ""
+	}
+	dst := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", scope, projectID), name)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	if err := os.Rename(dir, dst); err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	// The history directory follows the skill: leaving it behind would attach
+	// old snapshots to a name that can be reused later.
+	if h := historyDir(scope, projectID, name); h != "" {
+		if _, statErr := os.Stat(h); statErr == nil {
+			_ = os.Rename(h, dst+".history")
+		}
+	}
+	meta := DeletedSkill{
+		Name: name, Scope: scope, ProjectID: projectID,
+		DeletedAt: time.Now(), DeletedBy: by, Reason: strings.TrimSpace(reason),
+		Description: deleted,
+	}
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	if err := writeFileAtomic(dst+".json", data); err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	skill.Global().Invalidate()
+	return nil
+}
+
+// readManagedDescription reads the description of a skill about to be deleted,
+// so the 已删除 row can still say what it was. A missing or malformed file is
+// not an error here: the deletion must not be refused because the note is lost.
+func readManagedDescription(scope Scope, projectID int64, name string) (string, error) {
+	path, err := ManagedSkillPath(scope, projectID, name)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	_, description, ok := skill.ParseFrontmatter(data)
+	if !ok {
+		return "", errors.New("skill frontmatter is not readable")
+	}
+	return description, nil
+}
+
+// ListDeletedSkills returns the deleted skills still inside their retention
+// window, for the panel's 已删除 section.
+func ListDeletedSkills(projectID int64) []DeletedSkill {
+	root := DeletedSkillsRoot()
+	if root == "" {
+		return nil
+	}
+	scopes := []struct {
+		scope Scope
+		id    int64
+	}{{ScopeGlobal, 0}}
+	if projectID > 0 {
+		scopes = append(scopes, struct {
+			scope Scope
+			id    int64
+		}{ScopeProject, projectID})
+	}
+	var out []DeletedSkill
+	for _, sc := range scopes {
+		dir := filepath.Join(root, fmt.Sprintf("%s-p%d", sc.scope, sc.id))
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			var d DeletedSkill
+			if err := json.Unmarshal(data, &d); err != nil {
+				continue
+			}
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DeletedAt.After(out[j].DeletedAt) })
+	return out
+}
+
+// LocateDeletedSkill finds which scope a deleted skill belongs to: the project's
+// own set is checked before the global one, like the managed skill lookup.
+func LocateDeletedSkill(name string, projectID int64) (Scope, int64, bool, error) {
+	if !managedSkillNameRE.MatchString(name) {
+		return "", 0, false, nil
+	}
+	if projectID > 0 {
+		dir := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", ScopeProject, projectID), name)
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return ScopeProject, projectID, true, nil
+		}
+	}
+	dir := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", ScopeGlobal, 0), name)
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		return ScopeGlobal, 0, true, nil
+	}
+	return "", 0, false, nil
+}
+
+// RestoreSkill puts a deleted skill back, while it is still inside its
+// retention window.
+func RestoreSkill(scope Scope, projectID int64, name string) error {
+	if !managedSkillNameRE.MatchString(name) {
+		return fmt.Errorf("invalid skill name %q", name)
+	}
+	dir := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", scope, projectID), name)
 	if _, err := os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
 			return ErrSkillNotFound
 		}
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("删除技能失败：%w", err)
+	dst := filepath.Dir(mustSkillPath(scope, projectID, name))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("恢复技能失败：%w", err)
+	}
+	if err := os.Rename(dir, dst); err != nil {
+		return fmt.Errorf("恢复技能失败：%w", err)
 	}
 	if h := historyDir(scope, projectID, name); h != "" {
-		_ = os.RemoveAll(h)
+		if _, err := os.Stat(dir + ".history"); err == nil {
+			_ = os.Rename(dir+".history", h)
+		}
 	}
+	_ = os.Remove(dir + ".json")
 	skill.Global().Invalidate()
 	return nil
+}
+
+// PurgeDeletedSkills removes the deleted skills whose retention window ran out.
+// This is the only place a skill is really thrown away.
+func PurgeDeletedSkills(cutoff time.Time) (int, error) {
+	root := DeletedSkillsRoot()
+	if root == "" {
+		return 0, nil
+	}
+	removed := 0
+	scopeDirs, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	for _, sd := range scopeDirs {
+		if !sd.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, sd.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".json") || e.IsDir() {
+				continue
+			}
+			metaPath := filepath.Join(dir, e.Name())
+			data, err := os.ReadFile(metaPath)
+			if err != nil {
+				continue
+			}
+			var d DeletedSkill
+			if err := json.Unmarshal(data, &d); err != nil {
+				continue
+			}
+			if !d.DeletedAt.Before(cutoff) {
+				continue
+			}
+			name := strings.TrimSuffix(e.Name(), ".json")
+			_ = os.RemoveAll(filepath.Join(dir, name))
+			_ = os.RemoveAll(filepath.Join(dir, name+".history"))
+			_ = os.Remove(metaPath)
+			removed++
+		}
+	}
+	return removed, nil
 }
 
 // replaceFrontmatterDescription rewrites only the `description:` line of the

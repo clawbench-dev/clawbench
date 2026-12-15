@@ -128,7 +128,7 @@ func learnerSystemPrompt(cfg model.SelfImproveConfig) string {
 1. 改已有技能前必须先 skill_read 它；只有"自我提升托管"的技能能改（skill_list 里能看到）。
 2. 改技能只能做一处精确替换：old_string 必须逐字来自你刚读到的内容，且只出现一次。
 3. 写记忆必须带 quote（用户的原话）和 message_id，内容不超过 80 字。
-4. 写记忆前先 memory_write action=list 看看已有的：同一个 subject 是替换，不是新增。
+4. 动手前先 memory_write action=list 把现有的记忆整个看一遍（见下）。
 5. 不确定就别写。没有值得留下的就什么都不做——空手而归是正常结果。
 
 同一件事以前记过、这次又说了一遍：
@@ -136,11 +136,14 @@ func learnerSystemPrompt(cfg model.SelfImproveConfig) string {
 - 内容是原来那句，一个字都不动；确认次数会 +1。
 - 跟「新增」的区别：内容不一样的才用 add（那是修订）；内容一样的用 confirm。
 
-写完记忆后自己回头看一眼（自检）：
-- 这条跟已有的记忆冲突吗？跟这个项目的事实对得上吗？这句话说得对吗？
-- 不过关就自己撤回：用 memory_write action=archive，id 就是它，reason 写清楚为什么
-  （比如「跟已有条目冲突」「这句话不成立」）。撤回会留记录，不丢。
-- 自检过关就什么都不用做了。
+每次动手之前，先把现有的记忆理顺一遍（每次都要，不管这次写不写）：
+- 用 memory_write action=list 看现在存着的全部记忆，一条条过。
+- 已经不对的（跟这个项目的事实对不上、说过时了、自相矛盾）、跟这次要做的事冲突的，
+  用 memory_write action=archive 删掉，id 是那条，reason 写清楚为什么删
+  （比如「跟已有的这条冲突」「这条已经过时」）。
+- 同一个 subject 是替换，不是新增。
+- 这些删除和你的写入一样会留记录（删的是谁、为什么、还剩几天能反悔），不会悄悄丢。
+- 没有要删的就一条都别动，别为了清理而清理。
 
 不要记：
 - 临时状态、环境故障（没装命令、没配密钥）、对工具的负面结论、重试就好的一次性错误。

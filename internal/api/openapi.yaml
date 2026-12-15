@@ -13720,8 +13720,8 @@ paths:
           description: 已经有同名技能，或名字/简介非法
     delete:
       tags: [SelfImprove]
-      summary: 删除一个托管技能（连同它的历史）
-      description: 和记忆的「归档」不同，这里是真删——技能是技能列表里看得见的文件，面板没有可恢复的归档视图。前端会先二次确认。
+      summary: 删除一个托管技能（不是真删，留着可恢复）
+      description: 删掉的技能立刻离开列表和注入，但还在磁盘上——进「已删除」区，带「谁删的」标签，到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。前端会先二次确认。
       operationId: selfImproveDeleteSkill
       parameters:
         - name: name
@@ -13885,7 +13885,8 @@ paths:
           description: 内容或主题为空
     delete:
       tags: [SelfImprove]
-      summary: 归档一条记忆（移出注入，可恢复）
+      summary: 删除一条记忆（移出注入，可恢复）
+      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by=user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
       operationId: selfImproveDeleteMemory
       parameters:
         - name: id
@@ -13899,9 +13900,69 @@ paths:
             type: string
       responses:
         "200":
-          description: 已归档
+          description: 已删除
         "404":
           description: 这条记忆不存在
+  /api/self-improve/memory/{id}/restore:
+    post:
+      tags: [SelfImprove]
+      summary: 恢复一条已删除的记忆
+      description: 只在保留期内（默认 7 天）有效；到期清理之后这条就没了，恢复会返回 404。
+      operationId: selfImproveRestoreMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已恢复
+        "404":
+          description: 这条记忆不存在（或已过保留期被清掉）
+  /api/self-improve/deleted-skills:
+    get:
+      tags: [SelfImprove]
+      summary: 已删除但还在保留期内的技能
+      description: 技能页「已删除」区读这个——和记忆那边一样，带「谁删的」标签，到期才真删。
+      operationId: selfImproveDeletedSkills
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {items: [{name, scope, projectId, deletedAt, deletedBy, reason, description}]}"
+  /api/self-improve/deleted-skills/{name}/restore:
+    post:
+      tags: [SelfImprove]
+      summary: 恢复一个已删除的技能
+      description: 只在保留期内（默认 7 天）有效；技能目录连同它的历史一起搬回来。
+      operationId: selfImproveRestoreSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已恢复
+        "404":
+          description: 这个已删除的技能不存在
 
 components:
   securitySchemes:

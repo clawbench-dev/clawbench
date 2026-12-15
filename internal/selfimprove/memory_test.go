@@ -172,7 +172,7 @@ func TestArchiveRestoreAndEdit(t *testing.T) {
 	e, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "端口", "20000", now), now)
 	require.NoError(t, err)
 
-	require.NoError(t, ArchiveMemory(ScopeProject, 2, e.ID, now.Add(time.Hour)))
+	require.NoError(t, DeleteMemory(ScopeProject, 2, e.ID, DeletedByUser, "", now.Add(time.Hour)))
 	g, p := ListLiveMemory(2)
 	assert.Empty(t, g)
 	assert.Empty(t, p, "archived entry is out of injection")
@@ -494,7 +494,7 @@ func TestMemoryFiles_ErrorPaths(t *testing.T) {
 	assert.Error(t, err)
 	_, _, err = UpsertMemory(memEntry(ScopeGlobal, 0, MemoryFact, "a", "b", now), now)
 	assert.Error(t, err)
-	assert.Error(t, ArchiveMemory(ScopeGlobal, 0, "x", now))
+	assert.Error(t, DeleteMemory(ScopeGlobal, 0, "x", DeletedByAI, "", now))
 	assert.Error(t, RestoreMemory(ScopeGlobal, 0, "x", now))
 	_, err = EditMemory(ScopeGlobal, 0, "x", "a", "b", now)
 	assert.Error(t, err)
@@ -504,7 +504,7 @@ func TestMemoryFiles_ErrorPaths(t *testing.T) {
 func TestArchiveRestoreEdit_MissingEntry(t *testing.T) {
 	useTempDataDir(t)
 	now := nowFixture()
-	assert.Error(t, ArchiveMemory(ScopeProject, 2, "nope", now))
+	assert.Error(t, DeleteMemory(ScopeProject, 2, "nope", DeletedByUser, "", now))
 	assert.Error(t, RestoreMemory(ScopeProject, 2, "nope", now))
 	_, err := EditMemory(ScopeProject, 2, "nope", "s", "c", now)
 	assert.Error(t, err)

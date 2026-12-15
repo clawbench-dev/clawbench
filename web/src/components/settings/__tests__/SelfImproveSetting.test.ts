@@ -33,6 +33,7 @@ const serverConfig = ref<Record<string, unknown>>({
     memory_inject_limit: 1500,
     memory_max_entries: 100,
     memory_checkup_days: 7,
+    delete_retention_days: 7,
     analyze_prompt: '',
     write_prompt: '',
   },

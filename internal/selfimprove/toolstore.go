@@ -101,19 +101,20 @@ func (memoryToolStore) Add(fact tools.MemoryFact) (string, error) {
 	return stored.ID, nil
 }
 
-// Archive takes one entry out of injection. Archiving is not deletion: the
-// entry stays and can be restored.
+// Archive takes one entry out of injection. This is a deletion, not a purge:
+// the entry stays listed as 已删除 for the retention window and is thrown away
+// once that window passes.
 //
-// reason is stored on the entry (see MemoryEntry.ArchivedReason): a memory the
-// self-check took back keeps a note saying why, so the withdrawal is visible
-// on the entry rather than being a silent disappearance.
+// reason is stored on the entry (see MemoryEntry.DeletedReason): a memory the
+// review agent deleted keeps a note saying why, so the deletion is visible on
+// the entry rather than being a silent disappearance.
 func (memoryToolStore) Archive(scope string, projectID int64, id, reason string) error {
 	s := scopeOfString(scope)
 	pid := projectID
 	if s == ScopeGlobal {
 		pid = 0
 	}
-	if err := ArchiveMemoryWithReason(s, pid, id, reason, time.Now()); err != nil {
+	if err := DeleteMemory(s, pid, id, DeletedByAI, reason, time.Now()); err != nil {
 		if err == ErrMemoryNotFound {
 			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
 		}

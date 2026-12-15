@@ -2131,6 +2131,15 @@ export default {
       project: '本项目',
       global: '全局',
     },
+    // 删除条目的「谁删的」标签：用户自己删的，还是 AI 查出来删的。都是删除，
+    // 标签只说明是谁做的。
+    deleted: {
+      byUser: '你删除的',
+      byAI: 'AI 删除的',
+      byUnknown: '已删除',
+      restored: '已恢复',
+      restore: '恢复',
+    },
     // 聊天 ActionBar 的「总结经验」失败时按服务端 msgKey 取文案——服务端那句
     // 已经本地化了，但它的中文/英文可能不是这个应用的语言（比如服务端判定
     // Accept-Language 与界面 locale 不一致），所以前端自己有一份。
@@ -2170,8 +2179,8 @@ export default {
       staleHint: '超过 90 天没有再次确认。只是提醒，系统不会自动改也不会删。',
       injectNote: '采纳并应用后，这句话会直接进入后续对话的系统提示词。',
       privacy: '记忆会随提示词发给模型提供商；写入前服务端会丢弃含密钥、密码、私钥等敏感模式的内容。',
-      withdrawn: {
-        title: '已撤回',
+      deletedSection: {
+        title: '已删除',
       },
       kind: {
         preference: '偏好',
@@ -2223,6 +2232,9 @@ export default {
       neverChanged: '还没改动过',
       empty: '还没有托管技能',
       emptyHint: '建议被应用后，会在这里出现它维护的技能。',
+      deletedSection: {
+        title: '已删除',
+      },
       retention: '历史只保留最近 30 天、最多 20 版，更早的已自动清理。',
       edit: '改一下',
       editDescLabel: '简介（模型靠它决定什么时候用这个技能）',
@@ -4173,6 +4185,8 @@ export default {
       selfImproveKeepDaysDesc: '与版数上限哪个先到算哪个。',
       selfImproveRejectedKeep: '已拒绝的建议最多留几条',
       selfImproveRejectedKeepDesc: '按条数，不按时间。超出时挤掉最旧的。',
+      selfImproveDeleteRetentionDays: '删除后保留几天',
+      selfImproveDeleteRetentionDaysDesc: '删掉的记忆和技能先留在这个天数里（默认 7 天），这段时间随时能恢复；到期没人管就真删了。',
       selfImproveAdvanced: '高级',
       selfImproveAdvancedDesc: '一般不用改。',
       selfImproveInjectManagedOnly: '整理时只看托管技能',

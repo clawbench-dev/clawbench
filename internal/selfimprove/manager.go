@@ -237,6 +237,14 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 	}
 	state.DurationMs = time.Since(started).Milliseconds()
 
+	// Purge what was deleted long enough ago. One pass covers both halves:
+	// a deleted memory and a deleted skill share the same retention window.
+	if removed, err := PurgeExpiredDeletions(time.Now()); err != nil {
+		slog.Warn("self-improve: purge deleted failed", slog.String("err", err.Error()))
+	} else if removed > 0 {
+		slog.Info("self-improve: purged deleted entries", slog.Int("count", removed))
+	}
+
 	// Weekly checkup rides on the same pass (design 8.8): at most once per
 	// MemoryCheckupDays, even when tonight had no sessions. RunAndSaveCheckup
 	// stamps the time, which is what makes CheckupDue false tomorrow; it never

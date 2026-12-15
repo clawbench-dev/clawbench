@@ -80,21 +80,72 @@ func TestEditManagedSkill_RejectsBadName(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSkillNotFound)
 }
 
-func TestDeleteManagedSkill_RemovesDirAndHistory(t *testing.T) {
+func TestDeleteManagedSkill_LeavesListButStaysRestorable(t *testing.T) {
 	useTempDataDir(t)
 	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
 	require.NoError(t, err)
 	_, err = Snapshot(ScopeProject, 4, "dev", "旧内容", "手工修改", "manual", "")
 	require.NoError(t, err)
 
-	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev"))
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
 
+	// Out of the list (and injection) at once...
 	_, _, err = ReadManagedSkill(ScopeProject, 4, "dev")
 	assert.Error(t, err)
+	skills, err := ListManagedSkills(4)
+	require.NoError(t, err)
+	assert.Empty(t, skills)
 	assert.Empty(t, historyDirExists(t, ScopeProject, 4, "dev"))
 
+	// ...but still recorded as deleted, with who deleted it.
+	deleted := ListDeletedSkills(4)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, "dev", deleted[0].Name)
+	assert.Equal(t, DeletedByUser, deleted[0].DeletedBy)
+	assert.Equal(t, "开发约定", deleted[0].Description)
+
 	// Deleting again says "not found" rather than succeeding silently.
-	assert.ErrorIs(t, DeleteManagedSkill(ScopeProject, 4, "dev"), ErrSkillNotFound)
+	assert.ErrorIs(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""), ErrSkillNotFound)
+}
+
+func TestRestoreSkill_PutsItBackWithItsHistory(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	_, err = Snapshot(ScopeProject, 4, "dev", "旧内容", "手工修改", "manual", "")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
+
+	require.NoError(t, RestoreSkill(ScopeProject, 4, "dev"))
+
+	skills, err := ListManagedSkills(4)
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, "dev", skills[0].Name)
+	assert.NotEmpty(t, historyDirExists(t, ScopeProject, 4, "dev"), "the history came back too")
+	assert.Empty(t, ListDeletedSkills(4))
+}
+
+func TestPurgeDeletedSkills_OnlyPastTheWindow(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
+
+	// Move the recorded deletion time back past a 7-day window.
+	metaPath := filepath.Join(DeletedSkillsRoot(), "project-p4", "dev.json")
+	old := DeletedSkill{
+		Name: "dev", Scope: ScopeProject, ProjectID: 4,
+		DeletedAt: time.Now().AddDate(0, 0, -8), DeletedBy: DeletedByUser,
+	}
+	encoded, err := json.MarshalIndent(old, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(metaPath, encoded, 0o600))
+
+	removed, err := PurgeDeletedSkills(time.Now().AddDate(0, 0, -7))
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	assert.Empty(t, ListDeletedSkills(4))
 }
 
 func historyDirExists(t *testing.T, scope Scope, projectID int64, name string) []string {

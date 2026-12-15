@@ -166,8 +166,8 @@ func TestMemoryToolStore_ArchiveKeepsTheReason(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected one entry, got %d", len(entries))
 	}
-	if entries[0].ArchivedReason != "跟已有条目冲突" {
-		t.Fatalf("the reason must be stored on the entry, got %q", entries[0].ArchivedReason)
+	if entries[0].DeletedReason != "跟已有条目冲突" {
+		t.Fatalf("the reason must be stored on the entry, got %q", entries[0].DeletedReason)
 	}
 }
 

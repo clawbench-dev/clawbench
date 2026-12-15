@@ -25,6 +25,8 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/skills", ServeSkills)
 	m.Auth("/api/self-improve/skills/checkup", ServeSkillCheckup)
 	m.Auth("/api/self-improve/skills/", ServeSkillAction)
+	m.Auth("/api/self-improve/deleted-skills", ServeDeletedSkills)
+	m.Auth("/api/self-improve/deleted-skills/", ServeDeletedSkillsAction)
 	m.Auth("/api/self-improve/memory", ServeMemory)
 	m.Auth("/api/self-improve/memory/checkup", ServeMemoryCheckup)
 	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
@@ -287,6 +289,50 @@ func serveRevertSkill(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// ServeDeletedSkills lists the deleted skills still inside their retention
+// window: the skill page's 已删除 section, the counterpart of the deleted
+// memories the memory endpoint already returns.
+func ServeDeletedSkills(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	items := core.ListDeletedSkills(projectID(r))
+	if items == nil {
+		items = []core.DeletedSkill{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// ServeDeletedSkillsAction restores one deleted skill while its retention
+// window is still open:
+//
+//	POST /api/self-improve/deleted-skills/{name}/restore
+func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/deleted-skills/"), "/")
+	name, action, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash || action != "restore" || name == "" {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return
+	}
+	scope, pid, ok, err := core.LocateDeletedSkill(name, projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这个已删除的技能不存在")
+		return
+	}
+	if err := core.RestoreSkill(scope, pid, name); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // ServeSkills lists the managed skills for the skill page's ownership badges.
 func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
@@ -347,7 +393,7 @@ func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodDelete {
-		if delErr := core.DeleteManagedSkill(scope, pid, name); delErr != nil {
+		if delErr := core.DeleteManagedSkill(scope, pid, name, core.DeletedByUser, ""); delErr != nil {
 			writeSkillErr(w, delErr)
 			return
 		}
@@ -467,7 +513,7 @@ func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	if r.Method == http.MethodDelete {
-		if err = core.ArchiveMemory(scope, projectIDForScope, id, now); err != nil {
+		if err = core.DeleteMemory(scope, projectIDForScope, id, core.DeletedByUser, "", now); err != nil {
 			writeMemoryErr(w, err)
 			return
 		}

@@ -236,6 +236,18 @@
         :description="t('settings.items.selfImproveRejectedKeepDesc')"
         @update:model-value="(v) => saveNumber('rejected_keep', v)"
       />
+      <!-- 删除的保留期：记忆和技能共用这一个窗口，到期才真删 -->
+      <SettingsItem
+        :label="t('settings.items.selfImproveDeleteRetentionDays')"
+        setting-key="self_improve.delete_retention_days"
+        type="number"
+        :model-value="cfg.delete_retention_days"
+        :min="1"
+        :max="365"
+        :disabled="saving"
+        :description="t('settings.items.selfImproveDeleteRetentionDaysDesc')"
+        @update:model-value="(v) => saveNumber('delete_retention_days', v)"
+      />
     </SettingsCard>
 
     <!-- 高级：默认收起，开关太多时用户不知道该看哪个 -->
@@ -352,6 +364,7 @@ const DEFAULTS: Block = {
   memory_inject_limit: 1500,
   memory_max_entries: 100,
   memory_checkup_days: 7,
+  delete_retention_days: 7,
 }
 
 

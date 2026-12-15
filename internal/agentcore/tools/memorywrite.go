@@ -113,7 +113,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Use memory_write for anything a later session should know; never edit a memory file with the file tools.",
 		"Every memory needs a quote: the user's own words from the message it came from. Without one it is refused.",
 		"One sentence, 80 characters at most: a memory is repeated in every prompt.",
-		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice.",
+		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice, and anything there that no longer holds gets deleted (action=archive).",
 		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
 	}
 }
@@ -160,7 +160,7 @@ func (MemoryWriteTool) Spec() Spec {
 				},
 				"reason": map[string]any{
 					schemaType:        schemaString,
-					schemaDescription: "For archive: why. When a memory you just wrote does not hold up (it contradicts an existing entry, or the sentence is wrong), archive it and say why here — the note is kept on the entry.",
+					schemaDescription: "For archive: why this memory is being deleted. Before writing, read the existing memories (action=list) and archive any that no longer hold — contradicts another entry, outdated, or a wrong sentence — with the note here. The note is kept on the entry.",
 				},
 			},
 			schemaRequired: []string{argAction},
@@ -176,9 +176,9 @@ type memoryWriteArgs struct {
 	Quote     string `json:"quote"`
 	MessageID int64  `json:"message_id"`
 	ID        string `json:"id"`
-	// Reason is why this entry is being taken out. Required when the reason is
-	// the self-check's own verdict ("contradicts an existing entry"): the note
-	// is stored on the entry so the withdrawal is visible, not silent.
+	// Reason is why this entry is being deleted: the review agent writes it
+	// when it archives an existing memory it found no longer true. The note is
+	// stored on the entry so the deletion is visible, not silent.
 	Reason string `json:"reason"`
 }
 

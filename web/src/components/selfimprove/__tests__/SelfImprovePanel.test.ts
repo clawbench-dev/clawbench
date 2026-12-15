@@ -5,7 +5,7 @@ import { computed, h, reactive, ref } from 'vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type {
-  ApplyResult, ManagedSkill, MemoryCheckup, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
+  ApplyResult, DeletedSkill, ManagedSkill, MemoryCheckup, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
 } from '@/plugins/selfimprove/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ const storeState = ref<{ status: SelfImproveStatus; statusLoaded: boolean; pendi
 const memories = ref<MemoryEntry[]>([])
 const history = ref<SkillHistory[]>([])
 const skills = ref<ManagedSkill[]>([])
+const deletedSkills = ref<DeletedSkill[]>([])
 
 const runNow = vi.fn()
 const updateMemory = vi.fn()
@@ -47,6 +48,8 @@ const setSelfImproveProjectRoot = vi.fn()
 const fetchSkillCheckup = vi.fn()
 const updateSkill = vi.fn()
 const deleteSkill = vi.fn().mockResolvedValue(undefined)
+const restoreMemory = vi.fn().mockResolvedValue(undefined)
+const restoreDeletedSkill = vi.fn().mockResolvedValue(undefined)
 
 // Every value the mock factories read is created through `vi.hoisted`: factories
 // are hoisted above the imports, so a plain top-level `const` would still be in
@@ -89,6 +92,9 @@ vi.mock('@/plugins/selfimprove/store', () => {
     fetchHistory: () => Promise.resolve(history.value),
     fetchMemories: () => { fetchCount.value += 1; return Promise.resolve(memories.value) },
     fetchSkills: () => Promise.resolve(skills.value),
+    fetchDeletedSkills: () => Promise.resolve(deletedSkills.value),
+    restoreMemory: (...args: unknown[]) => restoreMemory(...args),
+    restoreDeletedSkill: (...args: unknown[]) => restoreDeletedSkill(...args),
     fetchSkillCheckup: (...a: unknown[]) => fetchSkillCheckup(...a),
     updateSkill: (...a: unknown[]) => updateSkill(...a),
     deleteSkill: (...a: unknown[]) => deleteSkill(...a),
@@ -210,25 +216,64 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-memory-id="m3"]').exists()).toBe(false)
   })
 
-  it('自检撤回的记忆显示「已撤回」并带原因', async () => {
-    // Archived WITH a reason = the self-check's withdrawal. It left injection,
-    // but the record says why, so it stays visible instead of vanishing.
+  it('已删除的记忆进「已删除」区，带「谁删的」标签和原因', async () => {
+    // A deletion is a deletion: the user's own click and the review agent's
+    // both land here, labelled with who did it. AI deletions also carry the
+    // reason. Neither is injected any more.
     memories.value = [
       mem({ id: 'm1' }),
       mem({
         id: 'w1',
-        status: 'archived',
+        status: 'deleted',
         archived_at: '2026-12-18T00:00:00Z',
-        archived_reason: '跟已有条目冲突',
+        deleted_by: 'ai',
+        deleted_reason: '跟已有条目冲突',
+      }),
+      mem({
+        id: 'w2',
+        status: 'deleted',
+        archived_at: '2026-12-19T00:00:00Z',
+        deleted_by: 'user',
       }),
     ]
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 0)
     expect(w.find('[data-memory-id="w1"]').exists()).toBe(false)
-    const block = w.find('[data-withdrawn-memories]')
+    const block = w.find('[data-deleted-memories]')
     expect(block.exists()).toBe(true)
+    expect(block.find('[data-deleted-by="ai"]').text()).toBe('AI 删除的')
+    expect(block.find('[data-deleted-by="user"]').text()).toBe('你删除的')
     expect(block.text()).toContain('跟已有条目冲突')
+  })
+
+  it('已删除的记忆可以恢复', async () => {
+    memories.value = [
+      mem({ id: 'w1', status: 'deleted', archived_at: '2026-12-18T00:00:00Z', deleted_by: 'user' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-deleted-id="w1"] [data-action="restore-memory"]').trigger('click')
+    await flushPromises()
+    expect(restoreMemory).toHaveBeenCalledWith('w1')
+  })
+
+  it('已删除的技能也进「已删除」区，可以恢复', async () => {
+    deletedSkills.value = [{
+      name: 'old-skill', scope: 'project', projectId: 1,
+      deletedAt: '2026-12-18T00:00:00Z', deletedBy: 'user', description: '旧做法',
+    }]
+    skills.value = []
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const block = w.find('[data-deleted-skills]')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('你删除的')
+    await w.find('[data-deleted-skill="old-skill"] [data-action="restore-skill"]').trigger('click')
+    await flushPromises()
+    expect(restoreDeletedSkill).toHaveBeenCalledWith('old-skill')
   })
 
   it('技能 tab 列出托管技能，点「看历史」打开这个技能的历史弹窗', async () => {

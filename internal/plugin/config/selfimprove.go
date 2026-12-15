@@ -43,6 +43,7 @@ var SelfImprove = &Feature{
 		"self_improve.memory_inject_limit":   true,
 		"self_improve.memory_max_entries":    true,
 		"self_improve.memory_checkup_days":   true,
+		"self_improve.delete_retention_days": true,
 	},
 	Validate: validateSelfImprove,
 	Defaults: defaultSelfImprove,
@@ -71,7 +72,7 @@ func validateSelfImprove(patch map[string]any) error {
 			return fmt.Errorf("self_improve.at must be HH:MM")
 		}
 	}
-	for _, key := range []string{"max_skill_writes", "max_sessions_per_run", "promote_min_projects", "history_keep_versions", "history_keep_days", "rejected_keep"} {
+	for _, key := range []string{"max_skill_writes", "max_sessions_per_run", "promote_min_projects", "history_keep_versions", "history_keep_days", "rejected_keep", "delete_retention_days"} {
 		if v, ok := cfg[key].(float64); ok && v < 1 {
 			return fmt.Errorf("self_improve.%s must be >= 1", key)
 		}
@@ -163,6 +164,7 @@ func applyIntFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"memory_inject_limit", &s.MemoryInjectLimit},
 		{"memory_max_entries", &s.MemoryMaxEntries},
 		{"memory_checkup_days", &s.MemoryCheckupDays},
+		{"delete_retention_days", &s.DeleteRetentionDays},
 	} {
 		if v, ok := m[f.key].(float64); ok {
 			*f.dst = int(v)
@@ -216,6 +218,7 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 		{&s.MemoryInjectLimit, 1500},
 		{&s.MemoryMaxEntries, 100},
 		{&s.MemoryCheckupDays, 7},
+		{&s.DeleteRetentionDays, 7},
 		{&s.PromoteMinProjects, 2},
 		{&s.HistoryKeepVersions, 20},
 		{&s.HistoryKeepDays, 30},

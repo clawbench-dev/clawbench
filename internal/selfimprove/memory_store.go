@@ -49,6 +49,18 @@ const (
 	MemoryDeleted    MemoryStatus = "deleted"
 )
 
+// DeletedBy is who deleted an entry: the user's own click, or the review agent
+// finding it wrong. Both are deletions — the label only says whose it was.
+type DeletedBy string
+
+const (
+	// DeletedByUser is the user pressing 删除.
+	DeletedByUser DeletedBy = "user"
+	// DeletedByAI is the review agent deleting an entry that no longer holds
+	// (contradicts another entry, outdated, wrong sentence).
+	DeletedByAI DeletedBy = "ai"
+)
+
 // MemoryAction is what applying a pending memory suggestion will do.
 type MemoryAction string
 
@@ -88,15 +100,17 @@ type MemoryEntry struct {
 	LastConfirmedAt *time.Time `json:"last_confirmed_at,omitempty"`
 	MergedInto      string     `json:"merged_into,omitempty"`
 	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
-	// ArchivedReason says why the entry left injection, when the way it left
-	// was not the user's own click. The self-check writes it: a memory the
-	// review wrote and then took back (it contradicted an existing entry, or
-	// the sentence did not hold up) is archived with this note, so the record
-	// is visible rather than silently gone.
-	ArchivedReason string     `json:"archived_reason,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	AppliedAt      *time.Time `json:"applied_at,omitempty"`
+	// DeletedBy records who took the entry out of injection: the user's own
+	// click ("user") or the review agent finding it wrong ("ai"). Empty on
+	// entries archived before this field existed.
+	DeletedBy DeletedBy `json:"deleted_by,omitempty"`
+	// DeletedReason is the note on why the entry left injection: what the
+	// review agent saw wrong with it, empty when the user deleted it. The
+	// record stays on the entry so the deletion is visible, not silent.
+	DeletedReason string     `json:"deleted_reason,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	AppliedAt     *time.Time `json:"applied_at,omitempty"`
 }
 
 // Archived reports whether the entry has left injection.
@@ -405,21 +419,10 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 	return saveMemoryLocked(scope, projectID, list)
 }
 
-// ArchiveMemory takes one entry out of injection. Archiving is not deletion:
-// the entry stays in the list and can be restored.
-func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error {
-	return ArchiveMemoryWithReason(scope, projectID, id, "", now)
-}
-
-// ArchiveMemoryWithReason is ArchiveMemory with a note saying why the entry
-// left injection. The self-check uses it: a memory the review wrote and then
-// took back (it contradicted an existing entry, or the sentence did not hold
-// up) is archived with its reason, so the withdrawal is visible on the entry
-// rather than being a silent disappearance.
-//
-// An empty reason is the user's own click (they just archived it) and leaves
-// the field empty.
-func ArchiveMemoryWithReason(scope Scope, projectID int64, id, reason string, now time.Time) error {
+// DeleteMemory takes one entry out of injection. Deleting is not a purge: the
+// entry stays in the list for the retention window (see MemoryRetentionDays)
+// as a visible "已删除" row and only disappears when that window runs out.
+func DeleteMemory(scope Scope, projectID int64, id string, by DeletedBy, reason string, now time.Time) error {
 	memoryMu.Lock()
 	defer memoryMu.Unlock()
 	list, err := loadMemoryLocked(scope, projectID)
@@ -437,7 +440,8 @@ func ArchiveMemoryWithReason(scope Scope, projectID int64, id, reason string, no
 	}
 	at := now
 	list[idx].ArchivedAt = &at
-	list[idx].ArchivedReason = strings.TrimSpace(reason)
+	list[idx].DeletedBy = by
+	list[idx].DeletedReason = strings.TrimSpace(reason)
 	list[idx].UpdatedAt = now
 	list[idx].Status = MemoryDeleted
 	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
@@ -446,7 +450,8 @@ func ArchiveMemoryWithReason(scope Scope, projectID int64, id, reason string, no
 	return saveMemoryLocked(scope, projectID, list)
 }
 
-// RestoreMemory undoes an archive.
+// RestoreMemory undoes a delete, while the entry is still inside the
+// retention window (once the purge has run there is nothing left to restore).
 func RestoreMemory(scope Scope, projectID int64, id string, now time.Time) error {
 	memoryMu.Lock()
 	defer memoryMu.Unlock()
@@ -457,12 +462,42 @@ func RestoreMemory(scope Scope, projectID int64, id string, now time.Time) error
 	for i := range list {
 		if list[i].ID == id {
 			list[i].ArchivedAt = nil
+			list[i].DeletedBy = ""
+			list[i].DeletedReason = ""
 			list[i].Status = MemoryApplied
 			list[i].UpdatedAt = now
 			return saveMemoryLocked(scope, projectID, list)
 		}
 	}
 	return ErrMemoryNotFound
+}
+
+// PurgeDeletedMemory removes the entries whose retention window has run out,
+// for one scope. This is the only place a memory is really thrown away — a
+// delete only marks the entry and starts the clock.
+func PurgeDeletedMemory(scope Scope, projectID int64, cutoff time.Time) (int, error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return 0, err
+	}
+	kept := make([]MemoryEntry, 0, len(list))
+	removed := 0
+	for _, e := range list {
+		if e.ArchivedAt != nil && e.ArchivedAt.Before(cutoff) {
+			removed++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := saveMemoryLocked(scope, projectID, kept); err != nil {
+		return 0, err
+	}
+	return removed, nil
 }
 
 // EditMemory is the user's manual change of content (or subject). It always

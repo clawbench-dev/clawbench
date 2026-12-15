@@ -204,19 +204,19 @@
             </div>
           </template>
 
-          <!-- 自检撤回：归档了、但带着原因的记忆。它们已离开注入，但留了记录
-               （ArchivedReason）——不是悄悄消失，所以还是摆在这里给人看。 -->
-          <div v-if="withdrawnMemories.length" class="si-memgroup si-memgroup--withdrawn" data-withdrawn-memories>
+          <!-- 已删除：离开生效的那批记忆，不管是自己删的还是 AI 查出来删的，
+               都摆在这里，带一个标签说是谁删的。到期（默认 7 天）才会真删。 -->
+          <div v-if="deletedMemories.length" class="si-memgroup si-memgroup--deleted" data-deleted-memories>
             <h3 class="si-memgroup__title">
-              {{ t('selfImprove.memory.withdrawn.title') }}
-              <span class="si-memgroup__count">{{ withdrawnMemories.length }}</span>
+              {{ t('selfImprove.memory.deletedSection.title') }}
+              <span class="si-memgroup__count">{{ deletedMemories.length }}</span>
             </h3>
             <ul class="si-list">
               <li
-                v-for="m in withdrawnMemories"
+                v-for="m in deletedMemories"
                 :key="m.id"
                 class="si-card si-memory"
-                :data-withdrawn-id="m.id"
+                :data-deleted-id="m.id"
               >
                 <div class="si-card__head is-static">
                   <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
@@ -224,9 +224,23 @@
                     <span class="si-card__skill">{{ m.subject }}</span>
                     <span class="si-card__brief">{{ m.content }}</span>
                   </span>
+                  <span class="si-badge is-warn" :data-deleted-by="m.deleted_by || 'unknown'">
+                    {{ t(deletedByKey(m.deleted_by)) }}
+                  </span>
                 </div>
-                <div class="si-memory__meta">
-                  <span class="si-memory__reason">{{ m.archived_reason }}</span>
+                <div v-if="m.deleted_reason" class="si-memory__meta">
+                  <span class="si-memory__reason">{{ m.deleted_reason }}</span>
+                </div>
+                <div class="si-card__actions">
+                  <button
+                    class="si-litebtn"
+                    type="button"
+                    :disabled="savingMemory"
+                    data-action="restore-memory"
+                    @click="restoreMemoryRow(m)"
+                  >
+                    <RotateCcw :size="13" /> {{ t('selfImprove.deleted.restore') }}
+                  </button>
                 </div>
               </li>
             </ul>
@@ -383,6 +397,47 @@
             </div>
           </template>
 
+          <!-- 已删除的技能：和记忆那边同一套规矩——离开列表、带「谁删的」标签，
+               到期（默认 7 天）才真删，期间的可以恢复。 -->
+          <div v-if="deletedSkills.length" class="si-memgroup si-memgroup--deleted" data-deleted-skills>
+            <h3 class="si-memgroup__title">
+              {{ t('selfImprove.skill.deletedSection.title') }}
+              <span class="si-memgroup__count">{{ deletedSkills.length }}</span>
+            </h3>
+            <ul class="si-list">
+              <li
+                v-for="s in deletedSkills"
+                :key="`${s.scope}-${s.projectId}-${s.name}`"
+                class="si-card si-skill"
+                :data-deleted-skill="s.name"
+              >
+                <div class="si-card__head is-static">
+                  <span class="si-card__title">
+                    <span class="si-card__skill">{{ s.name }}</span>
+                    <span class="si-card__brief">{{ s.description || '—' }}</span>
+                  </span>
+                  <span class="si-badge is-warn" :data-deleted-by="s.deletedBy || 'unknown'">
+                    {{ t(deletedByKey(s.deletedBy)) }}
+                  </span>
+                </div>
+                <div v-if="s.reason" class="si-memory__meta">
+                  <span class="si-memory__reason">{{ s.reason }}</span>
+                </div>
+                <div class="si-card__actions">
+                  <button
+                    class="si-litebtn"
+                    type="button"
+                    :disabled="savingSkill"
+                    data-action="restore-skill"
+                    @click="restoreSkillRow(s)"
+                  >
+                    <RotateCcw :size="13" /> {{ t('selfImprove.deleted.restore') }}
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </div>
+
           <p class="si-note si-note--foot">{{ t('selfImprove.skill.retention') }}</p>
         </section>
       </template>
@@ -442,7 +497,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2, History,
   Folder, Globe, LoaderCircle, AlertCircle,
-  Brain, Play, Pencil, Sparkles, Stethoscope,
+  Brain, Play, Pencil, Sparkles, Stethoscope, RotateCcw,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -460,10 +515,13 @@ import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import {
   deleteMemory,
   fetchCheckup,
+  fetchDeletedSkills,
   fetchMemories,
   fetchSkillCheckup,
   fetchSkills,
   deleteSkill,
+  restoreDeletedSkill,
+  restoreMemory,
   updateSkill,
   refreshStatus,
   runNow,
@@ -472,6 +530,7 @@ import {
   useSelfImprove,
 } from '@/plugins/selfimprove/store'
 import type {
+  DeletedSkill,
   ManagedSkill,
   MemoryCheckup,
   MemoryEntry,
@@ -481,6 +540,7 @@ import type {
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
   groupMemories,
+  deletedByKey,
   isStale,
   memoryKindKey,
   memoryScopeKey,
@@ -505,6 +565,8 @@ const loadError = ref('')
 // loop may edit (技能). There is no review queue any more — the learning agent
 // writes as it goes — so there is nothing to list "pending".
 const skillList = ref<ManagedSkill[]>([])
+/** Skills already deleted but still inside their retention window. */
+const deletedSkills = ref<DeletedSkill[]>([])
 const memoryRaw = ref<MemoryEntry[]>([])
 
 // ── Manual run ─────────────────────────────────────────────────────────────
@@ -525,12 +587,11 @@ const memoryHistoryOpen = ref(false)
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
 /**
- * Memories that were archived WITH a reason — the self-check's withdrawal.
- * They left injection, but the record says why (ArchivedReason), so they are
- * shown instead of silently vanishing.
+ * Deleted memories: everything that left injection, whoever deleted it. The
+ * row says who (this file's label) and, for an AI deletion, why.
  */
-const withdrawnMemories = computed(() =>
-  memoryRaw.value.filter((e) => e.archived_at && (e.archived_reason ?? '').trim() !== ''),
+const deletedMemories = computed(() =>
+  memoryRaw.value.filter((e) => !!e.archived_at),
 )
 const memoryGroups = computed(() => {
   const g = groupMemories(liveMemories.value)
@@ -692,6 +753,36 @@ async function removeSkill(s: ManagedSkill): Promise<void> {
   }
 }
 
+/** Bring a deleted skill back, while its retention window is still open. */
+async function restoreSkillRow(s: DeletedSkill): Promise<void> {
+  savingSkill.value = true
+  try {
+    await restoreDeletedSkill(s.name)
+    toast.show(t('selfImprove.deleted.restored'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'restore skill failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingSkill.value = false
+  }
+}
+
+/** Bring a deleted memory back, while its retention window is still open. */
+async function restoreMemoryRow(m: MemoryEntry): Promise<void> {
+  savingMemory.value = true
+  try {
+    await restoreMemory(m.id)
+    toast.show(t('selfImprove.deleted.restored'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'restore memory failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
+
 /** Open the history dialog for one skill. */
 function openSkillHistory(name: string): void {
   skillHistorySkill.value = name
@@ -713,9 +804,10 @@ async function loadAll(silent = false): Promise<void> {
   loadError.value = ''
   try {
     if (!statusLoaded.value) await refreshStatus()
-    const [m, sk] = await Promise.all([fetchMemories(), fetchSkills()])
+    const [m, sk, ds] = await Promise.all([fetchMemories(), fetchSkills(), fetchDeletedSkills()])
     memoryRaw.value = m
     skillList.value = sk
+    deletedSkills.value = ds
   } catch (e) {
     appLog.w(TAG, 'load failed', e)
     loadError.value = e instanceof Error ? e.message : String(e)

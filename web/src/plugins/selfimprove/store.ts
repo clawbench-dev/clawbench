@@ -19,6 +19,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { bumpDataRevision } from '@/composables/useDataRevision'
 import type {
+  DeletedSkill,
   LastRun,
   MemoryCheckup,
   MemoryEntry,
@@ -202,11 +203,23 @@ export async function updateSkill(name: string, patch: { name?: string; descript
 }
 
 /**
- * Delete a managed skill (and its history). Unlike memory's "delete", which is
- * an archive, this is a real removal — which is why the UI asks first.
+ * Delete a managed skill. Like a memory delete, this only marks the skill as
+ * deleted: it leaves the list at once but stays recoverable for the retention
+ * window (default 7 days), after which it is thrown away for good.
  */
 export async function deleteSkill(name: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`))
+}
+
+/** Deleted skills still inside their retention window (the 已删除 section). */
+export async function fetchDeletedSkills(): Promise<DeletedSkill[]> {
+  const data = await apiGet<{ items?: DeletedSkill[] }>(withProject('/api/self-improve/deleted-skills'))
+  return Array.isArray(data.items) ? data.items : []
+}
+
+/** Bring a deleted skill back, while its retention window is still open. */
+export async function restoreDeletedSkill(name: string): Promise<void> {
+  await apiPost(withProject(`/api/self-improve/deleted-skills/${encodeURIComponent(name)}/restore`), {})
 }
 
 /** The skill health report: long-untouched, description/body mismatch, duplicates. */
@@ -271,6 +284,14 @@ export async function updateMemory(id: string, patch: { content?: string; subjec
  */
 export async function deleteMemory(id: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}`))
+}
+
+/**
+ * Bring a deleted memory back, while its retention window (default 7 days) is
+ * still open. Once the purge has run there is nothing left to restore.
+ */
+export async function restoreMemory(id: string): Promise<void> {
+  await apiPost(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/restore`), {})
 }
 
 /** The weekly checkup: stale / merge / promote hints plus per-scope counts. */

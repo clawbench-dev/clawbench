@@ -122,11 +122,13 @@ export interface MemoryEntry {
   merged_into?: string
   archived_at?: string | null
   /**
-   * Why the entry left injection when it was not the user's own click — the
-   * self-check's withdrawal ("contradicts an existing entry"). Empty for a
-   * plain archive.
+   * Who deleted this entry: 'user' (the user's own click) or 'ai' (the review
+   * agent found it no longer true). Empty on entries deleted before the field
+   * existed.
    */
-  archived_reason?: string
+  deleted_by?: 'user' | 'ai' | ''
+  /** Why it was deleted — set when the review agent deleted it. */
+  deleted_reason?: string
   created_at: string
   updated_at: string
   applied_at?: string | null
@@ -266,6 +268,19 @@ export interface ManagedSkill {
   /** 最近一次改动：时间和类型。没改过就没有这两个字段。 */
   latestAt?: string
   latestKind?: VersionKind
+}
+
+/** 已经被删除、还在保留期里的技能（对应记忆那边的「已删除」）。 */
+export interface DeletedSkill {
+  name: string
+  scope: SuggestionScope
+  projectId: number
+  deletedAt: string
+  /** 谁删的：用户自己还是 AI。旧数据可能没有。 */
+  deletedBy?: 'user' | 'ai' | ''
+  /** 不是用户点删除时，为什么删。 */
+  reason?: string
+  description?: string
 }
 
 /** 技能体检的一条提示（名字 + 原因）。 */

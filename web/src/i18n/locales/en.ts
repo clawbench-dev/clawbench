@@ -2115,6 +2115,15 @@ export default {
       project: 'This project',
       global: 'Global',
     },
+    // The "who deleted it" label: the user's own click, or the review agent.
+    // Both are deletions — the label only says whose.
+    deleted: {
+      byUser: 'Deleted by you',
+      byAI: 'Deleted by AI',
+      byUnknown: 'Deleted',
+      restored: 'Restored',
+      restore: 'Restore',
+    },
     // The chat Action Bar's 「总结经验」 maps the server's msgKey to its own
     // copy: the server localizes too, but its Accept-Language may not match the
     // interface locale, so the client keeps its own wording as well.
@@ -2154,8 +2163,8 @@ export default {
       staleHint: 'Not confirmed again for over 90 days. Shown only — nothing is changed or deleted automatically.',
       injectNote: 'Once accepted and applied, this sentence goes straight into the system prompt of later conversations.',
       privacy: 'Memories are sent to the model provider with the prompt; content matching secrets (API keys, passwords, private keys) is dropped by the server before it is stored.',
-      withdrawn: {
-        title: 'Withdrawn',
+      deletedSection: {
+        title: 'Deleted',
       },
       kind: {
         preference: 'Preference',
@@ -2207,6 +2216,9 @@ export default {
       neverChanged: 'Never changed',
       empty: 'No managed skills yet',
       emptyHint: 'Skills maintained by self-improvement appear here once a suggestion is applied.',
+      deletedSection: {
+        title: 'Deleted',
+      },
       retention: 'History keeps the last 30 days, up to 20 versions. Older ones are cleared automatically.',
       edit: 'Edit',
       editDescLabel: 'Description (what the model uses to decide when to pick this skill)',
@@ -4169,6 +4181,8 @@ export default {
       selfImproveKeepDaysDesc: 'Whichever limit is hit first wins.',
       selfImproveRejectedKeep: 'Max dismissed suggestions kept',
       selfImproveRejectedKeepDesc: 'By count, not by age. Oldest are dropped past the limit.',
+      selfImproveDeleteRetentionDays: 'Keep deleted items for (days)',
+      selfImproveDeleteRetentionDaysDesc: 'A deleted memory or skill stays recoverable for this many days (default 7); past that it is thrown away. One window for both.',
       selfImproveAdvanced: 'Advanced',
       selfImproveAdvancedDesc: 'You usually do not need to change these.',
       selfImproveInjectManagedOnly: 'Show only managed skills while reviewing',
