@@ -29,16 +29,27 @@ func selfImproveMaxInputTokens(configured, modelWindow int) int {
 	return window
 }
 
+// selfImproveDefaultContextWindow is the conservative window used when the
+// model's catalog entry gives no context size (unknown/custom model): the pass
+// still compacts instead of letting the conversation grow unchecked.
+const selfImproveDefaultContextWindow = 128_000
+
 // selfImproveModelWindow is the context window of the model a pass will call,
 // so the derived max_input_tokens follows the same model the run uses (the
 // override when one is configured, else the built-in agent's default).
+// A model the catalog cannot size (custom endpoint, stale catalog) falls back
+// to selfImproveDefaultContextWindow rather than 0, which would silently turn
+// compaction off.
 func selfImproveModelWindow(modelOverride string) int {
 	if strings.TrimSpace(modelOverride) == "" {
 		if agent := model.GetAgent(BuiltinAgentID); agent != nil {
 			modelOverride = agent.DefaultModelID()
 		}
 	}
-	return model.ModelTokenWindow(modelOverride)
+	if w := model.ModelTokenWindow(modelOverride); w > 0 {
+		return w
+	}
+	return selfImproveDefaultContextWindow
 }
 
 // The learning agent, service-side: it owns the built-in agent, so this is where

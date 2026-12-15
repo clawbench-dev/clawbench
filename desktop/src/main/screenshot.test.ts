@@ -71,6 +71,7 @@ const state = vi.hoisted(() => ({
   registered: new Map<string, () => void>(),
   failAccelerators: new Set<string>(),
   clipboardWrites: 0,
+  lastMenuTemplate: undefined as unknown,
   store: {} as Record<string, unknown>,
   saveDialog: { canceled: false, filePath: '/tmp/clawbench-shot.png' },
   dialog: {
@@ -206,7 +207,10 @@ vi.mock('electron', () => {
       },
     },
     Menu: {
-      buildFromTemplate: () => ({ popup: vi.fn() }),
+      buildFromTemplate: (template: unknown) => {
+        state.lastMenuTemplate = template
+        return { popup: vi.fn() }
+      },
     },
     screen: {
       getCursorScreenPoint: () => state.cursor,
@@ -606,6 +610,32 @@ describe('picker actions', () => {
     expect(win.isVisible()).toBe(true)
   })
 
+  it('keeps the pin picture available for the context menu after pin:init', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    await state.handlers['screenshot:pin']!(
+      { sender: win.webContents },
+      { dataUrl: PNG, x: 100, y: 50, w: 300, h: 200 },
+    )
+    const pin = state.windows[state.windows.length - 1]
+
+    // First read hands the data URL to the page; the second (reload) must not.
+    const first = state.handlers['pin:init']!({ sender: pin.webContents })
+    expect(first).toMatchObject({ dataUrl: PNG })
+    expect(state.handlers['pin:init']!({ sender: pin.webContents })).toMatchObject({ dataUrl: '' })
+
+    // The context menu's copy/save still have the bytes: it used to read the
+    // cleared data URL and silently copy/save nothing.
+    state.events['pin:context']!({ sender: pin.webContents })
+    const template = state.lastMenuTemplate as Array<{ label: string; click?: () => void }> | undefined
+    const copy = template?.find((m) => m.label === '复制')
+    expect(copy).toBeTruthy()
+    copy!.click!()
+    await Promise.resolve()
+    expect(state.clipboardWrites).toBe(1)
+  })
+
   it('pins the selection at its on-screen position and closes the picker', async () => {
     const api = await load()
     api.registerScreenshot()
@@ -641,7 +671,14 @@ describe('hotkey', () => {
     const api = await load()
     api.registerScreenshot()
     expect(state.registered.has('F1')).toBe(true)
-    expect(api._activeScreenshotHotkeyForTest()).toEqual({ hotkey: 'F1', accelerator: 'F1' })
+    // Same fallback contract as the switch path: the default is reported as a
+    // stand-in (fallbackHotkey) while the saved binding stays untouched.
+    expect(api._activeScreenshotHotkeyForTest()).toEqual({
+      hotkey: 'F1',
+      accelerator: 'F1',
+      fallback: 'F1',
+    })
+    expect(state.store.screenshotHotkey).toBe('Ctrl+Shift+A')
   })
 
   it('does not arm the hotkey when the switch is off', async () => {

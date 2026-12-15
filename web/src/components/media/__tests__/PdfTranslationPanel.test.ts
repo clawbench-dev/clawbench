@@ -179,6 +179,24 @@ describe('PdfTranslationPanel', () => {
       expect(wrapper.emitted('need')).toBeUndefined()
     })
 
+    it('ignores a tall block that only barely intersects the viewport', async () => {
+      const wrapper = await mountLazy()
+      const tall = wrapper.findAll('.pdf-trans-block')[0].element
+      // 块比面板还高：只有顶部边缘刚碰进视口（ratio 0.01，可见高度 10px）。
+      for (const cb of callbacks) {
+        cb([{
+          target: tall,
+          isIntersecting: true,
+          intersectionRatio: 0.01,
+          boundingClientRect: { height: 2000 },
+          rootBounds: { height: 800 },
+          intersectionRect: { height: 10 },
+        }] as unknown as IntersectionObserverEntry[])
+      }
+      await nextTick()
+      expect(wrapper.emitted('need')).toBeUndefined()
+    })
+
     it('requests a block exactly once when it becomes visible, and not again while pending', async () => {
       const wrapper = await mountLazy()
       const first = wrapper.findAll('.pdf-trans-block')[0].element

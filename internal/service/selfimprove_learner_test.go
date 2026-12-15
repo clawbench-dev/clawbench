@@ -229,3 +229,11 @@ func TestSelfImproveMaxInputTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfImproveModelWindowFallsBackForUnknownModel(t *testing.T) {
+	// A provider-scoped id the catalog does not know (custom endpoint / stale
+	// catalog) must not resolve to 0: that silently disabled compaction.
+	if got := selfImproveModelWindow("p999:totally-unknown-model"); got != selfImproveDefaultContextWindow {
+		t.Fatalf("selfImproveModelWindow(unknown) = %d, want %d", got, selfImproveDefaultContextWindow)
+	}
+}

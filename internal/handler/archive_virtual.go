@@ -33,11 +33,6 @@ var (
 	errVirtualTooLarge  = errors.New("archive entry too large")
 )
 
-// archiveListingRetryTTL is the interval after which the eviction bookkeeping
-// treats a cached entry as stale. The fingerprint of a cached archive is
-// checked on every get() (one stat), so a changed file is re-read immediately.
-const archiveListingRetryTTL = 30 * time.Second
-
 // listArchiveAllForCache is the archive reader used through listArchiveCached.
 // Tests swap it to count scans.
 var listArchiveAllForCache = filex.ListArchiveAll
@@ -183,7 +178,14 @@ func listArchiveDirEntries(archiveAbs, inner string, maxEntries int) ([]filex.Di
 	if err != nil {
 		return nil, err
 	}
-	return archiveChildrenFromEntries(listing.Entries, inner)
+	items, err := archiveChildrenFromEntries(listing.Entries, inner)
+	if err != nil {
+		return nil, err
+	}
+	if maxEntries > 0 && len(items) > maxEntries {
+		items = items[:maxEntries]
+	}
+	return items, nil
 }
 
 // buildArchiveDirTree builds the bulk "/api/dir/tree" shape from a single

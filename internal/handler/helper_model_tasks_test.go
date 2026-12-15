@@ -333,8 +333,14 @@ func TestHelperModelTasks_InvalidShapesRejected(t *testing.T) {
 	w = patchRawConfig(t, fmt.Sprintf(`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":123}}}}`, pid))
 	assert.Equal(t, http.StatusBadRequest, w.Code, "a non-string model must be rejected")
 
+	// provider_id null means "clear the scene": a model echoed alongside it is
+	// ignored rather than rejected (older clients send the whole entry).
+	w = patchRawConfig(t, fmt.Sprintf(`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":"only-model"}}}}`, pid))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	w = patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"provider_id":null,"model":"x"}}}}`)
-	assert.Equal(t, http.StatusBadRequest, w.Code, "provider_id null with a model must be rejected")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	_, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep]
+	assert.False(t, ok, "provider_id null clears the scene entry even when a model is echoed")
 
 	w = patchRawConfig(t, fmt.Sprintf(`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":"only-model"}}}}`, pid))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

@@ -316,6 +316,45 @@ describe('FileViewer — PDF 译文栏', () => {
     expect(blockCalls).toHaveLength(1)
   })
 
+  it('drops queued blocks of the previous file when switching (queue must not leak into B)', async () => {
+    apiPost.mockReset()
+    const pending: Array<(v: unknown) => void> = []
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') {
+        return Promise.resolve({
+          pages: [{ page: 1, kind: 'text', blocks: [
+            { id: 'p1-0', text: 'A0', page: 1 },
+            { id: 'p1-1', text: 'A1', page: 1 },
+            { id: 'p1-2', text: 'A2', page: 1 },
+          ] }],
+        })
+      }
+      return new Promise((r) => { pending.push(r) })
+    })
+
+    const aFile = { name: 'a.pdf', path: 'a.pdf', isPdf: true, content: null }
+    const bFile = { name: 'b.pdf', path: 'b.pdf', isPdf: true, content: null }
+    const wrapper = mountViewer({ file: aFile })
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    // Three blocks requested at once: two run, one sits in the queue.
+    for (const id of ['p1-0', 'p1-1', 'p1-2']) {
+      wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', id)
+    }
+    await flushPromises()
+    const before = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate').length
+    expect(before).toBeLessThan(3)
+
+    await wrapper.setProps({ file: bFile })
+    await flushPromises()
+    // Drain the two in-flight requests: the queued third must be gone, not sent
+    // against the new file.
+    for (const r of pending.splice(0)) r({ translation: { text: 'x' } })
+    await flushPromises()
+    await flushPromises()
+    expect(apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate').length).toBe(before)
+  })
+
   it('resets the PDF rail when a new file is opened after A finished', async () => {
     apiPost.mockReset()
     apiPost.mockImplementation((url: string, body: { path?: string }) => {

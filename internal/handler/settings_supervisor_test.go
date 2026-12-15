@@ -218,7 +218,11 @@ func TestIsRunningUnderSupervisor_AncestorBeyondTwoHopsIsNotSupervised(t *testin
 func TestIsRunningUnderSupervisor_UnrelatedMainPIDIsNotSupervised(t *testing.T) {
 	self := os.Getpid()
 	p := self + 70001
-	stubAncestorChain(t, map[int]int{self: p, p: 1})
+	// Three links above self (self -> p -> gp -> 1) so that the two-hop
+	// launcher window does not reach PID 1: an unrelated MainPID must be
+	// rejected regardless of what it is.
+	gp := self + 70002
+	stubAncestorChain(t, map[int]int{self: p, p: gp, gp: 1})
 	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
 		func(string) string { return "1" })
 	defer restore()

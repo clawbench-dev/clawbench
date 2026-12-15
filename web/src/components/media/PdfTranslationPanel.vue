@@ -143,7 +143,7 @@ function unobservePage(pageNum) {
 
 function onPageVisible(entries) {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue
+    if (!isMeaningfullyVisible(entry)) continue
     const el = entry.target
     const num = Number(el.dataset?.pdfTransPage)
     if (!num) continue
@@ -191,9 +191,27 @@ function unobserveBlock(id) {
   blockObserver?.unobserve(el)
 }
 
+/**
+ * Is the entry meaningfully visible? A block taller than the panel (or a very
+ * short panel) touches the root with a tiny intersection ratio even when only
+ * its edge is in view; treating that as "visible" would enqueue the whole
+ * document at once. Require either a real share of the block inside the view
+ * or a real share of the panel covered by the block.
+ */
+function isMeaningfullyVisible(entry) {
+  if (!entry.isIntersecting) return false
+  const blockHeight = entry.boundingClientRect?.height || 0
+  const rootHeight = entry.rootBounds?.height || 0
+  const ratio = typeof entry.intersectionRatio === 'number' ? entry.intersectionRatio : 1
+  if (ratio >= 0.5) return true
+  // Taller than half the panel: count it once it fills half of the panel.
+  const visiblePx = entry.intersectionRect?.height || 0
+  return blockHeight > rootHeight && rootHeight > 0 && visiblePx >= rootHeight * 0.5
+}
+
 function onBlockVisible(entries) {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue
+    if (!isMeaningfullyVisible(entry)) continue
     const el = entry.target
     const id = el.dataset?.blockId || ''
     if (!id) continue
@@ -259,7 +277,11 @@ watch(
   { immediate: true },
 )
 
-onMounted(() => { syncObservedBlocks() })
+onMounted(() => {
+  // A freshly mounted observer must see the existing blocks even though the
+  // ref callbacks have already run (the watch above may have run before mount).
+  nextTick(syncObservedBlocks)
+})
 onBeforeUnmount(() => {
   blockObserver?.disconnect()
   blockObserver = null
@@ -268,6 +290,7 @@ onBeforeUnmount(() => {
   watchedEls.clear()
   watchedPages.clear()
   requested = new Set()
+  lastPages = null
 })
 
 /**
@@ -308,19 +331,6 @@ function pageNote(page) {
   if (page.error) return page.error
   return t('file.pdfTrans.translating')
 }
-
-watch(
-  () => [props.pages, props.translations, props.pending, props.lazy],
-  () => nextTick(syncObservedBlocks),
-  { immediate: true, deep: false },
-)
-onMounted(() => nextTick(syncObservedBlocks))
-onBeforeUnmount(() => {
-  blockObserver?.disconnect()
-  blockObserver = null
-  for (const id of [...requested]) requested.delete(id)
-  for (const id of [...Object.keys(watchedEls || {})]) { /* WeakMap: nothing to clear */ void id }
-})
 </script>
 
 <style scoped>

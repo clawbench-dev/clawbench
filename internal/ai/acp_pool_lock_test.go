@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
 )
@@ -156,4 +157,21 @@ func TestACPConnManager_GetConnByAgentID_ReturnsAliveBusyConnWithoutLock(t *test
 	case <-time.After(2 * time.Second):
 		t.Fatal("GetConnByAgentID blocked on a busy alive connection")
 	}
+}
+
+// Answering a permission request must clear the lock-free pending counter as
+// well: otherwise the overview keeps showing "approval pending" on a busy
+// connection after the user already replied.
+func TestACPClient_RespondPermissionClearsPendingCounter(t *testing.T) {
+	busy := newACPConn(nil, "busy-approval-answered")
+	client := NewClawBenchACPClient()
+	client.connRef = busy
+	busy.client = client
+	busy.acpSID = "acp-1"
+	client.RegisterPendingPermissionForTest("k1", &PendingPermissionForTest{SessionID: "acp-1", ToolCallID: "t1"})
+
+	require.Equal(t, int64(1), busy.pendingApproval.Load())
+	require.True(t, client.RespondPermission("k1", "allow-once", false))
+	require.Equal(t, int64(0), busy.pendingApproval.Load(),
+		"responding to the permission must publish the new count for lock-free readers")
 }

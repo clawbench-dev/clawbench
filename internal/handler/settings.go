@@ -2561,12 +2561,9 @@ func validateHelperModelTasks(tasks map[string]any) error {
 		var providerID int64
 		if rp, present := entry["provider_id"]; present {
 			if rp == nil {
-				// null = clear the scene's own model. A stray model alongside it
-				// would be silently dropped by applyConfigPatch — reject it.
-				if modelName != "" {
-					return aiSummaryProviderError("helper_model.tasks."+id+".model",
-						"must be empty when provider_id is null")
-				}
+				// null = clear the scene's own model (applyConfigPatch deletes the
+				// whole entry). Clients echoing the previous model alongside the
+				// null are tolerated: the null wins.
 				continue
 			}
 			n, ok := rp.(float64)

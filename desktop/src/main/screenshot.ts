@@ -63,6 +63,8 @@ interface OverlayState {
 interface PinEntry {
   win: BrowserWindow
   dataUrl: string
+  /** PNG bytes kept for the context menu's copy/save after pin:init drops dataUrl. */
+  pngBytes?: Buffer
   /** Width / height, so a wheel zoom keeps the picture's proportions. */
   aspect: number
   opacity: number
@@ -420,6 +422,14 @@ function closeAllPins(): void {
 async function copyImage(dataUrl: string): Promise<boolean> {
   const buf = decodePngDataUrl(dataUrl)
   if (!buf) return false
+  return copyPngBytes(buf)
+}
+
+/**
+ * Put already-decoded PNG bytes on the clipboard (pin context menu). The pin's
+ * entry keeps the bytes after `pin:init` drops its data URL.
+ */
+async function copyPngBytes(buf: Buffer): Promise<boolean> {
   try {
     // Copy into a plain Uint8Array: Node's Buffer is backed by ArrayBufferLike,
     // which the DOM Blob constructor's type does not accept.
@@ -450,7 +460,10 @@ interface SaveResult {
 async function saveImage(dataUrl: string, parent?: BrowserWindow | null): Promise<SaveResult> {
   const buf = decodePngDataUrl(dataUrl)
   if (!buf) return { ok: false, error: 'invalid image' }
+  return savePngBytes(buf, parent)
+}
 
+async function savePngBytes(buf: Buffer, parent?: BrowserWindow | null): Promise<SaveResult> {
   let dir = String(getStore().get('screenshotSaveDir') || '')
   if (!dir) {
     try {
@@ -537,6 +550,7 @@ async function createPin(
   const entry: PinEntry = {
     win,
     dataUrl,
+    pngBytes: buf,
     aspect: bounds.width / Math.max(1, bounds.height),
     opacity: 1,
   }
@@ -573,13 +587,13 @@ function showPinMenu(entry: PinEntry): void {
     {
       label: labels.pinCopy,
       click: () => {
-        void copyImage(entry.dataUrl)
+        if (entry.pngBytes) void copyPngBytes(entry.pngBytes)
       },
     },
     {
       label: labels.pinSave,
       click: () => {
-        void saveImage(entry.dataUrl, entry.win)
+        if (entry.pngBytes) void savePngBytes(entry.pngBytes, entry.win)
       },
     },
     { type: 'separator' },
@@ -750,18 +764,11 @@ function setScreenshotEnabled(enabled: boolean): HotkeyResult {
   const stored = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
   screenshotEnabled = true
   fallbackHotkey = ''
-  let result: HotkeyResult = tryRegisterHotkey(stored)
-  if (!result.ok && stored !== DEFAULT_SCREENSHOT_HOTKEY) {
-    const fallback = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
-    if (fallback.ok) {
-      // Arm the default for now but leave the user's binding in the store: the
-      // combination may become free later and the row must not silently read
-      // F1 as if they had chosen it. `fellBack` tells the settings page to say
-      // so; `activeHotkey` reports what is actually bound.
-      fallbackHotkey = activeHotkey
-      result = { ...fallback, fellBack: true, hotkey: activeHotkey }
-    }
-  }
+  // Arm the stored binding, or the default as a stand-in when it is taken: the
+  // user's binding stays in the store (the combination may become free later),
+  // `fellBack` tells the settings page to say so, and `activeHotkey` reports
+  // what is actually bound.
+  const result = stored === DEFAULT_SCREENSHOT_HOTKEY ? tryRegisterHotkey(stored) : armHotkey(stored)
   if (!result.ok) {
     // Do not claim the switch is on when no key could be bound.
     screenshotEnabled = false
@@ -797,12 +804,24 @@ export function registerScreenshot(): void {
     record('I', TAG, 'screenshot hotkey is switched off')
     return
   }
-  let result = tryRegisterHotkey(stored)
-  if (!result.ok && stored !== DEFAULT_SCREENSHOT_HOTKEY) {
-    record('W', TAG, `hotkey ${stored} unavailable (${result.error}); falling back to ${DEFAULT_SCREENSHOT_HOTKEY}`)
-    result = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
-  }
+  const result = armHotkey(stored)
   if (!result.ok) record('E', TAG, `no screenshot hotkey could be registered: ${result.error}`)
+}
+
+/**
+ * Arm the stored binding, falling back to the default key when it is taken.
+ * The saved binding stays in the store and `fallbackHotkey` records that the
+ * default is a live stand-in — shared by startup and the settings switch so
+ * the two paths report the same thing.
+ */
+function armHotkey(stored: string): HotkeyResult {
+  const direct: HotkeyResult = tryRegisterHotkey(stored)
+  if (direct.ok || stored === DEFAULT_SCREENSHOT_HOTKEY) return direct
+  record('W', TAG, `hotkey ${stored} unavailable (${direct.error}); falling back to ${DEFAULT_SCREENSHOT_HOTKEY}`)
+  const fallback: HotkeyResult = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
+  if (!fallback.ok) return fallback
+  fallbackHotkey = activeHotkey
+  return { ...fallback, fellBack: true, hotkey: activeHotkey }
 }
 
 /** Release the global shortcut and every screenshot window (quit path). */

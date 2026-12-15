@@ -1056,6 +1056,10 @@ func (c *ClawBenchACPClient) RespondPermission(key string, optionID string, canc
 	}
 	delete(c.pendingPermission, key)
 	c.mu.Unlock()
+	// Publish the new count before waking the runner: lock-free readers
+	// (overview) must not keep seeing a stale "approval pending" once the
+	// user answered.
+	c.syncConnPendingApproval()
 
 	if cancelled {
 		pp.Ch <- acp.RequestPermissionResponse{

@@ -707,6 +707,9 @@ function onPdfSplitDrag(clientPos) {
 /** 清空全部 PDF 译文栏状态，并中止所有在飞的请求（换文件 / 关功能 / 重开）。 */
 function resetPdfTranslation() {
     pdfSeq++
+    // Drop queued blocks too: the queue ids belong to the previous document, and
+    // after reset the pump would read the NEW seq/path and write them there.
+    pdfTranslateQueue.length = 0
     for (const controller of pdfTransInflight.values()) controller.abort()
     pdfTransInflight.clear()
     for (const controller of pdfOcrInflight.values()) controller.abort()
@@ -901,15 +904,16 @@ function enqueuePdfBlock(block) {
     if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
     if (pdfTranslateQueue.some((item) => item.id === id)) return
     // 图片页（整页无块）：先交给认字，认出文字后它自己按块翻。
-    pdfTranslateQueue.push({ id, block })
+    pdfTranslateQueue.push({ id, block, seq: pdfSeq })
     void pumpPdfTranslateQueue()
 }
 
 async function pumpPdfTranslateQueue() {
     while (pdfTranslateActive < PDF_TRANSLATE_CONCURRENCY && pdfTranslateQueue.length) {
         const item = pdfTranslateQueue.shift()
+        if (item.seq !== pdfSeq) continue
         pdfTranslateActive++
-        void translatePdfBlock(item.id, item.block).finally(() => {
+        void translatePdfBlock(item.id, item.block, item.seq).finally(() => {
             pdfTranslateActive--
             void pumpPdfTranslateQueue()
         })
@@ -917,7 +921,8 @@ async function pumpPdfTranslateQueue() {
 }
 
 /** 翻一块（已在 pdfTransMap 或 pending 里的不重发）。 */
-async function translatePdfBlock(id, block) {
+async function translatePdfBlock(id, block, enqueuedSeq = pdfSeq) {
+    if (enqueuedSeq !== pdfSeq) return
     if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
     const seq = pdfSeq
     const startPath = props.file?.path ?? ''
