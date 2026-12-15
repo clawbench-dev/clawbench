@@ -46,13 +46,13 @@ func snapshotLocked(scope Scope, projectID int64, skillName, content, summary, k
 	}
 	now := time.Now()
 	v := Version{
-		ID:           NewID(now),
-		Skill:        skillName,
-		Scope:        scope,
-		ProjectID:    projectID,
-		At:           now,
-		Summary:      strings.TrimSpace(summary),
-		Kind:         kind,
+		ID:        NewID(now),
+		Skill:     skillName,
+		Scope:     scope,
+		ProjectID: projectID,
+		At:        now,
+		Summary:   strings.TrimSpace(summary),
+		Kind:      kind,
 		SessionID: sessionID,
 	}
 	meta, err := json.MarshalIndent(v, "", "  ")

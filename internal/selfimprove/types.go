@@ -76,13 +76,13 @@ type Summary struct {
 // Version is one snapshot of a managed skill. Content lives in a sibling file
 // named <id>.md; this struct is the <id>.json sidecar.
 type Version struct {
-	ID           string    `json:"id"`
-	Skill        string    `json:"skill"`
-	Scope        Scope     `json:"scope"`
-	ProjectID    int64     `json:"projectId"`
-	At           time.Time `json:"at"`
-	Summary      string    `json:"summary"`
-	Kind         string    `json:"kind"` // apply | revert | manual | snapshot
+	ID        string    `json:"id"`
+	Skill     string    `json:"skill"`
+	Scope     Scope     `json:"scope"`
+	ProjectID int64     `json:"projectId"`
+	At        time.Time `json:"at"`
+	Summary   string    `json:"summary"`
+	Kind      string    `json:"kind"` // apply | revert | manual | snapshot
 	// SessionID is the conversation this change came from. It is what lets the
 	// history say "this rule came out of that chat" and offer a jump back to it
 	// — the only link to the origin now that there is no suggestion record
@@ -122,10 +122,10 @@ type DiffLine struct {
 
 // VersionView is one row in the history timeline.
 type VersionView struct {
-	ID           string    `json:"id"`
-	At    time.Time `json:"at"`
-	Summary string  `json:"summary"`
-	Kind    string  `json:"kind"`
+	ID      string    `json:"id"`
+	At      time.Time `json:"at"`
+	Summary string    `json:"summary"`
+	Kind    string    `json:"kind"`
 	// SessionID is the conversation this version came from (empty for a manual
 	// change); the history panel offers a jump back to it.
 	SessionID string `json:"sessionId,omitempty"`

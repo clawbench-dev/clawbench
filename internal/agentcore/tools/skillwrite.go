@@ -286,7 +286,7 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 	}
 	if count > 1 {
 		return Result{
-			Text: fmt.Sprintf("old_string occurs %d times in the skill. Quote a longer, unique passage so the change lands in exactly one place.", count),
+			Text:    fmt.Sprintf("old_string occurs %d times in the skill. Quote a longer, unique passage so the change lands in exactly one place.", count),
 			IsError: true,
 		}
 	}

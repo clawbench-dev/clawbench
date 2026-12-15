@@ -42,4 +42,3 @@ func TestRunStateRoundtripAndNever(t *testing.T) {
 		t.Fatalf("roundtrip mismatch: %+v", got)
 	}
 }
-

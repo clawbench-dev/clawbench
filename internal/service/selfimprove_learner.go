@@ -58,8 +58,8 @@ func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.Lea
 			MaxToolCalls:      selfImproveLearnCalls,
 			MaxSubagents:      selfImproveMaxSubagents,
 		},
-		Skills:      spec.Skills,
-		SkillWrite:  &spec.SkillWriter,
+		Skills:     spec.Skills,
+		SkillWrite: &spec.SkillWriter,
 		// The skill_write tool's read-mark set is created by the engine and
 		// shared with skill_read, so "read before write" holds without the
 		// caller wiring two tools together.

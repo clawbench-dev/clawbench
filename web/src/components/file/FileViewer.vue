@@ -50,7 +50,7 @@
     <!-- Translation exists: switch between the original document and the
          translated one. The translation is cached server-side by content, so
          the bar never triggers a second model call unless asked to. -->
-    <div v-if="translateLang" class="file-translate-bar">
+    <div v-if="translateLang && !file?.isPdf" class="file-translate-bar">
       <button class="file-translate-chip" :class="{ 'is-active': !showingTranslation }" @click="showingTranslation = false">{{ t('file.translate.original') }}</button>
       <button class="file-translate-chip" :class="{ 'is-active': showingTranslation }" @click="showingTranslation = true">{{ t('file.translate.translation') }}</button>
       <span class="file-translate-lang">{{ translateLangLabel }}</span>
@@ -74,7 +74,9 @@
         <span>{{ file.error }}</span>
       </div>
 
-      <!-- PDF:原页 + 右侧译文栏（译文栏只在这份文件有译文时出现） -->
+      <!-- PDF:原页 + 右侧译文栏（译文栏只在这份文件有译文时出现）。
+           中间的分隔条复用 SplitDivider（其他分栏页都在用同一个），
+           拖动调宽窄，默认宽窄与旧版 CSS 相同。 -->
       <div v-else-if="file.isPdf" class="pdf-trans-split">
         <PdfPreview
           ref="pdfPreviewRef"
@@ -82,18 +84,25 @@
           :search-open="searchOpen"
           @close-search="emit('closeSearch')"
         />
-        <PdfTranslationPanel
-          v-if="pdfTransOpen"
-          :pages="pdfTransPages"
-          :translations="pdfTransMap"
-          :pending="pdfTransPending"
-          :selected-id="pdfTransSelected"
-          :loading="pdfTransLoading"
-          :busy="pdfTransBusy"
-          :file-path="file.path"
-          @pick="pickPdfBlock"
-          @retranslate="retranslatePdf"
-        />
+        <template v-if="pdfTransOpen">
+          <SplitDivider
+            class="pdf-trans-divider"
+            orientation="horizontal"
+            @dragmove="onPdfSplitDrag"
+          />
+          <PdfTranslationPanel
+            :style="pdfTransStyle"
+            :pages="pdfTransPages"
+            :translations="pdfTransMap"
+            :pending="pdfTransPending"
+            :selected-id="pdfTransSelected"
+            :loading="pdfTransLoading"
+            :busy="pdfTransBusy"
+            :file-path="file.path"
+            @pick="pickPdfBlock"
+            @retranslate="retranslatePdf"
+          />
+        </template>
       </div>
 
       <!-- Image -->
@@ -387,9 +396,11 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ImagePreview from '@/components/media/ImagePreview.vue'
 import PdfPreview from '@/components/media/PdfPreview.vue'
 import PdfTranslationPanel from '@/components/media/PdfTranslationPanel.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
 import AudioPreview from '@/components/media/AudioPreview.vue'
 import VideoPreview from '@/components/media/VideoPreview.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent.ts'
+import { readAppliedUIScale } from '@/utils/uiScale'
 const OfficePreview = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/media/OfficePreview.vue') }))
 const ExcalidrawViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./ExcalidrawViewer.vue') }))
 const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./DrawioViewer.vue') }))
@@ -595,6 +606,35 @@ const pdfTransPending = ref({})
 const pdfTransSelected = ref('')
 const pdfTransLoading = ref(false)
 const pdfTransBusy = ref(false)
+
+/**
+ * 译文栏宽度（px）。0 = 还没拖过，走 CSS 里的默认宽度
+ * `min(42%, 440px)`；一旦拖过就写死成 px，之后窗口怎么变都由
+ * CSS 的 min/max 收口（见 .pdf-trans-split 的样式）。
+ */
+const pdfTransWidth = ref(0)
+/** 译文栏可以拖到多窄：再窄就只看得到字头了。 */
+const PDF_TRANS_MIN_WIDTH = 240
+/** 原页至少留这么宽——公式和插图都在那边，不能被译文栏挤没。 */
+const PDF_PAGE_MIN_WIDTH = 280
+
+const pdfTransStyle = computed(() =>
+    pdfTransWidth.value > 0 ? { width: `${pdfTransWidth.value}px` } : undefined,
+)
+
+/**
+ * 拖动分隔条：分隔条就贴在译文栏的左边缘，所以「窗口右边缘到指针的距离」
+ * 就是译文栏的新宽度，不必记下按下时它有多宽。
+ */
+function onPdfSplitDrag(clientX) {
+    const rect = contentRef.value?.querySelector('.pdf-trans-split')?.getBoundingClientRect()
+        ?? contentRef.value?.getBoundingClientRect()
+    if (!rect) return
+    const scale = readAppliedUIScale()
+    const min = PDF_TRANS_MIN_WIDTH * scale
+    const max = Math.max(min, rect.width - PDF_PAGE_MIN_WIDTH * scale)
+    pdfTransWidth.value = Math.min(max, Math.max(min, rect.right - clientX))
+}
 
 /** PDF 的翻译走译文栏，不换掉预览本身。 */
 async function collectPdfTranslation(refresh = false) {
@@ -1659,6 +1699,11 @@ defineExpose({
     min-width: 0;
     overflow: hidden;
 }
+/* 复用的分隔条：跟 TOC dock、会议侧栏同一条线（`resize-divider.css`）。 */
+.pdf-trans-divider {
+    flex: 0 0 auto;
+    margin: 0;
+}
 .pdf-trans-split > :first-child {
     flex: 1;
     min-width: 0;
@@ -1666,12 +1711,18 @@ defineExpose({
 .pdf-trans-split > .pdf-trans-panel {
     width: min(42%, 440px);
     flex-shrink: 0;
+    min-width: calc(240 * var(--dp));
+    /* The inline width (from the divider drag) must win over the default above,
+       but the minimums still clamp it — a wide drag can never starve the page. */
+    max-width: calc(100% - calc(280 * var(--dp)));
 }
 @media (max-width: 720px) {
     .pdf-trans-split { flex-direction: column; }
     .pdf-trans-split > .pdf-trans-panel {
-        width: auto;
+        width: auto !important;
         height: 45%;
+        /* 拖宽用的内联宽度是横向的，窄屏上下分栏时必须放掉。 */
+        max-width: none;
         border-left: 0;
         border-top: 1px solid var(--border-color);
     }

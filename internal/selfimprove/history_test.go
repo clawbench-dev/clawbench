@@ -144,4 +144,3 @@ func TestManager_HistoryVersionDetailRevert(t *testing.T) {
 	assert.Equal(t, v1Content, string(got))
 	assert.Error(t, m.RevertSkill(1, "cli", "20990101-000000"))
 }
-

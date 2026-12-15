@@ -436,7 +436,6 @@ type SelfImproveConfig struct {
 	MemoryMaxEntries int `yaml:"memory_max_entries"`
 	// MemoryCheckupDays is how often the weekly checkup runs (7 = weekly).
 	MemoryCheckupDays int `yaml:"memory_checkup_days"`
-
 }
 
 // ShellEnvConfig controls whether agent processes inherit the variables the

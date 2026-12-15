@@ -471,7 +471,7 @@ func TestOMPACPProbe_ToolCalls(t *testing.T) {
 	mark := p.mark()
 	res, err := p.request(ctx, "session/prompt", map[string]any{
 		"sessionId": sessionID,
-		"prompt": []map[string]any{{"type": "text", "text": "Use the write tool to create probe-write.txt in the current directory with exactly the text hello. Then run `echo done` with bash. Then reply DONE."}},
+		"prompt":    []map[string]any{{"type": "text", "text": "Use the write tool to create probe-write.txt in the current directory with exactly the text hello. Then run `echo done` with bash. Then reply DONE."}},
 	}, 300*time.Second)
 	require.NoError(t, err, "session/prompt")
 

@@ -139,19 +139,19 @@ func RunBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask) (string, er
 	}
 
 	spec := agentcore.Spec{
-		Client:          client,
-		SystemPrompt:    task.SystemPrompt,
-		Prompt:          task.Prompt,
-		WorkDir:         task.WorkDir,
-		AllowedPaths:    task.AllowedPaths,
-		Policy:          task.Policy.Normalized(),
-		ExtraTools:      task.ExtraTools,
-		Skills:          task.Skills,
-		SkillWrite:      task.SkillWrite,
+		Client:           client,
+		SystemPrompt:     task.SystemPrompt,
+		Prompt:           task.Prompt,
+		WorkDir:          task.WorkDir,
+		AllowedPaths:     task.AllowedPaths,
+		Policy:           task.Policy.Normalized(),
+		ExtraTools:       task.ExtraTools,
+		Skills:           task.Skills,
+		SkillWrite:       task.SkillWrite,
 		SkillWriteCreate: task.SkillWriteCreate,
-		MaxOutputTokens: maxOut,
-		Timeout:         task.Timeout,
-		ContextWindow:   model.ModelContextWindow(modelID),
+		MaxOutputTokens:  maxOut,
+		Timeout:          task.Timeout,
+		ContextWindow:    model.ModelContextWindow(modelID),
 	}
 
 	res, err := agentcore.RunSync(ctx, spec, nil)
