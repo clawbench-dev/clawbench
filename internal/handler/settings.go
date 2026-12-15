@@ -2954,11 +2954,39 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			return fmt.Errorf("meeting.agent_minutes_max_rounds must not be negative")
 		}
 	}
-	if live, ok := patch["live"].(map[string]any); ok {
+	if rawLive, present := patch["live"]; present {
+		// The section is an object with a single numeric leaf. A scalar or
+		// array here would otherwise be silently dropped by applyConfigPatch
+		// (a 200 that changed nothing).
+		live, ok := rawLive.(map[string]any)
+		if !ok {
+			return fmt.Errorf("live must be an object")
+		}
 		if raw, present := live["tcp_port"]; present {
 			v, ok := raw.(float64)
 			if !ok || v < 0 || v > 65535 || v != float64(int(v)) {
 				return fmt.Errorf("live.tcp_port must be an integer between 0 and 65535")
+			}
+			if v != 0 {
+				port := int(v)
+				// The relay is bound on the same machine as the main HTTP
+				// server and the SSH tunnel; sharing a port with either would
+				// make the bind fail at meeting start and silently drop the
+				// meeting to UDP.
+				mainPort := model.ConfigInstance.Port
+				if mainPort == 0 {
+					mainPort = model.ServerPort
+				}
+				if mainPort > 0 && port == mainPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the main server port", port)
+				}
+				sshPort := model.ConfigInstance.PortForward.Port
+				if sshPort == 0 && mainPort > 0 {
+					sshPort = mainPort + 1
+				}
+				if sshPort > 0 && port == sshPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the SSH tunnel port", port)
+				}
 			}
 		}
 	}
@@ -4045,8 +4073,8 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 					}
 				}
 				if pid == nil {
-					// 没有提供商就没有"场景自己的模型"这回事：只有 model 的
-					// 修改无处可绑（端点和密钥都来自 provider 那一行）。
+					// 校验层已经拒了「只带 model 不带 provider_id」的条目；走到
+					// 这里说明 patch 旁路了校验，不静默写一个没有提供商的条目。
 					continue
 				}
 				// 写之前先确保 map 存在：零值 Config 的 Tasks 是 nil，直接
