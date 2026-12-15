@@ -15,19 +15,27 @@ const PNG: string =
 
 interface FakeWin {
   options: Record<string, unknown>
+  isVisibleMock: ReturnType<typeof vi.fn>
   webContents: { id: number; send: ReturnType<typeof vi.fn> }
   bounds: { x: number; y: number; width: number; height: number }
   loadFile: ReturnType<typeof vi.fn>
   show: ReturnType<typeof vi.fn>
   showInactive: ReturnType<typeof vi.fn>
-  hide: ReturnType<typeof vi.fn>
-  focus: ReturnType<typeof vi.fn>
+  hide: () => void
+  hideMock: ReturnType<typeof vi.fn>
+  focus: (...args: unknown[]) => unknown
+  focusMock: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
   destroy: ReturnType<typeof vi.fn>
   setBounds: (b: { x: number; y: number; width: number; height: number }) => void
   getBounds: () => { x: number; y: number; width: number; height: number }
   setPosition: (x: number, y: number) => void
+  setAlwaysOnTop: ReturnType<typeof vi.fn>
+  setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>
+  setFullScreen: ReturnType<typeof vi.fn>
   isDestroyed: () => boolean
+  isVisible: () => boolean
+  isFullScreen: () => boolean
   fire: (ev: string) => void
 }
 
@@ -36,6 +44,8 @@ const state = vi.hoisted(() => ({
   handlers: {} as Record<string, (...a: unknown[]) => unknown>,
   events: {} as Record<string, (...a: unknown[]) => unknown>,
   cursorDisplay: 0,
+  cursor: { x: 100, y: 100 },
+  logs: [] as Array<{ level: string; tag: string; msg: string }>,
   displays: [
     {
       id: 1,
@@ -63,6 +73,9 @@ const state = vi.hoisted(() => ({
   clipboardWrites: 0,
   store: {} as Record<string, unknown>,
   saveDialog: { canceled: false, filePath: '/tmp/clawbench-shot.png' },
+  dialog: {
+    showSaveDialog: async (): Promise<{ canceled: boolean; filePath: string }> => state.saveDialog,
+  },
 }))
 
 vi.mock('electron', () => {
@@ -73,14 +86,45 @@ vi.mock('electron', () => {
     bounds: { x: number; y: number; width: number; height: number }
     private listeners: Record<string, Array<() => void>> = {}
     loadFile = vi.fn(async () => undefined)
-    show = vi.fn()
-    showInactive = vi.fn()
-    hide = vi.fn()
-    focus = vi.fn()
+    private visible = false
+    private fullScreen: boolean
+    show = vi.fn(() => {
+      this.visible = true
+      // Emitted asynchronously by Electron once the window is shown; a sync
+      // emit would run the picker bounds check while `openOverlay` is still
+      // registering its listeners.
+      setTimeout(() => this.fire('show'), 0)
+    })
+    showInactive = vi.fn(() => {
+      this.visible = true
+    })
+    hideMock = vi.fn()
+    hide: () => void = () => {
+      this.hideMock()
+      this.visible = false
+    }
+    focusMock = vi.fn()
+    focus = (...args: unknown[]) => {
+      // Electron's focus() re-shows a hidden window before focusing it.
+      this.visible = true
+      return this.focusMock(...args)
+    }
     close = vi.fn(() => {
       this.destroyed = true
       this.fire('closed')
     })
+    setAlwaysOnTop = vi.fn()
+    setVisibleOnAllWorkspaces = vi.fn()
+    setFullScreen = vi.fn((flag: boolean) => {
+      this.fullScreen = flag
+    })
+    isVisibleMock = vi.fn(() => this.visible && !this.destroyed)
+    isVisible() {
+      return this.isVisibleMock()
+    }
+    isFullScreen() {
+      return this.fullScreen && !this.destroyed
+    }
     destroy = vi.fn(() => {
       this.destroyed = true
       this.fire('closed')
@@ -88,6 +132,7 @@ vi.mock('electron', () => {
     private destroyed = false
     constructor(options: Record<string, unknown>) {
       this.options = options
+      this.fullScreen = Boolean(options.fullscreen)
       this.webContents = { id: nextId++, send: vi.fn() }
       this.bounds = {
         x: Number(options.x ?? 0),
@@ -98,8 +143,6 @@ vi.mock('electron', () => {
       state.windows.push(this as unknown as FakeWin)
     }
     setMenuBarVisibility() {}
-    setAlwaysOnTop() {}
-    setVisibleOnAllWorkspaces() {}
     setOpacity() {}
     isDestroyed() {
       return this.destroyed
@@ -143,10 +186,7 @@ vi.mock('electron', () => {
     desktopCapturer: {
       getSources: async () => state.sources,
     },
-    dialog: {
-      showMessageBox: async () => ({ response: 1 }),
-      showSaveDialog: async () => state.saveDialog,
-    },
+    dialog: state.dialog,
     globalShortcut: {
       register: (accelerator: string, cb: () => void) => {
         if (state.failAccelerators.has(accelerator)) return false
@@ -169,7 +209,7 @@ vi.mock('electron', () => {
       buildFromTemplate: () => ({ popup: vi.fn() }),
     },
     screen: {
-      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+      getCursorScreenPoint: () => state.cursor,
       getDisplayNearestPoint: () => state.displays[state.cursorDisplay] ?? state.displays[0],
       getAllDisplays: () => state.displays,
       getDisplayMatching: () => state.displays[state.cursorDisplay] ?? state.displays[0],
@@ -179,7 +219,12 @@ vi.mock('electron', () => {
   }
 })
 
-vi.mock('./clientLog', () => ({ record: () => undefined, recordError: () => undefined }))
+vi.mock('./clientLog', () => ({
+  record: (level: string, tag: string, msg: string) => {
+    state.logs.push({ level, tag, msg })
+  },
+  recordError: () => undefined,
+}))
 
 vi.mock('./store', () => ({
   getStore: () => ({
@@ -273,6 +318,8 @@ beforeEach(() => {
   state.handlers = {}
   state.events = {}
   state.cursorDisplay = 0
+  state.cursor = { x: 100, y: 100 }
+  state.logs = []
   state.displays = [
     {
       id: 1,
@@ -298,6 +345,7 @@ beforeEach(() => {
   state.clipboardWrites = 0
   state.store = {}
   state.saveDialog = { canceled: false, filePath: '/tmp/clawbench-shot.png' }
+  state.dialog.showSaveDialog = async () => state.saveDialog
   state.mainWindow = { webContents: state.mainWebContents, on: vi.fn() } as unknown as FakeWin
 })
 
@@ -422,6 +470,91 @@ describe('screenshot picker', () => {
     expect(result).toEqual({ ok: false })
     expect(state.clipboardWrites).toBe(0)
   })
+
+  it('does not raise a hidden picker (save dialog open) when the hotkey fires again', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.events['screenshot:shown']!({ sender: win.webContents })
+    win.hide()
+    win.focusMock.mockClear()
+
+    await api.takeScreenshot()
+    expect(win.focusMock).not.toHaveBeenCalled()
+    expect(win.isVisible()).toBe(false)
+    expect(state.windows).toHaveLength(1)
+  })
+
+  it('raises a visible picker instead of stacking a second one', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.events['screenshot:shown']!({ sender: win.webContents })
+    win.focusMock.mockClear()
+
+    await api.takeScreenshot()
+    expect(win.focusMock).toHaveBeenCalledTimes(1)
+    expect(state.windows).toHaveLength(1)
+  })
+
+  it('drops the main-process copy of the picture once the picker has it', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+
+    const first = state.handlers['screenshot:init']!({ sender: win.webContents })
+    expect(first).toMatchObject({ dataUrl: PNG })
+    // A reloaded page must not be able to read the screen again.
+    const second = state.handlers['screenshot:init']!({ sender: win.webContents })
+    expect(second).toMatchObject({ dataUrl: '' })
+  })
+
+  it('lets non-macOS pickers resize so the WM accepts fullscreen', async () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      const api = await load()
+      api.registerScreenshot()
+      const win = await take(api)
+      expect(win.options.resizable).toBe(true)
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
+  it('keeps the macOS picker non-resizable (simple fullscreen covers the menu bar)', async () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    try {
+      const api = await load()
+      api.registerScreenshot()
+      const mac = await take(api)
+      expect(mac.options.resizable).toBe(false)
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
+  it('stays quiet about bounds while the picker is in real fullscreen', async () => {
+    vi.useFakeTimers()
+    try {
+      const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+      try {
+        const api = await load()
+        api.registerScreenshot()
+        const win = await take(api)
+        state.events['screenshot:shown']!({ sender: win.webContents })
+        // Windows reports the restored rect for a fullscreen window.
+        win.bounds = { x: 100, y: 60, width: 800, height: 600 }
+        const setBounds = vi.spyOn(win, 'setBounds')
+        await vi.advanceTimersByTimeAsync(200)
+        expect(state.logs.filter((l) => l.level === 'W')).toHaveLength(0)
+        expect(setBounds).not.toHaveBeenCalled()
+      } finally {
+        platform.mockRestore()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('picker actions', () => {
@@ -444,9 +577,33 @@ describe('picker actions', () => {
 
     const result = await state.handlers['screenshot:save']!({ sender: win.webContents }, PNG)
     expect(result).toEqual({ ok: false, canceled: true })
-    expect(win.hide).toHaveBeenCalled()
+    expect(win.hideMock).toHaveBeenCalled()
     expect(win.show).toHaveBeenCalled()
     expect(win.close).not.toHaveBeenCalled()
+  })
+
+  it('does not re-show the picker through focus() when the hotkey fires under the save dialog', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.events['screenshot:shown']!({ sender: win.webContents })
+    let answerDialog: ((v: { canceled: boolean; filePath: string }) => void) | undefined
+    state.dialog.showSaveDialog = () =>
+      new Promise((resolve) => {
+        answerDialog = resolve
+      })
+    const savePromise = state.handlers['screenshot:save']!({ sender: win.webContents }, PNG)
+    await vi.waitFor(() => expect(answerDialog).toBeTypeOf('function'))
+    expect(win.hideMock).toHaveBeenCalled()
+    win.focusMock.mockClear()
+
+    await api.takeScreenshot()
+    expect(win.focusMock).not.toHaveBeenCalled()
+    expect(win.isVisible()).toBe(false)
+
+    answerDialog!({ canceled: true, filePath: '' })
+    await savePromise
+    expect(win.isVisible()).toBe(true)
   })
 
   it('pins the selection at its on-screen position and closes the picker', async () => {
@@ -536,6 +693,37 @@ describe('hotkey', () => {
     expect(state.registered.has('Control+Shift+A')).toBe(true)
   })
 
+  it('keeps the saved binding when enabling falls back to the default key, and says so', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    state.handlers['native:screenshot-hotkey-set']!(mainSender(), 'Ctrl+Shift+A')
+    state.handlers['native:screenshot-hotkey-enabled-set']!(mainSender(), false)
+
+    // Another program grabbed the user's key while the switch was off.
+    state.failAccelerators.add('Control+Shift+A')
+    const on = state.handlers['native:screenshot-hotkey-enabled-set']!(mainSender(), true)
+    expect(on).toMatchObject({ ok: true, fellBack: true, hotkey: 'F1' })
+    expect(state.registered.has('F1')).toBe(true)
+    // The user's binding is still what the store and the settings row say.
+    expect(state.store.screenshotHotkey).toBe('Ctrl+Shift+A')
+    expect(api._activeScreenshotHotkeyForTest()).toEqual({
+      hotkey: 'F1',
+      accelerator: 'F1',
+      fallback: 'F1',
+    })
+    const got = state.handlers['native:screenshot-hotkey-get']!(mainSender())
+    expect(got).toMatchObject({ hotkey: 'Ctrl+Shift+A', registered: false, enabled: true, fallbackHotkey: 'F1' })
+
+    // Once the key is free again, re-enabling keeps the saved binding instead
+    // of silently staying on F1.
+    state.handlers['native:screenshot-hotkey-enabled-set']!(mainSender(), false)
+    state.failAccelerators.delete('Control+Shift+A')
+    const again = state.handlers['native:screenshot-hotkey-enabled-set']!(mainSender(), true)
+    expect(again).toMatchObject({ ok: true })
+    expect(again).not.toHaveProperty('fellBack')
+    expect(state.registered.has('Control+Shift+A')).toBe(true)
+  })
+
   it('rejects an unusable combination without touching the current one', async () => {
     const api = await load()
     api.registerScreenshot()
@@ -569,5 +757,75 @@ describe('lifecycle', () => {
 
     closeCb!()
     expect(pin.close).toHaveBeenCalled()
+  })
+
+  it('wires the main-window cleanup and IPC only once when registered twice', async () => {
+    const api = await load()
+    const main = {
+      webContents: state.mainWebContents,
+      on: vi.fn(),
+      fire: vi.fn(),
+    }
+    state.mainWindow = main as unknown as FakeWin
+    api.registerScreenshot()
+    api.registerScreenshot()
+    api.registerScreenshot()
+    expect(main.on.mock.calls.filter((c) => c[0] === 'closed')).toHaveLength(1)
+    const copyHandler = state.handlers['screenshot:copy']!
+    // A second call re-registers the IPC handlers only if the guard is broken;
+    // the handler map would be overwritten (same function across module state
+    // reset is fine), so check the listener count as the observable.
+    expect(typeof copyHandler).toBe('function')
+  })
+
+  it('keeps macOS pins below the screen-saver level and out of full-screen spaces', async () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    try {
+      const api = await load()
+      api.registerScreenshot()
+      const win = await take(api)
+      await state.handlers['screenshot:pin']!(
+        { sender: win.webContents },
+        { dataUrl: PNG, x: 10, y: 10, w: 100, h: 80 },
+      )
+      const pin = state.windows[state.windows.length - 1]
+      expect(pin.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating', 1)
+      expect(pin.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: false })
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
+  it('ends a pin drag when the cursor stops moving even if the release was lost', async () => {
+    vi.useFakeTimers()
+    try {
+      const api = await load()
+      api.registerScreenshot()
+      const win = await take(api)
+      await state.handlers['screenshot:pin']!(
+        { sender: win.webContents },
+        { dataUrl: PNG, x: 10, y: 10, w: 100, h: 80 },
+      )
+      const pin = state.windows[state.windows.length - 1]
+      state.cursor = { x: 200, y: 200 }
+      state.events['pin:drag-start']!({ sender: pin.webContents }, 10, 10)
+      for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(16)
+      expect(pin.bounds.x).toBe(190)
+      // Cursor stops (pointerup never arrives): the pin must stop following.
+      // Step past the 600ms still-window in small increments so the interval
+      // ticks run between them.
+      for (let i = 0; i < 10; i += 1) await vi.advanceTimersByTimeAsync(16)
+      state.cursor = { x: 500, y: 500 }
+      for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(16)
+      expect(pin.bounds.x).toBe(490)
+      // ...and it stops once the cursor has stayed put for the grace window.
+      await vi.advanceTimersByTimeAsync(639)
+      // The last tick lands 16ms after the last check; 640ms total is enough.
+      for (let i = 0; i < 50; i += 1) await vi.advanceTimersByTimeAsync(16)
+      expect(pin.bounds.x).toBe(490)
+      expect(state.logs.some((l) => l.msg.includes('cursor stopped moving'))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

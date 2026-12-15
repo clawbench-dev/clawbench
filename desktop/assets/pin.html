@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
     <title>ClawBench 贴图</title>
     <!--
       Pinned picture window.
@@ -72,22 +73,19 @@
           host.dragStart(e.clientX, e.clientY)
         })
 
-        window.addEventListener('pointerup', () => {
+        const endDrag = () => {
           if (!pressed) return
           pressed = false
           host.dragEnd()
-        })
-        window.addEventListener('pointercancel', () => {
-          if (!pressed) return
-          pressed = false
-          host.dragEnd()
-        })
-        // A lost release must not leave the pin glued to the cursor.
-        window.addEventListener('blur', () => {
-          if (!pressed) return
-          pressed = false
-          host.dragEnd()
-        })
+        }
+        // Window-level listeners catch the release even when capture has been
+        // lost (the window is moved under the cursor while dragging, and a
+        // showInactive window never receives blur). The main process also ends
+        // a drag whose cursor stops moving, as a last resort.
+        window.addEventListener('pointerup', endDrag)
+        window.addEventListener('pointercancel', endDrag)
+        window.addEventListener('blur', endDrag)
+        img.addEventListener('lostpointercapture', endDrag)
 
         img.addEventListener('dblclick', () => host.close())
 

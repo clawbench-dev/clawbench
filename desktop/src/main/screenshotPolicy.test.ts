@@ -92,6 +92,40 @@ describe('pickScreenSource', () => {
     expect(picked?.id).toBe('screen:0:0')
   })
 
+  it('picks the proportional frame when a Wayland/high-DPI capture is 25% off the requested size', () => {
+    // The cursor is on the 1280x720 display (second display, asked for at
+    // 1.25x → 1600x900); the compositor returned 1280x720 for it. The other
+    // source is the 1920x1080 monitor listed first. No candidate is within 2%,
+    // and both are 16:9, so the old shape/index fallback picked the wrong one.
+    const sources = [source('screen:0:0', '', 1920, 1080), source('screen:1:0', '', 1280, 720)]
+    const picked = pickScreenSource(sources, 99, 1, { width: 1600, height: 900 })
+    expect(picked?.id).toBe('screen:1:0')
+  })
+
+  it('picks the closest size even when position points at the other monitor', () => {
+    // Expected 1280x720 (ratio 0.75); the first source is 1600x900 (ratio
+    // 1.5, off by 1.5) and the second is 1920x1080 (ratio 2.5, off by 2.5).
+    const sources = [source('screen:0:0', '', 1600, 900), source('screen:1:0', '', 1920, 1080)]
+    const picked = pickScreenSource(sources, 99, 1, { width: 1280, height: 720 })
+    expect(picked?.id).toBe('screen:0:0')
+  })
+
+  it('uses position as the tie-break when the closest frames are equally close', () => {
+    const sources = [source('screen:0:0', '', 1920, 1080), source('screen:1:0', '', 1920, 1080)]
+    expect(pickScreenSource(sources, 99, 1, { width: 1600, height: 900 })?.id).toBe('screen:1:0')
+  })
+
+  it('ignores empty thumbnails when ranking by size', () => {
+    const empty = {
+      id: 'screen:0:0',
+      display_id: '',
+      thumbnail: { isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }) },
+    }
+    const real = source('screen:1:0', '', 1280, 720)
+    const picked = pickScreenSource([empty, real], 99, 0, { width: 1600, height: 900 })
+    expect(picked?.id).toBe('screen:1:0')
+  })
+
   it('keeps the position when both screens have the same resolution', () => {
     const sources = [source('screen:0:0', ''), source('screen:1:0', '')]
     expect(pickScreenSource(sources, 99, 1, { width: 1920, height: 1080 })?.id).toBe('screen:1:0')

@@ -135,6 +135,7 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
       hotkey: string
       registered: boolean
       enabled: boolean
+      fallbackHotkey?: string
     }>,
   /**
    * Arm or release the global screenshot hotkey. Off leaves the manual
@@ -144,6 +145,8 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
     ipcRenderer.invoke('native:screenshot-hotkey-enabled-set', enabled) as Promise<{
       ok: boolean
       error?: string
+      fellBack?: boolean
+      hotkey?: string
     }>,
   // Annotation overlay: a transparent window over the shared display. The main
   // process decides whether strokes travel as control frames (see

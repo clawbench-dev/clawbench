@@ -9,6 +9,11 @@ vi.mock('@/utils/api', () => ({
   apiPost: vi.fn(),
 }))
 
+const mockToastShow = vi.fn()
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: mockToastShow }),
+}))
+
 // Mock useAgents
 const mockGetAgent = vi.fn().mockReturnValue(null)
 const mockUpdateAgentField = vi.fn()
@@ -1578,6 +1583,36 @@ describe('screenshot hotkey reconciliation', () => {
     await loadConfig()
 
     await vi.waitFor(() => expect(localConfig.screenshotHotkeyEnabled).toBe(false))
+  })
+
+  it('says when enabling fell back to the default key, and keeps the saved binding', async () => {
+    const setScreenshotHotkeyEnabled = vi.fn().mockResolvedValue({
+      ok: true,
+      fellBack: true,
+      hotkey: 'F1',
+    })
+    installNative({
+      getScreenshotHotkey: vi.fn().mockResolvedValue({
+        hotkey: 'Ctrl+Shift+A',
+        registered: false,
+        enabled: true,
+        fallbackHotkey: 'F1',
+      }),
+      setScreenshotHotkey: vi.fn(),
+      setScreenshotHotkeyEnabled,
+    })
+    localConfig.screenshotHotkey = 'Ctrl+Shift+A'
+    localConfig.screenshotHotkeyEnabled = true
+
+    const { setLocalConfig } = useSettingsConfig()
+    setLocalConfig('screenshotHotkeyEnabled', true)
+
+    await vi.waitFor(() => expect(mockToastShow).toHaveBeenCalled())
+    expect(setScreenshotHotkeyEnabled).toHaveBeenCalledWith(true)
+    const [message, opts] = mockToastShow.mock.calls[0]
+    expect(message).toContain('F1')
+    expect(opts).toMatchObject({ type: 'info', icon: 'warning' })
+    await vi.waitFor(() => expect(localConfig.screenshotHotkey).toBe('Ctrl+Shift+A'))
   })
 
   it('pushes the local binding when the shell has none yet', async () => {

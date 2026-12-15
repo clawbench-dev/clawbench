@@ -61,6 +61,16 @@ describe('screenshot picker document', () => {
     expect(html).not.toContain('@import')
   })
 
+  it('locks the document down with a CSP that allows no network or code from elsewhere', () => {
+    const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)
+    expect(meta, 'missing CSP meta').toBeTruthy()
+    const policy = meta![1]
+    expect(policy).toContain("default-src 'none'")
+    expect(policy).toContain('img-src data: blob:')
+    expect(policy).toContain("script-src 'unsafe-inline'")
+    expect(policy).not.toMatch(/https?:|\*|'self'|file:/)
+  })
+
   it('adjusts the brush width with a slider and the mouse wheel', () => {
     expect(html).toContain('id="width"')
     expect(html).toMatch(/addEventListener\(\s*'wheel'/)
@@ -146,5 +156,23 @@ describe('pinned picture document', () => {
   it('is self-contained: no network resources', () => {
     expect(html).not.toMatch(/https?:\/\//)
     expect(html).not.toContain('<link ')
+  })
+
+  it('locks the document down with a CSP that allows no network or code from elsewhere', () => {
+    const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)
+    expect(meta, 'missing CSP meta').toBeTruthy()
+    const policy = meta![1]
+    expect(policy).toContain("default-src 'none'")
+    expect(policy).toContain('img-src data: blob:')
+    expect(policy).not.toMatch(/https?:|\*|'self'|file:/)
+  })
+
+  it('ends a drag on capture loss as well as pointerup/cancel/blur', () => {
+    // A showInactive window never blurs, and moving the window under the
+    // cursor can drop pointer capture on Windows; the page must still tell
+    // main the drag is over.
+    expect(html).toContain("addEventListener('lostpointercapture'")
+    expect(html).toContain("window.addEventListener('pointerup'")
+    expect(html).toContain("window.addEventListener('pointercancel'")
   })
 })

@@ -77,6 +77,12 @@ let screenshotEnabled = true
 let activeHotkey = ''
 /** What was actually registered, or '' when nothing is bound. */
 let activeAccelerator = ''
+/**
+ * Set when the saved binding was taken and the default key was armed in its
+ * place. The saved binding stays in the store and `activeHotkey` reports the
+ * stand-in; this records that the two differ.
+ */
+let fallbackHotkey = ''
 const pins = new Map<number, PinEntry>()
 let pinDrag: { win: BrowserWindow; ox: number; oy: number; timer: NodeJS.Timeout } | null = null
 
@@ -231,9 +237,16 @@ async function showCaptureFailure(): Promise<void> {
  */
 export async function takeScreenshot(): Promise<void> {
   if (overlay) {
-    if (!overlay.win.isDestroyed()) overlay.win.focus()
-    else overlay = null
-    return
+    if (overlay.win.isDestroyed()) {
+      overlay = null
+    } else {
+      // A hidden picker (screenshot:save hides it under the native save
+      // dialog) must stay hidden: `focus()` would re-show the window and put
+      // the frozen picture over the dialog the user is answering.
+      if (!overlay.win.isVisible()) return
+      overlay.win.focus()
+      return
+    }
   }
   // Enumeration is async, and the hotkey can fire again before the picker
   // exists. Without this guard a double press would run two captures and leak
@@ -275,7 +288,9 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
     // that. White would flash on a dark desktop.
     backgroundColor: '#000000',
     hasShadow: false,
-    resizable: false,
+    // Resizable off macOS: some window managers refuse `setFullScreen` on a
+    // non-resizable window, and the bounds fallback below would be ignored too.
+    resizable: process.platform !== 'darwin',
     movable: false,
     minimizable: false,
     maximizable: false,
@@ -344,16 +359,18 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
         record('W', TAG, 'picker did not enter fullscreen; asking again')
         win.setFullScreen(true)
       }
+      // A real fullscreen window reports its restored rect (not the display)
+      // on some platforms, so comparing bounds there is all noise: only a
+      // windowed picker can be misplaced and fixed by setBounds.
+      if (isFull) return
       const actual = win.getBounds()
       if (actual.x !== b.x || actual.y !== b.y || actual.width !== b.width || actual.height !== b.height) {
         record(
           'W',
           TAG,
-          `picker is ${actual.width}x${actual.height}@${actual.x},${actual.y}, display is ${b.width}x${b.height}@${b.x},${b.y}, fullscreen=${isFull}`,
+          `picker is ${actual.width}x${actual.height}@${actual.x},${actual.y}, display is ${b.width}x${b.height}@${b.x},${b.y}`,
         )
-        // A windowed picker is the only case where placing it by hand helps;
-        // on a real fullscreen window setBounds would be ignored anyway.
-        if (!isFull) win.setBounds(b)
+        win.setBounds(b)
       }
     }, 150)
   })
@@ -508,9 +525,12 @@ async function createPin(
     },
   })
   win.setMenuBarVisibility(false)
-  win.setAlwaysOnTop(true, 'screen-saver', 1)
+  // The pin is a long-lived window: the screen-saver level would sit above
+  // macOS secure input / lock prompts and full-screen video. `floating` keeps
+  // it over ordinary windows without that.
+  win.setAlwaysOnTop(true, process.platform === 'darwin' ? 'floating' : 'screen-saver', 1)
   if (process.platform === 'darwin') {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false })
   }
 
   const wcId = win.webContents.id
@@ -607,6 +627,12 @@ function setPinOpacity(entry: PinEntry, deltaY: number): void {
 function startPinDrag(win: BrowserWindow, ox: number, oy: number): void {
   stopPinDrag()
   const startedAt = Date.now()
+  // A release lost by the page (pointer capture dropped while the window is
+  // moved under the cursor on Windows, and a showInactive window never gets
+  // blur) would otherwise leave the pin glued to the cursor. A cursor that
+  // stops moving for a moment is the signal that the drag is over.
+  let lastPoint = screen.getCursorScreenPoint()
+  let stillSince = Date.now()
   const timer = setInterval(() => {
     if (!pinDrag || pinDrag.win !== win || win.isDestroyed()) {
       stopPinDrag()
@@ -619,6 +645,14 @@ function startPinDrag(win: BrowserWindow, ox: number, oy: number): void {
       return
     }
     const p = screen.getCursorScreenPoint()
+    if (p.x !== lastPoint.x || p.y !== lastPoint.y) {
+      lastPoint = p
+      stillSince = Date.now()
+    } else if (Date.now() - stillSince > 600) {
+      record('W', TAG, 'pin drag ended: cursor stopped moving (release lost)')
+      stopPinDrag()
+      return
+    }
     win.setPosition(Math.round(p.x - ox), Math.round(p.y - oy), false)
   }, 16)
   pinDrag = { win, ox: Number.isFinite(ox) ? ox : 0, oy: Number.isFinite(oy) ? oy : 0, timer }
@@ -654,6 +688,7 @@ function tryRegisterHotkey(raw: string): { ok: boolean; error?: string } {
   if (!ok) return { ok: false, error: 'taken' }
   activeAccelerator = accelerator
   activeHotkey = raw
+  fallbackHotkey = ''
   return { ok: true }
 }
 
@@ -692,7 +727,9 @@ function setHotkey(raw: string): { ok: boolean; error?: string } {
  * the default, so a binding that was taken while the switch was off does not
  * leave the user unable to turn the feature back on.
  */
-function setScreenshotEnabled(enabled: boolean): { ok: boolean; error?: string } {
+type HotkeyResult = { ok: boolean; error?: string; fellBack?: boolean; hotkey?: string }
+
+function setScreenshotEnabled(enabled: boolean): HotkeyResult {
   const next = enabled === true
   if (!next) {
     screenshotEnabled = false
@@ -704,19 +741,25 @@ function setScreenshotEnabled(enabled: boolean): { ok: boolean; error?: string }
       }
       activeAccelerator = ''
     }
-    if (!activeHotkey) activeHotkey = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
+    fallbackHotkey = ''
+    activeHotkey = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
     getStore().set('screenshotHotkeyEnabled', false)
     return { ok: true }
   }
 
   const stored = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
   screenshotEnabled = true
-  let result = tryRegisterHotkey(stored)
+  fallbackHotkey = ''
+  let result: HotkeyResult = tryRegisterHotkey(stored)
   if (!result.ok && stored !== DEFAULT_SCREENSHOT_HOTKEY) {
     const fallback = tryRegisterHotkey(DEFAULT_SCREENSHOT_HOTKEY)
     if (fallback.ok) {
-      getStore().set('screenshotHotkey', DEFAULT_SCREENSHOT_HOTKEY)
-      result = fallback
+      // Arm the default for now but leave the user's binding in the store: the
+      // combination may become free later and the row must not silently read
+      // F1 as if they had chosen it. `fellBack` tells the settings page to say
+      // so; `activeHotkey` reports what is actually bound.
+      fallbackHotkey = activeHotkey
+      result = { ...fallback, fellBack: true, hotkey: activeHotkey }
     }
   }
   if (!result.ok) {
@@ -724,14 +767,18 @@ function setScreenshotEnabled(enabled: boolean): { ok: boolean; error?: string }
     screenshotEnabled = false
     activeHotkey = stored
     activeAccelerator = ''
+    fallbackHotkey = ''
     return result
   }
   getStore().set('screenshotHotkeyEnabled', true)
-  return { ok: true }
+  return result
 }
 
 /** Wire the hotkey and IPC. Called once, after `app.whenReady()`. */
+let registered = false
 export function registerScreenshot(): void {
+  if (registered) return
+  registered = true
   registerScreenshotIpc()
   // A pin or the picker must not outlive the window they belong to: with no
   // tray icon they would be the only windows left, keeping the process alive
@@ -775,10 +822,14 @@ export function unregisterScreenshot(): void {
 function registerScreenshotIpc(): void {
   ipcMain.handle('native:screenshot-hotkey-get', (e) => {
     if (!isMainSender(e.sender)) return { hotkey: '', registered: false, enabled: false }
+    const stored = String(getStore().get('screenshotHotkey') || DEFAULT_SCREENSHOT_HOTKEY)
     return {
-      hotkey: activeHotkey || DEFAULT_SCREENSHOT_HOTKEY,
-      registered: !!activeAccelerator,
+      hotkey: stored,
+      // Registered when the user's own binding is the armed one (the fallback
+      // F1 is only a live stand-in, not their setting).
+      registered: !!activeAccelerator && activeHotkey === stored,
       enabled: screenshotEnabled,
+      ...(fallbackHotkey ? { fallbackHotkey } : {}),
     }
   })
 
@@ -798,7 +849,11 @@ function registerScreenshotIpc(): void {
   // ── Overlay document ────────────────────────────────────────────────────
   ipcMain.handle('screenshot:init', (e) => {
     if (!isOverlaySender(e.sender) || !overlay) return null
-    return { dataUrl: overlay.dataUrl, labels: overlay.labels }
+    const dataUrl = overlay.dataUrl
+    // The page owns the copy from here on; do not keep a second full-screen
+    // bitmap resident in the main process (a reload must not leak it either).
+    overlay.dataUrl = ''
+    return { dataUrl, labels: overlay.labels }
   })
 
   ipcMain.on('screenshot:shown', (e) => {
@@ -861,7 +916,11 @@ function registerScreenshotIpc(): void {
   ipcMain.handle('pin:init', (e) => {
     const entry = pinEntryFor(e.sender)
     if (!entry) return null
-    return { dataUrl: entry.dataUrl, labels: screenshotLabels(resolveNativeLanguage()) }
+    const dataUrl = entry.dataUrl
+    // Keep the bytes for the context menu's copy/save; only the data-URL form
+    // is dropped so a reloaded page cannot fetch the picture a second time.
+    entry.dataUrl = ''
+    return { dataUrl, labels: screenshotLabels(resolveNativeLanguage()) }
   })
 
   ipcMain.on('pin:close', (e) => {
@@ -904,11 +963,20 @@ export function _resetScreenshotForTest(): void {
   pins.clear()
   activeHotkey = ''
   activeAccelerator = ''
+  fallbackHotkey = ''
+  screenshotEnabled = true
+  registered = false
 }
 
 /** Test seam: the hotkey the module believes is bound. */
-export function _activeScreenshotHotkeyForTest(): { hotkey: string; accelerator: string } {
-  return { hotkey: activeHotkey, accelerator: activeAccelerator }
+export function _activeScreenshotHotkeyForTest(): {
+  hotkey: string
+  accelerator: string
+  fallback?: string
+} {
+  return fallbackHotkey
+    ? { hotkey: activeHotkey, accelerator: activeAccelerator, fallback: fallbackHotkey }
+    : { hotkey: activeHotkey, accelerator: activeAccelerator }
 }
 
 /** Test seam: whether the global hotkey is armed. */

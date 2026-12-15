@@ -304,7 +304,21 @@ const legacyKeys: Record<string, {
         if (pending && typeof pending.then === 'function') {
           void pending
             .then((result) => {
-              if (!result || result.ok !== false) return
+              if (!result) return
+              if (result.fellBack) {
+                // The saved combination was taken while the switch was off; the
+                // shell armed the default instead and kept the saved binding,
+                // so say what is actually bound rather than reset it silently.
+                useToast().show(
+                  i18n.global.t('settings.items.screenshotHotkeyFallback', {
+                    hotkey: result.hotkey || 'F1',
+                  }),
+                  { type: 'info', icon: 'warning' },
+                )
+                void adoptScreenshotHotkeyFromNative()
+                return
+              }
+              if (result.ok !== false) return
               useToast().show(
                 i18n.global.t(
                   result.error === 'invalid'
@@ -707,7 +721,7 @@ setLayoutScopeMode(localConfig.layoutMemory === 'project' ? 'project' : 'global'
  * `setLocalConfig`) need it too.
  */
 async function adoptScreenshotHotkeyFromNative(): Promise<
-  { hotkey: string; registered?: boolean; enabled?: boolean } | null
+  { hotkey: string; registered?: boolean; enabled?: boolean; fallbackHotkey?: string } | null
 > {
   const native = getNative()
   if (typeof native?.getScreenshotHotkey !== 'function') return null
@@ -722,9 +736,9 @@ async function adoptScreenshotHotkeyFromNative(): Promise<
       if (hotkey !== localConfig.screenshotHotkey) {
         setLocalConfig('screenshotHotkey', hotkey, { sideEffect: false })
       }
-      // A working (or deliberately disabled) binding means the next refusal is
-      // news again.
-      if (actual.enabled === false || actual.registered !== false) screenshotHotkeyWarned = false
+      // A working (or deliberately disabled, or default-armed) binding means
+      // the next refusal is news again.
+      if (actual.enabled === false || actual.registered !== false || actual.fallbackHotkey) screenshotHotkeyWarned = false
     }
     return actual
   } catch {
@@ -1284,12 +1298,24 @@ export function useSettingsConfig() {
     if (actual && typeof actual.hotkey === 'string' && actual.hotkey) {
       // A disabled switch is not a failed registration; only warn when the
       // user asked for the hotkey and the shell could not bind it.
-      if (actual.enabled !== false && actual.registered === false && !screenshotHotkeyWarned) {
-        screenshotHotkeyWarned = true
-        useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
-          type: 'error',
-          icon: 'warning',
-        })
+      if (actual.enabled !== false && actual.registered === false) {
+        // The shell armed the default key because the saved binding was taken.
+        // It is working (just on a different key) and the saved binding stays
+        // in the row, so this is a warning rather than an error.
+        if (actual.fallbackHotkey) {
+          useToast().show(
+            i18n.global.t('settings.items.screenshotHotkeyFallback', { hotkey: actual.fallbackHotkey }),
+            { type: 'info', icon: 'warning' },
+          )
+          return
+        }
+        if (!screenshotHotkeyWarned) {
+          screenshotHotkeyWarned = true
+          useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
+            type: 'error',
+            icon: 'warning',
+          })
+        }
       }
       return
     }

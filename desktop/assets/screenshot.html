@@ -3,6 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The frozen screen is the most sensitive picture the app ever holds: lock
+         the document down so an injected script cannot send it anywhere. Inline
+         style/script is all this page uses; pictures only arrive as data: URLs. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
     <title>ClawBench 截图</title>
     <!--
       Screenshot picker document.

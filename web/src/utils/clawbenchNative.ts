@@ -268,9 +268,17 @@ export interface ClawBenchNative {
    * leaves the manual 立即截图 action working. `ok: false` means the stored
    * binding could not be registered (invalid or taken).
    */
-  setScreenshotHotkeyEnabled?(enabled: boolean): Promise<{ ok: boolean; error?: string }> | void
+  setScreenshotHotkeyEnabled?(
+    enabled: boolean,
+  ): Promise<{ ok: boolean; error?: string; fellBack?: boolean; hotkey?: string }> | void
   /** Desktop only: the binding and whether the global key is currently armed. */
-  getScreenshotHotkey?(): Promise<{ hotkey: string; registered: boolean; enabled?: boolean }> | { hotkey: string; registered: boolean; enabled?: boolean }
+  getScreenshotHotkey?(): Promise<{
+    hotkey: string
+    registered: boolean
+    enabled?: boolean
+    /** Armed on the default key because the saved binding was taken. */
+    fallbackHotkey?: string
+  }> | { hotkey: string; registered: boolean; enabled?: boolean; fallbackHotkey?: string }
   /**
    * Desktop only: a transparent, always-on-top window over the shared display,
    * so annotation is drawn on the real screen instead of a preview.

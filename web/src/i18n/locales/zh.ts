@@ -5925,6 +5925,7 @@ export default {
       screenshotHotkeyDesc: '全局生效：在任意界面按下即可框选截图。点输入框后按新的组合键即可修改；默认 F1',
       screenshotHotkeyTaken: '这个快捷键已被其他程序占用，请换一个组合',
       screenshotHotkeyInvalid: '这个快捷键无法使用，请换一个',
+      screenshotHotkeyFallback: '原快捷键被其他程序占用，已临时改用 {hotkey}（原绑定仍保留在设置里）',
       liveUpdate: '灵动岛',
       liveUpdateDesc: '在锁屏和状态栏持续展示会话状态，Android 16+ 生效。需要开启系统的「实时更新」通知权限',
       mobileNotifySection: '移动端通知',

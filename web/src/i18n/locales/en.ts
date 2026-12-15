@@ -5919,6 +5919,7 @@ export default {
       screenshotHotkeyDesc: 'Global: press this anywhere to select a region. Click the field and press a new combination to change it; default F1',
       screenshotHotkeyTaken: 'Another program already uses this shortcut. Choose another combination',
       screenshotHotkeyInvalid: 'This shortcut cannot be used. Choose another',
+      screenshotHotkeyFallback: 'Your shortcut is used by another program, so {hotkey} is temporarily in use (your binding is kept in settings)',
       liveUpdate: 'Live Updates',
       liveUpdateDesc: 'Show the session status as an ongoing chip on the lock screen and in the status bar (Android 16+). Requires the system "Live Updates" notification permission',
       mobileNotifySection: 'Mobile Notifications',

@@ -146,8 +146,8 @@ export function pickScreenSource<T extends ScreenSourceLike>(
   }
 
   if (expectedSize) {
-    // 2% (and 2px for small/rounding differences) covers odd scale factors
-    // such as Wayland's 1.25 without accepting a different resolution.
+    // 2% (and 2px for small/rounding differences) covers ordinary rounding;
+    // anything farther apart is ranked below instead of being rejected outright.
     const close = (a: number, b: number): boolean => b > 0 && Math.abs(a - b) <= Math.max(2, b * 0.02)
     const sameSize = sources.filter((s) => {
       const size = s.thumbnail.getSize()
@@ -155,8 +155,32 @@ export function pickScreenSource<T extends ScreenSourceLike>(
     })
     if (sameSize.length > 0) return preferIndex(sameSize)
 
-    // A rotated or fractional-scaled frame can miss the size but keep the
-    // shape; a genuinely different monitor rarely does.
+    // No close match. Wayland compositors (and high-DPI setups) can return a
+    // frame 25%–50% off the size asked for, which is far beyond any fixed
+    // tolerance — yet the closest shape is still the right monitor. A fixed
+    // tolerance here would just fall through to position for the wrong reason.
+    // Rank by relative size error summed over both axes; screens with the same
+    // resolution tie, and only then does position break the tie.
+    const sized = sources
+      .map((s) => {
+        const size = s.thumbnail.getSize()
+        if (size.width <= 0 || size.height <= 0) return null
+        const diff =
+          Math.abs(size.width / expectedSize.width - 1) +
+          Math.abs(size.height / expectedSize.height - 1)
+        return { s, diff }
+      })
+      .filter((x): x is { s: T; diff: number } => x !== null)
+    if (sized.length > 0) {
+      const best = Math.min(...sized.map((x) => x.diff))
+      // Rounding on both sides can leave near-ties within a fraction of a
+      // percent; treat them as equal so position decides.
+      const closest = sized.filter((x) => x.diff <= best + 0.001).map((x) => x.s)
+      return preferIndex(closest)
+    }
+
+    // Every thumbnail is empty: keep the shape check as a last resort, then
+    // fall through to position.
     const aspect = expectedSize.width / Math.max(1, expectedSize.height)
     const sameAspect = sources.filter((s) => {
       const size = s.thumbnail.getSize()
