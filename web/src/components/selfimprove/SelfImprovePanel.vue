@@ -170,6 +170,15 @@
             <h3 class="si-memgroup__title">
               {{ t('selfImprove.memory.deletedSection.title') }}
               <span class="si-memgroup__count">{{ deletedMemories.length }}</span>
+              <button
+                class="si-litebtn si-memgroup__clear"
+                type="button"
+                :disabled="clearingDeleted"
+                data-action="clear-deleted-memory"
+                @click="clearDeletedMemoryRows"
+              >
+                <Trash2 :size="12" /> {{ t('selfImprove.deleted.clear') }}
+              </button>
             </h3>
             <ul class="si-list">
               <li
@@ -330,6 +339,15 @@
             <h3 class="si-memgroup__title">
               {{ t('selfImprove.skill.deletedSection.title') }}
               <span class="si-memgroup__count">{{ deletedSkills.length }}</span>
+              <button
+                class="si-litebtn si-memgroup__clear"
+                type="button"
+                :disabled="clearingDeleted"
+                data-action="clear-deleted-skill"
+                @click="clearDeletedSkillRows"
+              >
+                <Trash2 :size="12" /> {{ t('selfImprove.deleted.clear') }}
+              </button>
             </h3>
             <ul class="si-list">
               <li
@@ -445,6 +463,8 @@ import {
   fetchMemories,
   fetchSkills,
   deleteSkill,
+  clearDeletedMemory,
+  clearDeletedSkills,
   restoreDeletedSkill,
   restoreMemory,
   updateSkill,
@@ -501,6 +521,8 @@ let runTicker: ReturnType<typeof setInterval> | null = null
 const editingMemory = ref('')
 const editDraft = ref('')
 const savingMemory = ref(false)
+/** 正在清空「已删除」区（记忆和技能共用这一个忙碌标记） */
+const clearingDeleted = ref(false)
 const memoryHistoryOpen = ref(false)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
@@ -631,6 +653,48 @@ async function restoreSkillRow(s: DeletedSkill): Promise<void> {
     toast.show(t('selfImprove.operationFailed'), { type: 'error' })
   } finally {
     savingSkill.value = false
+  }
+}
+
+/** 清空「已删除」里的全部记忆——不用等保留期，立刻扔掉。 */
+async function clearDeletedMemoryRows(): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.deleted.clearConfirm'), {
+    title: t('selfImprove.deleted.clear'),
+    confirmText: t('selfImprove.deleted.clear'),
+    dangerous: true,
+  })
+  if (!ok) return
+  clearingDeleted.value = true
+  try {
+    await clearDeletedMemory()
+    toast.show(t('selfImprove.deleted.cleared'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'clear deleted memory failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    clearingDeleted.value = false
+  }
+}
+
+/** 清空「已删除」里的全部技能。 */
+async function clearDeletedSkillRows(): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.deleted.clearConfirm'), {
+    title: t('selfImprove.deleted.clear'),
+    confirmText: t('selfImprove.deleted.clear'),
+    dangerous: true,
+  })
+  if (!ok) return
+  clearingDeleted.value = true
+  try {
+    await clearDeletedSkills()
+    toast.show(t('selfImprove.deleted.cleared'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'clear deleted skills failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    clearingDeleted.value = false
   }
 }
 
@@ -1532,6 +1596,14 @@ onMounted(() => {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   color: var(--text-muted);
+}
+
+/* 清空按钮：跟标题同一行，贴着右边放 */
+.si-memgroup__clear {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .si-memgroup__count {

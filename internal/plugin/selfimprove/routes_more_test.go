@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	core "clawbench/internal/selfimprove"
@@ -42,6 +43,19 @@ func useTestDB(t *testing.T) {
 	)`)
 	require.NoError(t, err)
 	_, err = store.WriteExec(`INSERT INTO projects (id, path) VALUES (1, '/proj/one')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.SelfImproveSessionLedgerDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE IF NOT EXISTS chat_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		role TEXT NOT NULL,
+		content TEXT NOT NULL,
+		session_id TEXT,
+		agent_id TEXT DEFAULT '',
+		streaming INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`)
 	require.NoError(t, err)
 }
 
@@ -347,11 +361,11 @@ func TestSource_ListPendingAndReadMessages(t *testing.T) {
 	got, err := src.ListPending(1, 10)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	// Ordered by COALESCE(deleted_at, updated_at): a1 (12-10) before a2 (12-12).
-	assert.Equal(t, "a1", got[0].ID)
-	assert.False(t, got[0].Deleted)
-	assert.Equal(t, "a2", got[1].ID)
-	assert.True(t, got[1].Deleted)
+	// NEWEST first: a2 (12-12) before a1 (12-10).
+	assert.Equal(t, "a2", got[0].ID)
+	assert.True(t, got[0].Deleted)
+	assert.Equal(t, "a1", got[1].ID)
+	assert.False(t, got[1].Deleted)
 
 	// Another project sees nothing.
 	other, err := src.ListPending(99, 10)
@@ -490,6 +504,7 @@ type emptyPullSource struct{}
 
 func (emptyPullSource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
 func (emptyPullSource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
+func (emptyPullSource) RecordImprovement(core.SessionImprovement) error { return nil }
 
 func TestServeMemoryHistory_EmptyGroupsAndMethod(t *testing.T) {
 	useTestDB(t)
@@ -642,4 +657,117 @@ func TestServeSkillAction_BadCases(t *testing.T) {
 func withProjectCookie(r *http.Request) *http.Request {
 	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: "/proj/one"})
 	return r
+}
+
+// The ledger decides who the next pass looks at: an improved session is skipped
+// (RecordImprovement writes it), and a session with new messages comes back.
+func TestSource_LedgerSkipsImprovedSessions(t *testing.T) {
+	useTestDB(t)
+	_, err := store.WriteExec(`INSERT INTO chat_sessions (id, project_id, session_type, archived, deleted_at, updated_at) VALUES
+		('s1', 1, 'chat', 1, NULL, '2026-12-10 00:00:00'),
+		('s2', 1, 'chat', 1, NULL, '2026-12-11 00:00:00')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO chat_history (project_id, role, content, session_id, streaming) VALUES
+		(1, 'user', 'hello', 's1', 0), (1, 'user', 'hi', 's2', 0)`)
+	require.NoError(t, err)
+
+	src := dbsource{}
+	got, err := src.ListPending(1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "s2", got[0].ID, "newest first")
+
+	// Improve s1: the ledger row records how many items it produced.
+	require.NoError(t, src.RecordImprovement(core.SessionImprovement{
+		SessionID: "s1", ProjectID: 1, Proposed: 3, LastMessageID: 1, OK: true, At: time.Now(),
+	}))
+
+	got, err = src.ListPending(1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "s2", got[0].ID, "an improved session does not come back")
+
+	// A new message after the recorded cursor brings s1 back.
+	_, err = store.WriteExec(`INSERT INTO chat_history (project_id, role, content, session_id, streaming) VALUES
+		(1, 'user', 'one more thing', 's1', 0)`)
+	require.NoError(t, err)
+	got, err = src.ListPending(1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	ids := []string{got[0].ID, got[1].ID}
+	assert.Contains(t, ids, "s1", "s1 has new content since it was improved")
+}
+
+// A failed improvement is retried: ok = 0 keeps the session in the list.
+func TestSource_FailedImprovementIsRetried(t *testing.T) {
+	useTestDB(t)
+	_, err := store.WriteExec(`INSERT INTO chat_sessions (id, project_id, session_type, archived, deleted_at, updated_at) VALUES
+		('s1', 1, 'chat', 1, NULL, '2026-12-10 00:00:00')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO chat_history (project_id, role, content, session_id, streaming) VALUES
+		(1, 'user', 'hello', 's1', 0)`)
+	require.NoError(t, err)
+
+	src := dbsource{}
+	require.NoError(t, src.RecordImprovement(core.SessionImprovement{
+		SessionID: "s1", ProjectID: 1, Proposed: 0, LastMessageID: 1, OK: false, Error: "boom", At: time.Now(),
+	}))
+
+	got, err := src.ListPending(1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "a failed pass leaves the session for the next attempt")
+	assert.Equal(t, "s1", got[0].ID)
+
+	// Retrying it successfully (ok = 1) removes it from the queue.
+	require.NoError(t, src.RecordImprovement(core.SessionImprovement{
+		SessionID: "s1", ProjectID: 1, Proposed: 1, LastMessageID: 1, OK: true, At: time.Now(),
+	}))
+	got, err = src.ListPending(1, 10)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// The 清空 button on the memory tab: one POST empties the 已删除 section.
+func TestServeClearDeletedMemory(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeGlobal, Kind: core.MemoryFact, Subject: "全局", Content: "全局这条",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	list, _ := core.ListMemory(core.ScopeGlobal, 0)
+	require.Len(t, list, 1)
+	require.NoError(t, core.DeleteMemory(core.ScopeGlobal, 0, list[0].ID, core.DeletedByUser, "", now))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/clear-deleted", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeClearDeletedMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"removed":1`)
+
+	after, _ := core.ListMemory(core.ScopeGlobal, 0)
+	assert.Empty(t, after, "the 已删除 section is empty after 清空")
+
+	// GET is not the method this route answers.
+	w2 := httptest.NewRecorder()
+	ServeClearDeletedMemory(w2, httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/clear-deleted", http.NoBody))
+	assert.Equal(t, http.StatusMethodNotAllowed, w2.Code)
+}
+
+// The 清空 button on the skill tab: one POST empties the deleted-skills list.
+func TestServeClearDeletedSkills(t *testing.T) {
+	useTestDB(t)
+	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	require.NoError(t, core.DeleteManagedSkill(core.ScopeProject, 1, "dev", core.DeletedByUser, ""))
+	require.Len(t, core.ListDeletedSkills(1), 1)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/clear", http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "clawbench_project", Value: "/proj/one"})
+	ServeClearDeletedSkills(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"removed":1`)
+	assert.Empty(t, core.ListDeletedSkills(1))
 }

@@ -47,19 +47,37 @@ func InstallSource() {
 	core.SetSessionLearner(service.NewSelfImproveLearner())
 }
 
+// ListPending returns the sessions that still have work: never improved, the
+// last pass failed, or messages arrived after the one recorded in the ledger.
+//
+// NEWEST first (recently archived conversations are the ones the user still has
+// in mind) — this is the order the whole pass follows now, the reverse of the
+// old "oldest first because it may be purged soon".
+//
+// The ledger table answers "was this improved already" in the same query, so
+// the per-session progress files are no longer consulted here.
 func (dbsource) ListPending(projectID int64, limit int) ([]core.SourceSession, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	query := `SELECT id, project_id, updated_at, deleted_at
-FROM chat_sessions
-WHERE session_type = 'chat' AND archived = 1`
+	query := `SELECT s.id, s.project_id, s.updated_at, s.deleted_at
+FROM chat_sessions s
+LEFT JOIN self_improve_sessions j ON j.session_id = s.id
+WHERE s.session_type = 'chat' AND s.archived = 1
+  AND (
+    j.session_id IS NULL
+    OR j.ok = 0
+    OR EXISTS (
+      SELECT 1 FROM chat_history h
+      WHERE h.session_id = s.id AND h.streaming = 0 AND h.id > j.last_message_id
+    )
+  )`
 	args := make([]any, 0, 2)
 	if projectID > 0 {
-		query += ` AND project_id = ?`
+		query += ` AND s.project_id = ?`
 		args = append(args, projectID)
 	}
-	query += ` ORDER BY COALESCE(deleted_at, updated_at) ASC, id ASC LIMIT ?`
+	query += ` ORDER BY COALESCE(s.deleted_at, s.updated_at) DESC, s.id DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := store.ReadDB().Query(query, args...)
@@ -87,6 +105,32 @@ WHERE session_type = 'chat' AND archived = 1`
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// RecordImprovement writes the ledger row for one session: it was improved,
+// and this many items were proposed. A failed pass writes ok = 0 so the session
+// is retried next time.
+//
+// One row per session (the session id is the primary key), so a later pass over
+// the same conversation updates the existing row rather than adding another.
+func (dbsource) RecordImprovement(rec core.SessionImprovement) error {
+	ok := 0
+	if rec.OK {
+		ok = 1
+	}
+	_, err := store.WriteExec(
+		`INSERT INTO self_improve_sessions (session_id, project_id, proposed, last_message_id, ok, error, improved_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(session_id) DO UPDATE SET
+  project_id = excluded.project_id,
+  proposed = excluded.proposed,
+  last_message_id = excluded.last_message_id,
+  ok = excluded.ok,
+  error = excluded.error,
+  improved_at = excluded.improved_at`,
+		rec.SessionID, rec.ProjectID, rec.Proposed, rec.LastMessageID, ok, rec.Error, rec.At.UTC(),
+	)
+	return err
 }
 
 func (dbsource) ReadMessages(sessionID string) ([]core.SourceMessage, error) {

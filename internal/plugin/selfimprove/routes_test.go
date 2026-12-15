@@ -261,6 +261,7 @@ type emptySource struct{}
 
 func (emptySource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
 func (emptySource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
+func (emptySource) RecordImprovement(core.SessionImprovement) error { return nil }
 
 // stubSource installs emptySource for one test and restores the real one (nil)
 // afterwards, so no other case in this package inherits it.

@@ -131,3 +131,62 @@ func TestParseMemoryScopeFile(t *testing.T) {
 	_, _, ok = parseMemoryScopeFile("notes.json")
 	assert.False(t, ok)
 }
+
+// The 清空 button: every deleted entry is thrown away right now, without waiting
+// for the retention window. Live entries are never touched — that is the whole
+// difference between "delete" and "clear".
+func TestClearDeletedMemory_DropsOnlyDeleted(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+
+	kept, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "还在", "还在生效", now), now)
+	require.NoError(t, err)
+	gone, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "删了", "已经删了", now), now)
+	require.NoError(t, err)
+	require.NoError(t, DeleteMemory(ScopeProject, 2, gone.ID, DeletedByUser, "", now))
+
+	removed, err := ClearDeletedMemory(ScopeProject, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+
+	entries, err := ListMemory(ScopeProject, 2)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, kept.ID, entries[0].ID, "a live entry survives a clear")
+}
+
+// Clear only touches the scope it was asked about: one project's 清空 does not
+// reach another project's deleted entries.
+func TestClearDeletedMemory_ScopeIsolated(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+
+	mine, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "我的", "本项目删的", now), now)
+	require.NoError(t, err)
+	theirs, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "他的", "别的项目删的", now), now)
+	require.NoError(t, err)
+	require.NoError(t, DeleteMemory(ScopeProject, 2, mine.ID, DeletedByUser, "", now))
+	require.NoError(t, DeleteMemory(ScopeProject, 3, theirs.ID, DeletedByUser, "", now))
+
+	removed, err := ClearDeletedMemory(ScopeProject, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+
+	other, err := ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	require.Len(t, other, 1, "the other project's deleted entry is untouched")
+}
+
+// The 清空 button on the skill tab: deleted skills disappear at once.
+func TestClearDeletedSkills(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
+	require.Len(t, ListDeletedSkills(4), 1)
+
+	removed, err := ClearDeletedSkills(4)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	assert.Empty(t, ListDeletedSkills(4))
+}

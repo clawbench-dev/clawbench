@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"testing"
 	"time"
 
@@ -26,6 +25,10 @@ type fakeSource struct {
 	// on-demand path promises, and counting the suggestions alone cannot prove
 	// that a second session was never touched.
 	readIDs []string
+	// improvements is the ledger this fake keeps in memory: the same "which
+	// session was improved, and how many items it proposed" the real source
+	// records in the database.
+	improvements []SessionImprovement
 }
 
 func (f *fakeSource) ListPending(projectID int64, limit int) ([]SourceSession, error) {
@@ -51,6 +54,23 @@ func (f *fakeSource) ReadMessages(sessionID string) ([]SourceMessage, error) {
 		return nil, err
 	}
 	return f.messages[sessionID], nil
+}
+
+// RecordImprovement keeps the ledger row in memory, the way the real source
+// writes it to the database.
+func (f *fakeSource) RecordImprovement(rec SessionImprovement) error {
+	f.improvements = append(f.improvements, rec)
+	return nil
+}
+
+// improved reports whether this fake has a ledger row for the session.
+func (f *fakeSource) improved(sessionID string) (SessionImprovement, bool) {
+	for i := len(f.improvements) - 1; i >= 0; i-- {
+		if f.improvements[i].SessionID == sessionID {
+			return f.improvements[i], true
+		}
+	}
+	return SessionImprovement{}, false
 }
 
 // useFakeModel swaps the summarizer factory and restores the config afterwards.
@@ -202,23 +222,50 @@ func TestFallbackMemoryID(t *testing.T) {
 	assert.Regexp(t, `^mem-20261214-[0-9a-f]{4}$`, id)
 }
 
-// TestPendingWork_OldProcessedSessionsDoNotStarveNewer pins the starvation fix:
-// the source always returns the oldest rows, and once those are processed a
-// small window would never reach the one unprocessed session behind them.
-func TestPendingWork_OldProcessedSessionsDoNotStarveNewer(t *testing.T) {
+// TestPendingWork_TakesTheSourceListAsIs pins the new contract: the source has
+// already filtered to "sessions that still have work" (never improved, failed
+// last time, or new messages), and pendingWork simply hands back what it asked
+// for, capped at the limit. The starvation problem the old overscan solved is
+// gone with it: the source no longer returns sessions that are already done, so
+// there is nothing for them to hide behind.
+func TestPendingWork_TakesTheSourceListAsIs(t *testing.T) {
 	useTempDataDir(t)
-	src := &fakeSource{messages: map[string][]SourceMessage{}}
-	for i := range 120 {
-		id := "old-" + strconv.Itoa(i)
-		src.sessions = append(src.sessions, SourceSession{ID: id, ProjectID: 1})
-		src.messages[id] = []SourceMessage{msgText("user", 5, "old")}
-		require.NoError(t, SaveProgress(SessionProgress{SessionID: id, ProjectID: 1, LastMessageID: 5, OK: true}))
+	src := &fakeSource{
+		sessions: []SourceSession{
+			{ID: "fresh", ProjectID: 1},
+			{ID: "older", ProjectID: 1},
+		},
+		messages: map[string][]SourceMessage{},
 	}
-	src.sessions = append(src.sessions, SourceSession{ID: "fresh", ProjectID: 1})
-	src.messages["fresh"] = []SourceMessage{msgText("user", 1, "new")}
 
 	got, err := pendingWork(src, 0, 20)
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "fresh", got[0].ID)
+	require.Len(t, got, 2)
+	assert.Equal(t, "fresh", got[0].ID, "newest first is the order the source returns")
+
+	capped, err := pendingWork(src, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, capped, 1)
+}
+
+// TestRunPass_RecordsImprovement pins the ledger write: after a session is
+// improved, a row saying "improved, N items proposed" is recorded, and that is
+// what keeps it out of the next pass.
+func TestRunPass_RecordsImprovement(t *testing.T) {
+	useTempDataDir(t)
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
+		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "x")}},
+	}
+	SetSessionSource(src)
+	t.Cleanup(func() { SetSessionSource(nil) })
+	useFakeLearner(t, &fakeLearner{})
+
+	(&Manager{}).runPass(context.Background(), 0, nowFixture())
+
+	rec, ok := src.improved("s1")
+	require.True(t, ok, "the pass must record the improvement")
+	assert.True(t, rec.OK)
+	assert.Equal(t, int64(7), rec.ProjectID)
+	assert.Equal(t, int64(1), rec.LastMessageID, "the cursor is the last message it read")
 }

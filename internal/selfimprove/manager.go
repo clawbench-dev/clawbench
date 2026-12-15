@@ -228,6 +228,20 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 			slog.Warn("self-improve: save progress failed",
 				slog.String("session", s.ID), slog.String("err", saveErr.Error()))
 		}
+		// The ledger row is what makes the next pass skip this session: it
+		// records "improved, and produced N items".
+		if recErr := src.RecordImprovement(SessionImprovement{
+			SessionID:     prog.SessionID,
+			ProjectID:     prog.ProjectID,
+			Proposed:      prog.Proposed,
+			LastMessageID: prog.LastMessageID,
+			OK:            prog.OK,
+			Error:         prog.Error,
+			At:            prog.Processed,
+		}); recErr != nil {
+			slog.Warn("self-improve: record improvement failed",
+				slog.String("session", s.ID), slog.String("err", recErr.Error()))
+		}
 	}
 	if state.Sessions > 0 && state.FailedSessions == state.Sessions {
 		state.Status = runStatusFailed
@@ -248,67 +262,26 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 	return state
 }
 
-// pendingWork lists the sessions this pass should read: never processed, failed
-// last time (retry), or with messages past the recorded cursor. The cap is
-// applied here, after filtering.
+// pendingWork asks the source for the sessions that still have work: never
+// improved, the last pass over them failed, or they got new messages after the
+// last one recorded. The source returns them NEWEST first, so the conversation
+// archived most recently is the one picked up first.
 //
-// The source orders by retention deadline (oldest first) and cannot filter by
-// "already processed": that fact lives in our own progress files, not in the
-// database, so ListPending always returns the same oldest rows. A small
-// overscan would starve every later session forever once the oldest ones are
-// done (the first 100 are all processed -> nothing left to do). So ask for a
-// window big enough to reach past the processed backlog — a few thousand small
-// json reads a night is cheap next to one model call.
+// The "already improved?" fact now lives in the database (the ledger table),
+// which is what lets this be one query instead of a scan over per-session
+// files: the source filters, and only the sessions with work come back.
 func pendingWork(src SessionSource, projectID int64, limit int) ([]SourceSession, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	overscan := limit * 20
-	if overscan < 2000 {
-		overscan = 2000
-	}
-	if overscan > maxPendingScan {
-		overscan = maxPendingScan
-	}
-	sessions, err := src.ListPending(projectID, overscan)
+	todo, err := src.ListPending(projectID, limit)
 	if err != nil {
 		return nil, err
-	}
-	if len(sessions) >= overscan {
-		// The backlog is larger than one scan: processed sessions at the head
-		// of the list may still hide unprocessed ones past the window.
-		slog.Info("self-improve: pending window is full, older sessions may be skipped this pass",
-			slog.Int("scanned", len(sessions)), slog.Int("window", overscan))
-	}
-	var todo []SourceSession
-	for _, s := range sessions {
-		if hasNewWork(src, s.ID) {
-			todo = append(todo, s)
-		}
 	}
 	if len(todo) > limit {
 		todo = todo[:limit]
 	}
 	return todo, nil
-}
-
-// maxPendingScan bounds the per-pass scan. It is far above any plausible
-// archived-session backlog on a single install; past it the pass would spend
-// more time reading progress files than analyzing.
-const maxPendingScan = 5000
-
-// hasNewWork reports whether a session is unprocessed, failed before, or got
-// messages after its cursor.
-func hasNewWork(src SessionSource, sessionID string) bool {
-	prog, ok, _ := LoadProgress(sessionID)
-	if !ok || !prog.OK {
-		return true
-	}
-	msgs, err := src.ReadMessages(sessionID)
-	if err != nil || len(msgs) == 0 {
-		return false
-	}
-	return msgs[len(msgs)-1].ID > prog.LastMessageID
 }
 
 // processSession reads one session, hands it to the learning agent, records

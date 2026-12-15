@@ -14,11 +14,26 @@ type SourceSession struct {
 	ProjectID int64
 	// InactiveAt is when the session stopped being live: deleted_at for a
 	// soft-deleted session, updated_at (= archive time) for an archived one.
-	// The pass processes the oldest first, because a soft-deleted session may
-	// be purged before an archived one.
+	// The pass now reads the NEWEST first: recently archived sessions are the
+	// ones the user still has in mind.
 	InactiveAt time.Time
 	Deleted    bool
 }
+
+// SessionImprovement is one ledger row: the session was improved, and this
+// many items (memory + skill) were proposed. OK=false means the pass failed and
+// the session is retried next time; Error says why.
+type SessionImprovement struct {
+	SessionID     string
+	ProjectID     int64
+	Proposed      int
+	LastMessageID int64
+	OK            bool
+	Error         string
+	At            time.Time
+}
+
+// SourceSession is one session eligible for the nightly pass: a single-chat
 
 // SourceMessage is one stored message, already reduced to what the analysis
 // needs. Content is raw: plain text for user rows, the blocks JSON for
@@ -36,13 +51,21 @@ type SourceMessage struct {
 // interface so the core package stays free of the database: the plugin
 // implements it, tests use a fake.
 type SessionSource interface {
-	// ListPending returns sessions that still have work, oldest inactive
-	// first, capped at limit. projectID <= 0 means "every project".
+	// ListPending returns sessions that still have work, NEWEST first (the
+	// session archived most recently comes first), capped at limit.
+	// projectID <= 0 means "every project".
+	//
+	// "has work" = never improved, or the last pass failed, or the session got
+	// messages after the one recorded in the ledger. The ledger lives in the
+	// database, so this is one query rather than a scan of per-session files.
 	ListPending(projectID int64, limit int) ([]SourceSession, error)
 	// ReadMessages returns the session's messages in id order. A session that
 	// vanished between listing and reading returns an empty slice, not an
 	// error: being purged mid-pass is normal, not a failure.
 	ReadMessages(sessionID string) ([]SourceMessage, error)
+	// RecordImprovement writes the ledger row for one session: it was improved
+	// (or failed, when OK is false) and this many items were proposed.
+	RecordImprovement(rec SessionImprovement) error
 }
 
 var (

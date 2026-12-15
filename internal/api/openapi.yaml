@@ -13891,6 +13891,20 @@ paths:
           description: 已恢复
         "404":
           description: 这条记忆不存在（或已过保留期被清掉）
+  /api/self-improve/memory/clear-deleted:
+    post:
+      tags: [SelfImprove]
+      summary: 清空「已删除」里的全部记忆
+      description: 不用等保留期，立刻把已删除的记忆全部扔掉（只删已删除的，生效中的不受影响）。面板上的「清空」按钮走的这个。
+      operationId: selfImproveClearDeletedMemory
+      parameters:
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {removed: 清掉的条数}"
   /api/self-improve/deleted-skills:
     get:
       tags: [SelfImprove]
@@ -13930,6 +13944,20 @@ paths:
           description: 已恢复
         "404":
           description: 这个已删除的技能不存在
+  /api/self-improve/deleted-skills/clear:
+    post:
+      tags: [SelfImprove]
+      summary: 清空「已删除」里的全部技能
+      description: 不用等保留期，立刻把已删除的技能全部扔掉（技能目录和它的历史一起）。面板上的「清空」按钮走的这个。
+      operationId: selfImproveClearDeletedSkills
+      parameters:
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {removed: 清掉的个数}"
 
 components:
   securitySchemes:

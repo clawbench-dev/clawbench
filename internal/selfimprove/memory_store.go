@@ -472,6 +472,36 @@ func RestoreMemory(scope Scope, projectID int64, id string, now time.Time) error
 	return ErrMemoryNotFound
 }
 
+// ClearDeletedMemory throws away every deleted entry of one scope, right now,
+// without waiting for the retention window. This is the "清空" button's backend:
+// the user has decided these are not coming back.
+//
+// It only touches entries ALREADY deleted; live entries are never affected.
+func ClearDeletedMemory(scope Scope, projectID int64) (int, error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return 0, err
+	}
+	kept := make([]MemoryEntry, 0, len(list))
+	removed := 0
+	for _, e := range list {
+		if e.ArchivedAt != nil {
+			removed++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if err := saveMemoryLocked(scope, projectID, kept); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
 // PurgeDeletedMemory removes the entries whose retention window has run out,
 // for one scope. This is the only place a memory is really thrown away — a
 // delete only marks the entry and starts the clock.

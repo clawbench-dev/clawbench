@@ -2139,6 +2139,9 @@ export default {
       byUnknown: '已删除',
       restored: '已恢复',
       restore: '恢复',
+      clear: '清空',
+      clearConfirm: '清空「已删除」里的全部条目？不用等保留期，立刻扔掉，之后没法恢复。',
+      cleared: '已清空',
     },
     // 聊天 ActionBar 的「总结经验」失败时按服务端 msgKey 取文案——服务端那句
     // 已经本地化了，但它的中文/英文可能不是这个应用的语言（比如服务端判定

@@ -27,6 +27,7 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/deleted-skills", ServeDeletedSkills)
 	m.Auth("/api/self-improve/deleted-skills/", ServeDeletedSkillsAction)
 	m.Auth("/api/self-improve/memory", ServeMemory)
+	m.Auth("/api/self-improve/memory/clear-deleted", ServeClearDeletedMemory)
 	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
 	m.Auth("/api/self-improve/memory/history/", ServeMemoryHistoryAction)
 	m.Auth("/api/self-improve/memory/", ServeMemoryAction)
@@ -310,6 +311,10 @@ func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/deleted-skills/"), "/")
+	if rest == "clear" {
+		ServeClearDeletedSkills(w, r)
+		return
+	}
 	name, action, hasSlash := strings.Cut(rest, "/")
 	if !hasSlash || action != "restore" || name == "" {
 		writeErr(w, http.StatusNotFound, "接口不存在")
@@ -434,6 +439,48 @@ func writeSkillErr(w http.ResponseWriter, err error) {
 	default:
 		writeErr(w, http.StatusConflict, err.Error())
 	}
+}
+
+// ServeClearDeletedMemory empties the 已删除 section of the memory tab: every
+// deleted entry of both scopes is thrown away at once, without waiting for the
+// retention window. Live entries are never touched.
+//
+//	POST /api/self-improve/memory/clear-deleted
+func ServeClearDeletedMemory(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	removed := 0
+	if n, err := core.ClearDeletedMemory(core.ScopeGlobal, 0); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	} else {
+		removed += n
+	}
+	if pid := projectID(r); pid > 0 {
+		if n, err := core.ClearDeletedMemory(core.ScopeProject, pid); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		} else {
+			removed += n
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
+// ServeClearDeletedSkills empties the 已删除 section of the skill tab.
+//
+//	POST /api/self-improve/deleted-skills/clear
+func ServeClearDeletedSkills(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	removed, err := core.ClearDeletedSkills(projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"removed": removed})
 }
 
 // ServeMemory lists the confirmed memories for the memory tab: global first,

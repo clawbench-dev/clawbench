@@ -220,6 +220,14 @@ export async function restoreDeletedSkill(name: string): Promise<void> {
   await apiPost(withProject(`/api/self-improve/deleted-skills/${encodeURIComponent(name)}/restore`), {})
 }
 
+/**
+ * Empty the 已删除 skill section: every deleted skill is thrown away at once,
+ * without waiting for the retention window.
+ */
+export async function clearDeletedSkills(): Promise<void> {
+  await apiPost(withProject('/api/self-improve/deleted-skills/clear'), {})
+}
+
 export async function fetchVersion(skill: string, versionId: string): Promise<VersionDetail> {
   return apiGet<VersionDetail>(
     withProject(`/api/self-improve/history/${encodeURIComponent(skill)}?version=${encodeURIComponent(versionId)}`),
@@ -274,6 +282,14 @@ export async function deleteMemory(id: string): Promise<void> {
  */
 export async function restoreMemory(id: string): Promise<void> {
   await apiPost(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/restore`), {})
+}
+
+/**
+ * Empty the 已删除 memory section: every deleted entry is thrown away at once,
+ * without waiting for the retention window.
+ */
+export async function clearDeletedMemory(): Promise<void> {
+  await apiPost(withProject('/api/self-improve/memory/clear-deleted'), {})
 }
 
 /**

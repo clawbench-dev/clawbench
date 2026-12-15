@@ -421,6 +421,51 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 	return removed, nil
 }
 
+// ClearDeletedSkills throws away every deleted skill, right now, without waiting
+// for the retention window — the 清空 button's backend on the skill tab.
+//
+// projectID 0 clears only the global set; a project clears the global set plus
+// its own (the deleted skills that project can see).
+func ClearDeletedSkills(projectID int64) (int, error) {
+	root := DeletedSkillsRoot()
+	if root == "" {
+		return 0, nil
+	}
+	scopes := []struct {
+		scope Scope
+		id    int64
+	}{{ScopeGlobal, 0}}
+	if projectID > 0 {
+		scopes = append(scopes, struct {
+			scope Scope
+			id    int64
+		}{ScopeProject, projectID})
+	}
+	removed := 0
+	for _, sc := range scopes {
+		dir := filepath.Join(root, fmt.Sprintf("%s-p%d", sc.scope, sc.id))
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			name := strings.TrimSuffix(e.Name(), ".json")
+			_ = os.RemoveAll(filepath.Join(dir, name))
+			_ = os.RemoveAll(filepath.Join(dir, name+".history"))
+			if os.Remove(filepath.Join(dir, e.Name())) == nil {
+				removed++
+			}
+		}
+	}
+	if removed > 0 {
+		skill.Global().Invalidate()
+	}
+	return removed, nil
+}
+
 // replaceFrontmatterDescription rewrites only the `description:` line of the
 // frontmatter, leaving every other byte of the file alone.
 //

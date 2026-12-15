@@ -2123,6 +2123,9 @@ export default {
       byUnknown: 'Deleted',
       restored: 'Restored',
       restore: 'Restore',
+      clear: 'Clear',
+      clearConfirm: 'Clear everything in the Deleted section? This does not wait for the retention window — it is gone for good.',
+      cleared: 'Cleared',
     },
     // The chat Action Bar's 「总结经验」 maps the server's msgKey to its own
     // copy: the server localizes too, but its Accept-Language may not match the

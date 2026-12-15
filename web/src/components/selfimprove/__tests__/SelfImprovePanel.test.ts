@@ -48,6 +48,8 @@ const updateSkill = vi.fn()
 const deleteSkill = vi.fn().mockResolvedValue(undefined)
 const restoreMemory = vi.fn().mockResolvedValue(undefined)
 const restoreDeletedSkill = vi.fn().mockResolvedValue(undefined)
+const clearDeletedMemory = vi.fn().mockResolvedValue(undefined)
+const clearDeletedSkills = vi.fn().mockResolvedValue(undefined)
 
 // Every value the mock factories read is created through `vi.hoisted`: factories
 // are hoisted above the imports, so a plain top-level `const` would still be in
@@ -93,6 +95,8 @@ vi.mock('@/plugins/selfimprove/store', () => {
     fetchDeletedSkills: () => Promise.resolve(deletedSkills.value),
     restoreMemory: (...args: unknown[]) => restoreMemory(...args),
     restoreDeletedSkill: (...args: unknown[]) => restoreDeletedSkill(...args),
+    clearDeletedMemory: (...args: unknown[]) => clearDeletedMemory(...args),
+    clearDeletedSkills: (...args: unknown[]) => clearDeletedSkills(...args),
     updateSkill: (...a: unknown[]) => updateSkill(...a),
     deleteSkill: (...a: unknown[]) => deleteSkill(...a),
     runNow: (...args: unknown[]) => runNow(...args),
@@ -253,6 +257,44 @@ describe('SelfImprovePanel', () => {
     await w.find('[data-deleted-id="w1"] [data-action="restore-memory"]').trigger('click')
     await flushPromises()
     expect(restoreMemory).toHaveBeenCalledWith('w1')
+  })
+
+  it('清空已删除的记忆：先二次确认，再调 clearDeletedMemory', async () => {
+    memories.value = [
+      mem({ id: 'w1', status: 'deleted', archived_at: '2026-12-18T00:00:00Z', deleted_by: 'ai' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    // 点「清空」→ 先弹确认；拒绝的话什么都不做
+    confirm.mockResolvedValueOnce(false)
+    await w.find('[data-action="clear-deleted-memory"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(clearDeletedMemory).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce(true)
+    await w.find('[data-action="clear-deleted-memory"]').trigger('click')
+    await flushPromises()
+    expect(clearDeletedMemory).toHaveBeenCalled()
+  })
+
+  it('清空已删除的技能：先二次确认，再调 clearDeletedSkills', async () => {
+    deletedSkills.value = [{
+      name: 'old-skill', scope: 'project', projectId: 1,
+      deletedAt: '2026-12-18T00:00:00Z', deletedBy: 'user', description: '旧做法',
+    }]
+    skills.value = []
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+
+    confirm.mockResolvedValueOnce(true)
+    await w.find('[data-action="clear-deleted-skill"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(clearDeletedSkills).toHaveBeenCalled()
   })
 
   it('已删除的技能也进「已删除」区，可以恢复', async () => {

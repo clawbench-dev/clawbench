@@ -1467,6 +1467,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.BtwQuestionsDDL); err != nil {
 		return fmt.Errorf("failed to create btw_questions table: %w", err)
 	}
+	// Self-improve: which sessions have been improved, and how many items each
+	// produced. Kept in the database (not a file per session) so the nightly
+	// pass can ask for "the sessions not improved yet" in one query.
+	if _, err := store.WriteExec(dbschema.SelfImproveSessionLedgerDDL); err != nil {
+		return fmt.Errorf("failed to create self_improve_sessions table: %w", err)
+	}
 	// Terminal command history. Defined in terminal_history.go as a constant so
 	// tests share one source of truth for the schema.
 	if _, err := store.WriteExec(dbschema.TerminalHistoryDDL); err != nil {
