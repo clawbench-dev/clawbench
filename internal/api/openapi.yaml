@@ -3457,6 +3457,19 @@ paths:
         "502":
           description: 摘要模型调用失败
 
+  /api/ai/translate/langs:
+    get:
+      tags: [Chat]
+      summary: 翻译支持的目标语言
+      description: |
+        返回翻译接口接受的全部目标语言（代码 + 英文语言名）。清单只有
+        `internal/texttrans` 一个来源，前端不再自己维护一份；划词工具条用它回答
+        「原文已经是界面语言时，要翻成哪些语言」。
+      operationId: translateLangs
+      responses:
+        "200":
+          description: 语言清单（langs：{code, label} 数组）
+
   /api/ai/translate/fragments:
     post:
       tags: [Chat]

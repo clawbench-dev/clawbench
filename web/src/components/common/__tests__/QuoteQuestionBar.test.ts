@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import QuoteQuestionBar from '../QuoteQuestionBar.vue'
 import { useVisualViewportInset } from '@/composables/useVisualViewportInset'
 
@@ -16,15 +16,24 @@ vi.mock('@/utils/clipboard.ts', () => ({
   copyText: vi.fn().mockResolvedValue(true),
 }))
 
-// The translate action calls the server's text endpoint; the toast reports the
-// failure. Both are mocked so the tests drive the states directly.
+// The translate action calls the server's text endpoint (and the language list
+// it resolves targets from); the toast reports the failure. All are mocked so
+// the tests drive the states directly.
 const mockApiPost = vi.fn()
+const mockApiGet = vi.fn()
 const mockToastShow = vi.fn()
 vi.mock('@/utils/api', () => ({
   apiPost: (...args: unknown[]) => mockApiPost(...args),
+  apiGet: (...args: unknown[]) => mockApiGet(...args),
 }))
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
+}))
+
+/** The list the server exposes — a subset is enough for these tests. */
+const SERVER_LANGS = ['zh', 'en', 'ja', 'ko'].map((code) => ({
+  code,
+  label: { zh: 'Simplified Chinese', en: 'English', ja: 'Japanese', ko: 'Korean' }[code],
 }))
 
 // jsdom resolves var() as the authored string; the locale source is imported by
@@ -330,52 +339,85 @@ describe('QuoteQuestionBar', () => {
 
       beforeEach(() => {
         mockApiPost.mockReset()
+        mockApiGet.mockReset()
         mockToastShow.mockReset()
+        mockApiGet.mockResolvedValue({ langs: SERVER_LANGS })
+        mockApiPost.mockResolvedValue({ translation: { text: '译文' } })
       })
 
-      it('translates the selection into the interface language', async () => {
-        mockApiPost.mockResolvedValue({ translation: { text: '主分支上构建失败' } })
-        const wrapper = mountBar({ quoteData: QUOTE })
+      it('translates into the interface language when the text is in another one', async () => {
+        // Chinese selection, English UI ⇒ one request into English.
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
 
         await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
-        await wrapper.vm.$nextTick()
+        await flushPromises()
 
-        // The target is the UI's own language — the user is demonstrably reading
-        // it right now, so no language picker is offered.
+        expect(mockApiPost).toHaveBeenCalledTimes(1)
         expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
-          text: 'build failed on main',
+          text: '主分支上构建失败',
           targetLang: 'en',
         }, expect.objectContaining({ timeoutMs: expect.any(Number) }))
         // The result lands in the bar itself, beside the words it came from.
-        const panel = wrapper.find('.qq-translation')
-        expect(panel.exists()).toBe(true)
-        expect(panel.text()).toContain('主分支上构建失败')
+        expect(wrapper.find('.qq-translation').exists()).toBe(true)
+      })
+
+      it('translates into every OTHER supported language when the text is already the UI language', async () => {
+        // English selection in an English UI: translating into English would
+        // hand the same words back, so it becomes one request per other language.
+        const wrapper = mountBar({ quoteData: QUOTE })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
+
+        const targets = mockApiPost.mock.calls.map(
+          (call: unknown[]) => (call[1] as { targetLang: string }).targetLang,
+        )
+        expect(targets.sort()).toEqual(['ja', 'ko', 'zh'])
+        expect(targets).not.toContain('en')
+        // One chip per language, so a reader can pick which one they meant.
+        expect(wrapper.findAll('.qq-translation-lang')).toHaveLength(3)
       })
 
       it('does not send an empty or absent selection', async () => {
         const wrapper = mountBar({ quoteData: { ...QUOTE, text: '' } })
         await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
 
         expect(mockApiPost).not.toHaveBeenCalled()
       })
 
-      it('shows the failure instead of an empty panel when the request fails', async () => {
-        mockApiPost.mockRejectedValue(new Error('no summary model'))
-        const wrapper = mountBar({ quoteData: QUOTE })
+      it('still translates when the language list cannot be read', async () => {
+        // A failed list lookup must not break the feature: it falls back to the
+        // interface language, which is the behaviour before this change.
+        mockApiGet.mockRejectedValue(new Error('offline'))
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
 
         await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
-        await wrapper.vm.$nextTick()
+        await flushPromises()
+
+        expect(mockApiPost).toHaveBeenCalledTimes(1)
+        expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
+          text: '主分支上构建失败',
+          targetLang: 'en',
+        }, expect.objectContaining({ timeoutMs: expect.any(Number) }))
+      })
+
+      it('shows the failure instead of an empty panel when the request fails', async () => {
+        mockApiPost.mockRejectedValue(new Error('no summary model'))
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await flushPromises()
 
         expect(mockToastShow).toHaveBeenCalled()
         expect(wrapper.find('.qq-translation').exists()).toBe(false)
       })
 
       it('drops the result when the selection changes', async () => {
-        mockApiPost.mockResolvedValue({ translation: { text: '主分支上构建失败' } })
-        const wrapper = mountBar({ quoteData: QUOTE })
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '主分支上构建失败' } })
 
         await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
-        await wrapper.vm.$nextTick()
+        await flushPromises()
         expect(wrapper.find('.qq-translation').exists()).toBe(true)
 
         // A new selection must not keep showing the previous one's translation.

@@ -89,12 +89,27 @@
         <!-- Translation result. Sits UNDER the actions, in the toolbar's own
              width: the bar is `max-content` and anchored, so a long translation
              must be allowed to wrap/scroll instead of stretching the bar across
-             the viewport (see .qq-translation-text). -->
-        <div v-if="translationText" class="qq-translation" @pointerdown="onRowPointerDown">
-          <span class="qq-translation-lang">{{ translationLangLabel }}</span>
-          <div class="qq-translation-text">{{ translationText }}</div>
+             the viewport (see .qq-translation-text).
+
+             When the selection was already in the interface language the reply
+             carries EVERY other supported language, so the panel gets a row of
+             language chips and shows one at a time — seven stacked paragraphs
+             would bury the selection this bar is attached to. -->
+        <div v-if="hasTranslation" class="qq-translation" @pointerdown="onRowPointerDown">
+          <div v-if="translations.length > 1" class="qq-translation-langs">
+            <button
+              v-for="tr in translations"
+              :key="tr.code"
+              type="button"
+              class="qq-translation-lang"
+              :class="{ 'is-active': tr.code === activeLang }"
+              @click.stop="activeLang = tr.code"
+            >{{ tr.label }}</button>
+          </div>
+          <span v-else class="qq-translation-lang">{{ translations[0].label }}</span>
+          <div class="qq-translation-text">{{ activeTranslation?.text || '' }}</div>
           <CopyButton
-            :text="translationText"
+            :text="activeTranslation?.text || ''"
             class="qq-translation-copy"
             :title-key="'common.copy'"
           />
@@ -232,9 +247,10 @@ import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
 import { useChosenTarget, chooseTarget, clearChosenTarget } from '@/composables/useConversationTarget'
-import { apiPost } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { translationTargets } from '@/utils/textLanguage'
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -553,16 +569,58 @@ function onCopyAction() {
 
 // ── Translation of the selection ──────────────────────────────
 //
-// The target is the interface's own language. That is the one language the
-// user is demonstrably reading right now, which makes it the only sensible
-// default and means no picker is needed. `SUPPORTED_LOCALES` is the source
-// because the server only accepts those codes (texttrans.SupportedLangs).
+// Normally the target is the interface's own language — the one the user is
+// demonstrably reading right now. But when the SELECTION is already in that
+// language, translating into it would hand the same words back, so it becomes a
+// request for the other supported languages instead (see translationTargets).
+//
+// The supported list comes from the server rather than SUPPORTED_LOCALES: the
+// interface ships two languages while the translator accepts eight, and "the
+// other ones" has to mean what the server can actually produce.
 const translating = ref(false)
-const translationText = ref('')
-const translationLangLabel = computed(() => {
-  const code = String(locale.value || '')
-  return SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
-})
+/** code → translation, in the order the languages were resolved. */
+const translations = ref([])
+/** Which of the translations the panel is showing. */
+const activeLang = ref('')
+
+/** Human label for a language code, preferring the server's own label. */
+const langLabelOf = (code) =>
+  serverLangs.value.find((l) => l.code === code)?.label
+  ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label
+  ?? code
+
+/** What the panel currently shows: only after a translation has produced text. */
+const hasTranslation = computed(() => translations.value.length > 0)
+const activeTranslation = computed(
+  () => translations.value.find((tr) => tr.code === activeLang.value) ?? translations.value[0] ?? null,
+)
+
+/**
+ * The languages the server accepts, cached for the session.
+ *
+ * Loaded lazily on the first translate click — nothing else in the app needs
+ * the list, and a failed read must not break translation: it falls back to the
+ * interface language alone, which is the old behaviour.
+ */
+const serverLangs = ref([])
+let langsPromise = null
+
+function loadServerLangs() {
+  if (serverLangs.value.length) return Promise.resolve(serverLangs.value)
+  if (!langsPromise) {
+    langsPromise = apiGet('/api/ai/translate/langs')
+      .then((res) => {
+        const langs = Array.isArray(res?.langs) ? res.langs : []
+        if (langs.length) serverLangs.value = langs
+        return langs
+      })
+      .catch((e) => {
+        appLog.w('QuoteQuestionBar', 'load translate langs failed', e)
+        return []
+      })
+  }
+  return langsPromise
+}
 
 async function onTranslateClick() {
   const text = props.quoteData?.text || ''
@@ -570,14 +628,31 @@ async function onTranslateClick() {
   // The result belongs to THIS selection: a stale one from the previous
   // selection must go the moment a new request starts, otherwise the panel
   // shows the old translation while the new one is still in flight.
-  translationText.value = ''
+  translations.value = []
+  activeLang.value = ''
   translating.value = true
   try {
-    const res = await apiPost('/api/ai/translate', {
-      text,
-      targetLang: String(locale.value || 'zh'),
-    }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
-    translationText.value = res?.translation?.text || ''
+    const langs = await loadServerLangs()
+    const supported = langs.map((l) => l.code)
+    // Without the server's list we can still do the original thing: translate
+    // into the interface language.
+    const targets = supported.length
+      ? translationTargets(text, String(locale.value || 'zh'), supported)
+      : [String(locale.value || 'zh')]
+    if (!targets.length) return
+
+    // One call per target, in parallel: the server caches per (text, language),
+    // so a language that was already translated answers instantly.
+    const results = await Promise.all(
+      targets.map(async (code) => {
+        const res = await apiPost('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+        return { code, label: langLabelOf(code), text: String(res?.translation?.text || '') }
+      }),
+    )
+    const usable = results.filter((r) => r.text)
+    if (!usable.length) throw new Error(t('quoteBar.translateFailed'))
+    translations.value = usable
+    activeLang.value = usable[0].code
   } catch (e) {
     appLog.w('QuoteQuestionBar', 'translate failed', e)
     const message = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
@@ -590,7 +665,8 @@ async function onTranslateClick() {
 // A new selection (or hiding the bar) must not show the previous selection's
 // translation — the toolbar describes whichever words are selected NOW.
 watch(() => [props.quoteData?.text, props.visible], () => {
-  translationText.value = ''
+  translations.value = []
+  activeLang.value = ''
   translating.value = false
 })
 
@@ -936,6 +1012,43 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 .qq-translation-lang {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+
+/* Language chips: one per language when the reply carries several. Same sharp
+   scale as the toolbar's actions (@ --radius-xs, no pill), and they wrap — the
+   panel is 280px wide and seven labels do not fit on one line. */
+.qq-translation-langs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  width: 100%;
+}
+
+button.qq-translation-lang {
+  padding: 0 var(--space-2);
+  height: calc(20 * var(--dp));
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  transition: color var(--duration-base), background var(--duration-base);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+button.qq-translation-lang.is-active {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+@media (hover: hover) {
+  button.qq-translation-lang:hover {
+    color: var(--text-secondary);
+  }
 }
 
 .qq-translation-text {

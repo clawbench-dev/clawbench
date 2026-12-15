@@ -470,6 +470,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/ai/queue/reorder", QueueReorderHandler)
 	register("/api/ai/scheduled", ScheduledMessageHandler)
 	register("/api/ai/translate", ServeTranslate)
+	register("/api/ai/translate/langs", ServeTranslateLangs)
 	register("/api/ai/translate/fragments", ServeTranslateFragments)
 	register("/api/ai/translate/html-preview", ServeTranslateHTMLPreview)
 	register("/api/ai/session/update", ServeAISessionUpdate)

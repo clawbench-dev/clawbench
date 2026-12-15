@@ -95,7 +95,7 @@ ProjectHasRunningSessions: the project has running sessions; stop them before de
 ProjectRenameHasRunningSessions: the project has running sessions; stop them before changing its path
 CannotDeleteCurrentProject: cannot delete the project currently open
 ShareNotFound: share not found
-SummaryModelNotConfigured: AI summary model is not configured
+SummaryModelNotConfigured: The helper model is not configured
 BtwQuestionRequired: a question is required after /btw
 BtwFailed: failed to answer the side question
 NoUserMessagesToSummarize: no user messages to summarize
@@ -640,12 +640,12 @@ MailAttachmentTooLarge: An attachment cannot exceed {{.MaxMB}} MB
 MailUnsupportedAddress: The part of the address before @ contains non-ASCII characters and this mail server cannot carry that, so the message cannot be sent
 MailSyncBusy: This mailbox is already syncing
 MailTranslateBadLang: That target language is not supported
-MailTranslateNoModel: No summary model is configured yet — set one up in Settings
+MailTranslateNoModel: No helper model is configured yet — set one up in Settings
 MailTranslateNoBody: This message has no body to translate
 MailTranslateTooLong: This message is too large to translate
 MailTranslateFailed: Translation failed. Try again in a moment.
 TranslateBadLang: That target language is not supported
-TranslateNoModel: No summary model is configured yet — set one up in Settings
+TranslateNoModel: No helper model is configured yet — set one up in Settings
 TranslateEmptyText: There is nothing to translate
 TranslateTooLong: The content is too large to translate
 TranslateFailed: Translation failed. Try again in a moment.

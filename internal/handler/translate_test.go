@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/texttrans"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,30 @@ func TestServeTranslate_Validation(t *testing.T) {
 			map[string]any{"text": "hello", "targetLang": "zh"}))
 	handlertest.AssertStatus(t, w, http.StatusBadRequest)
 	assert.Contains(t, w.Body.String(), "TranslateNoModel")
+}
+
+func TestServeTranslateLangs(t *testing.T) {
+	// GET only: the list is a fixed part of the translation contract, not a
+	// lookup that takes parameters.
+	w := handlertest.Call(ServeTranslateLangs,
+		handlertest.NewRequest(t, http.MethodPost, "/api/ai/translate/langs", nil))
+	handlertest.AssertStatus(t, w, http.StatusMethodNotAllowed)
+
+	w = handlertest.Call(ServeTranslateLangs,
+		handlertest.NewRequest(t, http.MethodGet, "/api/ai/translate/langs", nil))
+	handlertest.AssertStatus(t, w, http.StatusOK)
+
+	// The list the selection toolbar turns into "translate into the other
+	// supported ones" — it must match what the translate endpoint accepts, or
+	// the UI would offer a language the server rejects.
+	body := w.Body.String()
+	assert.Contains(t, body, `"code":"zh"`)
+	assert.Contains(t, body, `"code":"en"`)
+	assert.Contains(t, body, `"code":"ja"`)
+	assert.Contains(t, body, `"label":"Simplified Chinese"`)
+	for _, code := range texttrans.SupportedLangs() {
+		assert.Contains(t, body, `"code":"`+code+`"`)
+	}
 }
 
 func TestServeTranslateFragments_Validation(t *testing.T) {

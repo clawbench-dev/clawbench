@@ -13,6 +13,26 @@ import (
 	"clawbench/internal/texttrans"
 )
 
+// ServeTranslateLangs handles GET /api/ai/translate/langs: the languages a
+// translation can land in.
+//
+// The list lives in one place on the server (texttrans.SupportedLangs), so the
+// frontend does not have to keep a second copy in sync. The selection toolbar
+// needs it because "already in the interface language → translate into the
+// other supported ones" has to know what "the other ones" are, and the interface
+// itself only ships two of them.
+func ServeTranslateLangs(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	langs := make([]map[string]string, 0, len(texttrans.SupportedLangs()))
+	for _, code := range texttrans.SupportedLangs() {
+		name, _ := texttrans.LangName(code)
+		langs = append(langs, map[string]string{"code": code, "label": name})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"langs": langs})
+}
+
 // ServeTranslate handles POST /api/ai/translate: translate a piece of text
 // (an issue/PR body or comment) with the shared summary model.
 //
