@@ -1020,16 +1020,28 @@ func ServeFileBatchExists(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		} else {
-			// Relative path — resolve against project root
-			var ok bool
+			// Relative path — resolve against project root. A path inside an
+			// archive has no stat entry, so the normal resolver rejects it;
+			// answer those from the archive listing instead.
 			absPath, ok = resolveReadPath(baseAbs, p)
 			if !ok {
+				if kind, isVirtual := virtualPathKind(baseAbs, filepath.Join(baseAbs, filepath.FromSlash(p))); isVirtual {
+					results[p] = kind
+					continue
+				}
 				results[p] = "none"
 				continue
 			}
 		}
 		info, err := os.Stat(absPath)
 		if err != nil {
+			// A path inside an archive has no os.Stat entry: answer from the
+			// archive listing instead, so "open containing folder" and the
+			// annotation chips keep working for archive entries.
+			if kind, ok := virtualPathKind(baseAbs, absPath); ok {
+				results[p] = kind
+				continue
+			}
 			results[p] = "none"
 		} else if info.IsDir() {
 			results[p] = "dir"
@@ -1142,12 +1154,32 @@ func batchBase64ProcessOne(p, baseAbs string, maxFileSize, totalBase64, maxTotal
 		return nil, &batchBase64Skip{Path: p, Reason: "not an image file"}, 0
 	}
 
+	// An image inside an archive has no file on disk: read the entry's bytes
+	// straight from the archive so "export HTML" can inline it like any other.
+	// Checked BEFORE the on-disk resolver, which rejects the path outright
+	// (there is no such file to validate).
+	if archiveAbs, inner, isVirtual := resolveProjectVirtualArchive(baseAbs, p); isVirtual && inner != "" {
+		entry, readErr := readVirtualArchiveFile(archiveAbs, inner, int64(maxFileSize))
+		if readErr != nil {
+			reason := "read error"
+			if errors.Is(readErr, errVirtualTooLarge) {
+				reason = "exceeds 2MB limit"
+			} else if errors.Is(readErr, filex.ErrArchiveEntryNotFound) {
+				reason = "file not found"
+			}
+			return nil, &batchBase64Skip{Path: p, Reason: reason}, 0
+		}
+		return batchBase64ResultFor(p, ext, entry, maxFileSize, totalBase64, maxTotalBase64)
+	}
+
 	absPath, ok := batchBase64ResolvePath(p, baseAbs)
 	if !ok {
 		return nil, &batchBase64Skip{Path: p, Reason: "access denied"}, 0
 	}
 
-	data, err := os.ReadFile(absPath)
+	var data []byte
+	var err error
+	data, err = os.ReadFile(absPath)
 	if err != nil {
 		reason := "read error"
 		if errors.Is(err, os.ErrNotExist) {
@@ -1155,21 +1187,23 @@ func batchBase64ProcessOne(p, baseAbs string, maxFileSize, totalBase64, maxTotal
 		}
 		return nil, &batchBase64Skip{Path: p, Reason: reason}, 0
 	}
+	return batchBase64ResultFor(p, ext, data, maxFileSize, totalBase64, maxTotalBase64)
+}
 
+// batchBase64ResultFor encodes already-read image bytes under the same limits
+// the on-disk branch applies, so an archive entry and a real file behave alike.
+func batchBase64ResultFor(p, ext string, data []byte, maxFileSize, totalBase64, maxTotalBase64 int) (*batchBase64Result, *batchBase64Skip, int) {
 	if len(data) > maxFileSize {
 		return nil, &batchBase64Skip{Path: p, Reason: "exceeds 2MB limit"}, 0
 	}
-
 	encodedSize := base64.StdEncoding.EncodedLen(len(data))
 	if totalBase64+encodedSize > maxTotalBase64 {
 		return nil, &batchBase64Skip{Path: p, Reason: "total size exceeded"}, 0
 	}
-
 	mime := mimeTypes[ext]
 	if mime == "" {
 		mime = mimeOctetStream
 	}
-
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return &batchBase64Result{Mime: mime, Data: b64}, nil, len(b64)
 }

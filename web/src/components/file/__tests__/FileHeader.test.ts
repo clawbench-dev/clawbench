@@ -218,23 +218,45 @@ describe('FileHeader', () => {
     mockOpenLightbox.mockClear()
   })
 
-  it('hides write/mutation actions for files inside an archive but keeps translate', async () => {
+  it('hides only what an archive entry cannot do, keeps the rest', async () => {
     const wrapper = mountHeader({
       file: { name: 'readme.md', path: 'bundle.zip/docs/readme.md', content: '# hi' },
       canTranslate: true,
     })
     const ids = renderedToolbarIds(wrapper)
+    // Modifying is the one thing an archive entry cannot do.
     expect(ids).not.toContain('edit')
-    expect(ids).not.toContain('attach')
-    expect(ids).not.toContain('sendByMail')
+    expect(ids).not.toContain('wysiwygEdit')
+    // Everything that acts on the entry's own bytes stays available.
     expect(ids).toContain('translate')
     expect(ids).toContain('download')
+    expect(ids).toContain('attach')
+    expect(ids).toContain('sendByMail')
 
     const vm = wrapper.vm as any
-    for (const hidden of ['gitHistory', 'shareLink', 'exportHtml', 'setAsBackground', 'delete']) {
-      expect(vm.$.setupState.permanentMenuIds).not.toContain(hidden)
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('delete')
+    for (const kept of ['details', 'openDirectory']) {
+      expect(vm.$.setupState.permanentMenuIds).toContain(kept)
     }
-    expect(vm.$.setupState.permanentMenuIds).toContain('openDirectory')
+    // 「以文本打开」只在二进制文件上出现，同样不能因为来自压缩包就消失。
+    const binary = mountHeader({
+      file: { name: 'data.bin', path: 'bundle.zip/data.bin', content: null, isBinary: true },
+    })
+    expect((binary.vm as any).$.setupState.permanentMenuIds).toContain('openAsText')
+    // 这两条要一个真实磁盘路径（git 只认路径，公开分享会 stat 目标），
+    // 包内文件给不出来，所以按「条件不允许」隐藏。
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('gitHistory')
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('shareLink')
+    // 这两条只在对应文件类型下出现：同样要保留，不能因为来自压缩包就消失。
+    const rendered = mountHeader({
+      file: { name: 'readme.md', path: 'bundle.zip/docs/readme.md', content: '# hi' },
+      viewMode: 'rendered',
+    })
+    expect((rendered.vm as any).$.setupState.permanentMenuIds).toContain('exportHtml')
+    const image = mountHeader({
+      file: { name: 'dot.png', path: 'bundle.zip/images/dot.png', content: '' },
+    })
+    expect((image.vm as any).$.setupState.permanentMenuIds).toContain('setAsBackground')
     const items = await openMenuItems(wrapper)
     const labels = items.map(i => i.text()).join('|')
     expect(labels).not.toContain('Delete')

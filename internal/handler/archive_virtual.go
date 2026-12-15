@@ -332,6 +332,43 @@ func readVirtualArchiveFile(archiveAbs, inner string, maxBytes int64) ([]byte, e
 	return data, nil
 }
 
+// virtualPathKind answers the "file"/"dir"/"none" question for a path that
+// lives inside an archive (os.Stat cannot: the archive is a file, so every
+// path below it is virtual). The archive itself must stay under baseAbs.
+func virtualPathKind(baseAbs, absPath string) (kind string, ok bool) {
+	archiveAbs, inner, isVirtual := splitVirtualArchivePath(absPath)
+	if !isVirtual {
+		return "", false
+	}
+	if baseAbs != "" && !isPathUnderBase(archiveAbs, baseAbs) {
+		return "", false
+	}
+	if inner == "" {
+		// The archive file itself exists on disk; its stat is the caller's job.
+		return "", false
+	}
+	listing, err := filex.ListArchiveAll(archiveAbs, maxArchiveDirEntries)
+	if err != nil {
+		return "", false
+	}
+	want := normalizeVirtualEntryName(inner)
+	for _, e := range listing.Entries {
+		name := normalizeVirtualEntryName(e.Name)
+		if name == want {
+			if e.IsDir {
+				return "dir", true
+			}
+			return "file", true
+		}
+		if strings.HasPrefix(name, want+"/") {
+			// No explicit directory entry (common in zips built without one),
+			// but files live under it — it is a directory either way.
+			return "dir", true
+		}
+	}
+	return "none", true
+}
+
 // writeArchiveVirtualDirError maps archive-directory errors to responses.
 func writeArchiveVirtualDirError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

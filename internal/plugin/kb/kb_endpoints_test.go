@@ -1,17 +1,20 @@
 package kb
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 
 	"clawbench/internal/kb"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -211,4 +214,47 @@ func multipartFile(t *testing.T, name, body, collectionField string) (*bytes.Buf
 	require.NoError(t, err)
 	require.NoError(t, mw.Close())
 	return &buf, mw.FormDataContentType()
+}
+
+// A file inside an archive is not on disk, so adding it by path used to fail
+// with "read file: no such file". The handler now reads the entry through the
+// same upload path, so it lands in the collection like any other document.
+func TestServeKBDocuments_AddsArchiveEntry(t *testing.T) {
+	env := setupKBHandlerTest(t)
+	col, err := kb.CreateCollection("库", "", kb.ScopeGlobal, 0)
+	require.NoError(t, err)
+
+	zipPath := filepath.Join(env.ProjectDir, "bundle.zip")
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("docs/policy.txt")
+	require.NoError(t, err)
+	_, err = w.Write([]byte("报销流程：先提交申请。"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	req := newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+		"collection_id": col.ID,
+		"path":          "bundle.zip/docs/policy.txt",
+	})
+	withProjectCookie(req, env.ProjectDir)
+	resp := callHandler(ServeKBDocuments, req)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+
+	var doc struct {
+		Title string `json:"title"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &doc))
+	assert.Equal(t, "policy.txt", doc.Title)
+
+	// A missing entry is a 404 rather than a generic read failure.
+	req = newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+		"collection_id": col.ID,
+		"path":          "bundle.zip/docs/nope.txt",
+	})
+	withProjectCookie(req, env.ProjectDir)
+	resp = callHandler(ServeKBDocuments, req)
+	assert.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
 }

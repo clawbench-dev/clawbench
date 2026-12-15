@@ -29,7 +29,7 @@
 
     <!-- Region 1: File name -->
     <div class="file-name-wrap">
-      <span class="file-path-hint" :class="{ 'file-path-draggable': isWideScreen && !isUntitled && !isReadOnlyArchiveEntry }" :draggable="isWideScreen && !isUntitled && !isReadOnlyArchiveEntry" @click="$emit('showDetails')" @dragstart="handleFileNameDragStart" @dragend="handleFileNameDragEnd" :title="displayName">{{ displayName }}</span>
+      <span class="file-path-hint" :class="{ 'file-path-draggable': isWideScreen && !isUntitled }" :draggable="isWideScreen && !isUntitled" @click="$emit('showDetails')" @dragstart="handleFileNameDragStart" @dragend="handleFileNameDragEnd" :title="displayName">{{ displayName }}</span>
       <!-- The viewer can open any path a chat annotation names, including files
            outside the project; without this the header looks identical to a
            project file and the user has no cue where the file came from. -->
@@ -82,7 +82,7 @@
         <LoadingIndicator v-if="translateBusy" size="sm" inline />
         <Languages v-else :size="14" />
       </button>
-      <button v-if="!isUntitled && !isReadOnlyArchiveEntry" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
+      <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
         <MessageSquare :size="14" />
       </button>
 
@@ -91,7 +91,7 @@
            in the More menu — it is an action on the open file, the same class
            of thing as 引用对话 next to it; ActionBar folds it away on its own
            when the header runs out of room. -->
-      <button v-if="!isUntitled && !editing && mailEnabled && !isReadOnlyArchiveEntry" data-toolbar-id="sendByMail" class="file-header-btn" @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
+      <button v-if="!isUntitled && !editing && mailEnabled" data-toolbar-id="sendByMail" class="file-header-btn" @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
         <Mail :size="14" />
       </button>
 
@@ -183,7 +183,7 @@
           {{ t('file.header.stickyScroll') }}
           <span v-if="stickyScroll" class="wrap-check">✓</span>
         </button>
-        <button v-if="isAppMode && !isUntitled && !isReadOnlyArchiveEntry" class="ab-menu-item" @click="handleShareExternal">
+        <button v-if="isAppMode && !isUntitled" class="ab-menu-item" @click="handleShareExternal">
           <Share2 :size="14" />
           {{ t('file.header.shareExternal') }}
         </button>
@@ -301,7 +301,12 @@ const isExternalFile = computed(() => isAbsolutePath(props.file?.path || ''))
  * offered as a button that would fail.
  */
 const isUntitled = computed(() => !!props.file?.untitled)
-/** Files inside an archive are read-only previews: hide disk-mutating actions. */
+/**
+ * A file inside an archive is a read-only preview: it has no path of its own on
+ * disk, so anything that would write to it (edit, save, delete) is hidden.
+ * Everything else — download, quote in chat, mail, translate, share-external —
+ * acts on the entry's bytes and stays available.
+ */
 const isReadOnlyArchiveEntry = computed(() => isInsideArchive(props.file?.path || ''))
 
 /** Header label: the real filename, or the localized placeholder until saved. */
@@ -459,16 +464,20 @@ const permanentMenuIds = computed(() => {
   if (!isUntitled.value) {
     ids.push('details')
     ids.push('openDirectory')
+    // These two need a real file on disk: git tracks paths, and the public
+    // share reader stats the target. A path inside an archive has neither, so
+    // the entries could only fail. Everything else here works on the entry's
+    // own bytes and stays available.
     if (!isReadOnlyArchiveEntry.value) {
       ids.push('gitHistory')
       if (!props.editing) ids.push('shareLink')
     }
     if (props.file?.isBinary) ids.push('openAsText')
-    if (!isReadOnlyArchiveEntry.value && isMarkdown.value && effectiveViewMode.value === 'rendered') ids.push('exportHtml')
+    if (isMarkdown.value && effectiveViewMode.value === 'rendered') ids.push('exportHtml')
     // drawio keeps the export entry visible: the editor's own menu is disabled
     // in embed mode, so this is the only way to get a PNG/SVG/XML out.
     if (props.file?.isDrawio) ids.push('exportDrawio')
-    if (!isReadOnlyArchiveEntry.value && isWallpaperSource.value) ids.push('setAsBackground')
+    if (isWallpaperSource.value) ids.push('setAsBackground')
   }
   if (hasTextContent.value && !isMediaFile.value && !isMarkdownRendered.value) {
     ids.push('wordWrap')

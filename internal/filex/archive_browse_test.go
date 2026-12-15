@@ -523,3 +523,27 @@ func TestSplitVirtualArchivePath(t *testing.T) {
 	_, _, ok = SplitVirtualArchivePath(filepath.Join(dir, "plain.txt"))
 	assert.False(t, ok)
 }
+
+func TestMaterializeArchiveEntry(t *testing.T) {
+	archive := makeZipFile(t, map[string]string{
+		"docs/readme.md": "# hello",
+		"empty.txt":      "",
+	})
+
+	out, err := MaterializeArchiveEntry(archive, "docs/readme.md", t.TempDir(), 1<<20)
+	require.NoError(t, err)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "# hello", string(data))
+	// The entry keeps its own filename so a consumer that derives a display
+	// name from the path (mail attachments) still shows the right name.
+	assert.Equal(t, "readme.md", filepath.Base(out))
+
+	// An entry over the cap is refused rather than truncated.
+	_, err = MaterializeArchiveEntry(archive, "docs/readme.md", t.TempDir(), 3)
+	assert.ErrorIs(t, err, ErrArchiveExtractLimit)
+
+	// A missing entry reports the archive's own "not found".
+	_, err = MaterializeArchiveEntry(archive, "docs/nope.md", t.TempDir(), 1<<20)
+	assert.ErrorIs(t, err, ErrArchiveEntryNotFound)
+}

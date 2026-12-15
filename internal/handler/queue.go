@@ -516,8 +516,13 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
-			return nil, false
+			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
+			if !isVirtual || kind == "none" {
+				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
+				return nil, false
+			}
+			validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: kind == "dir"})
+			continue
 		}
 		validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: info.IsDir()})
 	}
@@ -558,8 +563,18 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
-			return nil, false
+			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
+			if !isVirtual || kind == "none" {
+				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
+				return nil, false
+			}
+			validated = append(validated, model.FileEntry{
+				Path:      fAbsPath,
+				IsDir:     kind == "dir",
+				StartLine: fEntry.StartLine,
+				EndLine:   fEntry.EndLine,
+			})
+			continue
 		}
 		validated = append(validated, model.FileEntry{
 			Path:      fAbsPath,

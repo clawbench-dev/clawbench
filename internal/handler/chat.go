@@ -387,8 +387,19 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
-			return
+			// A path inside an archive has no stat entry: take the entry's kind
+			// from the archive listing so attaching one still works.
+			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
+			if !isVirtual || kind == "none" {
+				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
+				return
+			}
+			if kind == "dir" {
+				validatedDirPaths = append(validatedDirPaths, fAbsPath)
+			} else {
+				validatedFilePaths = append(validatedFilePaths, fAbsPath)
+			}
+			continue
 		}
 		if info.IsDir() {
 			validatedDirPaths = append(validatedDirPaths, fAbsPath)
@@ -429,8 +440,18 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
-			return
+			kind, isVirtual := virtualPathKind(basePath, fAbsPath)
+			if !isVirtual || kind == "none" {
+				writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
+				return
+			}
+			validatedFileEntries = append(validatedFileEntries, model.FileEntry{
+				Path:      fAbsPath,
+				IsDir:     kind == "dir",
+				StartLine: fEntry.StartLine,
+				EndLine:   fEntry.EndLine,
+			})
+			continue
 		}
 		validatedFileEntries = append(validatedFileEntries, model.FileEntry{
 			Path:      fAbsPath,
@@ -1250,6 +1271,16 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 			}
 			info, err := os.Stat(absPath)
 			if err != nil {
+				// A path inside an archive has no stat entry; keep it as-is so
+				// the AI still receives the path it can read through the API.
+				if kind, isVirtual := virtualPathKind(basePath, absPath); isVirtual && kind != "none" {
+					if kind == "dir" {
+						dirPaths = append(dirPaths, absPath)
+					} else {
+						filePaths = append(filePaths, absPath)
+					}
+					continue
+				}
 				filePaths = append(filePaths, fp)
 				continue
 			}

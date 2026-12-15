@@ -482,6 +482,64 @@ func normalizeArchiveName(name string) string {
 	return n
 }
 
+// MaterializeArchiveEntry writes one archive entry's bytes into a fresh
+// directory under dir and returns that file's path. The entry keeps its own
+// filename, so a consumer that derives a display name from the path (mail
+// attachments, the composer's chip) still shows the right name.
+//
+// Callers that must hand the entry to a code path which only understands a
+// real file (mail attachments, a native share sheet, a PDF reader) use this
+// instead of teaching every consumer to read archives. The caller owns the
+// returned file.
+func MaterializeArchiveEntry(absPath, name, dir string, maxBytes int64) (string, error) {
+	stream, err := OpenArchiveEntryByName(absPath, name)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = stream.Close() }()
+	if maxBytes > 0 && stream.Size > maxBytes {
+		return "", ErrArchiveExtractLimit
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	slot, err := os.MkdirTemp(dir, "entry-")
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(slot, sanitizeMaterializedName(path.Base(normalizeArchiveName(name))))
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // scratch copy of a user's own file
+	if err != nil {
+		_ = os.RemoveAll(slot)
+		return "", err
+	}
+	n, copyErr := io.Copy(f, io.LimitReader(stream, maxBytes+1))
+	if closeErr := f.Close(); copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = os.RemoveAll(slot)
+		return "", copyErr
+	}
+	if maxBytes > 0 && n > maxBytes {
+		_ = os.RemoveAll(slot)
+		return "", ErrArchiveExtractLimit
+	}
+	return target, nil
+}
+
+// sanitizeMaterializedName keeps the entry's own filename usable as a temp file
+// name: separators and NUL would either escape the directory or fail the open.
+func sanitizeMaterializedName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "_")
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "\x00", "_")
+	if name == "" || name == "." || name == ".." {
+		return "entry"
+	}
+	return name
+}
+
 // isTarFile reports whether a tar header is a regular file (directories,
 // symlinks and special entries are skipped).
 func isTarFile(hdr *tar.Header) bool {

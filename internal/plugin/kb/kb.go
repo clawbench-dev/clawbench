@@ -3,11 +3,15 @@ package kb
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
 	"clawbench/internal/kb"
 	"clawbench/internal/middleware"
@@ -416,6 +420,13 @@ func ServeKBDocuments(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			return
 		}
 		if !kbRequireCollectionAccess(w, r, body.CollectionID) {
+			return
+		}
+		// A file inside an archive is not on disk, so the on-disk resolver
+		// rejects it. Hand the entry's bytes to the reader path instead, which
+		// already owns extension validation, the size cap and hashing.
+		if archiveAbs, inner, isVirtual := resolveVirtualArchivePath(middleware.GetProjectFromCookie(r), strings.TrimSpace(body.Path)); isVirtual && inner != "" {
+			addArchiveEntryToKB(w, r, body.CollectionID, archiveAbs, inner)
 			return
 		}
 		absPath, ok := httpx.ResolveAbsPath(w, r, strings.TrimSpace(body.Path))
@@ -863,4 +874,66 @@ func ServeKBStatus(w http.ResponseWriter, r *http.Request) {
 		"vector_enabled": vectorEnabled,
 		"stats":          stats,
 	})
+}
+
+// resolveVirtualArchivePath reports whether pathStr (project-relative or
+// absolute) points inside an archive file rather than at a file on disk. The
+// archive itself must sit under the project or under a configured root.
+func resolveVirtualArchivePath(projectPath, pathStr string) (archiveAbs, inner string, ok bool) {
+	if pathStr == "" {
+		return "", "", false
+	}
+	if filepath.IsAbs(pathStr) {
+		archiveAbs, inner, ok = filex.SplitVirtualArchivePath(pathStr)
+		if !ok || !httpx.IsPathUnderAnyRoot(archiveAbs) {
+			return "", "", false
+		}
+		return archiveAbs, inner, true
+	}
+	if projectPath == "" {
+		return "", "", false
+	}
+	basePath, err := filepath.Abs(projectPath)
+	if err != nil {
+		return "", "", false
+	}
+	archiveAbs, inner, ok = filex.SplitVirtualArchivePath(filepath.Join(basePath, filepath.FromSlash(path.Clean(pathStr))))
+	if !ok || !httpx.IsPathUnderBase(archiveAbs, basePath) {
+		return "", "", false
+	}
+	return archiveAbs, inner, true
+}
+
+// maxVirtualKBEntryBytes bounds one archive entry read for indexing. It matches
+// the per-file cap the knowledge base applies to on-disk files, so an oversized
+// entry fails with the same reason instead of being read whole.
+const maxVirtualKBEntryBytes = 50 << 20
+
+// addArchiveEntryToKB adds one archive entry to a collection through the same
+// reader path an upload takes: extension checks, the size cap and hashing all
+// live there, so the entry is treated exactly like a file the user uploaded.
+func addArchiveEntryToKB(w http.ResponseWriter, r *http.Request, collectionID int64, archiveAbs, inner string) {
+	stream, err := filex.OpenArchiveEntryByName(archiveAbs, inner)
+	if err != nil {
+		switch {
+		case errors.Is(err, filex.ErrArchiveEncrypted):
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveEncrypted")
+		case errors.Is(err, filex.ErrArchiveEntryNotFound):
+			httpx.WriteLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		default:
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
+		}
+		return
+	}
+	defer func() { _ = stream.Close() }()
+	if stream.Size > maxVirtualKBEntryBytes {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+		return
+	}
+	doc, err := kb.AddDocumentFromReader(collectionID, path.Base(inner), io.LimitReader(stream, maxVirtualKBEntryBytes))
+	if err != nil {
+		writeKBError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, doc)
 }

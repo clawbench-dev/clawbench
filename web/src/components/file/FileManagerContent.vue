@@ -764,7 +764,10 @@
             <Download :size="14" />
             {{ t('common.download') }}
           </div>
-          <div v-if="shareAllowed" class="context-menu-item" data-menu-item="share-link" @click.stop="doShareLink">
+          <!-- A share link needs a real file on disk: the public reader stats
+               the target, and an archive entry has no such path. Hidden for the
+               same reason the file header hides it. -->
+          <div v-if="shareAllowed && !ctxMenu.entry.virtual" class="context-menu-item" data-menu-item="share-link" @click.stop="doShareLink">
             <ScreenShare :size="14" />
             {{ t('file.context.shareLink') }}
           </div>

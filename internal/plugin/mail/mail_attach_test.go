@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -129,4 +130,48 @@ func TestServeMailAttachments_OversizedFileIsRejected(t *testing.T) {
 	w := callHandler(ServeMailAttachments, req)
 	assertStatus(t, w, http.StatusBadRequest)
 	assert.Contains(t, w.Body.String(), "25")
+}
+
+func TestServeMailAttachments_StagesArchiveEntry(t *testing.T) {
+	env := setupMailAttachEnv(t)
+	zipPath := filepath.Join(env.ProjectDir, "bundle.zip")
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("docs/readme.md")
+	require.NoError(t, err)
+	_, err = w.Write([]byte("# hello archive"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	req := withProjectCookie(newRequest(t, http.MethodPost, "/api/mail/attachments",
+		map[string]any{"paths": []string{"bundle.zip/docs/readme.md"}}), env.ProjectDir)
+	w2 := callHandler(ServeMailAttachments, req)
+	assertStatus(t, w2, http.StatusOK)
+
+	atts := decodeStagedAttachments(t, w2.Body.Bytes())
+	require.Len(t, atts, 1)
+	// The entry is copied to a real file the composer can send, keeping its name.
+	assert.Equal(t, "readme.md", atts[0].Filename)
+	assert.FileExists(t, atts[0].Path)
+	assert.Equal(t, int64(len("# hello archive")), atts[0].Size)
+	assert.Equal(t, filepath.Join(model.DataDir, "mail", "outbox"), filepath.Dir(filepath.Dir(atts[0].Path)))
+}
+
+func TestServeMailAttachments_MissingArchiveEntryIs404(t *testing.T) {
+	env := setupMailAttachEnv(t)
+	zipPath := filepath.Join(env.ProjectDir, "bundle.zip")
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	_, err = zw.Create("docs/readme.md")
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	req := withProjectCookie(newRequest(t, http.MethodPost, "/api/mail/attachments",
+		map[string]any{"paths": []string{"bundle.zip/docs/nope.md"}}), env.ProjectDir)
+	w := callHandler(ServeMailAttachments, req)
+	assertStatus(t, w, http.StatusNotFound)
 }

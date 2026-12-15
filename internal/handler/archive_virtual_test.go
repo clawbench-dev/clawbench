@@ -2,10 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"clawbench/internal/dbschema"
@@ -290,4 +292,50 @@ func TestTranslateHTMLPreviewVirtualArchive(t *testing.T) {
 		"/api/ai/translate/html-preview?path="+url.QueryEscape("page.zip/docs/nope.html")+"&lang=zh", env.ProjectDir)
 	w = callHandler(ServeTranslateHTMLPreview, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestServeFileBatchExistsVirtualArchive(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	seedVirtualArchive(t, env.ProjectDir)
+
+	req := archiveTestReq(t, http.MethodPost, "/api/file/batch-exists", env.ProjectDir)
+	req.Body = io.NopCloser(strings.NewReader(`{"paths":["test/archives/sample.zip/hello.txt","test/archives/sample.zip/docs","test/archives/sample.zip/nope","src/main.go"]}`))
+	w := callHandler(ServeFileBatchExists, req)
+	assertOK(t, w)
+	var resp struct {
+		Results map[string]string `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "file", resp.Results["test/archives/sample.zip/hello.txt"])
+	assert.Equal(t, "dir", resp.Results["test/archives/sample.zip/docs"])
+	assert.Equal(t, "none", resp.Results["test/archives/sample.zip/nope"])
+	assert.Equal(t, "none", resp.Results["src/main.go"])
+}
+
+func TestBatchBase64VirtualArchive(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	seedVirtualArchive(t, env.ProjectDir)
+
+	req := archiveTestReq(t, http.MethodPost, "/api/file/batch-base64", env.ProjectDir)
+	req.Body = io.NopCloser(strings.NewReader(`{"paths":["test/archives/sample.zip/images/dot.png","test/archives/sample.zip/hello.txt"]}`))
+	w := callHandler(ServeFileBatchBase64, req)
+	assertOK(t, w)
+	var resp struct {
+		Results map[string]struct {
+			Mime string `json:"mime"`
+			Data string `json:"data"`
+		} `json:"results"`
+		Skipped []struct {
+			Path   string `json:"path"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	// The image inside the archive is inlined; a non-image entry is skipped.
+	assert.Contains(t, resp.Results, "test/archives/sample.zip/images/dot.png")
+	assert.Equal(t, "image/png", resp.Results["test/archives/sample.zip/images/dot.png"].Mime)
+	assert.NotEmpty(t, resp.Results["test/archives/sample.zip/images/dot.png"].Data)
+	assert.Len(t, resp.Skipped, 1)
 }
