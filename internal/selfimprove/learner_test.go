@@ -2,7 +2,12 @@ package selfimprove
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // fakeLearner is the deterministic SessionLearner the pass tests drive.
@@ -36,4 +41,38 @@ func useFakeLearner(t *testing.T, f *fakeLearner) {
 	orig := DefaultLearner()
 	SetSessionLearner(f)
 	t.Cleanup(func() { SetSessionLearner(orig) })
+}
+
+// A session id that could escape transcripts/ is refused before any path is
+// built, and RemoveTranscript ignores it too (nothing outside is touched).
+func TestExportTranscript_RejectsBadSessionID(t *testing.T) {
+	useTempDataDir(t)
+	msgs := []SourceMessage{{ID: 1, Role: "user", Content: "hi"}}
+
+	for _, bad := range []string{"", "../escape", "a/b", "a\\b", "x y", strings.Repeat("a", 129)} {
+		path, _, err := ExportTranscript(bad, msgs)
+		if err == nil {
+			t.Fatalf("session id %q must be rejected, got path %q", bad, path)
+		}
+		if path != "" {
+			t.Fatalf("session id %q must not produce a path, got %q", bad, path)
+		}
+		assert.Equal(t, "", TranscriptPath(bad))
+	}
+	// No file escaped the transcripts directory.
+	entries, _ := os.ReadDir(filepath.Dir(filepath.Join(Root(), "transcripts", "x.txt")))
+	if f, err := os.Stat(filepath.Join(Root(), "escape.txt")); err == nil && !f.IsDir() {
+		t.Fatal("a malformed session id wrote outside transcripts/")
+	}
+	_ = entries
+
+	// A normal id still works.
+	path, n, err := ExportTranscript("sess_1-a", msgs)
+	if err != nil || n != 1 || path == "" {
+		t.Fatalf("valid id must export: path=%q n=%d err=%v", path, n, err)
+	}
+	RemoveTranscript("sess_1-a")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("RemoveTranscript must delete the file, stat err=%v", err)
+	}
 }

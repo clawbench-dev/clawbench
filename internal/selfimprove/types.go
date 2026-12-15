@@ -74,9 +74,14 @@ type Summary struct {
 
 // ManagedSkill is one skill under the managed roots.
 type ManagedSkill struct {
-	Name        string `json:"name"`
-	Scope       Scope  `json:"scope"`
-	ProjectID   int64  `json:"projectId"`
-	Path        string `json:"path"`
-	Description string `json:"description"`
+	// Name is the skill's DIRECTORY name — the identity PATCH/DELETE/rename
+	// address it by.
+	Name string `json:"name"`
+	// FrontmatterName is set only when the SKILL.md frontmatter disagrees with
+	// the directory name (hand-edited / imported skills); empty otherwise.
+	FrontmatterName string `json:"frontmatterName,omitempty"`
+	Scope           Scope  `json:"scope"`
+	ProjectID       int64  `json:"projectId"`
+	Path            string `json:"path"`
+	Description     string `json:"description"`
 }

@@ -155,34 +155,28 @@ func TestSkillWrite_RefusesAPatchThatBreaksTheSkill(t *testing.T) {
 	}
 }
 
-// TestSkillWrite_SnapshotsBeforeWriting pins rule 6: the previous content is
-// handed to the snapshot hook BEFORE the file changes, which is what makes the
-// change revertible.
-func TestSkillWrite_SnapshotsBeforeWriting(t *testing.T) {
+// TestSkillWrite_AnnouncesWrite: a successful patch announces the write once
+// and takes effect immediately (there is no history or revert).
+func TestSkillWrite_AnnouncesWrite(t *testing.T) {
 	root := t.TempDir()
 	before := "---\nname: deploy\ndescription: Ship it.\n---\n\n- step\n"
 	s := managedSkill(t, root, "deploy", before)
 
-	var snapshots []string
 	var announced int
 	write := SkillWriteTool{
 		Lookup: staticLookup(s),
 		Writer: SkillWriter{
-			Snapshot: func(name, previous string) { snapshots = append(snapshots, previous) },
 			Announce: func(string) { announced++ },
 		},
 	}
 	if res := write.Run(Env{}, mustArgs(t, map[string]any{"name": "deploy", "old_string": "- step", "new_string": "- better"})); res.IsError {
 		t.Fatalf("the patch must succeed, got %q", res.Text)
 	}
-	if len(snapshots) != 1 {
-		t.Fatalf("one write must produce exactly one snapshot, got %d", len(snapshots))
-	}
-	if snapshots[0] != before {
-		t.Fatalf("the snapshot must carry the PRE-write content, got %q", snapshots[0])
-	}
 	if announced != 1 {
 		t.Fatalf("the write must be announced once, got %d", announced)
+	}
+	if !strings.Contains(skillBodyOf(t, s), "- better") {
+		t.Fatal("the patch must take effect immediately")
 	}
 }
 
@@ -311,5 +305,26 @@ func TestSkillWrite_RefusesToCreateAnExistingSkill(t *testing.T) {
 	}))
 	if !res.IsError || !strings.Contains(res.Text, "already exists") {
 		t.Fatalf("creating over an existing skill must be refused, got %q", res.Text)
+	}
+}
+
+// TestSkillWrite_ReadMarkIsPerFile: reading a skill in one scope must not
+// satisfy the read-before-write guard for a same-named skill in another scope.
+func TestSkillWrite_ReadMarkIsPerFile(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	a := managedSkill(t, rootA, "deploy", "---\nname: deploy\ndescription: Global.\n---\n\n- step\n")
+	b := managedSkill(t, rootB, "deploy", "---\nname: deploy\ndescription: Project.\n---\n\n- step\n")
+
+	marks := NewSkillReadMarks()
+	// Read the global one.
+	(SkillReadTool{Lookup: staticLookup(a), Marks: marks}).Run(Env{}, mustArgs(t, map[string]any{"name": "deploy"}))
+
+	// Patching the project one is still a write without a read.
+	res := (SkillWriteTool{Lookup: staticLookup(b), ReadMarks: marks}).Run(Env{}, mustArgs(t, map[string]any{
+		"name": "deploy", "old_string": "- step", "new_string": "- better",
+	}))
+	if !res.IsError || !strings.Contains(res.Text, "has not been opened") {
+		t.Fatalf("reading another scope's skill must not unblock this write, got %q", res.Text)
 	}
 }

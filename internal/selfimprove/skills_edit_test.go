@@ -122,7 +122,6 @@ func TestPurgeDeletedSkills_OnlyPastTheWindow(t *testing.T) {
 	encoded, err := json.MarshalIndent(old, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(metaPath, encoded, 0o600))
-
 	removed, err := PurgeDeletedSkills(time.Now().AddDate(0, 0, -7))
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
@@ -166,4 +165,86 @@ func TestEditManagedSkill_RenameUpdatesFrontmatterName(t *testing.T) {
 	}
 	assert.Contains(t, names, "dev-rules")
 	assert.NotContains(t, names, "dev")
+}
+
+func TestRestoreSkill_ConflictWhenNameTaken(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
+	// Recreate a live skill with the same name before restoring the old one.
+	_, err = CreateManagedSkill(ScopeProject, 4, "dev", "新的", "# 新的\n")
+	require.NoError(t, err)
+
+	err = RestoreSkill(ScopeProject, 4, "dev")
+	assert.ErrorIs(t, err, ErrSkillRestoreConflict)
+	// The live one is untouched and the deleted one is still waiting.
+	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "# 新的")
+	assert.Len(t, ListDeletedSkills(4), 1)
+}
+
+func TestClearDeletedSkills_RemovesOrphanDirectory(t *testing.T) {
+	useTempDataDir(t)
+	orphan := filepath.Join(DeletedSkillsRoot(), "project-p4", "ghost")
+	require.NoError(t, os.MkdirAll(orphan, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(orphan, "SKILL.md"), []byte("---\nname: ghost\ndescription: x\n---\n\nb\n"), 0o644))
+
+	_, err := ClearDeletedSkills(4)
+	require.NoError(t, err)
+	_, err = os.Stat(orphan)
+	assert.True(t, os.IsNotExist(err), "orphan directory must be removed by clear")
+}
+
+func TestPurgeDeletedSkills_RemovesExpiredOrphanDirectory(t *testing.T) {
+	useTempDataDir(t)
+	orphan := filepath.Join(DeletedSkillsRoot(), "project-p4", "ghost")
+	require.NoError(t, os.MkdirAll(orphan, 0o755))
+	// No expired deletion in this scope: the orphan has no deletion time of
+	// its own, so it waits for the next purge that does expire something.
+	removed, err := PurgeDeletedSkills(time.Now().AddDate(0, 0, -7))
+	require.NoError(t, err)
+	assert.Equal(t, 0, removed)
+	_, err = os.Stat(orphan)
+	assert.False(t, os.IsNotExist(err))
+
+	// With an expired deletion in the same scope the orphan goes too.
+	_, err = CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
+	metaPath := filepath.Join(DeletedSkillsRoot(), "project-p4", "dev.json")
+	encoded, err := json.MarshalIndent(DeletedSkill{Name: "dev", Scope: ScopeProject, ProjectID: 4, DeletedAt: time.Now().AddDate(0, 0, -8), DeletedBy: DeletedByUser}, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(metaPath, encoded, 0o600))
+	removed, err = PurgeDeletedSkills(time.Now().AddDate(0, 0, -7))
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+	_, err = os.Stat(orphan)
+	assert.True(t, os.IsNotExist(err), "orphan directory must be purged")
+}
+
+// Directory name is the identity: a frontmatter name that drifted from the
+// directory must not hide or mis-address the skill.
+func TestListManagedSkills_DirNameIsIdentity(t *testing.T) {
+	useTempDataDir(t)
+	dir := filepath.Join(ManagedScopeDir(ScopeProject, 4), "deploy-dir")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
+		[]byte("---\nname: other-name\ndescription: drifted\n---\n\n# body\n"), 0o644))
+
+	skills, err := ListManagedSkills(4)
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, "deploy-dir", skills[0].Name)
+	assert.Equal(t, "other-name", skills[0].FrontmatterName)
+
+	// PATCH / DELETE address the skill by its directory name.
+	got, err := EditManagedSkill(ScopeProject, 4, skills[0].Name, "", "新简介")
+	require.NoError(t, err)
+	assert.Equal(t, "deploy-dir", got.Name)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, skills[0].Name, DeletedByUser, ""))
+	deleted := ListDeletedSkills(4)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, "deploy-dir", deleted[0].Name)
 }

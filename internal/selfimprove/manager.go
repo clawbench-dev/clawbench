@@ -14,7 +14,7 @@ import (
 
 // Manager owns the transient state of the loop: whether a pass is running, the
 // serial apply lock, and the scheduler's stop channel. The durable state
-// (suggestions, progress, memories, snapshots) lives in the store.
+// (progress, memories, managed skills) lives in the store.
 type Manager struct {
 	// applyMu serializes writes. Never hold it while waiting on a model call
 	// from another path; only ApplyAgreed takes it.
@@ -79,8 +79,9 @@ type AnalyzeSummary struct {
 //
 // This is the "总结经验" button on the chat Action Bar, not a pass over the
 // archive: it reads exactly one session (running or archived, the stored
-// messages are the snapshot — a reply still streaming is not part of it) and
-// leaves no progress file behind, so the nightly pass has not "seen" it.
+// messages are the snapshot — a reply still streaming is not part of it). It
+// leaves no progress file behind, but on success it writes the ledger row so
+// the nightly pass skips the session it has already summarized.
 //
 // It is the same agent the nightly pass uses (learnOne) on purpose: two entry
 // points with their own rules is how the library would start disagreeing with
@@ -123,6 +124,20 @@ func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session Sou
 	if err != nil {
 		return AnalyzeSummary{}, err
 	}
+	// Record the ledger row too: the nightly pass reads it to decide what is
+	// still pending, and without it the same conversation would be handed to
+	// the agent a second time tonight.
+	if recErr := recordImprovementWithRetry(src, SessionImprovement{
+		SessionID:     session.ID,
+		ProjectID:     session.ProjectID,
+		Proposed:      out.SkillsWritten + out.MemoryWritten,
+		LastMessageID: out.LastMessageID,
+		OK:            true,
+		At:            time.Now(),
+	}); recErr != nil {
+		slog.Error("self-improve: record on-demand summary failed after retry",
+			slog.String("session", session.ID), slog.String("err", recErr.Error()))
+	}
 	slog.Info("self-improve: session summarized on demand",
 		slog.String("session", session.ID),
 		slog.Int("skills", out.SkillsWritten),
@@ -133,6 +148,17 @@ func (m *Manager) AnalyzeOne(ctx context.Context, src SessionSource, session Sou
 		Messages: out.Messages,
 		Report:   out.Report,
 	}, nil
+}
+
+// recordImprovementWithRetry writes one ledger row, trying once more on failure.
+func recordImprovementWithRetry(src SessionSource, rec SessionImprovement) error {
+	err := src.RecordImprovement(rec)
+	if err == nil {
+		return nil
+	}
+	slog.Warn("self-improve: record improvement failed, retrying once",
+		slog.String("session", rec.SessionID), slog.String("err", err.Error()))
+	return src.RecordImprovement(rec)
 }
 
 // RunNow starts one pass in the background: apply the old backlog first (if
@@ -228,8 +254,10 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 				slog.String("session", s.ID), slog.String("err", saveErr.Error()))
 		}
 		// The ledger row is what makes the next pass skip this session: it
-		// records "improved, and produced N items".
-		if recErr := src.RecordImprovement(SessionImprovement{
+		// records "improved, and produced N items". Losing it means the agent
+		// walks the same conversation again tomorrow, so a failure is retried
+		// once and, if it still fails, logged loudly rather than whispered.
+		recErr := recordImprovementWithRetry(src, SessionImprovement{
 			SessionID:     prog.SessionID,
 			ProjectID:     prog.ProjectID,
 			Proposed:      prog.Proposed,
@@ -237,8 +265,9 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 			OK:            prog.OK,
 			Error:         prog.Error,
 			At:            prog.Processed,
-		}); recErr != nil {
-			slog.Warn("self-improve: record improvement failed",
+		})
+		if recErr != nil {
+			slog.Error("self-improve: record improvement failed after retry; session will be reprocessed",
 				slog.String("session", s.ID), slog.String("err", recErr.Error()))
 		}
 	}
@@ -301,8 +330,8 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 		prog.Skills = out.SkillsWritten
 		prog.Confirmed = 0
 		prog.Dropped = 0
-		// The pass totals: what the agent actually wrote (the snapshot history
-		// is the record, this is the one-line summary the panel shows).
+		// The pass totals: what the agent actually wrote (the one-line summary
+		// the panel shows).
 		state.Suggestions += out.SkillsWritten + out.MemoryWritten
 		state.Memories += out.MemoryWritten
 	}

@@ -141,11 +141,17 @@ func TestAnalyzeOne_ReadsOnlyTheGivenSession(t *testing.T) {
 	// conversation" is the whole contract of the button.
 	assert.Equal(t, []string{"s1"}, src.readIDs, "only the requested session may be read")
 
-	// No progress file: the nightly pass has not "seen" s1, or it would skip it
-	// tomorrow even though only the one summary ever read it.
+	// No progress file, but the ledger records the session so the nightly pass
+	// does not hand the same conversation to the agent a second time.
 	_, ok, err := LoadProgress("s1")
 	require.NoError(t, err)
-	assert.False(t, ok, "an on-demand summary must not mark the session as processed")
+	assert.False(t, ok, "an on-demand summary must not write a progress file")
+	rec, ok := src.improved("s1")
+	require.True(t, ok, "the on-demand summary must record the ledger row")
+	assert.True(t, rec.OK)
+	assert.Equal(t, int64(7), rec.ProjectID)
+	assert.Equal(t, 1, rec.Proposed)
+	assert.Equal(t, int64(1), rec.LastMessageID)
 }
 
 func TestAnalyzeOne_NothingToReadSaysSo(t *testing.T) {
@@ -229,4 +235,29 @@ func TestAnalyzeOne_NilSourceIsItsOwnError(t *testing.T) {
 	useFakeLearner(t, &fakeLearner{})
 	_, err := (&Manager{}).AnalyzeOne(context.Background(), nil, SourceSession{ID: "s1", ProjectID: 7})
 	require.ErrorIs(t, err, ErrNoSource)
+}
+
+// A ledger write that fails once is retried: losing the row makes the next
+// pass redo the same session.
+func TestRecordImprovement_RetriesOnce(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{})
+	useFakeLearner(t, &fakeLearner{outcome: LearnOutcome{MemoryWritten: 1}})
+	src := &fakeSource{
+		sessions:   []SourceSession{{ID: "a", ProjectID: 3}},
+		messages:   map[string][]SourceMessage{"a": {msgText("user", 1, "端口多少")}},
+		recordErrs: []error{errors.New("database is locked")},
+	}
+	SetSessionSource(src)
+	t.Cleanup(func() { SetSessionSource(nil) })
+
+	m := &Manager{}
+	require.NoError(t, m.RunNow(3))
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && m.isRunning() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	rec, ok := src.improved("a")
+	require.True(t, ok, "the retry must land the ledger row")
+	assert.True(t, rec.OK)
 }

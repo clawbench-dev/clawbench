@@ -31,12 +31,9 @@ func Register() {
 		// are gated.
 		GateExempt: []string{
 			"GET /api/self-improve/status",
-			"GET /api/self-improve/suggestions",
 			"GET /api/self-improve/skills",
+			"GET /api/self-improve/deleted-skills",
 			"GET /api/self-improve/memory",
-			// Subtree entries, so editing or archiving an entry (PATCH/DELETE)
-			// stays gated while the list stays readable.
-			"GET /api/self-improve/memory/",
 		},
 		Start: func(_ model.Config) {
 			// The database reader must be installed before the scheduler can

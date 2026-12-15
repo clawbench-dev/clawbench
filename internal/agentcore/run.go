@@ -93,6 +93,10 @@ type Spec struct {
 	// into (the managed skills root for the scope this run may write). Empty
 	// means create has nowhere to write and is refused with an explanation.
 	SkillWriteCreateDir string
+	// SkillWriteMaxWrites caps how many successful skill_write calls one run
+	// may make (0 = unlimited). It backs the self_improve.max_skill_writes
+	// setting; the tool refuses further writes once the budget is spent.
+	SkillWriteMaxWrites int
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -883,7 +887,8 @@ func (r *runner) buildTools() {
 				AllowCreate: r.spec.SkillWriteCreate,
 				CreateDir:   r.spec.SkillWriteCreateDir,
 				ReadMarks:   marks,
-			})
+				MaxWrites:   r.spec.SkillWriteMaxWrites,
+			}.ForRun())
 		}
 	}
 

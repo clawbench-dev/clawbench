@@ -19,8 +19,8 @@ import (
 // 为什么要有：记忆的每一条都能「改一句话」「删除」，技能却只能看历史。两个
 // 页签既然对等（记忆看记忆、技能看技能），卡片上的动作也该对等。
 //
-// 这里只碰托管技能（ManagedSkillsRoot 之下），写入前一律先存快照，和
-// apply.go 的自动写入走同一条路：改坏了能退回。
+// 这里只碰托管技能（ManagedSkillsRoot 之下），改动立即生效，没有历史版本
+// 也不提供回退。
 
 // ErrSkillNotFound means the named managed skill does not exist (or was deleted).
 var ErrSkillNotFound = errors.New("selfimprove: skill not found")
@@ -28,15 +28,15 @@ var ErrSkillNotFound = errors.New("selfimprove: skill not found")
 // ErrSkillNameTaken means a rename would collide with an existing skill.
 var ErrSkillNameTaken = errors.New("selfimprove: skill name already used")
 
+// ErrSkillRestoreConflict means a live skill with that name already exists,
+// so restoring the deleted one would overwrite it.
+var ErrSkillRestoreConflict = errors.New("selfimprove: skill restore conflict")
+
 // EditManagedSkill updates a skill's description and/or its directory name.
 //
 //   - description: the frontmatter `description` (what the injected skill table
 //     shows). The body is left byte-for-byte untouched.
 //   - name: a NEW directory name, i.e. a rename. Empty = keep the current name.
-//
-// A rename moves the directory AND its history directory: leaving the history
-// behind would make the timeline of the renamed skill look empty, and the old
-// name could later be reused with someone else's snapshots attached.
 func EditManagedSkill(scope Scope, projectID int64, name, newName, description string) (ManagedSkill, error) {
 	path, current, err := readManagedSkillForEdit(scope, projectID, name)
 	if err != nil {
@@ -142,7 +142,7 @@ func readManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSk
 	}, nil
 }
 
-// renameManagedSkill moves the skill directory (and its history) to the new name.
+// renameManagedSkill moves the skill directory to the new name.
 func renameManagedSkill(scope Scope, projectID int64, from, to string) error {
 	fromDir := filepath.Dir(mustSkillPath(scope, projectID, from))
 	toDir := filepath.Dir(mustSkillPath(scope, projectID, to))
@@ -184,7 +184,7 @@ func DeletedSkillsRoot() string {
 
 // DeleteManagedSkill takes a managed skill out of the skill list.
 //
-// It is NOT a purge: the skill's directory (and its history) is moved under
+// It is NOT a purge: the skill's directory is moved under
 // DeletedSkillsRoot with a sidecar recording who deleted it and when. The
 // skill is gone from injection and from the list immediately, and RestoreSkill
 // can bring it back while the retention window is still open; PurgeDeletedSkills
@@ -210,9 +210,6 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("删除技能失败：%w", err)
 	}
-	if err := os.Rename(dir, dst); err != nil {
-		return fmt.Errorf("删除技能失败：%w", err)
-	}
 	meta := DeletedSkill{
 		Name: name, Scope: scope, ProjectID: projectID,
 		DeletedAt: time.Now(), DeletedBy: by, Reason: strings.TrimSpace(reason),
@@ -222,7 +219,22 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	if err != nil {
 		return fmt.Errorf("删除技能失败：%w", err)
 	}
-	if err := writeFileAtomic(dst+".json", data); err != nil {
+	// Write the sidecar FIRST, under a temporary name: if the directory move
+	// then fails the sidecar is removed again, so a failure never leaves a
+	// directory in the deleted area without the metadata that lists/restores it.
+	tmpMeta := dst + ".json.tmp"
+	if err := os.WriteFile(tmpMeta, data, 0o644); err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	if err := os.Rename(dir, dst); err != nil {
+		_ = os.Remove(tmpMeta)
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	if err := os.Rename(tmpMeta, dst+".json"); err != nil {
+		// The skill is out of the live list already; keep going rather than
+		// moving it back under the user. The orphan sweep in Purge/Clear
+		// cleans up the directory left without metadata.
+		_ = os.Remove(tmpMeta)
 		return fmt.Errorf("删除技能失败：%w", err)
 	}
 	skill.Global().Invalidate()
@@ -324,6 +336,9 @@ func RestoreSkill(scope Scope, projectID int64, name string) error {
 		return err
 	}
 	dst := filepath.Dir(mustSkillPath(scope, projectID, name))
+	if _, statErr := os.Stat(dst); statErr == nil {
+		return ErrSkillRestoreConflict
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("恢复技能失败：%w", err)
 	}
@@ -376,9 +391,38 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 				continue
 			}
 			name := strings.TrimSuffix(e.Name(), ".json")
+			if name == "" {
+				continue
+			}
 			_ = os.RemoveAll(filepath.Join(dir, name))
 			_ = os.Remove(metaPath)
 			removed++
+		}
+	}
+	// Orphan directories (no sidecar at all: a delete that died between moving
+	// the directory and writing the JSON) are never listed or restorable —
+	// remove them too so they cannot linger forever. They have no deletion
+	// time, so they only go once some deletion has actually passed cutoff.
+	if removed > 0 {
+		for _, sd := range scopeDirs {
+			if !sd.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, sd.Name())
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if !e.IsDir() {
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(dir, e.Name()+".json")); err == nil {
+					continue
+				}
+				_ = os.Remove(filepath.Join(dir, e.Name()+".json.tmp"))
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 	return removed, nil
@@ -416,10 +460,24 @@ func ClearDeletedSkills(projectID int64) (int, error) {
 				continue
 			}
 			name := strings.TrimSuffix(e.Name(), ".json")
-			_ = os.RemoveAll(filepath.Join(dir, name))
-			if os.Remove(filepath.Join(dir, e.Name())) == nil {
+			if name != "" {
+				_ = os.RemoveAll(filepath.Join(dir, name))
+			}
+			if os.Remove(filepath.Join(dir, e.Name())) == nil && name != "" {
 				removed++
 			}
+		}
+		// Orphan directories (no sidecar) are thrown away too, on the same
+		// one-per-removed-skill counting as above.
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, e.Name()+".json")); err == nil {
+				continue
+			}
+			_ = os.Remove(filepath.Join(dir, e.Name()+".json.tmp"))
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}
 	if removed > 0 {

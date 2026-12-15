@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -351,6 +352,27 @@ func TestServeMemoryAction_EditAndDeleteBranches(t *testing.T) {
 	after, _ := core.ListMemory(core.ScopeProject, 1)
 	require.Len(t, after, 1)
 	assert.NotNil(t, after[0].ArchivedAt, "delete is an archive, not a removal")
+
+	// POST .../restore brings the archived entry back to the live list.
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+id+"/restore?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	restored, _ := core.ListMemory(core.ScopeProject, 1)
+	require.Len(t, restored, 1)
+	assert.Nil(t, restored[0].ArchivedAt, "restore must clear the archive mark")
+
+	// Only POST may hit /restore.
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/"+id+"/restore?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// Restoring an unknown id is a 404.
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/nope/restore?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestServeSessionSummary_DisabledAndNoModelPaths(t *testing.T) {
@@ -408,7 +430,7 @@ type emptyPullSource struct{}
 
 func (emptyPullSource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
 func (emptyPullSource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
-func (emptyPullSource) RecordImprovement(core.SessionImprovement) error { return nil }
+func (emptyPullSource) RecordImprovement(core.SessionImprovement) error      { return nil }
 
 // ── 技能的手工编辑 / 删除 ─────────────────────────────────────
 
@@ -595,4 +617,96 @@ func TestServeClearDeletedSkills(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"removed":1`)
 	assert.Empty(t, core.ListDeletedSkills(1))
+}
+
+// While the switch is off the "not enabled" panel still reads the lists,
+// but every mutating call is refused by the plugin gate.
+func TestRegister_GateWhileDisabled(t *testing.T) {
+	useTestDB(t)
+	orig := plugins.All()
+	t.Cleanup(func() {
+		plugins.Reset()
+		_ = orig
+	})
+	plugins.Reset()
+	Register()
+	p := plugins.Lookup("selfimprove")
+	require.NotNil(t, p)
+	old := model.ConfigInstance.SelfImprove.Enabled
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.Enabled = old })
+	model.ConfigInstance.SelfImprove.Enabled = false
+
+	for _, path := range []string{
+		"/api/self-improve/status",
+		"/api/self-improve/skills",
+		"/api/self-improve/deleted-skills",
+		"/api/self-improve/memory",
+	} {
+		assert.True(t, p.IsGateExempt(http.MethodGet, path), "GET %s must stay readable while disabled", path)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/self-improve/run"},
+		{http.MethodPost, "/api/self-improve/sessions/abc/summary"},
+		{http.MethodPatch, "/api/self-improve/memory/m1"},
+		{http.MethodDelete, "/api/self-improve/memory/m1"},
+		{http.MethodPatch, "/api/self-improve/skills/foo"},
+		{http.MethodDelete, "/api/self-improve/skills/foo"},
+		{http.MethodPost, "/api/self-improve/memory/m1/restore"},
+		{http.MethodPost, "/api/self-improve/deleted-skills/foo/restore"},
+		{http.MethodPost, "/api/self-improve/memory/clear-deleted"},
+		{http.MethodPost, "/api/self-improve/deleted-skills/clear"},
+	} {
+		assert.False(t, p.IsGateExempt(tc.method, tc.path), "%s %s must stay gated while disabled", tc.method, tc.path)
+	}
+
+	// The gate itself lets the list through and refuses a mutation.
+	next := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
+	gated := plugins.Gate(p, next, nil)
+	w := httptest.NewRecorder()
+	gated(w, httptest.NewRequest(http.MethodGet, "/api/self-improve/memory", http.NoBody))
+	assert.Equal(t, http.StatusOK, w.Code)
+	w = httptest.NewRecorder()
+	gated(w, httptest.NewRequest(http.MethodPatch, "/api/self-improve/memory/m1", http.NoBody))
+	assert.Equal(t, http.StatusConflict, w.Code)
+}
+
+// A manual pass runs for ONE project; it never falls back to "all projects"
+// (RunNow(0)) and refuses a project it cannot resolve.
+func TestServeRun_ProjectScoping(t *testing.T) {
+	useTestDB(t)
+	orig := model.ConfigInstance.SelfImprove
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove = orig })
+	model.ConfigInstance.SelfImprove.Enabled = true
+
+	post := func(target string, body string, cookie string) int {
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "clawbench_project", Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		ServeRun(w, req)
+		return w.Code
+	}
+	waitIdle := func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if !core.Default().StatusOf(0).Running {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// Negative id and unknown path are client errors, not "whole instance".
+	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{"projectId":-3}`, ""))
+	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{"projectPath":"/no/such"}`, ""))
+	// No project anywhere (no body, no cookie) is refused.
+	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{}`, ""))
+	// The cookie's project scopes the pass.
+	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":""}`, "/proj/one"))
+	waitIdle()
+	// An explicit valid path works too.
+	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":"/proj/one"}`, ""))
+	waitIdle()
 }

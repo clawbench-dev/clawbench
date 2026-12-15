@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -53,7 +54,8 @@ type LearnSpec struct {
 	// Skills is the lookup the skill_* tools read from. It must include the
 	// managed skills of this project.
 	Skills tools.SkillLookup
-	// SkillWriter is the snapshot hook: every skill write lands in history.
+	// SkillWriter announces every skill write (a write takes effect immediately;
+	// there is no history or revert).
 	SkillWriter tools.SkillWriter
 	// AllowCreateSkill mirrors the feature setting of the same name.
 	AllowCreateSkill bool
@@ -74,13 +76,15 @@ type LearnOutcome struct {
 	// Rounds / ToolCalls bound what happened; a run that used none did nothing.
 	Rounds    int
 	ToolCalls int
-	// SkillsWritten and MemoryWritten are the counts the agent reported. They
-	// are informational: the truth is in the snapshot history.
+	// SkillsWritten and MemoryWritten are the counts the agent reported.
 	SkillsWritten int
 	MemoryWritten int
 	// Messages is how many messages the pass had to read. 0 means there was
 	// nothing to read: the UI must not call that "nothing new to learn".
 	Messages int
+	// LastMessageID is the id of the last message read: the ledger stores it so
+	// the next pass only revisits the session when new messages arrive.
+	LastMessageID int64
 	// Report is the agent's closing text: its own account of what it changed
 	// (or "nothing to save"). Kept for the pass log.
 	Report string
@@ -173,10 +177,24 @@ func when(cond bool, text string) string {
 	return ""
 }
 
+// transcriptSessionIDRE is the shape of a session id: letters, digits, - and _.
+// It mirrors the HTTP layer's sessionIDRE (internal/plugin/selfimprove); the
+// id becomes a file name here, so anything else is refused outright instead of
+// producing a path outside transcripts/.
+var transcriptSessionIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// validTranscriptID reports whether sessionID may be used as a transcript name.
+func validTranscriptID(sessionID string) bool {
+	return transcriptSessionIDRE.MatchString(sessionID)
+}
+
 // TranscriptPath is where one session's raw transcript is exported for the
 // agent to read. One file per session, inside the data directory, deleted when
-// the pass moves on.
+// the pass moves on. Returns "" for a malformed session id.
 func TranscriptPath(sessionID string) string {
+	if !validTranscriptID(sessionID) {
+		return ""
+	}
 	return filepath.Join(Root(), "transcripts", sessionID+".txt")
 }
 
@@ -192,6 +210,9 @@ func TranscriptPath(sessionID string) string {
 // the pass.
 func ExportTranscript(sessionID string, msgs []SourceMessage) (string, int, error) {
 	path := TranscriptPath(sessionID)
+	if path == "" {
+		return "", 0, fmt.Errorf("invalid session id %q", sessionID)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", 0, err
 	}
@@ -215,7 +236,11 @@ func ExportTranscript(sessionID string, msgs []SourceMessage) (string, int, erro
 // RemoveTranscript deletes the exported file. Best effort: a leftover file is
 // cleaned up by the next pass, and failing to delete it must not fail the pass.
 func RemoveTranscript(sessionID string) {
-	if err := os.Remove(TranscriptPath(sessionID)); err != nil && !os.IsNotExist(err) {
+	path := TranscriptPath(sessionID)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		slog.Warn("self-improve: could not remove the exported transcript",
 			slog.String("session", sessionID), slog.String("err", err.Error()))
 	}
@@ -297,9 +322,11 @@ func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model
 	out, err := learner.Learn(ctx, spec)
 	if err != nil {
 		out.Messages = count
+		out.LastMessageID = msgs[len(msgs)-1].ID
 		return out, err
 	}
 	out.Messages = count
+	out.LastMessageID = msgs[len(msgs)-1].ID
 	slog.Info("self-improve: session learned",
 		slog.String("session", s.ID),
 		slog.Int64("project", s.ProjectID),

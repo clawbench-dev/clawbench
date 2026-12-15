@@ -384,10 +384,11 @@ type SelfImproveConfig struct {
 	// used to be two fields here (provider_id + model) that both said "empty =
 	// the shared summary model" — the same choice stated twice.
 
-	// MaxInputTokens caps how many draft tokens are fed in one pass. 0 derives
-	// it from the model's context window (75%, capped at 600k).
+	// MaxInputTokens sets the context window (in tokens) one learning pass
+	// compacts against. 0 derives it from the model's context window (75%,
+	// capped at 600k).
 	MaxInputTokens int `yaml:"max_input_tokens"`
-	// MaxSkillWrites caps how many suggestions one pass may produce.
+	// MaxSkillWrites caps how many skill_write calls one pass may land.
 	MaxSkillWrites int `yaml:"max_skill_writes"`
 	// Permission switches. All default false (fail closed).
 	AllowCreateSkill  bool `yaml:"allow_create_skill"`

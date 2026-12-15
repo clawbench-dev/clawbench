@@ -1114,3 +1114,29 @@ func TestPersist_LegacyRetentionKeysAcceptedAndIgnored(t *testing.T) {
 	require.NotNil(t, rag, "rag section must exist")
 	assert.NotContains(t, rag, "retention_days")
 }
+
+// Every self_improve key the settings page edits has to round-trip through
+// GET /api/config unchanged; a missing struct field reads back as zero and
+// the page silently overwrites the user's value on the next save.
+func TestPersist_SelfImproveRoundTrip(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+
+	model.ConfigInstance = model.Config{}
+
+	patchAndReadConfig(t, `{"self_improve":{"delete_retention_days":30,"max_skill_writes":9,"max_input_tokens":12345}}`)
+	assert.Equal(t, 30, model.ConfigInstance.SelfImprove.DeleteRetentionDays)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		SelfImprove map[string]any `json:"self_improve"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, float64(30), resp.SelfImprove["delete_retention_days"])
+	assert.Equal(t, float64(9), resp.SelfImprove["max_skill_writes"])
+	assert.Equal(t, float64(12345), resp.SelfImprove["max_input_tokens"])
+}

@@ -112,8 +112,15 @@ type BuiltinAgentTask struct {
 	// SkillWriteCreateDir is the directory a new skill is written into. Empty
 	// means create has nowhere to write and is refused.
 	SkillWriteCreateDir string
+	// SkillWriteMaxWrites caps how many successful skill_write calls one run
+	// may make (0 = unlimited).
+	SkillWriteMaxWrites int
 	// MaxOutputTokens caps the reply. Zero follows the model.
 	MaxOutputTokens int
+	// ContextWindow overrides the model's own context window in tokens (the
+	// self-improvement pass's max_input_tokens setting). Zero uses the model's
+	// published window.
+	ContextWindow int
 	// Timeout bounds the whole run. Zero means no extra bound.
 	Timeout time.Duration
 	// Model overrides which model the task runs on. Empty uses the built-in
@@ -183,9 +190,10 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 		SkillWrite:          task.SkillWrite,
 		SkillWriteCreate:    task.SkillWriteCreate,
 		SkillWriteCreateDir: task.SkillWriteCreateDir,
+		SkillWriteMaxWrites: task.SkillWriteMaxWrites,
 		MaxOutputTokens:     maxOut,
 		Timeout:             task.Timeout,
-		ContextWindow:       model.ModelContextWindow(modelID),
+		ContextWindow:       contextWindowFor(task.ContextWindow, modelID),
 	}
 
 	res, err := agentcore.RunSync(ctx, spec, onEvent)
@@ -213,6 +221,15 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 		return "", res, fmt.Errorf("the built-in agent's answer was cut off at the model's output limit")
 	}
 	return strings.TrimSpace(res.Text), res, nil
+}
+
+// contextWindowFor is the context window a task runs with: the caller's
+// explicit override when set, otherwise the model's published window.
+func contextWindowFor(override int, modelID string) int {
+	if override > 0 {
+		return override
+	}
+	return model.ModelContextWindow(modelID)
 }
 
 // builtinAgentClient resolves the model endpoint for the built-in agent.

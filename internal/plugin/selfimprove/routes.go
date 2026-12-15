@@ -85,14 +85,31 @@ func ServeRun(w http.ResponseWriter, r *http.Request) {
 		ProjectPath string `json:"projectPath"`
 	}
 	_ = httpx.DecodeOptionalJSON(r, &body)
+	// A pass always runs for ONE project. projectId=0 means "every project"
+	// to RunNow, which is the scheduled pass's job — a manual click must not
+	// silently sweep the whole instance, so a missing/invalid project is a 400
+	// rather than a fallback to 0. The project comes from the body, else the
+	// same cookie/query scope every other endpoint uses.
 	pid := body.ProjectID
-	if pid <= 0 && body.ProjectPath != "" {
-		if id, ok, err := store.ProjectIDByPath(body.ProjectPath); err == nil && ok {
-			pid = id
+	switch {
+	case pid < 0:
+		writeErr(w, http.StatusBadRequest, "无效的项目")
+		return
+	case pid > 0:
+		// explicit body id
+	case strings.TrimSpace(body.ProjectPath) != "":
+		id, ok, err := store.ProjectIDByPath(body.ProjectPath)
+		if err != nil || !ok || id <= 0 {
+			writeErr(w, http.StatusBadRequest, "无效的项目")
+			return
 		}
-	}
-	if pid < 0 {
-		pid = 0
+		pid = id
+	default:
+		pid = projectID(r)
+		if pid <= 0 {
+			writeErr(w, http.StatusBadRequest, "需要指定项目")
+			return
+		}
 	}
 	if err := core.Default().RunNow(pid); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
@@ -254,6 +271,14 @@ func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := core.RestoreSkill(scope, pid, name); err != nil {
+		if errors.Is(err, core.ErrSkillRestoreConflict) {
+			writeErr(w, http.StatusConflict, "已经有同名技能了，先改名或删除它再恢复")
+			return
+		}
+		if errors.Is(err, core.ErrSkillNotFound) {
+			writeErr(w, http.StatusNotFound, "这个已删除的技能不存在")
+			return
+		}
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -440,18 +465,32 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
 }
 
-// ServeMemoryAction edits or archives one memory entry:
+// ServeMemoryAction edits, archives or restores one memory entry:
 //   - PATCH  /api/self-improve/memory/{id}  {"content":"...","subject":"..."}
 //   - DELETE /api/self-improve/memory/{id}
+//   - POST   /api/self-improve/memory/{id}/restore
 //
 // Delete is an archive, not a purge (design 8.6): the entry leaves injection
-// and can be restored. An id that exists in neither scope answers 404.
+// and can be restored (POST .../restore). An id that exists in neither scope
+// answers 404.
 func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/"), "/")
+	id, action, hasSlash := strings.Cut(rest, "/")
+	if hasSlash && action == "restore" {
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		if id == "" {
+			writeErr(w, http.StatusNotFound, "接口不存在")
+			return
+		}
+		serveMemoryRestore(w, r, id)
+		return
+	}
 	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
 		return
 	}
-	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/"), "/")
-	if id == "" || strings.Contains(id, "/") {
+	if id == "" || hasSlash {
 		writeErr(w, http.StatusNotFound, "接口不存在")
 		return
 	}
@@ -533,4 +572,22 @@ func writeMemoryErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, http.StatusConflict, err.Error())
+}
+
+// serveMemoryRestore brings an archived entry back to the live list.
+func serveMemoryRestore(w http.ResponseWriter, r *http.Request, id string) {
+	scope, projectIDForScope, _, ok, err := findMemory(id, projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		return
+	}
+	if err = core.RestoreMemory(scope, projectIDForScope, id, time.Now()); err != nil {
+		writeMemoryErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

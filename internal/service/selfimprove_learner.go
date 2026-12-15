@@ -11,6 +11,36 @@ import (
 	"clawbench/internal/selfimprove"
 )
 
+// selfImproveMaxInputTokens derives the context window one learning pass runs
+// with: self_improve.max_input_tokens when the user set it, otherwise 75% of
+// the model's context window capped at 600k (the documented default). A
+// non-positive model window with no configured cap leaves compaction off.
+func selfImproveMaxInputTokens(configured, modelWindow int) int {
+	if configured > 0 {
+		return configured
+	}
+	if modelWindow <= 0 {
+		return 0
+	}
+	window := modelWindow * 3 / 4
+	if window > 600_000 {
+		window = 600_000
+	}
+	return window
+}
+
+// selfImproveModelWindow is the context window of the model a pass will call,
+// so the derived max_input_tokens follows the same model the run uses (the
+// override when one is configured, else the built-in agent's default).
+func selfImproveModelWindow(modelOverride string) int {
+	if strings.TrimSpace(modelOverride) == "" {
+		if agent := model.GetAgent(BuiltinAgentID); agent != nil {
+			modelOverride = agent.DefaultModelID()
+		}
+	}
+	return model.ModelTokenWindow(modelOverride)
+}
+
 // The learning agent, service-side: it owns the built-in agent, so this is where
 // the self-improve loop's SessionLearner is implemented.
 //
@@ -78,13 +108,20 @@ func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.Lea
 	}
 	task.SkillWriteCreate = spec.AllowCreateSkill
 	task.SkillWriteCreateDir = spec.CreateDir
+	// The two budget knobs from the settings page:
+	//   - max_skill_writes caps the successful skill_write calls per pass;
+	//   - max_input_tokens sets the context window the pass compacts against
+	//     (0 = 75% of the model window, capped at 600k).
+	siCfg := model.ConfigInstance.SelfImprove
+	task.SkillWriteMaxWrites = siCfg.MaxSkillWrites
+	task.ContextWindow = selfImproveMaxInputTokens(siCfg.MaxInputTokens, selfImproveModelWindow(task.Model))
 
 	text, res, err := RunBuiltinAgentTaskStats(ctx, task, countWrites(&w))
 	if err != nil {
 		return selfimprove.LearnOutcome{Error: err.Error()}, err
 	}
 	// The agent's closing text is its own report ("nothing to save", or what it
-	// changed). The pass log keeps it; the snapshot history is the record.
+	// changed). The pass log keeps it.
 	//
 	// Rounds / ToolCalls and the two write counts come from the run itself, so
 	// the pass log tells a pass that wrote something apart from one that did
@@ -142,9 +179,11 @@ func selfImproveLearnTimeout() time.Duration {
 // provider, and a bare id would be read as "the built-in agent's bound
 // provider", which is a different endpoint than the one the user picked.
 //
-// Empty means "no helper model configured at all" — the pass then falls back to
-// the built-in agent's own model, which is what every install had before this
-// scene existed. A silently wrong endpoint would be worse than either.
+// Empty means "no helper model configured at all" (or only a legacy endpoint
+// with no provider, which cannot be addressed provider-scoped) — the pass then
+// falls back to the built-in agent's own model, which is what every install had
+// before this scene existed. A silently wrong endpoint would be worse than
+// either.
 func selfImproveModelOverride() string {
 	cfg := model.ResolveHelperModelConfig(model.SummaryTaskSelfImprove)
 	if !cfg.SummaryConfigured() {

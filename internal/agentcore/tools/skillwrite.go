@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"clawbench/internal/skill"
 )
@@ -31,9 +32,9 @@ import (
 //     zero and never several;
 //  4. no whole-file rewrite — the only edit is a targeted replacement;
 //  5. after the write the file must still be a skill: frontmatter with a name
-//     and a description, and a non-empty body;
-//  6. every write is snapshotted (the SkillWriter hook saves the previous
-//     content so the user can revert).
+//     and a description, and a non-empty body.
+//
+// A write takes effect immediately; there is no history or revert.
 //
 // The name is resolved through the same trusted index skill_read uses: the model
 // never supplies a path, so it cannot steer a write at a file of its choosing.
@@ -68,18 +69,12 @@ const (
 	skillActionCreate = "create"
 )
 
-// SkillWriter is the hook the loop installs to snapshot and announce a write.
+// SkillWriter is the hook the loop installs to announce a write.
 //
 // It is a function rather than an implementation detail so this package stays a
 // leaf: the tools package knows what a skill file must look like, the
-// self-improve package knows where snapshots live. Snapshot must be called with
-// the content BEFORE the write (that is what makes the change revertible);
-// Announce is optional.
+// self-improve package knows where to log. Announce is optional.
 type SkillWriter struct {
-	// Snapshot records the pre-write content of a skill. Called once per write,
-	// before the file is replaced. A nil hook skips it (tests, a run with no
-	// history store).
-	Snapshot func(name, previous string)
 	// Announce is called with a one-line description of what was written, so the
 	// caller can log it. Optional.
 	Announce func(line string)
@@ -101,6 +96,21 @@ type SkillWriteTool struct {
 	// ReadMarks records which skill files this run has opened. A patch of a
 	// skill that is not marked is refused (rule 2).
 	ReadMarks *SkillReadMarks
+	// MaxWrites caps how many successful patches / creates this tool performs
+	// in one run (0 = unlimited). It backs the self_improve.max_skill_writes
+	// setting: once the budget is spent a further write is refused with a
+	// message that says so, rather than silently dropped.
+	MaxWrites int
+	// writes counts successful writes on this tool instance.
+	writes *atomic.Int32
+}
+
+// ForRun returns a copy of t bound to a fresh per-run write counter. The
+// engine registers the result once and invokes Run through the same value, so
+// every call in the run shares one budget.
+func (t SkillWriteTool) ForRun() SkillWriteTool {
+	t.writes = &atomic.Int32{}
+	return t
 }
 
 func (SkillWriteTool) Name() string { return toolSkillWriteName }
@@ -193,10 +203,22 @@ func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
 			IsError: true,
 		}
 	}
-	if action == skillActionCreate {
-		return t.create(want, args)
+	if t.MaxWrites > 0 && t.writes != nil && int(t.writes.Load()) >= t.MaxWrites {
+		return Result{
+			Text:    fmt.Sprintf("技能写入次数已达上限（%d 次），这次修改被拒绝。", t.MaxWrites),
+			IsError: true,
+		}
 	}
-	return t.patch(want, args)
+	var res Result
+	if action == skillActionCreate {
+		res = t.create(want, args)
+	} else {
+		res = t.patch(want, args)
+	}
+	if !res.IsError && t.writes != nil {
+		t.writes.Add(1)
+	}
+	return res
 }
 
 // resolveManaged resolves a skill name to the registry entry and refuses
@@ -274,8 +296,10 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 	}
 
 	// Rule 2: read before write. A patch must be based on what skill_read just
-	// returned, not on a quote carried over from the transcript.
-	if t.ReadMarks != nil && !t.ReadMarks.Has(skillNameForModel(s)) {
+	// returned, not on a quote carried over from the transcript. The file path
+	// is part of the key, so reading a same-named skill in another scope does
+	// not mark this one as read.
+	if t.ReadMarks != nil && !t.ReadMarks.Has(skillReadMarkKey(s)) {
 		return Result{
 			Text: fmt.Sprintf("%s has not been opened in this session: call %s on it first, then patch what it returns.",
 				skillNameForModel(s), toolSkillReadName),
@@ -315,7 +339,7 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 		return Result{Text: "that patch would break the skill: " + why, IsError: true}
 	}
 
-	if why := writeSkillFile(s.Path, cur, next, t.Writer, skillNameForModel(s)); why != "" {
+	if why := writeSkillFile(s.Path, next, t.Writer, skillNameForModel(s)); why != "" {
 		return Result{Text: why, IsError: true}
 	}
 	return Result{
@@ -378,7 +402,7 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 	if why != "" {
 		return Result{Text: why, IsError: true}
 	}
-	path := dir + "/" + want + "/SKILL.md"
+	path := filepath.Join(dir, want, "SKILL.md")
 	content := fmt.Sprintf("---\nname: %s\ndescription: %s\n---\n\n%s\n", want, desc, body)
 	if why := validateSkillContent(content); why != "" {
 		return Result{Text: "that skill would be invalid: " + why, IsError: true}
@@ -386,7 +410,7 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 	if _, err := os.Stat(path); err == nil {
 		return Result{Text: fmt.Sprintf("a skill named %q already exists at %s.", want, path), IsError: true}
 	}
-	if why := writeSkillFile(path, "", content, t.Writer, want); why != "" {
+	if why := writeSkillFile(path, content, t.Writer, want); why != "" {
 		return Result{Text: why, IsError: true}
 	}
 	return Result{
@@ -418,14 +442,10 @@ func (t SkillWriteTool) createDir() (string, string) {
 // The write is TEMP-FILE-THEN-RENAME: a skill is read by every later session, so
 // a half-written SKILL.md (process killed mid-write) is a broken skill rather
 // than a lost update.
-func writeSkillFile(path, previous, next string, w SkillWriter, name string) string {
-	dir := dirOf(path)
+func writeSkillFile(path, next string, w SkillWriter, name string) string {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Sprintf("cannot create the skill directory: %v", err)
-	}
-	// Snapshot BEFORE the write: the previous content is what a revert restores.
-	if w.Snapshot != nil {
-		w.Snapshot(name, previous)
 	}
 	if err := writeFileAtomic(path, []byte(next)); err != nil {
 		return fmt.Sprintf("cannot write %s: %v", path, err)
@@ -439,7 +459,7 @@ func writeSkillFile(path, previous, next string, w SkillWriter, name string) str
 // writeFileAtomic writes data to path via a temporary file in the same
 // directory and a rename, so a reader sees either the old file or the new one.
 func writeFileAtomic(path string, data []byte) error {
-	dir := dirOf(path)
+	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".skillwrite-*.tmp")
 	if err != nil {
 		return err
@@ -507,13 +527,16 @@ func clipForResult(s string) string {
 	return string(r[:40]) + "…"
 }
 
-// dirOf returns the directory of a file path (filepath.Dir without the import
-// churn in callers that only need this).
-func dirOf(p string) string {
-	if i := strings.LastIndexAny(p, `/\`); i > 0 {
-		return p[:i]
-	}
-	return "."
+// skillReadMarkKey identifies one skill file for the read-before-write guard.
+// The model-facing name alone collides when two scopes carry the same name.
+func skillReadMarkKey(s skill.Skill) string {
+	return skillNameForModel(s) + "\x00" + s.Path
+}
+
+// SkillReadMarkKeyForPath is the key readText marks: skill_read and
+// skill_write share it so a read of one file never satisfies a write to another.
+func SkillReadMarkKeyForPath(display, path string) string {
+	return display + "\x00" + path
 }
 
 // SkillReadMarks remembers which skills this run has opened with skill_read.

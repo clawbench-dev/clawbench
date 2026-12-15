@@ -210,7 +210,7 @@ func (t SkillReadTool) Run(env Env, raw json.RawMessage) Result {
 	// The read succeeded, so this run may now patch it (see skill_write rule 2).
 	// Marked here rather than in the write tool because "has seen it" is a fact
 	// only this tool can establish.
-	t.Marks.Mark(display)
+	t.Marks.Mark(SkillReadMarkKeyForPath(display, s.Path))
 	return readText(s.Path, display, args.Offset, args.Limit)
 }
 

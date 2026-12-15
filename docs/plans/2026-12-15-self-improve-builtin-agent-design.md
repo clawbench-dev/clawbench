@@ -10,7 +10,10 @@
 ## 1. 一句话
 
 晚上还是批量过一遍归档会话；但**不再是一次模型调用吐 JSON、再进待审等人点**——
-改成**派内置智能体去看、去改技能文件，写完即生效**，用户事后看差异、能回退。
+改成**派内置智能体去看、去改技能文件，写完即生效**。
+
+> 2026-12-15 更新：历史版本与回退入口已整体下线——**写入即生效、无历史回退**。
+> 下文凡提到「存快照」「能回退」的段落均为当时的设计记录，以本条为准。
 
 调度不动；写入前的那道闸拿掉。
 
@@ -44,7 +47,7 @@
 |---|---|---|
 | 调度 | **不变**，晚上批量过归档/软删除会话 | 不用 Hermes 的“每轮对话后 fork” |
 | 怎么改技能 | 内置智能体（`agentcore.RunSync`）直接改 | 不走外部 CLI、不走 ACP |
-| 写入前要不要人点头 | **不要**。默认直接写，事后能回退 | 跟 Hermes 一致 |
+| 写入前要不要人点头 | **不要**。默认直接写，无历史回退 | 跟 Hermes 一致 |
 | 改文件用什么工具 | 新做一个 **`skill_write`**，加在现有 `skill_list` / `skill_read` 上 | 尽量复用现有技能工具的做法 |
 | 「已拒绝 / 别再提」按钮 | **砍掉** | Hermes 没有这个；靠“先读后写”自己看见已经写过 |
 | 一次性做完 | 工具 + 调度接线 + 前端状态精简，一次做完 | 不切三步 |
@@ -75,7 +78,7 @@
 4. **不整份重写。** 只给 `patch`，没有“全量覆盖”这个动作。
 5. **写完做结构检查。** frontmatter 还在、description 没超长、正文非空；
    不合格就回滚这次写入。
-6. **每次写入存一份快照**，复用 `internal/selfimprove/history.go` 的 `Snapshot`。
+6. ~~每次写入存一份快照~~——**已下线**：写入即生效、无历史回退，`history.go` 已删。
 
 ### 4.3 还需要加的两个小件
 
@@ -98,7 +101,7 @@
          · Policy：只开读文件 + 写文件，**不开跑命令**
          · WorkDir = 那一次临时目录（读范围锁死在这）
     → 智能体自己看、自己改、自己新建
-    → 每次写入存快照（能回退）
+    → 每次写入立即生效（无历史回退）
     → 跑完删掉那个临时文件
   → 记一条“这次改了哪些”的日志
 ```
@@ -144,9 +147,8 @@
 | `apply_on_timer` 开关 | `model/config.go`、设置页、`SelfImproveSetting.vue` |
 | 「已拒绝 / 别再提」按钮 | `manager.go` 的 `Decide` 分支、前端 |
 
-**保留**：写入日志（改了哪些、什么时候、能看 diff、能回退）——直接复用
-`selfimprove` 的 `Version` 快照，它已经带 `Summary` / `Kind` / `SuggestionID`。
-不另造表。
+**保留**：写入即生效。~~写入日志（能看 diff、能回退）~~——**已下线**（2026-12-15，
+`Version` 快照 / 历史接口一并删除）。
 
 **前端**：`SelfImprovePanel.vue` 现在五个标签页（待审 / 已同意 / 已拒绝 / 记忆 / 技能），
 要按新的状态重排。
@@ -155,7 +157,7 @@
 
 ## 7. 记忆怎么办
 
-**已定：跟着一起改，默认直接写、事后回退，但写入后多一道自检。**
+**已定：跟着一起改，默认直接写、无历史回退，但写入后多一道自检。**
 
 记忆跟技能不一样的地方在于：
 
@@ -176,10 +178,10 @@
    - 内容不超过 80 字、主题必须给；
    - 敏感内容（`sk-` / `Bearer` / `password=` / 私钥头等）服务端直接丢弃；
    - 每个作用域最多 100 条，满了拒绝新增并点名“最弱”的那条；
-   - 写入后存一份快照（复用 `memory_store` 现有的快照逻辑）。
+   - ~~写入后存一份快照~~——**已下线**：写入即生效、无历史回退。
 2. **写入后自检**：写完自己读回来看一眼——跟已有条目冲突吗？这句话说得对吗？
    **由同一个智能体读回来看一眼**（它上下文还在，不额外花钱，也不另起调用）。
-   不过关就**撤回并记一笔**（留着记录给人看，不悄悄扔掉）；有快照，能回退。
+   不过关就**删掉/归档这一条并记一笔**（留着记录给人看，不悄悄扔掉）；没有快照可回退。
 3. **新陈代谢仍归代码**：确认次数、修订、合并、降权、归档这些**继续由
    `metabolism.go` 的规则做**，不交给智能体自己判断。
 
@@ -305,7 +307,7 @@
 ## 11. 已经定下来的其余条款
 
 - [x] `skill_write` 工具一次能改几个技能——**不设限**，它想改几个改几个
-      （每次写入都有快照能退）
+      （写入即生效、无历史回退）
 - [x] ~~一次运行里被拒（如锚点不唯一）之后——给一次重试机会，第二次还不行就放弃并记一笔~~
       **不做。** 原来的想法是加一条「只准重试一次」的规则；实际想下来，
       工具被拒是把原因原样告诉模型，它自己决定下一步（换个说法重试 / 放弃）
@@ -330,7 +332,7 @@
 
 | 文件 | 干什么 |
 |---|---|
-| `internal/agentcore/tools/skillwrite.go` | `skill_write` 工具（6 条硬规则）+ `SkillReadMarks` |
+| `internal/agentcore/tools/skillwrite.go` | `skill_write` 工具（5 条硬规则）+ `SkillReadMarks` |
 | `internal/agentcore/tools/memorywrite.go` | `memory_write` 工具（add / list / archive） |
 | `internal/selfimprove/toolstore.go` | `tools.MemoryStore` 的实现（接回记忆存储的规矩） |
 | `internal/selfimprove/learner.go` | 会话导出成文件 + 派学习智能体 + 错误哨兵 |
@@ -351,7 +353,6 @@
 | `internal/service/builtin_task.go` | `AllowedPaths` / `ExtraTools` / `Skills` / `SkillWrite` / **`Model` 覆盖** |
 | `internal/selfimprove/manager.go` | `processSession` 走学习智能体；`AnalyzeOne` 同；`StatusOf` 去掉待申请数 |
 | `internal/selfimprove/types.go` | `Version.SuggestionID` → `SessionID`；删建议状态机相关类型 |
-| `internal/selfimprove/history.go` | 快照记 `SessionID` |
 | `internal/plugin/selfimprove/source.go` | 装 `SetSessionLearner` |
 | `internal/plugin/selfimprove/routes.go` | 删 `/suggestions`、`/suggestions/{id}/decision`、`/apply`；`/sessions/{id}/summary` 改走智能体 |
 | `internal/model/config.go` | 删 `ApplyOnTimer` / `AnalyzePrompt` / `WritePrompt` / `MaxSelfImprovePromptRunes` |

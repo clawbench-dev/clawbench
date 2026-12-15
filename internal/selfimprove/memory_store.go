@@ -184,7 +184,7 @@ func loadMemoryLocked(scope Scope, projectID int64) ([]MemoryEntry, error) {
 }
 
 // saveMemoryLocked writes entries and refreshes the .md mirror. Caller holds
-// memoryMu for writing (and storeMu where a snapshot is involved).
+// memoryMu for writing.
 func saveMemoryLocked(scope Scope, projectID int64, list []MemoryEntry) error {
 	path, err := memoryFile(scope, projectID)
 	if err != nil {
@@ -255,9 +255,8 @@ func fallbackMemoryID(now time.Time) string {
 }
 
 // UpsertMemory writes one entry into its scope. Same subject replaces (old
-// version recorded through replaced), different subject appends; the write is
-// preceded by a snapshot of the scope. It returns the stored entry and the
-// previous content when this was a replacement.
+// version recorded through replaced), different subject appends. It returns the
+// stored entry and the previous content when this was a replacement.
 //
 // Caller must NOT hold memoryMu or storeMu.
 func UpsertMemory(entry MemoryEntry, now time.Time) (stored MemoryEntry, replaced *MemoryEntry, err error) {
@@ -518,8 +517,8 @@ func PurgeDeletedMemory(scope Scope, projectID int64, cutoff time.Time) (int, er
 	return removed, nil
 }
 
-// EditMemory is the user's manual change of content (or subject). It always
-// goes through history so it can be reverted.
+// EditMemory is the user's manual change of content (or subject). It takes
+// effect immediately; there is no history or revert.
 func EditMemory(scope Scope, projectID int64, id, subject, content string, now time.Time) (MemoryEntry, error) {
 	subject = strings.TrimSpace(subject)
 	content = strings.TrimSpace(content)

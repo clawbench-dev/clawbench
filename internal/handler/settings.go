@@ -589,6 +589,7 @@ type configSelfImprove struct {
 	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
 	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
+	DeleteRetentionDays int    `json:"delete_retention_days"`
 }
 
 type configShellEnv struct {
@@ -2026,6 +2027,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
 			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
+			DeleteRetentionDays: cfg.SelfImprove.DeleteRetentionDays,
 		},
 	}
 
@@ -2952,11 +2954,39 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			return fmt.Errorf("meeting.agent_minutes_max_rounds must not be negative")
 		}
 	}
-	if live, ok := patch["live"].(map[string]any); ok {
+	if rawLive, present := patch["live"]; present {
+		// The section is an object with a single numeric leaf. A scalar or
+		// array here would otherwise be silently dropped by applyConfigPatch
+		// (a 200 that changed nothing).
+		live, ok := rawLive.(map[string]any)
+		if !ok {
+			return fmt.Errorf("live must be an object")
+		}
 		if raw, present := live["tcp_port"]; present {
 			v, ok := raw.(float64)
 			if !ok || v < 0 || v > 65535 || v != float64(int(v)) {
 				return fmt.Errorf("live.tcp_port must be an integer between 0 and 65535")
+			}
+			if v != 0 {
+				port := int(v)
+				// The relay is bound on the same machine as the main HTTP
+				// server and the SSH tunnel; sharing a port with either would
+				// make the bind fail at meeting start and silently drop the
+				// meeting to UDP.
+				mainPort := model.ConfigInstance.Port
+				if mainPort == 0 {
+					mainPort = model.ServerPort
+				}
+				if mainPort > 0 && port == mainPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the main server port", port)
+				}
+				sshPort := model.ConfigInstance.PortForward.Port
+				if sshPort == 0 && mainPort > 0 {
+					sshPort = mainPort + 1
+				}
+				if sshPort > 0 && port == sshPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the SSH tunnel port", port)
+				}
 			}
 		}
 	}
@@ -4043,8 +4073,8 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 					}
 				}
 				if pid == nil {
-					// 没有提供商就没有"场景自己的模型"这回事：只有 model 的
-					// 修改无处可绑（端点和密钥都来自 provider 那一行）。
+					// 校验层已经拒了「只带 model 不带 provider_id」的条目；走到
+					// 这里说明 patch 旁路了校验，不静默写一个没有提供商的条目。
 					continue
 				}
 				// 写之前先确保 map 存在：零值 Config 的 Tasks 是 nil，直接
@@ -4629,17 +4659,20 @@ func IsRunningUnderSupervisor() bool {
 				return true
 			}
 			// A unit's MainPID may be a launcher that spawns the real server
-			// as its child. npm's `bin/clawbench` shim is exactly that: node
-			// is MainPID, the platform binary is its detached child. systemd
+			// as its child (possibly through one intermediate shell). npm's
+			// `bin/clawbench` shim is exactly that: node is MainPID, the
+			// platform binary is its child, sometimes via `/bin/sh -c`. systemd
 			// still owns the unit, and the launcher exits as soon as its child
 			// does, so the unit — and therefore this process — is supervised.
 			//
-			// Only the DIRECT parent qualifies. A process started with
-			// setsid/nohup from a systemd agent shell shares the unit's cgroup
-			// and INVOCATION_ID, but is not the launcher's child; systemd will
-			// not restart it, and treating it as supervised is the "fake
-			// death" bug this check exists to prevent.
-			if pid, err := strconv.Atoi(mainPID); err == nil && pid == os.Getppid() {
+			// Walk up at most two ancestors (the parent and grandparent). A
+			// process started with setsid/nohup from a systemd agent shell
+			// shares the unit's cgroup and INVOCATION_ID, but is not the
+			// launcher's child; systemd will not restart it, and treating it as
+			// supervised is the "fake death" bug this check exists to prevent.
+			// Limiting to two hops keeps that boundary while covering the
+			// launcher -> shell -> binary topology.
+			if pid, err := strconv.Atoi(mainPID); err == nil && ancestorWithinHops(os.Getpid(), pid, 2) {
 				return true
 			}
 		}
@@ -4649,6 +4682,54 @@ func IsRunningUnderSupervisor() bool {
 	// sentinel, or started via setsid/nohup. Treating it as supervised would
 	// make the next config-panel restart skip launching a sentinel and simply
 	// shut down, leaving the service permanently down.
+	return false
+}
+
+// parentPIDOf returns the parent PID of pid, or 0 when it cannot be read.
+// It is a package-level var so tests can stub the ancestor chain without
+// depending on the real process tree.
+var parentPIDOf = func(pid int) int {
+	// Linux: /proc/<pid>/stat's PPid field (cheaper and always present when
+	// /proc exists).
+	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		// comm can contain spaces and parens; PPid follows the LAST ')'.
+		if i := strings.LastIndexByte(string(b), ')'); i >= 0 {
+			fields := strings.Fields(string(b[i+1:]))
+			if len(fields) > 1 {
+				if ppid, err := strconv.Atoi(fields[1]); err == nil {
+					return ppid
+				}
+			}
+		}
+	}
+	// macOS/BSD: ps -o ppid= -p <pid>.
+	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0
+	}
+	ppid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return ppid
+}
+
+// ancestorWithinHops reports whether target is pid itself or one of its
+// ancestors within hops levels (hops=1 => self or direct parent).
+func ancestorWithinHops(pid, target, hops int) bool {
+	if pid <= 0 || target <= 0 {
+		return false
+	}
+	cur := pid
+	for i := 0; i <= hops; i++ {
+		if cur == target {
+			return true
+		}
+		if cur <= 1 {
+			return false
+		}
+		cur = parentPIDOf(cur)
+	}
 	return false
 }
 

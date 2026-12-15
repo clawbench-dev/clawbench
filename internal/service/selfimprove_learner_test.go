@@ -154,7 +154,78 @@ func TestLearn_CountsOnlySuccessfulWrites(t *testing.T) {
 	}
 }
 
-// skillWriterForTest is the same no-op snapshot hook the loop installs.
+// skillWriterForTest is the same announce-only hook the loop installs.
 func skillWriterForTest() tools.SkillWriter {
 	return tools.SkillWriter{Announce: func(string) {}}
+}
+
+// The max_skill_writes setting caps how many skill writes one pass may land:
+// with the cap at 1, a second create is refused by the tool and nothing is
+// written for it.
+func TestLearn_MaxSkillWritesCapsWrites(t *testing.T) {
+	withSelfImproveDataDir(t)
+	orig := model.ConfigInstance.SelfImprove
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove = orig })
+	model.ConfigInstance.SelfImprove.MaxSkillWrites = 1
+
+	var round atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch round.Add(1) {
+		case 1:
+			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
+				`"function":{"name":"skill_write","arguments":"{\"name\":\"first-skill\",\"action\":\"create\",`+
+				`\"description\":\"First.\",\"body\":\"- one\"}"}}]}}]}`+"\n\n")
+		case 2:
+			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2",`+
+				`"function":{"name":"skill_write","arguments":"{\"name\":\"second-skill\",\"action\":\"create\",`+
+				`\"description\":\"Second.\",\"body\":\"- two\"}"}}]}}]}`+"\n\n")
+		default:
+			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"done"}}]}`+"\n\n")
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
+
+	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
+	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
+		SystemPrompt:     "你是整理智能体",
+		Prompt:           "读这个文件",
+		WorkDir:          t.TempDir(),
+		AllowedPaths:     []string{createDir},
+		SessionID:        "s1",
+		ProjectID:        1,
+		Skills:           selfimprove.SkillLookupFor(1),
+		SkillWriter:      skillWriterForTest(),
+		AllowCreateSkill: true,
+		CreateDir:        createDir,
+		MemoryStore:      selfimprove.NewMemoryToolStore(),
+		MemoryScope:      string(selfimprove.ScopeProject),
+	})
+	if err != nil {
+		t.Fatalf("learn failed: %v", err)
+	}
+	if out.SkillsWritten != 1 {
+		t.Fatalf("the cap must allow exactly one skill write, got %d", out.SkillsWritten)
+	}
+	if _, err := os.Stat(filepath.Join(createDir, "second-skill")); err == nil {
+		t.Fatal("the write past max_skill_writes must be refused")
+	}
+}
+
+func TestSelfImproveMaxInputTokens(t *testing.T) {
+	cases := []struct {
+		configured, window, want int
+	}{
+		{0, 0, 0},
+		{0, 128000, 96000},
+		{0, 2000000, 600000},
+		{5000, 128000, 5000},
+	}
+	for _, c := range cases {
+		if got := selfImproveMaxInputTokens(c.configured, c.window); got != c.want {
+			t.Errorf("selfImproveMaxInputTokens(%d, %d) = %d, want %d", c.configured, c.window, got, c.want)
+		}
+	}
 }

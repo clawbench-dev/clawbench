@@ -83,12 +83,25 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 		// the panel and the model see the same text.
 		found, _ := skill.ScanDirReport(dir, skill.Source{Kind: skill.SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
 		for _, s := range found {
+			// The directory name is the identity every path-based operation
+			// uses (edit / delete / rename); the frontmatter name is display
+			// only and may drift from it. Report the directory name, and keep
+			// the frontmatter one alongside when the two disagree.
+			dirName := filepath.Base(filepath.Dir(s.Path))
+			if dirName == "." || dirName == string(filepath.Separator) {
+				dirName = s.Name
+			}
+			fmName := s.Name
+			if fmName == dirName {
+				fmName = ""
+			}
 			out = append(out, ManagedSkill{
-				Name:        s.Name,
-				Scope:       sc.scope,
-				ProjectID:   sc.id,
-				Path:        s.Path,
-				Description: s.Description,
+				Name:            dirName,
+				FrontmatterName: fmName,
+				Scope:           sc.scope,
+				ProjectID:       sc.id,
+				Path:            s.Path,
+				Description:     s.Description,
 			})
 		}
 	}

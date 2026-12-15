@@ -29,6 +29,9 @@ type fakeSource struct {
 	// session was improved, and how many items it proposed" the real source
 	// records in the database.
 	improvements []SessionImprovement
+	// recordErrs are the errors RecordImprovement returns, one per call in
+	// order; once exhausted calls succeed. Tests use it to drive the retry.
+	recordErrs []error
 }
 
 func (f *fakeSource) ListPending(projectID int64, limit int) ([]SourceSession, error) {
@@ -59,6 +62,13 @@ func (f *fakeSource) ReadMessages(sessionID string) ([]SourceMessage, error) {
 // RecordImprovement keeps the ledger row in memory, the way the real source
 // writes it to the database.
 func (f *fakeSource) RecordImprovement(rec SessionImprovement) error {
+	if len(f.recordErrs) > 0 {
+		err := f.recordErrs[0]
+		f.recordErrs = f.recordErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
 	f.improvements = append(f.improvements, rec)
 	return nil
 }
