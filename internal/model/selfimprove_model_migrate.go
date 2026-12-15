@@ -1,5 +1,7 @@
 package model
 
+import "log/slog"
+
 // 一次性迁移：self_improve 自己的 model / provider_id → helper_model.tasks.self_improve
 //
 // 「自我提升模型」原来是 self_improve 下面的两个字段（provider_id + model），
