@@ -54,6 +54,25 @@
           <Quote :size="14" />
           <span>{{ t('quoteBar.quoteSelection') }}</span>
         </button>
+        <!-- Translate the selection. There is one obvious target — the language
+             the interface is already in — so this is a plain button, not a
+             language picker: a user reading English in a Chinese UI wants
+             Chinese, and asking them to choose would be a second click for the
+             only answer. The result APPENDS to the toolbar (see the
+             `.qq-translation` block below) instead of opening a dialog: the
+             selection stays alive behind the bar, so the translated text sits
+             next to the words it came from. -->
+        <button
+          class="quote-bar-action"
+          type="button"
+          :disabled="translating"
+          :title="t('quoteBar.translateHint')"
+          :aria-label="t('quoteBar.translate')"
+          @click.stop="onTranslateClick"
+        >
+          <Languages :size="14" />
+          <span>{{ t('quoteBar.translate') }}</span>
+        </button>
         <!-- Inspect mode only: the pointer always lands on the innermost
              element, so quoting a card's shell needs a way up. -->
         <button
@@ -66,6 +85,19 @@
           <ArrowUp :size="14" />
           <span>{{ t('quoteBar.selectParent') }}</span>
         </button>
+        </div>
+        <!-- Translation result. Sits UNDER the actions, in the toolbar's own
+             width: the bar is `max-content` and anchored, so a long translation
+             must be allowed to wrap/scroll instead of stretching the bar across
+             the viewport (see .qq-translation-text). -->
+        <div v-if="translationText" class="qq-translation" @pointerdown="onRowPointerDown">
+          <span class="qq-translation-lang">{{ translationLangLabel }}</span>
+          <div class="qq-translation-text">{{ translationText }}</div>
+          <CopyButton
+            :text="translationText"
+            class="qq-translation-copy"
+            :title-key="'common.copy'"
+          />
         </div>
       </div>
 
@@ -190,7 +222,7 @@
 </template>
 
 <script setup>
-import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X, ArrowUp } from 'lucide-vue-next'
+import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X, ArrowUp, Languages } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { canSendInput } from '@/utils/quoteQuestionUtils'
@@ -198,12 +230,18 @@ import { computeSelectionToolbarStyle } from '@/utils/selectionToolbarPosition'
 import { useVisualViewportInset } from '@/composables/useVisualViewportInset'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useAgents } from '@/composables/useAgents'
+import { useToast } from '@/composables/useToast'
 import { useChosenTarget, chooseTarget, clearChosenTarget } from '@/composables/useConversationTarget'
+import { apiPost } from '@/utils/api'
+import { appLog } from '@/utils/appLog'
+import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const toast = useToast()
 
 // ── Destination row ────────────────────────────────────────────
 // The bar shows WHICH conversation the comment will land in, so "send" is never
@@ -513,6 +551,49 @@ function onCopyAction() {
   emit('close')
 }
 
+// ── Translation of the selection ──────────────────────────────
+//
+// The target is the interface's own language. That is the one language the
+// user is demonstrably reading right now, which makes it the only sensible
+// default and means no picker is needed. `SUPPORTED_LOCALES` is the source
+// because the server only accepts those codes (texttrans.SupportedLangs).
+const translating = ref(false)
+const translationText = ref('')
+const translationLangLabel = computed(() => {
+  const code = String(locale.value || '')
+  return SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+})
+
+async function onTranslateClick() {
+  const text = props.quoteData?.text || ''
+  if (!text || translating.value) return
+  // The result belongs to THIS selection: a stale one from the previous
+  // selection must go the moment a new request starts, otherwise the panel
+  // shows the old translation while the new one is still in flight.
+  translationText.value = ''
+  translating.value = true
+  try {
+    const res = await apiPost('/api/ai/translate', {
+      text,
+      targetLang: String(locale.value || 'zh'),
+    }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+    translationText.value = res?.translation?.text || ''
+  } catch (e) {
+    appLog.w('QuoteQuestionBar', 'translate failed', e)
+    const message = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
+    toast.show(message, { type: 'error', icon: 'warning' })
+  } finally {
+    translating.value = false
+  }
+}
+
+// A new selection (or hiding the bar) must not show the previous selection's
+// translation — the toolbar describes whichever words are selected NOW.
+watch(() => [props.quoteData?.text, props.visible], () => {
+  translationText.value = ''
+  translating.value = false
+})
+
 function autoResizeTextarea() {
   const el = inputRef.value
   if (!el) return
@@ -757,7 +838,7 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 }
 
 .qq-context {
-  padding: var(--space-2) var(--space-6) 0;
+  padding: var(--space-1) var(--space-4) 0;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   white-space: nowrap;
@@ -771,25 +852,30 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 .quote-bar-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-1);
 }
 
 /* One action = icon + label. The label is not optional: copy / comment / quote
    are not readable from a glyph alone, and this toolbar is now the only entry
-   point for all three. */
+   point for all three.
+   
+   Compact: 24px tall with 8px of horizontal padding and a 2px icon/label gap.
+   The previous 28px / 12px / 6px made the row read as a full-height toolbar
+   rather than a hint sitting beside the selection — it was as tall as a chat
+   bubble's line box and covered the paragraph the user was reading. */
 .quote-bar-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
-  height: calc(28 * var(--dp));
-  padding: 0 var(--space-6);
+  gap: var(--space-1);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-4);
   cursor: pointer;
   flex-shrink: 0;
   white-space: nowrap;
   font: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   color: var(--text-secondary);
   background: transparent;
   border: none;
@@ -809,6 +895,14 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
   -webkit-touch-callout: none;
 }
 
+/* The translate action is busy while the model works — a second press would
+   fire the same request again, and the bar would show no sign anything was
+   happening. */
+.quote-bar-action:disabled {
+  opacity: var(--opacity-muted);
+  cursor: default;
+}
+
 @media (hover: hover) {
   .quote-bar-action:hover {
     color: var(--text-primary);
@@ -820,6 +914,59 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
    colour to mark it as primary, but on a toolbar where every item is a peer
    (copy / comment / quote) the lone coloured label read as a selected state
    rather than a hierarchy cue. Hover already communicates interactivity. */
+
+/* ── Translation result (collapsed toolbar) ──
+   Sits directly under the actions, inside the bar's frame. The bar is
+   `max-content` and anchored to the selection, so the text must NOT be allowed
+   to size the bar: a 400-word paragraph would stretch the toolbar across the
+   viewport and re-anchor it away from the words it describes. A fixed width
+   cap plus internal scrolling keeps the bar's footprint unchanged no matter how
+   long the translation is. */
+.qq-translation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: flex-start;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--border-color);
+  width: calc(280 * var(--dp));
+  max-width: 100%;
+}
+
+.qq-translation-lang {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.qq-translation-text {
+  width: 100%;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-y: auto;
+  max-height: calc(120 * var(--dp));
+}
+
+/* Its own copy affordance: the toolbar's copy takes the SELECTION, and once a
+   translation exists the thing the user wants to keep is usually the
+   translation. Reuses the shared CopyButton (icon swap, constant footprint). */
+.qq-translation-copy {
+  align-self: flex-end;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  transition: color var(--duration-base), background var(--duration-base);
+}
+
+@media (hover: hover) {
+  .qq-translation-copy:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  }
+}
 
 /* ===== Expanded panel ===== */
 .quote-bar-expanded {

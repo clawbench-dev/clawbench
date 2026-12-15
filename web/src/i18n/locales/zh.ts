@@ -3391,6 +3391,10 @@ export default {
     // the protocol for no user-visible gain.
     comment: '讨论',
     quoteSelection: '引用',
+    // Collapsed toolbar: translate the selection into the UI's own language.
+    translate: '翻译',
+    translateHint: '把选中的文字翻译成界面语言',
+    translateFailed: '翻译失败，请稍后重试',
     // 检查元素模式：指针永远落在最里层元素上，引用整张卡片的外壳需要往上选。
     selectParent: '选父级',
     // 次级手势（issue #560）：轻点直接进当前对话；长按才弹会话选择器，

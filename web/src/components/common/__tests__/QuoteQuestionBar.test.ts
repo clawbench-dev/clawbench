@@ -9,12 +9,27 @@ import { useVisualViewportInset } from '@/composables/useVisualViewportInset'
 // whole suite fails to load, so spread the real module and override useI18n.
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }),
 }))
 
 vi.mock('@/utils/clipboard.ts', () => ({
   copyText: vi.fn().mockResolvedValue(true),
 }))
+
+// The translate action calls the server's text endpoint; the toast reports the
+// failure. Both are mocked so the tests drive the states directly.
+const mockApiPost = vi.fn()
+const mockToastShow = vi.fn()
+vi.mock('@/utils/api', () => ({
+  apiPost: (...args: unknown[]) => mockApiPost(...args),
+}))
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: mockToastShow }),
+}))
+
+// jsdom resolves var() as the authored string; the locale source is imported by
+// the component itself, so no stub is needed. appLog writes through console —
+// leave it real.
 
 /**
  * jsdom has no `visualViewport`. The composable reads it on install, so the
@@ -247,11 +262,11 @@ describe('QuoteQuestionBar', () => {
   })
 
   describe('collapsed floating toolbar (issue #544)', () => {
-    it('renders the copy / comment / quote actions for a quote', () => {
+    it('renders the copy / comment / quote / translate actions for a quote', () => {
       const wrapper = mountBar({ quoteData: QUOTE })
 
       const actions = wrapper.findAll('.quote-bar-action')
-      expect(actions).toHaveLength(3)
+      expect(actions).toHaveLength(4)
       // Copy is the shared CopyButton (so the global is-copied tint applies);
       // comment and quote are plain buttons. Labels are i18n keys under the
       // test's identity `t`.
@@ -308,6 +323,66 @@ describe('QuoteQuestionBar', () => {
       await wrapper.find('.quote-bar-toolbar').trigger('pointerdown')
 
       expect(wrapper.emitted('pin')).toBeTruthy()
+    })
+
+    describe('translate action', () => {
+      const TRANSLATE_INDEX = 3
+
+      beforeEach(() => {
+        mockApiPost.mockReset()
+        mockToastShow.mockReset()
+      })
+
+      it('translates the selection into the interface language', async () => {
+        mockApiPost.mockResolvedValue({ translation: { text: '主分支上构建失败' } })
+        const wrapper = mountBar({ quoteData: QUOTE })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await wrapper.vm.$nextTick()
+
+        // The target is the UI's own language — the user is demonstrably reading
+        // it right now, so no language picker is offered.
+        expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
+          text: 'build failed on main',
+          targetLang: 'en',
+        }, expect.objectContaining({ timeoutMs: expect.any(Number) }))
+        // The result lands in the bar itself, beside the words it came from.
+        const panel = wrapper.find('.qq-translation')
+        expect(panel.exists()).toBe(true)
+        expect(panel.text()).toContain('主分支上构建失败')
+      })
+
+      it('does not send an empty or absent selection', async () => {
+        const wrapper = mountBar({ quoteData: { ...QUOTE, text: '' } })
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+
+        expect(mockApiPost).not.toHaveBeenCalled()
+      })
+
+      it('shows the failure instead of an empty panel when the request fails', async () => {
+        mockApiPost.mockRejectedValue(new Error('no summary model'))
+        const wrapper = mountBar({ quoteData: QUOTE })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await wrapper.vm.$nextTick()
+
+        expect(mockToastShow).toHaveBeenCalled()
+        expect(wrapper.find('.qq-translation').exists()).toBe(false)
+      })
+
+      it('drops the result when the selection changes', async () => {
+        mockApiPost.mockResolvedValue({ translation: { text: '主分支上构建失败' } })
+        const wrapper = mountBar({ quoteData: QUOTE })
+
+        await wrapper.findAll('.quote-bar-action')[TRANSLATE_INDEX].trigger('click')
+        await wrapper.vm.$nextTick()
+        expect(wrapper.find('.qq-translation').exists()).toBe(true)
+
+        // A new selection must not keep showing the previous one's translation.
+        await wrapper.setProps({ quoteData: { ...QUOTE, text: 'another sentence' } })
+        await wrapper.vm.$nextTick()
+        expect(wrapper.find('.qq-translation').exists()).toBe(false)
+      })
     })
   })
 
@@ -484,20 +559,21 @@ describe('QuoteQuestionBar — element inspect mode', () => {
     expect(wrapper.find('.qq-context').text()).toBe('section.hero > h2.title · 640×48')
 
     const actions = wrapper.findAll('.quote-bar-action')
-    expect(actions).toHaveLength(4)
-    expect(actions[3].text()).toBe('quoteBar.selectParent')
+    expect(actions).toHaveLength(5)
+    expect(actions[4].text()).toBe('quoteBar.selectParent')
 
-    await actions[3].trigger('click')
+    await actions[4].trigger('click')
     expect(wrapper.emitted('select-parent')).toHaveLength(1)
     // Selecting a parent must not commit anything: the bar stays up.
     expect(wrapper.emitted('add')).toBeUndefined()
     expect(wrapper.emitted('send')).toBeUndefined()
   })
 
-  it('keeps the original three actions when there is no identity line', () => {
+  it('keeps the base actions when there is no identity line', () => {
     const wrapper = mountBar({ quoteData: QUOTE })
     expect(wrapper.find('.qq-context').exists()).toBe(false)
-    expect(wrapper.findAll('.quote-bar-action')).toHaveLength(3)
+    // copy / comment / quote / translate — no select-parent without a label.
+    expect(wrapper.findAll('.quote-bar-action')).toHaveLength(4)
   })
 })
 

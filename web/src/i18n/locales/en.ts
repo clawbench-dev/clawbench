@@ -3388,6 +3388,10 @@ export default {
     // churn the protocol for no user-visible gain.
     comment: 'Discuss',
     quoteSelection: 'Quote',
+    // Collapsed toolbar: translate the selection into the UI's own language.
+    translate: 'Translate',
+    translateHint: 'Translate the selection into the interface language',
+    translateFailed: 'Translation failed. Try again in a moment.',
     // Inspect mode: the pointer always lands on the innermost element, so
     // quoting a card's shell needs a way up.
     selectParent: 'Select parent',

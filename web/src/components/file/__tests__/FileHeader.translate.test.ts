@@ -81,17 +81,17 @@ describe('FileHeader translate', () => {
     vi.clearAllMocks()
   })
 
-  it('offers the interface languages and emits the picked one', async () => {
+  it('translates in one click, straight to the interface language', async () => {
     const w = mountHeader({ canTranslate: true })
     const btn = w.find('[data-toolbar-id="translate"]')
     expect(btn.exists()).toBe(true)
 
     await btn.trigger('click')
-    const items = w.findAll('.file-lang-item')
-    expect(items.map((i) => i.text())).toEqual(['简体中文', 'English'])
 
-    await items[1].trigger('click')
-    expect(w.emitted('translate')).toEqual([['en']])
+    // No language picker any more: the target is the interface language, so
+    // the click emits the action with no language argument at all.
+    expect(w.findAll('.file-lang-item')).toHaveLength(0)
+    expect(w.emitted('translate')).toEqual([[]])
   })
 
   it('is absent when the view cannot be translated', () => {
@@ -104,22 +104,16 @@ describe('FileHeader translate', () => {
     expect(w.find('[data-toolbar-id="translate"]').attributes('disabled')).toBeDefined()
   })
 
-  it('gives the folded translate row the language list as a second level', () => {
+  it('leaves the folded translate row a plain one-click action, not a submenu', () => {
+    // The row used to drill into a language list. There is nothing left to pick
+    // — the target is the interface language — so it must act directly: a null
+    // submenu is how ActionBar is told "no second level, just click".
     const w = mountHeader({ canTranslate: true })
     const submenu = w.findComponent({ name: 'ActionBar' }).props('submenu')
     expect(typeof submenu).toBe('function')
 
-    // Only the translate row opens a list; every other folded row keeps acting.
-    const other = document.createElement('button')
-    other.setAttribute('data-toolbar-id', 'search')
-    expect(submenu(other)).toBeNull()
-
     const el = document.createElement('button')
     el.setAttribute('data-toolbar-id', 'translate')
-    const entries = submenu(el)
-    expect(entries.map((e: { label: string }) => e.label)).toEqual(['简体中文', 'English'])
-
-    entries[0].run()
-    expect(w.emitted('translate')).toEqual([['zh']])
+    expect(submenu(el)).toBeNull()
   })
 })

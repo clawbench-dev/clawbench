@@ -46,6 +46,8 @@ const i18n = createI18n({
         // Collapsed toolbar labels (issue #544).
         comment: 'Comment',
         quoteSelection: 'Quote',
+        translate: 'Translate',
+        translateFailed: 'Translation failed.',
         // Destination row in the expanded panel.
         sendTo: '发送到',
         changeTarget: 'Change destination',
@@ -890,14 +892,16 @@ describe('QuoteQuestionBar component', () => {
     expect(vm.expanded).toBe(true)
   })
 
-  it('renders three labelled actions in the collapsed toolbar', () => {
+  it('renders four labelled actions in the collapsed toolbar', () => {
     const wrapper = mountBar()
     const actions = wrapper.findAll('.quote-bar-action')
-    expect(actions).toHaveLength(3)
+    expect(actions).toHaveLength(4)
     expect(wrapper.find('.quote-bar-btn').exists()).toBe(false)
     // Labels, not bare glyphs: this toolbar is the only entry point.
     expect(actions[1].text()).toBe('Comment')
     expect(actions[2].text()).toBe('Quote')
+    // Translate is the fourth action, with its own visible label.
+    expect(actions[3].text()).toBe('Translate')
   })
 
   it('emits add when the collapsed quote action is clicked', async () => {

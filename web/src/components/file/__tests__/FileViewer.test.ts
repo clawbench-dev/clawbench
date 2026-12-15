@@ -1537,11 +1537,11 @@ describe('FileViewer', () => {
     it('translates markdown and switches back to the original', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: '# 标题\n\n你好' } })
       const wrapper = mountViewer({ file: mdFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
-        text: '# Title\n\nHello', targetLang: 'zh', refresh: false,
+        text: '# Title\n\nHello', targetLang: 'en', refresh: false,
       }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'MarkdownPreview' }).props('file').content).toBe('# 标题\n\n你好')
       expect(wrapper.find('.file-translate-bar').exists()).toBe(true)
@@ -1553,7 +1553,7 @@ describe('FileViewer', () => {
     it('shows translated text instead of the code editor, and back', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: '常量 x 等于 1' } })
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(wrapper.find('.file-translate-text').text()).toContain('常量 x 等于 1')
@@ -1567,7 +1567,7 @@ describe('FileViewer', () => {
     it('keeps syntax colours in the translated code', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: 'const 常量 = 1' } })
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       // Highlighted through the same highlighter as markdown code blocks, so a
@@ -1578,11 +1578,11 @@ describe('FileViewer', () => {
     it('translates a CSV by cell and keeps the table shape', async () => {
       mockApiPost.mockResolvedValue({ translations: ['名称', '数量', '苹果', '3'] })
       const wrapper = mountViewer({ file: csvFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate/fragments', {
-        fragments: ['name', 'qty', 'apple', '3'], targetLang: 'zh', refresh: false,
+        fragments: ['name', 'qty', 'apple', '3'], targetLang: 'en', refresh: false,
       }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'TablePreviewBody' }).props('translated')).toEqual({
         headers: ['名称', '数量'],
@@ -1592,12 +1592,12 @@ describe('FileViewer', () => {
 
     it('loads a translated HTML preview through the server', async () => {
       const wrapper = mountViewer({ file: htmlFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       const src = wrapper.find('iframe.html-preview-iframe').attributes('src') || ''
       expect(src).toContain('/api/ai/translate/html-preview')
-      expect(src).toContain('lang=zh')
+      expect(src).toContain('lang=en')
       expect(src).toContain('path=docs%2Findex.html')
 
       await wrapper.findAll('.file-translate-chip')[0].trigger('click')
@@ -1608,7 +1608,7 @@ describe('FileViewer', () => {
     it('reports a failed translation instead of leaving a blank pane', async () => {
       mockApiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockToastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })

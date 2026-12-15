@@ -78,7 +78,7 @@
            the chat input. -->
       <!-- Translate the previewed document. Read-only views only: an editor's
            content must not be swapped under the user's cursor. -->
-      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="translateOpen = true" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
+      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="emit('translate')" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
         <LoadingIndicator v-if="translateBusy" size="sm" inline />
         <Languages v-else :size="14" />
       </button>
@@ -194,10 +194,6 @@
       </template>
     </ActionBar>
 
-    <PopupMenu v-model:show="translateOpen" :target-element="translateBtnRef" :menu-items-count="SUPPORTED_LOCALES.length">
-      <div v-for="lang in SUPPORTED_LOCALES" :key="lang.code" class="file-lang-item" @click="pickTranslateLang(lang.code)">{{ lang.label }}</div>
-    </PopupMenu>
-
     <!-- Region 3: Overlay nav (close only, always present, fixed size).
          Narrow: the overlay is the whole page and this filled block is its only
          way out — the red is the signal that it matters.
@@ -233,9 +229,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
-import PopupMenu from '@/components/common/PopupMenu.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 import { useI18n } from 'vue-i18n'
 import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch, Languages} from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
@@ -324,21 +318,17 @@ watch(() => props.file?.path, (path) => {
 const attachBtnRef = ref(null)
 const translateBtnRef = ref(null)
 const actionsRef = ref(null)
-const translateOpen = ref(false)
-
-function pickTranslateLang(code) {
-  translateOpen.value = false
-  emit('translate', code)
-}
 
 /**
- * When the translate button is folded into the "more" menu, its row opens the
- * language list as a second level — the button's own popup is anchored to a
- * hidden element and would land nowhere.
+ * When the translate button is folded into the "more" menu, its row must still
+ * translate in one click. There is no language to pick any more — the target is
+ * the interface language — so the row acts directly, and the submenu is `null`
+ * for it (a `null` return means "no second level", ActionBar's contract for
+ * every other folded row).
  */
 function translateSubmenu(el) {
   if (el.getAttribute('data-toolbar-id') !== 'translate') return null
-  return SUPPORTED_LOCALES.map((l) => ({ label: l.label, run: () => emit('translate', l.code) }))
+  return null
 }
 
 /** The More menu belongs to ActionBar; outside-click, Escape and positioning are
@@ -666,17 +656,6 @@ function handleFileNameDragEnd() {
 </script>
 
 <style scoped>
-.file-lang-item {
-  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
-  font-size: var(--font-size-sm, 12px);
-  color: var(--text-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.file-lang-item:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
-}
-
 .file-header-bar {
     display: flex;
     align-items: center;

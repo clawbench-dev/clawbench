@@ -20,7 +20,7 @@
       :html-inspect-active="htmlInspectActive"
       :can-translate="canTranslate"
       :translate-busy="translating"
-      @translate="translateTo"
+      @translate="translateTo()"
       @delete="handleDeleteRequest(file.path)"
       @toggle-view="handleToggleViewRequest"
       @toggle-edit="handleToggleEdit"
@@ -556,7 +556,19 @@ const translatedMarkdownFile = computed(() => {
     return { ...f, content: textTranslation.value }
 })
 
-async function translateTo(lang, refresh = false) {
+/**
+ * The target language of a translation: the interface's own language.
+ *
+ * There is no picker any more. The reader is already reading the interface
+ * language, so it is the only sensible target and asking would be a second
+ * click for the one possible answer. `SUPPORTED_LOCALES` bounds the value — the
+ * server rejects anything else.
+ */
+function uiLang() {
+    return String(locale.value || 'zh')
+}
+
+async function translateTo(lang = uiLang(), refresh = false) {
     const f = props.file
     if (!f || translating.value) return
     translating.value = true
