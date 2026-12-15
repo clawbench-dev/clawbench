@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { test, expect } from '../fixtures/prod-auth.fixture'
 
@@ -51,26 +51,13 @@ description: ClawBench 开发约定（生产库演练）
 function seed(): void {
   const root = join(DATA_DIR, 'self-improve')
   rmSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true, force: true })
-  rmSync(join(root, 'history', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true, force: true })
   for (const id of ['prod-e2e-pending', 'prod-e2e-guess', 'prod-e2e-agreed', 'prod-e2e-rejected']) {
     rmSync(join(root, 'suggestions', `${id}.json`), { force: true })
   }
   mkdirSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true })
-  mkdirSync(join(root, 'history', `p${PROJECT_ID}`, 'prod-e2e'), { recursive: true })
   mkdirSync(join(root, 'suggestions'), { recursive: true })
 
-  const older = SKILL.replace('- 单元测试文件放在代码旁边\n', '')
   writeFileSync(join(root, 'skills', `p${PROJECT_ID}`, 'prod-e2e', 'SKILL.md'), SKILL)
-  const versions = [
-    { id: '20261201-030000-aaaaaa', at: '2026-12-01T03:00:00Z', summary: '最初创建', kind: 'initial', content: older },
-    { id: '20261210-030000-bbbbbb', at: '2026-12-10T03:00:00Z', summary: '补了测试文件放置的规则', kind: 'apply', content: SKILL },
-  ]
-  for (const v of versions) {
-    writeFileSync(join(root, 'history', `p${PROJECT_ID}`, 'prod-e2e', `${v.id}.md`), v.content)
-    writeFileSync(join(root, 'history', `p${PROJECT_ID}`, 'prod-e2e', `${v.id}.json`), JSON.stringify({
-      id: v.id, skill: 'prod-e2e', scope: 'project', projectId: PROJECT_ID, at: v.at, summary: v.summary, kind: v.kind,
-    }, null, 2))
-  }
 
   const suggestions = [
     {
@@ -178,22 +165,8 @@ test.describe('生产库副本 · 自我提升', () => {
 
     await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
     await expect(page.locator('[data-skill="prod-e2e"]')).toBeVisible()
-    await page.locator('[data-skill="prod-e2e"] [data-action="open-skill-history"]').click()
-    await page.locator('[data-version-id="20261210-030000-bbbbbb"] .sh-row__head').click()
-    await expect(page.locator('.sh-diff')).toContainText('单元测试文件放在代码旁边')
-    await page.screenshot({ path: 'test-results/prod-self-improve-history.png', fullPage: true })
-
-    await page.locator('[data-action="revert-latest"]').click()
-    await page.locator('.fbtn.dlg-ok').click()
-    await expect(page.locator('.fbtn.dlg-ok')).toBeHidden({ timeout: 20000 })
-    // 重新打开历史，新的回退记录应当在时间线里。
-    await page.locator('[data-skill="prod-e2e"] [data-action="open-skill-history"]').click()
-    await expect(page.locator('[data-version-id]').first()).toBeVisible({ timeout: 20000 })
-    await page.screenshot({ path: 'test-results/prod-self-improve-reverted.png', fullPage: true })
-
-    // 回退真的改了磁盘上的文件。
-    const skill = readFileSync(join(DATA_DIR, 'self-improve', 'skills', `p${PROJECT_ID}`, 'prod-e2e', 'SKILL.md'), 'utf8')
-    expect(skill).not.toContain('单元测试文件放在代码旁边')
+    // 历史功能已下线：卡片上没有「看历史」入口。
+    await expect(page.locator('[data-action="open-skill-history"]')).toHaveCount(0)
   })
 
   test('设置页：真实配置能读回，其它段没被吞', async ({ page }) => {

@@ -34,8 +34,6 @@ var SelfImprove = &Feature{
 		"self_improve.inject_managed_only":   true,
 		"self_improve.inject_pinned":         true,
 		"self_improve.log_reads":             true,
-		"self_improve.history_keep_versions": true,
-		"self_improve.history_keep_days":     true,
 		"self_improve.rejected_keep":         true,
 		"self_improve.max_sessions_per_run":  true,
 		"self_improve.project_context":       true,
@@ -71,7 +69,7 @@ func validateSelfImprove(patch map[string]any) error {
 			return fmt.Errorf("self_improve.at must be HH:MM")
 		}
 	}
-	for _, key := range []string{"max_skill_writes", "max_sessions_per_run", "promote_min_projects", "history_keep_versions", "history_keep_days", "rejected_keep", "delete_retention_days"} {
+	for _, key := range []string{"max_skill_writes", "max_sessions_per_run", "promote_min_projects", "rejected_keep", "delete_retention_days"} {
 		if v, ok := cfg[key].(float64); ok && v < 1 {
 			return fmt.Errorf("self_improve.%s must be >= 1", key)
 		}
@@ -156,8 +154,6 @@ func applyIntFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"max_input_tokens", &s.MaxInputTokens},
 		{"max_skill_writes", &s.MaxSkillWrites},
 		{"promote_min_projects", &s.PromoteMinProjects},
-		{"history_keep_versions", &s.HistoryKeepVersions},
-		{"history_keep_days", &s.HistoryKeepDays},
 		{"rejected_keep", &s.RejectedKeep},
 		{"max_sessions_per_run", &s.MaxSessionsPerRun},
 		{"memory_inject_limit", &s.MemoryInjectLimit},
@@ -217,8 +213,6 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 		{&s.MemoryMaxEntries, 100},
 		{&s.DeleteRetentionDays, 7},
 		{&s.PromoteMinProjects, 2},
-		{&s.HistoryKeepVersions, 20},
-		{&s.HistoryKeepDays, 30},
 		{&s.RejectedKeep, 200},
 	} {
 		if *f.dst <= 0 {

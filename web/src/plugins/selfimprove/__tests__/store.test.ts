@@ -25,9 +25,6 @@ import {
   _resetSelfImproveStore,
   deleteMemory,
   fetchMemories,
-  fetchMemoryHistory,
-  fetchMemorySnapshot,
-  revertMemory,
   runNow,
   running,
   setSelfImproveProjectRoot,
@@ -166,37 +163,6 @@ describe('记忆接口', () => {
     apiDelete.mockResolvedValue({ ok: true })
     await deleteMemory('m1')
     expect(apiDelete).toHaveBeenCalledWith('/api/self-improve/memory/m1?project_path=%2Fp')
-  })
-})
-
-describe('记忆历史', () => {
-  it('列表按 memories 解析，缺省为空数组', async () => {
-    apiGet.mockResolvedValueOnce({ memories: [{ scope: 'global', projectId: 0, versions: [] }] })
-    expect((await fetchMemoryHistory()).map((g) => g.scope)).toEqual(['global'])
-    apiGet.mockResolvedValueOnce({})
-    expect(await fetchMemoryHistory()).toEqual([])
-  })
-
-  it('取快照条目时 scope 走 query', async () => {
-    setSelfImproveProjectRoot('/p')
-    apiGet.mockResolvedValueOnce({ entries: [{ id: 'e1' }] })
-    const entries = await fetchMemorySnapshot('v1', 'project')
-    expect(entries).toHaveLength(1)
-    expect(apiGet).toHaveBeenCalledWith('/api/self-improve/memory/history/v1?scope=project&project_path=%2Fp')
-  })
-
-  it('整份回退：scope/version/projectPath 走 body，完成后刷新状态', async () => {
-    setSelfImproveProjectRoot('/p')
-    apiPost.mockResolvedValueOnce({ reverted: true })
-    apiGet.mockResolvedValue(statusBody())
-    await revertMemory('global', 'v1')
-    expect(apiPost).toHaveBeenCalledWith(
-      '/api/self-improve/memory/history/revert',
-      { scope: 'global', version: 'v1', projectPath: '/p' },
-      expect.objectContaining({ timeoutMs: expect.any(Number) }),
-    )
-    // The badge counts change after a revert, so status is refreshed.
-    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/api/self-improve/status'))
   })
 })
 

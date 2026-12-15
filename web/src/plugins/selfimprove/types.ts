@@ -139,28 +139,6 @@ export function isLiveMemory(e: MemoryEntry): boolean {
   return e.status === 'applied' && !e.merged_into && !e.archived_at
 }
 
-/** One memory snapshot in the history list (design 7.10 / 8.6). */
-export interface MemoryHistoryVersion {
-  id: string
-  at: string
-  /** Usually "N 条" — rendered as-is. */
-  summary: string
-  /** `snapshot` for memory versions. */
-  kind: string
-  /**
-   * Not on the wire: the snapshot list does not say which one is live, so the
-   * dialog marks the NEWEST of each scope (the list is newest-first).
-   */
-  current?: boolean
-}
-
-/** One scope's snapshot timeline. */
-export interface MemoryHistoryGroup {
-  scope: MemoryScope
-  projectId: number
-  versions: MemoryHistoryVersion[]
-}
-
 export interface SelfImproveStatus {
   enabled: boolean
   running: boolean
@@ -202,48 +180,12 @@ export interface SessionSummary {
   confirmed: number
 }
 
-export interface HistoryVersion {
-  id: string
-  at: string
-  summary: string
-  kind: VersionKind
-  /** 这次改动来自哪个会话（没有就是手工改的）；历史里可以点过去跳转。 */
-  sessionId?: string
-  current?: boolean
-}
-
-export interface SkillHistory {
-  name: string
-  scope: SuggestionScope
-  projectId: number
-  path: string
-  latestAt: string
-  versions: HistoryVersion[]
-}
-
-export interface DiffLine {
-  type: 'add' | 'del' | 'ctx'
-  text: string
-}
-
-export interface VersionDetail {
-  version: HistoryVersion
-  content: string
-  previousContent: string
-  previousVersion?: { id: string; at: string } | null
-  diff: DiffLine[]
-}
-
 export interface ManagedSkill {
   name: string
   scope: SuggestionScope
   projectId: number
   path: string
   description: string
-  versions: number
-  /** 最近一次改动：时间和类型。没改过就没有这两个字段。 */
-  latestAt?: string
-  latestKind?: VersionKind
 }
 
 /** 已经被删除、还在保留期里的技能（对应记忆那边的「已删除」）。 */

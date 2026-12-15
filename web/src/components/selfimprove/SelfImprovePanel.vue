@@ -70,14 +70,6 @@
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
             </div>
-            <button
-              class="si-litebtn si-membar__btn"
-              type="button"
-              data-action="open-memory-history"
-              @click="memoryHistoryOpen = true"
-            >
-              <History :size="13" /> {{ t('selfImprove.memory.history.title') }}
-            </button>
           </div>
 
           <EmptyState
@@ -253,17 +245,6 @@
                       <span class="si-card__skill">{{ s.name }}</span>
                       <span class="si-card__brief">{{ s.description || '—' }}</span>
                     </span>
-                    <span class="si-skill__meta">{{ t('selfImprove.skill.versions', { n: s.versions }) }}</span>
-                  </div>
-                  <div class="si-memory__meta">
-                    <span v-if="s.latestAt">
-                      {{ t('selfImprove.skill.lastChanged', { at: formatRelativeTime(s.latestAt) }) }}
-                    </span>
-                    <span v-else>{{ t('selfImprove.skill.neverChanged') }}</span>
-                    <template v-if="s.latestKind">
-                      <span>·</span>
-                      <span>{{ t(versionBadgeKey(s.latestKind)) }}</span>
-                    </template>
                   </div>
 
                   <div v-if="editingSkill === s.name" class="si-memory__edit">
@@ -309,14 +290,6 @@
                       @click="startEditSkill(s)"
                     >
                       <Pencil :size="13" /> {{ t('selfImprove.skill.edit') }}
-                    </button>
-                    <button
-                      class="si-litebtn"
-                      type="button"
-                      data-action="open-skill-history"
-                      @click="openSkillHistory(s.name)"
-                    >
-                      <History :size="13" /> {{ t('selfImprove.skill.history.open') }}
                     </button>
                     <button
                       class="si-litebtn"
@@ -383,7 +356,6 @@
             </ul>
           </div>
 
-          <p class="si-note si-note--foot">{{ t('selfImprove.skill.retention') }}</p>
         </section>
       </template>
     </div>
@@ -418,21 +390,6 @@
       </div>
     </footer>
 
-    <!-- 记忆历史：弹窗放在面板根部，切页签不会把它带走。 -->
-    <MemoryHistoryDialog
-      :open="memoryHistoryOpen"
-      @close="memoryHistoryOpen = false"
-      @reverted="onMemoryReverted"
-    />
-
-    <!-- 技能历史：同一个思路的另一个面（记忆那边按作用域整份快照，这边按技能给时间线）。 -->
-    <SkillHistoryDialog
-      :open="skillHistoryOpen"
-      :skill="skillHistorySkill"
-      :enabled="status.enabled"
-      @close="skillHistoryOpen = false"
-      @reverted="onSkillReverted"
-    />
   </div>
 </template>
 
@@ -440,7 +397,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Lightbulb, CheckCircle2, Trash2, History,
+  Lightbulb, CheckCircle2, Trash2,
   Folder, Globe, LoaderCircle, AlertCircle,
   Brain, Play, Pencil, Sparkles, RotateCcw,
 } from 'lucide-vue-next'
@@ -449,8 +406,6 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
-import MemoryHistoryDialog from './MemoryHistoryDialog.vue'
-import SkillHistoryDialog from './SkillHistoryDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useDataRefresh } from '@/composables/useDataRevision'
@@ -487,7 +442,6 @@ import {
   isStale,
   memoryKindKey,
   memoryScopeKey,
-  versionBadgeKey,
   type PanelTab,
 } from '@/plugins/selfimprove/helpers'
 
@@ -523,7 +477,6 @@ const editDraft = ref('')
 const savingMemory = ref(false)
 /** 正在清空「已删除」区（记忆和技能共用这一个忙碌标记） */
 const clearingDeleted = ref(false)
-const memoryHistoryOpen = ref(false)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
@@ -546,8 +499,6 @@ const memoryList = computed(() => liveMemories.value)
 
 
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
-const skillHistoryOpen = ref(false)
-const skillHistorySkill = ref('')
 
 // 两个胶囊：记忆 / 技能。原来是五个（待审 / 已同意 / 已拒绝 / 记忆 / 技能），
 // 那条审核队列没了——学习智能体边读边写，没有「待审」可言——所以这里只剩两个
@@ -713,16 +664,7 @@ async function restoreMemoryRow(m: MemoryEntry): Promise<void> {
   }
 }
 
-/** Open the history dialog for one skill. */
-function openSkillHistory(name: string): void {
-  skillHistorySkill.value = name
-  skillHistoryOpen.value = true
-}
 
-/** A revert rewrote the skill: reload the lists and the badge counts. */
-function onSkillReverted(): void {
-  void loadAll(true)
-}
 
 /**
  * Fetch one status + all four lists. `silent` keeps the skeleton out of a
@@ -859,10 +801,6 @@ async function removeMemory(m: MemoryEntry): Promise<void> {
   }
 }
 
-/** A whole-scope revert rewrote memory: reload the list and the badge counts. */
-function onMemoryReverted(): void {
-  void loadAll(true)
-}
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 

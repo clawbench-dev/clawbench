@@ -297,12 +297,6 @@ func upsertMemoryLocked(entry MemoryEntry, now time.Time) (stored MemoryEntry, r
 		}
 		list = append(list, entry)
 	}
-	// Snapshot AFTER the change: a version in the timeline is "what the scope
-	// looked like at that point". Snapshotting before made the newest row show
-	// the state one step behind (e.g. "0 条" right after the first memory).
-	if err := snapshotMemoryScopeLocked(entry.Scope, entry.ProjectID, list); err != nil {
-		return MemoryEntry{}, nil, err
-	}
 	if err := saveMemoryLocked(entry.Scope, entry.ProjectID, list); err != nil {
 		return MemoryEntry{}, nil, err
 	}
@@ -413,9 +407,6 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 			list[i].UpdatedAt = now
 		}
 	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
-		return err
-	}
 	return saveMemoryLocked(scope, projectID, list)
 }
 
@@ -444,9 +435,6 @@ func DeleteMemory(scope Scope, projectID int64, id string, by DeletedBy, reason 
 	list[idx].DeletedReason = strings.TrimSpace(reason)
 	list[idx].UpdatedAt = now
 	list[idx].Status = MemoryDeleted
-	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
-		return err
-	}
 	return saveMemoryLocked(scope, projectID, list)
 }
 
@@ -557,36 +545,10 @@ func EditMemory(scope Scope, projectID int64, id, subject, content string, now t
 	list[idx].Content = content
 	list[idx].Version++
 	list[idx].UpdatedAt = now
-	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {
-		return MemoryEntry{}, err
-	}
 	if err := saveMemoryLocked(scope, projectID, list); err != nil {
 		return MemoryEntry{}, err
 	}
 	return list[idx], nil
-}
-
-// RevertMemoryScope restores a whole scope to a snapshot version. It is the
-// v1 rollback granularity (design 7.7): whole scope, not one entry.
-func RevertMemoryScope(scope Scope, projectID int64, versionID string, now time.Time) error {
-	entries, err := ReadMemoryVersion(scope, projectID, versionID)
-	if err != nil {
-		return err
-	}
-	memoryMu.Lock()
-	defer memoryMu.Unlock()
-	current, err := loadMemoryLocked(scope, projectID)
-	if err != nil {
-		return err
-	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, current); err != nil {
-		return err
-	}
-	if err := snapshotMemoryScopeLocked(scope, projectID, entries); err != nil {
-		return err
-	}
-	_ = now
-	return saveMemoryLocked(scope, projectID, entries)
 }
 
 // NewMemoryID builds a memory id from the date plus 4 hex chars, matching the

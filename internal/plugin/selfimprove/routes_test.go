@@ -1,7 +1,6 @@
 package selfimprove
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,24 +33,6 @@ func TestServeStatus_WorksWhenDisabled(t *testing.T) {
 	var got core.Summary
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 	assert.False(t, got.Enabled)
-}
-
-func TestServeHistory_Revert(t *testing.T) {
-	useTempDataDir(t)
-	_, err := core.CreateManagedSkill(core.ScopeGlobal, 0, "dev", "开发约定", "## 测试\n\n- 新规则")
-	require.NoError(t, err)
-	first, err := core.Snapshot(core.ScopeGlobal, 0, "dev", "## 测试\n\n- 旧规则", "最初创建", "initial", "")
-	require.NoError(t, err)
-
-	body, _ := json.Marshal(map[string]any{"skill": "dev", "version": first.ID})
-	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", strings.NewReader(string(body)))
-	w := httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-
-	_, content, err := core.ReadManagedSkill(core.ScopeGlobal, 0, "dev")
-	require.NoError(t, err)
-	assert.Contains(t, content, "- 旧规则")
 }
 
 func TestServeMemory_EditAndArchive(t *testing.T) {
@@ -117,88 +98,6 @@ func memoryByID(t *testing.T, scope core.Scope, projectID int64, id string) core
 	}
 	require.FailNow(t, "memory not found", id)
 	return core.MemoryEntry{}
-}
-
-func TestServeMemoryHistory_ListReadRevert(t *testing.T) {
-	useTempDataDir(t)
-	// Two snapshots: the first is taken by Upsert's pre-write snapshot (empty
-	// list), the second by a manual edit's pre-write snapshot.
-	_, _, err := core.UpsertMemory(core.MemoryEntry{
-		Scope: core.ScopeGlobal, Kind: core.MemoryFact, Subject: "产物目录",
-		Content: "产物必须叫 .clawbench-web/。",
-		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: time.Now()}},
-	}, time.Now())
-	require.NoError(t, err)
-	list, err := core.ListMemory(core.ScopeGlobal, 0)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	id := list[0].ID
-	_, err = core.EditMemory(core.ScopeGlobal, 0, id, "产物目录", "改过的内容。", time.Now().Add(time.Second))
-	require.NoError(t, err)
-
-	// List: one group for global, versions present, newest first.
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryHistory(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	var hist struct {
-		Memories []memoryHistoryGroup `json:"memories"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &hist))
-	require.Len(t, hist.Memories, 1)
-	assert.Equal(t, core.ScopeGlobal, hist.Memories[0].Scope)
-	require.NotEmpty(t, hist.Memories[0].Versions)
-	newest := hist.Memories[0].Versions[0]
-	assert.True(t, newest.Current, "the newest snapshot is the current state")
-	// The oldest snapshot is the state right after the first write, i.e. the
-	// content the edit replaced.
-	oldest := hist.Memories[0].Versions[len(hist.Memories[0].Versions)-1]
-
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/"+oldest.ID+"?scope=global", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	var detail struct {
-		Entries []core.MemoryEntry `json:"entries"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
-	require.Len(t, detail.Entries, 1)
-	assert.Contains(t, detail.Entries[0].Content, ".clawbench-web")
-
-	// Revert to that version: the edited content is gone.
-	body, _ := json.Marshal(map[string]any{"scope": "global", "version": oldest.ID})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"reverted":true}`, w.Body.String())
-	list, err = core.ListMemory(core.ScopeGlobal, 0)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	assert.Contains(t, list[0].Content, ".clawbench-web")
-	assert.NotContains(t, list[0].Content, "改过的内容")
-}
-
-func TestServeMemoryHistory_UnknownVersionIs404(t *testing.T) {
-	useTempDataDir(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=global", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
-
-	body, _ := json.Marshal(map[string]any{"scope": "global", "version": "20990101-000000"})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestServeMemoryHistory_UnknownScopeIs400(t *testing.T) {
-	useTempDataDir(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/20990101-000000?scope=bogus", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 // ── POST /api/self-improve/sessions/{id}/summary ────────────────────────────

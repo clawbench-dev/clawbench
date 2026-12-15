@@ -32,7 +32,6 @@ function seedSelfImprove(): void {
   rmSync(root, { recursive: true, force: true })
   mkdirSync(join(root, 'suggestions'), { recursive: true })
   mkdirSync(join(root, 'skills', 'global', 'e2e-dev'), { recursive: true })
-  mkdirSync(join(root, 'history', 'global', 'e2e-dev'), { recursive: true })
 
   const skill = `---
 name: e2e-dev
@@ -49,26 +48,7 @@ description: E2E 开发约定
 
 - 跑全量测试前先评估成本
 `
-  const older = skill
-  const newer = skill.replace(
-    '- 跑全量测试前先评估成本\n',
-    '- 跑全量测试前先评估成本\n- 单元测试文件放在代码旁边\n',
-  )
-  // The CURRENT file is the newest version. Seeding it with `older` made
-  // "revert to previous" a no-op ("already the current content") — a seed bug
-  // that looked like a product bug.
-  writeFileSync(join(root, 'skills', 'global', 'e2e-dev', 'SKILL.md'), newer)
-  const versions = [
-    { id: '20261201-030000-aaaaaa', at: '2026-12-01T03:00:00Z', summary: '最初创建', kind: 'initial' },
-    { id: '20261210-030000-bbbbbb', at: '2026-12-10T03:00:00Z', summary: '补了测试文件放置的规则', kind: 'apply' },
-  ]
-  writeFileSync(join(root, 'history', 'global', 'e2e-dev', `${versions[0].id}.md`), older)
-  writeFileSync(join(root, 'history', 'global', 'e2e-dev', `${versions[1].id}.md`), newer)
-  for (const v of versions) {
-    writeFileSync(join(root, 'history', 'global', 'e2e-dev', `${v.id}.json`), JSON.stringify({
-      id: v.id, skill: 'e2e-dev', scope: 'global', projectId: 0, at: v.at, summary: v.summary, kind: v.kind,
-    }, null, 2))
-  }
+  writeFileSync(join(root, 'skills', 'global', 'e2e-dev', 'SKILL.md'), skill)
 
   const suggestions = [
     {
@@ -128,7 +108,7 @@ async function openTab(page: import('@playwright/test').Page): Promise<void> {
 test.describe('自我提升', () => {
   test.beforeAll(() => seedSelfImprove())
 
-  test('四个状态、采纳/撤回、历史对比与回退', async ({ page }) => {
+  test('四个状态、采纳/撤回、技能列表', async ({ page }) => {
     await openTab(page)
 
     // ── 待审 ──
@@ -164,27 +144,10 @@ test.describe('自我提升', () => {
     await page.locator('[data-suggestion-id="sg-e2e-rejected"] [data-action="unreject"]').click()
     await expect(page.locator('.si-tabs .seg-btn[data-tab="agreed"]')).toContainText('3')
 
-    // ── 技能：列出托管技能；历史在弹窗里 ──
+    // ── 技能：列出托管技能（历史功能已下线） ──
     await page.locator('.si-tabs .seg-btn[data-tab="skill"]').click()
     await expect(page.locator('[data-skill="e2e-dev"]')).toBeVisible()
-    await page.locator('[data-skill="e2e-dev"] [data-action="open-skill-history"]').click()
-    // 弹窗打开：先点开版本看对比。
-    await page.locator('[data-version-id="20261210-030000-bbbbbb"] .sh-row__head').click()
-    await expect(page.locator('.sh-diff')).toContainText('单元测试文件放在代码旁边')
-    await expect(page.locator('.sh-preview__legend')).toContainText(/绿的|green/i)
-    await page.screenshot({ path: 'test-results/self-improve-history.png', fullPage: true })
-
-    // ── 回退：确认后新增一条回退记录 ──
-    await page.locator('[data-action="revert-latest"]').click()
-    await page.locator('.fbtn.dlg-ok').click()
-    // Wait for the dialog to close AND for the new revert entry to appear.
-    // Asserting on the word "revert" alone matched the always-present
-    // "Revert to previous" button and passed while the dialog was still open.
-    await expect(page.locator('.fbtn.dlg-ok')).toBeHidden({ timeout: 15000 })
-    // 重新打开历史，新的回退记录应当在时间线里。
-    await page.locator('[data-skill="e2e-dev"] [data-action="open-skill-history"]').click()
-    await expect(page.locator('[data-version-id]').first()).toBeVisible({ timeout: 15000 })
-    await page.screenshot({ path: 'test-results/self-improve-reverted.png', fullPage: true })
+    await expect(page.locator('[data-action="open-skill-history"]')).toHaveCount(0)
   })
 
   test('设置页能打开并显示全部配置分组', async ({ page }) => {

@@ -31,19 +31,11 @@ func TestEditManagedSkill_DescriptionOnly(t *testing.T) {
 	// The body is byte-identical: only the description line changed.
 	assert.Contains(t, after, "## 测试\n\n- 跑测试前先评估成本")
 	assert.NotEqual(t, before, after)
-
-	// A snapshot was taken, so the edit can be reverted.
-	versions, err := ListVersions(ScopeProject, 4, "dev")
-	require.NoError(t, err)
-	require.NotEmpty(t, versions)
-	assert.Equal(t, "manual", versions[0].Kind)
 }
 
-func TestEditManagedSkill_RenameMovesHistory(t *testing.T) {
+func TestEditManagedSkill_RenameMovesSkill(t *testing.T) {
 	useTempDataDir(t)
 	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n## 测试\n")
-	require.NoError(t, err)
-	_, err = Snapshot(ScopeProject, 4, "dev", "旧内容", "手工修改", "manual", "")
 	require.NoError(t, err)
 
 	got, err := EditManagedSkill(ScopeProject, 4, "dev", "dev-rules", "")
@@ -56,11 +48,6 @@ func TestEditManagedSkill_RenameMovesHistory(t *testing.T) {
 	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev-rules")
 	require.NoError(t, err)
 	assert.Contains(t, content, "## 测试")
-
-	// … and the timeline moved with it, so "看历史" is not empty after a rename.
-	versions, err := ListVersions(ScopeProject, 4, "dev-rules")
-	require.NoError(t, err)
-	assert.NotEmpty(t, versions)
 
 	// A rename must not land on top of an existing skill.
 	_, err = CreateManagedSkill(ScopeProject, 4, "other", "别的", "# 别的\n")
@@ -84,8 +71,6 @@ func TestDeleteManagedSkill_LeavesListButStaysRestorable(t *testing.T) {
 	useTempDataDir(t)
 	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
 	require.NoError(t, err)
-	_, err = Snapshot(ScopeProject, 4, "dev", "旧内容", "手工修改", "manual", "")
-	require.NoError(t, err)
 
 	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
 
@@ -95,7 +80,6 @@ func TestDeleteManagedSkill_LeavesListButStaysRestorable(t *testing.T) {
 	skills, err := ListManagedSkills(4)
 	require.NoError(t, err)
 	assert.Empty(t, skills)
-	assert.Empty(t, historyDirExists(t, ScopeProject, 4, "dev"))
 
 	// ...but still recorded as deleted, with who deleted it.
 	deleted := ListDeletedSkills(4)
@@ -108,11 +92,9 @@ func TestDeleteManagedSkill_LeavesListButStaysRestorable(t *testing.T) {
 	assert.ErrorIs(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""), ErrSkillNotFound)
 }
 
-func TestRestoreSkill_PutsItBackWithItsHistory(t *testing.T) {
+func TestRestoreSkill_PutsItBack(t *testing.T) {
 	useTempDataDir(t)
 	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
-	require.NoError(t, err)
-	_, err = Snapshot(ScopeProject, 4, "dev", "旧内容", "手工修改", "manual", "")
 	require.NoError(t, err)
 	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "dev", DeletedByUser, ""))
 
@@ -122,7 +104,6 @@ func TestRestoreSkill_PutsItBackWithItsHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, skills, 1)
 	assert.Equal(t, "dev", skills[0].Name)
-	assert.NotEmpty(t, historyDirExists(t, ScopeProject, 4, "dev"), "the history came back too")
 	assert.Empty(t, ListDeletedSkills(4))
 }
 
@@ -148,20 +129,6 @@ func TestPurgeDeletedSkills_OnlyPastTheWindow(t *testing.T) {
 	assert.Empty(t, ListDeletedSkills(4))
 }
 
-func historyDirExists(t *testing.T, scope Scope, projectID int64, name string) []string {
-	t.Helper()
-	dir := historyDir(scope, projectID, name)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.Name())
-	}
-	return out
-}
-
 func TestReplaceFrontmatterDescription_KeepsOtherKeys(t *testing.T) {
 	in := "---\nname: dev\ndescription: 旧\ntags: [a, b]\n---\n\n# 标题\n"
 	out, err := replaceFrontmatterDescription(in, "新：简介")
@@ -171,30 +138,6 @@ func TestReplaceFrontmatterDescription_KeepsOtherKeys(t *testing.T) {
 	assert.Contains(t, out, "# 标题", "body untouched")
 	// Quoting: a colon inside the value must not break the YAML line.
 	assert.True(t, strings.Contains(out, `description: "新：简介"`) || strings.Contains(out, `description: 新：简介`))
-}
-
-// backdateSnapshots rewrites a skill's snapshot timestamps so a test can create
-// an old version without waiting.
-func backdateSnapshots(t *testing.T, scope Scope, projectID int64, name string, at time.Time) {
-	t.Helper()
-	dir := historyDir(scope, projectID, name)
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.NotEmpty(t, entries)
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		p := filepath.Join(dir, e.Name())
-		raw, err := os.ReadFile(p)
-		require.NoError(t, err)
-		var v Version
-		require.NoError(t, json.Unmarshal(raw, &v))
-		v.At = at
-		out, err := json.Marshal(v)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(p, out, 0o600))
-	}
 }
 
 // TestEditManagedSkill_RenameUpdatesFrontmatterName: the scanner reads a

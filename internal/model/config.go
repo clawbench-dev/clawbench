@@ -403,9 +403,6 @@ type SelfImproveConfig struct {
 	InjectPinned      bool `yaml:"inject_pinned"`
 	LogReads          bool `yaml:"log_reads"`
 
-	// History retention. Both limits apply; whichever is reached first wins.
-	HistoryKeepVersions int `yaml:"history_keep_versions"`
-	HistoryKeepDays     int `yaml:"history_keep_days"`
 	// RejectedKeep is a COUNT, not a duration: the problem is a list too long
 	// to scan, not records that are too old.
 	RejectedKeep int `yaml:"rejected_keep"`

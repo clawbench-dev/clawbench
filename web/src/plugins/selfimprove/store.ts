@@ -22,14 +22,10 @@ import type {
   DeletedSkill,
   LastRun,
   MemoryEntry,
-  MemoryHistoryGroup,
-  MemoryScope,
   ManagedSkill,
   RunNowResult,
   SelfImproveStatus,
   SessionSummary,
-  SkillHistory,
-  VersionDetail,
 } from './types'
 
 const TAG = 'SelfImprove'
@@ -37,10 +33,6 @@ const TAG = 'SelfImprove'
 /** One minute: a badge that lags a nightly run by a minute is still useful. */
 const POLL_MS = 60_000
 
-/** Reverting rewrites one file and takes a snapshot first — give it a margin. */
-const REVERT_TIMEOUT_MS = 30_000
-/** Memory revert replaces one memory file (tiny); same order of work. */
-const MEMORY_REVERT_TIMEOUT_MS = 30_000
 /**
  * A manual pass reads up to `max_sessions_per_run` archived sessions, one model
  * call each — minutes, not seconds. The request itself returns immediately
@@ -171,11 +163,6 @@ export function stopSelfImprovePolling(): void {
   }
 }
 
-export async function fetchHistory(): Promise<SkillHistory[]> {
-  const data = await apiGet<{ skills?: SkillHistory[] }>(withProject('/api/self-improve/history'))
-  return Array.isArray(data.skills) ? data.skills : []
-}
-
 /**
  * The managed skills (the ones the loop may edit) visible to this project.
  *
@@ -228,20 +215,6 @@ export async function clearDeletedSkills(): Promise<void> {
   await apiPost(withProject('/api/self-improve/deleted-skills/clear'), {})
 }
 
-export async function fetchVersion(skill: string, versionId: string): Promise<VersionDetail> {
-  return apiGet<VersionDetail>(
-    withProject(`/api/self-improve/history/${encodeURIComponent(skill)}?version=${encodeURIComponent(versionId)}`),
-  )
-}
-
-export async function revertSkill(skill: string, version: string): Promise<void> {
-  await apiPost(
-    '/api/self-improve/history/revert',
-    { skill, version, projectPath: projectRoot },
-    { timeoutMs: REVERT_TIMEOUT_MS },
-  )
-}
-
 // ── Memory ─────────────────────────────────────────────────────────────────
 
 /**
@@ -290,41 +263,6 @@ export async function restoreMemory(id: string): Promise<void> {
  */
 export async function clearDeletedMemory(): Promise<void> {
   await apiPost(withProject('/api/self-improve/memory/clear-deleted'), {})
-}
-
-/**
- * Snapshot timelines for both scopes (design 7.10).
- *
- * v1 only restores a WHOLE scope: per-entry diffs are out of scope, so a
- * snapshot row carries a summary ("12 条") instead of a diff.
- */
-export async function fetchMemoryHistory(): Promise<MemoryHistoryGroup[]> {
-  const data = await apiGet<{ memories?: MemoryHistoryGroup[] }>(
-    withProject('/api/self-improve/memory/history'),
-  )
-  return Array.isArray(data.memories) ? data.memories : []
-}
-
-/** The entries a snapshot contained, for the read-only preview. */
-export async function fetchMemorySnapshot(version: string, scope: MemoryScope): Promise<MemoryEntry[]> {
-  const data = await apiGet<{ entries?: MemoryEntry[] }>(
-    withProject(`/api/self-improve/memory/history/${encodeURIComponent(version)}?scope=${encodeURIComponent(scope)}`),
-  )
-  return Array.isArray(data.entries) ? data.entries : []
-}
-
-/**
- * Restore a whole scope to one snapshot. The scope names WHICH file is
- * replaced (so it rides in the body); the project path still goes along for
- * the same reason it does on every other call.
- */
-export async function revertMemory(scope: MemoryScope, version: string): Promise<void> {
-  await apiPost(
-    '/api/self-improve/memory/history/revert',
-    { scope, version, projectPath: projectRoot },
-    { timeoutMs: MEMORY_REVERT_TIMEOUT_MS },
-  )
-  await refreshStatus()
 }
 
 // ── Manual run ─────────────────────────────────────────────────────────────

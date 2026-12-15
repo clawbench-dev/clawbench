@@ -108,10 +108,6 @@ func TestManagerPassHelpers(t *testing.T) {
 	assert.NotNil(t, m)
 	m.RunAllProjects() // empty source: returns immediately after the pass
 	assert.NotNil(t, timePtr(time.Now()))
-	assert.Empty(t, m.History(1))
-	_, err := m.VersionDetail(1, "missing", "v")
-	assert.Error(t, err)
-	assert.Error(t, m.RevertSkill(1, "missing", "v"))
 }
 
 // ── On-demand summary of one session ("总结经验") ────────────────────────────

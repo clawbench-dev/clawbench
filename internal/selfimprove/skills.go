@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
@@ -84,24 +83,12 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 		// the panel and the model see the same text.
 		found, _ := skill.ScanDirReport(dir, skill.Source{Kind: skill.SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
 		for _, s := range found {
-			versions, _ := ListVersions(sc.scope, sc.id, s.Name)
-			var latestAt *time.Time
-			latestKind := ""
-			// ListVersions is newest first, so [0] is the last change.
-			if len(versions) > 0 {
-				at := versions[0].At
-				latestAt = &at
-				latestKind = versions[0].Kind
-			}
 			out = append(out, ManagedSkill{
 				Name:        s.Name,
 				Scope:       sc.scope,
 				ProjectID:   sc.id,
 				Path:        s.Path,
 				Description: s.Description,
-				Versions:    len(versions),
-				LatestAt:    latestAt,
-				LatestKind:  latestKind,
 			})
 		}
 	}
@@ -218,69 +205,6 @@ func ApplyEditOp(content string, op EditOp) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown edit action %q", action)
 	}
-}
-
-// DiffLines returns a line diff from prev to cur: "add" lines exist only in
-// cur, "del" only in prev, "ctx" in both. It is an LCS table, which is fine for
-// skill files (a few hundred lines); inputs are capped so a pathological file
-// cannot allocate a huge table.
-func DiffLines(prev, cur string) []DiffLine {
-	a := splitLines(prev)
-	b := splitLines(cur)
-	const maxDiffLines = 2000
-	if len(a) > maxDiffLines || len(b) > maxDiffLines {
-		// Too large to compare meaningfully: show the new text as context only.
-		out := make([]DiffLine, 0, len(b))
-		for _, l := range b {
-			out = append(out, DiffLine{Type: "ctx", Text: l})
-		}
-		return out
-	}
-	n, m := len(a), len(b)
-	// dp[i][j] = LCS length of a[i:], b[j:]
-	dp := make([][]int, n+1)
-	for i := range dp {
-		dp[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
-			}
-		}
-	}
-	out := make([]DiffLine, 0, n+m)
-	i, j := 0, 0
-	for i < n && j < m {
-		switch {
-		case a[i] == b[j]:
-			out = append(out, DiffLine{Type: "ctx", Text: a[i]})
-			i++
-			j++
-		case dp[i+1][j] >= dp[i][j+1]:
-			out = append(out, DiffLine{Type: "del", Text: a[i]})
-			i++
-		default:
-			out = append(out, DiffLine{Type: "add", Text: b[j]})
-			j++
-		}
-	}
-	for ; i < n; i++ {
-		out = append(out, DiffLine{Type: "del", Text: a[i]})
-	}
-	for ; j < m; j++ {
-		out = append(out, DiffLine{Type: "add", Text: b[j]})
-	}
-	return out
-}
-
-func splitLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.Split(s, "\n")
 }
 
 // truncateRunes caps s at limit runes, with an ellipsis when cut.

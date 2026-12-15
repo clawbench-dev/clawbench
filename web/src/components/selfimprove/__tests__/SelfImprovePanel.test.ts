@@ -5,7 +5,7 @@ import { computed, h, reactive, ref } from 'vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type {
-  ApplyResult, DeletedSkill, ManagedSkill, MemoryEntry, RunNowResult, SelfImproveStatus, SkillHistory, Suggestion, VersionDetail,
+  ApplyResult, DeletedSkill, ManagedSkill, MemoryEntry, RunNowResult, SelfImproveStatus, Suggestion,
 } from '@/plugins/selfimprove/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
@@ -34,15 +34,12 @@ const storeState = ref<{ status: SelfImproveStatus; statusLoaded: boolean; pendi
 })
 
 const memories = ref<MemoryEntry[]>([])
-const history = ref<SkillHistory[]>([])
 const skills = ref<ManagedSkill[]>([])
 const deletedSkills = ref<DeletedSkill[]>([])
 
 const runNow = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
-const fetchVersion = vi.fn()
-const revertSkill = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
 const updateSkill = vi.fn()
 const deleteSkill = vi.fn().mockResolvedValue(undefined)
@@ -89,7 +86,6 @@ vi.mock('@/plugins/selfimprove/store', () => {
       refreshStatus: vi.fn(),
     }),
     refreshStatus: vi.fn(),
-    fetchHistory: () => Promise.resolve(history.value),
     fetchMemories: () => { fetchCount.value += 1; return Promise.resolve(memories.value) },
     fetchSkills: () => Promise.resolve(skills.value),
     fetchDeletedSkills: () => Promise.resolve(deletedSkills.value),
@@ -102,11 +98,6 @@ vi.mock('@/plugins/selfimprove/store', () => {
     runNow: (...args: unknown[]) => runNow(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
-    fetchMemoryHistory: () => Promise.resolve([]),
-    fetchMemorySnapshot: () => Promise.resolve([]),
-    revertMemory: vi.fn(),
-    fetchVersion: (...args: unknown[]) => fetchVersion(...args),
-    revertSkill: (...args: unknown[]) => revertSkill(...args),
     setSelfImproveProjectRoot: (...args: unknown[]) => setSelfImproveProjectRoot(...args),
   }
 })
@@ -147,7 +138,7 @@ function mem(over: Partial<MemoryEntry>): MemoryEntry {
 function skill(over: Partial<ManagedSkill>): ManagedSkill {
   return {
     name: 'clawbench-dev', scope: 'project', projectId: 1, path: '/p/skills/clawbench-dev',
-    description: '这个项目的开发约定', versions: 2, ...over,
+    description: '这个项目的开发约定', ...over,
   }
 }
 
@@ -184,7 +175,6 @@ function mountPanel() {
 beforeEach(() => {
   vi.clearAllMocks()
   status.value = { ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true }
-  history.value = []
   skills.value = []
   memories.value = []
   storeState.value.running = false
@@ -314,15 +304,8 @@ describe('SelfImprovePanel', () => {
     expect(restoreDeletedSkill).toHaveBeenCalledWith('old-skill')
   })
 
-  it('技能 tab 列出托管技能，点「看历史」打开这个技能的历史弹窗', async () => {
+  it('技能 tab 列出托管技能，按作用域分组（历史已下线）', async () => {
     skills.value = [skill({ name: 'clawbench-dev' }), skill({ name: 'release', scope: 'global' })]
-    history.value = [{
-      name: 'clawbench-dev', scope: 'project', projectId: 1, path: '/p', latestAt: '2026-12-14T03:12:00Z',
-      versions: [
-        { id: 'v2', at: '2026-12-14T03:12:00Z', summary: '补了测试规则', kind: 'apply', current: true },
-        { id: 'v1', at: '2026-12-11T02:40:00Z', summary: '最初创建', kind: 'apply' },
-      ],
-    }]
 
     const w = mountPanel()
     await flushPromises()
@@ -333,13 +316,8 @@ describe('SelfImprovePanel', () => {
     const cards = w.findAll('[data-skill]')
     expect(cards.map(c => c.attributes('data-skill'))).toEqual(['release', 'clawbench-dev'])
     expect(w.text()).toContain('这个项目的开发约定')
-    // The timeline is not inline any more: history lives behind the button.
-    expect(w.find('[data-version-id]').exists()).toBe(false)
-
-    await w.find('[data-skill="clawbench-dev"] [data-action="open-skill-history"]').trigger('click')
-    await flushPromises()
-    // The dialog is open and rendered its version rows.
-    expect(w.find('[data-version-id="v2"]').exists()).toBe(true)
+    // 历史功能已下线：卡片上没有「看历史」入口。
+    expect(w.find('[data-action="open-skill-history"]').exists()).toBe(false)
   })
 
   it('没有托管技能时给出空态', async () => {
@@ -351,9 +329,9 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-skill]').exists()).toBe(false)
   })
 
-  it('技能按「全局 / 本项目」分组，行上带改动时间和最后一次改动类型', async () => {
+  it('技能按「全局 / 本项目」分组', async () => {
     skills.value = [
-      skill({ name: 'global-one', scope: 'global', latestAt: '2026-12-14T03:12:00Z', latestKind: 'apply' }),
+      skill({ name: 'global-one', scope: 'global' }),
       skill({ name: 'proj-one' }),
     ]
     const w = mountPanel()
@@ -362,10 +340,8 @@ describe('SelfImprovePanel', () => {
 
     const scopes = w.findAll('[data-skill-scope]').map((g) => g.attributes('data-skill-scope'))
     expect(scopes).toEqual(['global', 'project'])
-    // A skill that was changed shows when + what; one never changed says so.
-    expect(w.find('[data-skill="global-one"]').text()).toContain('最近改动')
-    expect(w.find('[data-skill="global-one"]').text()).toContain('已生效')
-    expect(w.find('[data-skill="proj-one"]').text()).toContain('还没改动过')
+    // 历史已下线：卡片上不再有「N 版 / 最近改动」这类行。
+    expect(w.find('[data-skill="global-one"]').text()).not.toContain('最近改动')
   })
 
   it('改技能简介调用 updateSkill，改名时才带上 name', async () => {
@@ -427,20 +403,13 @@ describe('SelfImprovePanel', () => {
     expect(line.text()).toContain('模型超时')
   })
 
-  it('记忆页签顶部有「历史」入口，点了打开弹窗（体检已下线）', async () => {
+  it('记忆页签顶部没有「历史」「体检」入口（两个功能都已下线）', async () => {
     memories.value = [mem({ id: 'm1' })]
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 0)
-    expect(w.find('[data-action="open-memory-history"]').exists()).toBe(true)
+    expect(w.find('[data-action="open-memory-history"]').exists()).toBe(false)
     expect(w.find('[data-action="open-checkup"]').exists()).toBe(false)
-    expect(w.find('[data-history-scope]').exists()).toBe(false)
-    await w.find('[data-action="open-memory-history"]').trigger('click')
-    await new Promise((r) => setTimeout(r, 0))
-    await flushPromises()
-    // The dialog is now open and has loaded (empty history in this fixture).
-    expect(w.find('[data-history-scope]').exists()).toBe(false)
-    expect(w.findComponent({ name: 'ModalDialog' }).props('open')).toBe(true)
   })
 
   it('记忆页签按全局/本项目分组，显示确认次数、最后确认、来源数', async () => {

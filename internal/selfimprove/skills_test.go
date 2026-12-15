@@ -86,27 +86,6 @@ func TestApplyEditOp_NoChangeIsAnError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestDiffLines_Direction(t *testing.T) {
-	prev := "a\nb\nc"
-	cur := "a\nB\nc\nd"
-	lines := DiffLines(prev, cur)
-
-	var adds, dels, ctxs []string
-	for _, l := range lines {
-		switch l.Type {
-		case "add":
-			adds = append(adds, l.Text)
-		case "del":
-			dels = append(dels, l.Text)
-		default:
-			ctxs = append(ctxs, l.Text)
-		}
-	}
-	assert.Equal(t, []string{"B", "d"}, adds)
-	assert.Equal(t, []string{"b"}, dels)
-	assert.Contains(t, ctxs, "a")
-}
-
 func TestManagedSkill_CreateReadAndTraversal(t *testing.T) {
 	useTempDataDir(t)
 

@@ -26,19 +26,16 @@ func Register() {
 		APIPrefixes:             []string{"/api/self-improve"},
 		MountRoutes:             MountSelfImproveRoutes,
 		ConfigFields:            config.Fields(core.SectionID),
-		// Reads stay available while the feature is off (status/history/skills
-		// are what the "not enabled" screen and the history tab need). Only the
-		// mutating routes are gated.
+		// Reads stay available while the feature is off (status/skills/memory
+		// are what the "not enabled" screen needs). Only the mutating routes
+		// are gated.
 		GateExempt: []string{
 			"GET /api/self-improve/status",
 			"GET /api/self-improve/suggestions",
-			"GET /api/self-improve/history",
-			"GET /api/self-improve/history/",
 			"GET /api/self-improve/skills",
 			"GET /api/self-improve/memory",
 			// Subtree entries, so editing or archiving an entry (PATCH/DELETE)
-			// and restoring a version (POST .../revert) stay gated while the
-			// list and the history stay readable.
+			// stays gated while the list stays readable.
 			"GET /api/self-improve/memory/",
 		},
 		Start: func(_ model.Config) {

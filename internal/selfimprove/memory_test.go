@@ -185,29 +185,6 @@ func TestArchiveRestoreAndEdit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, edited.Version)
 	assert.Equal(t, "30000", edited.Content)
-
-	versions := ListMemoryVersions(ScopeProject, 2)
-	require.NotEmpty(t, versions)
-}
-
-func TestRevertMemoryScope_WholeScopeSnapshot(t *testing.T) {
-	useTempDataDir(t)
-	now := nowFixture()
-	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "a", "第一版", now), now)
-	require.NoError(t, err)
-	// Snapshots are taken after the write: the first one holds 第一版.
-	versions := ListMemoryVersions(ScopeProject, 2)
-	require.Len(t, versions, 1)
-	first := versions[0]
-
-	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "a", "第二版", now.Add(time.Hour)), now.Add(time.Hour))
-	require.NoError(t, err)
-
-	require.NoError(t, RevertMemoryScope(ScopeProject, 2, first.ID, now.Add(2*time.Hour)))
-	list, err := ListMemory(ScopeProject, 2)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	assert.Equal(t, "第一版", list[0].Content)
 }
 
 func TestMergeMemory(t *testing.T) {
@@ -460,19 +437,6 @@ func TestArchiveRestoreEdit_MissingEntry(t *testing.T) {
 	require.NoError(t, err)
 	_, err = EditMemory(ScopeProject, 2, e.ID, "", "", now)
 	assert.Error(t, err)
-}
-
-func TestMemoryHistory_InvalidVersion(t *testing.T) {
-	useTempDataDir(t)
-	_, err := ReadMemoryVersion(ScopeProject, 2, "")
-	assert.Error(t, err)
-	_, err = ReadMemoryVersion(ScopeProject, 2, "../x")
-	assert.Error(t, err)
-	_, err = ReadMemoryVersion(ScopeProject, 0, "x")
-	assert.Error(t, err)
-	_, err = ReadMemoryVersion(ScopeProject, 2, "missing")
-	assert.Error(t, err)
-	assert.Empty(t, ListMemoryVersions(ScopeProject, 0))
 }
 
 func TestProgressListOrderAndInvalidID(t *testing.T) {

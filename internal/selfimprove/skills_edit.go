@@ -67,11 +67,6 @@ func EditManagedSkill(scope Scope, projectID int64, name, newName, description s
 		current = next
 	}
 
-	// Snapshot first, for the same reason apply.go does: whoever edits by hand
-	// needs a way back, and the revert path is already built.
-	if _, snapErr := Snapshot(scope, projectID, name, current, "手工修改", "manual", ""); snapErr != nil {
-		return ManagedSkill{}, snapErr
-	}
 	if err := writeFileAtomic(path, []byte(current)); err != nil {
 		return ManagedSkill{}, err
 	}
@@ -138,21 +133,13 @@ func readManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSk
 		return ManagedSkill{}, err
 	}
 	_, desc, _ := parseSkillFrontmatter(string(raw))
-	versions, _ := ListVersions(scope, projectID, name)
-	entry := ManagedSkill{
+	return ManagedSkill{
 		Name:        name,
 		Scope:       scope,
 		ProjectID:   projectID,
 		Path:        path,
 		Description: desc,
-		Versions:    len(versions),
-	}
-	if len(versions) > 0 {
-		at := versions[0].At
-		entry.LatestAt = &at
-		entry.LatestKind = versions[0].Kind
-	}
-	return entry, nil
+	}, nil
 }
 
 // renameManagedSkill moves the skill directory (and its history) to the new name.
@@ -161,17 +148,6 @@ func renameManagedSkill(scope Scope, projectID int64, from, to string) error {
 	toDir := filepath.Dir(mustSkillPath(scope, projectID, to))
 	if err := os.Rename(fromDir, toDir); err != nil {
 		return fmt.Errorf("重命名技能失败：%w", err)
-	}
-	// The history directory is keyed by skill name; move it with the skill so
-	// the timeline survives the rename.
-	if hFrom := historyDir(scope, projectID, from); hFrom != "" {
-		if hTo := historyDir(scope, projectID, to); hTo != "" {
-			if _, statErr := os.Stat(hFrom); statErr == nil {
-				if err := os.Rename(hFrom, hTo); err != nil {
-					return fmt.Errorf("重命名技能历史失败：%w", err)
-				}
-			}
-		}
 	}
 	return nil
 }
@@ -236,13 +212,6 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	}
 	if err := os.Rename(dir, dst); err != nil {
 		return fmt.Errorf("删除技能失败：%w", err)
-	}
-	// The history directory follows the skill: leaving it behind would attach
-	// old snapshots to a name that can be reused later.
-	if h := historyDir(scope, projectID, name); h != "" {
-		if _, statErr := os.Stat(h); statErr == nil {
-			_ = os.Rename(h, dst+".history")
-		}
 	}
 	meta := DeletedSkill{
 		Name: name, Scope: scope, ProjectID: projectID,
@@ -361,11 +330,6 @@ func RestoreSkill(scope Scope, projectID int64, name string) error {
 	if err := os.Rename(dir, dst); err != nil {
 		return fmt.Errorf("恢复技能失败：%w", err)
 	}
-	if h := historyDir(scope, projectID, name); h != "" {
-		if _, err := os.Stat(dir + ".history"); err == nil {
-			_ = os.Rename(dir+".history", h)
-		}
-	}
 	_ = os.Remove(dir + ".json")
 	skill.Global().Invalidate()
 	return nil
@@ -413,7 +377,6 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 			}
 			name := strings.TrimSuffix(e.Name(), ".json")
 			_ = os.RemoveAll(filepath.Join(dir, name))
-			_ = os.RemoveAll(filepath.Join(dir, name+".history"))
 			_ = os.Remove(metaPath)
 			removed++
 		}
@@ -454,7 +417,6 @@ func ClearDeletedSkills(projectID int64) (int, error) {
 			}
 			name := strings.TrimSuffix(e.Name(), ".json")
 			_ = os.RemoveAll(filepath.Join(dir, name))
-			_ = os.RemoveAll(filepath.Join(dir, name+".history"))
 			if os.Remove(filepath.Join(dir, e.Name())) == nil {
 				removed++
 			}

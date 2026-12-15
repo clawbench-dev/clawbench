@@ -20,16 +20,12 @@ func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/status", ServeStatus)
 	m.Auth("/api/self-improve/run", ServeRun)
 	m.Auth("/api/self-improve/sessions/", ServeSessionSummary)
-	m.Auth("/api/self-improve/history", ServeHistory)
-	m.Auth("/api/self-improve/history/", ServeHistoryAction)
 	m.Auth("/api/self-improve/skills", ServeSkills)
 	m.Auth("/api/self-improve/skills/", ServeSkillAction)
 	m.Auth("/api/self-improve/deleted-skills", ServeDeletedSkills)
 	m.Auth("/api/self-improve/deleted-skills/", ServeDeletedSkillsAction)
 	m.Auth("/api/self-improve/memory", ServeMemory)
 	m.Auth("/api/self-improve/memory/clear-deleted", ServeClearDeletedMemory)
-	m.Auth("/api/self-improve/memory/history", ServeMemoryHistory)
-	m.Auth("/api/self-improve/memory/history/", ServeMemoryHistoryAction)
 	m.Auth("/api/self-improve/memory/", ServeMemoryAction)
 }
 
@@ -214,78 +210,6 @@ func writeSummaryErr(w http.ResponseWriter, r *http.Request, err error) {
 		// retrying once is reasonable — so it is a conflict with the detail.
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "SelfImproveSummaryFailed", map[string]any{"Error": err.Error()})
 	}
-}
-
-// ServeHistory returns the skill-grouped timeline.
-func ServeHistory(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	skills := core.Default().History(projectID(r))
-	if skills == nil {
-		skills = []core.HistorySkill{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"skills": skills})
-}
-
-// ServeHistoryAction handles:
-//   - GET  /api/self-improve/history/{skill}?version=<id>   one version + diff
-//   - POST /api/self-improve/history/revert                 restore a version
-func ServeHistoryAction(w http.ResponseWriter, r *http.Request) {
-	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/history/"), "/")
-	if rest == "revert" {
-		serveRevertSkill(w, r)
-		return
-	}
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	if rest == "" || strings.Contains(rest, "/") {
-		writeErr(w, http.StatusNotFound, "接口不存在")
-		return
-	}
-	versionID := strings.TrimSpace(r.URL.Query().Get("version"))
-	if versionID == "" {
-		writeErr(w, http.StatusBadRequest, "缺少版本号")
-		return
-	}
-	detail, err := core.Default().VersionDetail(projectID(r), rest, versionID)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, detail)
-}
-
-// serveRevertSkill restores one skill version (POST .../history/revert).
-func serveRevertSkill(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
-		return
-	}
-	var body struct {
-		Skill       string `json:"skill"`
-		Version     string `json:"version"`
-		ProjectID   int64  `json:"projectId"`
-		ProjectPath string `json:"projectPath"`
-	}
-	if !httpx.DecodeJSON(w, r, &body) {
-		return
-	}
-	if body.Skill == "" || body.Version == "" {
-		writeErr(w, http.StatusBadRequest, "缺少技能或版本")
-		return
-	}
-	pid := body.ProjectID
-	if pid <= 0 && body.ProjectPath != "" {
-		if id, ok, err := store.ProjectIDByPath(body.ProjectPath); err == nil && ok {
-			pid = id
-		}
-	}
-	if err := core.Default().RevertSkill(pid, body.Skill, body.Version); err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // ServeDeletedSkills lists the deleted skills still inside their retention
@@ -609,129 +533,4 @@ func writeMemoryErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, http.StatusConflict, err.Error())
-}
-
-// ServeMemoryHistory lists the snapshot history per scope. Memory edits keep a
-// whole-scope snapshot before writing, so "revert" is naturally per scope
-// (design 7.7 / 8.6): the user picks a version and restores every entry of
-// that scope to it.
-func ServeMemoryHistory(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	pid := projectID(r)
-	groups := []memoryHistoryGroup{{
-		Scope:     core.ScopeGlobal,
-		ProjectID: 0,
-		Versions:  core.ListMemoryVersions(core.ScopeGlobal, 0),
-	}}
-	if pid > 0 {
-		groups = append(groups, memoryHistoryGroup{
-			Scope:     core.ScopeProject,
-			ProjectID: pid,
-			Versions:  core.ListMemoryVersions(core.ScopeProject, pid),
-		})
-	}
-	for i := range groups {
-		if groups[i].Versions == nil {
-			groups[i].Versions = []core.Version{}
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"memories": groups})
-}
-
-// memoryHistoryGroup is one scope's timeline in GET /memory/history.
-type memoryHistoryGroup struct {
-	Scope     core.Scope     `json:"scope"`
-	ProjectID int64          `json:"projectId"`
-	Versions  []core.Version `json:"versions"`
-}
-
-// ServeMemoryHistoryAction handles:
-//   - GET  /api/self-improve/memory/history/{version}?scope=&project_path=
-//   - POST /api/self-improve/memory/history/revert
-func ServeMemoryHistoryAction(w http.ResponseWriter, r *http.Request) {
-	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/history/"), "/")
-	if rest == "revert" {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		var body struct {
-			Scope       string `json:"scope"`
-			Version     string `json:"version"`
-			ProjectPath string `json:"projectPath"`
-		}
-		if !httpx.DecodeJSON(w, r, &body) {
-			return
-		}
-		scope, scopeProjectID, ok := memoryScope(r, body.Scope, body.ProjectPath)
-		if !ok {
-			writeErr(w, http.StatusBadRequest, "作用域无效")
-			return
-		}
-		if strings.TrimSpace(body.Version) == "" {
-			writeErr(w, http.StatusBadRequest, "缺少版本号")
-			return
-		}
-		// Prove the version exists first so a bad id is 404, not a conflict
-		// raised from inside the write path.
-		if _, err := core.ReadMemoryVersion(scope, scopeProjectID, body.Version); err != nil {
-			writeErr(w, http.StatusNotFound, "这一版不存在")
-			return
-		}
-		if err := core.RevertMemoryScope(scope, scopeProjectID, body.Version, time.Now()); err != nil {
-			writeMemoryErr(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"reverted": true})
-		return
-	}
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
-		return
-	}
-	if rest == "" || strings.Contains(rest, "/") {
-		writeErr(w, http.StatusNotFound, "接口不存在")
-		return
-	}
-	scope, scopeProjectID, ok := memoryScope(r, r.URL.Query().Get("scope"), "")
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "作用域无效")
-		return
-	}
-	entries, err := core.ReadMemoryVersion(scope, scopeProjectID, rest)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, "这一版不存在")
-		return
-	}
-	if entries == nil {
-		entries = []core.MemoryEntry{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries})
-}
-
-// memoryScope resolves a requested scope for the memory history endpoints.
-// Global is project 0; project scope needs a positive project id, taken from
-// a body projectPath when present, else the usual query/cookie resolution.
-// Anything else is a client error — an unknown scope must not silently fall
-// back to global and show the wrong timeline.
-func memoryScope(r *http.Request, raw string, bodyPath string) (core.Scope, int64, bool) {
-	switch strings.TrimSpace(raw) {
-	case string(core.ScopeGlobal):
-		return core.ScopeGlobal, 0, true
-	case string(core.ScopeProject):
-		pid := int64(0)
-		if strings.TrimSpace(bodyPath) != "" && store.ReadDBReady() {
-			if id, ok, err := store.ProjectIDByPath(bodyPath); err == nil && ok {
-				pid = id
-			}
-		}
-		if pid <= 0 {
-			pid = projectID(r)
-		}
-		if pid <= 0 {
-			return "", 0, false
-		}
-		return core.ScopeProject, pid, true
-	}
-	return "", 0, false
 }

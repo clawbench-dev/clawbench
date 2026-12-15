@@ -585,8 +585,6 @@ type configSelfImprove struct {
 	InjectManagedOnly   bool   `json:"inject_managed_only"`
 	InjectPinned        bool   `json:"inject_pinned"`
 	LogReads            bool   `json:"log_reads"`
-	HistoryKeepVersions int    `json:"history_keep_versions"`
-	HistoryKeepDays     int    `json:"history_keep_days"`
 	RejectedKeep        int    `json:"rejected_keep"`
 	MaxSessionsPerRun   int    `json:"max_sessions_per_run"`
 	ProjectContext      bool   `json:"project_context"`
@@ -2026,8 +2024,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			InjectManagedOnly:   cfg.SelfImprove.InjectManagedOnly,
 			InjectPinned:        cfg.SelfImprove.InjectPinned,
 			LogReads:            cfg.SelfImprove.LogReads,
-			HistoryKeepVersions: cfg.SelfImprove.HistoryKeepVersions,
-			HistoryKeepDays:     cfg.SelfImprove.HistoryKeepDays,
 			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
 			MaxSessionsPerRun:   cfg.SelfImprove.MaxSessionsPerRun,
 			ProjectContext:      cfg.SelfImprove.ProjectContext,

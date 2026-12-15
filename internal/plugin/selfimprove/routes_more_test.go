@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -116,24 +115,6 @@ func TestServeRun_RefusesWhenBusy(t *testing.T) {
 	}
 }
 
-func TestServeHistoryAction_WrongMethodAndUnknownSkill(t *testing.T) {
-	useTestDB(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/history/x?version=v", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/history/nope?version=v", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
-
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader([]byte(`{"skill":"","version":""}`)))
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
 func TestServeSkills_And_MemoryCheckup_DisabledStillReadable(t *testing.T) {
 	useTestDB(t)
 	orig := model.ConfigInstance.SelfImprove
@@ -171,34 +152,6 @@ func TestServeMemoryAction_BadBodies(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemoryAction(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestServeMemoryHistoryAction_Cases(t *testing.T) {
-	useTestDB(t)
-	// Unknown path shape.
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/a/b?scope=global", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
-
-	// Revert with the wrong method is 405.
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/revert", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-
-	// Revert of an unknown version is 404.
-	body, _ := json.Marshal(map[string]any{"scope": "global", "version": "20990101-000000"})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusNotFound, w.Code)
-
-	// Project scope without a project is a 400.
-	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history/v?scope=project", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestInstallSource_WiresTheDatabase(t *testing.T) {
@@ -258,20 +211,6 @@ func TestWriteMemoryErr_NotFoundAndOther(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
-func TestServeHistory_EmptyAndMethod(t *testing.T) {
-	useTestDB(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/history?project_id=1", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeHistory(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"skills":[]}`, w.Body.String())
-
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeHistory(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-}
-
 func TestMount_NilGuards(t *testing.T) {
 	useTestDB(t)
 	// A method that no endpoint answers: every handler must answer 405/404,
@@ -284,11 +223,9 @@ func TestMount_NilGuards(t *testing.T) {
 			ServeMemory(w, r)
 		case "/skills":
 			ServeSkills(w, r)
-		case "/history":
-			ServeHistory(w, r)
 		}
 	})
-	for _, p := range []string{"/status", "/memory", "/skills", "/history"} {
+	for _, p := range []string{"/status", "/memory", "/skills"} {
 		req := httptest.NewRequest(http.MethodDelete, p, http.NoBody)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -328,7 +265,7 @@ func TestRegister_DeclaresRoutesAndSwitch(t *testing.T) {
 		Public: func(pattern string, _ http.HandlerFunc) { public = append(public, pattern) },
 	})
 	assert.Empty(t, public)
-	assert.Contains(t, auth, "/api/self-improve/memory/history")
+	assert.Contains(t, auth, "/api/self-improve/memory")
 	assert.Contains(t, auth, "/api/self-improve/memory/")
 }
 
@@ -416,39 +353,6 @@ func TestServeMemoryAction_EditAndDeleteBranches(t *testing.T) {
 	assert.NotNil(t, after[0].ArchivedAt, "delete is an archive, not a removal")
 }
 
-func TestServeHistory_RevertSkillRoundTrip(t *testing.T) {
-	useTestDB(t)
-	// One managed skill with two versions: apply v1, then revert to it.
-	dir := core.ManagedScopeDir(core.ScopeProject, 1)
-	require.NotEmpty(t, dir)
-	// Create through the core writer so the layout is the real one.
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "cli"), 0o755))
-	skillPath := filepath.Join(dir, "cli", "SKILL.md")
-	require.NoError(t, os.WriteFile(skillPath, []byte("---\nname: cli\ndescription: d\n---\n\n# cli\n\n## A\n\n- one\n"), 0o600))
-	_, err := core.Snapshot(core.ScopeProject, 1, "cli", "---\nname: cli\ndescription: d\n---\n\n# cli\n\n## A\n\n- one\n", "v1", "apply", "")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(skillPath, []byte("---\nname: cli\ndescription: d\n---\n\n# cli\n\n## A\n\n- one\n- two\n"), 0o600))
-	_, err = core.Snapshot(core.ScopeProject, 1, "cli", "---\nname: cli\ndescription: d\n---\n\n# cli\n\n## A\n\n- one\n- two\n", "v2", "apply", "")
-	require.NoError(t, err)
-	versions := core.Default().History(1)
-	require.NotEmpty(t, versions)
-	// Find the skill group and its versions endpoint.
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/history?project_id=1", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeHistory(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "cli")
-
-	// Revert to the first version by version id.
-	body, _ := json.Marshal(map[string]any{"skill": "cli", "version": versions[0].Versions[len(versions[0].Versions)-1].ID, "projectId": 1})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-	content, _ := os.ReadFile(skillPath)
-	assert.NotContains(t, string(content), "- two")
-}
-
 func TestServeSessionSummary_DisabledAndNoModelPaths(t *testing.T) {
 	useTestDB(t)
 	origCfg := model.ConfigInstance.SelfImprove
@@ -505,85 +409,6 @@ type emptyPullSource struct{}
 func (emptyPullSource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
 func (emptyPullSource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
 func (emptyPullSource) RecordImprovement(core.SessionImprovement) error { return nil }
-
-func TestServeMemoryHistory_EmptyGroupsAndMethod(t *testing.T) {
-	useTestDB(t)
-	// No snapshots yet: both scopes answer with [] (not null).
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/history?project_id=1", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeMemoryHistory(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `"versions":[]`)
-
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history", http.NoBody)
-	w = httptest.NewRecorder()
-	ServeMemoryHistory(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-
-	// Revert by project PATH (not id) resolves the project id.
-	now := time.Now()
-	_, _, err := core.UpsertMemory(core.MemoryEntry{
-		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact, Subject: "k", Content: "v",
-		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
-	}, now)
-	require.NoError(t, err)
-	versions := core.ListMemoryVersions(core.ScopeProject, 1)
-	require.NotEmpty(t, versions)
-	body, _ := json.Marshal(map[string]any{"scope": "project", "version": versions[len(versions)-1].ID, "projectPath": "/proj/one"})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeMemoryHistoryAction(w, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-}
-
-func TestServeRevertSkill_InputValidation(t *testing.T) {
-	useTestDB(t)
-	// Invalid JSON body -> 400.
-	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader([]byte(`{`)))
-	w := httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-
-	// Missing skill or version -> 400.
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader([]byte(`{"skill":"cli"}`)))
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-
-	// Unknown version -> 409 (not 404: the skill exists, the version does not).
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader([]byte(`{"skill":"cli","version":"20990101-000000"}`)))
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusConflict, w.Code)
-}
-
-func TestServeRevertSkill_MethodAndProjectPath(t *testing.T) {
-	useTestDB(t)
-	// Wrong method -> 405 (the guard inside serveRevertSkill).
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/history/revert", http.NoBody)
-	w := httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-
-	// Project scope by PATH (not id) reaches the lookup and then the core.
-	dir := core.ManagedScopeDir(core.ScopeProject, 1)
-	require.NotEmpty(t, dir)
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "cli"), 0o755))
-	skillPath := filepath.Join(dir, "cli", "SKILL.md")
-	content := "---\nname: cli\ndescription: d\n---\n\n# cli\n\n- a\n"
-	require.NoError(t, os.WriteFile(skillPath, []byte(content), 0o600))
-	v1, err := core.Snapshot(core.ScopeProject, 1, "cli", content, "v1", "apply", "")
-	require.NoError(t, err)
-	// The path lookup ran (it is the only way this project id is resolved: no
-	// projectId in the body). The target equals the current file, so the core
-	// refuses the no-op revert with a conflict — the path half is what is
-	// under test here, not the core revert (covered by TestServeHistory_Revert).
-	body, _ := json.Marshal(map[string]any{"skill": "cli", "version": v1.ID, "projectPath": "/proj/one"})
-	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/history/revert", bytes.NewReader(body))
-	w = httptest.NewRecorder()
-	ServeHistoryAction(w, req)
-	assert.Equal(t, http.StatusConflict, w.Code)
-}
 
 // ── 技能的手工编辑 / 删除 ─────────────────────────────────────
 

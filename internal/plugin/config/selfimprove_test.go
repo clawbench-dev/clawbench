@@ -26,8 +26,6 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 	assert.Equal(t, 1500, s.MemoryInjectLimit)
 	assert.Equal(t, 100, s.MemoryMaxEntries)
 	assert.Equal(t, 2, s.PromoteMinProjects)
-	assert.Equal(t, 20, s.HistoryKeepVersions)
-	assert.Equal(t, 30, s.HistoryKeepDays)
 	assert.Equal(t, 200, s.RejectedKeep)
 
 	// An explicit false for a sub-switch survives: presence is what matters.
@@ -44,7 +42,7 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 }
 
 func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
-	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, HistoryKeepVersions: 20, HistoryKeepDays: 30, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryInjectLimit: 1500, MemoryMaxEntries: 100}}
+	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryInjectLimit: 1500, MemoryMaxEntries: 100}}
 	patch := map[string]any{
 		"self_improve": map[string]any{
 			"enabled":               false,
@@ -64,8 +62,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 			"inject_pinned":         false,
 			"log_reads":             false,
 			"apply_on_timer":        false,
-			"history_keep_versions": float64(9),
-			"history_keep_days":     float64(8),
 			"rejected_keep":         float64(7),
 			"max_sessions_per_run":  float64(30),
 			"project_context":       false,
@@ -94,8 +90,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.False(t, s.InjectManagedOnly)
 	assert.False(t, s.InjectPinned)
 	assert.False(t, s.LogReads)
-	assert.Equal(t, 9, s.HistoryKeepVersions)
-	assert.Equal(t, 8, s.HistoryKeepDays)
 	assert.Equal(t, 7, s.RejectedKeep)
 	assert.Equal(t, 30, s.MaxSessionsPerRun)
 	assert.False(t, s.ProjectContext, "the round trip carries the switch in both directions")
@@ -121,8 +115,6 @@ func TestSelfImprove_Validate(t *testing.T) {
 		{"self_improve": map[string]any{"max_skill_writes": float64(0)}},
 		{"self_improve": map[string]any{"max_sessions_per_run": float64(0)}},
 		{"self_improve": map[string]any{"promote_min_projects": float64(0)}},
-		{"self_improve": map[string]any{"history_keep_versions": float64(0)}},
-		{"self_improve": map[string]any{"history_keep_days": float64(0)}},
 		{"self_improve": map[string]any{"rejected_keep": float64(0)}},
 		{"self_improve": map[string]any{"max_input_tokens": float64(-1)}},
 	} {

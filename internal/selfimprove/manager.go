@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/skill"
 )
 
 // Manager owns the transient state of the loop: whether a pass is running, the
@@ -462,80 +461,6 @@ func parseClock(s string) (int, int, bool) {
 		return 0, 0, false
 	}
 	return h, m, true
-}
-
-// History returns the skill-grouped timeline: each managed skill with its
-// versions, newest first. Skills with no versions are omitted — the tab is a
-// history, not a skill list.
-func (m *Manager) History(projectID int64) []HistorySkill {
-	skills, err := ListManagedSkills(projectID)
-	if err != nil {
-		return nil
-	}
-	out := make([]HistorySkill, 0, len(skills))
-	for _, s := range skills {
-		versions, _ := ListVersions(s.Scope, s.ProjectID, s.Name)
-		if len(versions) == 0 {
-			continue
-		}
-		views := make([]VersionView, 0, len(versions))
-		for i, v := range versions {
-			views = append(views, VersionView{
-				ID:        v.ID,
-				At:        v.At,
-				Summary:   v.Summary,
-				Kind:      v.Kind,
-				SessionID: v.SessionID,
-				Current:   i == 0,
-			})
-		}
-		out = append(out, HistorySkill{
-			Name:      s.Name,
-			Scope:     s.Scope,
-			ProjectID: s.ProjectID,
-			Path:      s.Path,
-			LatestAt:  versions[0].At,
-			Versions:  views,
-		})
-	}
-	return out
-}
-
-// VersionDetail returns one version, its previous version and the line diff
-// between them. The diff direction is "previous -> this version": green means
-// "this version added", red means "this version removed".
-func (m *Manager) VersionDetail(projectID int64, skillName, versionID string) (VersionDetail, error) {
-	scope, pid, err := locateManagedSkill(projectID, skillName)
-	if err != nil {
-		return VersionDetail{}, err
-	}
-	v, content, err := ReadVersion(scope, pid, skillName, versionID)
-	if err != nil {
-		return VersionDetail{}, err
-	}
-	out := VersionDetail{Version: v, Content: content}
-	if prev, ok := PreviousVersion(scope, pid, skillName, versionID); ok {
-		_, prevContent, err := ReadVersion(scope, pid, skillName, prev.ID)
-		if err == nil {
-			out.PreviousVersion = &prev
-			out.PreviousContent = prevContent
-			out.Diff = DiffLines(prevContent, content)
-		}
-	}
-	return out, nil
-}
-
-// RevertSkill restores a whole skill to a past version.
-func (m *Manager) RevertSkill(projectID int64, skillName, versionID string) error {
-	scope, pid, err := locateManagedSkill(projectID, skillName)
-	if err != nil {
-		return err
-	}
-	if _, err := Revert(scope, pid, skillName, versionID); err != nil {
-		return err
-	}
-	skill.Global().Invalidate()
-	return nil
 }
 
 // locateManagedSkill finds which scope owns a skill name. A project-scoped

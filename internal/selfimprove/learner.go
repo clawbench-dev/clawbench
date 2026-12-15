@@ -465,31 +465,11 @@ func SkillLookupFor(projectID int64) tools.SkillLookup {
 	}
 }
 
-// skillWriterHook is the snapshot hook every skill write goes through: the
-// content BEFORE the write is stored as a version, so the change can be
-// reverted (design §4.2 rule 6).
-//
-// The summary names the session the write came from: that is the only link back
-// to "which conversation made this change" now that there is no suggestion
-// record holding it.
+// skillWriterHook is the hook every skill write goes through. It only announces
+// the write now: there is no version history to record.
 func skillWriterHook(sessionID string) tools.SkillWriter {
+	_ = sessionID
 	return tools.SkillWriter{
-		Snapshot: func(name, previous string) {
-			scope, pid, err := locateManagedSkillForWrite(name)
-			if err != nil {
-				slog.Warn("self-improve: cannot locate the skill for a snapshot",
-					slog.String("skill", name), slog.String("err", err.Error()))
-				return
-			}
-			summary := "整理会话时改动"
-			if sessionID != "" {
-				summary = fmt.Sprintf("整理会话 %s 时改动", sessionID)
-			}
-			if _, snapErr := Snapshot(scope, pid, name, previous, summary, "apply", sessionID); snapErr != nil {
-				slog.Warn("self-improve: skill snapshot failed",
-					slog.String("skill", name), slog.String("err", snapErr.Error()))
-			}
-		},
 		Announce: func(line string) { slog.Info("self-improve: " + line) },
 	}
 }
