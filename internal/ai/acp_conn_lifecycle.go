@@ -422,6 +422,7 @@ func (c *ACPConn) createSessionLocked(ctx context.Context, cwd string, want conn
 	slog.Info("acp perf: ensureAliveWithSession.NewSession", "clawbench_sid", c.clawbenchSID, "elapsed", time.Since(newSessStart), "error", err)
 	if err != nil {
 		c.alive = false
+		c.aliveNow.Store(false)
 		return false, fmt.Errorf("acp: session/new: %w", err)
 	}
 
@@ -707,6 +708,7 @@ func (c *ACPConn) recoverExistingSession(ctx context.Context, cwd, acpSID string
 		// c.mu already held (see ensureAliveWithSession), so assign directly —
 		// taking the lock here would self-deadlock.
 		c.alive = true
+		c.aliveNow.Store(true)
 		slog.Info("acp conn: agent does not implement session/resume, recovering via LoadSession",
 			"clawbench_sid", c.clawbenchSID, "acp_sid", acpSID, "backend", c.agent.Backend)
 		if _, loadErr := c.recoverViaLoadSession(ctx, cwd, acpSID, true); loadErr != nil {
@@ -902,6 +904,7 @@ func (c *ACPConn) recoverViaLoadSession(ctx context.Context, cwd, loadSID string
 
 	if err != nil {
 		c.alive = false
+		c.aliveNow.Store(false)
 		c.loadSessionActive.Store(false)
 		return false, fmt.Errorf("acp: session/load: %w", err)
 	}
@@ -965,6 +968,7 @@ func (c *ACPConn) recoverViaResumeSession(ctx context.Context, cwd, acpSID strin
 			"acp_sid", acpSID,
 			"error", err)
 		c.alive = false
+		c.aliveNow.Store(false)
 		return fmt.Errorf("acp: ResumeSession failed for session %s: %w", acpSID, err)
 	}
 	c.acpSID = acpSID
@@ -1158,8 +1162,10 @@ func (c *ACPConn) killProcessLocked() {
 		c.cmd = nil
 	}
 	c.alive = false
+	c.aliveNow.Store(false)
 	c.conn = nil
 	c.client = nil
+	c.stderrCapture = nil
 	c.acpSID = ""
 }
 
@@ -1297,7 +1303,16 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("acp: stdout pipe: %w", err)
 	}
-	cmd.Stderr = &strings.Builder{}
+	stderrCapture := newStderrTailBuffer(stderrBufferLimit)
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("acp: stderr pipe: %w", err)
+	}
+	// Expose the locking ring buffer as cmd.Stderr so stderrTailOf (which
+	// reads cmd.Stderr) finds it and Close unblocks the drain goroutine on
+	// teardown.
+	stderrCapture.SetPipe(stderrPipe)
+	cmd.Stderr = stderrCapture
 
 	spawnStart := time.Now()
 	slog.Info("acp conn: spawning agent process",
@@ -1308,8 +1323,10 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		slog.String("cmd.Dir", cmd.Dir))
 
 	if startErr := cmd.Start(); startErr != nil {
+		_ = stderrCapture.Close()
 		return fmt.Errorf("acp: start: %w", startErr)
 	}
+	go stderrCapture.Drain(stderrPipe)
 	slog.Info("acp perf: spawnLocked.cmd.Start", "agent_id", c.agent.ID, "clawbench_sid", c.clawbenchSID, "pid", cmd.Process.Pid, "elapsed", time.Since(spawnStart))
 
 	client := newConnClient(c)
@@ -1354,6 +1371,12 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		// "this machine cannot run the CLI" from a transient disconnect. Without
 		// it the operator sees "peer disconnected before response" and has to
 		// reproduce the spawn by hand to learn why.
+		// Close the read end so the drain goroutine cannot stay parked on a
+		// writer a descendant inherited, then wait briefly for it to copy the
+		// bytes the child wrote just before exiting. The ring is mutex-guarded,
+		// so this never races with the drain goroutine.
+		_ = stderrCapture.Close()
+		stderrCapture.WaitDrained(200 * time.Millisecond)
 		stderrTail := stderrTailOf(cmd)
 		if stderrTail != "" {
 			err = fmt.Errorf("%w (agent stderr: %s)", err, stderrTail)
@@ -1475,9 +1498,12 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	c.conn = conn
 	c.client = client
 	c.stdoutFilter = stdoutFilter
+	c.stderrCapture = stderrCapture
 	c.rawRPC = rawRPC
 	c.acpSID = "" // cleared on respawn — will be set by ensureAliveWithSession
 	c.alive = true
+	c.aliveNow.Store(true)
+	c.pendingApproval.Store(0)
 	c.lastUsed = time.Now()
 	c.startedAt = time.Now()
 	c.cmdWaitOnce = sync.Once{}
@@ -1505,6 +1531,7 @@ func (c *ACPConn) watchProcessDeath() {
 	c.mu.Lock()
 	if c.alive {
 		c.alive = false
+		c.aliveNow.Store(false)
 		if c.agent != nil && c.agent.ID != "" {
 			GetAgentCapabilityRegistry().MarkStale(c.agent.ID)
 		}
@@ -1787,12 +1814,14 @@ func (c *ACPConn) setSessionConfigOptionRequest(ctx context.Context, acpSessionI
 		if isACPPeerDisconnected(err) {
 			c.mu.Lock()
 			c.alive = false
+			c.aliveNow.Store(false)
 			c.mu.Unlock()
 			slog.Info("acp conn: set_config_option detected peer disconnect, marking dead", "config_id", configID, "value", value)
 		}
 		if configCtx.Err() == context.DeadlineExceeded {
 			c.mu.Lock()
 			c.alive = false
+			c.aliveNow.Store(false)
 			c.mu.Unlock()
 			slog.Warn("acp conn: set_config_option timed out, marking connection dead",
 				"config_id", configID, "value", value,

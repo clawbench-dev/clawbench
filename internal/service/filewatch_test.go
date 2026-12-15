@@ -81,6 +81,20 @@ func collectEvents(ch <-chan WatchEvent, count int, timeout time.Duration) []Wat
 	return events
 }
 
+// collectCoalescedEvents waits for the first debounced event (positive
+// assertion, uses the generous eventWaitCap) and then drains any extras with
+// the short negative observation window. It replaces the old
+// time.Sleep(500ms)+collectEvents(..., noEventWait) pattern that raced the
+// debounce timer under load.
+func collectCoalescedEvents(ch <-chan WatchEvent, max int) []WatchEvent {
+	first := collectEvents(ch, 1, 0)
+	if len(first) == 0 {
+		return first
+	}
+	rest := collectEvents(ch, max-1, noEventWait)
+	return append(first, rest...)
+}
+
 // ---------- Init / Stop lifecycle ----------
 
 func TestInitFileWatcher(t *testing.T) {
@@ -589,7 +603,7 @@ func TestHandleFsEvent_MultipleClients(t *testing.T) {
 		Op:   fsnotify.Write,
 	})
 
-	events1 := collectEvents(ch1, 1, noEventWait)
+	events1 := collectEvents(ch1, 1, 0)
 	events2 := collectEvents(ch2, 1, 0)
 	assert.Len(t, events1, 1)
 	assert.Len(t, events2, 1)
@@ -635,13 +649,13 @@ func TestDebounce_Coalescing(t *testing.T) {
 		})
 	}
 
-	// Wait for debounce to settle (200ms debounce + buffer)
-	time.Sleep(500 * time.Millisecond)
-
-	// Should only receive 1 coalesced event
-	events := collectEvents(ch, 10, noEventWait)
+	// Should only receive 1 coalesced event: wait for the first (positive, no
+	// fixed sleep), then watch briefly for any extra delivery.
+	events := collectCoalescedEvents(ch, 10)
 	assert.Len(t, events, 1, "rapid events should be coalesced into one")
-	assert.Equal(t, "dir_change", events[0].Type)
+	if len(events) > 0 {
+		assert.Equal(t, "dir_change", events[0].Type)
+	}
 }
 
 func TestDebounce_DifferentEventTypesNotCoalesced(t *testing.T) {
@@ -1148,10 +1162,9 @@ func TestFileWatcher_DebounceRealEvents(t *testing.T) {
 		os.WriteFile(file, []byte("modify"+string(rune('0'+i))), 0o644)
 	}
 
-	// Wait for debounce to settle
-	time.Sleep(500 * time.Millisecond)
-
-	events := collectEvents(ch, 10, noEventWait)
+	// Wait for the first debounced event, then watch briefly for extras.
+	events := collectCoalescedEvents(ch, 10)
+	assert.NotEmpty(t, events, "a rapid write burst must still deliver an event")
 	// Should get at most a few events, not 5 separate ones
 	assert.LessOrEqual(t, len(events), 3, "rapid writes should be debounced")
 }
@@ -1173,7 +1186,7 @@ func TestFileWatcher_MultipleClientsRealEvents(t *testing.T) {
 	// Modify the file
 	_ = os.WriteFile(file, []byte("world"), 0o644)
 
-	events1 := collectEvents(ch1, 1, noEventWait)
+	events1 := collectEvents(ch1, 1, 0)
 	events2 := collectEvents(ch2, 1, 0)
 
 	assert.Len(t, events1, 1)
@@ -1456,7 +1469,7 @@ func TestUpdateWatch_FlushDoesNotLeakToOtherClients(t *testing.T) {
 
 	fw.UpdateWatch("c1", dir, file)
 
-	events1 := collectEvents(ch1, 1, noEventWait)
+	events1 := collectEvents(ch1, 1, 0)
 	assert.Len(t, events1, 1, "c1's flushed event must be delivered")
 	events2 := collectEvents(ch2, 1, noEventWait)
 	assert.Empty(t, events2, "c2 must not receive c1's flushed event")

@@ -4631,17 +4631,20 @@ func IsRunningUnderSupervisor() bool {
 				return true
 			}
 			// A unit's MainPID may be a launcher that spawns the real server
-			// as its child. npm's `bin/clawbench` shim is exactly that: node
-			// is MainPID, the platform binary is its detached child. systemd
+			// as its child (possibly through one intermediate shell). npm's
+			// `bin/clawbench` shim is exactly that: node is MainPID, the
+			// platform binary is its child, sometimes via `/bin/sh -c`. systemd
 			// still owns the unit, and the launcher exits as soon as its child
 			// does, so the unit — and therefore this process — is supervised.
 			//
-			// Only the DIRECT parent qualifies. A process started with
-			// setsid/nohup from a systemd agent shell shares the unit's cgroup
-			// and INVOCATION_ID, but is not the launcher's child; systemd will
-			// not restart it, and treating it as supervised is the "fake
-			// death" bug this check exists to prevent.
-			if pid, err := strconv.Atoi(mainPID); err == nil && pid == os.Getppid() {
+			// Walk up at most two ancestors (the parent and grandparent). A
+			// process started with setsid/nohup from a systemd agent shell
+			// shares the unit's cgroup and INVOCATION_ID, but is not the
+			// launcher's child; systemd will not restart it, and treating it as
+			// supervised is the "fake death" bug this check exists to prevent.
+			// Limiting to two hops keeps that boundary while covering the
+			// launcher -> shell -> binary topology.
+			if pid, err := strconv.Atoi(mainPID); err == nil && ancestorWithinHops(os.Getpid(), pid, 2) {
 				return true
 			}
 		}
@@ -4651,6 +4654,54 @@ func IsRunningUnderSupervisor() bool {
 	// sentinel, or started via setsid/nohup. Treating it as supervised would
 	// make the next config-panel restart skip launching a sentinel and simply
 	// shut down, leaving the service permanently down.
+	return false
+}
+
+// parentPIDOf returns the parent PID of pid, or 0 when it cannot be read.
+// It is a package-level var so tests can stub the ancestor chain without
+// depending on the real process tree.
+var parentPIDOf = func(pid int) int {
+	// Linux: /proc/<pid>/stat's PPid field (cheaper and always present when
+	// /proc exists).
+	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		// comm can contain spaces and parens; PPid follows the LAST ')'.
+		if i := strings.LastIndexByte(string(b), ')'); i >= 0 {
+			fields := strings.Fields(string(b[i+1:]))
+			if len(fields) > 1 {
+				if ppid, err := strconv.Atoi(fields[1]); err == nil {
+					return ppid
+				}
+			}
+		}
+	}
+	// macOS/BSD: ps -o ppid= -p <pid>.
+	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0
+	}
+	ppid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return ppid
+}
+
+// ancestorWithinHops reports whether target is pid itself or one of its
+// ancestors within hops levels (hops=1 => self or direct parent).
+func ancestorWithinHops(pid, target, hops int) bool {
+	if pid <= 0 || target <= 0 {
+		return false
+	}
+	cur := pid
+	for i := 0; i <= hops; i++ {
+		if cur == target {
+			return true
+		}
+		if cur <= 1 {
+			return false
+		}
+		cur = parentPIDOf(cur)
+	}
 	return false
 }
 

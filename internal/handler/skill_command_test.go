@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
+	"clawbench/internal/store"
 )
 
 // --- skillRefCandidates tests ---
@@ -249,6 +251,29 @@ func TestRenderSkillInjection_FollowsTheSessionAgent(t *testing.T) {
 	plain, err := RenderSkillInjection("hello", "/project", "sess-1")
 	require.NoError(t, err)
 	assert.Equal(t, "hello", plain)
+}
+
+// With no database installed at all (handler tests and startup paths never
+// open one), the skill-injection seam must report "not ready" and fall back to
+// the path wording instead of reading a nil pool and panicking. This is the
+// other half of TestAgentLookupReady, which can only assert the ready side on
+// the shared read pool.
+func TestSessionReadsSkillsByTool_NoDatabaseFallsBackWithoutPanic(t *testing.T) {
+	restore := store.SetDBForTest(nil, nil)
+	t.Cleanup(restore)
+	setupSkillForHandler(t, "pdf")
+
+	require.False(t, service.AgentLookupReady(), "no database installed => not ready")
+	assert.False(t, sessionReadsSkillsByTool("sess-1"))
+
+	var got string
+	require.NotPanics(t, func() {
+		var err error
+		got, err = RenderSkillInjection("#pdf do it", "/project", "sess-1")
+		require.NoError(t, err)
+	})
+	assert.Equal(t, processSkillCommand("#pdf do it", "/project", false), got,
+		"fallback wording must be the path form when no agent can be looked up")
 }
 
 // TestAgentReadsSkillsByTool pins the capability bit lookup, including every

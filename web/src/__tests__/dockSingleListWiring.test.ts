@@ -154,14 +154,22 @@ describe('dock renders a single ordered list', () => {
 
     // Cold start: the fetch used to happen only after `isAuthenticated` flipped,
     // i.e. after this whole function had already restored the panel.
+    //
+    // Both fetches are independent and must be awaited together (Promise.all
+    // in either order); what matters is that applyProjectPanel runs only after
+    // that await settles, so the project-scoped app list is already in the
+    // store when it tries to recognize a remembered `app:<id>`.
     const initStart = app.indexOf('async function initializeApp()')
     expect(initStart, 'initializeApp not found').toBeGreaterThan(-1)
     const initBody = app.slice(initStart, initStart + 8000)
     const initApplyAt = initBody.indexOf('applyProjectPanel(store.state.projectRoot)')
     expect(initApplyAt, 'cold-start applyProjectPanel not found').toBeGreaterThan(-1)
+    const beforeApply = initBody.slice(0, initApplyAt)
     expect(
-      initBody.slice(0, initApplyAt),
+      beforeApply,
       'cold start restores the panel before the app list lands',
-    ).toMatch(/await Promise\.all\(\[restoreProjectWorkspace\(\), loadHostApps\(\)\]\)/)
+    ).toMatch(
+      /await\s+Promise\.all\(\s*\[\s*(?:restoreProjectWorkspace\(\),\s*loadHostApps\(\)|loadHostApps\(\),\s*restoreProjectWorkspace\(\)),?\s*\]\s*,?\s*\)/,
+    )
   })
 })

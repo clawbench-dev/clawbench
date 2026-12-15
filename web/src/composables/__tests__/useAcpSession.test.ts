@@ -88,6 +88,52 @@ describe('useAcpSession', () => {
       expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
     })
 
+    it('shows the spawn failure reason from a 503 response', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: () => Promise.resolve({
+          error: 'service unavailable',
+          msgKey: 'ServiceUnavailable',
+          detail: { reason: 'acp: initialize: EOF (agent stderr: requires Node.js v18.20.8 or newer.)' },
+        }),
+      })
+
+      const { loadAcpSessions } = useAcpSession({ currentAgentId })
+      await loadAcpSessions()
+
+      expect(mockToastShow).toHaveBeenCalledWith(
+        'chat.acpSession.loadFailed: acp: initialize: EOF (agent stderr: requires Node.js v18.20.8 or newer.)',
+        expect.objectContaining({ type: 'error' }),
+      )
+    })
+
+    it('falls back to the generic toast when a 503 has no reason', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: () => Promise.resolve({ error: 'service unavailable', msgKey: 'ServiceUnavailable', detail: null }),
+      })
+
+      const { loadAcpSessions } = useAcpSession({ currentAgentId })
+      await loadAcpSessions()
+
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+    })
+
+    it('falls back to the generic toast when a 503 body is not JSON', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: () => Promise.reject(new SyntaxError('bad json')),
+      })
+
+      const { loadAcpSessions } = useAcpSession({ currentAgentId })
+      await loadAcpSessions()
+
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+    })
+
     it('returns early when no agentId', async () => {
       currentAgentId.value = ''
       const { loadAcpSessions } = useAcpSession({ currentAgentId })

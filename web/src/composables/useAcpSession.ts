@@ -72,7 +72,23 @@ export function useAcpSession(options: UseAcpSessionOptions) {
         if (resp.status === 501) {
           acpSessionsNotSupported.value = true
         } else {
-          toast.show(gt('chat.acpSession.loadFailed'), { type: 'error', icon: 'warning' })
+          // A 503 carries detail.reason when the agent process failed to spawn
+          // (missing runtime, wrong Node version, broken install) — the only
+          // feedback the user gets for an agent that cannot start, so show it
+          // with the generic title instead of a bare "Failed to load".
+          let reason = ''
+          if (resp.status === 503) {
+            try {
+              const body = await resp.json()
+              if (typeof body?.detail?.reason === 'string') reason = body.detail.reason.trim()
+            } catch { /* non-JSON error body */ }
+            if (gen !== loadGen) return
+          }
+          if (reason) {
+            toast.show(`${gt('chat.acpSession.loadFailed')}: ${reason}`, { type: 'error', icon: 'warning' })
+          } else {
+            toast.show(gt('chat.acpSession.loadFailed'), { type: 'error', icon: 'warning' })
+          }
         }
         return
       }

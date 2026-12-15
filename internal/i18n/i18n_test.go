@@ -456,6 +456,7 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 		"FeishuSetupDenied", "FeishuSetupExpired", "FeishuSetupCancelled", "FeishuSetupNoQR",
 		"PushReplyHintSend", "PushReplyHintQueue",
 		"PushSessionServiceUnavailable", "PushSessionUnavailable",
+		"ServiceUnavailable",
 		"PushSendFileFailed", "PushFileTooLarge",
 		"PushFilesDownloadFailed", "PushFileDownloadFailed",
 		"PushSentToSession", "PushFilesCount",

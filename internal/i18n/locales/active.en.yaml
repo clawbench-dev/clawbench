@@ -270,6 +270,8 @@ PushReplyHintQueueNoRow: 'Just reply to this message to continue (it will be que
 PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
 PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
+# HTTP 503 (model.ErrorResponse.Error) when a backing service/agent cannot be reached.
+ServiceUnavailable: service unavailable
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.

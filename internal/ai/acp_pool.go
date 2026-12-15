@@ -195,14 +195,16 @@ type ACPConnManager struct {
 	// If nil, idle sweep skips the running-check and closes all idle connections.
 	isSessionRunning func(sessionID string) bool
 
-	// spawnErrs remembers why a spawn initiated by GetOrCreateConnNoSession
-	// failed, so the one caller that gets nil back (the ACP session list
-	// endpoint) can say WHY instead of a bare "unavailable". Keyed by the conn
-	// whose spawn failed, not by agent id, so a fresh conn can never inherit a
-	// stale reason. Guarded by spawnErrMu, not mu: the reason is recorded while
+	// spawnErrs remembers why the latest spawn initiated by
+	// GetOrCreateConnNoSession failed, so the one caller that gets nil back
+	// (the ACP session list endpoint) can say WHY instead of a bare
+	// "unavailable". Keyed by the session-list connKey ("__list_sessions__:"
+	// + agentID): a fresh conn for the same agent overwrites the record and a
+	// successful spawn deletes it, so a stale reason can never be served after
+	// a recovery. Guarded by spawnErrMu, not mu: the reason is recorded while
 	// no conn map lock is held.
 	spawnErrMu sync.Mutex
-	spawnErrs  map[*ACPConn]spawnErrorEntry
+	spawnErrs  map[string]spawnErrorEntry
 }
 
 // spawnErrorEntry is one recorded spawn failure, stamped for TTL expiry.
@@ -463,7 +465,12 @@ func (m *ACPConnManager) collectIdleConns() (toClose []idleEntry, aliveCount int
 	now := time.Now()
 	for _, e := range snapshot {
 		sid, conn := e.sid, e.conn
-		conn.mu.Lock()
+		// A busy connection (mid-establish or mid-turn) is skipped this sweep
+		// rather than blocking the sweep loop behind its conn.mu.
+		if !conn.mu.TryLock() {
+			aliveCount++
+			continue
+		}
 		lastActivity := conn.lastActivityNano()
 		alive := conn.alive
 		routed := conn.hasStreamRouteLocked()
@@ -505,8 +512,12 @@ func (m *ACPConnManager) killIdleConns(toClose []idleEntry) {
 			continue
 		}
 		// Check the same connection we will actually reap, including a route
-		// that may have opened since collectIdleConns.
-		conn.mu.Lock()
+		// that may have opened since collectIdleConns. A busy connection (one
+		// mid-establish holds conn.mu for seconds) is skipped this sweep: it
+		// is by definition not idle, and waiting here would stall the sweep.
+		if !conn.mu.TryLock() {
+			continue
+		}
 		idleFor := time.Since(time.Unix(0, conn.lastActivityNano()))
 		if conn.alive && idleFor >= conn.idleReapTimeout() && !conn.hasStreamRouteLocked() {
 			slog.Info("acp: idle sweep killing idle connection (preserving acpSID for recovery)",
@@ -547,12 +558,12 @@ func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *mo
 
 	if err := conn.EnsureAlive(ctx, ""); err != nil {
 		slog.Warn("acp: GetOrCreateConnNoSession failed", "agent", agent.ID, "error", err)
-		// Remember why, tied to this conn: the caller gets nil back and would
-		// otherwise report a bare "unavailable" for a failure whose reason
-		// (missing runtime, wrong Node version, broken install) the child
-		// already put on stderr. Keyed by conn so a later successful spawn
-		// on a fresh entry cannot surface a stale reason.
-		m.recordSpawnError(conn, err)
+		// Remember why: the caller gets nil back and would otherwise report a
+		// bare "unavailable" for a failure whose reason (missing runtime,
+		// wrong Node version, broken install) the child already put on stderr.
+		// Keyed by the agent's session-list key so a retry overwrites the old
+		// failure and the next successful spawn deletes it.
+		m.recordSpawnError(connKey, err)
 		// Clean up the failed connection entry
 		m.mu.Lock()
 		if c, exists := m.conns[connKey]; exists && c == conn {
@@ -561,8 +572,10 @@ func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *mo
 		m.mu.Unlock()
 		return nil
 	}
-	// A successful spawn invalidates any earlier failure for this agent.
-	m.clearSpawnError(conn)
+	// A successful spawn invalidates any earlier failure for this agent,
+	// including records left by earlier conn instances that have since been
+	// dropped from the pool.
+	m.clearSpawnError(connKey)
 	return conn
 }
 
@@ -572,15 +585,16 @@ func (m *ACPConnManager) GetOrCreateConnNoSession(ctx context.Context, agent *mo
 // process lifetime.
 const spawnErrorTTL = 2 * time.Minute
 
-// recordSpawnError stores why spawning the agent failed, associated with conn.
-func (m *ACPConnManager) recordSpawnError(conn *ACPConn, err error) {
-	if err == nil {
+// recordSpawnError stores why spawning the agent failed under connKey
+// ("__list_sessions__:" + agentID). A new failure overwrites the previous one.
+func (m *ACPConnManager) recordSpawnError(connKey string, err error) {
+	if err == nil || connKey == "" {
 		return
 	}
 	m.spawnErrMu.Lock()
 	defer m.spawnErrMu.Unlock()
 	if m.spawnErrs == nil {
-		m.spawnErrs = make(map[*ACPConn]spawnErrorEntry)
+		m.spawnErrs = make(map[string]spawnErrorEntry)
 	}
 	now := time.Now()
 	for k, v := range m.spawnErrs {
@@ -588,14 +602,15 @@ func (m *ACPConnManager) recordSpawnError(conn *ACPConn, err error) {
 			delete(m.spawnErrs, k)
 		}
 	}
-	m.spawnErrs[conn] = spawnErrorEntry{err: err, at: now}
+	m.spawnErrs[connKey] = spawnErrorEntry{err: err, at: now}
 }
 
-// clearSpawnError drops a recorded failure for conn (called after a spawn succeeds).
-func (m *ACPConnManager) clearSpawnError(conn *ACPConn) {
+// clearSpawnError drops a recorded failure for connKey (called after a spawn
+// succeeds).
+func (m *ACPConnManager) clearSpawnError(connKey string) {
 	m.spawnErrMu.Lock()
 	defer m.spawnErrMu.Unlock()
-	delete(m.spawnErrs, conn)
+	delete(m.spawnErrs, connKey)
 }
 
 // ConsumeLastSpawnError returns and forgets the reason the most recent
@@ -606,30 +621,21 @@ func (m *ACPConnManager) ConsumeLastSpawnError(agentID string) error {
 	connKey := "__list_sessions__:" + agentID
 	m.spawnErrMu.Lock()
 	defer m.spawnErrMu.Unlock()
-	for conn, entry := range m.spawnErrs {
-		if conn.clawbenchSID != connKey {
-			continue
-		}
-		delete(m.spawnErrs, conn)
-		if time.Since(entry.at) > spawnErrorTTL {
-			return nil
-		}
-		return entry.err
+	entry, ok := m.spawnErrs[connKey]
+	if !ok {
+		return nil
 	}
-	return nil
+	delete(m.spawnErrs, connKey)
+	if time.Since(entry.at) > spawnErrorTTL {
+		return nil
+	}
+	return entry.err
 }
 
 // clearSpawnErrorForAgent drops any recorded spawn failure for the session-list
-// conn of one agent, regardless of which conn instance recorded it.
+// conn of one agent. Kept for tests that need to isolate the shared manager.
 func (m *ACPConnManager) clearSpawnErrorForAgent(agentID string) {
-	connKey := "__list_sessions__:" + agentID
-	m.spawnErrMu.Lock()
-	defer m.spawnErrMu.Unlock()
-	for conn := range m.spawnErrs {
-		if conn.clawbenchSID == connKey {
-			delete(m.spawnErrs, conn)
-		}
-	}
+	m.clearSpawnError("__list_sessions__:" + agentID)
 }
 
 // GetOrCreateConn returns the ACPConn for a ClawBench session, creating one if needed.
@@ -757,6 +763,9 @@ func (m *ACPConnManager) GetConn(clawbenchSID string) *ACPConn {
 // mid-establish holds its conn.mu for seconds to minutes, which would stall
 // every other manager caller on m.mu (issue #826). Only the liveness probe
 // takes conn.mu, after m.mu has been released.
+// A busy connection (conn.mu held by a long establish) is skipped rather than
+// waited on: its liveness is already known from its atomic alive flag, and
+// blocking here is what stalled the session list behind one slow spawn.
 func (m *ACPConnManager) GetConnByAgentID(agentID string) *ACPConn {
 	m.mu.Lock()
 	var candidates []*ACPConn
@@ -767,7 +776,12 @@ func (m *ACPConnManager) GetConnByAgentID(agentID string) *ACPConn {
 	}
 	m.mu.Unlock()
 	for _, conn := range candidates {
-		conn.mu.Lock()
+		if conn.aliveNow.Load() {
+			return conn
+		}
+		if !conn.mu.TryLock() {
+			continue
+		}
 		alive := conn.alive
 		conn.mu.Unlock()
 		if alive {
@@ -945,14 +959,23 @@ func (m *ACPConnManager) GetCommandsByAgentID(agentID string) []AvailableCommand
 // the agent's currently-selected model as part of its cached ACP state, so the
 // frontend can mark the correct default model on the merged model list.
 func (m *ACPConnManager) GetCurrentModelIDByAgentID(agentID string) string {
+	// Snapshot the matching conns under m.mu and read their state outside it:
+	// conn.stateMu is a leaf lock, but taking it while holding the pool lock
+	// still violates the "conn locks only after m.mu is released" rule and
+	// stalls the pool for every other caller if a state holder is slow.
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	matched := make([]*ACPConn, 0, 2)
 	for key, conn := range m.conns {
-		matched := (conn.agent != nil && conn.agent.ID == agentID) || key == agentID
-		if !matched {
+		if conn == nil {
 			continue
 		}
+		if (conn.agent != nil && conn.agent.ID == agentID) || key == agentID {
+			matched = append(matched, conn)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, conn := range matched {
 		conn.stateMu.Lock()
 		modelID := conn.currentModelID
 		conn.stateMu.Unlock()
@@ -996,6 +1019,10 @@ func (m *ACPConnManager) CloseConnsByAgentID(agentID string) {
 // Snapshots the pool under m.mu and reads each connection only after m.mu is
 // released: the per-connection locks must never be taken while holding the
 // pool lock (issue #826).
+// A connection whose conn.mu (or client.mu) is busy is read through its
+// atomic pending-approval count instead of being skipped: skipping would report
+// a session with an approval waiting as having none, so the overview would hide
+// the "needs confirmation" marker for as long as the connection is busy.
 func (m *ACPConnManager) GetPendingApprovalSessionIDs() map[string]bool {
 	type entry struct {
 		sid  string
@@ -1013,20 +1040,35 @@ func (m *ACPConnManager) GetPendingApprovalSessionIDs() map[string]bool {
 	result := make(map[string]bool)
 	for _, e := range snapshot {
 		sid, conn := e.sid, e.conn
-		if !conn.mu.TryLock() {
+		// client is set once per spawn and cleared when the connection is
+		// torn down; snapshot it under a non-blocking conn.mu, or fall back to
+		// the atomic pending count when the connection is busy. The client map
+		// is the authoritative source (one connection can serve a session list
+		// and a chat at once); the atomic count is the conservative answer for a
+		// connection whose conn.mu we cannot take right now.
+		var client *ClawBenchACPClient
+		var acpSID string
+		if conn.mu.TryLock() {
+			client = conn.client
+			acpSID = conn.acpSID
+			conn.mu.Unlock()
+		}
+		if client == nil {
+			if conn.pendingApproval.Load() > 0 {
+				result[sid] = true
+			}
 			continue
 		}
-		if conn.client != nil {
-			if conn.client.mu.TryLock() {
-				for _, pp := range conn.client.pendingPermission {
-					if pp.SessionID == conn.acpSID {
-						result[sid] = true
-					}
+		if client.mu.TryLock() {
+			for _, pp := range client.pendingPermission {
+				if pp.SessionID == acpSID {
+					result[sid] = true
 				}
-				conn.client.mu.Unlock()
 			}
+			client.mu.Unlock()
+		} else if conn.pendingApproval.Load() > 0 {
+			result[sid] = true
 		}
-		conn.mu.Unlock()
 	}
 	return result
 }
@@ -1071,6 +1113,12 @@ type ACPConn struct {
 	// to unblock pending reads and prevent cleanup hangs.
 	stdoutFilter *acpStdoutFilter
 
+	// stderrCapture holds the newest bytes of the current agent process's
+	// stderr (bounded ring, self-locking). It is the same object installed as
+	// cmd.Stderr, which stderrTailOf reads. Cleared whenever the process it
+	// belongs to is reaped.
+	stderrCapture *stderrTailBuffer
+
 	// rawRPC carries JSON-RPC calls for methods the typed surface does not
 	// model (e.g. CodeBuddy's session/steer). Nil when not alive.
 	rawRPC *acpRawRPC
@@ -1113,9 +1161,17 @@ type ACPConn struct {
 	establishingSession atomic.Bool
 
 	// liveness
-	lastUsed  time.Time
-	alive     bool
-	startedAt time.Time // when the agent process was spawned
+	lastUsed time.Time
+	alive    bool
+	// aliveNow mirrors alive as an atomic so lock-free readers (GetConnByAgentID)
+	// can check liveness without taking conn.mu, which a long establish may hold.
+	aliveNow atomic.Bool
+	// pendingApproval is the number of permission requests currently waiting on
+	// this connection's client (mirrors len(client.pendingPermission)). Read
+	// lock-free by GetPendingApprovalSessionIDs so a busy conn.mu never hides a
+	// pending approval from the overview.
+	pendingApproval atomic.Int64
+	startedAt       time.Time // when the agent process was spawned
 
 	// lastSessionUpdate is the UnixNano timestamp of the most recent
 	// SessionUpdate event received from the agent, updated atomically (no
@@ -2026,6 +2082,7 @@ func (c *ACPConn) markDeadIfCurrent(conn *acp.ClientSideConnection) {
 	defer c.mu.Unlock()
 	if c.conn == conn {
 		c.alive = false
+		c.aliveNow.Store(false)
 	}
 }
 
@@ -2115,6 +2172,7 @@ func (c *ACPConn) SyncLoadSession(ctx context.Context, cwd, acpSID string) error
 	})
 	if err != nil {
 		c.alive = false
+		c.aliveNow.Store(false)
 		c.loadSessionActive.Store(false)
 		return fmt.Errorf("acp: session/load: %w", err)
 	}
@@ -3078,6 +3136,14 @@ func (c *ACPConn) reapProcess(oldCmd *exec.Cmd, oldFilter *acpStdoutFilter) {
 	// closed once every descendant exits.
 	killProcessGroup(oldCmd.Process)
 	c.waitProcessExitOnce(oldCmd)
+	// Close the parent's read end of the child's stderr pipe too. A surviving
+	// descendant can hold the write end open, so the drain goroutine feeding
+	// the stderrTailBuffer would otherwise stay blocked on Read until that
+	// descendant exits. Closing the read end makes it return immediately; the
+	// buffer keeps whatever was already copied and stays safe to read after.
+	if closeFn, ok := oldCmd.Stderr.(interface{ Close() error }); ok {
+		_ = closeFn.Close()
+	}
 }
 
 // killAndMarkDead kills the agent process and marks the connection as dead,
@@ -3099,6 +3165,7 @@ func (c *ACPConn) killAndMarkDeadLocked() {
 		oldCmd := c.cmd
 		oldFilter := c.stdoutFilter
 		c.stdoutFilter = nil
+		c.stderrCapture = nil
 		c.rawRPC = nil
 		c.mu.Unlock()
 		c.reapProcess(oldCmd, oldFilter)
@@ -3111,7 +3178,9 @@ func (c *ACPConn) killAndMarkDeadLocked() {
 	c.cmd = nil
 	c.conn = nil
 	c.client = nil
+	c.stderrCapture = nil
 	c.alive = false
+	c.aliveNow.Store(false)
 	// Intentionally preserve c.acpSID — ensureAliveWithSession needs it
 	// to recover the session via LoadSession/ResumeSession after respawn.
 	c.resetLastSetConfig()
@@ -3139,11 +3208,14 @@ func (c *ACPConn) markSpawnFailedLocked() {
 	c.cmd = nil
 	c.conn = nil
 	c.client = nil
+	c.stderrCapture = nil
 	// Drop the I/O handles too: they belong to the process that just failed to
 	// come up. A stale stdin/rawRPC would otherwise point at a dead pipe.
 	c.stdoutFilter = nil
+	c.stderrCapture = nil
 	c.rawRPC = nil
 	c.alive = false
+	c.aliveNow.Store(false)
 	c.startedAt = time.Time{}
 }
 
@@ -3157,6 +3229,7 @@ func (c *ACPConn) close() {
 		oldCmd := c.cmd
 		oldFilter := c.stdoutFilter
 		c.stdoutFilter = nil
+		c.stderrCapture = nil
 		c.rawRPC = nil
 		c.mu.Unlock()
 		c.reapProcess(oldCmd, oldFilter)
@@ -3169,7 +3242,9 @@ func (c *ACPConn) close() {
 	c.cmd = nil
 	c.conn = nil
 	c.client = nil
+	c.stderrCapture = nil
 	c.alive = false
+	c.aliveNow.Store(false)
 	c.acpSID = ""
 	c.mu.Unlock()
 }
@@ -3293,6 +3368,7 @@ func (c *ACPConn) SetAliveForTest() {
 	conn := acp.NewClientSideConnection(c.client, pw, pr)
 	c.mu.Lock()
 	c.alive = true
+	c.aliveNow.Store(true)
 	c.conn = conn
 	c.mu.Unlock()
 }

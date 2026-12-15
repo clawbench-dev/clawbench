@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
@@ -315,4 +317,42 @@ func TestServeAgentsGet_NoCapabilityOmitsFields(t *testing.T) {
 		assert.Equal(t, true, agentState["loadSession"])
 		assert.Equal(t, false, agentState["listSessions"])
 	}
+}
+
+// When the agent process cannot start and the status code says so, the reason
+// recorded from the failed spawn (which quotes the child's stderr) must reach
+// the HTTP response, and the localized error message must not be a raw key.
+func TestServeACPSessions_UnavailableCarriesSpawnReason(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	agentID := "acp-spawn-fail-reason"
+	model.Agents = map[string]*model.Agent{
+		agentID: {ID: agentID, Backend: "acp-stdio", AcpCommand: "echo"},
+	}
+	model.AgentList = []*model.Agent{model.Agents[agentID]}
+
+	// Known capability, no alive connection, and a recorded spawn failure.
+	reg := ai.GetAgentCapabilityRegistry()
+	ls := true
+	lss := true
+	reg.Update(agentID, &ai.AgentCapability{LoadSession: &ls, ListSessions: &lss})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.Nil(t, ai.GetACPConnManager().GetOrCreateConnNoSession(ctx, model.Agents[agentID]))
+
+	req := newRequest(t, http.MethodGet, "/api/agents/"+agentID+"/acp-sessions", nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	req.Header.Set("X-Locale", "zh")
+	w := httptest.NewRecorder()
+	ServeACPSessions(w, req)
+
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	var body model.ErrorResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, "ServiceUnavailable", body.MsgKey)
+	assert.NotEqual(t, "ServiceUnavailable", body.Error, "error must be the localized message, not the raw key")
+	require.NotNil(t, body.Detail, "503 must carry the spawn failure in detail")
+	assert.Contains(t, body.Detail["reason"], "initialize",
+		"detail.reason must contain the recorded spawn failure")
 }
