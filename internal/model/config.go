@@ -378,11 +378,11 @@ type SelfImproveConfig struct {
 	// CatchUp runs a missed pass (e.g. the machine was off) at the next start.
 	CatchUp bool `yaml:"catch_up"`
 
-	// ProviderID / Model select the cheap model used for the pass. Nil/empty
-	// falls back to the shared AI-summary model, which is the natural "cheap
-	// model" already configured for this install.
-	ProviderID *int64 `yaml:"provider_id,omitempty"`
-	Model      string `yaml:"model"`
+	// No model fields here on purpose: the pass runs on the 自我提升模型, which is
+	// a scene of the helper model (`helper_model.tasks.self_improve`, see
+	// internal/model/summary_task.go) and falls back to the 通用辅助模型. It
+	// used to be two fields here (provider_id + model) that both said "empty =
+	// the shared summary model" — the same choice stated twice.
 
 	// MaxInputTokens caps how many draft tokens are fed in one pass. 0 derives
 	// it from the model's context window (75%, capped at 600k).

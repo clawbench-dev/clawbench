@@ -134,12 +134,28 @@ func selfImproveLearnTimeout() time.Duration {
 	return 30 * time.Minute
 }
 
-// selfImproveModelOverride is the model the self-improve settings pick; empty
-// means "use the built-in agent's own model".
+// selfImproveModelOverride resolves the 自我提升模型 — the helper-model scene
+// that decides which model a learning pass runs on
+// (`helper_model.tasks.self_improve`, falling back to the 通用辅助模型).
+//
+// The id is returned provider-scoped ("p7:model"): the scene names its own
+// provider, and a bare id would be read as "the built-in agent's bound
+// provider", which is a different endpoint than the one the user picked.
+//
+// Empty means "no helper model configured at all" — the pass then falls back to
+// the built-in agent's own model, which is what every install had before this
+// scene existed. A silently wrong endpoint would be worse than either.
 func selfImproveModelOverride() string {
-	cfg := model.ConfigInstance.SelfImprove
-	if m := strings.TrimSpace(cfg.Model); m != "" {
-		return m
+	cfg := model.ResolveHelperModelConfig(model.SummaryTaskSelfImprove)
+	if !cfg.SummaryConfigured() {
+		return ""
 	}
-	return ""
+	modelID := strings.TrimSpace(cfg.SummaryModel())
+	if modelID == "" {
+		return ""
+	}
+	if pid := cfg.ProviderID; pid != nil && *pid > 0 {
+		return model.ProviderScopedModelID(*pid, modelID)
+	}
+	return modelID
 }

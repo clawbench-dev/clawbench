@@ -694,7 +694,8 @@ func isUniqueConstraint(err error) bool {
 // configured"), so the feature would silently stop working.
 //
 // The bindings live in config.yaml, so the check reads the in-memory config
-// rather than a table.
+// rather than a table. The 自我提升模型 is one of those scenes now, so it needs
+// no branch of its own.
 func summaryUsesProvider(id int64) bool {
 	if pid := model.ConfigInstance.HelperModel.ProviderID; pid != nil && *pid == id {
 		return true
@@ -703,10 +704,6 @@ func summaryUsesProvider(id int64) bool {
 		if pid := model.TaskBinding(task.ID).ProviderID; pid != nil && *pid == id {
 			return true
 		}
-	}
-	// 自我提升在场景表之前就有自己的 provider_id，删除守卫也得认它。
-	if pid := model.ConfigInstance.SelfImprove.ProviderID; pid != nil && *pid == id {
-		return true
 	}
 	return false
 }

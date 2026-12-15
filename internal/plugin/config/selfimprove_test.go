@@ -50,8 +50,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 			"at":                    "04:30",
 			"max_duration":          "1h",
 			"catch_up":              false,
-			"provider_id":           float64(9),
-			"model":                 "m",
 			"max_input_tokens":      float64(1000),
 			"max_skill_writes":      float64(3),
 			"allow_create_skill":    true,
@@ -78,9 +76,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.Equal(t, "04:30", s.At)
 	assert.Equal(t, "1h", s.MaxDuration)
 	assert.False(t, s.CatchUp)
-	require.NotNil(t, s.ProviderID)
-	assert.Equal(t, int64(9), *s.ProviderID)
-	assert.Equal(t, "m", s.Model)
 	assert.Equal(t, 1000, s.MaxInputTokens)
 	assert.Equal(t, 3, s.MaxSkillWrites)
 	assert.True(t, s.AllowCreateSkill)
@@ -97,13 +92,13 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.Equal(t, 900, s.MemoryInjectLimit)
 	assert.Equal(t, 40, s.MemoryMaxEntries)
 
-	// Explicit null clears provider_id; a wrong type leaves everything alone.
-	SelfImprove.Apply(cfg, map[string]any{"self_improve": map[string]any{"provider_id": nil, "model": float64(1)}})
-	assert.Nil(t, cfg.SelfImprove.ProviderID)
-	assert.Equal(t, "m", cfg.SelfImprove.Model)
+	// A retired key (the old self_improve.model) is simply ignored: it is not a
+	// field any more, and a hand-edited file must not resurrect it.
+	SelfImprove.Apply(cfg, map[string]any{"self_improve": map[string]any{"provider_id": float64(9), "model": "m"}})
+	assert.Equal(t, 1000, cfg.SelfImprove.MaxInputTokens, "unknown keys leave the block alone")
 	// A patch without this section is a no-op.
 	SelfImprove.Apply(cfg, map[string]any{"mail": map[string]any{"enabled": false}})
-	assert.Equal(t, "m", cfg.SelfImprove.Model)
+	assert.Equal(t, 30, cfg.SelfImprove.MaxSessionsPerRun)
 }
 
 func TestSelfImprove_Validate(t *testing.T) {

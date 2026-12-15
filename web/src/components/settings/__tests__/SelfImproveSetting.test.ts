@@ -8,12 +8,10 @@ import zh from '@/i18n/locales/zh'
 const serverConfig = ref<Record<string, unknown>>({
   self_improve: {
     enabled: true,
-    provider_id: '',
     interval: '24h',
     at: '03:00',
     max_duration: '30m',
     catch_up: true,
-    model: '',
     max_input_tokens: 0,
     max_skill_writes: 5,
     max_sessions_per_run: 20,
@@ -33,8 +31,6 @@ const serverConfig = ref<Record<string, unknown>>({
     memory_inject_limit: 1500,
     memory_max_entries: 100,
     delete_retention_days: 7,
-    analyze_prompt: '',
-    write_prompt: '',
   },
 })
 
@@ -46,7 +42,10 @@ vi.mock('@/composables/useSettingsConfig', () => ({
 }))
 const { toastShow } = vi.hoisted(() => ({ toastShow: vi.fn() }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
-vi.mock('@/utils/api', () => ({ apiGet: vi.fn().mockResolvedValue({ providers: [] }) }))
+vi.mock('@/utils/api', () => ({
+  apiGet: vi.fn().mockResolvedValue({ providers: [] }),
+  apiPatch: vi.fn().mockResolvedValue({}),
+}))
 vi.mock('@/plugins/selfimprove/store', () => ({ refreshStatus: vi.fn() }))
 
 // SettingsItem renders its own inline editor; the settings page's job here is
@@ -61,6 +60,15 @@ vi.mock('../SettingsItem.vue', () => ({
 }))
 vi.mock('../SettingsCard.vue', () => ({
   default: { name: 'SettingsCard', props: ['title'], template: '<section class="card"><slot /></section>' },
+}))
+// The picker is exercised by its own test; here it only has to report a choice.
+vi.mock('../HelperModelPicker.vue', () => ({
+  default: {
+    name: 'HelperModelPicker',
+    props: ['open', 'scene', 'sceneLabel'],
+    emits: ['update:open', 'picked'],
+    template: '<div class="picker-stub" />',
+  },
 }))
 
 import SelfImproveSetting from '../SelfImproveSetting.vue'
@@ -107,6 +115,44 @@ describe('SelfImproveSetting', () => {
     }
   })
 
+  it('自我提升模型是辅助模型的一个场景，不再有 self_improve 自己的模型字段', async () => {
+    const w = await mountPage()
+    const all = keys(w)
+    expect(all).toContain('helperTask:self_improve')
+    // 两行旧字段合并成了一个场景条目：留着它们会让人以为要配两遍。
+    expect(all).not.toContain('self_improve.provider_id')
+    expect(all).not.toContain('self_improve.model')
+  })
+
+  it('没单独配时模型行显示「跟随通用辅助模型」', async () => {
+    serverConfig.value = { self_improve: {}, helper_model: { provider_id: 1, model: 'general' } }
+    const w = await mountPage()
+    const row = w.find('[data-setting-key="helperTask:self_improve"]')
+    expect(row.attributes('data-value')).toBe('跟随通用辅助模型')
+  })
+
+  it('选好的模型写进 helper_model.tasks.self_improve，不是 self_improve 块', async () => {
+    const { apiPatch } = await import('@/utils/api')
+    const w = await mountPage()
+    await w.find('[data-setting-key="helperTask:self_improve"]').trigger('click')
+    w.findComponent({ name: 'HelperModelPicker' }).vm.$emit('picked', { providerId: 5, model: 'cheap-model' })
+    await flushPromises()
+    expect(apiPatch).toHaveBeenCalledWith('/api/config', {
+      helper_model: { tasks: { self_improve: { provider_id: 5, model: 'cheap-model' } } },
+    })
+  })
+
+  it('选「跟随通用辅助模型」清掉这个场景的配置', async () => {
+    const { apiPatch } = await import('@/utils/api')
+    const w = await mountPage()
+    await w.find('[data-setting-key="helperTask:self_improve"]').trigger('click')
+    w.findComponent({ name: 'HelperModelPicker' }).vm.$emit('picked', { providerId: null, model: '' })
+    await flushPromises()
+    expect(apiPatch).toHaveBeenCalledWith('/api/config', {
+      helper_model: { tasks: { self_improve: null } },
+    })
+  })
+
   it('新增项的默认值与后端一致', async () => {
     serverConfig.value = { self_improve: {} }
     const w = await mountPage()
@@ -133,39 +179,13 @@ describe('SelfImproveSetting', () => {
     expect(toastShow).not.toHaveBeenCalledWith('确定', expect.anything())
   })
 
-  it('两个提示词行都以多行输入呈现，默认留空（＝用内置提示词）', async () => {
-    serverConfig.value = { self_improve: {} }
+  it('整理用的提示词两行已随内置智能体改版下线（不再出现在页面上）', async () => {
     const w = await mountPage()
-    for (const k of ['self_improve.analyze_prompt', 'self_improve.write_prompt']) {
-      const row = w.find(`[data-setting-key="${k}"]`)
-      expect(row.exists(), k).toBe(true)
-      expect(row.attributes('data-type'), k).toBe('textarea')
-      expect(row.attributes('data-value'), k).toBe('')
-    }
-  })
-
-  it('改读对话的提示词会把整块 self_improve 带回去，且保留其它值', async () => {
-    serverConfig.value = { self_improve: { memory_inject_limit: 1500 } }
-    const w = await mountPage()
-    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === 'self_improve.analyze_prompt')
-    expect(row).toBeTruthy()
-    row!.vm.$emit('update:modelValue', '只看用户说过的话。')
-    await flushPromises()
-    const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
-    expect(block.analyze_prompt).toBe('只看用户说过的话。')
-    expect(block.memory_inject_limit).toBe(1500)
-  })
-
-  it('改技能文件的提示词走另一个字段（analyze_prompt 不受影响）', async () => {
-    serverConfig.value = { self_improve: { analyze_prompt: '读对话的话。', write_prompt: '' } }
-    const w = await mountPage()
-    const row = w.findAllComponents({ name: 'SettingsItem' }).find((c) => c.props('settingKey') === 'self_improve.write_prompt')
-    expect(row).toBeTruthy()
-    row!.vm.$emit('update:modelValue', '改技能时少动别的段落。')
-    await flushPromises()
-    const block = (patchConfig.mock.calls[0][0] as { self_improve: Record<string, unknown> }).self_improve
-    expect(block.write_prompt).toBe('改技能时少动别的段落。')
-    expect(block.analyze_prompt).toBe('读对话的话。')
+    const all = keys(w)
+    // 这两个字段是「一次模型调用吐 JSON」那个流程的产物，改成内置智能体之后
+    // 概念就不存在了（见设计 §11）。留着行只会让人填了没反应。
+    expect(all).not.toContain('self_improve.analyze_prompt')
+    expect(all).not.toContain('self_improve.write_prompt')
   })
 })
 

@@ -2149,7 +2149,7 @@ export default {
     summarize: {
       busy: '正在整理中，等这一轮结束再来总结这一段。',
       noSource: '会话存储未就绪，暂时无法总结这段对话。',
-      noModel: '没有可用的模型——请在设置里绑定共享摘要模型，或为自我提升单独指定。',
+      noModel: '没有可用的模型——请在设置 → 模型 → 辅助模型里配一个（「自我提升模型」那一行，不配就跟随通用辅助模型）。',
       nothing: '这段对话还没有可总结的内容。',
       failed: '总结失败：{error}',
       generic: '总结失败，请稍后重试。',
@@ -2157,7 +2157,7 @@ export default {
     run: {
       button: '现在处理一遍',
       running: '整理中 {s}',
-      modelMissing: '还没配整理用的模型，请先去设置里选一个。',
+      modelMissing: '还没配自我提升模型，请去「设置 → 模型 → 辅助模型」里选一个。',
       added: '这次提出 {n} 条新建议。',
       none: '这次没有新的建议。',
       failed: '这次整理失败：{error}',
@@ -4080,12 +4080,7 @@ export default {
       selfImproveCatchUp: '错过时间就补跑',
       selfImproveCatchUpDesc: '当天关机错过了整理时间，下次启动时补跑一次。',
       selfImproveCostSection: '模型与成本',
-      selfImproveModel: '整理用的模型',
-      selfImproveModelPlaceholder: '留空 = 摘要模型',
-      selfImproveProvider: '用哪个提供商跑整理',
-      selfImproveProviderDefault: '默认（摘要模型）',
-      selfImproveProviderDesc: '留空则用共享摘要模型绑定的提供商。',
-      selfImproveModelDesc: '整理是后台批量活，用便宜模型就够了。留空则沿用「摘要模型」里的配置。',
+      selfImproveModelNote: '整理用的模型是辅助模型里的一个场景（「自我提升模型」），在「辅助模型」那一页选。',
       selfImproveMaxSkillWrites: '一晚最多改几个技能',
       selfImproveMaxSkillWritesDesc: '一个会话最多产出几条会写进技能的建议。',
       selfImproveMaxSessions: '每晚最多处理几个会话',
@@ -5124,7 +5119,7 @@ export default {
       helperModelPickScene: '用哪个模型',
       helperModelFollowGeneral: '跟随通用辅助模型',
       helperModelReminderTitle: '还没有配置通用辅助模型',
-      helperModelReminderMessage: '通用辅助模型是给所有「小模型的活」当默认的：语音朗读摘要、下一步建议、自动命名、顺便问问、会议纪要、语音识别增强、翻译 —— 这 7 个场景都靠它。没配的话，这些功能用不了。这 7 个场景每一个都能单独配自己的模型，不配的那个才用这个通用的。',
+      helperModelReminderMessage: '通用辅助模型是给所有「小模型的活」当默认的：语音朗读摘要、下一步建议、自动命名、顺便问问、会议纪要、语音识别增强、翻译、自我提升模型 —— 这 8 个场景都靠它。没配的话，这些功能用不了。这 8 个场景每一个都能单独配自己的模型，不配的那个才用这个通用的。',
       helperModelReminderGo: '去配置',
       helperModelReminderLater: '以后再说',
       helperModelBannerText: '还没有配置通用辅助模型，相关功能用不了',
@@ -5132,7 +5127,7 @@ export default {
       helperModelBannerDismiss: '不再提醒',
       helperModelOwnCount: '已单独配 {own} / {total}',
       helperModelClearAll: '全部用同一个',
-      // 7 个场景（与 internal/model/summary_task.go 一一对应）
+      // 8 个场景（与 internal/model/summary_task.go 一一对应）
       helperSceneTtsSummary: '语音朗读摘要',
       helperSceneTtsSummaryDesc: '把回复压成适合朗读的短文本',
       helperSceneNextStep: '下一步建议',
@@ -5147,6 +5142,8 @@ export default {
       helperSceneSttEnhanceDesc: '给识别引擎补上下文和热词',
       helperSceneTranslate: '翻译',
       helperSceneTranslateDesc: '议题、合并请求、表格、网页预览、邮件正文和 PDF 的翻译',
+      helperSceneSelfImprove: '自我提升模型',
+      helperSceneSelfImproveDesc: '夜间整理已归档的会话，提炼成记忆和技能。后台批量活，用便宜模型就够了',
       // ── 工具页 ──
       toolsScreenshotSection: '截图',
       toolsScreenshotDesc: '全局截图快捷键',

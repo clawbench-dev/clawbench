@@ -131,6 +131,10 @@ func Patch(patch map[string]any) error {
 	// 旧名 ai_summary（已改名为 helper_model）：同样不能在文件里留着，
 	// 否则手改它会看起来有效，其实没人在读。
 	model.DropLegacyHelperModelKey(raw)
+	// 「自我提升模型」现在住在 helper_model.tasks.self_improve 里：旧的
+	// self_improve.provider_id / .model 不能留在文件里，否则手改它会看起来有效，
+	// 其实没人在读。
+	model.DropLegacySelfImproveModelKeys(raw)
 	// Retention keys from the removed archive-cleanup feature. The settings API
 	// still accepts them from older clients, but they must not accumulate in
 	// config.yaml where a hand-edit would look effective while nothing reads it.

@@ -2,8 +2,8 @@ package model
 
 import "testing"
 
-// 场景 → 模型 的优先级：场景自己配的 > （自我提升的旧字段）> 通用辅助模型。
-// 这三条顺序错了，用户单独配的模型会被忽略，那正是这次要解决的问题。
+// 场景 → 模型 的优先级：场景自己配的 > 通用辅助模型。
+// 这两条顺序错了，用户单独配的模型会被忽略，那正是这次要解决的问题。
 func TestResolveHelperModelConfig_TaskWins(t *testing.T) {
 	prevHelper, prevTasks := ConfigInstance.HelperModel, ConfigInstance.HelperModel.Tasks
 	t.Cleanup(func() {
@@ -109,8 +109,8 @@ func TestSummaryTaskOrder_UniqueAndResolvable(t *testing.T) {
 			t.Errorf("SummaryTaskByID(%q) = %v, %v", m.ID, got, ok)
 		}
 	}
-	if len(seen) != 7 {
-		t.Errorf("%d tasks, want 7", len(seen))
+	if len(seen) != 8 {
+		t.Errorf("%d tasks, want 8", len(seen))
 	}
 	if _, ok := SummaryTaskByID("nope"); ok {
 		t.Error("an unknown task id must not resolve")

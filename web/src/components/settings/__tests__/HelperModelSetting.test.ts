@@ -74,6 +74,8 @@ const i18n = createI18n({
           helperSceneSttEnhanceDesc: '增强',
           helperSceneTranslate: '翻译',
           helperSceneTranslateDesc: '翻译',
+          helperSceneSelfImprove: '自我提升模型',
+          helperSceneSelfImproveDesc: '整理',
         },
       },
     },
@@ -91,13 +93,13 @@ describe('HelperModelSetting', () => {
     mockPatch.mockResolvedValue({})
   })
 
-  it('lists all 7 scenes, each with its own row', () => {
+  it('lists all 8 scenes, each with its own row', () => {
     const wrapper = mountPage()
     const rows = wrapper.findAll('[data-scene]')
-    expect(rows.length).toBe(7)
+    expect(rows.length).toBe(8)
     expect(rows.map((r) => r.attributes('data-scene'))).toEqual([
       'tts_summary', 'next_step', 'auto_rename', 'app_ask',
-      'meeting_minutes', 'stt_enhance', 'translate',
+      'meeting_minutes', 'stt_enhance', 'translate', 'self_improve',
     ])
   })
 
@@ -115,7 +117,7 @@ describe('HelperModelSetting', () => {
       },
     }
     const wrapper = mountPage()
-    expect(wrapper.text()).toContain('已单独配 1 / 7')
+    expect(wrapper.text()).toContain('已单独配 1 / 8')
   })
 
   it('writes a scene choice under helper_model.tasks.<scene>', async () => {

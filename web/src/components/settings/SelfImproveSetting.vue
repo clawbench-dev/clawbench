@@ -49,25 +49,14 @@
     <!-- 模型与成本 -->
     <SettingsCard :title="t('settings.items.selfImproveCostSection')">
       <SettingsItem
-        :label="t('settings.items.selfImproveProvider')"
-        setting-key="self_improve.provider_id"
-        type="select"
-        :model-value="providerValue"
-        :options="providerOptions"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveProviderDesc')"
-        @update:model-value="saveProvider"
+        :label="t('settings.items.helperSceneSelfImprove')"
+        setting-key="helperTask:self_improve"
+        type="action"
+        :model-value="modelLabel"
+        :description="t('settings.items.helperSceneSelfImproveDesc')"
+        @click="openModelPicker"
       />
-      <SettingsItem
-        :label="t('settings.items.selfImproveModel')"
-        setting-key="self_improve.model"
-        type="text"
-        :model-value="cfg.model"
-        :placeholder="t('settings.items.selfImproveModelPlaceholder')"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveModelDesc')"
-        @update:model-value="(v) => save('model', String(v))"
-      />
+      <p class="si-desc">{{ t('settings.items.selfImproveModelNote') }}</p>
       <SettingsItem
         :label="t('settings.items.selfImproveMaxSkillWrites')"
         setting-key="self_improve.max_skill_writes"
@@ -295,6 +284,15 @@
     </SettingsCard>
 
     <p class="si-footnote">{{ t('settings.items.selfImproveFootnote') }}</p>
+
+    <!-- 自我提升模型的场景选择器：写的是 helper_model.tasks.self_improve。 -->
+    <HelperModelPicker
+      :open="pickerOpen"
+      scene="self_improve"
+      :scene-label="t('settings.items.helperSceneSelfImprove')"
+      @update:open="pickerOpen = $event"
+      @picked="onModelPicked"
+    />
   </div>
 </template>
 
@@ -304,10 +302,12 @@ import { useI18n } from 'vue-i18n'
 import { ChevronDown } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import SettingsItem from './SettingsItem.vue'
+import HelperModelPicker from './HelperModelPicker.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
-import { apiGet } from '@/utils/api'
+import { apiPatch } from '@/utils/api'
+import { providerNameOf } from '@/utils/providerNames'
 import { refreshStatus } from '@/plugins/selfimprove/store'
 
 /**
@@ -318,6 +318,10 @@ import { refreshStatus } from '@/plugins/selfimprove/store'
  *
  * 写入走 `PATCH /api/config` 的整块 `self_improve`（与后端 `SelfImproveConfig`
  * 的 yaml 标签一一对应），保存成功 toast，失败显示错误并保留原值。
+ *
+ * 「自我提升模型」不在这里存：它是辅助模型的一个场景
+ * （`helper_model.tasks.self_improve`），所以这一页只给一行选择器，选完 PATCH
+ * 的是 helper_model。两处（这里 + 辅助模型页）读写的是同一个配置项。
  */
 const { t } = useI18n()
 const toast = useToast()
@@ -329,12 +333,10 @@ type Block = Record<string, unknown>
 
 const DEFAULTS: Block = {
   enabled: false,
-  provider_id: '',
   interval: '24h',
   at: '03:00',
   max_duration: '30m',
   catch_up: true,
-  model: '',
   max_input_tokens: 0,
   max_skill_writes: 5,
   max_sessions_per_run: 20,
@@ -363,38 +365,40 @@ const advancedOpen = ref(false)
 
 const atInvalid = computed(() => typeof cfg.at === 'string' && cfg.at !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.at))
 
-interface ProviderOption {
-  value: string
-  label: string
-}
-
-const providers = ref<ProviderOption[]>([])
-
-/** The block's provider_id is a number or null; the shared select speaks strings. */
-const providerValue = computed(() => {
-  const v = cfg.provider_id
-  return v === null || v === undefined || v === '' ? '' : String(v)
+/** 自我提升模型这一行的当前值：没单独配就显示「跟随通用辅助模型」。 */
+const modelLabel = computed(() => {
+  const tasks = (serverConfig.value?.helper_model as
+    | { tasks?: Record<string, { provider_id?: number; model?: string }> }
+    | undefined)?.tasks
+  const own = tasks?.self_improve
+  if (!own?.provider_id) return t('settings.items.helperModelFollowGeneral')
+  const provider = providerNameOf(own.provider_id)
+  const model = own.model ?? ''
+  if (!model) return provider ?? ''
+  return provider ? `${provider} · ${model}` : model
 })
 
-const providerOptions = computed<ProviderOption[]>(() => [
-  { value: '', label: t('settings.items.selfImproveProviderDefault') },
-  ...providers.value,
-])
+const pickerOpen = ref(false)
 
-async function loadProviders(): Promise<void> {
-  try {
-    const data = await apiGet<{ providers?: Array<{ id: number; name: string }> }>('/api/providers')
-    providers.value = (data.providers ?? []).map((p) => ({ value: String(p.id), label: p.name }))
-  } catch (e) {
-    // A provider list that fails to load must not block the rest of the page:
-    // the model field still works, and the row falls back to "default".
-    appLog.d(TAG, 'provider list failed', e)
-  }
+function openModelPicker(): void {
+  pickerOpen.value = true
 }
 
-function saveProvider(raw: unknown): void {
-  const v = String(raw ?? '')
-  void persist({ ...cfg, provider_id: v === '' ? null : Number(v) }, 'provider_id')
+/** 选好了：写的是辅助模型的任务条目，不是 self_improve 块。 */
+async function onModelPicked(payload: { providerId: number | null; model: string }): Promise<void> {
+  try {
+    await apiPatch('/api/config', {
+      helper_model: {
+        tasks: payload.providerId === null
+          ? { self_improve: null }
+          : { self_improve: { provider_id: payload.providerId, model: payload.model } },
+      },
+    })
+    await loadConfig()
+  } catch (e) {
+    appLog.w(TAG, 'save scene model failed', e)
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'error', icon: 'error' })
+  }
 }
 
 function readBlock(): void {
@@ -407,7 +411,6 @@ onMounted(async () => {
     await loadConfig()
   }
   readBlock()
-  void loadProviders()
 })
 
 async function persist(next: Block, revertKey: string): Promise<void> {

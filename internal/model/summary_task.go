@@ -38,6 +38,13 @@ const (
 	// 而且输出不许截断 —— 所以不给它们各配一个模型，免得用户要配两遍、还可能
 	// 配成两个不一样的。
 	SummaryTaskTranslate SummaryTask = "translate"
+	// SummaryTaskSelfImprove 自我提升：夜间把已归档 / 已删除的会话交给学习智能体
+	// 整理成记忆与技能。这一条就是「自我提升模型」—— 整理是后台批量活，用便宜
+	// 模型就够了，所以它跟其它小模型干的活一样在这里配；没配就跟随通用辅助模型。
+	//
+	// 它曾经是 self_improve 自己的两个字段（provider_id + model），那两个是同一
+	// 件事的两半：都写着「留空 = 摘要模型」，却要分两行选。
+	SummaryTaskSelfImprove SummaryTask = "self_improve"
 )
 
 // SummaryTaskMeta is one row of the scene table: its id, and nothing else.
@@ -60,6 +67,7 @@ var summaryTasks = []SummaryTaskMeta{
 	{ID: SummaryTaskMeetingMinutes},
 	{ID: SummaryTaskSTTEnhance},
 	{ID: SummaryTaskTranslate},
+	{ID: SummaryTaskSelfImprove},
 }
 
 // SummaryTaskOrder returns the task metadata in display order. Callers must not

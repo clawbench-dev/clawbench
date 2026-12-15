@@ -531,7 +531,7 @@ ShareDisabled: sharing is disabled
 SelfImproveDisabled: the self-improvement feature is disabled
 SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes
 SelfImproveNoSessionSource: The session store is not ready, so this conversation cannot be summarized
-SelfImproveNoModel: No model is available — bind the shared summary model in settings, or pick one for self-improvement
+SelfImproveNoModel: No model is available — pick one in Settings → Models → Helper Models (the 「自我提升模型」 row; leave it empty to follow the general helper model)
 SelfImproveNothingToSummarize: This conversation has nothing to summarize yet
 SelfImproveSummaryFailed: 'Could not summarize this conversation: {{.Error}}'
 ShareFilesDisabled: file sharing is disabled

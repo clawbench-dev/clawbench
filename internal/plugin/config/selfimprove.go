@@ -23,8 +23,6 @@ var SelfImprove = &Feature{
 		"self_improve.at":                    true,
 		"self_improve.max_duration":          true,
 		"self_improve.catch_up":              true,
-		"self_improve.provider_id":           true,
-		"self_improve.model":                 true,
 		"self_improve.max_input_tokens":      true,
 		"self_improve.max_skill_writes":      true,
 		"self_improve.allow_create_skill":    true,
@@ -88,16 +86,6 @@ func applySelfImprove(cfg *model.Config, patch map[string]any) {
 	applyStringFields(&cfg.SelfImprove, m)
 	applyBoolFields(&cfg.SelfImprove, m)
 	applyIntFields(&cfg.SelfImprove, m)
-	// provider_id is the one nullable field: an explicit null clears it, a
-	// number sets it, anything else leaves it alone.
-	if v, has := m["provider_id"]; has {
-		if f, ok := v.(float64); ok {
-			id := int64(f)
-			cfg.SelfImprove.ProviderID = &id
-		} else if v == nil {
-			cfg.SelfImprove.ProviderID = nil
-		}
-	}
 }
 
 type stringField struct {
@@ -122,7 +110,6 @@ func applyStringFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"interval", &s.Interval},
 		{"at", &s.At},
 		{"max_duration", &s.MaxDuration},
-		{"model", &s.Model},
 	} {
 		if v, ok := m[f.key].(string); ok {
 			*f.dst = v

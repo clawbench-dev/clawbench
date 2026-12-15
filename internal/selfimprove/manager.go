@@ -46,8 +46,8 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 	// The badge shows whether a model is available to run a pass at all: the
 	// learning agent (the built-in one) is what the loop needs now.
 	out.ModelConfigured = DefaultLearner() != nil
-	if cfg := model.ConfigInstance.SelfImprove; strings.TrimSpace(cfg.Model) != "" {
-		out.Model = strings.TrimSpace(cfg.Model)
+	if m := strings.TrimSpace(model.HelperModelModelFor(model.SummaryTaskSelfImprove)); m != "" {
+		out.Model = m
 	}
 	m.stateMu.Lock()
 	out.Running = m.running

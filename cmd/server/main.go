@@ -1128,6 +1128,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 场景一起变成"没有模型"。
 	model.MigrateLegacyHelperModel(rawConfigMap, &cfg, presence)
 
+	// 「自我提升模型」从 self_improve 的两个字段搬进辅助模型的一个场景
+	// （helper_model.tasks.self_improve）。同样在默认值之前搬：旧字段的类型化
+	// 成员已经不存在，不搬就等于升级后明明配过整理模型却变成跟随通用辅助模型。
+	model.MigrateLegacySelfImproveModel(rawConfigMap, &cfg, presence)
+
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
 	// 功能自己的默认值（开关缺省为开、调参范围等）住在

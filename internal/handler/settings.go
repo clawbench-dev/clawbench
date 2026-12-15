@@ -574,8 +574,6 @@ type configSelfImprove struct {
 	At                  string `json:"at"`
 	MaxDuration         string `json:"max_duration"`
 	CatchUp             bool   `json:"catch_up"`
-	ProviderID          *int64 `json:"provider_id"`
-	Model               string `json:"model"`
 	MaxInputTokens      int    `json:"max_input_tokens"`
 	MaxSkillWrites      int    `json:"max_skill_writes"`
 	AllowCreateSkill    bool   `json:"allow_create_skill"`
@@ -2013,8 +2011,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			At:                  cfg.SelfImprove.At,
 			MaxDuration:         cfg.SelfImprove.MaxDuration,
 			CatchUp:             cfg.SelfImprove.CatchUp,
-			ProviderID:          cfg.SelfImprove.ProviderID,
-			Model:               cfg.SelfImprove.Model,
 			MaxInputTokens:      cfg.SelfImprove.MaxInputTokens,
 			MaxSkillWrites:      cfg.SelfImprove.MaxSkillWrites,
 			AllowCreateSkill:    cfg.SelfImprove.AllowCreateSkill,
@@ -2393,7 +2389,7 @@ func hasPatchableDescendant(path string) bool {
 			return true
 		}
 	}
-	// helper_model.tasks 下面的路径是动态的（9 个场景 × 2 字段），不在上面
+	// helper_model.tasks 下面的路径是动态的（8 个场景 × 2 字段），不在上面
 	// 任何一张静态表里。不认它，`{"helper_model":{"tasks":{...}}}` 会先被判成
 	// "不允许的子树"——每次保存场景模型都是 400。
 	if helperModelTasksHasPatchableDescendant(prefix) {

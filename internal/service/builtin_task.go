@@ -35,12 +35,26 @@ const BuiltinAgentID = builtinAgentBackendID
 //   - it is not disabled (the user turned it off on purpose),
 //   - it has a provider bound (otherwise there is no endpoint to call).
 func builtinAgentAvailable() (*model.Agent, error) {
+	return builtinAgentForModel("")
+}
+
+// builtinAgentForModel is builtinAgentAvailable for a task that may carry a
+// model override.
+//
+// A provider-scoped override ("p7:model") names its own provider, so the
+// agent's own binding is not what the run will call — requiring one would
+// refuse a task whose model the user configured elsewhere (the self-improvement
+// run picks its model on the helper-model page, not on the agent).
+func builtinAgentForModel(modelOverride string) (*model.Agent, error) {
 	agent := model.GetAgent(BuiltinAgentID)
 	if agent == nil {
 		return nil, fmt.Errorf("the built-in agent is not installed")
 	}
 	if agent.Disabled {
 		return nil, fmt.Errorf("the built-in agent is disabled")
+	}
+	if _, _, scoped := model.ParseProviderScopedModelID(strings.TrimSpace(modelOverride)); scoped {
+		return agent, nil
 	}
 	if agent.Provider() == nil {
 		return nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
@@ -139,7 +153,7 @@ func RunBuiltinAgentTaskStats(ctx context.Context, task BuiltinAgentTask, onEven
 
 // runBuiltinAgentTask is the shared body of both entry points.
 func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent func(agentcore.Event)) (string, agentcore.RunResult, error) {
-	agent, err := builtinAgentAvailable()
+	agent, err := builtinAgentForModel(task.Model)
 	if err != nil {
 		return "", agentcore.RunResult{}, err
 	}
@@ -220,11 +234,15 @@ func builtinAgentClient(agent *model.Agent) (llm.Client, string, error) {
 // agent's own default follows — so a stale id is a clear error rather than a
 // request the endpoint refuses.
 func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.Client, string, error) {
-	if agent.Provider() == nil {
+	override := strings.TrimSpace(modelOverride)
+	// A scoped override names its own provider, so the agent's binding is not
+	// required: the run calls the provider the user picked for that task.
+	_, _, scoped := model.ParseProviderScopedModelID(override)
+	if !scoped && agent.Provider() == nil {
 		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	modelID := agent.DefaultModelID()
-	if override := strings.TrimSpace(modelOverride); override != "" {
+	if override != "" {
 		modelID = override
 	}
 	if modelID == "" {

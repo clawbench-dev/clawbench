@@ -518,7 +518,7 @@ ShareDisabled: 分享功能已关闭
 SelfImproveDisabled: 自我提升功能已关闭
 SelfImproveBusy: 正在整理中，等这一轮结束再来总结这一段
 SelfImproveNoSessionSource: 会话存储未就绪，暂时无法总结这段对话
-SelfImproveNoModel: 没有可用的模型——请在设置里绑定共享摘要模型，或为自我提升单独指定
+SelfImproveNoModel: 没有可用的模型——请在设置 → 模型 → 辅助模型里配一个（「自我提升模型」那一行，不配就跟随通用辅助模型）
 SelfImproveNothingToSummarize: 这段对话还没有可总结的内容
 SelfImproveSummaryFailed: 总结失败：{{.Error}}
 ShareFilesDisabled: 文件分享已关闭
