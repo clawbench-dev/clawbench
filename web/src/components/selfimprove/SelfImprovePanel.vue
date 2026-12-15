@@ -204,6 +204,34 @@
             </div>
           </template>
 
+          <!-- 自检撤回：归档了、但带着原因的记忆。它们已离开注入，但留了记录
+               （ArchivedReason）——不是悄悄消失，所以还是摆在这里给人看。 -->
+          <div v-if="withdrawnMemories.length" class="si-memgroup si-memgroup--withdrawn" data-withdrawn-memories>
+            <h3 class="si-memgroup__title">
+              {{ t('selfImprove.memory.withdrawn.title') }}
+              <span class="si-memgroup__count">{{ withdrawnMemories.length }}</span>
+            </h3>
+            <ul class="si-list">
+              <li
+                v-for="m in withdrawnMemories"
+                :key="m.id"
+                class="si-card si-memory"
+                :data-withdrawn-id="m.id"
+              >
+                <div class="si-card__head is-static">
+                  <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
+                  <span class="si-card__title">
+                    <span class="si-card__skill">{{ m.subject }}</span>
+                    <span class="si-card__brief">{{ m.content }}</span>
+                  </span>
+                </div>
+                <div class="si-memory__meta">
+                  <span class="si-memory__reason">{{ m.archived_reason }}</span>
+                </div>
+              </li>
+            </ul>
+          </div>
+
           <p class="si-note si-note--foot">{{ t('selfImprove.memory.privacy') }}</p>
         </section>
 
@@ -496,6 +524,14 @@ const memoryHistoryOpen = ref(false)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
+/**
+ * Memories that were archived WITH a reason — the self-check's withdrawal.
+ * They left injection, but the record says why (ArchivedReason), so they are
+ * shown instead of silently vanishing.
+ */
+const withdrawnMemories = computed(() =>
+  memoryRaw.value.filter((e) => e.archived_at && (e.archived_reason ?? '').trim() !== ''),
+)
 const memoryGroups = computed(() => {
   const g = groupMemories(liveMemories.value)
   return [

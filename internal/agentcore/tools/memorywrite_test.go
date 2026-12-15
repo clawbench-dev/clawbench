@@ -13,12 +13,16 @@ import (
 
 // fakeMemoryStore is a MemoryStore that records what it was asked to do.
 type fakeMemoryStore struct {
-	added      []MemoryFact
-	archived   []string
-	listLines  []string
-	checkErr   error
-	addErr     error
-	archiveErr error
+	added          []MemoryFact
+	archived       []string
+	archiveReasons []string
+	confirmed      []string
+	confirmQuotes  []string
+	listLines      []string
+	checkErr       error
+	addErr         error
+	archiveErr     error
+	confirmErr     error
 }
 
 func (f *fakeMemoryStore) Add(fact MemoryFact) (string, error) {
@@ -29,11 +33,21 @@ func (f *fakeMemoryStore) Add(fact MemoryFact) (string, error) {
 	return fmt.Sprintf("mem-%d", len(f.added)), nil
 }
 
-func (f *fakeMemoryStore) Archive(scope string, projectID int64, id string) error {
+func (f *fakeMemoryStore) Archive(scope string, projectID int64, id, reason string) error {
 	if f.archiveErr != nil {
 		return f.archiveErr
 	}
 	f.archived = append(f.archived, id)
+	f.archiveReasons = append(f.archiveReasons, reason)
+	return nil
+}
+
+func (f *fakeMemoryStore) Confirm(scope string, projectID int64, id, sessionID, quote string, messageID int64) error {
+	if f.confirmErr != nil {
+		return f.confirmErr
+	}
+	f.confirmed = append(f.confirmed, id)
+	f.confirmQuotes = append(f.confirmQuotes, quote)
 	return nil
 }
 
@@ -162,5 +176,81 @@ func TestMemoryWrite_UnknownActionIsRefused(t *testing.T) {
 	}
 	if len(store.added) != 0 || len(store.archived) != 0 {
 		t.Fatal("an unknown action must change nothing")
+	}
+}
+
+// TestMemoryWrite_ArchiveKeepsTheReason pins the self-check's withdrawal: a
+// memory the review took back carries the reason it gave, so the withdrawal is
+// visible on the entry instead of being a silent disappearance.
+func TestMemoryWrite_ArchiveKeepsTheReason(t *testing.T) {
+	store := &fakeMemoryStore{}
+	res := memoryTool(store).Run(Env{}, mustArgs(t, map[string]any{
+		"action": "archive",
+		"id":     "mem-1",
+		"reason": "跟已有条目冲突",
+	}))
+	if res.IsError {
+		t.Fatalf("archive must succeed, got %q", res.Text)
+	}
+	if len(store.archiveReasons) != 1 || store.archiveReasons[0] != "跟已有条目冲突" {
+		t.Fatalf("the reason must reach the store: %v", store.archiveReasons)
+	}
+}
+
+// TestMemoryWrite_AddReturnsTheID pins that the id of a memory it just wrote
+// comes back in the TEXT: the self-check may need to archive that very entry,
+// and action=archive needs its id (Display is for the card, not the model).
+func TestMemoryWrite_AddReturnsTheID(t *testing.T) {
+	store := &fakeMemoryStore{}
+	res := memoryTool(store).Run(Env{}, mustArgs(t, map[string]any{
+		"action":  "add",
+		"subject": "端口",
+		"content": "20000 是主服务端口",
+		"quote":   "20000 那个就是",
+	}))
+	if res.IsError {
+		t.Fatalf("add must succeed, got %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "mem-1") {
+		t.Fatalf("the reply must name the new entry's id so it can be archived, got %q", res.Text)
+	}
+}
+
+// TestMemoryWrite_ConfirmRecordsAnotherSighting pins the confirm action: the
+// same thing said again bumps the entry's count and adds one more source —
+// the content stays as it was (a changed statement is a revise, not a confirm).
+func TestMemoryWrite_ConfirmRecordsAnotherSighting(t *testing.T) {
+	store := &fakeMemoryStore{}
+	res := memoryTool(store).Run(Env{}, mustArgs(t, map[string]any{
+		"action":     "confirm",
+		"id":         "mem-1",
+		"quote":      "还是 .clawbench-web",
+		"message_id": 200,
+	}))
+	if res.IsError {
+		t.Fatalf("confirm must succeed, got %q", res.Text)
+	}
+	if len(store.confirmed) != 1 || store.confirmed[0] != "mem-1" {
+		t.Fatalf("the entry to confirm must be the id the model passed: %v", store.confirmed)
+	}
+	if len(store.confirmQuotes) != 1 || store.confirmQuotes[0] != "还是 .clawbench-web" {
+		t.Fatalf("the quote must reach the store: %v", store.confirmQuotes)
+	}
+}
+
+// TestMemoryWrite_ConfirmNeedsIDAndQuote pins the two refusals: no id means
+// nothing to confirm, no quote means a source nobody can check.
+func TestMemoryWrite_ConfirmNeedsIDAndQuote(t *testing.T) {
+	store := &fakeMemoryStore{}
+	noID := memoryTool(store).Run(Env{}, mustArgs(t, map[string]any{"action": "confirm", "quote": "原话"}))
+	if !noID.IsError || !strings.Contains(noID.Text, "id is required") {
+		t.Fatalf("confirming without an id must be refused, got %q", noID.Text)
+	}
+	noQuote := memoryTool(store).Run(Env{}, mustArgs(t, map[string]any{"action": "confirm", "id": "mem-1"}))
+	if !noQuote.IsError || !strings.Contains(noQuote.Text, "quote is required") {
+		t.Fatalf("confirming without a quote must be refused, got %q", noQuote.Text)
+	}
+	if len(store.confirmed) != 0 {
+		t.Fatal("a refused confirm must not reach the store")
 	}
 }

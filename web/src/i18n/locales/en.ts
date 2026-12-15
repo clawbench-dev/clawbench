@@ -2153,6 +2153,9 @@ export default {
       staleHint: 'Not confirmed again for over 90 days. Shown only — nothing is changed or deleted automatically.',
       injectNote: 'Once accepted and applied, this sentence goes straight into the system prompt of later conversations.',
       privacy: 'Memories are sent to the model provider with the prompt; content matching secrets (API keys, passwords, private keys) is dropped by the server before it is stored.',
+      withdrawn: {
+        title: 'Withdrawn',
+      },
       kind: {
         preference: 'Preference',
         fact: 'Fact',

@@ -88,9 +88,15 @@ type MemoryEntry struct {
 	LastConfirmedAt *time.Time `json:"last_confirmed_at,omitempty"`
 	MergedInto      string     `json:"merged_into,omitempty"`
 	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	AppliedAt       *time.Time `json:"applied_at,omitempty"`
+	// ArchivedReason says why the entry left injection, when the way it left
+	// was not the user's own click. The self-check writes it: a memory the
+	// review wrote and then took back (it contradicted an existing entry, or
+	// the sentence did not hold up) is archived with this note, so the record
+	// is visible rather than silently gone.
+	ArchivedReason string     `json:"archived_reason,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	AppliedAt      *time.Time `json:"applied_at,omitempty"`
 }
 
 // Archived reports whether the entry has left injection.
@@ -402,6 +408,18 @@ func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs [
 // ArchiveMemory takes one entry out of injection. Archiving is not deletion:
 // the entry stays in the list and can be restored.
 func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error {
+	return ArchiveMemoryWithReason(scope, projectID, id, "", now)
+}
+
+// ArchiveMemoryWithReason is ArchiveMemory with a note saying why the entry
+// left injection. The self-check uses it: a memory the review wrote and then
+// took back (it contradicted an existing entry, or the sentence did not hold
+// up) is archived with its reason, so the withdrawal is visible on the entry
+// rather than being a silent disappearance.
+//
+// An empty reason is the user's own click (they just archived it) and leaves
+// the field empty.
+func ArchiveMemoryWithReason(scope Scope, projectID int64, id, reason string, now time.Time) error {
 	memoryMu.Lock()
 	defer memoryMu.Unlock()
 	list, err := loadMemoryLocked(scope, projectID)
@@ -419,6 +437,7 @@ func ArchiveMemory(scope Scope, projectID int64, id string, now time.Time) error
 	}
 	at := now
 	list[idx].ArchivedAt = &at
+	list[idx].ArchivedReason = strings.TrimSpace(reason)
 	list[idx].UpdatedAt = now
 	list[idx].Status = MemoryDeleted
 	if err := snapshotMemoryScopeLocked(scope, projectID, list); err != nil {

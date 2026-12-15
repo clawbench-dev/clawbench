@@ -103,13 +103,43 @@ func (memoryToolStore) Add(fact tools.MemoryFact) (string, error) {
 
 // Archive takes one entry out of injection. Archiving is not deletion: the
 // entry stays and can be restored.
-func (memoryToolStore) Archive(scope string, projectID int64, id string) error {
+//
+// reason is stored on the entry (see MemoryEntry.ArchivedReason): a memory the
+// self-check took back keeps a note saying why, so the withdrawal is visible
+// on the entry rather than being a silent disappearance.
+func (memoryToolStore) Archive(scope string, projectID int64, id, reason string) error {
 	s := scopeOfString(scope)
 	pid := projectID
 	if s == ScopeGlobal {
 		pid = 0
 	}
-	if err := ArchiveMemory(s, pid, id, time.Now()); err != nil {
+	if err := ArchiveMemoryWithReason(s, pid, id, reason, time.Now()); err != nil {
+		if err == ErrMemoryNotFound {
+			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
+		}
+		return err
+	}
+	return nil
+}
+
+// Confirm records that this conversation said the same thing again: the entry's
+// confirmation count goes up and the quote becomes one more source. The content
+// is untouched — a memory that turned out wrong is a revise, not a confirm.
+//
+// ConfirmMemory drops a source it already has (a retried pass must not inflate
+// the count), so calling this twice on the same message is harmless.
+func (memoryToolStore) Confirm(scope string, projectID int64, id, sessionID, quote string, messageID int64) error {
+	s := scopeOfString(scope)
+	pid := projectID
+	if s == ScopeGlobal {
+		pid = 0
+	}
+	src := MemorySource{
+		SessionID: sessionID,
+		MessageID: messageID,
+		Quote:     truncateRunes(strings.TrimSpace(quote), 200),
+	}
+	if err := ConfirmMemory(s, pid, id, src, time.Now()); err != nil {
 		if err == ErrMemoryNotFound {
 			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
 		}
@@ -135,8 +165,11 @@ func (memoryToolStore) List(scope string, projectID int64) ([]string, error) {
 		if !e.Live() {
 			continue
 		}
-		out = append(out, fmt.Sprintf("- [%s] %s（主题「%s」，确认过 %d 次）",
-			kindLabel(e.Kind), e.Content, e.Subject, e.ConfirmedCount))
+		// The id is in the line so the model can archive a specific entry
+		// (action=archive takes an id, and the self-check archives the entry it
+		// just wrote).
+		out = append(out, fmt.Sprintf("- [%s] %s（主题「%s」，id %s，确认过 %d 次）",
+			kindLabel(e.Kind), e.Content, e.Subject, e.ID, e.ConfirmedCount))
 	}
 	return out, nil
 }

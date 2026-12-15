@@ -210,6 +210,27 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-memory-id="m3"]').exists()).toBe(false)
   })
 
+  it('自检撤回的记忆显示「已撤回」并带原因', async () => {
+    // Archived WITH a reason = the self-check's withdrawal. It left injection,
+    // but the record says why, so it stays visible instead of vanishing.
+    memories.value = [
+      mem({ id: 'm1' }),
+      mem({
+        id: 'w1',
+        status: 'archived',
+        archived_at: '2026-12-18T00:00:00Z',
+        archived_reason: '跟已有条目冲突',
+      }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    expect(w.find('[data-memory-id="w1"]').exists()).toBe(false)
+    const block = w.find('[data-withdrawn-memories]')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('跟已有条目冲突')
+  })
+
   it('技能 tab 列出托管技能，点「看历史」打开这个技能的历史弹窗', async () => {
     skills.value = [skill({ name: 'clawbench-dev' }), skill({ name: 'release', scope: 'global' })]
     history.value = [{

@@ -131,27 +131,39 @@ func learnerSystemPrompt(cfg model.SelfImproveConfig) string {
 4. 写记忆前先 memory_write action=list 看看已有的：同一个 subject 是替换，不是新增。
 5. 不确定就别写。没有值得留下的就什么都不做——空手而归是正常结果。
 
+同一件事以前记过、这次又说了一遍：
+- 用 memory_write action=confirm，id 是那条记忆，quote 这次的原话，message_id 这次的消息。
+- 内容是原来那句，一个字都不动；确认次数会 +1。
+- 跟「新增」的区别：内容不一样的才用 add（那是修订）；内容一样的用 confirm。
+
+写完记忆后自己回头看一眼（自检）：
+- 这条跟已有的记忆冲突吗？跟这个项目的事实对得上吗？这句话说得对吗？
+- 不过关就自己撤回：用 memory_write action=archive，id 就是它，reason 写清楚为什么
+  （比如「跟已有条目冲突」「这句话不成立」）。撤回会留记录，不丢。
+- 自检过关就什么都不用做了。
+
 不要记：
 - 临时状态、环境故障（没装命令、没配密钥）、对工具的负面结论、重试就好的一次性错误。
 - 没跑通却包装成"推荐流程"的东西。
 - PR 号、issue 号、日期、用户的原始引述（规则要能脱离事件独立成立）。
 - 密钥、密码、token、私钥、身份证/手机号这类内容。
 
-` + ifNot(cfg.ProjectContext, "项目自带的说明文件（AGENTS.md）如果存在，可以读它来判断一件事是项目级的还是全局级的。") + `
-` + ifNot(boolOr(cfg.AllowCreateSkill, true), "可以新建技能，但名字要用大类名，不要用某个具体任务的名字。")
+` + when(cfg.ProjectContext, "项目自带的说明文件（AGENTS.md）如果存在，可以读它来判断一件事是项目级的还是全局级的。") + `
+` + when(cfg.AllowCreateSkill, "可以新建技能，但名字要用大类名，不要用某个具体任务的名字。")
 }
 
-// ifNot returns text when cond holds, else the empty string. (Named for the
-// sentence it guards rather than for a boolean table: the call sites read as
-// "say this unless…".)
-func ifNot(cond bool, text string) string {
+// when returns text if cond holds, else the empty string.
+//
+// The name is deliberately positive ("say this WHEN the switch is on"): the
+// first version of these two call sites used a negated helper and read as the
+// opposite of what was meant — one sentence never appeared and the other
+// appeared only with the feature turned OFF.
+func when(cond bool, text string) string {
 	if cond {
-		return ""
+		return text
 	}
-	return text
+	return ""
 }
-
-func boolOr(b, fallback bool) bool { return b || fallback }
 
 // TranscriptPath is where one session's raw transcript is exported for the
 // agent to read. One file per session, inside the data directory, deleted when

@@ -197,6 +197,11 @@ const (
 // cost the whole night's pass (design 6.7).
 func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Time) RunState {
 	state := RunState{At: &started, Status: runStatusOK}
+	// Remove whatever an earlier pass left behind: a pass that died between
+	// exporting a transcript and deleting it leaves the session's full text
+	// (secrets included) on disk. Cheap enough to do every time, and the only
+	// place that can know those files are orphans (design §5.1).
+	cleanupTranscripts()
 	src := DefaultSource()
 	if src == nil {
 		state.Status = runStatusFailed

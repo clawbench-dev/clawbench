@@ -121,6 +121,12 @@ export interface MemoryEntry {
   last_confirmed_at?: string | null
   merged_into?: string
   archived_at?: string | null
+  /**
+   * Why the entry left injection when it was not the user's own click — the
+   * self-check's withdrawal ("contradicts an existing entry"). Empty for a
+   * plain archive.
+   */
+  archived_reason?: string
   created_at: string
   updated_at: string
   applied_at?: string | null

@@ -34,9 +34,11 @@ const (
 	// memorySubjectRunes caps the stable topic phrase.
 	memorySubjectRunes = 40
 
-	// memoryWriteActions: add (or replace the same-subject entry), archive.
+	// memoryWriteActions: add (or replace the same-subject entry), archive,
+	// confirm (the same thing said again).
 	memoryActionAdd     = "add"
 	memoryActionArchive = "archive"
+	memoryActionConfirm = "confirm"
 )
 
 // MemoryFact is one memory the tool proposes to store. It mirrors the memory
@@ -69,7 +71,17 @@ type MemoryStore interface {
 	// Returns the entry's id.
 	Add(fact MemoryFact) (string, error)
 	// Archive takes one entry out of injection (never deletes). id names it.
-	Archive(scope string, projectID int64, id string) error
+	// reason is recorded on the entry: it is how a memory that the self-check
+	// took back stays visible ("withdrawn: contradicts an existing entry")
+	// instead of quietly disappearing.
+	Archive(scope string, projectID int64, id, reason string) error
+	// Confirm records that this conversation said the same thing again: the
+	// entry's confirmation count goes up and the quote becomes one more source.
+	// The content is NOT touched, and nothing is queued for review.
+	//
+	// sessionID identifies the conversation; a source already recorded for that
+	// session+message is not counted twice (a retried pass cannot inflate it).
+	Confirm(scope string, projectID int64, id, sessionID, quote string, messageID int64) error
 	// List returns the live entries of a scope, one line each, for the model to
 	// read before it writes (the memory half of "read before write").
 	List(scope string, projectID int64) ([]string, error)
@@ -94,7 +106,7 @@ type MemoryWriteTool struct {
 
 func (MemoryWriteTool) Name() string { return toolMemoryWriteName }
 
-func (MemoryWriteTool) Snippet() string { return "Add or archive a memory (memory_write)" }
+func (MemoryWriteTool) Snippet() string { return "Add, confirm or archive a memory (memory_write)" }
 
 func (MemoryWriteTool) Guidelines() []string {
 	return []string{
@@ -102,6 +114,7 @@ func (MemoryWriteTool) Guidelines() []string {
 		"Every memory needs a quote: the user's own words from the message it came from. Without one it is refused.",
 		"One sentence, 80 characters at most: a memory is repeated in every prompt.",
 		"Check the existing memories first (memory_write with action=list): the same subject is replaced, not added twice.",
+		"The same thing said again is action=confirm (count +1, content unchanged), not another add.",
 	}
 }
 
@@ -110,7 +123,8 @@ func (MemoryWriteTool) Spec() Spec {
 		Name: toolMemoryWriteName,
 		Description: "Write or archive a memory — a fact about the user, the project or the environment that a later session should know. " +
 			"action=add stores one memory (the same subject replaces, a new subject appends); " +
-			"action=list shows what is already stored; action=archive takes one entry out of the prompt. " +
+			"action=list shows what is already stored; action=archive takes one entry out of the prompt; " +
+			"action=confirm records that this conversation said the same thing again (the entry's count goes up, its content is not touched). " +
 			"Every memory carries a quote from the conversation and is one sentence of at most " +
 			fmt.Sprintf("%d characters.", memoryContentRunes),
 		Parameters: map[string]any{
@@ -118,7 +132,7 @@ func (MemoryWriteTool) Spec() Spec {
 			schemaProperties: map[string]any{
 				argAction: map[string]any{
 					schemaType:        schemaString,
-					schemaDescription: "add (default), list, or archive.",
+					schemaDescription: "add (default), list, archive, or confirm (the same thing said again).",
 				},
 				argKind: map[string]any{
 					schemaType:        schemaString,
@@ -144,6 +158,10 @@ func (MemoryWriteTool) Spec() Spec {
 					schemaType:        schemaString,
 					schemaDescription: "For archive: the id of the entry to take out of the prompt (from action=list).",
 				},
+				"reason": map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "For archive: why. When a memory you just wrote does not hold up (it contradicts an existing entry, or the sentence is wrong), archive it and say why here — the note is kept on the entry.",
+				},
 			},
 			schemaRequired: []string{argAction},
 		},
@@ -158,6 +176,10 @@ type memoryWriteArgs struct {
 	Quote     string `json:"quote"`
 	MessageID int64  `json:"message_id"`
 	ID        string `json:"id"`
+	// Reason is why this entry is being taken out. Required when the reason is
+	// the self-check's own verdict ("contradicts an existing entry"): the note
+	// is stored on the entry so the withdrawal is visible, not silent.
+	Reason string `json:"reason"`
 }
 
 func (t MemoryWriteTool) Run(env Env, raw json.RawMessage) Result {
@@ -180,9 +202,11 @@ func (t MemoryWriteTool) Run(env Env, raw json.RawMessage) Result {
 		return t.list()
 	case memoryActionArchive:
 		return t.archive(args)
+	case memoryActionConfirm:
+		return t.confirm(args)
 	default:
 		return Result{
-			Text:    fmt.Sprintf("unknown action %q: use add, list or archive.", action),
+			Text:    fmt.Sprintf("unknown action %q: use add, list, archive or confirm.", action),
 			IsError: true,
 		}
 	}
@@ -256,7 +280,10 @@ func (t MemoryWriteTool) add(args memoryWriteArgs) Result {
 		return Result{Text: err.Error(), IsError: true}
 	}
 	return Result{
-		Text:    fmt.Sprintf("已记住：%s（主题「%s」）。", content, subject),
+		// The id goes in the TEXT: the self-check may need to take this very
+		// entry back (action=archive needs its id), and Display is for the card,
+		// not for the model.
+		Text:    fmt.Sprintf("已记住 %s：%s（主题「%s」）。", id, content, subject),
 		Display: id,
 	}
 }
@@ -266,8 +293,35 @@ func (t MemoryWriteTool) archive(args memoryWriteArgs) Result {
 	if id == "" {
 		return Result{Text: "id is required for archive: take it from memory_write action=list.", IsError: true}
 	}
-	if err := t.Store.Archive(t.Scope, t.ProjectID, id); err != nil {
+	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {
 		return Result{Text: err.Error(), IsError: true}
 	}
 	return Result{Text: fmt.Sprintf("已把记忆 %s 移出提示词（不是删除，能恢复）。", id), Display: id}
+}
+
+// confirm records that this conversation said the same thing again: the
+// entry's confirmation count goes up and the quote becomes one more source.
+//
+// The wording matters — the model has to tell "I am restating this" apart from
+// "this is new" (add) and "this is different" (add replaces the same subject).
+// A confirmation changes NO content: a memory that turned out wrong is a
+// revise, not a confirm.
+func (t MemoryWriteTool) confirm(args memoryWriteArgs) Result {
+	id := strings.TrimSpace(args.ID)
+	if id == "" {
+		return Result{Text: "id is required for confirm: take it from memory_write action=list.", IsError: true}
+	}
+	quote := strings.TrimSpace(args.Quote)
+	if quote == "" {
+		// Same reason as add: a confirmation is one more source, and a source
+		// a human cannot check is not worth recording.
+		return Result{
+			Text:    "quote is required for confirm: the user's own words from the message that said it again.",
+			IsError: true,
+		}
+	}
+	if err := t.Store.Confirm(t.Scope, t.ProjectID, id, t.SessionID, quote, args.MessageID); err != nil {
+		return Result{Text: err.Error(), IsError: true}
+	}
+	return Result{Text: fmt.Sprintf("已确认记忆 %s：又见到一次。", id), Display: id}
 }

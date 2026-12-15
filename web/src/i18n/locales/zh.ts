@@ -2169,6 +2169,9 @@ export default {
       staleHint: '超过 90 天没有再次确认。只是提醒，系统不会自动改也不会删。',
       injectNote: '采纳并应用后，这句话会直接进入后续对话的系统提示词。',
       privacy: '记忆会随提示词发给模型提供商；写入前服务端会丢弃含密钥、密码、私钥等敏感模式的内容。',
+      withdrawn: {
+        title: '已撤回',
+      },
       kind: {
         preference: '偏好',
         fact: '事实',

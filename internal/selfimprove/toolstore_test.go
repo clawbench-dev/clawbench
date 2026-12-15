@@ -115,7 +115,7 @@ func TestMemoryToolStore_ArchiveTakesItOutOfThePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if err := store.Archive(string(ScopeProject), 7, id); err != nil {
+	if err := store.Archive(string(ScopeProject), 7, id, ""); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	lines, _ := store.List(string(ScopeProject), 7)
@@ -135,11 +135,99 @@ func TestMemoryToolStore_ArchiveUnknownIDNamesTheList(t *testing.T) {
 	useTempDataDir(t)
 	store := NewMemoryToolStore()
 
-	err := store.Archive(string(ScopeProject), 7, "mem-nope")
+	err := store.Archive(string(ScopeProject), 7, "mem-nope", "")
 	if err == nil {
 		t.Fatal("archiving an unknown id must fail")
 	}
 	if !strings.Contains(err.Error(), "没有找到") {
 		t.Fatalf("the refusal must say what to do next, got %v", err)
+	}
+}
+
+// TestMemoryToolStore_ArchiveKeepsTheReason pins the stored note: a memory the
+// self-check took back keeps the reason on the entry, so the withdrawal is
+// visible (it is archived, not gone).
+func TestMemoryToolStore_ArchiveKeepsTheReason(t *testing.T) {
+	useTempDataDir(t)
+	store := NewMemoryToolStore()
+
+	id, err := store.Add(tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 .clawbench-web/。",
+		SessionID: "s1", MessageID: 1, Quote: ".clawbench-web",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := store.Archive(string(ScopeProject), 7, id, "跟已有条目冲突"); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	entries, _ := ListMemory(ScopeProject, 7)
+	if len(entries) != 1 {
+		t.Fatalf("expected one entry, got %d", len(entries))
+	}
+	if entries[0].ArchivedReason != "跟已有条目冲突" {
+		t.Fatalf("the reason must be stored on the entry, got %q", entries[0].ArchivedReason)
+	}
+}
+
+// TestMemoryToolStore_ConfirmBumpsTheCount pins the confirm action against the
+// real store: the same thing said again raises the confirmation count and adds
+// one more source; the content is untouched.
+func TestMemoryToolStore_ConfirmBumpsTheCount(t *testing.T) {
+	useTempDataDir(t)
+	store := NewMemoryToolStore()
+
+	id, err := store.Add(tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 .clawbench-web/。",
+		SessionID: "s1", MessageID: 1, Quote: ".clawbench-web",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := store.Confirm(string(ScopeProject), 7, id, "s2", "还是 .clawbench-web", 200); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+
+	entries, _ := ListMemory(ScopeProject, 7)
+	if len(entries) != 1 {
+		t.Fatalf("a confirmation must not add a second entry: %d entries", len(entries))
+	}
+	e := entries[0]
+	if e.ConfirmedCount != 2 {
+		t.Fatalf("the confirmation count must go up: got %d", e.ConfirmedCount)
+	}
+	if e.Content != "构建产物输出到 .clawbench-web/。" {
+		t.Fatalf("the content must not change on a confirm: %q", e.Content)
+	}
+	if len(e.Sources) != 2 {
+		t.Fatalf("the confirmation must add one more source: %d sources", len(e.Sources))
+	}
+}
+
+// TestMemoryToolStore_ConfirmSameMessageTwiceIsOneConfirmation pins that a
+// retried pass cannot inflate the count: the same session+message is counted
+// once.
+func TestMemoryToolStore_ConfirmSameMessageTwiceIsOneConfirmation(t *testing.T) {
+	useTempDataDir(t)
+	store := NewMemoryToolStore()
+
+	id, err := store.Add(tools.MemoryFact{
+		Scope: string(ScopeProject), ProjectID: 7, Kind: string(MemoryFact),
+		Subject: "产物目录", Content: "构建产物输出到 .clawbench-web/。",
+		SessionID: "s1", MessageID: 1, Quote: ".clawbench-web",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	for range 2 {
+		if err := store.Confirm(string(ScopeProject), 7, id, "s2", "还是 .clawbench-web", 200); err != nil {
+			t.Fatalf("Confirm: %v", err)
+		}
+	}
+	entries, _ := ListMemory(ScopeProject, 7)
+	if entries[0].ConfirmedCount != 2 {
+		t.Fatalf("the same message twice must count once: got %d", entries[0].ConfirmedCount)
 	}
 }
