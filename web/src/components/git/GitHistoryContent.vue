@@ -78,28 +78,26 @@
               @navigate="drillBack"
             />
             <span class="drilldown-count count-badge">{{ t('git.history.fileCount', { count: totalFileCount }) }}</span>
-            <div class="ghs-view-toggle" role="group" :aria-label="t('git.history.fileViewMode')">
-              <button
-                type="button"
-                class="ghs-view-btn"
-                :class="{ active: isTreeView }"
-                :title="t('git.history.treeView')"
-                :aria-pressed="isTreeView"
-                @click.stop="setFileViewMode('tree')"
-              >
-                <Network :size="14" />
-              </button>
-              <button
-                type="button"
-                class="ghs-view-btn"
-                :class="{ active: !isTreeView }"
-                :title="t('git.history.listView')"
-                :aria-pressed="!isTreeView"
-                @click.stop="setFileViewMode('list')"
-              >
-                <List :size="14" />
-              </button>
-            </div>
+            <!-- One button that swaps the glyph: the two modes are mutually
+                 exclusive, so a pair of buttons only said "one of these two is
+                 on" — a segmented control in a header that has none elsewhere.
+                 The glyph shows the mode you are IN, and the accent tint
+                 says the same thing (same convention as the file viewer's
+                 preview toggle). Round 2 note: it used to show the mode you
+                 would switch TO — a lone icon has no label to contradict it,
+                 so a reader takes it for the current state. -->
+            <button
+              type="button"
+              class="ghs-view-btn"
+              :aria-pressed="isTreeView"
+              :title="isTreeView ? t('git.history.treeView') : t('git.history.listView')"
+              :aria-label="isTreeView ? t('git.history.treeView') : t('git.history.listView')"
+              :data-view="fileViewMode"
+              @click.stop="toggleFileViewMode"
+            >
+              <FolderTree v-if="isTreeView" :size="14" />
+              <List v-else :size="14" />
+            </button>
             <RefreshButton
               class="drilldown-refresh-btn"
               :loading="filesLoading || filesRefreshing"
@@ -268,7 +266,7 @@
 </template>
 
 <script setup>
-import { ChevronUp, ChevronDown, FileText, List, Network } from 'lucide-vue-next'
+import { ChevronUp, ChevronDown, FileText, List, FolderTree } from 'lucide-vue-next'
 import GitFileTree from './GitFileTree.vue'
 import GitFileRow from './GitFileRow.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -685,6 +683,10 @@ function setFileViewMode(mode) {
   writePanelState('gitFileViewMode', mode)
 }
 
+function toggleFileViewMode() {
+  setFileViewMode(fileViewMode.value === 'tree' ? 'list' : 'tree')
+}
+
 const isTreeView = computed(() => fileViewMode.value === 'tree')
 
 // ─── Manage view (this host only) ───────────────────────────────────────────
@@ -938,20 +940,28 @@ onMounted(async () => {
 }
 
 /* The file-list pane of the in-panel split must NOT reserve the wide-screen
-   window-control corner.
+   window-control corner — but only while the diff pane sits beside it.
 
    `.col-left--chrome .tab-panel .drilldown-header` (css/components.css)
    reserves two control widths on the right of EVERY drilldown header, because
    App.vue overlays the minimise/maximise cluster on the panel's own header.
-   That cluster sits at the RIGHT EDGE of the left column, so on this page it
-   lands over the diff pane's header (`.ghs-diff`) — the file list's header
-   (`.ghs-files`) is one column to the left of it and gets no controls at all.
-   Without this override its buttons stopped ~54dp short of the divider and
-   left a strip of bare header where the eye expects them flush against the
-   edge (reported with a screenshot: the arrow pointed at exactly that gap). */
-.ghs-files > .drilldown-header {
-  padding-right: var(--panel-header-pad-x);
-}
+   That cluster sits at the RIGHT EDGE of the left column:
+     - two panes side by side → the cluster lands over the DIFF pane's
+       header, so the FILE LIST's header is one column to the left of it and
+       needs no reservation. Reserving one left a strip of bare header where
+       the eye expects the buttons flush against the divider.
+     - the list alone on screen (no file picked yet, or a narrow panel) →
+       the cluster lands over the LIST's own header, so the reservation must
+       stay, or the buttons render under the translucent cluster.
+
+   The override therefore lives ONLY inside the split's container query (see
+   the `@container git-history-detail` block below) and not here: outside the
+   query the shared chrome reservation stands.
+
+   Round-2 bug note: an unconditional rule at this point (`.ghs-files >
+   .drilldown-header { padding-right: … }`) cancelled the reservation in the
+   full-bleed states too, and the refresh button rendered under the cluster.
+   Do not re-add one. */
 
 /* Narrow / file mode: exactly one pane visible, the original drill-down. */
 .git-history-detail.show-files .ghs-diff,
@@ -1010,44 +1020,57 @@ onMounted(async () => {
     display: none;
   }
 
+  /* Two panes are side by side here, so the window-control overlay (App.vue
+     `.panel-head`) lands over the DIFF pane's header at the panel's right
+     edge — NOT over the file list's header one column to the left. The list
+     therefore gives back the reservation the shared chrome rule makes on
+     every drilldown header (css/components.css); keeping it left a strip of
+     bare header before the divider (reported with a screenshot).
+
+     Inside this query, exactly and only when the two panes share the panel:
+     the default above keeps the reservation for the full-bleed states (no
+     file picked yet, narrow panel), where the cluster DOES sit over the
+     list's header.
+
+     Specificity: this selector (0,4,0) beats the shared chrome rule's
+     `.col-left--chrome .tab-panel .drilldown-header` (0,3,0), so no
+     `!important` is needed — and it must stay that way. */
+  .git-history-detail.is-project-mode .ghs-files > .drilldown-header {
+    padding-right: var(--panel-header-pad-x);
+  }
+
   .git-history-detail.is-project-mode.no-diff-selected .ghs-files {
     flex: 1 1 auto;
   }
 }
 
-/* Tree / flat view toggle in the file-list header. */
-.ghs-view-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(2 * var(--dp));
-  padding: calc(2 * var(--dp));
-  border-radius: var(--radius-sm, calc(6 * var(--dp)));
-  background: var(--bg-tertiary, #f0f0f0);
-  flex-shrink: 0;
-}
-
+/* Tree / flat view toggle button in the file-list header. One button, the same
+   shape and glyph scale as the refresh button beside it — the header has no
+   segmented controls anywhere else, so a pair of buttons was the odd one out.
+   The glyph shows the mode you are IN. */
 .ghs-view-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
+  flex-shrink: 0;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm, calc(6 * var(--dp)));
+  /* No resting colour/fill difference between the two modes: the glyph IS
+     the state, and it changes on click. Tinting one of them (as an "on"
+     switch) would imply there is an off state — the list is always one or
+     the other. */
   background: transparent;
   color: var(--text-muted, #999);
   cursor: pointer;
+  padding: 0;
   transition: background var(--duration-base), color var(--duration-base);
 }
 
 .ghs-view-btn:hover {
   color: var(--text-primary, #212529);
-}
-
-.ghs-view-btn.active {
-  background: var(--bg-primary, #fff);
-  color: var(--accent-color, #4a90d9);
-  box-shadow: 0 calc(1 * var(--dp)) calc(2 * var(--dp)) rgb(0 0 0 / 12%);
+  background: var(--bg-hover, rgb(0 0 0 / 6%));
 }
 
 .diff-nav {

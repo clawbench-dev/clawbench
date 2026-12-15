@@ -126,19 +126,45 @@ describe('project history split view', () => {
     expect(css).toMatch(/\.is-project-mode\.no-diff-selected \.ghs-files\s*\{[^}]*flex:\s*1 1 auto/)
   })
 
-  it('does not reserve the window-control corner inside the in-panel split', () => {
-    // Regression (reported with a screenshot): the wide-screen window controls
-    // are overlaid at the RIGHT EDGE of the left column, so on the two-pane
-    // history page they land over the DIFF pane's header. The shared rule
-    // (`.col-left--chrome .tab-panel .drilldown-header`) reserves their width
-    // on EVERY drilldown header, which made the file-list header stop ~54dp
-    // short of the divider — the buttons sat away from the edge with a strip
-    // of bare header to their right.
+  it('reserves the window-control corner only while the file list is the whole panel', () => {
+    // Regression, round 2 (reported with a screenshot each time):
+    //  - first report: the shared chrome rule reserves the controls' width on
+    //    EVERY `.drilldown-header`, so in the two-pane layout the file list's
+    //    header stopped ~54dp short of the divider — a strip of bare header.
+    //  - second report: cancelling it unconditionally made the buttons render
+    //    UNDER the translucent cluster when the list is the only pane (no
+    //    file picked yet, or a narrow panel) — the cluster sits over the
+    //    LIST's header in exactly that state.
+    //
+    // So the override must be scoped to the two-pane layout, and that layout
+    // is decided by the container query, not by view state: picking a file
+    // keeps `currentView === 'files'` while two columns are on screen.
     const css = stripComments(src)
-    const rule = css.match(/\.ghs-files\s*>\s*\.drilldown-header\s*\{([^}]*)\}/)
-    expect(rule, 'the file-list header must reclaim its right edge').not.toBeNull()
-    expect(rule![1]).toMatch(/padding-right:\s*var\(--panel-header-pad-x\)/)
-    expect(rule![1], 'no control reservation may survive here').not.toMatch(/52|53/)
+    const queryStart = css.indexOf('@container git-history-detail (min-width:')
+    expect(queryStart, 'the split container query must exist').toBeGreaterThan(-1)
+    const query = css.slice(queryStart)
+
+    const override = query.match(/\.ghs-files\s*>\s*\.drilldown-header\s*\{([^}]*)\}/)
+    expect(
+      override,
+      'the file-list header must reclaim its right edge INSIDE the split query',
+    ).not.toBeNull()
+    expect(override![1]).toMatch(/padding-right:\s*var\(--panel-header-pad-x\)/)
+    expect(override![1], 'no control reservation may survive here').not.toMatch(/52|53/)
+
+    // …and there must be NO unconditional rule outside the query. That was
+    // the actual round-2 regression: a bare `.ghs-files > .drilldown-header`
+    // rule survived outside the query, so in the full-bleed states (no file
+    // picked yet → the diff column is hidden and the list fills the panel,
+    // which is exactly the reported screenshot) it cancelled the shared
+    // reservation and the refresh button rendered UNDER the window-control
+    // cluster. The full-bleed states must inherit the shared reservation
+    // untouched.
+    const before = css.slice(0, queryStart)
+    expect(
+      before,
+      'no unconditional override may cancel the reservation outside the split query',
+    ).not.toMatch(/\.ghs-files\s*>\s*\.drilldown-header\s*\{/)
   })
 
   it('uses the shared draggable divider between the panes', () => {
