@@ -763,8 +763,8 @@ func withSummaryModel(t *testing.T, baseURL string) {
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.AISummary.API.BaseURL = baseURL
-	model.ConfigInstance.AISummary.Format = "openai"
+	model.ConfigInstance.HelperModel.API.BaseURL = baseURL
+	model.ConfigInstance.HelperModel.Format = "openai"
 	// ApplyDefaults normally fills these in; tests that replace the whole
 	// ConfigInstance must mirror the production defaults or the artifact chain
 	// silently skips the proofread step.

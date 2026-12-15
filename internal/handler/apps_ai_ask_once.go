@@ -11,7 +11,7 @@ import (
 
 // askOnce 做一次不带上下文的模型调用。
 //
-// 走的是 /btw 用的同一个摘要模型（`ai_summary`），理由：它是用户显式选定的
+// 走的是 /btw 用的同一个摘要模型（`helper_model`），理由：它是用户显式选定的
 // "用来总结和回答的那一个"，而 agent 后端那套围绕会话运行态，绕不开会话。
 // 摘要模型缺失时直接报错——不能悄悄退回到某个 agent，那样调用方拿到的是
 // "成功但有副作用"的结果，比失败更难查。
@@ -19,7 +19,7 @@ func askOnce(ctx context.Context, prompt string) (string, error) {
 	if service.ConfigSummaryModelMissing() {
 		return "", service.ErrSummaryModelNotConfigured
 	}
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
 		return "", service.ErrSummaryModelNotConfigured
 	}
@@ -38,7 +38,7 @@ func askOnceStream(ctx context.Context, prompt string, onDelta func(string) erro
 	if service.ConfigSummaryModelMissing() {
 		return "", false, "", service.ErrSummaryModelNotConfigured
 	}
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
 		return "", false, "", service.ErrSummaryModelNotConfigured
 	}

@@ -212,7 +212,7 @@ type Config struct {
 		// AutoRenameEnabled replaces a session's local title with an AI summary
 		// of its user messages, at the same moment the local title is written
 		// (first message, or first message after a fork/continue). Falls back to
-		// the local title when the shared ai_summary model is unconfigured or
+		// the local title when the shared helper_model model is unconfigured or
 		// the call fails — which is why it can default ON: without the model it
 		// is simply inert. (default: true)
 		AutoRenameEnabled bool `yaml:"auto_rename_enabled"`
@@ -289,8 +289,8 @@ type Config struct {
 		Minimax           TTSMinimaxConfig `yaml:"minimax"`             // MiniMax speech synthesis configuration (only used when engine: "minimax")
 	} `yaml:"tts"`
 	STT         STTConfig         `yaml:"stt"`          // Speech-to-text (voice input) configuration
-	AISummary   AISummaryConfig   `yaml:"ai_summary"`   // Shared AI model configuration (TTS summary + next-step recommendation)
-	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses AISummary for "api")
+	HelperModel HelperModelConfig `yaml:"helper_model"` // 通用辅助模型：所有"小模型干的活"的兜底（每个场景可单独配，见 tasks）
+	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses HelperModel for "api")
 	Meeting     MeetingConfig     `yaml:"meeting"`      // AI 听记 / meeting minutes defaults and output limits
 	Live        LiveConfig        `yaml:"live"`         // Meeting TCP relay (embedded TURN) settings
 	PortForward PortForwardConfig `yaml:"port_forward"` // SSH tunnel server + port forwarding configuration
@@ -1054,10 +1054,13 @@ type WebhookConfig struct {
 	RetryCount     int    `yaml:"retry_count"`     // Retries after a network error or 5xx; 0 = none
 }
 
-// AISummaryConfig holds the shared AI model configuration used by both the
-// voice/TTS summarizer (when summarize.tts_backend is "api") and the
-// next-step recommendation feature (chat.recommend_enabled).
-type AISummaryConfig struct {
+// HelperModelConfig is 通用辅助模型 — the model every "little job" falls back to.
+//
+// It used to be called ai_summary (「摘要模型」) and was read by the TTS
+// summarizer and next-step recommendation only. It now backs every scene (titles,
+// suggestions, translations, meeting minutes, voice enhancement…), each of which
+// may name its own model; whatever a scene does not name, this one answers.
+type HelperModelConfig struct {
 	// ProviderID binds the summary model to a providers row. This is the only
 	// supported way to configure it: the endpoint, key and wire format all come
 	// from that row, so rotating a key happens once for every feature that uses
@@ -1070,13 +1073,19 @@ type AISummaryConfig struct {
 	// settings UI never writes them.
 	Format string    `yaml:"format,omitempty"` // "openai" / "anthropic" ("" = detect from base_url)
 	API    APIConfig `yaml:"api,omitempty"`    // API endpoint + key
+
+	// Tasks is 每个场景各自用哪个模型, keyed by task id (see summary_task.go).
+	//
+	// 放在这里而不是另起一个顶层的块：这些是「通用辅助模型的例外」，读配置的
+	// 时候一眼能看出它们在谁下面。没写的场景就用上面那两行（通用辅助模型）。
+	Tasks map[SummaryTask]SummaryTaskConfig `yaml:"tasks,omitempty"`
 }
 
 // SummarizeConfig holds configuration for voice/TTS reading summaries.
 // It only selects the summary type; the detailed model/API configuration
-// lives in AISummaryConfig (shared with next-step recommendation).
+// lives in HelperModelConfig (shared with next-step recommendation).
 type SummarizeConfig struct {
-	TTSBackend string `yaml:"tts_backend"` // Voice/TTS summarization type: "" (disabled), "simple" (extract conclusion), "api" (LLM via AISummaryConfig), "auto" (route by content)
+	TTSBackend string `yaml:"tts_backend"` // Voice/TTS summarization type: "" (disabled), "simple" (extract conclusion), "api" (LLM via HelperModelConfig), "auto" (route by content)
 	// AutoJunkRatio is the stripped-rune ratio at/above which the "auto"
 	// backend routes a message to the LLM instead of speaking the cleaned text.
 	// See internal/summarize.AutoJunkRatio. Default 0.5.
@@ -1101,7 +1110,7 @@ const (
 // MeetingConfig holds the defaults and output limits for AI meeting notes.
 //
 // It deliberately has NO model or endpoint fields: meeting minutes reuse the
-// shared AISummaryConfig, so rotating a provider key happens once for every
+// shared HelperModelConfig, so rotating a provider key happens once for every
 // feature that summarizes text. Adding a meeting-specific model here would
 // create a second source of truth for the same credential.
 type MeetingConfig struct {
@@ -1205,7 +1214,7 @@ type KBConfig struct {
 
 // OpenAITTSConfig holds configuration for the OpenAI-compatible TTS engine.
 //
-// This engine carries its own endpoint and credential — reusing ai_summary.api
+// This engine carries its own endpoint and credential — reusing helper_model.api
 // would force the speech endpoint and the summarization endpoint to be the
 // same service, which they need not be.
 //

@@ -94,6 +94,8 @@ import {
   UserRound,
   Fingerprint,
   MonitorSmartphone,
+  Sparkles,
+  Wrench,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -179,6 +181,9 @@ const groupDefs = [
       { id: 'agents', icon: Bot },
       { id: 'skills', icon: Wand2 },
       { id: 'mcp', icon: Plug },
+      // 辅助模型：给"小模型干的活"选模型（通用辅助模型 + 10 个场景）。
+      // 放在智能体这一组，因为它配的是"谁来做这些活"，和智能体、技能同类。
+      { id: 'helperModel', icon: Sparkles },
     ],
   },
   {
@@ -219,6 +224,9 @@ const groupDefs = [
     id: 'system',
     items: [
       { id: 'client', icon: MonitorSmartphone },
+      // 工具：截图 + 翻译。截图从「客户端」搬来了（客户端管的是这个应用自身
+      // 的行为，截图是工具）；翻译本来就没有自己的页面。
+      { id: 'tools', icon: Wrench },
       { id: 'debug', icon: Bug },
       { id: 'security', icon: Shield },
       { id: 'about', icon: Info },

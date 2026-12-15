@@ -17,14 +17,14 @@ import (
 )
 
 func TestNewAISummarizer_EmptyBaseURL(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{})
+	s := NewAISummarizer(model.HelperModelConfig{})
 	if s != nil {
 		t.Fatalf("expected nil summarizer for empty base_url, got %T", s)
 	}
 }
 
 func TestNewAISummarizer_FormatOpenAI(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{
+	s := NewAISummarizer(model.HelperModelConfig{
 		Format: "openai",
 		Model:  "gpt-4o-mini",
 		API:    model.APIConfig{BaseURL: "https://api.openai.com/v1/chat/completions", Key: "k"},
@@ -35,7 +35,7 @@ func TestNewAISummarizer_FormatOpenAI(t *testing.T) {
 }
 
 func TestNewAISummarizer_FormatAnthropic(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{
+	s := NewAISummarizer(model.HelperModelConfig{
 		Format: "anthropic",
 		Model:  "claude-3-haiku",
 		API:    model.APIConfig{BaseURL: "https://api.anthropic.com/v1/messages", Key: "k"},
@@ -67,7 +67,7 @@ func TestNewAISummarizer_UsesProviderDefaultModel(t *testing.T) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	s := NewAISummarizer(model.AISummaryConfig{ProviderID: &pid})
+	s := NewAISummarizer(model.HelperModelConfig{ProviderID: &pid})
 	require.NotNil(t, s)
 	_, err := s.Summarize(context.Background(), "短文本", "zh")
 	require.NoError(t, err)
@@ -76,14 +76,14 @@ func TestNewAISummarizer_UsesProviderDefaultModel(t *testing.T) {
 
 func TestNewAISummarizer_AutoDetectFromURL(t *testing.T) {
 	// Empty format + anthropic URL → AnthropicSummarizer
-	s := NewAISummarizer(model.AISummaryConfig{
+	s := NewAISummarizer(model.HelperModelConfig{
 		API: model.APIConfig{BaseURL: "https://api.anthropic.com/v1/messages"},
 	})
 	if _, ok := s.(*AnthropicSummarizer); !ok {
 		t.Fatalf("expected AnthropicSummarizer from URL auto-detect, got %T", s)
 	}
 	// Empty format + openai URL → OpenAISummarizer
-	s2 := NewAISummarizer(model.AISummaryConfig{
+	s2 := NewAISummarizer(model.HelperModelConfig{
 		API: model.APIConfig{BaseURL: "https://api.openai.com/v1/chat/completions"},
 	})
 	if _, ok := s2.(*OpenAISummarizer); !ok {

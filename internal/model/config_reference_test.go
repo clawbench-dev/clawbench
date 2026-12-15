@@ -36,8 +36,8 @@ var configReferenceExempt = map[string]string{
 	"dingtalk.enabled": "derived from push_mode on every load, never hand-written",
 	"feishu.enabled":   "derived from push_mode on every load, never hand-written",
 
-	"ai_summary.api.":   "legacy hand-written endpoint, superseded by provider_id + model",
-	"ai_summary.format": "legacy hand-written field, the settings page never writes it",
+	"helper_model.api.":   "legacy hand-written endpoint, superseded by provider_id + model",
+	"helper_model.format": "legacy hand-written field, the settings page never writes it",
 
 	"rag.ollama_base_url": "legacy key, migrated into rag.base_url on load",
 	"rag.ollama_model":    "legacy key, migrated into rag.model on load",

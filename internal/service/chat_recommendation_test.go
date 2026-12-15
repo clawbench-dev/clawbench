@@ -18,7 +18,7 @@ import (
 // --- triggerChatRecommendation error paths ---
 
 func TestTriggerChatRecommendation_RecommendError(t *testing.T) {
-	// AISummary server returns 500 → RecommendNextStep errors → no event.
+	// HelperModel server returns 500 → RecommendNextStep errors → no event.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
@@ -29,8 +29,8 @@ func TestTriggerChatRecommendation_RecommendError(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.AISummary.API.BaseURL = srv.URL
-	model.ConfigInstance.AISummary.Format = "openai"
+	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
+	model.ConfigInstance.HelperModel.Format = "openai"
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "conclusion"}}
 	triggerChatRecommendation(context.Background(), "sess-rec-err", "/test", 21, blocks)
@@ -47,7 +47,7 @@ func TestTriggerChatRecommendation_CancelledContextShortCircuits(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.AISummary.API.BaseURL = "https://example.com"
+	model.ConfigInstance.HelperModel.API.BaseURL = "https://example.com"
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // session cancelled before the goroutine body runs
@@ -72,8 +72,8 @@ func TestTriggerChatRecommendation_NilManager(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.AISummary.API.BaseURL = srv.URL
-	model.ConfigInstance.AISummary.Format = "openai"
+	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
+	model.ConfigInstance.HelperModel.Format = "openai"
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "conclusion"}}
 	assert.NotPanics(t, func() {

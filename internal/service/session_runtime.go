@@ -1159,7 +1159,7 @@ func parseMessageBlocks(content string) ([]model.ContentBlock, error) {
 }
 
 // triggerChatRecommendation generates a next-step recommendation (推荐回复) after
-// an assistant reply completes, using the shared ai_summary LLM config. Emits a
+// an assistant reply completes, using the shared helper_model LLM config. Emits a
 // chat_recommendation WS event when a recommendation is produced.
 //
 // ctx comes from the caller: triggerPostTurnRecommendation hands over a context
@@ -1183,7 +1183,7 @@ func triggerChatRecommendation(ctx context.Context, sessionID, projectPath strin
 	if !model.ConfigInstance.Chat.RecommendEnabled {
 		return
 	}
-	if !model.ConfigInstance.AISummary.SummaryConfigured() {
+	if !model.HelperModelConfiguredFor(model.SummaryTaskNextStep) {
 		return
 	}
 	conclusion := AssistantConclusion(sessionID, blocks)
@@ -1191,7 +1191,7 @@ func triggerChatRecommendation(ctx context.Context, sessionID, projectPath strin
 		return
 	}
 
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskNextStep))
 	if summarizer == nil {
 		return
 	}

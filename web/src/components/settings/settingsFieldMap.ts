@@ -128,7 +128,7 @@ export interface ItemSpec {
   labelKey: string
   descriptionKey?: string
   key: string
-  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'summaryModel'
+  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'helperTask'
   source: 'server' | 'local'
   needsRestart?: boolean
   options?: { labelKey: string; value: unknown; modelName?: string; groupKey?: string; badgeKey?: string }[]
@@ -371,7 +371,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // with the rows above: the renderer groups cards by *runs* of the same
     // sectionHeader, so any row with a different header inserted here splits
     // this row into a second, one-row 推荐回复 card.
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', disableUnless: { key: 'chat.recommend_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.recommendSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneNextStep', descriptionKey: 'settings.items.helperSceneNextStepDesc', key: 'helperTask:next_step', type: 'helperTask', source: 'local', disableUnless: { key: 'chat.recommend_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.recommendSectionHeader' } },
     // Group chat: the cap on how many times the agents may speak to each other
     // before the floor returns to the user. A global server setting (same value
     // on every device). The user nickname now lives in the 身份 category — it
@@ -409,7 +409,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.chatAutoContinueMaxRetries', descriptionKey: 'settings.items.chatAutoContinueMaxRetriesDesc', key: 'chat.auto_continue_max_retries', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.auto_continue_enabled', value: true }, sectionHeader: 'settings.items.autoContinueSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatRestartResumeWindow', descriptionKey: 'settings.items.chatRestartResumeWindowDesc', key: 'chat.restart_resume_window_minutes', type: 'number', source: 'server', min: 0, disableUnless: { key: 'chat.auto_continue_enabled', value: true }, sectionHeader: 'settings.items.autoContinueSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatAutoRenameEnabled', descriptionKey: 'settings.items.chatAutoRenameEnabledDesc', key: 'chat.auto_rename_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.autoRenameSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', disableUnless: { key: 'chat.auto_rename_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.autoRenameSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneSessionTitle', descriptionKey: 'settings.items.helperSceneSessionTitleDesc', key: 'helperTask:session_title', type: 'helperTask', source: 'local', disableUnless: { key: 'chat.auto_rename_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.autoRenameSectionHeader' } },
     // 删除会话：删除是软删除，到期后由后台物理清理。和「归档」分开——归档永久保留、
     // 删除会在保留期后消失，两件事不该挤在同一个标题下。
     { type: 'item', spec: { labelKey: 'settings.items.destroyAcpSession', descriptionKey: 'settings.items.destroyAcpSessionDesc', key: 'session.delete_acp_on_destroy', type: 'switch', source: 'server', sectionHeader: 'settings.items.destroySessionSectionHeader' } },
@@ -501,7 +501,19 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   providers: [
     // Model-provider list (endpoint + credential). Same shape as the MCP
     // section: the card body is ProviderSetting; this entry only opens it.
-    { type: 'item', spec: { labelKey: 'settings.items.providerSection', descriptionKey: 'settings.items.providerDesc', key: 'providersCard', type: 'info', source: 'server', sectionHeader: 'settings.items.providerSection', cardBody: { load: () => import('./ProviderSetting.vue'), descriptionKey: 'settings.items.providerDesc' } } },
+    { type: 'item', spec: { labelKey: 'settings.items.providerSection', descriptionKey: 'settings.items.providerDesc', key: 'providersCard', type: 'info', source: 'server', sectionHeader: 'settings.items.providerSection', cardBody: { load: () => import('./ProviderSetting.vue'), descriptionKey: 'settings.items.providerDesc', emits: ['navigate'] } } },
+  ],
+  // 辅助模型：通用辅助模型 + 每个场景各自的模型。整块是一个自定义卡片
+  // （HelperModelSetting），因为每一行都要一个"选模型"的按钮，
+  // 通用设置行渲染器表达不了。
+  helperModel: [
+    { type: 'item', spec: { labelKey: 'settings.items.helperModelSection', descriptionKey: 'settings.items.helperModelDesc', key: 'helperModelCard', type: 'info', source: 'server', sectionHeader: 'settings.items.helperModelSection', cardBody: { load: () => import('./HelperModelSetting.vue'), descriptionKey: 'settings.items.helperModelDesc' } } },
+  ],
+  // 工具：截图 + 翻译。都不属于「功能编排」里的某个开关，也不属于客户端
+  // 自身的行为，所以自己一页。
+  tools: [
+    { type: 'item', spec: { labelKey: 'settings.items.toolsScreenshotSection', descriptionKey: 'settings.items.toolsScreenshotDesc', key: 'toolsScreenshot', type: 'info', source: 'local', sectionHeader: 'settings.items.toolsScreenshotSection', cardBody: { load: () => import('./ToolsScreenshotSetting.vue'), descriptionKey: 'settings.items.toolsScreenshotDesc' } } },
+    { type: 'item', spec: { labelKey: 'settings.items.toolsTranslateSection', descriptionKey: 'settings.items.toolsTranslateDesc', key: 'toolsTranslate', type: 'info', source: 'local', sectionHeader: 'settings.items.toolsTranslateSection', cardBody: { load: () => import('./ToolsTranslateSetting.vue'), descriptionKey: 'settings.items.toolsTranslateDesc' } } },
   ],
   // Share center. The global switch (`share.enabled`) is a Dock feature switch:
   // turning it off revokes every link already handed out, which is far more
@@ -634,8 +646,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // The switch releases the GLOBAL key only. The manual 立即截图 action stays
     // usable — turning it off is how a user stops the app from owning F1
     // without losing the screenshot tool.
-    { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkeyEnabled', descriptionKey: 'settings.items.screenshotHotkeyEnabledDesc', key: 'screenshotHotkeyEnabled', type: 'switch', source: 'local', appOnly: true, hideInAndroidApp: true, defaultValue: true, sectionHeader: 'settings.items.desktopSystemSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.screenshotHotkey', descriptionKey: 'settings.items.screenshotHotkeyDesc', key: 'screenshotHotkey', type: 'shortcut', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
   ],
   // Usage meter: its own category, side by side with 推送通知 rather than
@@ -745,7 +755,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
       { labelKey: 'settings.items.summarizeApi', value: 'api' },
       { labelKey: 'settings.items.summarizeAuto', value: 'auto' },
     ]} },
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.voiceSummarySection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneTtsSummary', descriptionKey: 'settings.items.helperSceneTtsSummaryDesc', key: 'helperTask:tts_summary', type: 'helperTask', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.voiceSummarySection' } },
     // Same header as the two rows above: the cards are grouped by consecutive
     // sectionHeader, so leaving this one header-less would drop it into the
     // trailing "其他" card and split the summary settings in two.

@@ -158,6 +158,8 @@ import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Loader2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { apiPost, apiPut } from '@/utils/api'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
 import { appLog } from '@/utils/appLog'
 import { deploymentLabel } from '@/utils/providerDeployments'
 import type { BackendInfo } from '@/composables/useBackendCatalog'
@@ -182,9 +184,10 @@ const props = defineProps<{
 
 /** `saved` carries the row's id so the parent can offer to bind the backend's
  *  agents to it; `apply` asks for that same flow explicitly. */
-const emit = defineEmits<{ close: []; saved: [id: number]; apply: [id: number] }>()
+const emit = defineEmits<{ close: []; saved: [id: number]; apply: [id: number]; navigate: [categoryId: string] }>()
 
 const { t } = useI18n()
+const { serverConfig } = useSettingsConfig()
 
 /** Which of the two bodies is showing. `pick` is create-only: editing an
  *  existing row already knows its backend. */
@@ -357,6 +360,10 @@ async function save() {
       ? await apiPut<ProviderRow>(`/api/providers/${props.provider.id}`, payload)
       : await apiPost<ProviderRow>('/api/providers', payload)
     emit('saved', row.id)
+    // 刚配好一个提供商（或改了它）：通用辅助模型还空着就提醒一次。
+    // 「去配置」要把用户送到辅助模型那一页 —— 不能接成 emit('close')（那只
+    // 关掉这个对话框，点完什么都不会发生）。
+    maybeRemindHelperModel(serverConfig, t, () => emit('navigate', 'helperModel'))
   } catch (err) {
     // Keep the dialog open with the typed values so they can be corrected.
     error.value = err instanceof Error && err.message ? err.message : String(err)

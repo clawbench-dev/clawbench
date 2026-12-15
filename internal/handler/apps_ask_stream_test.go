@@ -18,13 +18,13 @@ import (
 
 func configureSummary(t *testing.T, baseURL string) {
 	t.Helper()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
 		API:    model.APIConfig{BaseURL: baseURL, Key: "test-key"},
 		Format: "openai",
 		Model:  "test-model",
 	}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 }
 
 type sseFrame struct {
@@ -151,9 +151,9 @@ func TestServeAppAsk_NonStreamingUnchanged(t *testing.T) {
 // 流已经开始后才发现没配模型：状态码已经发出去了，只能把原因放进 error 帧。
 func TestServeAppAskStream_MissingModelIsErrorFrame(t *testing.T) {
 	beginAskFixture(t)
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	beginAskFixture(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

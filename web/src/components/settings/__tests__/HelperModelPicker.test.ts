@@ -26,7 +26,7 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastShow }),
 }))
 
-import SummaryModelPicker from '@/components/settings/SummaryModelPicker.vue'
+import SummaryModelPicker from '@/components/settings/HelperModelPicker.vue'
 
 const i18n = createI18n({
   legacy: false,
@@ -43,6 +43,8 @@ const i18n = createI18n({
           summaryModelProviderNoEndpoint: '该提供商没有 API 端点（仅注入密钥），不能用于摘要。',
           summaryModelProbeFailed: '未能获取模型清单（{reason}），可直接输入模型 ID。',
           summaryModelUse: '使用',
+          helperModelFollowGeneral: '跟随通用辅助模型',
+          helperModelPickScene: '用哪个模型',
           providerModelsLoading: '正在获取模型…',
           providerModelsNoMatch: '没有匹配的模型',
           providerModelsCustom: '输入模型 id 后回车添加',
@@ -76,10 +78,10 @@ function mountPicker() {
   })
 }
 
-describe('SummaryModelPicker', () => {
+describe('HelperModelPicker', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockServerConfig.value = { ai_summary: { provider_id: 1, model: '' } }
+    mockServerConfig.value = { helper_model: { provider_id: 1, model: '' } }
     mockPatch.mockResolvedValue({})
   })
 
@@ -111,7 +113,7 @@ describe('SummaryModelPicker', () => {
     expect(rows).toEqual(['MiniMax-M2.7'])
   })
 
-  it('saves the provider/model pair when a row is picked', async () => {
+  it('reports the provider/model pair when a row is picked', async () => {
     routeGet({
       '/api/providers': { providers: [{ id: 3, name: 'MiniMax', protocol: 'anthropic', baseUrl: 'https://gw.example/v1', models: ['m1'] }] },
     })
@@ -122,10 +124,10 @@ describe('SummaryModelPicker', () => {
     await wrapper.find('.summary-row').trigger('click')
     await flushPromises()
 
-    expect(mockPatch).toHaveBeenCalledWith('/api/config', {
-      ai_summary: { provider_id: 3, model: 'm1' },
-    })
-    expect(mockLoadConfig).toHaveBeenCalled()
+    // The picker only reports the choice: the caller owns the PATCH, because the
+    // general model and a scene's model are written to different config paths
+    // (helper_model vs helper_model.tasks.<scene>).
+    expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: 3, model: 'm1' }])
     expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
   })
 
@@ -156,13 +158,11 @@ describe('SummaryModelPicker', () => {
     await wrapper.find('.summary-manual-use').trigger('click')
     await flushPromises()
 
-    expect(mockPatch).toHaveBeenCalledWith('/api/config', {
-      ai_summary: { provider_id: 1, model: 'MiniMax-M2.7' },
-    })
+    expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: 1, model: 'MiniMax-M2.7' }])
   })
 
   it('keeps the saved model visible even when the provider no longer lists it', async () => {
-    mockServerConfig.value = { ai_summary: { provider_id: 1, model: 'legacy-model' } }
+    mockServerConfig.value = { helper_model: { provider_id: 1, model: 'legacy-model' } }
     routeGet({
       '/api/providers': { providers: [{ id: 1, name: 'AI Summary', protocol: 'anthropic', baseUrl: 'https://gw.example/v1', models: [] }] },
       '/api/providers/1/models': { models: [] },
@@ -176,23 +176,37 @@ describe('SummaryModelPicker', () => {
     expect(active.text()).toContain('legacy-model')
   })
 
-  it('stays open and reports the reason when the save is rejected', async () => {
+  // 场景模式：当前选中项取 helper_model.tasks.<scene>，并且第一行是「跟随通用
+  // 辅助模型」——点它就会让这个场景回到跟随通用。
+  it('offers to follow the general model, and reads the scene\'s own choice', async () => {
+    mockServerConfig.value = {
+      helper_model: {
+        provider_id: 1,
+        model: 'general',
+        tasks: { session_title: { provider_id: 3, model: 'm1' } },
+      },
+    }
     routeGet({
       '/api/providers': { providers: [{ id: 3, name: 'MiniMax', protocol: 'anthropic', baseUrl: 'https://gw.example/v1', models: ['m1'] }] },
     })
-    mockPatch.mockRejectedValue(new Error('ai_summary.model: "m1" is not in the model list'))
 
-    const wrapper = mountPicker()
+    const wrapper = mount(SummaryModelPicker, {
+      props: { open: true, scene: 'session_title', sceneLabel: '会话标题' },
+      global: {
+        plugins: [i18n],
+        stubs: { BottomSheet: { props: ['open'], template: '<div v-if="open"><slot name="header" /><slot /></div>' } },
+      },
+    })
     await flushPromises()
 
-    await wrapper.find('.summary-row').trigger('click')
-    await flushPromises()
+    expect(wrapper.text()).toContain('跟随通用辅助模型')
+    // 场景自己的那一条是选中状态，不是通用的那一条。
+    const active = wrapper.find('.summary-row--active')
+    expect(active.text()).toContain('m1')
 
-    expect(mockToastShow).toHaveBeenCalledWith(
-      expect.stringContaining('not in the model list'),
-      expect.objectContaining({ type: 'error' }),
-    )
-    expect(wrapper.emitted('update:open')).toBeUndefined()
+    await wrapper.find('[data-action="follow-general"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: null, model: '' }])
   })
 
   it('says so when no provider can back the summary at all', async () => {
@@ -232,9 +246,7 @@ describe('SummaryModelPicker', () => {
 
     await rows[0].trigger('click')
     await flushPromises()
-    expect(mockPatch).toHaveBeenCalledWith('/api/config', {
-      ai_summary: { provider_id: 6, model: 'gpt-4o-mini' },
-    })
+    expect(wrapper.emitted('picked')?.[0]).toEqual([{ providerId: 6, model: 'gpt-4o-mini' }])
   })
 
   it('reuses a resolved list instead of probing the endpoint again on every open', async () => {

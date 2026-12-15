@@ -5,7 +5,7 @@
   <BottomSheet :open="open" auto @close="close">
     <template #header>
       <Sparkles :size="16" class="bs-header-icon" />
-      <span class="bs-header-title">{{ t('settings.items.summaryModelTitle') }}</span>
+      <span class="bs-header-title">{{ sceneLabel ? `${sceneLabel} · ${t('settings.items.helperModelPickScene')}` : t('settings.items.summaryModelTitle') }}</span>
     </template>
 
     <div class="summary-picker">
@@ -24,6 +24,18 @@
       </div>
 
       <div v-else class="summary-list">
+        <!-- 场景专用：清掉这个场景自己的配置，回到跟随通用辅助模型。-->
+        <button
+          v-if="scene"
+          type="button"
+          class="summary-row summary-row--follow"
+          :class="{ 'summary-row--active': !currentProviderId }"
+          data-action="follow-general"
+          @click="followGeneral"
+        >
+          <span class="summary-row-model">{{ t('settings.items.helperModelFollowGeneral') }}</span>
+          <Check v-if="!currentProviderId" :size="16" class="summary-row-check" />
+        </button>
         <div
           v-for="group in groups"
           :key="group.provider.id"
@@ -99,14 +111,24 @@ import { Check, Sparkles } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
-import { apiGet, apiPatch } from '@/utils/api'
+import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
 import { rememberProviderNames } from '@/utils/providerNames'
 
-const props = defineProps<{ open: boolean }>()
-const emit = defineEmits<{ 'update:open': [value: boolean] }>()
+const props = defineProps<{
+  open: boolean
+  /** null = 通用辅助模型；字符串 = 某个场景的 id（helper_model.tasks.<id>）。*/
+  scene?: string | null
+  /** 场景的中文名，显示在标题里（"会议纪要 · 用哪个模型"）。*/
+  sceneLabel?: string
+}>()
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  /** 选好了：providerId 为 null 表示「跟随通用辅助模型」。*/
+  picked: [payload: { providerId: number | null; model: string }]
+}>()
 
 interface ProviderRow {
   id: number
@@ -120,7 +142,7 @@ interface ProviderRow {
 }
 
 const { t } = useI18n()
-const { serverConfig, loadConfig } = useSettingsConfig()
+const { serverConfig } = useSettingsConfig()
 const toast = useToast()
 
 const query = ref('')
@@ -156,12 +178,22 @@ const PROBE_CONCURRENCY = 3
  *  current one (it would overwrite the list and clear the spinner early). */
 let loadGeneration = 0
 
+/** 当前场景自己的配置（scene 为 null 时就是通用辅助模型那一条）。*/
+function sceneConfig(): { provider_id?: number; model?: string } | undefined {
+  const cfg = serverConfig.value.helper_model as
+    | { provider_id?: number; model?: string; tasks?: Record<string, { provider_id?: number; model?: string }> }
+    | undefined
+  if (!cfg) return undefined
+  if (props.scene) return cfg.tasks?.[props.scene]
+  return cfg
+}
+
 const currentProviderId = computed<number | null>(() => {
-  const raw = (serverConfig.value.ai_summary as { provider_id?: number } | undefined)?.provider_id
+  const raw = sceneConfig()?.provider_id
   return typeof raw === 'number' && raw > 0 ? raw : null
 })
 const currentModel = computed<string>(() => {
-  const raw = (serverConfig.value.ai_summary as { model?: string } | undefined)?.model
+  const raw = sceneConfig()?.model
   return typeof raw === 'string' ? raw : ''
 })
 
@@ -189,7 +221,7 @@ async function load() {
     rememberProviderNames(providers.value)
   } catch (err) {
     if (generation !== loadGeneration) return
-    appLog.w('SummaryModelPicker', 'load providers failed', err)
+    appLog.w('HelperModelPicker', 'load providers failed', err)
     providers.value = []
   } finally {
     if (generation === loadGeneration) loading.value = false
@@ -245,7 +277,7 @@ async function resolveOne(p: ProviderRow, generation: number) {
     if (data.error) probeErrors.value = { ...probeErrors.value, [p.id]: clipError(data.error) }
   } catch (err) {
     if (generation !== loadGeneration) return
-    appLog.w('SummaryModelPicker', 'resolve provider models failed', err)
+    appLog.w('HelperModelPicker', 'resolve provider models failed', err)
     probeErrors.value = {
       ...probeErrors.value,
       [p.id]: clipError(err instanceof Error ? err.message : String(err)),
@@ -321,17 +353,22 @@ async function choose(providerId: number, model: string) {
   const provider = providers.value.find((p) => p.id === providerId)
   if (!provider || !hasEndpoint(provider)) return
   try {
-    // One PATCH for the pair: validating them separately would reject the
-    // provider change while the old model is still attached.
-    await apiPatch('/api/config', { ai_summary: { provider_id: providerId, model } })
-    await loadConfig()
+    // The caller owns the PATCH: the general model and a scene's model are
+    // written to different config paths (helper_model vs
+    // helper_model.tasks.<id>), so the picker reports the choice and lets
+    // HelperModelSetting./SettingsCategory write it.
+    emit('picked', { providerId, model })
     close()
   } catch (err) {
-    appLog.w('SummaryModelPicker', 'save summary model failed', err)
-    // Stay open on rejection: the server refuses a model outside a curated
-    // list, and closing would leave the user with no way to correct it.
+    appLog.w('HelperModelPicker', 'save summary model failed', err)
     toast.show(err instanceof Error ? err.message : String(err), { type: 'error', icon: 'error' })
   }
+}
+
+/** 场景回到「跟随通用辅助模型」：providerId 传 null，由调用方清掉这个场景的配置。*/
+function followGeneral() {
+  emit('picked', { providerId: null, model: '' })
+  close()
 }
 
 function close() {

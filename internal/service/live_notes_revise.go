@@ -219,7 +219,7 @@ func ReviseLiveNotesTranscript(
 	if strings.TrimSpace(transcript) == "" {
 		return "", ErrLiveNotesEmpty
 	}
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMeetingProofread))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}

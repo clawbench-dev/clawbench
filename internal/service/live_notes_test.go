@@ -541,13 +541,13 @@ func strconvQuote(s string) string {
 	return b.String()
 }
 
-func withAISummary(t *testing.T, baseURL string) {
+func withHelperModel(t *testing.T, baseURL string) {
 	t.Helper()
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.AISummary.API.BaseURL = baseURL
-	model.ConfigInstance.AISummary.Format = "openai"
+	model.ConfigInstance.HelperModel.API.BaseURL = baseURL
+	model.ConfigInstance.HelperModel.Format = "openai"
 }
 
 func TestGenerateLiveNotesMinutes_EmptyTranscript(t *testing.T) {
@@ -556,7 +556,7 @@ func TestGenerateLiveNotesMinutes_EmptyTranscript(t *testing.T) {
 }
 
 func TestGenerateLiveNotesMinutes_NoSummaryModel(t *testing.T) {
-	withAISummary(t, "")
+	withHelperModel(t, "")
 
 	_, err := GenerateLiveNotesMinutes(context.Background(), "标题", "[00:00] 我：内容", "", LiveNotesSpeaker{})
 	assert.ErrorIs(t, err, ErrSummaryModelNotConfigured)
@@ -564,7 +564,7 @@ func TestGenerateLiveNotesMinutes_NoSummaryModel(t *testing.T) {
 
 func TestGenerateLiveNotesMinutes_SingleChunk(t *testing.T) {
 	srv := aiSummaryServer(t, "## 概要\n\n发布计划已确认。")
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := GenerateLiveNotesMinutes(context.Background(), "季度会", "[00:00] 我：先确认时间", "", LiveNotesSpeaker{})
 	require.NoError(t, err)
@@ -590,7 +590,7 @@ func captureSummaryBodies(t *testing.T, replies ...string) func() []string {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":` + strconvQuote(replies[idx]) + `}}]}`))
 	}))
 	t.Cleanup(srv.Close)
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 	return func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -732,7 +732,7 @@ func TestGenerateLiveNotesMinutes_LongMeetingIsMapReduced(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":` + strconvQuote(reply) + `}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := GenerateLiveNotesMinutes(context.Background(), "", BuildLiveNotesTranscript(segments), "", LiveNotesSpeaker{})
 	require.NoError(t, err)
@@ -774,7 +774,7 @@ func TestGenerateLiveNotesMinutes_ProviderError(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := GenerateLiveNotesMinutes(context.Background(), "", "[00:00] 我：内容", "", LiveNotesSpeaker{})
 	require.Error(t, err)
@@ -804,7 +804,7 @@ func TestReviseLiveNotesTranscript_UsesProjectContextAndKeepsTheTimeline(t *test
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"科劳本奇 => ClawBench\na c p => ACP"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		ProjectPath: project,
@@ -845,7 +845,7 @@ func TestReviseLiveNotesTranscript_PromptCoversNamesAndAddress(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"NO_CHANGES"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		Segments: []LiveNoteSegment{seg(1, "mic", "我", 1_000, "好")},
@@ -935,7 +935,7 @@ func TestReviseLiveNotesTranscript_InjectsTheInitiator(t *testing.T) {
 				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"NO_CHANGES"}}]}`))
 			}))
 			defer srv.Close()
-			withAISummary(t, srv.URL)
+			withHelperModel(t, srv.URL)
 
 			_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 				Segments: []LiveNoteSegment{seg(1, "mic", "我", 1_000, "好")},
@@ -984,7 +984,7 @@ func TestReviseLiveNotesTranscript_EmptyTranscript(t *testing.T) {
 }
 
 func TestReviseLiveNotesTranscript_NoSummaryModel(t *testing.T) {
-	withAISummary(t, "")
+	withHelperModel(t, "")
 	_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		Segments: []LiveNoteSegment{seg(1, "mic", "我", 1_000, "内容")},
 	})
@@ -1994,7 +1994,7 @@ func TestLiveNoteArtifactFlags_EmptyPathProbesNothing(t *testing.T) {
 
 func TestGenerateLiveNotesTitle_NamesTheMeetingFromTheMinutes(t *testing.T) {
 	srv := aiSummaryServer(t, "季度发布计划评审")
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := GenerateLiveNotesTitle(context.Background(), "## 概要\n\n确认了下周发布。")
 	require.NoError(t, err)
@@ -2002,7 +2002,7 @@ func TestGenerateLiveNotesTitle_NamesTheMeetingFromTheMinutes(t *testing.T) {
 }
 
 func TestGenerateLiveNotesTitle_NoSummaryModel(t *testing.T) {
-	withAISummary(t, "")
+	withHelperModel(t, "")
 
 	_, err := GenerateLiveNotesTitle(context.Background(), "## 概要")
 	assert.ErrorIs(t, err, ErrSummaryModelNotConfigured)
@@ -2013,7 +2013,7 @@ func TestGenerateLiveNotesTitle_ProviderErrorIsWrapped(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := GenerateLiveNotesTitle(context.Background(), "## 概要")
 	require.Error(t, err)
@@ -2707,7 +2707,7 @@ func TestReviseLiveNotesTranscript_ChunkErrorIsReported(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	long := strings.Repeat("很长的发言内容。", 400)
 	_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
@@ -2730,7 +2730,7 @@ func TestReviseLiveNotesTranscript_TruncatedChunkIsAnError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"错词 => 正确写法"},"finish_reason":"length"}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		Segments: []LiveNoteSegment{seg(1, "mic", "我", 1, "内容")},
@@ -2744,7 +2744,7 @@ func TestGenerateLiveNotesMinutes_ChunkErrorIsReported(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	long := strings.Repeat("很长的发言内容。", 400)
 	segments := make([]LiveNoteSegment, 0, 8)
@@ -2888,7 +2888,7 @@ func TestGenerateLiveNotesMinutes_BudgetFollowsModelLimit(t *testing.T) {
 	t.Cleanup(func() { model.ReplaceCatalog(orig) })
 
 	bodies := captureSummaryBodies(t, "## 概要\n\n纪要")
-	model.ConfigInstance.AISummary.Model = "minutes-test-model"
+	model.ConfigInstance.HelperModel.Model = "minutes-test-model"
 	model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
 		"p": {ID: "p", Models: []model.CatalogModel{{ID: "minutes-test-model", Output: 5000}}},
 	}})
@@ -2915,7 +2915,7 @@ func TestGenerateLiveNotesMinutes_TruncationIsABudgetError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"## 概要\n\n半截"},"finish_reason":"length"}]}`))
 	}))
 	t.Cleanup(srv.Close)
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := GenerateLiveNotesMinutesWithOptions(
 		context.Background(), "季度会", "[00:00] 我：内容", "", LiveNotesSpeaker{},

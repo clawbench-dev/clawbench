@@ -23,9 +23,9 @@ func TestServeTranslate_Validation(t *testing.T) {
 	_, err := store.WriteExec(dbschema.TextTranslationsDDL)
 	require.NoError(t, err)
 
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	w := handlertest.Call(ServeTranslate,
 		handlertest.NewRequest(t, http.MethodGet, "/api/ai/translate", nil))
@@ -56,9 +56,9 @@ func TestServeTranslateFragments_Validation(t *testing.T) {
 	_, err := store.WriteExec(dbschema.TextTranslationsDDL)
 	require.NoError(t, err)
 
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	w := handlertest.Call(ServeTranslateFragments,
 		handlertest.NewRequest(t, http.MethodGet, "/api/ai/translate/fragments", nil))
@@ -93,9 +93,9 @@ func TestServeTranslateHTMLPreview_Validation(t *testing.T) {
 	_, err := store.WriteExec(dbschema.TextTranslationsDDL)
 	require.NoError(t, err)
 
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	w := handlertest.Call(ServeTranslateHTMLPreview,
 		handlertest.NewRequest(t, http.MethodPost, "/api/ai/translate/html-preview", nil))

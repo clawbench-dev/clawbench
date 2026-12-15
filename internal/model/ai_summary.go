@@ -7,7 +7,7 @@ package model
 // writes an endpoint or key, so the only way to configure the summary model is
 // to reference a providers row. A missing row (deleted out from under the
 // config) reads as "not configured" rather than falling back to something else.
-func (c AISummaryConfig) SummaryProvider() *Provider {
+func (c HelperModelConfig) SummaryProvider() *Provider {
 	if c.ProviderID == nil {
 		return nil
 	}
@@ -15,7 +15,7 @@ func (c AISummaryConfig) SummaryProvider() *Provider {
 }
 
 // SummaryConfigured reports whether the summary model has a usable endpoint.
-func (c AISummaryConfig) SummaryConfigured() bool {
+func (c HelperModelConfig) SummaryConfigured() bool {
 	_, _, _, ok := c.SummaryEndpoint()
 	return ok
 }
@@ -29,7 +29,7 @@ func (c AISummaryConfig) SummaryConfigured() bool {
 //
 // The api/format fields are a plain endpoint fallback: read only while
 // provider_id is absent. The settings UI never writes them.
-func (c AISummaryConfig) SummaryEndpoint() (baseURL, key, format string, ok bool) {
+func (c HelperModelConfig) SummaryEndpoint() (baseURL, key, format string, ok bool) {
 	if p := c.SummaryProvider(); p != nil {
 		if p.BaseURL == "" {
 			return "", "", "", false
@@ -61,7 +61,7 @@ func (c AISummaryConfig) SummaryEndpoint() (baseURL, key, format string, ok bool
 // Empty means "no preference"; only then may the caller fall back to its own
 // constant. That happens for a legacy endpoint block (no provider) or for a
 // provider that curates no model list.
-func (c AISummaryConfig) SummaryModel() string {
+func (c HelperModelConfig) SummaryModel() string {
 	if c.Model != "" {
 		return c.Model
 	}

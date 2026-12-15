@@ -128,6 +128,9 @@ func Patch(patch map[string]any) error {
 	// The pre-per-engine flat stt.* keys: leaving them in the file would make a
 	// hand-edit of one look effective while nothing reads it.
 	model.DropLegacySTTKeys(raw)
+	// 旧名 ai_summary（已改名为 helper_model）：同样不能在文件里留着，
+	// 否则手改它会看起来有效，其实没人在读。
+	model.DropLegacyHelperModelKey(raw)
 	// Retention keys from the removed archive-cleanup feature. The settings API
 	// still accepts them from older clients, but they must not accumulate in
 	// config.yaml where a hand-edit would look effective while nothing reads it.

@@ -8,7 +8,7 @@ import { SettingsPage } from '../pages/settings.page'
  * This is the one screen where a user-defined endpoint + credential is created,
  * refused, bound and deleted — every step involves the real backend
  * (`POST/PATCH/DELETE /api/providers`, the name-uniqueness 409, the "still in
- * use" guard, and `ai_summary.provider_id` in `PATCH /api/config`). Component
+ * use" guard, and `helper_model.provider_id` in `PATCH /api/config`). Component
  * tests cover the dialog's own logic; only this spec proves the wiring between
  * the list, the dialog, the toast/error surface and the server.
  *
@@ -27,7 +27,7 @@ const PASSWORD = process.env.E2E_PASSWORD || 'e2e-test-password'
 
 /** Providers this spec created (ids), so `afterAll` can remove any leftover. */
 const createdIds: number[] = []
-/** `ai_summary` before this spec touched it; `undefined` = untouched. */
+/** `helper_model` before this spec touched it; `undefined` = untouched. */
 let summaryBefore: { provider_id: number | null; model: string } | undefined
 
 /** Put the summary-model binding back exactly as it was found. */
@@ -35,7 +35,7 @@ async function restoreSummary(page: Page): Promise<void> {
   if (!summaryBefore) return
   await page.request
     .patch('/api/config', {
-      data: { ai_summary: { provider_id: summaryBefore.provider_id, model: summaryBefore.model } },
+      data: { helper_model: { provider_id: summaryBefore.provider_id, model: summaryBefore.model } },
     })
     .catch(() => undefined)
 }
@@ -132,10 +132,10 @@ test.describe('Model providers', () => {
     // (a developer machine may already have one configured).
     const configRes = await page.request.get('/api/config')
     expect(configRes.ok()).toBe(true)
-    const config = (await configRes.json()) as { ai_summary?: { provider_id?: number | null; model?: string } }
+    const config = (await configRes.json()) as { helper_model?: { provider_id?: number | null; model?: string } }
     summaryBefore = {
-      provider_id: config.ai_summary?.provider_id ?? null,
-      model: config.ai_summary?.model ?? '',
+      provider_id: config.helper_model?.provider_id ?? null,
+      model: config.helper_model?.model ?? '',
     }
 
     let createdId = 0
@@ -180,7 +180,7 @@ test.describe('Model providers', () => {
       // ProviderUnsupported. The summary model is the other real in-use guard
       // on the same DELETE, and it is reachable here.
       const bind = await page.request.patch('/api/config', {
-        data: { ai_summary: { provider_id: createdId, model: 'e2e-model' } },
+        data: { helper_model: { provider_id: createdId, model: 'e2e-model' } },
       })
       expect(bind.ok(), `binding the summary model failed: ${bind.status()} ${await bind.text()}`).toBe(true)
 
@@ -191,7 +191,7 @@ test.describe('Model providers', () => {
 
       // ── 4. Unbind, then delete ───────────────────────────────────────────
       const unbind = await page.request.patch('/api/config', {
-        data: { ai_summary: { provider_id: null } },
+        data: { helper_model: { provider_id: null } },
       })
       expect(unbind.ok(), `unbinding the summary model failed: ${unbind.status()} ${await unbind.text()}`).toBe(true)
 

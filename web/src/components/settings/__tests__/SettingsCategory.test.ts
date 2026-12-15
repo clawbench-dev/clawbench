@@ -459,6 +459,13 @@ const i18n = createI18n({
           securitySection: '安全',
           debugSection: '调试',
           summaryModelRow: '摘要模型',
+          helperSceneNextStep: '下一步建议',
+          helperSceneNextStepDesc: '回复完成后给出下一步可以做什么',
+          helperSceneSessionTitle: '会话标题',
+          helperSceneSessionTitleDesc: '自动改名和手动「生成标题」共用',
+          helperSceneTtsSummary: '语音朗读摘要',
+          helperSceneTtsSummaryDesc: '把回复压成适合朗读的短文本',
+          helperModelFollowGeneral: '跟随通用辅助模型',
           summaryModelConfigured: '已配置',
           summaryModelNotConfigured: '未配置',
         },
@@ -726,7 +733,7 @@ describe('SettingsCategory', () => {
         .findAllComponents({ name: 'SettingsCard' })
         .find(c => c.props().title === '语音摘要')!
       const keys = summaryCard.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key'))
-      expect(keys).toEqual(['summarize.tts_backend', 'summaryModel', 'summarize.auto_junk_ratio'])
+      expect(keys).toEqual(['summarize.tts_backend', 'helperTask:tts_summary', 'summarize.auto_junk_ratio'])
     })
   })
 
@@ -753,19 +760,21 @@ describe('SettingsCategory', () => {
 
   // ─── Shared AI-summary-model status ─────────────────────
   describe('AI summary model status', () => {
-    /** The three in-place model pickers all share one label. */
+    /** 场景行：每个场景一个 label（不再是三行共用一个「摘要模型」）。*/
+    const SCENE_LABELS = ['下一步建议', '会话标题', '语音朗读摘要']
+
     function jumpRows(wrapper: ReturnType<typeof mountCategory>) {
       return wrapper
         .findAllComponents({ name: 'SettingsItem' })
-        .filter(i => i.props().label === '摘要模型')
+        .filter(i => SCENE_LABELS.includes(String(i.props().label)))
     }
 
     afterEach(() => {
-      delete (serverConfig.value as Record<string, unknown>).ai_summary
+      delete (serverConfig.value as Record<string, unknown>).helper_model
     })
 
     it('marks the model rows unconfigured when no provider is bound', () => {
-      delete (serverConfig.value as Record<string, unknown>).ai_summary
+      delete (serverConfig.value as Record<string, unknown>).helper_model
       const rows = jumpRows(mountCategory('chat'))
       expect(rows.length).toBeGreaterThan(0)
       for (const row of rows) {
@@ -773,8 +782,21 @@ describe('SettingsCategory', () => {
       }
     })
 
+    // 场景自己配了模型，那一行要显示"已配置" —— 只看通用辅助模型的话，
+    // 「场景单配好了、通用那个没配」的行会显示未配置，明明能用却说没配。
+    it('marks a scene row configured when the scene has its own model', () => {
+      ;(serverConfig.value as Record<string, unknown>).helper_model = {
+        tasks: { next_step: { provider_id: 9, model: 'gpt-4o-mini' } },
+      }
+      const wrapper = mountCategory('chat')
+      const rows = jumpRows(wrapper)
+      const nextStep = rows.find((r) => r.props().settingKey === 'helperTask:next_step')
+      expect(nextStep, 'the 下一步建议 row must be present').toBeDefined()
+      expect(nextStep!.props().summaryModelStatus).toBe('configured')
+    })
+
     it('marks the model rows configured once a provider is bound', () => {
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 7 }
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7 }
       const rows = jumpRows(mountCategory('chat'))
       expect(rows.length).toBeGreaterThan(0)
       for (const row of rows) {
@@ -782,26 +804,34 @@ describe('SettingsCategory', () => {
       }
     })
 
-    it('labels the row as "provider · model" like the picker does', async () => {
-      // Two providers can serve the same model id; the bare id made a switch
-      // between them look like nothing happened.
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 4242, model: 'gpt-4o' }
+    it('labels a scene row as "provider · model" when it has its own model', async () => {
+      // 场景自己配了模型：显示 "提供商 · 模型"（两个提供商可以服务同一个模型
+      // id，只显示 id 会让切提供商看起来像什么都没变）。
+      ;(serverConfig.value as Record<string, unknown>).helper_model = {
+        provider_id: 1,
+        model: 'general',
+        tasks: { next_step: { provider_id: 4242, model: 'gpt-4o' } },
+      }
       const wrapper = mountCategory('chat')
       const row = () => jumpRows(wrapper)[0]
       await flushPromises()
-      // Until a screen loads the provider list the row still has to say
-      // something, so it falls back to the bare model id.
+      // 提供商名字还没加载时，退回只显示模型 id。
       expect(row().props().modelValue).toBe('gpt-4o')
 
-      // The name arrives later (the providers page / picker publishes it); the
-      // row must pick it up without a re-mount.
+      // 名字后到（提供商页 / 选择器会把它记下来），这一行要跟着变，不能重挂载。
       rememberProviderNames([{ id: 4242, name: 'MiniMax' }])
       await nextTick()
       expect(row().props().modelValue).toBe('MiniMax · gpt-4o')
     })
 
+    it('says a scene follows the general model when it has none of its own', () => {
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7, model: 'general' }
+      const wrapper = mountCategory('chat')
+      expect(jumpRows(wrapper)[0].props().modelValue).toBe('跟随通用辅助模型')
+    })
+
     it('leaves rows without the opt-in flag without a status', () => {
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 7 }
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7 }
       const wrapper = mountCategory('sessions')
       const plain = wrapper
         .findAllComponents({ name: 'SettingsItem' })

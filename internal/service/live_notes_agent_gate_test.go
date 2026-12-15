@@ -29,7 +29,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 	}
 
 	t.Run("agent mode on with a project path goes through the agent", func(t *testing.T) {
-		withAISummary(t, "") // the summary path would fail: only the agent can answer
+		withHelperModel(t, "") // the summary path would fail: only the agent can answer
 		rec := newEndpointRecorder(t, "clawbench => ClawBench")
 		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true) // after every fixture that replaces the config
@@ -45,7 +45,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 	})
 
 	t.Run("no project path falls back to the summary path", func(t *testing.T) {
-		withAISummary(t, "")
+		withHelperModel(t, "")
 		// An agent that WOULD answer is installed: if the gate were missing, the
 		// call below would succeed through it.
 		rec := newEndpointRecorder(t, "clawbench => ClawBench")
@@ -74,7 +74,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"clawbench => ClawBench"}}]}`)
 		}))
 		defer srv.Close()
-		withAISummary(t, srv.URL)
+		withHelperModel(t, srv.URL)
 		reassertAgentMode(t, false)
 
 		out, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
@@ -98,7 +98,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 	transcript := "[00:00] 我：先确认时间"
 
 	t.Run("agent mode on goes through the agent", func(t *testing.T) {
-		withAISummary(t, "")
+		withHelperModel(t, "")
 		rec := newEndpointRecorder(t, "## 纪要\n由 agent 生成")
 		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true)
@@ -110,7 +110,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 	})
 
 	t.Run("no working directory falls back to the summary path", func(t *testing.T) {
-		withAISummary(t, "")
+		withHelperModel(t, "")
 		rec := newEndpointRecorder(t, "## 纪要")
 		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true)
@@ -134,7 +134,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"## 纪要\n由摘要模型生成"}}]}`)
 		}))
 		defer srv.Close()
-		withAISummary(t, srv.URL)
+		withHelperModel(t, srv.URL)
 		reassertAgentMode(t, false)
 
 		out, err := GenerateLiveNotesMinutesWithOptions(context.Background(), "周会", transcript, "", LiveNotesSpeaker{},

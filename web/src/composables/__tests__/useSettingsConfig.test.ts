@@ -190,7 +190,7 @@ describe('useSettingsConfig', () => {
 
   it('serverDefaults mirrors the backend default for chat.auto_rename_enabled', () => {
     // serverDefaults claims to mirror ApplyDefaults() in internal/model/defaults.go.
-    // Auto-rename now defaults ON: an install with no shared ai_summary model is
+    // Auto-rename now defaults ON: an install with no shared helper_model model is
     // unaffected because the AI layer is gated a second time on that model, so
     // the session just keeps its local title. A stale false here would make the
     // settings panel show the toggle off until /api/config resolves, while the

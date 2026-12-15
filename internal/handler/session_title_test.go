@@ -15,16 +15,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withAISummaryModel points the shared AI summary model at a test server and
+// withHelperModelModel points the shared AI summary model at a test server and
 // restores the previous config when the test ends.
-func withAISummaryModel(t *testing.T, baseURL string) {
+func withHelperModelModel(t *testing.T, baseURL string) {
 	t.Helper()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
 		Format: "openai",
 		API:    model.APIConfig{BaseURL: baseURL, Key: "test-key"},
 	}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 }
 
 func TestServeGenerateSessionTitle_MethodNotAllowed(t *testing.T) {
@@ -79,9 +79,9 @@ func TestServeGenerateSessionTitle_ProjectMismatch(t *testing.T) {
 func TestServeGenerateSessionTitle_ModelNotConfigured(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestServeGenerateSessionTitle_ModelNotConfigured(t *testing.T) {
 func TestServeGenerateSessionTitle_NoUserMessages(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
-	withAISummaryModel(t, "http://127.0.0.1:0")
+	withHelperModelModel(t, "http://127.0.0.1:0")
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -125,7 +125,7 @@ func TestServeGenerateSessionTitle_Success(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"修复登录超时"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withHelperModelModel(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)
@@ -161,7 +161,7 @@ func TestServeGenerateSessionTitle_ModelFailure(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	withAISummaryModel(t, srv.URL)
+	withHelperModelModel(t, srv.URL)
 
 	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
 	require.NoError(t, err)

@@ -117,7 +117,7 @@ type Translation struct {
 // newSummarizer is swapped by tests; production always resolves the user's
 // summary model.
 var newSummarizer = func() summarize.Summarizer {
-	return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskTextTranslate))
 }
 
 // Translate returns text translated into targetLang.
@@ -150,7 +150,7 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 	if summarizer == nil {
 		return Translation{}, ErrNoModel
 	}
-	modelID := model.ConfigInstance.AISummary.SummaryModel()
+	modelID := model.HelperModelModelFor(model.SummaryTaskTextTranslate)
 
 	chunks := SplitChunks(src)
 	if len(chunks) > MaxChunks {

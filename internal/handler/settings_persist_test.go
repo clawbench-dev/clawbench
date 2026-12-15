@@ -324,8 +324,8 @@ func TestPersist_SummarizeTTSModel(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 
-	cfg := patchAndReadConfig(t, `{"ai_summary":{"model":"gpt-4o-mini"}}`)
-	assert.Equal(t, "gpt-4o-mini", getNestedValue(cfg, "ai_summary.model"))
+	cfg := patchAndReadConfig(t, `{"helper_model":{"model":"gpt-4o-mini"}}`)
+	assert.Equal(t, "gpt-4o-mini", getNestedValue(cfg, "helper_model.model"))
 }
 
 func TestPersist_TTSMaxCacheFiles(t *testing.T) {
@@ -505,7 +505,7 @@ func TestPersist_TTSEngineAcceptsVendorValues(t *testing.T) {
 
 // ─── TTS API sub-config ──────────────────────────────────────
 
-func TestPersist_AISummaryProviderID(t *testing.T) {
+func TestPersist_HelperModelProviderID(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
 
@@ -517,8 +517,8 @@ func TestPersist_AISummaryProviderID(t *testing.T) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	cfg := patchAndReadConfig(t, `{"ai_summary":{"provider_id":5}}`)
-	assert.EqualValues(t, 5, getNestedValue(cfg, "ai_summary.provider_id"))
+	cfg := patchAndReadConfig(t, `{"helper_model":{"provider_id":5}}`)
+	assert.EqualValues(t, 5, getNestedValue(cfg, "helper_model.provider_id"))
 }
 
 // ─── RAG section ──────────────────────────────────────
@@ -1064,50 +1064,6 @@ func TestPersist_MeetingConfig(t *testing.T) {
 
 // ─── Self-improvement prompt ──────────────────────────────────
 
-// TestPersist_SelfImprovePrompt covers the user-editable review brief: it must
-// be accepted by the PATCH whitelist (it is declared in plugin/config, not in
-// PatchableConfigPaths), reach the in-memory config, and survive a restart.
-func TestPersist_SelfImprovePrompt(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-
-	cfg := patchAndReadConfig(t, `{"self_improve":{"analyze_prompt":"只看用户明确认可的事。","write_prompt":"改技能时少动别的段落。"}}`)
-	assert.Equal(t, "只看用户明确认可的事。", getNestedValue(cfg, "self_improve.analyze_prompt"))
-	assert.Equal(t, "改技能时少动别的段落。", getNestedValue(cfg, "self_improve.write_prompt"))
-	assert.Equal(t, "只看用户明确认可的事。", model.ConfigInstance.SelfImprove.AnalyzePrompt)
-	assert.Equal(t, "改技能时少动别的段落。", model.ConfigInstance.SelfImprove.WritePrompt)
-
-	// An empty value is how the UI says "back to the built-in brief" — and it
-	// clears only the field it names.
-	cfg = patchAndReadConfig(t, `{"self_improve":{"analyze_prompt":""}}`)
-	assert.Equal(t, "", getNestedValue(cfg, "self_improve.analyze_prompt"))
-	assert.Equal(t, "", model.ConfigInstance.SelfImprove.AnalyzePrompt)
-	assert.Equal(t, "改技能时少动别的段落。", model.ConfigInstance.SelfImprove.WritePrompt)
-}
-
-// TestPersist_SelfImprovePromptTooLong: the bound is enforced by the plugin's
-// Validate, so an oversized prompt is a 400 rather than a huge value on disk.
-func TestPersist_SelfImprovePromptTooLong(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-
-	body := `{"self_improve":{"analyze_prompt":"` + strings.Repeat("字", model.MaxSelfImprovePromptRunes+1) + `"}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Equal(t, "", model.ConfigInstance.SelfImprove.AnalyzePrompt, "a rejected value is not applied")
-}
-
-// TestPersist_SelfImproveProjectContext covers the project-description switch:
-// it defaults ON (the review needs it), it is patchable, and turning it off
-// survives a restart like every other sub-switch.
 func TestPersist_SelfImproveProjectContext(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()

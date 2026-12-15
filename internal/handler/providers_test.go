@@ -591,13 +591,13 @@ func TestServeConfigPatch_SummaryModelMustBeServed(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	rec := doProviderRequest(t, ServeConfig, http.MethodPatch, "/api/config", map[string]any{
-		"ai_summary": map[string]any{"provider_id": provider.ID, "model": "not-served"},
+		"helper_model": map[string]any{"provider_id": provider.ID, "model": "not-served"},
 	})
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), "ai_summary.model")
+	assert.Contains(t, rec.Body.String(), "helper_model.model")
 
 	rec = doProviderRequest(t, ServeConfig, http.MethodPatch, "/api/config", map[string]any{
-		"ai_summary": map[string]any{"provider_id": provider.ID, "model": "served-model"},
+		"helper_model": map[string]any{"provider_id": provider.ID, "model": "served-model"},
 	})
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
@@ -962,10 +962,10 @@ func TestProbeProviderModels_PrefersJSONErrorMessage(t *testing.T) {
 	assert.Contains(t, err.Error(), "HTTP 401")
 }
 
-// The ai_summary provider checks used bare fmt.Errorf, so the API helper (which
+// The helper_model provider checks used bare fmt.Errorf, so the API helper (which
 // keeps only `error`) showed "invalid_value" and the user could not tell which
 // field was wrong.
-func TestValidatePatchValues_AISummaryProviderErrorsAreLocatable(t *testing.T) {
+func TestValidatePatchValues_HelperModelProviderErrorsAreLocatable(t *testing.T) {
 	origConfig := model.ConfigInstance
 	model.ConfigInstance = model.Config{}
 	t.Cleanup(func() { model.ConfigInstance = origConfig })
@@ -977,14 +977,14 @@ func TestValidatePatchValues_AISummaryProviderErrorsAreLocatable(t *testing.T) {
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
 	err := validatePatchValues(map[string]any{
-		"ai_summary": map[string]any{"provider_id": float64(9)},
+		"helper_model": map[string]any{"provider_id": float64(9)},
 	})
 	var valueErr *configValueError
 	require.ErrorAs(t, err, &valueErr, "must be a configValueError so serveConfigPatch localizes it")
 	assert.Equal(t, "ProviderInvalid", valueErr.MsgKey)
-	assert.Equal(t, "ai_summary.provider_id", valueErr.Field)
+	assert.Equal(t, "helper_model.provider_id", valueErr.Field)
 	assert.Contains(t, fmt.Sprint(valueErr.templateData()["Reason"]), "gemini")
-	assert.Equal(t, "ai_summary.provider_id", valueErr.templateData()["field"])
+	assert.Equal(t, "helper_model.provider_id", valueErr.templateData()["field"])
 }
 
 // The settings form replaces the raw reason with its own wording when the
@@ -1033,9 +1033,9 @@ func TestProvidersAPI_InvalidProtocolCarriesField(t *testing.T) {
 // binding makes DeleteProvider refuse with ErrProviderUsedBySummary.
 func clearSummaryBinding(t *testing.T) {
 	t.Helper()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary.ProviderID = nil
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel.ProviderID = nil
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 }
 
 // ── Method and routing guards ───────────────────────────────
@@ -1173,10 +1173,10 @@ func TestProvidersAPI_DeleteRefusedWhenSummaryUsesIt(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	prev := model.ConfigInstance.AISummary
+	prev := model.ConfigInstance.HelperModel
 	pid := p.ID
-	model.ConfigInstance.AISummary.ProviderID = &pid
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodDelete, fmt.Sprintf("/api/providers/%d", p.ID), nil)
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -1747,9 +1747,9 @@ func TestProvidersAPI_OwnServiceEditionRoundTrip(t *testing.T) {
 	// The shared AI-summary binding lives in the in-memory config and another
 	// test in this package leaves it pointing at a provider id; a row that is
 	// the summary model cannot change protocol or lose its endpoint (409).
-	prevSummary := model.ConfigInstance.AISummary.ProviderID
-	model.ConfigInstance.AISummary.ProviderID = nil
-	t.Cleanup(func() { model.ConfigInstance.AISummary.ProviderID = prevSummary })
+	prevSummary := model.ConfigInstance.HelperModel.ProviderID
+	model.ConfigInstance.HelperModel.ProviderID = nil
+	t.Cleanup(func() { model.ConfigInstance.HelperModel.ProviderID = prevSummary })
 
 	rec := doProviderRequest(t, ServeProviders, http.MethodPost, "/api/providers", map[string]any{
 		"name": "Company CodeBuddy", "protocol": "private", "apiKey": "ck-1", "backend": "codebuddy",

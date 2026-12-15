@@ -233,7 +233,7 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.Chat.AutoContinueMaxRetries = 0
 	}
 	// AutoRenameEnabled: default ON. This costs nothing on an install that has
-	// not configured the shared ai_summary model: the AI layer is gated a
+	// not configured the shared helper_model model: the AI layer is gated a
 	// second time on that model being present (service.AutoRenameEnabled), so
 	// the session simply keeps its synchronous local title — the fallback is
 	// the pre-existing behavior, not a new failure mode. Use the presence map
@@ -390,7 +390,7 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.TTS.Engine = "edge"
 	}
 	// Legacy agent-based summarize backends are gone: the agent CLIs are no
-	// longer summarizer backends, and the LLM path is the shared ai_summary
+	// longer summarizer backends, and the LLM path is the shared helper_model
 	// model. Drop the value instead of migrating it — there is no equivalent to
 	// map it onto (guessing "api" left upgraded installs pointing at a backend
 	// with nothing bound, which read as a broken configuration forever).
@@ -454,12 +454,12 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.Meeting.Language = ""
 	}
 
-	// --- AISummary (shared AI model config) ---
+	// --- HelperModel（通用辅助模型）---
 	// Legacy TTS summary config (summarize.tts_model / summarize.tts_api) was
 	// removed from the typed struct, so it no longer unmarshals and is simply
 	// ignored. Here we only ensure a format default.
-	if cfg.AISummary.API.BaseURL != "" && cfg.AISummary.Format == "" {
-		cfg.AISummary.Format = "openai"
+	if cfg.HelperModel.API.BaseURL != "" && cfg.HelperModel.Format == "" {
+		cfg.HelperModel.Format = "openai"
 	}
 	if cfg.TTS.Speed <= 0 {
 		cfg.TTS.Speed = 1.0

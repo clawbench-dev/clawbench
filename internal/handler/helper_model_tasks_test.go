@@ -1,0 +1,217 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"clawbench/internal/model"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// PATCH 一个场景自己的模型（helper_model.tasks.<scene>）。
+//
+// 这条路径是「每个场景单独配」的全部入口：辅助模型页的每一行、各模块设置
+// 面板里的那一行、工具页的翻译两行发的都是它。这里的测试存在的原因是它曾经
+// 整个不通 —— helper_model.tasks 被当成"可 PATCH 的叶子"登记进白名单，
+// validatePatchFields 于是对每一次请求都回
+// `field 'helper_model.tasks' must be a scalar value, not an object`，
+// 用户点哪一行都没反应，而所有既有测试还都是绿的（它们只覆盖了 model 层的
+// 纯函数，没有一条走 handler）。
+func patchHelperModelTasks(t *testing.T, tasks map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"helper_model": map[string]any{"tasks": tasks},
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "PATCH scene model should succeed: %s", w.Body.String())
+}
+
+// testHelperProvider registers a provider that can back an auxiliary model and
+// returns its id.
+func testHelperProvider(t *testing.T, baseURL string, models ...string) int64 {
+	t.Helper()
+	pid := int64(4242)
+	model.ReplaceProviders([]*model.Provider{{
+		ID:       pid,
+		Name:     "test-gw",
+		Protocol: model.ProviderProtocolOpenAI,
+		BaseURL:  baseURL,
+		APIKey:   "sk-test",
+		Models:   models,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+	return pid
+}
+
+// 一个场景的模型要能真的存下来 —— 这是「每个场景单独配」的基本断言。
+func TestHelperModelTasks_PatchSucceeds(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
+	})
+
+	stored, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep]
+	require.True(t, ok, "the scene's own model must be stored")
+	require.NotNil(t, stored.ProviderID)
+	assert.Equal(t, pid, *stored.ProviderID)
+	assert.Equal(t, "gpt-4o-mini", stored.Model)
+}
+
+// 只改一个场景不能把别的场景一起抹掉（PATCH 是按 key 逐个处理的）。
+func TestHelperModelTasks_PatchLeavesOtherScenesAlone(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step":     map[string]any{"provider_id": pid, "model": "a"},
+		"session_title": map[string]any{"provider_id": pid, "model": "b"},
+	})
+	patchHelperModelTasks(t, map[string]any{
+		"next_step": map[string]any{"provider_id": pid, "model": "c"},
+	})
+
+	tasks := model.ConfigInstance.HelperModel.Tasks
+	require.Len(t, tasks, 2, "both scenes must survive")
+	assert.Equal(t, "c", tasks[model.SummaryTaskNextStep].Model)
+	assert.Equal(t, "b", tasks[model.SummaryTaskSessionTitle].Model,
+		"the scene not in the second patch must keep its value")
+}
+
+// null 清掉一个场景 → 它回到跟随通用辅助模型。
+//
+// 必须是「真的删掉」，不能留下一个 tasks.<scene>: {} 的空条目：那个条目会
+// 写进 config.yaml，用户看得见却没人读（buildConfigHelperTasks 跳过
+// ProviderID == nil 的条目），正是这次改动注释里说要避免的陷阱。
+func TestHelperModelTasks_NullClearsTheScene(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
+	})
+	require.Len(t, model.ConfigInstance.HelperModel.Tasks, 1)
+
+	patchHelperModelTasks(t, map[string]any{"next_step": nil})
+
+	_, still := model.ConfigInstance.HelperModel.Tasks[model.SummaryTaskNextStep]
+	assert.False(t, still, "the scene entry must be deleted, not emptied")
+	assert.Empty(t, model.ConfigInstance.HelperModel.Tasks,
+		"no empty entry may be left behind")
+}
+
+// 「全部用同一个」= 清空所有场景自己的配置。
+func TestHelperModelTasks_ClearAll(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step":     map[string]any{"provider_id": pid, "model": "a"},
+		"session_title": map[string]any{"provider_id": pid, "model": "b"},
+	})
+	require.Len(t, model.ConfigInstance.HelperModel.Tasks, 2)
+
+	body := `{"helper_model":{"tasks_cleared":true}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code, "PATCH tasks_cleared should succeed: %s", w.Body.String())
+
+	assert.Empty(t, model.ConfigInstance.HelperModel.Tasks,
+		"「全部用同一个」= clears every scene's own config")
+}
+
+// 不认识的场景名要被拒，而不是存下来（存了也没人读）。
+func TestHelperModelTasks_UnknownSceneIsRejected(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	body := fmt.Sprintf(
+		`{"helper_model":{"tasks":{"not_a_scene":{"provider_id":%d,"model":"m"}}}}`, pid)
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code,
+		"an unknown scene name must be rejected, not stored")
+}
+
+// 绑定一个不能用的提供商也要拒（协议不支持 / 没端点 / 模型不在清单）。
+func TestHelperModelTasks_InvalidProviderIsRejected(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1", "only-this-model")
+
+	body := fmt.Sprintf(
+		`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":"not-in-list"}}}}`, pid)
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code,
+		"a model the provider does not serve must be rejected")
+}
+
+// 第一次给场景配模型时 Tasks 是 nil —— 直接赋值会 panic。
+func TestHelperModelTasks_FirstPatchDoesNotPanic(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	// 明确先清成 nil：零值 Config 的 Tasks 本来就是 nil。
+	model.ConfigInstance.HelperModel.Tasks = nil
+
+	require.NotPanics(t, func() {
+		patchHelperModelTasks(t, map[string]any{
+			"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
+		})
+	}, "writing the first scene must not panic on a nil map")
+}
+
+// GET /api/config 要把场景表回显出来（设置页据此显示「已单独配 N / 10」）。
+func TestHelperModelTasks_GetEchoesTasks(t *testing.T) {
+	cleanup := setupPersistTestEnv(t)
+	defer cleanup()
+	pid := testHelperProvider(t, "https://gw.example/v1")
+
+	patchHelperModelTasks(t, map[string]any{
+		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	helperModel, ok := resp["helper_model"].(map[string]any)
+	require.True(t, ok, "GET must carry helper_model")
+	tasks, ok := helperModel["tasks"].(map[string]any)
+	require.True(t, ok, "GET must carry helper_model.tasks")
+
+	entry, ok := tasks["next_step"].(map[string]any)
+	require.True(t, ok, "the scene just patched must be echoed")
+	assert.Equal(t, "gpt-4o-mini", entry["model"])
+}

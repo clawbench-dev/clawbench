@@ -147,11 +147,13 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 36 category rows', () => {
+  it('renders 38 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(36)
+    // 36 + 辅助模型 + 工具：分类总数随功能长，这里钉住的是"每个 categoryItems
+    // 里的分类都能在首页找到一行"，数量变化是有意的（新增分类时同步改这里）。
+    expect(rows.length).toBe(38)
   })
 
   it('shows the client page inside the system group in a native shell', async () => {
@@ -167,7 +169,8 @@ describe('SettingsIndex', () => {
       card => card.find('.settings-card__header').text() === '系统',
     )
     expect(systemCard, 'the system group must still render').toBeDefined()
-    expect(systemCard!.findAll('.settings-index__row').length).toBe(4)
+    // 系统组现在 5 行：客户端、工具（新增）、调试、安全、关于。
+    expect(systemCard!.findAll('.settings-index__row').length).toBe(5)
   })
 
   it('renders category labels', () => {
@@ -215,16 +218,16 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 智能体 (4): 身份, 智能体, 技能, MCP.
+    // 智能体 (5): 身份, 智能体, 技能, MCP, 辅助模型(新增).
     // 模型 (5): 模型提供商, 文本嵌入, 语音朗读, 语音识别, 声纹.
     // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送, 用量监控 and 自我提升 (features with a page but no dock entry).
-    // 系统 (3): 调试, 安全, 关于. The 客户端 page is omitted here because this
-    // suite runs in a plain browser (no native shell), where every row on that
-    // page is hidden — it would lead to an empty page.
-    expect(perCard).toEqual([2, 4, 5, 22, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(36)
+    // 系统 (4): 工具(新增), 调试, 安全, 关于. The 客户端 page is omitted here
+    // because this suite runs in a plain browser (no native shell), where every
+    // row on that page is hidden — it would lead to an empty page.
+    expect(perCard).toEqual([2, 5, 5, 22, 4])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(38)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -262,7 +265,7 @@ describe('SettingsIndex', () => {
       // 项目与外观
       'project', 'appearance',
       // 智能体
-      'identity', 'agents', 'skills', 'mcp',
+      'identity', 'agents', 'skills', 'mcp', 'helperModel',
       // 模型
       'providers', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
@@ -271,7 +274,7 @@ describe('SettingsIndex', () => {
       'webdav', 'portForward',
       'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
-      'debug', 'security', 'about',
+      'tools', 'debug', 'security', 'about',
     ]
 
     const rows = wrapper.findAll('.settings-index__row')
@@ -320,7 +323,7 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
     // Gone, not merely hidden: it does not count towards the row total either.
-    expect(wrapper.findAll('.settings-index__row')).toHaveLength(35)
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(37)
     expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
   })
 
@@ -659,7 +662,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(36)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(38)
   })
 })
 

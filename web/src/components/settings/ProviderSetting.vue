@@ -144,6 +144,7 @@
       @close="closeOfficial"
       @saved="onOfficialSaved"
       @apply="onOfficialApply"
+      @navigate="(cid: string) => emit('navigate', cid)"
     />
   </div>
 </template>
@@ -158,6 +159,8 @@ import { useDialog } from '@/composables/useDialog'
 import { useAgents } from '@/composables/useAgents'
 import { useBackendCatalog } from '@/composables/useBackendCatalog'
 import { useToast } from '@/composables/useToast'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ProviderFormDialog, { type ProviderFormValue, type ProviderRow } from './ProviderFormDialog.vue'
 import OfficialTokenDialog from './OfficialTokenDialog.vue'
@@ -167,8 +170,10 @@ import { deploymentLabel } from '@/utils/providerDeployments'
 import { appLog } from '@/utils/appLog'
 
 defineProps<{ description?: string }>()
+const emit = defineEmits<{ navigate: [categoryId: string] }>()
 
 const { t } = useI18n()
+const { serverConfig } = useSettingsConfig()
 const { confirm } = useDialog()
 const { agents, loadAgents } = useAgents()
 const { backends: backendCatalog, load: loadBackendCatalog } = useBackendCatalog()
@@ -452,6 +457,9 @@ async function saveDraft(value: ProviderFormValue) {
       editingProvider.value = created
       justCreated.value = true
       await loadProviders()
+      // 刚加完一个服务商：如果通用辅助模型還空着，提醒一次（说清它是什么、
+      // 影响哪些功能、每个场景都能单独配）。
+      maybeRemindHelperModel(serverConfig, t, () => emit('navigate', 'helperModel'))
       return
     }
     await apiPut(`/api/providers/${editingProvider.value.id}`, {
@@ -470,6 +478,8 @@ async function saveDraft(value: ProviderFormValue) {
     delete testResults.value[editingProvider.value.id]
     closeForm()
     await loadProviders()
+    // 改完服务商同理：此时用户正在这页配置"我有模型了"，是最自然的提醒时机。
+    maybeRemindHelperModel(serverConfig, t, () => emit('navigate', 'helperModel'))
   } catch (err) {
     // Keep the dialog open with the typed values so the user can correct them.
     formError.value = providerSaveErrorText(err, value)

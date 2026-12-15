@@ -145,6 +145,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import { apiPost, apiPut } from '@/utils/api'
@@ -177,6 +179,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const { t } = useI18n()
+const { serverConfig } = useSettingsConfig()
 
 type View = 'options' | 'login' | 'custom' | 'custom-form' | 'official'
 const view = ref<View>('options')
@@ -363,6 +366,10 @@ async function saveCustom() {
       kind: 'custom',
     })
     await apply(created.id)
+    // 刚加完一个提供商：通用辅助模型若还空着就提醒一次（说清它是什么、
+    // 影响哪些功能、每个场景都能单独配）。这条路径（设置 → 智能体 → 智能体
+    // 详情 → 添加模型来源）是新用户最常走的，不能只有 ProviderSetting 那一页弹。
+    maybeRemindHelperModel(serverConfig, t, () => emit('changed'))
   } catch (err) {
     error.value = err instanceof Error && err.message ? err.message : String(err)
     appLog.w('ModelSourceSheet', 'create provider failed', error.value)
@@ -401,6 +408,7 @@ async function saveOfficial() {
       id = created.id
     }
     await apply(id)
+    maybeRemindHelperModel(serverConfig, t, () => emit('changed'))
   } catch (err) {
     error.value = err instanceof Error && err.message ? err.message : String(err)
     appLog.w('ModelSourceSheet', 'save official token failed', error.value)

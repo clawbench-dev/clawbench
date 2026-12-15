@@ -183,11 +183,11 @@ var hotReloadFields = map[string]bool{
 	"stt.idle_exit_seconds":        true,
 	"stt.barge_in":                 true,
 	"stt.barge_in_words":           true,
-	// Summarize — reconstruct TTS summarizer from shared ai_summary
+	// Summarize — reconstruct TTS summarizer from shared helper_model
 	"summarize.tts_backend":     true,
 	"summarize.auto_junk_ratio": true,
-	"ai_summary.model":          true,
-	"ai_summary.provider_id":    true,
+	"helper_model.model":        true,
+	"helper_model.provider_id":  true,
 	// Meeting minutes — read at generation time from ConfigInstance, so a
 	// changed default takes effect on the next meeting without a restart.
 	// attendee_name is 参会称呼: read when a meeting starts and when the minutes
@@ -434,7 +434,7 @@ type configResponse struct {
 	Live                  configLive           `json:"live"`
 	PortForward           configPortForward    `json:"port_forward"`
 	Summarize             configSummarize      `json:"summarize"`
-	AISummary             configAISummary      `json:"ai_summary"`
+	HelperModel           configHelperModel    `json:"helper_model"`
 	Meeting               configMeeting        `json:"meeting"`
 	DingTalk              configDingTalk       `json:"dingtalk"`
 	Feishu                configFeishu         `json:"feishu"`
@@ -803,7 +803,7 @@ type configSummarize struct {
 	AutoJunkRatio float64 `json:"auto_junk_ratio"`
 }
 
-type configAISummary struct {
+type configHelperModel struct {
 	// ProviderID is the providers row that supplies the endpoint, key and wire
 	// format. nil = the shared summary model is unconfigured.
 	ProviderID *int64 `json:"provider_id,omitempty"`
@@ -812,11 +812,55 @@ type configAISummary struct {
 	// provider's default. The settings row shows this, so an empty label would
 	// claim the summarizer has no model when it does (issue #786).
 	Model string `json:"model"`
+	// Tasks is 每个场景各自用哪个模型。只有「自己配过」的场景会出现在这里：
+	// 没配的场景不占一个 key，读它的人看到缺省就是「跟随通用辅助模型」。
+	Tasks map[string]configHelperTask `json:"tasks,omitempty"`
+}
+
+// configHelperTask is one scene's own model choice, as the settings page sees
+// it. Model is again the RESOLVED id (the provider's default when the user left
+// it blank), so the row can show what will really be called.
+type configHelperTask struct {
+	ProviderID *int64 `json:"provider_id,omitempty"`
+	Model      string `json:"model"`
 }
 
 // configMeeting exposes the meeting-minutes defaults and output limit. It has
-// no model fields on purpose: minutes reuse the shared ai_summary model — unless
+// no model fields on purpose: minutes reuse the shared helper_model model — unless
 // AgentMinutes is on, in which case they run on the built-in agent.
+// buildConfigHelperTasks builds the per-scene table the settings page renders.
+//
+// Only scenes that have their OWN binding appear: a scene with no entry means
+// "follows the general model", and listing every scene with nil provider_ids
+// would make the payload one empty entry per scene.
+func buildConfigHelperTasks(cfg model.HelperModelConfig) map[string]configHelperTask {
+	if len(cfg.Tasks) == 0 {
+		return nil
+	}
+	out := make(map[string]configHelperTask, len(cfg.Tasks))
+	for _, meta := range model.SummaryTaskOrder() {
+		tc := cfg.Tasks[meta.ID]
+		if tc.ProviderID == nil {
+			continue
+		}
+		// Resolve the model the same way the caller will: an empty model means
+		// the provider's default, and the row must show what actually runs.
+		asc := model.HelperModelConfig{ProviderID: tc.ProviderID, Model: tc.Model}
+		out[string(meta.ID)] = configHelperTask{
+			ProviderID: tc.ProviderID,
+			Model:      asc.SummaryModel(),
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// configMeeting exposes the meeting-minutes defaults and output limit. It has
+// no model fields on purpose: minutes reuse the shared helper_model model —
+// unless AgentMinutes is on, in which case they run on the built-in agent.
+// (每个场景自己的模型在 helper_model.tasks 里，不在这一页。)
 type configMeeting struct {
 	// AttendeeName is 参会称呼: the name a meeting shows for the user. It is
 	// separate from user.nickname (how agents address the user) on purpose —
@@ -1444,8 +1488,8 @@ var PatchableConfigPaths = map[string]bool{
 	"port_forward.transport":                 true, // accepted but ignored: pinned to "both" in applyConfigPatch
 	"summarize.tts_backend":                  true,
 	"summarize.auto_junk_ratio":              true,
-	"ai_summary.model":                       true,
-	"ai_summary.provider_id":                 true,
+	"helper_model.model":                     true,
+	"helper_model.provider_id":               true,
 	"meeting.attendee_name":                  true,
 	"meeting.auto_minutes":                   true,
 	"meeting.proofread":                      true,
@@ -1520,7 +1564,75 @@ func IsPatchablePath(path string) bool {
 	if PatchableConfigPaths[path] {
 		return true
 	}
+	// helper_model.tasks.<scene>.<field>：场景是动态的（10 个，且在增长），
+	// 把每个场景 × 每个字段的路径写死进白名单会随场景表漂移。这里按前缀放行，场景名本身
+	// 由 validateHelperModelTasks 校验。
+	if isHelperModelTaskPath(path) {
+		return true
+	}
 	return config.Owns(path)
+}
+
+// isHelperModelTaskPath reports whether path is a per-scene settings path:
+// `helper_model.tasks.<scene>.provider_id` / `.model`, the scene object
+// `helper_model.tasks.<scene>` itself, or the boolean
+// `helper_model.tasks_cleared` that clears every scene at once.
+//
+// 场景对象本身也要放行，因为它可以收到 null（= 清掉这个场景自己的配置）。判 null
+// 走的不是"对象递归"那条分支，而是叶子那条（IsPatchablePath），所以 <scene> 必须
+// 在可 PATCH 的名单里 —— 不放行就是
+// `field 'helper_model.tasks.next_step' is not allowed`，用户点「跟随通用辅助模型」
+// 会收到 400。
+//
+// 但容器只能以 null 或对象的形式出现：对象要递归（走 hasPatchableDescendant 那
+// 条），所以「叶子不能是对象」的守卫得知道 <scene> 不是叶子 —— 那是
+// isHelperModelTaskContainer 回答的问题。
+func isHelperModelTaskPath(path string) bool {
+	const prefix = "helper_model.tasks"
+	// 「全部用同一个」的标记：一个布尔叶子。
+	if path == prefix+"_cleared" {
+		return true
+	}
+	if !strings.HasPrefix(path, prefix+".") {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix+".")
+	// <scene>（null 或对象都可以）
+	if i := strings.LastIndex(rest, "."); i < 0 {
+		_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+		return known
+	}
+	// <scene>.<field>
+	field := rest[strings.LastIndex(rest, ".")+1:]
+	if field != "provider_id" && field != "model" {
+		return false
+	}
+	scene := rest[:strings.LastIndex(rest, ".")]
+	_, known := model.SummaryTaskByID(model.SummaryTask(scene))
+	return known
+}
+
+// isHelperModelTaskContainer reports whether path may receive an OBJECT — i.e.
+// it is a container, not a scalar leaf. `helper_model.tasks.<scene>` is the one
+// patchable path that is both: it takes null (clearing the scene) and an object
+// (setting it), so the "a leaf must not receive a map" guard has to let it
+// through.
+//
+// 除了它之外，`helper_model.tasks` / `helper_model.tasks_cleared` /
+// `helper_model.tasks.<scene>.<field>` 都不是容器（前者是根节点、后两者是标量
+// 叶子），收到对象仍然是错的。
+func isHelperModelTaskContainer(path string) bool {
+	const prefix = "helper_model.tasks."
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	// 只有 <scene> 一层是容器；带点的是字段叶子。
+	if strings.Contains(rest, ".") {
+		return false
+	}
+	_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+	return known
 }
 
 // AllPatchablePaths 返回全部可 PATCH 的配置路径（两个来源的并集）。
@@ -1781,9 +1893,10 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			TTSBackend:    cfg.Summarize.TTSBackend,
 			AutoJunkRatio: cfg.Summarize.AutoJunkRatio,
 		},
-		AISummary: configAISummary{
-			ProviderID: cfg.AISummary.ProviderID,
-			Model:      cfg.AISummary.SummaryModel(),
+		HelperModel: configHelperModel{
+			ProviderID: cfg.HelperModel.ProviderID,
+			Model:      cfg.HelperModel.SummaryModel(),
+			Tasks:      buildConfigHelperTasks(cfg.HelperModel),
 		},
 		Meeting: configMeeting{
 			AttendeeName:     cfg.Meeting.AttendeeName,
@@ -2095,7 +2208,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// it is the documentation of what a restart is needed for).
 	coldFields := make([]string, 0) // always non-nil so JSON serializes as [] not null
 	for _, f := range changedFields {
-		if !hotReloadFields[f] && !plugins.IsFeatureSwitchPath(f) {
+		if !hotReloadFields[f] && !plugins.IsFeatureSwitchPath(f) && !isHelperModelTaskPath(f) {
 			coldFields = append(coldFields, f)
 		}
 	}
@@ -2233,7 +2346,11 @@ func validatePatchFields(patch map[string]any, prefix string) ([]string, error) 
 			// recursing would silently accept an empty object, and the merged
 			// YAML (e.g. `wallpaper_enabled: {}`) would then fail to unmarshal
 			// into the typed config on the next startup.
-			if IsPatchablePath(path) {
+			//
+			// `helper_model.tasks.<scene>` 是个例外：它两边都算 —— 收 null（当叶子
+			// 走），也收对象（当容器递归）。所以用 isHelperModelTaskLeaf 把"这个
+			// 路径是纯标量叶子"和"这个路径可 PATCH"分开判。
+			if IsPatchablePath(path) && !isHelperModelTaskContainer(path) {
 				return nil, fmt.Errorf("field '%s' must be a scalar value, not an object", path)
 			}
 			// An object is only allowed when it can contain something
@@ -2282,7 +2399,41 @@ func hasPatchableDescendant(path string) bool {
 			return true
 		}
 	}
+	// helper_model.tasks 下面的路径是动态的（10 个场景 × 2 字段），不在上面
+	// 任何一张静态表里。不认它，`{"helper_model":{"tasks":{...}}}` 会先被判成
+	// "不允许的子树"——每次保存场景模型都是 400。
+	if helperModelTasksHasPatchableDescendant(prefix) {
+		return true
+	}
 	return false
+}
+
+// helperModelTasksHasPatchableDescendant says "yes" for the containers above the
+// per-scene leaves: `helper_model.tasks` and `helper_model.tasks.<scene>`.
+//
+// 判断用已知场景表，所以 `helper_model.tasks.nonsense` 仍然不算容器 ——
+// 那个名字校验层会拒。
+func helperModelTasksHasPatchableDescendant(prefix string) bool {
+	const root = "helper_model.tasks"
+	// tasks_cleared 是个布尔叶子，不是容器 —— 它不该被这条判断当成容器。
+	if prefix == root+"_cleared" {
+		return false
+	}
+	if !strings.HasPrefix(prefix, root) {
+		return false
+	}
+	rest := strings.TrimPrefix(prefix, root)
+	if rest == "" || rest == "." {
+		return true // helper_model.tasks
+	}
+	rest = strings.TrimPrefix(rest, ".")
+	// helper_model.tasks.<scene>（叶子下面不该再有东西，但这条正则式判断只负责
+	// 回答"这个对象是不是有内容的容器"）
+	if i := strings.Index(rest, "."); i >= 0 {
+		rest = rest[:i]
+	}
+	_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+	return known
 }
 
 // errUserNicknameTaken is the sentinel for a user.nickname that collides
@@ -2327,7 +2478,7 @@ func (e *configValueError) templateData() map[string]any {
 	return out
 }
 
-// aiSummaryProviderError reports a rejected ai_summary provider binding.
+// aiSummaryProviderError reports a rejected helper_model provider binding.
 //
 // These used to be bare fmt.Errorf values, which serveConfigPatch turned into
 // the generic `invalid_value` body — and the API helper surfaces only `error`,
@@ -2339,6 +2490,98 @@ func aiSummaryProviderError(field, reason string) error {
 		Field:  field,
 		Data:   map[string]any{"Reason": reason},
 	}
+}
+
+// effectiveModelFromPatch returns the model a helper_model patch would leave
+// behind: the patched value when present, otherwise the stored one.
+func effectiveModelFromPatch(patch map[string]any, stored string) string {
+	if m, ok := patch["model"].(string); ok {
+		return m
+	}
+	return stored
+}
+
+// validateHelperProviderBinding checks that a provider can back an auxiliary
+// model, and that the model is one it actually serves.
+//
+// field is the settings path to report the error against — "helper_model" for
+// the general model, "helper_model.tasks.<scene>" for a scene's own.
+//
+// The rules: the row must exist, it must speak openai or anthropic (the only
+// two wire formats the summarizer implements), it must have an endpoint (a
+// key-only provider only injects credentials into an agent's environment), and
+// when it curates a model list the chosen model has to be in it.
+func validateHelperProviderBinding(field string, providerID int64, modelName string) error {
+	provider := model.GetProvider(providerID)
+	if provider == nil {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %d not found", providerID))
+	}
+	if provider.Protocol != model.ProviderProtocolAnthropic && provider.Protocol != model.ProviderProtocolOpenAI {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %q speaks %s, but the summary model only supports openai/anthropic", provider.Name, provider.Protocol))
+	}
+	// A provider without a base_url only injects credentials into an agent's
+	// environment (see docs/spec/features/model-providers.md); it has nowhere to
+	// send a completion request. Binding one here used to succeed and then leave
+	// every summary feature silently disabled, because SummaryEndpoint reports
+	// "not configured".
+	if provider.BaseURL == "" {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %q has no API endpoint, so it cannot back the summary model", provider.Name))
+	}
+	// When the provider curates its models, the summary model must be one of
+	// them — otherwise the picker offers what the endpoint rejects.
+	if len(provider.Models) > 0 && modelName != "" && !slices.Contains(provider.Models, modelName) {
+		return aiSummaryProviderError(field+".model",
+			fmt.Sprintf("%q is not in the model list of provider %q", modelName, provider.Name))
+	}
+	return nil
+}
+
+// validateHelperModelTasks checks the per-scene overrides in a helper_model
+// patch. Each scene follows the same rules as the general model, and the scene
+// key itself must be one we know: a typo would otherwise be stored and never
+// read.
+func validateHelperModelTasks(tasks map[string]any) error {
+	for id, raw := range tasks {
+		task := model.SummaryTask(id)
+		if _, known := model.SummaryTaskByID(task); !known {
+			return aiSummaryProviderError("helper_model.tasks",
+				fmt.Sprintf("%q is not a known scene", id))
+		}
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			// null clears the scene (back to 「跟随通用辅助模型」).
+			if raw == nil {
+				continue
+			}
+			return aiSummaryProviderError("helper_model.tasks."+id, "must be an object or null")
+		}
+		var providerID int64
+		if rp, present := entry["provider_id"]; present {
+			if rp == nil {
+				// null = clear the scene's own model.
+				continue
+			}
+			n, ok := rp.(float64)
+			if !ok || n <= 0 {
+				return aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+					"must be a positive provider id")
+			}
+			providerID = int64(n)
+		}
+		if providerID == 0 {
+			// No provider named: only the model changed, which is not a
+			// binding. Nothing to validate against.
+			continue
+		}
+		modelName, _ := entry["model"].(string)
+		if err := validateHelperProviderBinding("helper_model.tasks."+id, providerID, modelName); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // normalizeUserIdentityInPatch trims the identity strings IN PLACE, before
@@ -2948,14 +3191,14 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 	// ── Cross-field consistency checks ──────────────────────────
 	cfg := model.ConfigInstance
 
-	// 1b. When summarize.tts_backend is "api", ai_summary.api.base_url must not be empty.
+	// 1b. When summarize.tts_backend is "api", helper_model.api.base_url must not be empty.
 	effectiveTTSBackend := cfg.Summarize.TTSBackend
 	ttsBackendSwitchedToAPI := false
-	if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+	if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 		// Validate the pair the patch would produce, not just the changed key:
 		// a model edit is only meaningful against its provider's list.
 		providerID := int64(0)
-		if pid := cfg.AISummary.ProviderID; pid != nil {
+		if pid := cfg.HelperModel.ProviderID; pid != nil {
 			providerID = *pid
 		}
 		if raw, present := aiSummary["provider_id"]; present {
@@ -2964,42 +3207,22 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			} else {
 				n, ok := raw.(float64)
 				if !ok || n <= 0 {
-					return aiSummaryProviderError("ai_summary.provider_id", "must be a positive provider id")
+					return aiSummaryProviderError("helper_model.provider_id", "must be a positive provider id")
 				}
 				providerID = int64(n)
 			}
 		}
 		if providerID > 0 {
-			provider := model.GetProvider(providerID)
-			if provider == nil {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %d not found", providerID))
+			if err := validateHelperProviderBinding("helper_model", providerID, effectiveModelFromPatch(aiSummary, cfg.HelperModel.Model)); err != nil {
+				return err
 			}
-			if provider.Protocol != model.ProviderProtocolAnthropic && provider.Protocol != model.ProviderProtocolOpenAI {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %q speaks %s, but the summary model only supports openai/anthropic", provider.Name, provider.Protocol))
-			}
-			// A provider without a base_url only injects credentials into an
-			// agent's environment (see docs/spec/features/model-providers.md);
-			// it has nowhere to send a completion request. Binding one here
-			// used to succeed and then leave every summary feature silently
-			// disabled, because SummaryEndpoint reports "not configured".
-			if provider.BaseURL == "" {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %q has no API endpoint, so it cannot back the summary model", provider.Name))
-			}
-			// When the provider curates its models, the summary model must be
-			// one of them — otherwise the picker offers what the endpoint
-			// rejects.
-			if len(provider.Models) > 0 {
-				effective := cfg.AISummary.Model
-				if m, ok := aiSummary["model"].(string); ok {
-					effective = m
-				}
-				if effective != "" && !slices.Contains(provider.Models, effective) {
-					return aiSummaryProviderError("ai_summary.model",
-						fmt.Sprintf("%q is not in the model list of provider %q", effective, provider.Name))
-				}
+		}
+		// 场景（tasks）的校验：每个场景绑定的提供商必须能用，模型必须在该
+		// 提供商自己的模型表里 —— 和通用辅助模型同一套规则。这里逐项检查，
+		// 而不是等它运行时才发现「场景配了却指向一个不存在的提供商」。
+		if raw, ok := aiSummary["tasks"].(map[string]any); ok {
+			if err := validateHelperModelTasks(raw); err != nil {
+				return err
 			}
 		}
 	}
@@ -3013,8 +3236,8 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 	}
 	if effectiveTTSBackend == "api" && !ttsBackendSwitchedToAPI {
-		configured := cfg.AISummary.SummaryConfigured()
-		if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+		configured := cfg.HelperModel.SummaryConfigured()
+		if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 			if raw, present := aiSummary["provider_id"]; present {
 				if n, ok := raw.(float64); ok && n > 0 {
 					configured = true
@@ -3024,7 +3247,7 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			}
 		}
 		if !configured {
-			return aiSummaryProviderError("ai_summary.provider_id",
+			return aiSummaryProviderError("helper_model.provider_id",
 				`is required when summarize.tts_backend is "api"`)
 		}
 	}
@@ -3753,9 +3976,9 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 	}
 
-	if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+	if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 		if v, ok := aiSummary["model"].(string); ok {
-			cfg.AISummary.Model = v
+			cfg.HelperModel.Model = v
 		}
 		// provider_id is the only way to point the summary model at an
 		// endpoint; null clears it. The legacy format/api fields are no longer
@@ -3763,11 +3986,71 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		// fallback).
 		if raw, present := aiSummary["provider_id"]; present {
 			if raw == nil {
-				cfg.AISummary.ProviderID = nil
+				cfg.HelperModel.ProviderID = nil
 			} else if n, ok := raw.(float64); ok && n > 0 {
 				pid := int64(n)
-				cfg.AISummary.ProviderID = &pid
+				cfg.HelperModel.ProviderID = &pid
 			}
+		}
+		// 每个场景单独配的模型。null 表示清掉这个场景自己的配置（回到跟随
+		// 通用辅助模型），所以这里按 key 逐个处理而不是整表替换 —— 否则
+		// 一次只改一个场景的 PATCH 会把其它场景一起抹掉。
+		if tasks, ok := aiSummary["tasks"].(map[string]any); ok {
+			for id, raw := range tasks {
+				task := model.SummaryTask(id)
+				if _, known := model.SummaryTaskByID(task); !known {
+					// validateHelperModelTasks 已经拒了这一种，走不到这里。
+					// 留一条注释而不是静默 continue：真的走到这里说明校验被
+					// 绕过了（比如 patch 不是 map 的形状），静默跳过会让用户
+					// 以为配上去了其实没有。
+					continue
+				}
+				entry, isObj := raw.(map[string]any)
+				if !isObj {
+					// null：清掉这个场景自己的配置。用 delete 而不是赋零值
+					// —— 赋零值会留下一个 tasks.<scene>: {} 的空条目，落盘
+					// 后用户会在 config.yaml 里看见它，以为它还在生效。
+					delete(cfg.HelperModel.Tasks, task)
+					continue
+				}
+				var pid *int64
+				if tc, ok := cfg.HelperModel.Tasks[task]; ok {
+					pid = tc.ProviderID
+				}
+				if rp, present := entry["provider_id"]; present {
+					if rp == nil {
+						// 清掉提供商 = 整个场景回到跟随通用辅助模型。
+						delete(cfg.HelperModel.Tasks, task)
+						continue
+					}
+					if n, ok := rp.(float64); ok && n > 0 {
+						v := int64(n)
+						pid = &v
+					}
+				}
+				if pid == nil {
+					// 没有提供商就没有"场景自己的模型"这回事：只有 model 的
+					// 修改无处可绑（端点和密钥都来自 provider 那一行）。
+					continue
+				}
+				// 写之前先确保 map 存在：零值 Config 的 Tasks 是 nil，直接
+				// 赋值会 panic（assignment to entry in nil map），而"第一次
+				// 给场景配模型"恰好就是这条路。
+				if cfg.HelperModel.Tasks == nil {
+					cfg.HelperModel.Tasks = make(map[model.SummaryTask]model.SummaryTaskConfig, len(tasks))
+				}
+				m, _ := entry["model"].(string)
+				cfg.HelperModel.Tasks[task] = model.SummaryTaskConfig{ProviderID: pid, Model: m}
+			}
+		}
+		// 「一键全部用同一个」= 清空所有场景自己的配置。
+		if raw, present := aiSummary["tasks_cleared"]; present {
+			if b, ok := raw.(bool); ok && b {
+				cfg.HelperModel.Tasks = nil
+			}
+		}
+		if len(cfg.HelperModel.Tasks) == 0 {
+			cfg.HelperModel.Tasks = nil
 		}
 	}
 

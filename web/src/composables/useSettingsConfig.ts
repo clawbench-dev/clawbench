@@ -958,8 +958,8 @@ const serverDefaults: Record<string, unknown> = {
   'rag.search_pool_size': 20,
   'summarize.tts_backend': 'simple',
   'summarize.auto_junk_ratio': 0.5,
-  'ai_summary.model': '',
-  'ai_summary.provider_id': 0,
+  'helper_model.model': '',
+  'helper_model.provider_id': 0,
   // Mirrors model.ApplyDefaults: the three switches default ON, the language
   // follows the transcript, and the cap matches the backend constant.
   // 参会称呼 is empty = not configured (an empty field, not a shared "User").

@@ -1123,6 +1123,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// with an empty recogniser configuration.
 	model.MigrateLegacySTT(rawConfigMap, &cfg, presence)
 
+	// 「摘要模型」改名为「通用辅助模型」(ai_summary → helper_model)。同样在
+	// 默认值之前搬：旧块的类型化字段已经不存在，不搬就等于升级后所有 11 个
+	// 场景一起变成"没有模型"。
+	model.MigrateLegacyHelperModel(rawConfigMap, &cfg, presence)
+
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
 	// 功能自己的默认值（开关缺省为开、调参范围等）住在
@@ -2834,29 +2839,37 @@ func newMinimaxTTSProvider(cfg model.Config) *speech.MinimaxTTSProvider {
 	return p
 }
 
-// buildAISummarizer creates an LLM summarizer from the shared ai_summary config.
-// Returns nil when the summary model is not configured.
+// buildAISummarizer creates an LLM summarizer for ONE scene (场景).
+// Returns nil when that scene's model is not configured.
+//
+// The scene is passed in rather than read from config here so the caller cannot
+// accidentally build the TTS summarizer from another scene's model — the
+// resolution (scene → its own entry → 通用辅助模型) happens in
+// model.ResolveHelperModelConfig, which needs no Config argument and reads the
+// live ConfigInstance.
 //
 // The gate is SummaryConfigured, so both supported shapes work: a bound provider
 // row (what the settings page writes) and the endpoint block left in
-// ai_summary.api by an older config.
+// helper_model.api by an older config.
 //
 // It resolves the model through the provider registry, so it may only be called
 // after service.LoadProvidersIntoMemory — see the SetSummarizer call site.
-func buildAISummarizer(cfg model.Config) summarize.Summarizer {
-	baseURL, _, format, ok := cfg.AISummary.SummaryEndpoint()
+func buildAISummarizer(task model.SummaryTask) summarize.Summarizer {
+	cfg := model.ResolveHelperModelConfig(task)
+	baseURL, _, format, ok := cfg.SummaryEndpoint()
 	if !ok {
 		return nil
 	}
-	s := summarize.NewAISummarizer(cfg.AISummary)
+	s := summarize.NewAISummarizer(cfg)
 	if s == nil {
 		return nil
 	}
 	slog.Info(
 		"ai summarizer configured",
+		slog.String("scene", string(task)),
 		slog.String("format", summarize.ResolveFormat(baseURL, format)),
 		slog.String("base_url", baseURL),
-		slog.String("model", cfg.AISummary.SummaryModel()),
+		slog.String("model", cfg.SummaryModel()),
 	)
 	return s
 }
@@ -2876,7 +2889,7 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 	case "", summarizeBackendSimple:
 		return summarize.NewSimple()
 	case summarizeBackendAPI:
-		s := buildAISummarizer(cfg)
+		s := buildAISummarizer(model.SummaryTaskTTSSummary)
 		if s == nil {
 			slog.Error("summarize.tts_backend is \"api\" but no summary model is configured, falling back to simple (bind a provider in settings)")
 			return summarize.NewSimple()
@@ -2884,7 +2897,7 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 		return s
 	case summarizeBackendAuto:
 		// api may be nil here: auto degrades to simple when no LLM is set.
-		api := buildAISummarizer(cfg)
+		api := buildAISummarizer(model.SummaryTaskTTSSummary)
 		slog.Info(
 			"tts summarizer configured",
 			slog.String("backend", summarizeBackendAuto),

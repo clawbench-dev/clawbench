@@ -60,7 +60,7 @@ func TestServeConfig_Get(t *testing.T) {
 	cfg.PortForward.Enabled = true
 	cfg.PortForward.Port = 20001
 	cfg.Summarize.TTSBackend = "simple"
-	cfg.AISummary.Model = ""
+	cfg.HelperModel.Model = ""
 	cfg.WebDAV = model.WebDAVConfig{
 		Enabled:      true,
 		Root:         "/srv/share",
@@ -2736,7 +2736,7 @@ func TestServeConfig_Get_RAGAPIKeyMasked(t *testing.T) {
 // Regression for #786: a provider-bound config with no explicit model still
 // summarizes with the provider's default, so the settings row must report that
 // model instead of an empty label.
-func TestServeConfig_Get_AISummaryEffectiveModel(t *testing.T) {
+func TestServeConfig_Get_HelperModelEffectiveModel(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -2749,8 +2749,8 @@ func TestServeConfig_Get_AISummaryEffectiveModel(t *testing.T) {
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
 	cfg := model.Config{}
-	cfg.AISummary.ProviderID = &pid
-	cfg.AISummary.Model = ""
+	cfg.HelperModel.ProviderID = &pid
+	cfg.HelperModel.Model = ""
 	model.ConfigInstance = cfg
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
@@ -2761,7 +2761,7 @@ func TestServeConfig_Get_AISummaryEffectiveModel(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 
-	aiSummary, _ := resp["ai_summary"].(map[string]any)
+	aiSummary, _ := resp["helper_model"].(map[string]any)
 	assert.Equal(t, "claude-sonnet-4-5", aiSummary["model"])
 }
 

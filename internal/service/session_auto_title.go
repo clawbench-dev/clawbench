@@ -21,7 +21,7 @@ import (
 // This is the AI-summarization layer that sits ON TOP of the synchronous local
 // auto-title in chat.go's maybeAutoTitleSessionTx. The local title is written
 // first (so the session has a name immediately); when the user has enabled
-// chat.auto_rename_enabled and the shared ai_summary model is configured, this
+// chat.auto_rename_enabled and the shared helper_model model is configured, this
 // layer asynchronously replaces it with an AI summary of the session's user
 // messages.
 //
@@ -159,7 +159,7 @@ var (
 // unconfigured — the single source of truth for that check, shared by the
 // manual generate-title endpoint and the automatic rename path.
 func ConfigSummaryModelMissing() bool {
-	return !model.ConfigInstance.AISummary.SummaryConfigured()
+	return !model.HelperModelConfiguredFor(model.SummaryTaskSessionTitle)
 }
 
 // IsNoUserMessagesError reports whether err is the "nothing to summarize"
@@ -171,13 +171,13 @@ func IsNoUserMessagesError(err error) bool {
 // GenerateSessionTitleFromMessages is the single AI title-generation core, used
 // by BOTH the manual generate-title endpoint and the automatic rename path. It
 // collects the session's user messages (plus an optional trigger message) and
-// asks the shared ai_summary model for a title.
+// asks the shared helper_model model for a title.
 //
 // Returns an error when the summary model is not configured, when there is no
 // user text to summarize, or when the model call fails — callers on the
 // automatic path treat all of these as "keep the local title".
 func GenerateSessionTitleFromMessages(ctx context.Context, sessionID, extraText string) (string, error) {
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskSessionTitle))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}

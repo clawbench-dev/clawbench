@@ -354,7 +354,7 @@ var (
 // sttEnrichDoc turns a project document into the context blurb and the term
 // list. A package variable so tests can run without a model.
 var sttEnrichDoc = func(ctx context.Context, doc string) (sttEnriched, error) {
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskSTTEnhance))
 	if summarizer == nil {
 		return sttEnriched{}, errNoSummaryModel
 	}
@@ -482,7 +482,7 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 // background summary never ran and the settings preview claimed no model was
 // configured.
 func sttSummaryModelKey() string {
-	cfg := model.ConfigInstance.AISummary
+	cfg := model.ResolveHelperModelConfig(model.SummaryTaskSTTEnhance)
 	if _, _, _, ok := cfg.SummaryEndpoint(); !ok {
 		return ""
 	}

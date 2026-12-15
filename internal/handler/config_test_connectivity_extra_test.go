@@ -522,8 +522,8 @@ func TestTestSummarizeVoice_UsesBoundProviderProtocol(t *testing.T) {
 	}})
 
 	res := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.provider_id": float64(7),
-		"ai_summary.model":       "claude-haiku",
+		"helper_model.provider_id": float64(7),
+		"helper_model.model":       "claude-haiku",
 	})
 	assert.True(t, res.Success, res.Message)
 	assert.Equal(t, "/v1/messages", gotPath, "the provider protocol must pick the request shape")
@@ -541,7 +541,7 @@ func TestTestSummarizeVoice_RejectsGeminiProvider(t *testing.T) {
 	}})
 
 	res := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.provider_id": float64(8),
+		"helper_model.provider_id": float64(8),
 	})
 	assert.False(t, res.Success)
 	assert.Contains(t, res.Message, "gemini")
@@ -556,14 +556,14 @@ func TestSummaryProviderID(t *testing.T) {
 	t.Cleanup(func() { model.ConfigInstance = prevCfg })
 
 	assert.Equal(t, int64(0), summaryProviderID(map[string]any{}))
-	assert.Equal(t, int64(3), summaryProviderID(map[string]any{"ai_summary.provider_id": float64(3)}))
-	assert.Equal(t, int64(4), summaryProviderID(map[string]any{"ai_summary.provider_id": int64(4)}))
-	assert.Equal(t, int64(5), summaryProviderID(map[string]any{"ai_summary.provider_id": 5}))
+	assert.Equal(t, int64(3), summaryProviderID(map[string]any{"helper_model.provider_id": float64(3)}))
+	assert.Equal(t, int64(4), summaryProviderID(map[string]any{"helper_model.provider_id": int64(4)}))
+	assert.Equal(t, int64(5), summaryProviderID(map[string]any{"helper_model.provider_id": 5}))
 
 	// A non-numeric draft value falls through to the saved config.
 	saved := int64(9)
-	model.ConfigInstance.AISummary.ProviderID = &saved
-	assert.Equal(t, int64(9), summaryProviderID(map[string]any{"ai_summary.provider_id": "not-a-number"}))
+	model.ConfigInstance.HelperModel.ProviderID = &saved
+	assert.Equal(t, int64(9), summaryProviderID(map[string]any{"helper_model.provider_id": "not-a-number"}))
 }
 
 // ── OpenAI / Anthropic probe: error envelopes ───────────────
@@ -661,7 +661,7 @@ func TestServeConfigTest_DispatchesSummarizeAndPortForward(t *testing.T) {
 		category string
 		values   map[string]any
 	}{
-		{"summarize_voice", map[string]any{"ai_summary.api.base_url": srv.URL, "ai_summary.api.key": "k"}},
+		{"summarize_voice", map[string]any{"helper_model.api.base_url": srv.URL, "helper_model.api.key": "k"}},
 		{"port_forward", map[string]any{}},
 	}
 	for _, tc := range cases {

@@ -827,10 +827,13 @@ async function setLocalValue(key: string, value: unknown) {
   localValues[key] = value
 }
 
-/** Panels never render the summary-model row (SettingsCategory does), so the
- *  narrower type keeps SettingsItem's prop union satisfied. */
-function panelFieldType(field: ItemSpec): Exclude<ItemSpec['type'], 'summaryModel'> {
-  return field.type as Exclude<ItemSpec['type'], 'summaryModel'>
+/** Panels never render a scene's model row (SettingsCategory does), so the
+ *  narrower type keeps SettingsItem's prop union satisfied.
+ *
+ * 场景那一行（helperTask）由 SettingsCategory 自己渲染。面板里出现它说明是配置
+ * 写错了位置，渲染成普通行只会变成一个点不动的空控件。*/
+function panelFieldType(field: ItemSpec): Exclude<ItemSpec['type'], 'helperTask'> {
+  return field.type as Exclude<ItemSpec['type'], 'helperTask'>
 }
 
 function resolveFieldOptions(field: ItemSpec): { label: string; value: unknown }[] | undefined {

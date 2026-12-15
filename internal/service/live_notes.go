@@ -2672,7 +2672,7 @@ func liveNoteExcerptText(data []byte, maxRunes int) string {
 // LiveNotesMinutesOptions tunes one minutes pass.
 //
 // It intentionally does not carry the model or endpoint: those come from the
-// shared AISummaryConfig so every feature rotates its key in one place.
+// shared HelperModelConfig so every feature rotates its key in one place.
 type LiveNotesMinutesOptions struct {
 	// Language is "zh" / "en" to force the output language, or "" to follow
 	// the transcript. It applies to the FINAL pass only; chunk extraction
@@ -2753,13 +2753,13 @@ func GenerateLiveNotesMinutesWithOptions(
 	if strings.TrimSpace(transcript) == "" {
 		return "", ErrLiveNotesEmpty
 	}
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMeetingMinutes))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}
 	// The model the budget is derived from — the same one the summarizer will
 	// actually call (NewAISummarizer builds it from this config).
-	summaryModelID := model.ConfigInstance.AISummary.SummaryModel()
+	summaryModelID := model.HelperModelModelFor(model.SummaryTaskMeetingMinutes)
 	report := func(done, total int, phase string) {
 		if len(progress) > 0 && progress[0] != nil {
 			progress[0](done, total, phase)
@@ -2842,7 +2842,7 @@ func liveNotesMinutesQuestion(title string) string {
 // after. The minutes (not the transcript) are the input — they already hold the
 // summary, and they are a fraction of the size.
 func GenerateLiveNotesTitle(ctx context.Context, minutes string) (string, error) {
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMeetingTitle))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}

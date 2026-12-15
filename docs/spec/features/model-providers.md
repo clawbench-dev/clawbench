@@ -9,7 +9,7 @@
 删除时若仍有智能体引用，设置页先弹确认框列出这些智能体；确认后带 `detachAgents=1` 删除，
 绑定与提供商在同一事务里清掉（`provider_id = NULL`，智能体回落到 CLI 自身配置），
 配置文件 / 私有配置目录随后由 `ReconcileProviderConfigs` 还原，明文密钥不留在磁盘上。
-不带该参数的 DELETE 仍返回 `409 ProviderInUse`；摘要模型（`ai_summary.provider_id`）的引用不自动解除。
+不带该参数的 DELETE 仍返回 `409 ProviderInUse`；辅助模型（`helper_model.provider_id`）和任一场景自己绑定的提供商（`helper_model.tasks.<scene>.provider_id`）的引用都不自动解除。
 
 **模型列表不切换**：提供商只替换端点与密钥，可选模型仍由该智能体后端的自身发现决定。
 
@@ -195,15 +195,16 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 ## AI 摘要（共享摘要模型）
 
-语音摘要、推荐回复、会话自动命名与 `/btw` 共用 `ai_summary` 配置。它不再自带端点与密钥，只保存：
+语音摘要、推荐回复、会话自动命名等 10 个场景共用「辅助模型」`helper_model` 配置（每个场景也能单独配，见 `helper_model.tasks`）。它不再自带端点与密钥，只保存：
 
-- `ai_summary.provider_id`：引用 `providers` 行，**端点、密钥、协议全部取自该行**；
-- `ai_summary.model`：模型 id（自由文本，或从该提供商的 `/models` 列表中选择）。
+- `helper_model.provider_id`：引用 `providers` 行，**端点、密钥、协议全部取自该行**；
+- `helper_model.model`：模型 id（自由文本，或从该提供商的 `/models` 列表中选择）；
+- `helper_model.tasks.<scene>.{provider_id,model}`：某个场景自己的一份（没配就跟随上面两行）。
 
 约束与行为：
 
 - **强制引用**：设置页不再写 `format` / `api.*`；PATCH 白名单只接受 `provider_id` 与 `model`。
-- **端点回退（无启动迁移）**：`ai_summary.api` 端点块只在未绑 provider 时作为回退读取（provider 优先），设置页从不写入；更早的 `summarize.tts_api` / `tts_model` 键已删除、不再读取，legacy agent 后端值（claude/codebuddy/…）直接丢弃并落回 `simple`。`tts_backend="api"` 而摘要模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
+- **端点回退（无启动迁移）**：`helper_model.api` 端点块只在未绑 provider 时作为回退读取（provider 优先），设置页从不写入；更早的 `summarize.tts_api` / `tts_model` 键已删除、不再读取，legacy agent 后端值（claude/codebuddy/…）直接丢弃并落回 `simple`。`tts_backend="api"` 而摘要模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
 - **协议限制**：摘要器只会说 OpenAI / Anthropic 两种线格式；绑定 Gemini 提供商在 PATCH 时 400，运行时也视为未配置。
 - **引用守卫**：摘要正在使用的 provider 不能删除（`ProviderUsedBySummary`），也不能把协议改成 Gemini。
 - **模型列表**：`GET /api/providers/{id}/models` 返回该端点实测（或目录兜底）的模型，另带已保存清单 `curated`；网关不暴露列表时返回空数组与原因，设置页退化为手填。

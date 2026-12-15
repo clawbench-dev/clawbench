@@ -1087,7 +1087,7 @@ func TestApplyDefaults_ChatAutoContinueEnabledPresenceTrue(t *testing.T) {
 	}
 }
 
-// AutoRenameEnabled defaults ON: an install without the shared ai_summary
+// AutoRenameEnabled defaults ON: an install without the shared helper_model
 // model is unaffected (the AI layer is gated a second time on that model), so
 // the feature is inert rather than harmful. An omitted field must resolve to
 // true.
@@ -1142,24 +1142,24 @@ func TestApplyDefaults_Language(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_AISummaryFormatDefault(t *testing.T) {
+func TestApplyDefaults_HelperModelFormatDefault(t *testing.T) {
 	setupTestBinDir(t)
 
 	cfg := Config{}
-	cfg.AISummary.API.BaseURL = "https://api.openai.com/v1"
+	cfg.HelperModel.API.BaseURL = "https://api.openai.com/v1"
 	ApplyDefaults(&cfg, nil)
-	if cfg.AISummary.Format != "openai" {
-		t.Errorf("AISummary.Format = %q, want %q (defaulted when base_url set)", cfg.AISummary.Format, "openai")
+	if cfg.HelperModel.Format != "openai" {
+		t.Errorf("HelperModel.Format = %q, want %q (defaulted when base_url set)", cfg.HelperModel.Format, "openai")
 	}
 }
 
-func TestApplyDefaults_AISummaryEmptyBaseURLNoFormat(t *testing.T) {
+func TestApplyDefaults_HelperModelEmptyBaseURLNoFormat(t *testing.T) {
 	setupTestBinDir(t)
 
 	cfg := Config{}
 	ApplyDefaults(&cfg, nil)
-	if cfg.AISummary.Format != "" {
-		t.Errorf("AISummary.Format = %q, want empty when no base_url", cfg.AISummary.Format)
+	if cfg.HelperModel.Format != "" {
+		t.Errorf("HelperModel.Format = %q, want empty when no base_url", cfg.HelperModel.Format)
 	}
 }
 

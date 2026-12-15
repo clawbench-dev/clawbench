@@ -510,16 +510,16 @@ func TestServeConfigPatch_SummarizeTTSBackendAPIWithoutBaseURL(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Summarize.TTSBackend = "api"
-	model.ConfigInstance.AISummary.API.BaseURL = ""
+	model.ConfigInstance.HelperModel.API.BaseURL = ""
 
-	body := `{"ai_summary":{"model":"test"}}`
+	body := `{"helper_model":{"model":"test"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "ai_summary.provider_id")
+	assert.Contains(t, w.Body.String(), "helper_model.provider_id")
 }
 
 func TestServeConfigPatch_SummarizeTTSBackendSwitchedToAPI(t *testing.T) {
@@ -546,7 +546,7 @@ func TestServeConfigPatch_SummarizeTTSBackendAutoValid(t *testing.T) {
 	model.ConfigInstance = model.Config{}
 
 	// "auto" needs no LLM configured — it degrades to simple, so the patch must
-	// succeed even with no ai_summary.provider_id bound.
+	// succeed even with no helper_model.provider_id bound.
 	body := `{"summarize":{"tts_backend":"auto"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -589,7 +589,7 @@ func TestServeConfigPatch_AutoJunkRatioOutOfRange(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "summarize.auto_junk_ratio")
 }
 
-func TestServeConfigPatch_AISummaryProvider(t *testing.T) {
+func TestServeConfigPatch_HelperModelProvider(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -601,20 +601,20 @@ func TestServeConfigPatch_AISummaryProvider(t *testing.T) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	body := `{"ai_summary":{"provider_id":7}}`
+	body := `{"helper_model":{"provider_id":7}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.NotNil(t, model.ConfigInstance.AISummary.ProviderID)
-	assert.Equal(t, int64(7), *model.ConfigInstance.AISummary.ProviderID)
+	require.NotNil(t, model.ConfigInstance.HelperModel.ProviderID)
+	assert.Equal(t, int64(7), *model.ConfigInstance.HelperModel.ProviderID)
 }
 
 // A provider whose protocol the summarizer cannot speak is rejected at PATCH
 // time instead of failing on the first summary request.
-func TestServeConfigPatch_AISummaryProviderRejectsGemini(t *testing.T) {
+func TestServeConfigPatch_HelperModelProviderRejectsGemini(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -625,72 +625,72 @@ func TestServeConfigPatch_AISummaryProviderRejectsGemini(t *testing.T) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	body := `{"ai_summary":{"provider_id":9}}`
+	body := `{"helper_model":{"provider_id":9}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "ai_summary.provider_id")
+	assert.Contains(t, w.Body.String(), "helper_model.provider_id")
 }
 
 // A provider with no base_url only injects a key into an agent's environment,
 // so it has no endpoint to send a completion request to. Accepting the binding
 // left every summary feature silently disabled (SummaryEndpoint reports "not
 // configured") while the settings row still showed "configured".
-func TestServeConfigPatch_AISummaryProviderRejectsEmptyBaseURL(t *testing.T) {
+func TestServeConfigPatch_HelperModelProviderRejectsEmptyBaseURL(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.AISummary.Model = "keep-me"
+	model.ConfigInstance.HelperModel.Model = "keep-me"
 	model.ReplaceProviders([]*model.Provider{{
 		ID: 11, Name: "KeyOnly", Protocol: model.ProviderProtocolOpenAI,
 		APIKey: "k", AuthMode: model.ProviderAuthAuto,
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	body := `{"ai_summary":{"provider_id":11,"model":"gpt-4o-mini"}}`
+	body := `{"helper_model":{"provider_id":11,"model":"gpt-4o-mini"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "ai_summary.provider_id")
+	assert.Contains(t, w.Body.String(), "helper_model.provider_id")
 	// The rejection must not leave a half-applied binding behind.
-	assert.Nil(t, model.ConfigInstance.AISummary.ProviderID)
-	assert.Equal(t, "keep-me", model.ConfigInstance.AISummary.Model)
+	assert.Nil(t, model.ConfigInstance.HelperModel.ProviderID)
+	assert.Equal(t, "keep-me", model.ConfigInstance.HelperModel.Model)
 }
 
-// --- ai_summary.model patch ---
-func TestServeConfigPatch_AISummaryModel(t *testing.T) {
+// --- helper_model.model patch ---
+func TestServeConfigPatch_HelperModelModel(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
 	model.ConfigInstance = model.Config{}
 
-	body := `{"ai_summary":{"model":"gpt-4"}}`
+	body := `{"helper_model":{"model":"gpt-4"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "gpt-4", model.ConfigInstance.AISummary.Model)
+	assert.Equal(t, "gpt-4", model.ConfigInstance.HelperModel.Model)
 }
 
-// --- ServeConfig GET: AISummary API conditional sub-config ---
+// --- ServeConfig GET: HelperModel API conditional sub-config ---
 
-func TestServeConfig_Get_AISummaryProvider(t *testing.T) {
+func TestServeConfig_Get_HelperModelProvider(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Summarize.TTSBackend = "api"
 	pid := int64(11)
-	model.ConfigInstance.AISummary.ProviderID = &pid
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
 	w := callHandler(ServeConfig, req)
@@ -699,8 +699,8 @@ func TestServeConfig_Get_AISummaryProvider(t *testing.T) {
 	var resp configResponse
 	err := json.Unmarshal(w.Body.Bytes(), &resp)
 	require.NoError(t, err)
-	require.NotNil(t, resp.AISummary.ProviderID)
-	assert.Equal(t, int64(11), *resp.AISummary.ProviderID)
+	require.NotNil(t, resp.HelperModel.ProviderID)
+	assert.Equal(t, int64(11), *resp.HelperModel.ProviderID)
 }
 
 // --- ServeConfig GET: PushMode field ---

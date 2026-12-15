@@ -13,7 +13,7 @@ import (
 )
 
 // Model.ConfigInstance is a value, so a fixture that replaces it wholesale (the
-// existing withAISummary does: `ConfigInstance = model.Config{}`, restoring by
+// existing withHelperModel does: `ConfigInstance = model.Config{}`, restoring by
 // t.Cleanup) silently resets this switch. Its cleanup was registered later and
 // therefore runs FIRST, handing back a snapshot taken with agent minutes off —
 // so a test that sets the knob and then installs the summary fixture would test

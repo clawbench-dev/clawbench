@@ -186,11 +186,11 @@ func resolveIntValue(values map[string]any, key string, defaultVal int) int {
 // ── Summarize Voice ──────────────────────────────────────────
 
 // testSummarizeVoice verifies the shared AI summary API connectivity. It is
-// decoupled from the voice-summary (TTS) backend: the shared ai_summary config
+// decoupled from the voice-summary (TTS) backend: the shared helper_model config
 // feeds both voice summarization and conversation recommendation, so the test
-// always probes the ai_summary.api endpoint regardless of summarize.tts_backend.
+// always probes the helper_model.api endpoint regardless of summarize.tts_backend.
 func testSummarizeVoice(ctx context.Context, values map[string]any) ConnectivityTestResult {
-	modelName := resolveStringValue(values, "ai_summary.model", model.ConfigInstance.AISummary.Model)
+	modelName := resolveStringValue(values, "helper_model.model", model.ConfigInstance.HelperModel.Model)
 	if modelName == "" {
 		modelName = "gpt-4o-mini"
 	}
@@ -210,8 +210,8 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 	}
 
 	// Legacy shape, kept until the startup migration rewrites config.yaml.
-	baseURL := resolveStringValue(values, "ai_summary.api.base_url", model.ConfigInstance.AISummary.API.BaseURL)
-	apiKey := resolveStringValue(values, "ai_summary.api.key", model.ConfigInstance.AISummary.API.Key)
+	baseURL := resolveStringValue(values, "helper_model.api.base_url", model.ConfigInstance.HelperModel.API.BaseURL)
+	apiKey := resolveStringValue(values, "helper_model.api.key", model.ConfigInstance.HelperModel.API.Key)
 	if baseURL == "" {
 		return ConnectivityTestResult{Success: false, Message: "AI summary provider is required"}
 	}
@@ -220,7 +220,7 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 
 // summaryProviderID reads the draft value first, then the saved config.
 func summaryProviderID(values map[string]any) int64 {
-	if raw, ok := values["ai_summary.provider_id"]; ok {
+	if raw, ok := values["helper_model.provider_id"]; ok {
 		switch v := raw.(type) {
 		case float64:
 			return int64(v)
@@ -230,7 +230,7 @@ func summaryProviderID(values map[string]any) int64 {
 			return int64(v)
 		}
 	}
-	if pid := model.ConfigInstance.AISummary.ProviderID; pid != nil {
+	if pid := model.ConfigInstance.HelperModel.ProviderID; pid != nil {
 		return *pid
 	}
 	return 0

@@ -16,7 +16,7 @@ import (
 
 // DefaultAnthropicModel is the LAST-RESORT model, used only when neither the
 // config nor a bound provider names one. Provider-bound setups resolve the
-// provider's own default first (model.AISummaryConfig.SummaryModel), so this
+// provider's own default first (model.HelperModelConfig.SummaryModel), so this
 // constant only covers a legacy endpoint block or an uncurated provider. Claude
 // 3.5 Haiku, the old value, was retired on 2026-02-19 and made every summary
 // fail with 404 not_found_error.

@@ -153,8 +153,8 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 	writeDoc("# 项目\n\n**ClawBench** 是一个多端 AI 工作台。\n")
 
 	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
-	model.ConfigInstance.AISummary.API.BaseURL = "http://summary.invalid"
-	model.ConfigInstance.AISummary.Model = "summary-model"
+	model.ConfigInstance.HelperModel.API.BaseURL = "http://summary.invalid"
+	model.ConfigInstance.HelperModel.Model = "summary-model"
 
 	oldEnrich := sttEnrichDoc
 	calls := 0
@@ -228,7 +228,7 @@ func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "AGENTS.md"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// No AISummary endpoint: modelKey is empty.
+	// No HelperModel endpoint: modelKey is empty.
 	resetSTTEnhance(t, model.STTConfig{ContextMode: "auto"}, t.TempDir())
 
 	oldEnrich := sttEnrichDoc
@@ -259,8 +259,8 @@ func TestSTTEnhancementPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
-	model.ConfigInstance.AISummary.API.BaseURL = "http://summary.invalid"
-	model.ConfigInstance.AISummary.Model = "summary-model"
+	model.ConfigInstance.HelperModel.API.BaseURL = "http://summary.invalid"
+	model.ConfigInstance.HelperModel.Model = "summary-model"
 
 	oldEnrich := sttEnrichDoc
 	calls := 0
@@ -295,7 +295,7 @@ func TestSTTEnhancementPreview(t *testing.T) {
 	}
 
 	// No model: the preview shows the extract and says so.
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
 	view = STTEnhancementPreview(project, limits, true)
 	if view.Source != "extract" || view.ModelReady {
 		t.Fatalf("no-model view = %+v", view)
@@ -336,22 +336,22 @@ func TestSTTSummaryModelKeyUsesProviderDefault(t *testing.T) {
 
 	resetSTTEnhance(t, model.STTConfig{}, t.TempDir())
 	pid := int64(7)
-	model.ConfigInstance.AISummary.ProviderID = &pid
-	model.ConfigInstance.AISummary.Model = ""
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	model.ConfigInstance.HelperModel.Model = ""
 
 	if got := sttSummaryModelKey(); got != "provider-default" {
 		t.Fatalf("sttSummaryModelKey() = %q, want the provider default", got)
 	}
 
 	// An explicit name still wins over the provider default.
-	model.ConfigInstance.AISummary.Model = "explicit"
+	model.ConfigInstance.HelperModel.Model = "explicit"
 	if got := sttSummaryModelKey(); got != "explicit" {
 		t.Fatalf("sttSummaryModelKey() = %q, want the explicit model", got)
 	}
 
 	// A provider that curates no default leaves the key empty: the caller then
 	// falls back to its own constant, and the enhancement is not gated on it.
-	model.ConfigInstance.AISummary.Model = ""
+	model.ConfigInstance.HelperModel.Model = ""
 	model.ReplaceProviders([]*model.Provider{{
 		ID:       7,
 		Name:     "Summary",

@@ -2395,12 +2395,20 @@ paths:
         `meeting` 段是会议 AI 纪要的全局默认值：`auto_minutes`（默认 `true`）、
         `proofread`（默认 `true`）、`language`（`""` / `zh` / `en`）、`file_excerpts`
         （默认 `true`）、`minutes_max_tokens`（默认 `3000`，范围 `1000`–`8000`）。
-        它**不含模型字段**：纪要复用 `ai_summary`，与其共享一次改动。
+        它**不含模型字段**：纪要复用「辅助模型」（`helper_model`）。三个会议场景
+        （`meeting_proofread` / `meeting_minutes` / `meeting_title`）各自可以在
+        `helper_model.tasks` 里单独配模型。
 
-        `ai_summary.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
+        `helper_model.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
         显式选模型时，取该 provider 的默认模型（保证在其模型清单内），而不是空串；
-        只有旧写法（只配 `ai_summary.api.base_url`、不绑 provider）才回退到内置默认值。
-        设置页的摘要模型行按它显示。
+        只有旧写法（只配 `helper_model.api.base_url`、不绑 provider）才回退到内置默认值。
+
+        `helper_model.tasks` 是**每个场景各自的模型**，键是场景名，值是一组
+        `provider_id` / `model`。只有「自己配过」的场景会出现在这里：没配的场景
+        跟随 `helper_model.provider_id` / `.model`（通用辅助模型）。场景共 10 个：
+        `tts_summary`、`next_step`、`session_title`、`app_ask`、`meeting_proofread`、
+        `meeting_minutes`、`meeting_title`、`stt_enhance`、`text_translate`、
+        `mail_translate`。
 
         `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
@@ -4250,7 +4258,8 @@ paths:
       tags: [Sessions]
       summary: 生成会话标题
       description: |
-        把该会话的全部用户消息交给「AI 摘要模型」（`ai_summary.*`）总结成一个候选标题并返回，
+        把该会话的全部用户消息交给「辅助模型」（`helper_model.*`，场景 `session_title`）
+        总结成一个候选标题并返回，
         供重命名对话框回填。**不会写库** —— 用户确认后仍由 `PATCH /api/ai/session/update` 保存，
         因此自动生成的标题与手动输入一样是用户的显式选择。
         未配置摘要模型、会话没有用户消息、或模型调用失败时返回错误，不做降级。
