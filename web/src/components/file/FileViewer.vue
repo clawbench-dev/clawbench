@@ -136,6 +136,12 @@
         @request-close="handleDrawioRequestClose"
       />
 
+      <!-- Archive container: list entries and preview text / images inside -->
+      <ArchivePreviewBody
+        v-else-if="isArchive"
+        :path="file.path"
+      />
+
       <!-- Too large -->
       <div v-else-if="file.tooLarge" class="raw-content-viewer">
         <UnsupportedFileBody
@@ -390,6 +396,7 @@ const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: (
 import DrawioExportDialog from './DrawioExportDialog.vue'
 import MarkdownPreview from './MarkdownPreview.vue'
 import TablePreviewBody from './TablePreviewBody.vue'
+import ArchivePreviewBody from './ArchivePreviewBody.vue'
 import PreviewSearchBar from './PreviewSearchBar.vue'
 const CodeMirrorViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./CodeMirrorViewer.vue') }))
 const MilkdownEditor = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./MilkdownEditor.vue') }))
@@ -459,6 +466,7 @@ const rawFileLanguage = computed(() => getFileType(props.file?.name)?.lang || 'p
 const isMarkdown = computed(() => fileType.value?.isMarkdown || false)
 const isHtml = computed(() => fileType.value?.isHtml || false)
 const isOpenapi = computed(() => props.file?.subtype === 'openapi')
+const isArchive = computed(() => Boolean(props.file?.isArchive || fileType.value?.isArchive))
 // Delimited text (CSV/TSV) renders as a data table in the rendered view and
 // falls back to the plain-text editor for source view / editing.
 const isTableFile = computed(() => fileType.value?.isTable || false)
@@ -473,7 +481,7 @@ const isTableRenderedView = computed(
 // CodeMirror too. Media/binary/oversized/errored files never render CodeMirror.
 const isCodeMirrorView = computed(() => {
     if (!props.file || props.file.isExcalidraw || props.file.isDrawio) return false
-    if (props.file.isImage || props.file.isAudio || props.file.isVideo || props.file.isPdf || props.file.isOffice) return false
+    if (props.file.isImage || props.file.isAudio || props.file.isVideo || props.file.isPdf || props.file.isOffice || props.file.isArchive) return false
     if (props.file.isBinary || props.file.tooLarge || props.file.error) return false
     if (isMarkdown.value) return (editing.value && markdownEditMode.value === 'source') || (!editing.value && props.markdownViewMode !== 'rendered')
     if (isHtml.value || isOpenapi.value) return editing.value || props.markdownViewMode !== 'rendered'
@@ -1356,7 +1364,7 @@ watch(() => props.file, (f, oldF) => {
         scrollRestore.onFileChanged(null, false)
         return
     }
-    if (f.isImage || f.isPdf || f.isAudio || f.isVideo || f.isOffice || f.isExcalidraw || f.isDrawio || f.isBinary || f.tooLarge || f.error) {
+    if (f.isImage || f.isPdf || f.isAudio || f.isVideo || f.isOffice || f.isExcalidraw || f.isDrawio || f.isArchive || f.isBinary || f.tooLarge || f.error) {
         loading.value = false
     } else {
         loading.value = f.content == null
@@ -1377,7 +1385,7 @@ lastHtmlContent.value = props.file?.content ?? null
 
 watch(() => [props.file?.path, props.file?.content], ([path, content]) => {
     if (!props.file) return
-    if (props.file.isImage || props.file.isPdf || props.file.isAudio || props.file.isVideo || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isBinary || props.file.tooLarge || props.file.error) return
+    if (props.file.isImage || props.file.isPdf || props.file.isAudio || props.file.isVideo || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isArchive || props.file.isBinary || props.file.tooLarge || props.file.error) return
     loading.value = content == null
     // Content loaded, try restore or attach listener
     if (content != null) {

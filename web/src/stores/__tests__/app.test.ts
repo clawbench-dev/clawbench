@@ -522,6 +522,22 @@ describe('selectFile excalidraw detection', () => {
   })
 })
 
+describe('selectFile archive detection', () => {
+  beforeEach(() => {
+    store.state.currentFile = null
+    store.state.projectRoot = '/tmp/project'
+  })
+
+  it('flags archive files without fetching their binary content', async () => {
+    global.fetch = vi.fn()
+    const ok = await store.selectFile('/tmp/project/bundle.tar.gz')
+    expect(ok).toBe(true)
+    expect(store.state.currentFile?.isArchive).toBe(true)
+    expect(store.state.currentFile?.content).toBeNull()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('loadFiles Windows path normalization', () => {
   beforeEach(() => {
     vi.mocked(apiGet).mockResolvedValue({ items: [] } as never)

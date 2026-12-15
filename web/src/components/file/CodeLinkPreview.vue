@@ -137,6 +137,11 @@
         @open-self="preview.openDirChild('')"
         @closed="preview.close()"
       />
+      <ArchivePreviewBody
+        v-else-if="isArchiveView"
+        :key="`archive-${preview.mediaRefreshNonce?.value ?? 0}`"
+        :path="targetFilePath"
+      />
       <MediaPreviewBody
         v-else-if="isMediaView"
         ref="bodyRef"
@@ -446,6 +451,11 @@
         @open-self="preview.openDirChild('')"
         @closed="preview.close()"
       />
+      <ArchivePreviewBody
+        v-else-if="isArchiveView"
+        :key="`archive-${preview.mediaRefreshNonce?.value ?? 0}`"
+        :path="targetFilePath"
+      />
       <MediaPreviewBody
         v-else-if="isMediaView"
         ref="bodyRef"
@@ -563,6 +573,7 @@ import HtmlPreviewBody from '@/components/file/HtmlPreviewBody.vue'
 import MediaPreviewBody from '@/components/file/MediaPreviewBody.vue'
 import TablePreviewBody from '@/components/file/TablePreviewBody.vue'
 import DirPreviewBody from '@/components/file/DirPreviewBody.vue'
+import ArchivePreviewBody from '@/components/file/ArchivePreviewBody.vue'
 import UnsupportedFileBody from '@/components/file/UnsupportedFileBody.vue'
 // Heavy, type-specific bodies load on demand: the quick preview is opened from
 // chat, so its chunk must not pull in the office/docx/excel/pptx runtimes (or
@@ -680,6 +691,8 @@ const isHtmlView = computed(() => Boolean(props.preview.isHtml?.value))
 const isTableView = computed(() => Boolean(props.preview.isTableView?.value))
 /** Office documents (docx / xlsx / pptx / xls) rendered from their raw URL. */
 const isOfficeView = computed(() => Boolean(props.preview.isOfficeView?.value))
+/** Archive container — entry browser (list + entry preview). */
+const isArchiveView = computed(() => Boolean(props.preview.isArchiveView?.value))
 /** Excalidraw / draw.io scenes, mounted read-only in their editors. */
 const isExcalidrawView = computed(() => Boolean(props.preview.isExcalidrawView?.value))
 const isDrawioView = computed(() => Boolean(props.preview.isDrawioView?.value))
@@ -732,6 +745,7 @@ const showTextTools = computed(() =>
   && !isDirView.value
   && !isUnsupportedView.value
   && !isOfficeView.value
+  && !isArchiveView.value
   && !isExcalidrawView.value
   && !isDrawioView.value
 )
@@ -741,6 +755,7 @@ const showTextTools = computed(() =>
  *  false there. */
 const showSnippetNotices = computed(() =>
   !isOfficeView.value
+  && !isArchiveView.value
   && !isExcalidrawView.value
   && !isDrawioView.value
   && !(isRenderedView.value && (isTableView.value || isOpenapiView.value))
@@ -1074,7 +1089,7 @@ const contextMeta = computed(() => {
   // Media targets and raw-URL documents have no fetched content (no line count
   // / size), so surface the file type label instead of leaving the meta row
   // blank.
-  if (parts.length === 0 && (isMediaView.value || isOfficeView.value || isExcalidrawView.value || isDrawioView.value)) {
+  if (parts.length === 0 && (isMediaView.value || isOfficeView.value || isArchiveView.value || isExcalidrawView.value || isDrawioView.value)) {
     const label = getFileType(filePath).label
     if (label) parts.push(label)
   }

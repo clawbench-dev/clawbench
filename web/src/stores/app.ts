@@ -13,6 +13,7 @@ import { resetForgeBindingState } from '@/composables/useForgeBinding'
 import { clearMediaWatchState } from '@/composables/useMediaWatch.ts'
 import { clearAllBaselines } from '@/composables/useFileChangeBaseline.ts'
 import { resetSkillsCache } from '@/composables/useSkillsState'
+import { getFileType } from '@/utils/fileType'
 
 const TAG = 'Store'
 
@@ -125,6 +126,7 @@ interface CurrentFile {
     isOffice?: boolean
     isExcalidraw?: boolean
     isDrawio?: boolean
+    isArchive?: boolean
     isBinary?: boolean
     tooLarge?: boolean
     truncated?: boolean
@@ -513,6 +515,11 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
     if (isOffice) {
         const fileName = baseName(path)
         state.currentFile = { name: fileName, path, content: null, isOffice: true }
+        saveOpenFile(); return true
+    }
+    if (getFileType(path).isArchive) {
+        const fileName = baseName(path)
+        state.currentFile = { name: fileName, path, content: null, isArchive: true }
         saveOpenFile(); return true
     }
     // .excalidraw files need their JSON content (the scene), so they go

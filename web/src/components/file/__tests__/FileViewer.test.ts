@@ -319,6 +319,11 @@ const stubs = {
   MilkdownEditor: milkdownEditorStub,
   TablePreviewBody: tablePreviewStub,
   OpenApiPreview: openApiPreviewStub,
+  ArchivePreviewBody: {
+    name: 'ArchivePreviewBody',
+    props: ['path'],
+    template: '<div class="archive-preview-stub" />',
+  },
   DiffDrawer: true,
   TocDock: {
     name: 'TocDock',
@@ -352,6 +357,11 @@ describe('FileViewer', () => {
   it('renders the viewer container', () => {
     const wrapper = mountViewer()
     expect(wrapper.find('.file-viewer').exists()).toBe(true)
+  })
+
+  it('renders the archive browser for archive files', () => {
+    const wrapper = mountViewer({ file: { name: 'bundle.zip', path: 'bundle.zip', content: null, isArchive: true } })
+    expect(wrapper.find('.archive-preview-stub').exists()).toBe(true)
   })
 
   it('renders error bubble when file has error', () => {

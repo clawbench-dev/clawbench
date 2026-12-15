@@ -137,6 +137,10 @@ MissingText: Missing text
 FileAlreadyExists: File already exists
 MissingPathOrDest: Missing path or dest
 ArchiveFailed: Failed to create archive
+ArchiveUnsupported: Unsupported archive format
+ArchiveEncrypted: Encrypted archives are not supported
+ArchiveInvalid: Failed to read archive
+ArchiveEntryNotFound: File not found in archive
 MissingShaOrPath: missing sha or path
 MissingSha: missing sha
 NotAGitRepoShort: not a git repository

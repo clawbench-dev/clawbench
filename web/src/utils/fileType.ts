@@ -16,6 +16,8 @@ export interface FileType {
     isDrawio?: boolean
     /** Delimited text (CSV/TSV) — rendered as a data table, not raw text. */
     isTable?: boolean
+    /** Archive container (zip / rar / 7z / tar.*) — rendered as an entry browser. */
+    isArchive?: boolean
 }
 
 /** The full registry. Exported so the quick-preview drift guard can assert
@@ -26,6 +28,7 @@ export const FILE_TYPES: FileType[] = [
     { exts: ['makefile', 'gnumakefile', '.makefile', '.mak'], lang: 'makefile', label: 'Make', color: '#6d8086', isMarkdown: false },
     { exts: ['.md', '.markdown', '.mdx'], lang: 'markdown', label: 'MD', color: '#4a90d9', isMarkdown: true },
     { exts: ['.json', '.jsonc', '.json5', '.webmanifest'], lang: 'json', label: 'JSON', color: '#e0a030', isMarkdown: false },
+    { exts: ['.zip', '.rar', '.7z', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tbz', '.tar.xz', '.txz'], lang: 'plaintext', label: 'ARC', color: '#8b8b8b', isMarkdown: false, isArchive: true },
     // `.ipynb` stays plaintext. The file is a JSON notebook container, but every
     // tool that renders its contents (NotebookEdit's cell diff) shows the CELL
     // SOURCE, so neither `json` nor `python` is right for the file as a whole —

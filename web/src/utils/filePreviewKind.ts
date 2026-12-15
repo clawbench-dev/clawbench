@@ -27,6 +27,7 @@ export type FilePreviewKind =
   | 'video'
   | 'audio'
   | 'pdf'
+  | 'archive'
   | 'text'
 
 /** Every kind the quick preview can render. The type-coverage guard iterates
@@ -44,6 +45,7 @@ export const FILE_PREVIEW_KINDS: readonly FilePreviewKind[] = [
   'video',
   'audio',
   'pdf',
+  'archive',
   'text',
 ]
 
@@ -64,6 +66,7 @@ export const FILETYPE_FLAG_KINDS = {
     isVideo: 'video',
     isAudio: 'audio',
     isPdf: 'pdf',
+    isArchive: 'archive',
 } as const satisfies Record<string, FilePreviewKind>
 
 /**
@@ -87,6 +90,7 @@ export function filePreviewKind(name: string, subtype?: string): FilePreviewKind
     if (fileType.isVideo) return 'video'
     if (fileType.isAudio) return 'audio'
     if (fileType.isPdf) return 'pdf'
+    if (fileType.isArchive) return 'archive'
     return 'text'
 }
 

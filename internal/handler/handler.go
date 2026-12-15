@@ -559,6 +559,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/dir/create", ServeDirCreate)
 	register("/api/file/move", ServeFileMove)
 	register("/api/file/archive", ServeFileArchive)
+	register("/api/file/archive/list", ServeFileArchiveList)
+	register("/api/file/archive/entry", ServeFileArchiveEntry)
 	register("/api/file/symbols", ServeFileSymbols)
 	register("/api/recent-projects", ServeRecentProjects)
 	register("/api/conversation-projects", ServeConversationProjects)

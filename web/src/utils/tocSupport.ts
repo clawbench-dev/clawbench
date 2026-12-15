@@ -14,6 +14,7 @@ export interface TocSupportFile {
     subtype?: string
     isPdf?: boolean
     isOffice?: boolean
+    isArchive?: boolean
     isImage?: boolean
     isAudio?: boolean
     isVideo?: boolean
@@ -46,7 +47,7 @@ export function fileSupportsToc(file: TocSupportFile | null | undefined, viewMod
     if (file.isPdf || ft.isPdf) return true
     // Office binaries (xlsx/docx/pptx/xls) render through OfficePreview —
     // content is null and there is nothing to outline.
-    if (file.isOffice || ft.isOffice) return false
+    if (file.isOffice || ft.isOffice || file.isArchive || ft.isArchive) return false
     if (typeof file.content !== 'string' || file.content === '') return false
     if (file.isBinary || file.tooLarge) return false
 

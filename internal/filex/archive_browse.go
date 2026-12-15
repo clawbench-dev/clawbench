@@ -1,0 +1,476 @@
+package filex
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/bzip2"
+	"compress/gzip"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/bodgit/sevenzip"
+	"github.com/nwaples/rardecode/v2"
+	"github.com/ulikunitz/xz"
+)
+
+// Archive browsing (list entries / read one entry) for the file manager's
+// archive preview. Reads happen straight from the archive — nothing is
+// extracted to disk.
+
+// maxArchiveScanEntries bounds how many archive headers a single request walks
+// through. Sequential formats (rar/tar) have to skip headers to reach an entry;
+// without a cap a malicious archive with a huge directory tree could keep one
+// request busy indefinitely.
+var maxArchiveScanEntries = 200000
+
+var (
+	// ErrArchiveUnsupported is returned when the filename is not a supported
+	// archive format.
+	ErrArchiveUnsupported = errors.New("unsupported archive format")
+	// ErrArchiveEntryNotFound is returned when the requested entry index does
+	// not exist (or is a directory).
+	ErrArchiveEntryNotFound = errors.New("archive entry not found")
+	// ErrArchiveEncrypted is returned for password-protected archives/entries.
+	ErrArchiveEncrypted = errors.New("archive is encrypted")
+)
+
+// ArchiveEntry is one file inside an archive. Index is the entry's position in
+// the archive's own enumeration (directories included) and is what
+// OpenArchiveEntry expects.
+type ArchiveEntry struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+}
+
+// ArchiveListing is the result of ListArchive.
+type ArchiveListing struct {
+	Format    string         `json:"format"`
+	Entries   []ArchiveEntry `json:"entries"`
+	Truncated bool           `json:"truncated"`
+}
+
+// ArchiveEntryStream is an open entry's content. The caller must Close it.
+type ArchiveEntryStream struct {
+	Name string
+	Size int64
+	io.ReadCloser
+}
+
+// ArchiveFormat returns the archive format implied by name, or "" when the name
+// is not a supported archive. .docx/.xlsx/.pptx are zip containers but belong
+// to the office preview, so only explicit archive extensions match.
+func ArchiveFormat(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		return "zip"
+	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+		return "tar.gz"
+	case strings.HasSuffix(lower, ".tar.bz2"), strings.HasSuffix(lower, ".tbz2"), strings.HasSuffix(lower, ".tbz"):
+		return "tar.bz2"
+	case strings.HasSuffix(lower, ".tar.xz"), strings.HasSuffix(lower, ".txz"):
+		return "tar.xz"
+	case strings.HasSuffix(lower, ".tar"):
+		return "tar"
+	case strings.HasSuffix(lower, ".rar"):
+		return "rar"
+	case strings.HasSuffix(lower, ".7z"):
+		return "7z"
+	}
+	return ""
+}
+
+// entryCollector accumulates entries up to a cap, flagging truncation.
+type entryCollector struct {
+	entries   []ArchiveEntry
+	max       int
+	truncated bool
+}
+
+func (c *entryCollector) add(index int, name string, size int64) bool {
+	if len(c.entries) >= c.max {
+		c.truncated = true
+		return false
+	}
+	c.entries = append(c.entries, ArchiveEntry{Index: index, Name: name, Size: size})
+	return true
+}
+
+// ListArchive lists the file entries of an archive, capped at maxEntries.
+// Directory entries are skipped (Index still counts them).
+func ListArchive(absPath string, maxEntries int) (*ArchiveListing, error) {
+	format := ArchiveFormat(filepath.Base(absPath))
+	if format == "" {
+		return nil, ErrArchiveUnsupported
+	}
+	if maxEntries <= 0 {
+		maxEntries = 1
+	}
+	c := &entryCollector{max: maxEntries, entries: []ArchiveEntry{}}
+	var err error
+	switch format {
+	case "zip":
+		err = listZipEntries(absPath, c)
+	case "rar":
+		err = listRarEntries(absPath, c)
+	case "7z":
+		err = listSevenZipEntries(absPath, c)
+	default:
+		err = listTarEntries(absPath, format, c)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ArchiveListing{Format: format, Entries: c.entries, Truncated: c.truncated}, nil
+}
+
+func listZipEntries(absPath string, c *entryCollector) error {
+	zr, err := zip.OpenReader(absPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = zr.Close() }()
+	for i, f := range zr.File {
+		if i >= maxArchiveScanEntries {
+			c.truncated = true
+			break
+		}
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !c.add(i, f.Name, int64(f.UncompressedSize64)) { //nolint:gosec // archive entry sizes fit int64
+			break
+		}
+	}
+	return nil
+}
+
+func listRarEntries(absPath string, c *entryCollector) error {
+	rc, err := rardecode.OpenReader(absPath)
+	if err != nil {
+		return mapRarError(err)
+	}
+	defer func() { _ = rc.Close() }()
+	for i := 0; ; i++ {
+		if i >= maxArchiveScanEntries {
+			c.truncated = true
+			break
+		}
+		hdr, err := rc.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return mapRarError(err)
+		}
+		if hdr.IsDir {
+			continue
+		}
+		if !c.add(i, hdr.Name, hdr.UnPackedSize) {
+			break
+		}
+	}
+	return nil
+}
+
+func listSevenZipEntries(absPath string, c *entryCollector) error {
+	zr, err := sevenzip.OpenReader(absPath)
+	if err != nil {
+		return mapSevenZipError(err)
+	}
+	defer func() { _ = zr.Close() }()
+	for i, f := range zr.File {
+		if i >= maxArchiveScanEntries {
+			c.truncated = true
+			break
+		}
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !c.add(i, f.Name, int64(f.UncompressedSize)) { //nolint:gosec // archive entry sizes fit int64
+			break
+		}
+	}
+	return nil
+}
+
+func listTarEntries(absPath, format string, c *entryCollector) error {
+	tr, closer, err := openTarReader(absPath, format)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closer.Close() }()
+	for i := 0; ; i++ {
+		if i >= maxArchiveScanEntries {
+			c.truncated = true
+			break
+		}
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if !isTarFile(hdr) {
+			continue
+		}
+		if !c.add(i, hdr.Name, hdr.Size) {
+			break
+		}
+	}
+	return nil
+}
+
+// OpenArchiveEntry opens the entry at index. The returned stream must be closed.
+func OpenArchiveEntry(absPath string, index int) (*ArchiveEntryStream, error) {
+	format := ArchiveFormat(filepath.Base(absPath))
+	if format == "" {
+		return nil, ErrArchiveUnsupported
+	}
+	if index < 0 || index >= maxArchiveScanEntries {
+		return nil, ErrArchiveEntryNotFound
+	}
+	switch format {
+	case "zip":
+		return openZipEntry(absPath, index)
+	case "rar":
+		return openRarEntry(absPath, index)
+	case "7z":
+		return openSevenZipEntry(absPath, index)
+	default:
+		return openTarEntry(absPath, format, index)
+	}
+}
+
+func openZipEntry(absPath string, index int) (*ArchiveEntryStream, error) {
+	zr, err := zip.OpenReader(absPath)
+	if err != nil {
+		return nil, err
+	}
+	if index >= len(zr.File) {
+		_ = zr.Close()
+		return nil, ErrArchiveEntryNotFound
+	}
+	f := zr.File[index]
+	if f.FileInfo().IsDir() {
+		_ = zr.Close()
+		return nil, ErrArchiveEntryNotFound
+	}
+	if f.Flags&0x1 != 0 {
+		_ = zr.Close()
+		return nil, ErrArchiveEncrypted
+	}
+	rc, err := f.Open()
+	if err != nil {
+		_ = zr.Close()
+		return nil, err
+	}
+	return &ArchiveEntryStream{
+		Name: f.Name,
+		Size: int64(f.UncompressedSize64), //nolint:gosec // archive entry sizes fit int64
+		ReadCloser: &archiveReadCloser{
+			Reader: rc,
+			closeFn: func() error {
+				err1 := rc.Close()
+				err2 := zr.Close()
+				if err1 != nil {
+					return err1
+				}
+				return err2
+			},
+		},
+	}, nil
+}
+
+func openRarEntry(absPath string, index int) (*ArchiveEntryStream, error) {
+	rc, err := rardecode.OpenReader(absPath)
+	if err != nil {
+		return nil, mapRarError(err)
+	}
+	for i := range maxArchiveScanEntries {
+		hdr, err := rc.Next()
+		if errors.Is(err, io.EOF) {
+			_ = rc.Close()
+			return nil, ErrArchiveEntryNotFound
+		}
+		if err != nil {
+			_ = rc.Close()
+			return nil, mapRarError(err)
+		}
+		if hdr.IsDir {
+			continue
+		}
+		if i != index {
+			continue
+		}
+		if hdr.Encrypted {
+			_ = rc.Close()
+			return nil, ErrArchiveEncrypted
+		}
+		return &ArchiveEntryStream{
+			Name: hdr.Name,
+			Size: hdr.UnPackedSize,
+			ReadCloser: &archiveReadCloser{
+				Reader:  rc,
+				closeFn: rc.Close,
+			},
+		}, nil
+	}
+	_ = rc.Close()
+	return nil, ErrArchiveEntryNotFound
+}
+
+func openSevenZipEntry(absPath string, index int) (*ArchiveEntryStream, error) {
+	zr, err := sevenzip.OpenReader(absPath)
+	if err != nil {
+		return nil, mapSevenZipError(err)
+	}
+	if index >= len(zr.File) {
+		_ = zr.Close()
+		return nil, ErrArchiveEntryNotFound
+	}
+	f := zr.File[index]
+	if f.FileInfo().IsDir() {
+		_ = zr.Close()
+		return nil, ErrArchiveEntryNotFound
+	}
+	rc, err := f.Open()
+	if err != nil {
+		_ = zr.Close()
+		return nil, mapSevenZipError(err)
+	}
+	return &ArchiveEntryStream{
+		Name: f.Name,
+		Size: int64(f.UncompressedSize), //nolint:gosec // archive entry sizes fit int64
+		ReadCloser: &archiveReadCloser{
+			Reader: rc,
+			closeFn: func() error {
+				err1 := rc.Close()
+				err2 := zr.Close()
+				if err1 != nil {
+					return err1
+				}
+				return err2
+			},
+		},
+	}, nil
+}
+
+func openTarEntry(absPath, format string, index int) (*ArchiveEntryStream, error) {
+	tr, closer, err := openTarReader(absPath, format)
+	if err != nil {
+		return nil, err
+	}
+	for i := range maxArchiveScanEntries {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			_ = closer.Close()
+			return nil, ErrArchiveEntryNotFound
+		}
+		if err != nil {
+			_ = closer.Close()
+			return nil, err
+		}
+		if !isTarFile(hdr) {
+			continue
+		}
+		if i != index {
+			continue
+		}
+		return &ArchiveEntryStream{
+			Name: hdr.Name,
+			Size: hdr.Size,
+			ReadCloser: &archiveReadCloser{
+				Reader:  tr,
+				closeFn: closer.Close,
+			},
+		}, nil
+	}
+	_ = closer.Close()
+	return nil, ErrArchiveEntryNotFound
+}
+
+// isTarFile reports whether a tar header is a regular file (directories,
+// symlinks and special entries are skipped).
+func isTarFile(hdr *tar.Header) bool {
+	return hdr.Typeflag == tar.TypeReg || hdr.Typeflag == 0
+}
+
+// openTarReader opens a tar archive (optionally compressed) and returns its
+// reader plus a closer for the underlying file/decompressor.
+func openTarReader(absPath, format string) (*tar.Reader, io.Closer, error) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	var r io.Reader = f
+	closers := []io.Closer{f}
+	closeAll := func() error {
+		var firstErr error
+		for i := len(closers) - 1; i >= 0; i-- {
+			if err := closers[i].Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		return firstErr
+	}
+	switch format {
+	case "tar.gz":
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			_ = closeAll()
+			return nil, nil, err
+		}
+		r = gz
+		closers = append(closers, gz)
+	case "tar.bz2":
+		r = bzip2.NewReader(f)
+	case "tar.xz":
+		xr, err := xz.NewReader(f)
+		if err != nil {
+			_ = closeAll()
+			return nil, nil, err
+		}
+		r = xr
+	}
+	return tar.NewReader(r), closerFunc(closeAll), nil
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+// archiveReadCloser adapts a reader + combined close into an io.ReadCloser.
+type archiveReadCloser struct {
+	io.Reader
+	closeFn func() error
+}
+
+func (a *archiveReadCloser) Close() error {
+	if a.closeFn != nil {
+		return a.closeFn()
+	}
+	return nil
+}
+
+// mapRarError translates rardecode's encrypted sentinel into ours.
+func mapRarError(err error) error {
+	if errors.Is(err, rardecode.ErrArchiveEncrypted) {
+		return ErrArchiveEncrypted
+	}
+	return err
+}
+
+// mapSevenZipError translates sevenzip's encrypted ReadError into ours.
+func mapSevenZipError(err error) error {
+	var readErr *sevenzip.ReadError
+	if errors.As(err, &readErr) && readErr.Encrypted {
+		return ErrArchiveEncrypted
+	}
+	return err
+}

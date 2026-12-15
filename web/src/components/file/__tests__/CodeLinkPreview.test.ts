@@ -34,6 +34,10 @@ vi.mock('@/components/file/OpenApiPreview.vue', () => ({
   __esModule: true,
   default: defineComponent({ name: 'OpenApiPreview', props: ['file', 'chatQuote'], render: () => h('div', { class: 'openapi-stub' }) }),
 }))
+vi.mock('@/components/file/ArchivePreviewBody.vue', () => ({
+  __esModule: true,
+  default: defineComponent({ name: 'ArchivePreviewBody', props: ['path'], render: () => h('div', { class: 'archive-preview-body' }) }),
+}))
 
 // Mock highlightCode
 vi.mock('@/utils/globals', () => ({
@@ -273,12 +277,14 @@ function createMockPreviewController(overrides: Partial<ReturnType<typeof useCod
   const kindIs = (kind: string) => computed(() => previewKind.value === kind)
   const isTableView = kindIs('table')
   const isOfficeView = kindIs('office')
+  const isArchiveView = kindIs('archive')
   const isExcalidrawView = kindIs('excalidraw')
   const isDrawioView = kindIs('drawio')
   const isDiagramView = computed(() => isExcalidrawView.value || isDrawioView.value)
   const isOpenapiView = kindIs('openapi')
   const isFillView = computed(() =>
     isOfficeView.value
+    || isArchiveView.value
     || isDiagramView.value
     || (effectiveRenderMode.value === 'rendered' && (isTableView.value || isOpenapiView.value))
   )
@@ -329,6 +335,7 @@ function createMockPreviewController(overrides: Partial<ReturnType<typeof useCod
     previewKind,
     isTableView,
     isOfficeView,
+    isArchiveView,
     isExcalidrawView,
     isDrawioView,
     isDiagramView,
@@ -3938,6 +3945,7 @@ describe('quick-preview type coverage (drift guard)', () => {
     { kind: 'table', selector: '.table-preview', rendered: true, fill: true },
     { kind: 'openapi', selector: '.openapi-stub', rendered: true, fill: true },
     { kind: 'office', selector: '.office-preview-stub', fill: true },
+    { kind: 'archive', selector: '.archive-preview-body', fill: true },
     { kind: 'excalidraw', selector: '.excalidraw-stub', fill: true },
     { kind: 'drawio', selector: '.drawio-stub', fill: true },
   ]

@@ -3659,7 +3659,7 @@ const isCodeMirrorFileView = computed(() => {
     // content === '' (new empty file) still renders CodeMirror; only
     // null/undefined (media/binary/not-loaded) excludes it.
     if (!f || typeof f.content !== 'string' || f.isExcalidraw) return false
-    if (f.isImage || f.isAudio || f.isVideo || f.isPdf || f.isOffice) return false
+    if (f.isImage || f.isAudio || f.isVideo || f.isPdf || f.isOffice || f.isArchive) return false
     if (f.isBinary || f.tooLarge || f.error) return false
     const ft = getFileType(f.name || '')
     if (ft.isMarkdown) {
