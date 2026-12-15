@@ -6389,6 +6389,107 @@ paths:
                 type: string
                 format: binary
 
+  /api/file/archive/list:
+    get:
+      tags: [Files]
+      summary: 列出压缩包内文件
+      operationId: fileArchiveList
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 压缩包路径（项目相对路径或绝对路径）
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 压缩包条目列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  format:
+                    type: string
+                  truncated:
+                    type: boolean
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        name:
+                          type: string
+                        size:
+                          type: integer
+        "400":
+          description: 路径或压缩包错误
+
+  /api/file/archive/entry:
+    get:
+      tags: [Files]
+      summary: 读取压缩包内单个文件
+      operationId: fileArchiveEntry
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 压缩包路径（项目相对路径或绝对路径）
+          schema:
+            type: string
+        - name: index
+          in: query
+          required: true
+          description: 条目在压缩包内的索引
+          schema:
+            type: integer
+        - name: raw
+          in: query
+          description: 为 1 时返回原始字节，否则返回 JSON 文本预览
+          schema:
+            type: string
+        - name: download
+          in: query
+          description: 为 1 时强制以附件下载
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 条目文本预览（JSON）或原始字节
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  index:
+                    type: integer
+                  size:
+                    type: integer
+                  content:
+                    type: string
+                  isBinary:
+                    type: boolean
+                  truncated:
+                    type: boolean
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: 路径或压缩包错误
+        "404":
+          description: 压缩包内找不到该文件
+
   /api/file/archive/extract:
     post:
       tags: [Files]
