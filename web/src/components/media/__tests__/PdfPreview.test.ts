@@ -227,7 +227,7 @@ describe('PdfPreview', () => {
   /** A pdf.js page fake whose text is `pageTexts[pageNum - 1]`. */
   function makePage(pageTexts: string[][]) {
     return (pageNum: number) => ({
-      getViewport: vi.fn(() => ({ width: 100, height: 100 })),
+      getViewport: vi.fn(() => ({ width: 100, height: 100, scale: 1 })),
       render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
       getTextContent: vi.fn(async () => ({
         items: (pageTexts[pageNum - 1] || []).map((str) => ({ str })),
@@ -291,6 +291,81 @@ describe('PdfPreview', () => {
     const after = wrapper.findAll('.pdf-text-layer')
     expect(after[0].find('mark').classes()).not.toContain('md-search-match-active')
     expect(after[1].find('mark').classes()).toContain('md-search-match-active')
+  })
+
+  it('refits the page width when the preview container is resized', async () => {
+    const originalRO = globalThis.ResizeObserver
+    let roCallback: (() => void) | null = null
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) { roCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+      const fakeDoc = {
+        numPages: 1,
+        getPage: vi.fn(async () => ({
+          getViewport: vi.fn(() => ({ width: 100, height: 100, scale: 1 })),
+          render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+          getTextContent: vi.fn(async () => ({ items: [] })),
+          streamTextContent: vi.fn(async () => ({ items: [] })),
+        })),
+        getOutline: vi.fn(async () => null),
+        destroy: vi.fn(),
+      }
+      ;(pdfjs.getDocument as any).mockReturnValue({ promise: Promise.resolve(fakeDoc) })
+      const wrapper = mountPdf()
+      const scroller = wrapper.find('.pdf-pages-scroll').element
+      let width = 200
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => width })
+      await flushPromises()
+      await (wrapper.vm as any).fitWidth()
+      await flushPromises()
+
+      const page = wrapper.find('[data-page="1"]').element as HTMLElement
+      expect(page.style.width).toBe('200px')
+
+      // Split-pane drag shrinks the preview column: the page must follow it.
+      width = 50
+      roCallback!()
+      await flushPromises()
+      expect(page.style.width).toBe('50px')
+
+      // Height-only resize keeps the zoom untouched.
+      roCallback!()
+      await flushPromises()
+      expect(page.style.width).toBe('50px')
+      wrapper.unmount()
+    } finally {
+      if (originalRO === undefined) delete (globalThis as any).ResizeObserver
+      else globalThis.ResizeObserver = originalRO
+    }
+  })
+
+  it('anchors the translation highlight in page percentages so it follows zoom and resize', async () => {
+    const wrapper = await mountWithPages([['Hello']])
+    const vm = wrapper.vm as any
+    vm.highlightBlock({ page: 1, x: 10, x2: 50, y: 60, y2: 80 })
+    const hl = wrapper.find('.pdf-hl').element as HTMLElement
+    expect(hl.style.left).toBe('10%')
+    expect(hl.style.top).toBe('20%')
+    expect(hl.style.width).toBe('40%')
+    expect(hl.style.height).toBe('20%')
+
+    // Zooming only changes the page box size; the box stays a fixed fraction
+    // of the page, so its on-screen position follows the new layout.
+    const scroller = wrapper.find('.pdf-pages-scroll').element
+    scroller.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: -100, clientX: 20, clientY: 30, bubbles: true, cancelable: true, ctrlKey: true,
+    }))
+    await flushPromises()
+    const after = wrapper.find('.pdf-hl').element as HTMLElement
+    expect(after.style.left).toBe('10%')
+    expect(after.style.top).toBe('20%')
+    expect(after.style.width).toBe('40%')
+    expect(after.style.height).toBe('20%')
   })
 })
 

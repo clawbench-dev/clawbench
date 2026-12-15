@@ -238,6 +238,7 @@ const visiblePages = new Set()
 let rerenderTimer = 0
 let detailTimer = 0
 let detailResizeObserver = null
+let lastContainerWidth = 0
 const detailJobs = new Map()
 const paintedDetails = new Map()
 
@@ -918,6 +919,21 @@ function fitWidth() {
   }
 }
 
+/** Container resized (split-pane drag, window resize): refit width and refresh
+ *  the high-DPR detail layers. Height-only changes skip the refit so the zoom
+ *  stays put. */
+function onContainerResize() {
+  const scroller = scrollRef.value
+  if (scroller) {
+    const width = scroller.clientWidth
+    if (width > 0 && width !== lastContainerWidth) {
+      lastContainerWidth = width
+      fitWidth()
+    }
+  }
+  scheduleDetails()
+}
+
 // Pinch-to-zoom (touch).
 //
 // While the fingers move, the whole page column is only CSS-transformed (a
@@ -1117,7 +1133,8 @@ function cancelAllRenders() {
 onMounted(() => {
   loadPdf()
   if (typeof ResizeObserver === 'function' && scrollRef.value) {
-    detailResizeObserver = new ResizeObserver(scheduleDetails)
+    lastContainerWidth = scrollRef.value.clientWidth
+    detailResizeObserver = new ResizeObserver(onContainerResize)
     detailResizeObserver.observe(scrollRef.value)
   }
 })
@@ -1186,16 +1203,15 @@ function highlightBlock(block) {
   const vp = pageViewports.value[block.page - 1]
   if (!vp || !vp.scale) return
 
-  // 同一页、且这一页刚画过（scale 未变）：直接用它当前的比例。
-  const k = scale.value
+  // 用百分比定位：页面盒子的尺寸随缩放/分屏变化，框会跟着走，
+  // 不用在缩放或容器尺寸变化时重算像素。
   hlEl?.remove()
   hlEl = document.createElement('div')
   hlEl.className = 'pdf-hl'
-  const top = (vp.height - block.y2) * k
-  hlEl.style.left = `${block.x * k}px`
-  hlEl.style.top = `${top}px`
-  hlEl.style.width = `${(block.x2 - block.x) * k}px`
-  hlEl.style.height = `${Math.max(1, (block.y2 - block.y) * k)}px`
+  hlEl.style.left = `${(block.x / vp.width) * 100}%`
+  hlEl.style.top = `${((vp.height - block.y2) / vp.height) * 100}%`
+  hlEl.style.width = `${((block.x2 - block.x) / vp.width) * 100}%`
+  hlEl.style.height = `${((block.y2 - block.y) / vp.height) * 100}%`
   wrap.appendChild(hlEl)
   hlEl.classList.add('pdf-hl-pulse')
   clearTimeout(hlTimer)
