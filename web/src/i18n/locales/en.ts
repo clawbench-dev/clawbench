@@ -2867,9 +2867,9 @@ export default {
     },
     pdfTrans: {
       title: 'Translation',
-      original: 'Original',
-      showOriginal: 'Show original text',
-      hideOriginal: 'Hide original text',
+      original: 'Compare',
+      showOriginal: 'Show original alongside',
+      hideOriginal: 'Hide original alongside',
       page: 'Page {n}',
       translating: 'Translating…',
       noText: 'This page has no extractable text.',

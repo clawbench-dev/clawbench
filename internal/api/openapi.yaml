@@ -5938,6 +5938,50 @@ paths:
                       properties:
                         rel: { type: string }
 
+  /api/fs/pdf-page-text:
+    post:
+      tags: [Files]
+      summary: 识别 PDF 图片页的文字
+      description: |
+        整页是图片（扫描件）的 PDF 页面抽不出文字。前端把该页渲染成图片上传，
+        后端交给能看图的模型转写，返回这一页的原文文字，再走普通翻译接口。
+
+        需要配置一个能看图的模型（优先用「翻译」场景配置的模型，否则找本机
+        配置里能力位支持看图的模型）。找不到时返回 400，不会静默失败。
+      operationId: pdfPageImageText
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                page:
+                  type: string
+                  description: 页码（仅供调用方自己对应，服务端不依赖）
+                image:
+                  type: string
+                  format: binary
+                  description: 该页的渲染图片（png/jpeg/webp/gif）
+      responses:
+        "200":
+          description: 识别出的文字
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                    description: 这一页的原文文字；空白页可能是空字符串
+        "400":
+          description: 没有图片、图片过大或格式不支持、没有配置能看图的模型
+        "403":
+          description: 功能已关闭
+        "502":
+          description: 看图模型调用失败
+
   /api/fs/pdf-text:
     post:
       tags: [Files]
@@ -5960,9 +6004,12 @@ paths:
                 path:
                   type: string
                   description: 项目相对路径，或允许范围内的绝对路径；扩展名必须是 .pdf。
+                targetLang:
+                  type: string
+                  description: 可选的目标语言；传了就把已缓存的段落译文一并返回。
       responses:
         "200":
-          description: 按页的段落（pages）
+          description: 按页的段落（pages），以及可选的已缓存译文（translations，按块 id）
           content:
             application/json:
               schema:
@@ -5988,6 +6035,11 @@ paths:
                               x2: { type: number }
                               y: { type: number }
                               y2: { type: number }
+                  translations:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    description: block id → 已缓存的译文；没翻过的块不出现。
         "400":
           description: 路径无效、不是 PDF、文件过大、PDF 加密或抽不出文字
         "403":

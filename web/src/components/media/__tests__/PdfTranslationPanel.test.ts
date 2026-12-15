@@ -33,7 +33,6 @@ function mountPanel(props = {}) {
       pending: {},
       selectedId: '',
       loading: false,
-      busy: false,
       filePath: 'papers/attention.pdf',
       ...props,
     },
@@ -53,21 +52,28 @@ describe('PdfTranslationPanel', () => {
       translations: { 'p1-0': '注意力就是你所需要的一切' },
     })
     const blocks = wrapper.findAll('.pdf-trans-block')
-    // The block now carries BOTH: the translation on top and the original
-    // underneath (中英对照). `.text()` concatenates them.
     expect(blocks[0].find('.pdf-trans-zh').text()).toBe('注意力就是你所需要的一切')
-    expect(blocks[0].find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
+    // 默认不显示原文，只显示译文
+    expect(blocks[0].find('.pdf-trans-en').exists()).toBe(false)
     // 还没翻的那一块显示原文，不是空白
     expect(blocks[1].text()).toContain('Provided proper attribution')
   })
 
-  it('shows the original text under every translation (中英对照)', () => {
+  it('hides the original under every translation by default, and the switch reveals it', async () => {
     const wrapper = mountPanel({
       translations: { 'p1-0': '注意力就是你所需要的一切' },
     })
+    expect(wrapper.findAll('.pdf-trans-en')).toHaveLength(0)
+    const checkbox = wrapper.find('.pdf-trans-orig-toggle input[type="checkbox"]')
+    expect((checkbox.element as HTMLInputElement).checked).toBe(false)
+
+    await checkbox.setValue(true)
     const first = wrapper.findAll('.pdf-trans-block')[0]
     expect(first.find('.pdf-trans-en').exists()).toBe(true)
     expect(first.find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
+
+    await checkbox.setValue(false)
+    expect(wrapper.findAll('.pdf-trans-en')).toHaveLength(0)
   })
 
   it('shows a placeholder while a block is being translated', () => {
@@ -111,5 +117,28 @@ describe('PdfTranslationPanel', () => {
     const wrapper = mountPanel({ pages: [] })
     expect(wrapper.find('.pdf-trans-empty').exists()).toBe(true)
     expect(wrapper.findAll('.pdf-trans-block')).toHaveLength(0)
+  })
+
+  it('does not leave an image page blank — shows progress or the reason it failed', () => {
+    const pending = mountPanel({ pages: [{ page: 1, kind: 'image', blocks: [] }] })
+    expect(pending.find('.pdf-trans-note').text()).toContain('翻译中')
+
+    const failed = mountPanel({
+      pages: [{ page: 1, kind: 'image', blocks: [], error: '这一页是图片，需要配置一个能看图的模型。' }],
+    })
+    expect(failed.find('.pdf-trans-note').text()).toContain('能看图')
+  })
+
+  it('renders the recognized text of an image page as a normal block', () => {
+    const wrapper = mountPanel({
+      pages: [{
+        page: 1,
+        kind: 'image',
+        blocks: [{ id: 'p1-0', text: 'Scanned text', page: 1 }],
+      }],
+    })
+    expect(wrapper.findAll('.pdf-trans-block')).toHaveLength(1)
+    expect(wrapper.find('.pdf-trans-note').exists()).toBe(false)
+    expect(wrapper.find('.pdf-trans-block').text()).toContain('Scanned text')
   })
 })

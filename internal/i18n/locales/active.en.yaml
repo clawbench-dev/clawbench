@@ -518,6 +518,7 @@ ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
 PdfTransDisabled: PDF translation is disabled
+PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
 WebDAVListingSize: Size

@@ -71,6 +71,26 @@ func stubAsk(t *testing.T, answer string, err error, calls *int, capture *[2]str
 	})
 }
 
+func TestCachedTranslation_ReturnsSavedWithoutModelCall(t *testing.T) {
+	setupDB(t)
+	calls := 0
+	stubAsk(t, "译文", nil, &calls, nil)
+
+	_, err := Translate(context.Background(), "Hello", "zh", false)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+
+	got, ok, err := CachedTranslation("Hello", "zh")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "译文", got)
+	assert.Equal(t, 1, calls, "cache lookup must not call the model")
+
+	_, ok, err = CachedTranslation("Not translated yet", "zh")
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 func TestTranslateUsesPromptAndCaches(t *testing.T) {
 	setupDB(t)
 	calls := 0

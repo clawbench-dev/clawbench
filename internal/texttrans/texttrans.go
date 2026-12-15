@@ -199,6 +199,28 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 	return result, nil
 }
 
+// CachedTranslation returns the stored translation for text into targetLang
+// without calling the model.
+//
+// ok is false when there is no cached answer yet; that is the ordinary "not
+// translated" state, not an error. Callers use it to fill a reading view from
+// the cache in one pass instead of asking paragraph by paragraph.
+func CachedTranslation(text, targetLang string) (string, bool, error) {
+	lang := strings.ToLower(strings.TrimSpace(targetLang))
+	if _, ok := LangName(lang); !ok {
+		return "", false, ErrUnsupportedLang
+	}
+	src := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if src == "" {
+		return "", false, ErrEmptyText
+	}
+	cached, found, err := getCached(contentHash(src), lang)
+	if err != nil || !found {
+		return "", false, err
+	}
+	return cached.Text, true, nil
+}
+
 // SplitChunks cuts text into chunks the model can answer in one pass.
 //
 // It prefers paragraph boundaries, so a chunk never ends mid-sentence unless a

@@ -1190,6 +1190,43 @@ watch(() => props.searchOpen, (open) => {
 let hlEl = null
 let hlTimer = 0
 
+/** Target width of a page screenshot sent to the vision model. */
+const PAGE_IMAGE_WIDTH = 1400
+
+/**
+ * Render one page off-screen and return it as a PNG blob.
+ *
+ * Used for image-only (scanned) pages: the server has no PDF renderer, so the
+ * client hands it the rendered page. Rendered independently of what is on
+ * screen — the page may never have been painted (lazy rendering), and zooming
+ * must not affect the uploaded resolution.
+ */
+async function pageImageBlob(pageNum) {
+  if (!pdfDoc) throw new Error('PDF not loaded')
+  const page = await pdfDoc.getPage(pageNum)
+  const base = page.getViewport({ scale: 1 })
+  const scale = Math.min(3, Math.max(1.2, PAGE_IMAGE_WIDTH / Math.max(1, base.width)))
+  const viewport = page.getViewport({ scale })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.floor(viewport.width))
+  canvas.height = Math.max(1, Math.floor(viewport.height))
+  try {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('PDF page canvas unavailable')
+    // PDF pages are transparent where they have no ink; fill white so the
+    // uploaded image is a readable page rather than black in some decoders.
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    await page.render({ canvasContext: ctx, viewport }).promise
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('PDF page image export failed')
+    return blob
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
 /**
  * 在页面上框出一段原文。
  *
@@ -1200,6 +1237,12 @@ function highlightBlock(block) {
   if (!block || !block.page) return
   const wrap = scrollRef.value?.querySelector(`[data-page="${block.page}"]`)
   if (!wrap) return
+  // 图片页识别出来的整页文字没有段落坐标，只跳回那一页。
+  const hasBox = ['x', 'x2', 'y', 'y2'].every((k) => typeof block[k] === 'number' && Number.isFinite(block[k]))
+  if (!hasBox) {
+    scrollToPage(block.page)
+    return
+  }
   const vp = pageViewports.value[block.page - 1]
   if (!vp || !vp.scale) return
 
@@ -1239,6 +1282,7 @@ defineExpose({
   fitWidth,
   renderPage,
   highlightBlock,
+  pageImageBlob,
   focusSearch() {
     searchBarRef.value?.focus()
   },

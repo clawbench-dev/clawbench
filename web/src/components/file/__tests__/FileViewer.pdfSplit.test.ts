@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
 import { createI18n } from 'vue-i18n'
 import FileViewer from '../FileViewer.vue'
 
@@ -20,6 +22,8 @@ const i18n = createI18n({
           page: '第 {n} 页',
           noText: '没有文字',
           translating: '翻译中…',
+          needVisionModel: '这一页是图片，需要配置一个能看图的模型。',
+          noModel: '还没有配置辅助模型，请先到「设置」里配置。',
           failed: '失败',
         },
         viewer: { binaryFile: '二进制', fileTooLarge: '太大', truncated: '截断' },
@@ -33,7 +37,12 @@ const i18n = createI18n({
 const pdfFile = { name: 'doc.pdf', path: 'doc.pdf', isPdf: true, content: null }
 
 const apiPost = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/api', () => ({ apiPost: (...a: unknown[]) => apiPost(...a) }))
+const apiPostForm = vi.hoisted(() => vi.fn())
+const pageImageBlob = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/api', () => ({
+  apiPost: (...a: unknown[]) => apiPost(...a),
+  apiPostForm: (...a: unknown[]) => apiPostForm(...a),
+}))
 
 const stubs = {
   FileHeader: {
@@ -42,12 +51,16 @@ const stubs = {
     emits: ['translate'],
     template: '<div class="file-header-stub"><button class="translate-btn" @click="$emit(\'translate\')" /></div>',
   },
-  PdfPreview: true,
+  PdfPreview: {
+    name: 'PdfPreview',
+    methods: { pageImageBlob: (...a: unknown[]) => pageImageBlob(...a) },
+    template: '<div class="pdf-preview-stub" />',
+  },
   // 用真组件：要验证内侧的宽度样式确实落在这个元素上。
   PdfTranslationPanel: {
     name: 'PdfTranslationPanel',
-    props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'busy', 'filePath'],
-    emits: ['pick', 'retranslate'],
+    props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath'],
+    emits: ['pick'],
     template: '<aside class="pdf-trans-panel-stub" />',
   },
   SplitDivider: {
@@ -146,6 +159,132 @@ describe('FileViewer — PDF 译文栏', () => {
 
     const panel = wrapper.find('.pdf-trans-panel-stub')
     expect((panel.element as HTMLElement).style.width).toBe('300px')
+  })
+
+  /**
+   * 图片页（扫描件）抽不出文字：前端把页面渲染成图片发给后端认字，
+   * 认出来的原文当成这一页唯一的一块，再走普通翻译。修之前这一页的
+   * blocks 是空的，译文栏里只有页码、下面一片空白。
+   */
+  it('recognizes an image page and translates the recognized text', async () => {
+    pageImageBlob.mockReset()
+    apiPostForm.mockReset()
+    pageImageBlob.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }))
+    apiPostForm.mockResolvedValueOnce({ text: 'Scanned page text' })
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({ pages: [{ page: 1, kind: 'image', blocks: [] }] })
+    apiPost.mockResolvedValueOnce({ translation: { text: '扫描页文字' } })
+
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(pageImageBlob).toHaveBeenCalledWith(1)
+    expect(apiPostForm).toHaveBeenCalledWith(
+      '/api/fs/pdf-page-text',
+      expect.any(FormData),
+      expect.any(Object),
+    )
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/ai/translate',
+      expect.objectContaining({ text: 'Scanned page text' }),
+      expect.any(Object),
+    )
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    const pages = panel.props('pages') as Array<{ blocks?: Array<{ text: string }> }>
+    expect(pages[0].blocks?.[0]?.text).toBe('Scanned page text')
+    expect(panel.props('translations')).toMatchObject({ 'p1-0': '扫描页文字' })
+  })
+
+  it('shows the backend reason on an image page when no vision model is configured', async () => {
+    pageImageBlob.mockReset()
+    apiPostForm.mockReset()
+    pageImageBlob.mockResolvedValueOnce(new Blob(['png'], { type: 'image/png' }))
+    const err = Object.assign(new Error('need vision'), { msgKey: 'PdfTransNeedVisionModel' })
+    apiPostForm.mockRejectedValueOnce(err)
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({ pages: [{ page: 1, kind: 'image', blocks: [] }] })
+
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    const pages = panel.props('pages') as Array<{ error?: string }>
+    expect(pages[0].error).toContain('能看图')
+    // 认字失败就不该再拿空文本去翻译
+    expect(apiPost).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens with cached translations already in place without asking again', async () => {
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({
+      pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'Hello', page: 1 }] }],
+      translations: { 'p1-0': '你好' },
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    expect(panel.props('translations')).toEqual({ 'p1-0': '你好' })
+    expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(apiPost.mock.calls[0][1]).toMatchObject({ path: 'doc.pdf', targetLang: 'zh' })
+  })
+
+  it('stacks page above translation when the container is narrow and splits side by side when wide', async () => {
+    const origRO = globalThis.ResizeObserver
+    let roCallback: (() => void) | undefined
+    class FakeResizeObserver {
+      constructor(cb: () => void) { roCallback = cb }
+      observe() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+    try {
+      const wrapper = mountViewer()
+      const content = wrapper.find('.file-viewer-content').element as HTMLElement
+      let width = 400
+      content.getBoundingClientRect = () => ({ right: width, left: 0, width, top: 0, bottom: 800, height: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+      roCallback?.()
+      await wrapper.vm.$nextTick()
+
+      await openTranslation(wrapper)
+      const divider = wrapper.findComponent({ name: 'SplitDivider' })
+      expect(divider.props('orientation')).toBe('vertical')
+
+      const split = wrapper.find('.pdf-trans-split').element as HTMLElement
+      split.getBoundingClientRect = () => ({ right: 400, left: 0, width: 400, top: 0, bottom: 800, height: 800, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+      // 拖到 y=500 → 译文栏高 = 800 - 500 = 300
+      divider.vm.$emit('dragmove', 500)
+      await wrapper.vm.$nextTick()
+      expect((wrapper.find('.pdf-trans-panel-stub').element as HTMLElement).style.height).toBe('300px')
+
+      // 拖到最下：译文栏不能窄到看不见
+      divider.vm.$emit('dragmove', 800)
+      await wrapper.vm.$nextTick()
+      expect((wrapper.find('.pdf-trans-panel-stub').element as HTMLElement).style.height).toBe('140px')
+
+      // 同一个窗口把面板拉宽（或宽屏桌面）→ 自动改回左右分栏
+      width = 900
+      roCallback?.()
+      await wrapper.vm.$nextTick()
+      expect(divider.props('orientation')).toBe('horizontal')
+    } finally {
+      globalThis.ResizeObserver = origRO
+    }
+  })
+
+  it('keeps the stacked layout from pushing the translation rail out of view (CSS contract)', () => {
+    const src = readFileSync(resolve(__dirname, '../FileViewer.vue'), 'utf8')
+    const style = src.slice(src.indexOf('<style scoped>'))
+    expect(style).toMatch(/\.pdf-trans-split > :first-child\s*\{[^}]*min-height:\s*0/)
+    expect(style).toMatch(/\.pdf-trans-split\.is-stacked\s*\{[^}]*flex-direction:\s*column/)
+    expect(style).toMatch(/\.pdf-trans-split\.is-stacked > \.pdf-trans-panel\s*\{[^}]*min-height:\s*0/)
+    expect(style).not.toMatch(/@media \(max-width: 720px\)/)
   })
 
   it('clamps the drag so the page keeps a readable width', async () => {

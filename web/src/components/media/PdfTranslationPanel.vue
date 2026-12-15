@@ -5,16 +5,21 @@
       <span class="pdf-trans-title">{{ t('file.pdfTrans.title') }}</span>
       <span class="pdf-trans-count" v-if="blockCount > 0">{{ doneCount }} / {{ blockCount }}</span>
       <span class="pdf-trans-spacer" />
-      <button
-        class="pdf-trans-lang"
-        type="button"
-        :title="t('file.translate.retranslate')"
-        :aria-label="t('file.translate.retranslate')"
-        :disabled="busy"
-        @click="$emit('retranslate')"
+      <label
+        class="pdf-trans-orig-toggle"
+        :title="showOriginal ? t('file.pdfTrans.hideOriginal') : t('file.pdfTrans.showOriginal')"
       >
-        {{ langLabel }}
-      </button>
+        <span class="pdf-trans-orig-label">{{ t('file.pdfTrans.original') }}</span>
+        <span class="settings-item__switch">
+          <input
+            v-model="showOriginal"
+            type="checkbox"
+            class="settings-item__switch-input"
+            :aria-label="t('file.pdfTrans.original')"
+          />
+          <span class="settings-item__switch-track"></span>
+        </span>
+      </label>
     </header>
 
     <div v-if="!pages.length" class="pdf-trans-empty">
@@ -28,8 +33,11 @@
     <div v-else class="pdf-trans-body" ref="bodyRef" data-quotable :data-file-path="filePath">
       <section v-for="page in pages" :key="page.page" class="pdf-trans-page">
         <div class="pdf-trans-page-label">{{ t('file.pdfTrans.page', { n: page.page }) }}</div>
+        <p v-if="page.kind === 'image' && !(page.blocks && page.blocks.length)" class="pdf-trans-note">
+          {{ pageNote(page) }}
+        </p>
         <p
-          v-for="block in page.blocks"
+          v-for="block in page.blocks || []"
           :key="block.id"
           class="pdf-trans-block"
           :class="{ 'is-selected': block.id === selectedId }"
@@ -37,7 +45,7 @@
           @click="$emit('pick', block)"
         >
           <span class="pdf-trans-zh">{{ textOf(block) }}</span>
-          <span class="pdf-trans-en">{{ block.text }}</span>
+          <span v-if="showOriginal" class="pdf-trans-en">{{ block.text }}</span>
         </p>
       </section>
     </div>
@@ -61,21 +69,21 @@ const props = defineProps({
   /** 当前选中的块 id（点右侧 → 左边高亮的那一段）。 */
   selectedId: { type: String, default: '' },
   loading: Boolean,
-  busy: Boolean,
   filePath: { type: String, default: '' },
 })
 
-defineEmits(['pick', 'retranslate'])
+defineEmits(['pick'])
 
 const bodyRef = ref(null)
+
+/** 是否在译文下面同时显示原文；默认只显示译文。 */
+const showOriginal = ref(false)
 
 /** 总块数 / 已译数 —— 翻译是一段一段来的，所以进度要能看见。 */
 const blockCount = computed(() =>
   props.pages.reduce((n, p) => n + (p.blocks?.length || 0), 0))
 
 const doneCount = computed(() => Object.keys(props.translations).length)
-
-const langLabel = computed(() => t('file.translate.translation'))
 
 const emptyText = computed(() => t('file.pdfTrans.noText'))
 
@@ -89,6 +97,15 @@ function textOf(block) {
   if (props.translations[block.id]) return props.translations[block.id]
   if (props.pending[block.id]) return t('file.pdfTrans.translating')
   return block.text
+}
+
+/**
+ * 图片页还没变成文字时显示什么：认字失败的原因，或「翻译中…」。
+ * 后端明确说没有能看图的模型时，这一页必须有句话，不能空着。
+ */
+function pageNote(page) {
+  if (page.error) return page.error
+  return t('file.pdfTrans.translating')
 }
 </script>
 
@@ -114,17 +131,16 @@ function textOf(block) {
 .pdf-trans-title { font-size: var(--font-size-sm, 12px); font-weight: 600; }
 .pdf-trans-count { font-size: var(--font-size-xs, 11px); color: var(--text-hint); }
 .pdf-trans-spacer { flex: 1; }
-.pdf-trans-lang {
-  padding: calc(3 * var(--dp)) calc(8 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: var(--bg-tertiary);
+.pdf-trans-orig-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  flex-shrink: 0;
+  cursor: pointer;
   color: var(--text-secondary);
   font-size: var(--font-size-xs, 11px);
-  cursor: pointer;
+  user-select: none;
 }
-.pdf-trans-lang:disabled { opacity: .5; cursor: default; }
-
 .pdf-trans-empty {
   flex: 1;
   display: flex;
@@ -148,6 +164,15 @@ function textOf(block) {
   font-size: var(--font-size-xs, 11px);
   color: var(--text-hint);
   margin-bottom: calc(6 * var(--dp));
+}
+.pdf-trans-note {
+  margin: 0 0 calc(10 * var(--dp));
+  padding: calc(6 * var(--dp)) calc(8 * var(--dp));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-tertiary);
+  color: var(--text-hint);
+  font-size: var(--font-size-sm, 12px);
+  line-height: 1.6;
 }
 .pdf-trans-block {
   margin: 0 0 calc(10 * var(--dp));

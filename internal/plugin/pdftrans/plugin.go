@@ -26,7 +26,7 @@ func Register() {
 		Enabled:   func() bool { return model.ConfigInstance.PdfTrans.Enabled },
 		DefaultOn: true,
 		// 两个接口都挂在这个前缀下，于是"关掉功能"自动意味着它们不可达。
-		APIPrefixes:    []string{"/api/fs/pdf-text"},
+		APIPrefixes:    []string{"/api/fs/pdf-text", "/api/fs/pdf-page-text"},
 		DisabledMsgKey: "PdfTransDisabled",
 		MountRoutes:    MountRoutes,
 		ConfigFields:   config.Fields(PluginID),

@@ -2,6 +2,7 @@ package pdftrans
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
+	"clawbench/internal/texttrans"
 
 	"github.com/stretchr/testify/require"
 )
@@ -136,6 +140,63 @@ func TestServePDFText_RejectsEmptyPath(t *testing.T) {
 		map[string]any{"path": ""}), projectDir)
 	w := handlertest.Call(ServePDFText, req)
 	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestServePDFText_ReturnsCachedTranslations pins the reopening path: when the
+// client asks for a target language, blocks already translated come back with
+// the parse so the panel does not start its counter from 0 again.
+func TestServePDFText_ReturnsCachedTranslations(t *testing.T) {
+	env, teardown := handlertest.Setup(t)
+	defer teardown()
+	_, err := store.WriteExec(dbschema.TextTranslationsDDL)
+	require.NoError(t, err)
+
+	sample, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "pdf", "text-pdf-with-text.pdf"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "paper.pdf"), sample, 0o644))
+
+	req := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "paper.pdf"}), env.ProjectDir)
+	w := handlertest.Call(ServePDFText, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var parsed struct {
+		Pages []struct {
+			Blocks []struct {
+				ID   string `json:"id"`
+				Text string `json:"text"`
+			} `json:"blocks"`
+		} `json:"pages"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &parsed))
+	require.NotEmpty(t, parsed.Pages)
+	require.NotEmpty(t, parsed.Pages[0].Blocks)
+	block := parsed.Pages[0].Blocks[0]
+
+	// Populate the real translation cache through the normal path with a fake
+	// model endpoint.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"译文"}}]}`))
+	}))
+	defer srv.Close()
+	prev := model.ConfigInstance
+	t.Cleanup(func() { model.ConfigInstance = prev })
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
+	model.ConfigInstance.HelperModel.Format = "openai"
+	model.ConfigInstance.HelperModel.Model = "test"
+	_, err = texttrans.Translate(context.Background(), block.Text, "zh", false)
+	require.NoError(t, err)
+
+	req2 := withProject(t, handlertest.NewRequest(t, http.MethodPost, "/api/fs/pdf-text",
+		map[string]any{"path": "paper.pdf", "targetLang": "zh"}), env.ProjectDir)
+	w2 := handlertest.Call(ServePDFText, req2)
+	require.Equal(t, http.StatusOK, w2.Code, w2.Body.String())
+	var withCached struct {
+		Translations map[string]string `json:"translations"`
+	}
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &withCached))
+	require.Equal(t, "译文", withCached.Translations[block.ID])
 }
 
 // TestPDFTextCache_SkipsReparseForUnchangedFile pins the cache key: a second

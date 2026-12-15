@@ -3,6 +3,7 @@ package pdftrans
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"clawbench/internal/kb"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
+	"clawbench/internal/texttrans"
 )
 
 // ServePDFText handles POST /api/fs/pdf-text: turn one PDF into per-page
@@ -30,7 +32,8 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Path string `json:"path"`
+		Path       string `json:"path"`
+		TargetLang string `json:"targetLang"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
@@ -74,7 +77,41 @@ func ServePDFText(w http.ResponseWriter, r *http.Request) {
 		writePDFTextError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"pages": pages})
+	resp := map[string]any{"pages": pages}
+	if cached := cachedBlockTranslations(pages, req.TargetLang); len(cached) > 0 {
+		resp["translations"] = cached
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// cachedBlockTranslations looks up already-cached translations for every text
+// block, keyed by block id.
+//
+// The reading rail used to start from an empty map and call the translate
+// endpoint once per paragraph, so reopening an already-translated PDF showed
+// the count climbing from 0 again. Returning the cached answers alongside the
+// parsed pages lets the panel open with them already in place; misses still go
+// through the normal per-block translation path.
+func cachedBlockTranslations(pages []kb.PDFPage, targetLang string) map[string]string {
+	if targetLang == "" || !texttrans.IsSupportedLang(targetLang) {
+		return nil
+	}
+	out := map[string]string{}
+	for _, p := range pages {
+		for _, b := range p.Blocks {
+			text, ok, err := texttrans.CachedTranslation(b.Text, targetLang)
+			if err != nil {
+				if !errors.Is(err, texttrans.ErrEmptyText) {
+					slog.Warn("pdftrans: cached translation lookup failed", "block", b.ID, "err", err)
+				}
+				continue
+			}
+			if ok {
+				out[b.ID] = text
+			}
+		}
+	}
+	return out
 }
 
 // resolveVirtualPDFPath detects a PDF entry inside an archive.
@@ -180,6 +217,7 @@ func writePDFTextError(w http.ResponseWriter, r *http.Request, err error) {
 // MountRoutes 挂载 PDF 译文功能的 HTTP 接口。
 func MountRoutes(m plugins.Mount) {
 	m.Auth("/api/fs/pdf-text", ServePDFText)
+	m.Auth("/api/fs/pdf-page-text", ServePDFPageText)
 }
 
 // ── parse cache ──────────────────────────────────────────────────────────

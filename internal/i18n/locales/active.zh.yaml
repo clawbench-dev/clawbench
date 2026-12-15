@@ -505,6 +505,7 @@ ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
 PdfTransDisabled: PDF 译文功能已关闭
+PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称
 WebDAVListingSize: 大小

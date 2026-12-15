@@ -77,7 +77,7 @@
       <!-- PDF:原页 + 右侧译文栏（译文栏只在这份文件有译文时出现）。
            中间的分隔条复用 SplitDivider（其他分栏页都在用同一个），
            拖动调宽窄，默认宽窄与旧版 CSS 相同。 -->
-      <div v-else-if="file.isPdf" class="pdf-trans-split">
+      <div v-else-if="file.isPdf" class="pdf-trans-split" :class="{ 'is-stacked': pdfSplitStacked }">
         <PdfPreview
           ref="pdfPreviewRef"
           :file="file"
@@ -87,7 +87,7 @@
         <template v-if="pdfTransOpen">
           <SplitDivider
             class="pdf-trans-divider"
-            orientation="horizontal"
+            :orientation="pdfSplitStacked ? 'vertical' : 'horizontal'"
             @dragmove="onPdfSplitDrag"
           />
           <PdfTranslationPanel
@@ -97,10 +97,8 @@
             :pending="pdfTransPending"
             :selected-id="pdfTransSelected"
             :loading="pdfTransLoading"
-            :busy="pdfTransBusy"
             :file-path="file.path"
             @pick="pickPdfBlock"
-            @retranslate="retranslatePdf"
           />
         </template>
       </div>
@@ -400,7 +398,7 @@ import SplitDivider from '@/components/common/SplitDivider.vue'
 import AudioPreview from '@/components/media/AudioPreview.vue'
 import VideoPreview from '@/components/media/VideoPreview.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent.ts'
-import { readAppliedUIScale } from '@/utils/uiScale'
+import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 const OfficePreview = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/media/OfficePreview.vue') }))
 const ExcalidrawViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./ExcalidrawViewer.vue') }))
 const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./DrawioViewer.vue') }))
@@ -421,7 +419,7 @@ import FileHeader from './FileHeader.vue'
 import TocDock from './TocDock.vue'
 import { getFileType } from '@/utils/fileType.ts'
 import { parseTable } from '@/utils/csvTable'
-import { apiPost } from '@/utils/api'
+import { apiPost, apiPostForm } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 import { highlightCode, languageVersion } from '@/utils/highlight'
@@ -613,36 +611,78 @@ const pdfTransBusy = ref(false)
  * CSS 的 min/max 收口（见 .pdf-trans-split 的样式）。
  */
 const pdfTransWidth = ref(0)
+/** 译文栏高度（px），仅窄屏上下分栏时用。0 = 走 CSS 默认的 45%。 */
+const pdfTransHeight = ref(0)
 /** 译文栏可以拖到多窄：再窄就只看得到字头了。 */
 const PDF_TRANS_MIN_WIDTH = 240
 /** 原页至少留这么宽——公式和插图都在那边，不能被译文栏挤没。 */
 const PDF_PAGE_MIN_WIDTH = 280
+/** 窄屏上下分栏：译文栏最小高度、原页最小高度。 */
+const PDF_TRANS_MIN_HEIGHT = 140
+const PDF_PAGE_MIN_HEIGHT = 160
+/**
+ * 译文栏横向排版的容器最小宽度（设计像素）：原页 280 + 译文 240 + 留白。
+ * 和文件管理器一样按容器自身宽度决定横排还是竖排，不看设备类型。
+ */
+const PDF_SPLIT_COLUMN_MIN_WIDTH = 680
+const pdfSplitWidthDesignPx = ref(0)
+let pdfSplitResizeObserver = null
 
-const pdfTransStyle = computed(() =>
-    pdfTransWidth.value > 0 ? { width: `${pdfTransWidth.value}px` } : undefined,
+function measurePdfSplitWidth() {
+    const el = contentRef.value
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const cssWidth = el.getBoundingClientRect().width
+    if (cssWidth > 0) pdfSplitWidthDesignPx.value = cssWidth / readAppliedUIScale()
+}
+
+function onPdfSplitScaleChange() {
+    measurePdfSplitWidth()
+}
+
+/** 容器宽度不够就上下排，够了就左右排——与文件管理器预览分栏同一套判断。 */
+const pdfSplitStacked = computed(() =>
+    pdfSplitWidthDesignPx.value > 0 && pdfSplitWidthDesignPx.value < PDF_SPLIT_COLUMN_MIN_WIDTH,
 )
 
+const pdfTransStyle = computed(() => {
+    if (pdfSplitStacked.value) {
+        return pdfTransHeight.value > 0 ? { height: `${pdfTransHeight.value}px` } : undefined
+    }
+    return pdfTransWidth.value > 0 ? { width: `${pdfTransWidth.value}px` } : undefined
+})
+
 /**
- * 拖动分隔条：分隔条就贴在译文栏的左边缘，所以「窗口右边缘到指针的距离」
- * 就是译文栏的新宽度，不必记下按下时它有多宽。
+ * 拖动分隔条：分隔条贴着译文栏靠原页的那条边，所以
+ * - 左右分栏时「窗口右边缘到指针的距离」是译文栏宽度；
+ * - 上下分栏时「窗口底边到指针的距离」是译文栏高度。
  */
-function onPdfSplitDrag(clientX) {
+function onPdfSplitDrag(clientPos) {
     const rect = contentRef.value?.querySelector('.pdf-trans-split')?.getBoundingClientRect()
         ?? contentRef.value?.getBoundingClientRect()
     if (!rect) return
     const scale = readAppliedUIScale()
+    if (pdfSplitStacked.value) {
+        const min = PDF_TRANS_MIN_HEIGHT * scale
+        const max = Math.max(min, rect.height - PDF_PAGE_MIN_HEIGHT * scale)
+        pdfTransHeight.value = Math.min(max, Math.max(min, rect.bottom - clientPos))
+        return
+    }
     const min = PDF_TRANS_MIN_WIDTH * scale
     const max = Math.max(min, rect.width - PDF_PAGE_MIN_WIDTH * scale)
-    pdfTransWidth.value = Math.min(max, Math.max(min, rect.right - clientX))
+    pdfTransWidth.value = Math.min(max, Math.max(min, rect.right - clientPos))
 }
 
 /** PDF 的翻译走译文栏，不换掉预览本身。 */
-async function collectPdfTranslation(refresh = false) {
+async function collectPdfTranslation() {
     if (pdfTransBusy.value) return
     pdfTransBusy.value = true
     pdfTransLoading.value = true
     try {
-        const res = await apiPost('/api/fs/pdf-text', { path: props.file?.path ?? '' }, {
+        const targetLang = translateLang.value || uiLang()
+        const res = await apiPost('/api/fs/pdf-text', {
+            path: props.file?.path ?? '',
+            targetLang,
+        }, {
             timeoutMs: TRANSLATE_TIMEOUT_MS,
         })
         const rawPages = Array.isArray(res?.pages) ? res.pages : []
@@ -654,8 +694,18 @@ async function collectPdfTranslation(refresh = false) {
         }))
         pdfTransPages.value = pages
         pdfTransOpen.value = true
-        if (refresh) pdfTransMap.value = {}
-        void translatePdfBlocks(pages)
+        // 后端把已经翻过的段落译文一起带回来：先直接铺上，只翻没缓存的，
+        // 这样重新打开同一份 PDF 时计数不会又从 0 往上爬。
+        const cached = res?.translations && typeof res.translations === 'object' ? res.translations : {}
+        const prefilled = {}
+        for (const [id, text] of Object.entries(cached)) {
+            if (typeof text === 'string' && text) prefilled[id] = stripModelPreamble(text)
+        }
+        pdfTransMap.value = prefilled
+        pdfTransPending.value = {}
+        // Use the reactive proxy so per-page status updates (image
+        // recognition, errors) reach the panel.
+        void translatePdfPages(pdfTransPages.value)
     } catch (e) {
         appLog.w('FileViewer', 'pdf text extraction failed', e)
         toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'error', icon: 'warning' })
@@ -663,6 +713,53 @@ async function collectPdfTranslation(refresh = false) {
         pdfTransBusy.value = false
         pdfTransLoading.value = false
     }
+}
+
+/** 按页处理：图片页先认字（变成一块），再逐块翻译。 */
+async function translatePdfPages(pages) {
+    for (const page of pages) {
+        if (page.kind === 'image' && !(page.blocks?.length) && !page.error) {
+            await recognizePdfPage(page)
+        }
+        if (page.blocks?.length) await translatePdfBlocks([page])
+    }
+}
+
+/**
+ * 图片页：把这一页渲染成图片发给后端，让能看图的模型认出原文，
+ * 认出来的文字当作这一页唯一的一块，后面照常翻译。
+ */
+async function recognizePdfPage(page) {
+    page.ocrPending = true
+    page.error = ''
+    try {
+        const blob = await pdfPreviewRef.value?.pageImageBlob?.(page.page)
+        if (!blob) throw new Error(t('file.pdfTrans.failed'))
+        const form = new FormData()
+        form.append('page', String(page.page))
+        form.append('image', blob, `page-${page.page}.png`)
+        const res = await apiPostForm('/api/fs/pdf-page-text', form, { timeoutMs: TRANSLATE_TIMEOUT_MS })
+        const text = String(res?.text ?? '').trim()
+        if (!text) {
+            page.error = t('file.pdfTrans.noText')
+            return
+        }
+        page.blocks = [{ id: `p${page.page}-0`, text, page: page.page }]
+    } catch (e) {
+        appLog.w('FileViewer', 'pdf page recognition failed', e)
+        page.error = pdfPageErrorText(e)
+    } finally {
+        page.ocrPending = false
+    }
+}
+
+/** 把识别接口的错误码翻成这一页下面那句提示。 */
+function pdfPageErrorText(e) {
+    const key = e && typeof e === 'object' ? e.msgKey : ''
+    if (key === 'PdfTransNeedVisionModel') return t('file.pdfTrans.needVisionModel')
+    if (key === 'TranslateNoModel') return t('file.pdfTrans.noModel')
+    if (e instanceof Error && e.message) return e.message
+    return t('file.pdfTrans.failed')
 }
 
 /** 把页面上的块翻成中文（逐块，翻好的记在 pdfTransMap 里）。 */
@@ -693,10 +790,6 @@ async function translatePdfBlocks(pages) {
 function pickPdfBlock(block) {
     pdfTransSelected.value = block.id
     pdfPreviewRef.value?.highlightBlock?.(block)
-}
-
-function retranslatePdf() {
-    if (props.file) void collectPdfTranslation(true)
 }
 
 /** The markdown preview reads the file it is given; swap in the translation. */
@@ -737,7 +830,7 @@ async function translateTo(lang = uiLang(), refresh = false) {
             // for it — the page itself must stay readable (formulas and
             // figures live there as vector content).
             translateLang.value = lang
-            await collectPdfTranslation(refresh)
+            await collectPdfTranslation()
             return
         }
         if (isTableRenderedView.value) {
@@ -1360,9 +1453,18 @@ const scrollRestore = useFileScrollRestore({
 
 onMounted(() => {
     scrollRestore.start()
+    measurePdfSplitWidth()
+    if (typeof ResizeObserver !== 'undefined' && contentRef.value) {
+        pdfSplitResizeObserver = new ResizeObserver(measurePdfSplitWidth)
+        pdfSplitResizeObserver.observe(contentRef.value)
+    }
+    window.addEventListener(UI_SCALE_EVENT, onPdfSplitScaleChange)
 })
 
 onBeforeUnmount(() => {
+    pdfSplitResizeObserver?.disconnect()
+    pdfSplitResizeObserver = null
+    window.removeEventListener(UI_SCALE_EVENT, onPdfSplitScaleChange)
     scrollRestore.dispose()
     // The bridge lives in the previewed document; leaving it attached would
     // keep listeners alive on a document nothing can see.
@@ -1707,6 +1809,8 @@ defineExpose({
 .pdf-trans-split > :first-child {
     flex: 1;
     min-width: 0;
+    /* 上下分栏时也必须有：否则原页按内容高度撑开，会把译文栏挤出可视区。 */
+    min-height: 0;
 }
 .pdf-trans-split > .pdf-trans-panel {
     width: min(42%, 440px);
@@ -1716,16 +1820,16 @@ defineExpose({
        but the minimums still clamp it — a wide drag can never starve the page. */
     max-width: calc(100% - calc(280 * var(--dp)));
 }
-@media (max-width: 720px) {
-    .pdf-trans-split { flex-direction: column; }
-    .pdf-trans-split > .pdf-trans-panel {
-        width: auto !important;
-        height: 45%;
-        /* 拖宽用的内联宽度是横向的，窄屏上下分栏时必须放掉。 */
-        max-width: none;
-        border-left: 0;
-        border-top: 1px solid var(--border-color);
-    }
+/* 容器宽度不够时上下排（由 JS 按容器宽度加 .is-stacked，不看设备/视口）。 */
+.pdf-trans-split.is-stacked { flex-direction: column; }
+.pdf-trans-split.is-stacked > .pdf-trans-panel {
+    width: auto !important;
+    height: 45%;
+    /* 拖宽用的内联宽度是横向的，上下分栏时必须放掉。 */
+    max-width: none;
+    min-height: 0;
+    border-left: 0;
+    border-top: 1px solid var(--border-color);
 }
 
 /* TOC dock side: reorder the flex children so the dock renders on the left

@@ -2873,9 +2873,9 @@ export default {
     },
     pdfTrans: {
       title: '译文',
-      original: '原文',
-      showOriginal: '显示原文',
-      hideOriginal: '隐藏原文',
+      original: '对照',
+      showOriginal: '显示对照',
+      hideOriginal: '隐藏对照',
       page: '第 {n} 页',
       translating: '翻译中…',
       noText: '这一页没有可提取的文字。',
