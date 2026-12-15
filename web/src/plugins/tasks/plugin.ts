@@ -1,4 +1,4 @@
-import { Clock, ListTodo } from 'lucide-vue-next'
+import { Clock } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import { useTaskTab } from '@/composables/useTaskTab'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
@@ -18,7 +18,7 @@ export default {
   icon: Clock,
   settingsPage: {
     group: 'dockModules',
-    icon: ListTodo,
+    icon: Clock,
     kind: 'flat',
   },
   badge: () => ({ count: store.state.taskUnreadCount }),

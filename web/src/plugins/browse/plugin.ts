@@ -1,4 +1,4 @@
-import { FolderOpen, FolderTree } from 'lucide-vue-next'
+import { FolderOpen } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 import { category as settingsCategory } from './settings'
@@ -22,7 +22,7 @@ export default {
   icon: FolderOpen,
   settingsPage: {
     group: 'dockModules',
-    icon: FolderTree,
+    icon: FolderOpen,
     kind: 'flat',
   },
   onEnter: () => {

@@ -1,4 +1,4 @@
-import { BarChart3, ChartColumn } from 'lucide-vue-next'
+import { BarChart3 } from 'lucide-vue-next'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 
 /** Usage statistics: the panel is its only dock resource. */
@@ -13,7 +13,7 @@ export default {
   icon: BarChart3,
   settingsPage: {
     group: 'dockModules',
-    icon: ChartColumn,
+    icon: BarChart3,
     kind: 'flat',
   },
   panel: {

@@ -48,6 +48,7 @@ interface Manifest {
   icon?: unknown
   capabilities?: unknown
   settingsCategory?: string
+  settingsPage?: { icon?: unknown; group?: string; kind?: string }
   badge?: unknown
   available?: () => boolean
   onEnter?: (...args: unknown[]) => unknown
@@ -126,4 +127,31 @@ describe('dock plugin manifests', () => {
     }
     expect(groups.size, 'the manager groups rows by this value').toBeGreaterThan(1)
   })
+
+  /**
+   * One glyph per feature, across the surfaces that name it.
+   *
+   * The dock tab, the panel header and the settings-index row used to be three
+   * independent `icon:` declarations, so the same feature could wear a
+   * different glyph in each: 统计 was a bar chart in the dock and a column chart
+   * on its settings row, 任务列表 a `Clock` there and a `ListTodo` here, 文件管理
+   * `FolderOpen` vs `FolderTree`, 文件查看 `FileText` vs `Eye`, 项目历史
+   * `GitBranch` vs `History`. A user who sees one icon in the left column and
+   * another in 设置 → 功能编排 has no way to tell they are the same feature.
+   *
+   * The dock tab is the surface users navigate by, so it is the reference: a
+   * plugin's `settingsPage.icon` must be the same component, not merely a
+   * similarly-shaped one.
+   */
+  it.each(manifests().map(({ dir, manifest }) => [dir, manifest] as const))(
+    '%s declares one icon for its dock tab and its settings row',
+    (dir, manifest) => {
+      const page = manifest.settingsPage
+      if (!page?.icon) return
+      expect(
+        page.icon,
+        `${dir}: 设置页图标与左侧栏 tab 图标不一致（应同为一个 lucide 图标）`,
+      ).toBe(manifest.icon)
+    },
+  )
 })
