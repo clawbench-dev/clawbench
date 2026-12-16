@@ -437,6 +437,7 @@
 </template>
 
 <script setup>
+import { scrollElementIntoView } from '@/composables/useListNav'
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
@@ -1731,10 +1732,7 @@ watch(skillMenuItems, () => {
 // query from document rather than the component root.
 function scrollActiveIntoView(idx) {
   if (idx < 0) return
-  nextTick(() => {
-    const el = document.querySelector('[data-completion-idx="' + idx + '"]')
-    el?.scrollIntoView({ block: 'nearest' })
-  })
+  nextTick(() => scrollElementIntoView(document, '[data-completion-idx]', idx))
 }
 watch(commandMenuIndex, scrollActiveIntoView)
 watch(fileMenuIndex, scrollActiveIntoView)

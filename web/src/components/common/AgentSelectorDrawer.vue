@@ -428,18 +428,11 @@ function defaultModelName(agentId: string): string {
 const listNav = useListNav({
   getCount: () => selectableAgents.value.length,
   onConfirm: (idx) => handleSelect(selectableAgents.value[idx].id),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.agent-list .agent-option',
 })
 // Document-level keys so navigation works regardless of where focus is inside the drawer
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index: number) {
-  const items = document.querySelectorAll('.agent-list .agent-option')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 watch(selectableAgents, () => listNav.reset())
 

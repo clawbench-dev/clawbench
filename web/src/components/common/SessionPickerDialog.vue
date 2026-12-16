@@ -235,17 +235,10 @@ const listNav = useListNav({
     if (idx < orderedSessions.value.length) handleSelect(orderedSessions.value[idx].id)
     else handleCreate()
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.session-picker-list .sp-row',
 })
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index: number) {
-  const items = document.querySelectorAll('.session-picker-list .sp-row')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 function handleSelect(sessionId: string) {
   emit('select', sessionId)

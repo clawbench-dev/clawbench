@@ -578,18 +578,11 @@ const listNav = useListNav({
   onConfirm: (idx) => {
     selectSession(searchState.results[idx])
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.session-search-item',
 })
 // Document-level keys so navigation also works when focus leaves the search box
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index: number) {
-  const items = document.querySelectorAll('.session-search-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 watch(() => searchState.results, () => listNav.reset())
 

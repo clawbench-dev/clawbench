@@ -1185,7 +1185,8 @@ const listNav = useListNav({
     const row = visibleRows.value[idx]
     if (row) selectSession(row.session.id, row.session.backend)
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.session-item',
+  scrollContainer: () => listRef.value,
 })
 // Keyboard navigation covers the project rows only. The other-project strip is
 // deliberately outside useListNav (click/tap only) — its rows are not part of
@@ -1198,12 +1199,6 @@ useListKeys({
   isOpen: () => props.isActive && (!tabsMode.value || props.activeTab === 'project'),
   nav: listNav,
 })
-
-function scrollActiveIntoView(index) {
-  const items = listRef.value?.querySelectorAll('.session-item') || []
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-}
 
 watch(visibleRows, () => listNav.reset())
 

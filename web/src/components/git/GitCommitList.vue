@@ -813,19 +813,12 @@ function isMergeCommit(c) {
 const listNav = useListNav({
   getCount: () => filteredCommits.value.length,
   onConfirm: (idx) => emit('select', filteredCommits.value[idx]),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.commit-list-content .drilldown-item',
 })
 // Document-level keys so navigation works regardless of where focus is inside the list.
 // The component is only mounted while the commit list is the active view.
 useListKeys({ isOpen: () => true, nav: listNav })
 
-function scrollActiveIntoView(index) {
-  const items = document.querySelectorAll('.commit-list-content .drilldown-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 /**
  * Shortest commit-id prefix that is treated as an id search.

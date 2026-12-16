@@ -719,19 +719,12 @@ const listNav = useListNav({
     else if (activeTab.value === 'thinking') selectThinkingEffort(thinkingLevels.value[idx].id)
     else if (activeTab.value === 'mode') selectMode(effectiveModes.value[idx])
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.model-list .model-item, .model-list .thinking-item',
 })
 
 // Document-level keys so navigation works regardless of where focus is inside the drawer
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index) {
-  const items = document.querySelectorAll('.model-list .model-item, .model-list .thinking-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 // Reset highlight when switching tabs or the model search changes
 // (thinkingLevels/availableModes are computed lazily, so we avoid watching them

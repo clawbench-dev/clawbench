@@ -1,4 +1,20 @@
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
+
+const INDEXED_ATTR_SELECTOR = /^(\[[^\]=]+)\]$/
+
+/**
+ * Scroll an item into view (nearest, no animation). `selector` is a CSS
+ * selector; when it is a bare attribute selector (`[data-idx]`) and an element
+ * carrying `[data-idx="index"]` exists, that element wins.
+ */
+export function scrollElementIntoView(container: ParentNode, selector: string, index: number) {
+  const attr = INDEXED_ATTR_SELECTOR.exec(selector)
+  const el = (attr ? container.querySelector(`${attr[1]}="${index}"]`) : null)
+    ?? container.querySelectorAll(selector)[index]
+  if (el && typeof el.scrollIntoView === 'function') {
+    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
+  }
+}
 
 export interface ListNavOptions {
   /** Number of list items (reactive-safe: pass a getter that reads reactive state). */
@@ -9,6 +25,16 @@ export interface ListNavOptions {
   onActiveChange?: (index: number) => void
   /** Whether moving past the ends wraps around (default true). */
   wrap?: boolean
+  /**
+   * CSS selector for the list items, resolved within `scrollContainer`.
+   * When set (and no explicit `onActiveChange`), the highlighted item is
+   * scrolled into view with `scrollIntoView({ behavior: 'auto', block: 'nearest' })`.
+   */
+  scrollSelector?: string
+  /** Element to query `scrollSelector` in (default: the whole document). */
+  scrollContainer?: () => ParentNode | null | undefined
+  /** Wait a tick before scrolling (for lists rendered lazily after highlight). */
+  scrollNextTick?: boolean
 }
 
 /**
@@ -19,9 +45,16 @@ export interface ListNavOptions {
  * Enter confirms the highlighted item, or the first item if none is highlighted.
  */
 export function useListNav(options: ListNavOptions) {
-  const { getCount, onConfirm, onActiveChange, wrap = true } = options
+  const {
+    getCount, onConfirm, onActiveChange, wrap = true,
+    scrollSelector, scrollContainer, scrollNextTick = false,
+  } = options
 
   const activeIndex = ref(-1)
+
+  function scrollIntoView(index: number) {
+    if (scrollSelector) scrollElementIntoView((scrollContainer?.() ?? document), scrollSelector, index)
+  }
 
   function moveTo(index: number) {
     const n = getCount()
@@ -31,7 +64,11 @@ export function useListNav(options: ListNavOptions) {
     }
     const clamped = Math.max(0, Math.min(n - 1, index))
     activeIndex.value = clamped
-    onActiveChange?.(clamped)
+    if (onActiveChange) onActiveChange(clamped)
+    else if (scrollSelector) {
+      if (scrollNextTick) nextTick(() => scrollIntoView(clamped))
+      else scrollIntoView(clamped)
+    }
   }
 
   function down() {
@@ -87,5 +124,5 @@ export function useListNav(options: ListNavOptions) {
     moveTo(index)
   }
 
-  return { activeIndex, down, up, confirm, confirmHighlighted, reset, setActive }
+  return { activeIndex, down, up, confirm, confirmHighlighted, reset, setActive, scrollIntoView }
 }

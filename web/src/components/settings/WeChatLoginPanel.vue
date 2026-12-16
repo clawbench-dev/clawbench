@@ -116,6 +116,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Check, LogOut, QrCode } from 'lucide-vue-next'
 import QRCode from 'qrcode'
+import { createQrPollLoop } from '@/composables/useQrLoginPoll'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -162,17 +163,8 @@ const error = ref('')
 /** True when the status endpoint itself is unreachable (distinct from a login error). */
 const statusFailed = ref(false)
 
-/** Stops every loop and the in-flight request handling once the panel is gone. */
-let cancelled = false
-/**
- * Generation of the active poll loop. Bumped by cancel/unmount so a loop that is
- * already awaiting can tell it has been superseded — without this, cancelling
- * leaves the loop running, and the next tick re-renders the cancelled session
- * (the backend keeps the snapshot for 10 minutes, so the GET still returns 200).
- */
-let loopToken = 0
-/** Releases the pending poll sleep immediately on unmount. */
-let cancelSleep: (() => void) | null = null
+/** Poll loop + unmount cancellation. */
+const poll = createQrPollLoop()
 
 const TERMINAL_STATES = new Set(['connected', 'expired', 'failed', 'cancelled'])
 
@@ -217,25 +209,6 @@ async function renderQR(view: LoginView) {
   }
 }
 
-function sleep(ms: number) {
-  return new Promise<void>(resolve => {
-    const timer = setTimeout(() => {
-      cancelSleep = null
-      resolve()
-    }, ms)
-    cancelSleep = () => {
-      clearTimeout(timer)
-      cancelSleep = null
-      resolve()
-    }
-  })
-}
-
-function stopLoop() {
-  loopToken++
-  cancelSleep?.()
-}
-
 async function loadStatus(): Promise<boolean> {
   try {
     status.value = await apiGet<StatusView>('/api/push/wechat/status', {
@@ -252,65 +225,50 @@ async function loadStatus(): Promise<boolean> {
   }
 }
 
-async function pollLoop(id: string) {
-  const mine = ++loopToken
-  let failures = 0
-
-  while (!cancelled && mine === loopToken) {
-    await sleep(POLL_INTERVAL_MS)
-    if (cancelled || mine !== loopToken) return
-
-    let view: LoginView
-    try {
-      view = await apiGet<LoginView>(
-        `/api/push/wechat/login?id=${encodeURIComponent(id)}`,
-        { timeoutMs: REQUEST_TIMEOUT_MS },
-      )
-    } catch (e) {
-      if (cancelled || mine !== loopToken) return
-      const code = (e as Error & { status?: number }).status
-      // 404: the session was reaped or the server restarted — a new login is the
-      // only way forward. Other 4xx are permanent too (a malformed id would
-      // otherwise be retried forever at 1.2s).
-      if (code === 404 || (code !== undefined && code >= 400 && code < 500)) {
-        appLog.w(TAG, 'login session gone', { id, code })
-        login.value = null
-        return
-      }
-      failures++
-      if (failures >= MAX_POLL_FAILURES) {
-        appLog.w(TAG, 'giving up polling', { id, failures })
-        login.value = null
-        error.value = t('settings.items.wechatPollGaveUp')
-        return
-      }
-      continue
-    }
-    if (cancelled || mine !== loopToken) return
-
-    failures = 0
-    login.value = view
-    await renderQR(view)
-
-    if (view.state === 'connected') {
-      // Adopt the result immediately rather than trusting a follow-up GET: if
-      // that request failed, the panel would fall back to "not logged in" right
-      // after a successful scan.
-      status.value = {
-        push_mode: 'wechat',
-        has_token: true,
-        bot_id: view.bot_id,
-        user_id: status.value?.user_id ?? '',
-        base_url: status.value?.base_url ?? '',
-        state: 'running',
-        last_error: '',
-      }
+function pollLoop(id: string) {
+  return poll.run<LoginView>({
+    interval: POLL_INTERVAL_MS,
+    fetch: () => apiGet<LoginView>(
+      `/api/push/wechat/login?id=${encodeURIComponent(id)}`,
+      { timeoutMs: REQUEST_TIMEOUT_MS },
+    ),
+    maxFailures: MAX_POLL_FAILURES,
+    onClientError(code) {
+      // Session was reaped or the server restarted (or the id is malformed) —
+      // a new login is the only way forward.
+      appLog.w(TAG, 'login session gone', { id, code })
       login.value = null
-      void loadStatus()
-      return
-    }
-    if (TERMINAL_STATES.has(view.state)) return
-  }
+      return true
+    },
+    async onView(view) {
+      login.value = view
+      await renderQR(view)
+
+      if (view.state === 'connected') {
+        // Adopt the result immediately rather than trusting a follow-up GET: if
+        // that request failed, the panel would fall back to "not logged in" right
+        // after a successful scan.
+        status.value = {
+          push_mode: 'wechat',
+          has_token: true,
+          bot_id: view.bot_id,
+          user_id: status.value?.user_id ?? '',
+          base_url: status.value?.base_url ?? '',
+          state: 'running',
+          last_error: '',
+        }
+        login.value = null
+        void loadStatus()
+        return true
+      }
+      return TERMINAL_STATES.has(view.state)
+    },
+    onGiveUp(failures) {
+      appLog.w(TAG, 'giving up polling', { id, failures })
+      login.value = null
+      error.value = t('settings.items.wechatPollGaveUp')
+    },
+  })
 }
 
 async function startLogin() {
@@ -325,7 +283,7 @@ async function startLogin() {
     })
     // The panel may have been torn down while the POST was in flight; `login` is
     // still null at that point, so onBeforeUnmount had nothing to cancel.
-    if (cancelled) {
+    if (poll.cancelled) {
       void apiDelete(`/api/push/wechat/login?id=${encodeURIComponent(view.login_id)}`).catch(() => {})
       return
     }
@@ -344,7 +302,7 @@ async function cancelLogin() {
   const id = login.value?.login_id
   // Stop the loop BEFORE the request: otherwise the next tick (≤1.2s) re-renders
   // the cancelled session and the QR card comes back.
-  stopLoop()
+  poll.stop()
   login.value = null
   qrDataUrl.value = ''
   renderedSeq = -1
@@ -381,8 +339,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  cancelled = true
-  stopLoop()
+  poll.dispose()
   // Tell the server to stop the login goroutine: it would otherwise keep
   // polling for up to 8 minutes with no UI to report to.
   const id = login.value?.login_id

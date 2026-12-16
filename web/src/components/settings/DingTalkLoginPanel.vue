@@ -130,6 +130,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Check, ExternalLink, QrCode } from 'lucide-vue-next'
 import QRCode from 'qrcode'
+import { createQrPollLoop } from '@/composables/useQrLoginPoll'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -181,12 +182,8 @@ interface PersistedDingTalkConfig {
   }
 }
 
-/** Stops every loop and the in-flight request handling once the panel is gone. */
-let cancelled = false
-/** Generation of the active poll loop; bumped on cancel/unmount/supersede. */
-let loopToken = 0
-/** Releases the pending poll sleep immediately on unmount. */
-let cancelSleep: (() => void) | null = null
+/** Poll loop + unmount cancellation. */
+const poll = createQrPollLoop()
 /** qr_url last rendered — repeated polls must not redraw an unchanged QR. */
 let renderedUrl = ''
 
@@ -243,100 +240,67 @@ async function renderQR(view: LoginView) {
   }
 }
 
-function sleep(ms: number) {
-  return new Promise<void>(resolve => {
-    const timer = setTimeout(() => {
-      cancelSleep = null
-      resolve()
-    }, ms)
-    cancelSleep = () => {
-      clearTimeout(timer)
-      cancelSleep = null
-      resolve()
-    }
-  })
-}
-
-function stopLoop() {
-  loopToken++
-  cancelSleep?.()
-}
-
 function pollInterval(view: LoginView): number {
   const raw = view.poll_interval_ms
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_POLL_INTERVAL_MS
   return Math.min(Math.max(raw, MIN_POLL_INTERVAL_MS), MAX_POLL_INTERVAL_MS)
 }
 
-async function pollLoop(id: string, interval: number) {
-  const mine = ++loopToken
-  let failures = 0
-
-  while (!cancelled && mine === loopToken) {
-    await sleep(interval)
-    if (cancelled || mine !== loopToken) return
-
-    let view: LoginView
-    try {
-      view = await apiGet<LoginView>(
-        `/api/push/dingtalk/login?id=${encodeURIComponent(id)}`,
-        { timeoutMs: REQUEST_TIMEOUT_MS },
-      )
-    } catch (e) {
-      if (cancelled || mine !== loopToken) return
-      const code = (e as Error & { status?: number }).status
+function pollLoop(id: string, interval: number) {
+  return poll.run<LoginView>({
+    interval,
+    fetch: () => apiGet<LoginView>(
+      `/api/push/dingtalk/login?id=${encodeURIComponent(id)}`,
+      { timeoutMs: REQUEST_TIMEOUT_MS },
+    ),
+    maxFailures: MAX_POLL_FAILURES,
+    async onClientError(code) {
       // 404 = the session was reaped or the server restarted. It does NOT
       // necessarily mean the scan failed: if the phone approved just before
       // the restart, the credentials are already on disk and the login
       // succeeded. Re-read the persisted config before declaring expiry.
-      if (code === 404) {
-        appLog.w(TAG, 'login session gone', { id, code })
-        await loadConfig()
-        if (cancelled || mine !== loopToken) return
-        if (savedConnection.value) {
-          login.value = null
-          return
-        }
-        login.value = {
-          login_id: id,
-          state: 'expired',
-          qr_url: '',
-          stage: 'EXPIRED',
-          message: t('settings.items.dingtalkLogin.sessionExpired'),
-          error: '',
-          expires_at: 0,
-          poll_interval_ms: interval,
-        }
-        return
+      appLog.w(TAG, 'login session gone', { id, code })
+      await loadConfig()
+      if (poll.cancelled) return true
+      if (savedConnection.value) {
+        login.value = null
+        return true
       }
-      failures++
-      if (failures >= MAX_POLL_FAILURES) {
-        appLog.w(TAG, 'giving up polling', { id, failures })
-        error.value = t('settings.items.dingtalkLogin.pollGaveUp')
-        return
+      login.value = {
+        login_id: id,
+        state: 'expired',
+        qr_url: '',
+        stage: 'EXPIRED',
+        message: t('settings.items.dingtalkLogin.sessionExpired'),
+        error: '',
+        expires_at: 0,
+        poll_interval_ms: interval,
       }
-      continue
-    }
-    if (cancelled || mine !== loopToken) return
+      return true
+    },
+    async onView(view) {
+      login.value = view
+      if (!isTerminal.value) await renderQR(view)
 
-    failures = 0
-    login.value = view
-    if (!isTerminal.value) await renderQR(view)
-
-    if (view.state === 'success') {
-      // The scan has already changed the server config. Pull it now so the
-      // manual credential rows below re-sync from the snapshot watcher and
-      // show the masked values — without this they still read as empty.
-      void loadConfig()
-      return
-    }
-    if (isTerminal.value) return
-  }
+      if (view.state === 'success') {
+        // The scan has already changed the server config. Pull it now so the
+        // manual credential rows below re-sync from the snapshot watcher and
+        // show the masked values — without this they still read as empty.
+        void loadConfig()
+        return true
+      }
+      return isTerminal.value
+    },
+    onGiveUp(failures) {
+      appLog.w(TAG, 'giving up polling', { id, failures })
+      error.value = t('settings.items.dingtalkLogin.pollGaveUp')
+    },
+  })
 }
 
 async function startLogin() {
   if (busy.value) return
-  stopLoop()
+  poll.stop()
   busy.value = true
   error.value = ''
   qrDataUrl.value = ''
@@ -347,7 +311,7 @@ async function startLogin() {
     })
     // The panel may have been torn down while the POST was in flight; `login`
     // is still null at that point, so onBeforeUnmount had nothing to cancel.
-    if (cancelled) {
+    if (poll.cancelled) {
       void apiDelete(`/api/push/dingtalk/login?id=${encodeURIComponent(view.login_id)}`).catch(() => {})
       return
     }
@@ -366,7 +330,7 @@ async function cancelLogin() {
   const id = login.value?.login_id
   // Stop the loop BEFORE the request: otherwise the next tick re-renders the
   // cancelled session and the QR card comes back.
-  stopLoop()
+  poll.stop()
   login.value = null
   qrDataUrl.value = ''
   renderedUrl = ''
@@ -396,8 +360,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  cancelled = true
-  stopLoop()
+  poll.dispose()
   // Tell the server to stop its login goroutine: it would otherwise keep
   // polling for minutes with no UI to report to. A terminal session is done.
   const id = login.value?.login_id
