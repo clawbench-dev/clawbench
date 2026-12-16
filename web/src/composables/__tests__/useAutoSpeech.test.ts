@@ -1767,3 +1767,144 @@ describe('useAutoSpeech — speakQueued 不看自动朗读开关', () => {
     expect(api.isStreamSpeechMuted('42')).toBe(true)
   })
 })
+
+// ── 「输出过程中朗读」：下一段提前合成，段与段之间不再空等一次合成 ────────────
+//
+// 段落是排队来的：上一段在念的时候下一段的文字已经到了。此前要等上一段念完
+// 才发下一段的合成请求，两段之间就空出一次合成的时间（Edge TTS 实测 2~5 秒）。
+// 现在队里还有下一段就先送去合成，轮到它时直接播现成的音频。
+describe('useAutoSpeech — 下一段提前合成（段间不再空等）', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>
+
+  /** 假 WebSocket：预热用它等「合成完成」的 done 帧。 */
+  class FakeWebSocket {
+    static instances: FakeWebSocket[] = []
+    binaryType = ''
+    onopen: (() => void) | null = null
+    onmessage: ((e: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    onclose: (() => void) | null = null
+    sent: string[] = []
+    constructor(public url: string) { FakeWebSocket.instances.push(this) }
+    send(d: string) { this.sent.push(d) }
+    close() { this.onclose?.() }
+  }
+
+  beforeEach(() => {
+    fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy
+    FakeWebSocket.instances = []
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    mseIsSupportedMock.mockReturnValue(true)
+    const { stopAudio, setEnabled } = useAutoSpeech()
+    stopAudio()
+    setEnabled(true, { silent: true })
+  })
+
+  afterEach(() => {
+    const { stopAudio, setEnabled } = useAutoSpeech()
+    stopAudio()
+    setEnabled(false, { silent: true })
+    vi.restoreAllMocks()
+  })
+
+  it('第一段在念时就把第二段送去合成，轮到它时不再请求一次', async () => {
+    const audioInstances: any[] = []
+    vi.stubGlobal('Audio', vi.fn(function (this: any) {
+      this.play = vi.fn().mockResolvedValue(undefined)
+      this.pause = vi.fn()
+      this.onended = null
+      this.onerror = null
+      this.currentTime = 0
+      this.duration = 10
+      this.addEventListener = vi.fn()
+      this.removeEventListener = vi.fn()
+      audioInstances.push(this)
+    }))
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/seg.mp3' }),
+    })
+
+    const { speakQueued, stopAudio } = useAutoSpeech()
+    stopAudio()
+    speakQueued('7', '第一段正文。', undefined, true)
+    await vi.waitFor(() => expect(audioInstances.length).toBe(1))
+
+    // 第二段入队 → 立刻送去合成（多一次 POST），但还没轮到播放。
+    speakQueued('7', '第二段正文。', undefined, true)
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+    expect(audioInstances.length, '预热不播放').toBe(1)
+    const prefetchBody = JSON.parse(fetchSpy.mock.calls[1][1].body)
+    expect(prefetchBody.text).toBe('第二段正文。')
+    expect(prefetchBody.skipSummary).toBe(true)
+
+    // 第一段念完 → 第二段直接用预热好的音频，不再发第三次请求。
+    audioInstances[0].onended!()
+    await vi.waitFor(() => expect(audioInstances.length).toBe(2))
+    expect(fetchSpy, '第二段不该再请求一次合成').toHaveBeenCalledTimes(2)
+  })
+
+  it('预热失败时轮到它仍会自己请求一次（用户不会听不到）', async () => {
+    const audioInstances: any[] = []
+    vi.stubGlobal('Audio', vi.fn(function (this: any) {
+      this.play = vi.fn().mockResolvedValue(undefined)
+      this.pause = vi.fn()
+      this.onended = null
+      this.onerror = null
+      this.currentTime = 0
+      this.duration = 10
+      this.addEventListener = vi.fn()
+      this.removeEventListener = vi.fn()
+      audioInstances.push(this)
+    }))
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/x.mp3' }),
+    })
+
+    const { speakQueued, stopAudio } = useAutoSpeech()
+    stopAudio()
+    speakQueued('8', '第一段。', undefined, true)
+    await vi.waitFor(() => expect(audioInstances.length).toBe(1))
+
+    speakQueued('8', '第二段。', undefined, true)
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+
+    // 预热拿到一个错误响应 → 记录为「没预热成」。
+    fetchSpy.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+    audioInstances[0].onended!()
+    // 轮到第二段：它自己再请求一次（缓存的假响应），然后播放。
+    await vi.waitFor(() => expect(audioInstances.length).toBe(2))
+  })
+
+  it('停止朗读会丢掉还没用上的预热', async () => {
+    const audioInstances: any[] = []
+    vi.stubGlobal('Audio', vi.fn(function (this: any) {
+      this.play = vi.fn().mockResolvedValue(undefined)
+      this.pause = vi.fn()
+      this.onended = null
+      this.onerror = null
+      this.currentTime = 0
+      this.duration = 10
+      this.addEventListener = vi.fn()
+      this.removeEventListener = vi.fn()
+      audioInstances.push(this)
+    }))
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/x.mp3' }),
+    })
+
+    const { speakQueued, stopAudio } = useAutoSpeech()
+    stopAudio()
+    speakQueued('9', '第一段。', undefined, true)
+    await vi.waitFor(() => expect(audioInstances.length).toBe(1))
+    speakQueued('9', '第二段。', undefined, true)
+
+    stopAudio()
+    audioInstances[0].onended?.()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(audioInstances.length, '停了就不再播下一段').toBe(1)
+  })
+})

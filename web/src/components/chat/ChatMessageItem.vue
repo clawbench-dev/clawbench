@@ -263,8 +263,10 @@
         <template v-if="msg.role === 'assistant'">
           <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
                选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
-               朗读」就立刻按句读（与自动朗读同一套）。已经在念时它又是「停下」控件。 -->
-          <button v-if="speakableText && !readOnly" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
+               朗读」就立刻按句读（与自动朗读同一套）。已经在念时它又是「停下」控件。
+               回复还在输出但还没吐字（模型在思考 / 调工具）时也给按钮：用户想
+               边输出边读，只能在这一刻点，等正文出来再点就已经念过半篇了。 -->
+          <button v-if="showSpeakBtn" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
             <!-- Every phase carries NO text — the glyph alone says which one it
                  is, so the action row never changes width mid-speech (that
                  shove is what the removed `--wide` variant used to cause).
@@ -583,6 +585,24 @@ const speakableText = computed(() => {
   return stripGoalSatisfiedTag(msgText.value)
 })
 
+/**
+ * Whether the read-aloud button renders.
+ *
+ * A reply that is still streaming but has not produced any prose yet (the model
+ * is thinking, or the turn is still making tool calls) shows no text at all, so
+ * gating the button on `speakableText` hid it for exactly the window in which
+ * "read while it is being written" has to be switched on: once the prose starts
+ * arriving, the beginning has already scrolled past. The button is therefore
+ * also offered while a turn is in flight — but only where a controller exists
+ * to receive the click (`chatSpeech`), since the share page and the task-detail
+ * host render bubbles without one.
+ */
+const showSpeakBtn = computed(() => {
+  if (props.readOnly) return false
+  if (speakableText.value) return true
+  return !!props.msg?.streaming && !!chatSpeech
+})
+
 // Friendly relative timestamp shown in the meta bar for BOTH roles.
 // formatRelativeTime returns '' for missing/invalid dates (including Go zero-value
 // times), so the label and its separator stay hidden when there is nothing to show.
@@ -757,12 +777,16 @@ function handleSpeak() {
     autoSpeech.stopAudio()
     return
   }
-  if (!speakableText.value || !id) return
+  if (!id) return
   // 回复还在输出：交给「朗读时机」决定（等结束 / 立刻边输出边读）。
+  // 这一条要排在 `speakableText` 判空之前：回复刚开头还没吐字（思考 / 调工具）
+  // 时按钮照样显示，点了就是要从现在开始边输出边读 —— 拦在这里，按钮就成了
+  // 一个点了没反应的死控件。
   if (props.msg?.streaming && chatSpeech?.toggleWhileStreaming) {
     chatSpeech.toggleWhileStreaming(id)
     return
   }
+  if (!speakableText.value) return
   autoSpeech.speakText(id, speakableText.value)
 }
 

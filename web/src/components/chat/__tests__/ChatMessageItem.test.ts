@@ -303,6 +303,47 @@ describe('ChatMessageItem', () => {
     expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
   })
 
+  it('shows the read-aloud button before any prose has arrived', () => {
+    // 回复还在输出但还没吐字（模型在思考 / 调工具）时也给按钮：用户想边输出边读，
+    // 只能在这一刻点 —— 等正文出来再点，开头已经念不着了。
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-thinking', role: 'assistant', content: '', blocks: [{ type: 'thinking', text: '...' }], streaming: true } },
+      { chatSpeech: { isPending: () => false, toggleWhileStreaming: vi.fn() } },
+    )
+    expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
+  })
+
+  it('hands the pre-prose read-aloud click to the timing controller too', async () => {
+    // 点了要有反应：拦在「没有可朗读文本」上会让按钮成为死控件。
+    const toggleWhileStreaming = vi.fn()
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-thinking-click', role: 'assistant', content: '', blocks: [], streaming: true } },
+      {
+        chatSpeech: { isPending: () => false, toggleWhileStreaming },
+        autoSpeech: {
+          isActive: () => false,
+          isGeneratingText: () => false,
+          isPlayingAudio: () => false,
+          playAudio: vi.fn(),
+          stopAudio: vi.fn(),
+          speakText: vi.fn(),
+          getSummary: () => null,
+          getPhaseLabel: () => '',
+        },
+      },
+    )
+    await wrapper.find('.chat-speak-btn').trigger('click')
+    expect(toggleWhileStreaming).toHaveBeenCalledWith('sp-thinking-click')
+  })
+
+  it('hides the read-aloud button on a streaming bubble when no timing controller is provided', () => {
+    // 分享页 / 任务详情渲染气泡时没有面板控制器，点了没人接 —— 不给按钮。
+    const wrapper = createWrapper({
+      msg: { id: 'sp-no-ctrl', role: 'assistant', content: '', blocks: [], streaming: true },
+    })
+    expect(wrapper.find('.chat-speak-btn').exists()).toBe(false)
+  })
+
   it('hands a streaming read-aloud click to the timing controller', async () => {
     // 点的是输出中的回复：气泡不能自己决定怎么读，要交给面板按朗读时机分流。
     const toggleWhileStreaming = vi.fn()

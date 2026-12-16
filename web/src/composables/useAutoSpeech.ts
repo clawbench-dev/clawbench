@@ -85,6 +85,103 @@ let mseStreamEnded = false
 let autoQueue: Array<{ id: string; text: string; speakerName?: string; skipSummary?: boolean }> = []
 
 /**
+ * 预热中的合成任务：key 是队列条目的身份，value 是「音频文件写好后的路径」。
+ *
+ * 「输出过程中朗读」的段是排队来的：上一段在念的时候，下一段的文字往往已经
+ * 到了。此前要等上一段念完才发下一段的合成请求（POST /api/tts/generate），
+ * 段与段之间空出一次合成的工夫（Edge TTS 实测 2~5 秒）——听感上就是每段之间
+ * 都要顿一下。
+ *
+ * 现在队列里还有下一段时，先把它送去合成：轮到它时音频文件已经写好，直接播
+ * 本地文件，接缝就只剩音频本身的长度。
+ *
+ * 只预热流式切出来的小段（skipSummary）：整篇朗读走摘要，提前合成会让「摘要
+ * 已生成但播放被停掉」这类状态对不上，不值得。
+ */
+const prefetchedAudio = new Map<string, Promise<string | null>>()
+
+/** 队列条目的预热身份：同一条回复的不同段落文本不同，按 id + 文本区分。 */
+function prefetchKey(id: string, text: string): string {
+  return id + '\u0000' + text
+}
+
+/**
+ * 等一个流式合成任务把音频文件写完，返回路径（失败给 null）。
+ *
+ * 走 WS 而不是 POST 的「缓存命中」：任务进行中时输出文件已经存在（是半截），
+ * 缓存命中判据只看「文件非空」，拿它判断「合成完了没有」会把半截音频当成
+ * 成品播出去。WS 两条路都通 —— 任务还在跑就跟着收块（这里不播，只等结束），
+ * 任务已经结束则由服务端从磁盘回一个 done。
+ */
+function waitStreamingSynthesis(jobId: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    // 预热没有播放兜底：超时就算没预热成，别把一条连接一直挂着。
+    const timer = setTimeout(() => { ws.close(); finish(null) }, 60000)
+    function finish(path: string | null) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(path)
+    }
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = new WebSocket(`${protocol}//${location.host}/api/tts/audio/ws`)
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'start', jobId }))
+    ws.onmessage = (event) => {
+      // 音频块直接忽略：文件由服务端边合成边写，这里只是等它写完。
+      if (event.data instanceof ArrayBuffer) return
+      try {
+        const msg = JSON.parse(event.data)
+        if (msg.type === 'done') {
+          finish(typeof msg.audioPath === 'string' && msg.audioPath ? msg.audioPath : null)
+          ws.close()
+        } else if (msg.type === 'error') {
+          finish(null)
+          ws.close()
+        }
+      } catch { /* ignore malformed */ }
+    }
+    ws.onerror = () => finish(null)
+    ws.onclose = () => finish(null)
+  })
+}
+
+/**
+ * 把队头那一段提前送去合成（不播放）。失败一律忽略 —— 轮到它时 `_speak`
+ * 会自己再请求一次，预热只是省掉那段等待。
+ */
+function prefetchNext() {
+  const next = autoQueue[0]
+  if (!next || !next.skipSummary) return
+  // 手机自带朗读只取文本、不合成，预热会白花一次云端合成。
+  if (localConfig.systemSpeech === true) return
+  const key = prefetchKey(next.id, next.text)
+  if (prefetchedAudio.has(key)) return
+  const body: Record<string, unknown> = {
+    text: next.text,
+    language: i18n.global.locale.value,
+    skipSummary: true,
+  }
+  if (next.speakerName) body.speakerName = next.speakerName
+  const job = fetch('/api/tts/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .then((data: Record<string, unknown> | null) => {
+      if (!data) return null
+      if (data.cached && data.audioPath) return String(data.audioPath)
+      // 只有流式引擎（Edge）预热：其它引擎整段合成完才出文件，等了也一样。
+      if (data.streaming && data.jobId) return waitStreamingSynthesis(String(data.jobId))
+      return null
+    })
+    .catch(() => null)
+  prefetchedAudio.set(key, job)
+}
+
+/**
  * 「输出过程中朗读」下被用户按停的消息 id（模块作用域，与其它朗读状态一致）。
  *
  * 点停止的是消息气泡上的按钮，喂段落的是面板 —— 两处必须看同一份记录，否则
@@ -371,6 +468,9 @@ export function useAutoSpeech() {
     const key = String(id)
     if (isBusy()) {
       autoQueue.push({ id: key, text, speakerName, skipSummary })
+      // 当前段已经在念：立刻把队头预热（先合成不播），轮到它时音频多半已经
+      // 好了，段与段之间不再空出一次合成的工夫。
+      prefetchNext()
       return
     }
     void _speak(key, text, speakerName, skipSummary)
@@ -381,6 +481,8 @@ export function useAutoSpeech() {
     const next = autoQueue.shift()
     if (!next) return
     void _speak(next.id, next.text, next.speakerName, next.skipSummary)
+    // 出队后新的队头还没预热过：趁这一段在念，把再下一段先送去合成。
+    prefetchNext()
   }
 
   /**
@@ -494,6 +596,7 @@ export function useAutoSpeech() {
    */
   function stopAudio(releaseScreenLock = true) {
     autoQueue = []
+    prefetchedAudio.clear()
     stopPlayback(releaseScreenLock)
   }
 
@@ -848,6 +951,24 @@ export function useAutoSpeech() {
       }
 
       // Step 1: POST to create TTS job (or get cached result)
+      //
+      // 预热过就用预热的结果：队里下一段在上一段还在念时就已经送去合成了，
+      // 这里直接播现成的音频文件，不再重新请求一次（也就不会再等一次合成）。
+      const key = prefetchKey(id, text)
+      const prefetched = prefetchedAudio.get(key)
+      if (prefetched) {
+        prefetchedAudio.delete(key)
+        state.value = 'synthesizing'
+        const audioPath = await prefetched
+        if (audioPath) {
+          // 等预热的时候用户可能按了停止：那就不再出声。
+          if (controller.signal.aborted) return
+          playAudio(audioPath)
+          return
+        }
+        // 预热没成（失败/超时）：往下走正常路径，用户不会因为预热失败听不到。
+      }
+
       const body: Record<string, unknown> = { text, language: i18n.global.locale.value }
       const msgId = parseInt(id, 10)
       if (!isNaN(msgId) && !skipSummary) body.messageId = msgId
@@ -943,6 +1064,7 @@ export function useAutoSpeech() {
    *  preempts whatever is playing and clears any pending auto queue. */
   function speakText(id: string | number, text: string) {
     autoQueue = []
+    prefetchedAudio.clear()
     void _speak(String(id), text)
   }
 
