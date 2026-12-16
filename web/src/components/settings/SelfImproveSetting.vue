@@ -182,28 +182,6 @@
     <!-- 保留 -->
     <SettingsCard :title="t('settings.items.selfImproveRetentionSection')">
       <SettingsItem
-        :label="t('settings.items.selfImproveKeepVersions')"
-        setting-key="self_improve.history_keep_versions"
-        type="number"
-        :model-value="cfg.history_keep_versions"
-        :min="1"
-        :max="200"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveKeepVersionsDesc')"
-        @update:model-value="(v) => saveNumber('history_keep_versions', v)"
-      />
-      <SettingsItem
-        :label="t('settings.items.selfImproveKeepDays')"
-        setting-key="self_improve.history_keep_days"
-        type="number"
-        :model-value="cfg.history_keep_days"
-        :min="1"
-        :max="365"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveKeepDaysDesc')"
-        @update:model-value="(v) => saveNumber('history_keep_days', v)"
-      />
-      <SettingsItem
         :label="t('settings.items.selfImproveRejectedKeep')"
         setting-key="self_improve.rejected_keep"
         type="number"
@@ -348,8 +326,6 @@ const DEFAULTS: Block = {
   inject_managed_only: true,
   inject_pinned: true,
   log_reads: true,
-  history_keep_versions: 20,
-  history_keep_days: 30,
   rejected_keep: 200,
   memory_inject_enabled: true,
   memory_inject_limit: 1500,
@@ -510,8 +486,6 @@ const NUMBER_MAX: Record<string, number> = {
   promote_min_projects: 50,
   memory_inject_limit: 20000,
   memory_max_entries: 1000,
-  history_keep_versions: 200,
-  history_keep_days: 365,
   rejected_keep: 10000,
   delete_retention_days: 365,
   max_input_tokens: 2000000,
@@ -522,8 +496,6 @@ const NUMBER_MIN: Record<string, number> = {
   promote_min_projects: 1,
   memory_inject_limit: 100,
   memory_max_entries: 10,
-  history_keep_versions: 1,
-  history_keep_days: 1,
   rejected_keep: 10,
   delete_retention_days: 1,
   max_input_tokens: 0,

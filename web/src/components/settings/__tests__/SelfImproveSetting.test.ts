@@ -24,8 +24,6 @@ const serverConfig = ref<Record<string, unknown>>({
     inject_pinned: true,
     log_reads: true,
     apply_on_timer: true,
-    history_keep_versions: 20,
-    history_keep_days: 30,
     rejected_keep: 200,
     memory_inject_enabled: true,
     memory_inject_limit: 1500,

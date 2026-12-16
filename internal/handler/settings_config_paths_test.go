@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"os"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
 )
@@ -58,6 +61,34 @@ func TestHotReloadFieldsArePatchable(t *testing.T) {
 	assert.Empty(t, orphans,
 		"these paths are marked hot-reloadable but are not PATCHable; either "+
 			"the field was removed or the whitelist entry is missing: %v", orphans)
+}
+
+// TestSelfImproveSettingsPageKeysArePatchable guards the wiring between the
+// settings page and the PATCH whitelist.
+//
+// The page writes the WHOLE self_improve block on every change, so a single
+// key it renders that is not patchable makes every row on the page answer 400
+// forbidden_field — including rows whose own key is fine. That is exactly what
+// happened when history_keep_versions / history_keep_days were removed from the
+// config: the rows stayed on the page and the whole panel became unsaveable.
+//
+// The scan is textual on purpose (a Go test cannot import TypeScript); only
+// literal `setting-key="self_improve.…"` values are checked — the other rows
+// bind a variable.
+func TestSelfImproveSettingsPageKeysArePatchable(t *testing.T) {
+	const page = "../../web/src/components/settings/SelfImproveSetting.vue"
+	src, err := os.ReadFile(page)
+	require.NoError(t, err, "the settings page must be readable from internal/handler")
+
+	re := regexp.MustCompile(`setting-key="(self_improve\.[a-z_]+)"`)
+	matches := re.FindAllStringSubmatch(string(src), -1)
+	require.NotEmpty(t, matches, "no self_improve row found — the scan is broken")
+
+	for _, m := range matches {
+		assert.Truef(t, IsPatchablePath(m[1]),
+			"%s binds %q but the PATCH whitelist rejects it: saving ANY row on this page "+
+				"answers 400 forbidden_field (the page sends the whole block)", page, m[1])
+	}
 }
 
 // collectConfigTypePaths records every dotted yaml path in a type tree, both
