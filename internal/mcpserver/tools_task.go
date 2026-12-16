@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"fmt"
 	"net/http"
@@ -131,22 +132,14 @@ func toExecutionSummary(e rawExecution) executionSummary {
 		EventURL:     e.EventURL,
 	}
 	if e.Content != nil {
-		out.Excerpt = truncateRunes(*e.Content, maxExcerptRunes)
+		out.Excerpt = textutil.TruncateRunes(*e.Content, maxExcerptRunes, "…")
 	}
 	if e.Script != nil {
 		exit := e.Script.ExitCode
 		out.ScriptExit = &exit
-		out.ScriptStderr = truncateRunes(e.Script.Stderr, maxExcerptRunes)
+		out.ScriptStderr = textutil.TruncateRunes(e.Script.Stderr, maxExcerptRunes, "…")
 	}
 	return out
-}
-
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 // taskIDPath 拼接 /api/tasks/{id}，防止调用方传入非法 id 时拼出奇怪的路径。

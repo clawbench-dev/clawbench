@@ -19,6 +19,7 @@ package live
 
 import (
 	"bytes"
+	"clawbench/internal/textutil"
 	"context"
 	"errors"
 	"fmt"
@@ -298,16 +299,16 @@ func cleanupImportFile(path string) {
 // summary model only renames placeholder titles.
 func liveNoteImportTitle(given, fileName string) string {
 	if title := strings.TrimSpace(given); title != "" {
-		return truncateRunes(title, liveNoteTitleMaxRunes)
+		return textutil.TruncateRunes(title, liveNoteTitleMaxRunes, "…")
 	}
 	if strings.TrimSpace(fileName) == "" {
 		return ""
 	}
 	base := strings.TrimSuffix(filepath.Base(fileName), filepath.Ext(fileName))
 	if base = strings.TrimSpace(base); base == "" {
-		base = truncateRunes(fileName, liveNoteTitleMaxRunes)
+		base = textutil.TruncateRunes(fileName, liveNoteTitleMaxRunes, "…")
 	}
-	return truncateRunes(base, liveNoteTitleMaxRunes)
+	return textutil.TruncateRunes(base, liveNoteTitleMaxRunes, "…")
 }
 
 // liveNoteImportStart trusts the client's file timestamp but never a future

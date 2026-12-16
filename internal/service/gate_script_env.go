@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"errors"
 	"strconv"
@@ -262,9 +263,9 @@ func gateScriptInput(task *model.ScheduledTask, mc *MailEventContext, ec *EventC
 // prompt's own body variables so a huge description cannot flood the script.
 func eventScriptStdin(ec *EventContext) string {
 	if ec.EventType == "commented" && ec.CommentBody != "" {
-		return truncateRunes(ec.CommentBody, eventBodyMaxRunes)
+		return textutil.TruncateRunes(ec.CommentBody, eventBodyMaxRunes, "...(truncated)")
 	}
-	return truncateRunes(ec.Body, eventBodyMaxRunes)
+	return textutil.TruncateRunes(ec.Body, eventBodyMaxRunes, "...(truncated)")
 }
 
 // boolFlag renders a boolean as 1/0 for shell-friendly tests.

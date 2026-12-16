@@ -62,15 +62,6 @@ func hashesEqual(a, b string) bool {
 	return norm(a) == norm(b)
 }
 
-// truncateRunes cuts s to at most n runes, appending "…" when cut.
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
 // normalizeAppID mirrors apphost's id rule (lower-case letters, digits,
 // hyphens) so a bad index entry is rejected before it reaches the registry.
 func normalizeAppID(id string) string {

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -802,19 +803,6 @@ func handleACPCleanup(sessionID, agentID string) {
 // forked session.
 const forkToolOutputMaxLen = 500
 
-// truncateRunes returns s truncated to maxRunes with a "...(truncated)" suffix
-// when the string exceeds the limit.
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes]) + "...(truncated)"
-}
-
 // FormatToolUseBlock renders a tool_use ContentBlock as structured JSON wrapped
 // in <tool_use> tags. Enriches the block with input/output from the detail table
 // when available. Applies truncation to keep the output reasonable.
@@ -842,13 +830,13 @@ func FormatToolUseBlock(b model.ContentBlock, toolCallMap map[string]*ToolCallRe
 	if found {
 		inputStr := string(tc.Input)
 		obj["input"] = inputStr
-		obj["output"] = truncateRunes(tc.Output, forkToolOutputMaxLen)
+		obj["output"] = textutil.TruncateRunes(tc.Output, forkToolOutputMaxLen, "...(truncated)")
 	} else if b.Input != nil {
 		// Fallback: use input from content block (interactive tools keep input inline)
 		inputJSON, _ := json.Marshal(b.Input)
 		obj["input"] = string(inputJSON)
 		if b.Output != "" {
-			obj["output"] = truncateRunes(b.Output, forkToolOutputMaxLen)
+			obj["output"] = textutil.TruncateRunes(b.Output, forkToolOutputMaxLen, "...(truncated)")
 		}
 	}
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -538,7 +539,7 @@ func forkTruncateBody(body string, bodyRoom int) string {
 	if limit < 1 {
 		limit = 1
 	}
-	return truncateRunes(body, limit)
+	return textutil.TruncateRunes(body, limit, "...(truncated)")
 }
 
 // forkOmissionNotice tells the model that earlier history was compressed, so it

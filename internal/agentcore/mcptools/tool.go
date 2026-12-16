@@ -148,7 +148,7 @@ func (t *tool) Name() string { return t.name }
 
 func (t *tool) Snippet() string {
 	if s := firstLine(t.def.Description); s != "" {
-		return truncateRunes(s, maxSnippetRunes)
+		return truncateTrimmed(s, maxSnippetRunes)
 	}
 	return fmt.Sprintf("%q tool from the %q MCP server", t.def.Name, t.server)
 }
@@ -171,7 +171,7 @@ func (t *tool) description() string {
 	if d == "" {
 		d = fmt.Sprintf("MCP tool %q provided by the %q server.", t.def.Name, t.server)
 	}
-	return truncateRunes(d, maxDescriptionRunes)
+	return truncateTrimmed(d, maxDescriptionRunes)
 }
 
 func (t *tool) Run(env tools.Env, raw json.RawMessage) tools.Result {
@@ -304,7 +304,9 @@ func firstLine(s string) string {
 	return ""
 }
 
-func truncateRunes(s string, limit int) string {
+// truncateTrimmed cuts s to limit runes and trims whitespace from the cut head,
+// so a snippet does not end on a half-word space before the ellipsis.
+func truncateTrimmed(s string, limit int) string {
 	runes := []rune(s)
 	if len(runes) <= limit {
 		return s

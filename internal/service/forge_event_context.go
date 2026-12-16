@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"fmt"
 	"strings"
 	"time"
@@ -280,9 +281,11 @@ var eventContextVars = []eventContextVar{
 		eventScoped: stateTransitionEvents,
 	},
 	{
-		labelKey:     "EventVarBody",
-		placeholder:  "BODY",
-		value:        func(e EventContext) string { return truncateRunes(e.Body, eventBodyMaxRunes) },
+		labelKey:    "EventVarBody",
+		placeholder: "BODY",
+		value: func(e EventContext) string {
+			return textutil.TruncateRunes(e.Body, eventBodyMaxRunes, "...(truncated)")
+		},
 		requiresItem: true,
 	},
 	{
@@ -330,7 +333,9 @@ var eventContextVars = []eventContextVar{
 	},
 	{
 		labelKey: "EventVarCommentBody", placeholder: "COMMENT_BODY",
-		value:       func(e EventContext) string { return truncateRunes(e.CommentBody, eventBodyMaxRunes) },
+		value: func(e EventContext) string {
+			return textutil.TruncateRunes(e.CommentBody, eventBodyMaxRunes, "...(truncated)")
+		},
 		eventScoped: []string{string(forge.EventCommented)},
 	},
 	{

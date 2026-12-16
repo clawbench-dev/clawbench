@@ -13,6 +13,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"database/sql"
 	"errors"
@@ -269,8 +270,8 @@ func RecordLiveNoteFiles(ctx context.Context, token string, projectID int64, fil
 				closed_at = MAX(live_notes_files.closed_at, excluded.closed_at),
 				source = excluded.source`,
 			token, projectID, owner,
-			truncateRunes(strings.TrimSpace(f.OwnerName), liveNotesNameMaxRunes),
-			path, f.OpenedAt, f.ClosedAt, truncateRunes(strings.TrimSpace(f.Source), 32),
+			textutil.TruncateRunes(strings.TrimSpace(f.OwnerName), liveNotesNameMaxRunes, "...(truncated)"),
+			path, f.OpenedAt, f.ClosedAt, textutil.TruncateRunes(strings.TrimSpace(f.Source), 32, "...(truncated)"),
 		); execErr != nil {
 			return fmt.Errorf("live notes: insert file: %w", execErr)
 		}
@@ -415,7 +416,7 @@ func SetLiveNoteScreenSharer(ctx context.Context, token string, projectID int64,
 			`INSERT INTO live_notes_screen (token, project_id, sharer, sharer_name, started_at)
 			 VALUES (?, ?, ?, ?, ?)`,
 			token, projectID, sharer,
-			truncateRunes(strings.TrimSpace(name), liveNotesNameMaxRunes), atMS,
+			textutil.TruncateRunes(strings.TrimSpace(name), liveNotesNameMaxRunes, "...(truncated)"), atMS,
 		); execErr != nil {
 			return fmt.Errorf("live notes: insert screen share: %w", execErr)
 		}
@@ -447,7 +448,7 @@ func retireOpenScreenShare(ctx context.Context, tx *sql.Tx, token, sharer, name 
 	case scanErr == nil && openSharer == sharer:
 		if _, execErr := tx.ExecContext(
 			ctx, `UPDATE live_notes_screen SET sharer_name = ? WHERE id = ?`,
-			truncateRunes(strings.TrimSpace(name), liveNotesNameMaxRunes), openID,
+			textutil.TruncateRunes(strings.TrimSpace(name), liveNotesNameMaxRunes, "...(truncated)"), openID,
 		); execErr != nil {
 			return false, fmt.Errorf("live notes: update sharer name: %w", execErr)
 		}

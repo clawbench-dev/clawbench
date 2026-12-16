@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"encoding/json"
 	"io"
@@ -324,7 +325,7 @@ func TestGetForgeBindingNullAndBound(t *testing.T) {
 }
 
 func TestTruncateRunes(t *testing.T) {
-	require.Equal(t, "abc", truncateRunes("abc", 3))
-	require.Equal(t, "ab…", truncateRunes("abcd", 2))
-	require.Equal(t, "中文…", truncateRunes("中文字", 2), "按字符而不是字节截断")
+	require.Equal(t, "abc", textutil.TruncateRunes("abc", 3, "…"))
+	require.Equal(t, "ab…", textutil.TruncateRunes("abcd", 2, "…"))
+	require.Equal(t, "中文…", textutil.TruncateRunes("中文字", 2, "…"), "按字符而不是字节截断")
 }

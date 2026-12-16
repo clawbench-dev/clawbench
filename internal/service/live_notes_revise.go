@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"errors"
 	"fmt"
@@ -323,7 +324,7 @@ func liveNoteChunkEdits(chunk, chunks int, answer string, callErr error) ([]live
 		// wrote instead.
 		slog.Warn("live notes: unusable proofread answer, chunk left unproofread",
 			"chunk", chunk, "chunks", chunks, "err", err,
-			"answer", truncateRunes(answer, liveNotesReviseLogRunes))
+			"answer", textutil.TruncateRunes(answer, liveNotesReviseLogRunes, "...(truncated)"))
 		return nil, nil, err
 	}
 	return pairs, splits, nil
@@ -429,7 +430,7 @@ func parseLiveNoteAnswer(raw string) ([]liveNotePair, []liveNoteSplit, error) {
 // empty answer — so there is no "nothing to quote" branch to write.
 func liveNoteFormatError(rejected []liveNoteReject) error {
 	detail := fmt.Sprintf("%d unusable line(s); first: %q — %s",
-		len(rejected), truncateRunes(rejected[0].Line, 60), rejected[0].Reason)
+		len(rejected), textutil.TruncateRunes(rejected[0].Line, 60, "...(truncated)"), rejected[0].Reason)
 	if hint := liveNoteRejectHint(rejected); hint != "" {
 		detail += "; " + hint
 	}

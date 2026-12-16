@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -617,7 +618,7 @@ func liveNoteTodoSection(minutes string) string {
 	if text == "" {
 		return ""
 	}
-	return truncateRunes(text, liveNoteTodoSectionMaxRunes)
+	return textutil.TruncateRunes(text, liveNoteTodoSectionMaxRunes, "...(truncated)")
 }
 
 // liveNoteIsTodoHeading reports whether a Markdown heading names the action

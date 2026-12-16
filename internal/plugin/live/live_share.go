@@ -12,6 +12,7 @@
 package live
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"encoding/json"
 	"errors"
@@ -219,7 +220,7 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.priority = liveshare.NormalizePriority(body.Priority)
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
-		opts.title = truncateRunes(opts.title, 80)
+		opts.title = textutil.TruncateRunes(opts.title, 80, "…")
 	} else {
 		// Unnamed. The project's own name used to stand in here, which made
 		// every meeting in a project carry the identical title and told the
@@ -1456,16 +1457,6 @@ func liveTokenFromSignalPath(urlPath string) string {
 		}
 	}
 	return token
-}
-
-// truncateRunes shortens s to at most n runes, appending an ellipsis when cut.
-// Rune-based so a multi-byte title is never split mid-character.
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 // liveShareRoomCountForTest exposes the registry size to tests without

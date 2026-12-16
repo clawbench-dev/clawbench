@@ -1,6 +1,7 @@
 package service
 
 import (
+	"clawbench/internal/textutil"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -2388,23 +2389,23 @@ func TestBuildForkContext_ToolUseBlockOutputTruncated(t *testing.T) {
 
 func TestTruncateRunes(t *testing.T) {
 	t.Run("short string unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 10))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 10, "...(truncated)"))
 	})
 	t.Run("exact length unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 5))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 5, "...(truncated)"))
 	})
 	t.Run("truncated with suffix", func(t *testing.T) {
-		assert.Equal(t, "hel...(truncated)", truncateRunes("hello world", 3))
+		assert.Equal(t, "hel...(truncated)", textutil.TruncateRunes("hello world", 3, "...(truncated)"))
 	})
 	t.Run("unicode aware", func(t *testing.T) {
 		s := "你好世界测试"
-		assert.Equal(t, "你好...(truncated)", truncateRunes(s, 2))
+		assert.Equal(t, "你好...(truncated)", textutil.TruncateRunes(s, 2, "...(truncated)"))
 	})
 	t.Run("zero maxRunes returns unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 0))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 0, "...(truncated)"))
 	})
 	t.Run("empty string returns empty", func(t *testing.T) {
-		assert.Equal(t, "", truncateRunes("", 5))
+		assert.Equal(t, "", textutil.TruncateRunes("", 5, "...(truncated)"))
 	})
 }
 

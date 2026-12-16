@@ -14,6 +14,7 @@ package live
 
 import (
 	"bytes"
+	"clawbench/internal/textutil"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -685,7 +686,7 @@ func serveLiveShareNoteShotUpload(w http.ResponseWriter, r *http.Request) {
 	shot := service.LiveNoteShot{
 		At:       at,
 		Reason:   reason,
-		Ref:      truncateRunes(strings.TrimSpace(r.FormValue("ref")), liveNotePathMaxRunes),
+		Ref:      textutil.TruncateRunes(strings.TrimSpace(r.FormValue("ref")), liveNotePathMaxRunes, "…"),
 		FileName: fileName,
 		Width:    filex.ClampInt(parseLiveNoteInt(r.FormValue("width")), 0, liveNoteShotMaxDimension),
 		Height:   filex.ClampInt(parseLiveNoteInt(r.FormValue("height")), 0, liveNoteShotMaxDimension),
@@ -726,7 +727,7 @@ func parseShotUpload(w http.ResponseWriter, r *http.Request) bool {
 // shotFields validates the two fields that make the row addressable.
 func shotFields(w http.ResponseWriter, r *http.Request) (reason, clientShotID string, ok bool) {
 	reason = strings.TrimSpace(r.FormValue("reason"))
-	clientShotID = truncateRunes(strings.TrimSpace(r.FormValue("clientShotId")), liveNoteClientIDMaxRunes)
+	clientShotID = textutil.TruncateRunes(strings.TrimSpace(r.FormValue("clientShotId")), liveNoteClientIDMaxRunes, "…")
 	if !service.ValidLiveNoteShotReason(reason) || clientShotID == "" {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return "", "", false
@@ -989,10 +990,10 @@ func ServeLiveShareNoteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := service.AppendLiveNoteChat(body.Token, projectID, service.LiveNoteChatMessage{
-		ClientID: truncateRunes(strings.TrimSpace(body.ID), liveNoteClientIDMaxRunes),
-		Speaker:  truncateRunes(strings.TrimSpace(body.Speaker), liveNoteSpeakerMaxRunes),
-		ViewerID: truncateRunes(strings.TrimSpace(body.ViewerID), 32),
-		Text:     truncateRunes(text, liveNoteChatMaxRunes),
+		ClientID: textutil.TruncateRunes(strings.TrimSpace(body.ID), liveNoteClientIDMaxRunes, "…"),
+		Speaker:  textutil.TruncateRunes(strings.TrimSpace(body.Speaker), liveNoteSpeakerMaxRunes, "…"),
+		ViewerID: textutil.TruncateRunes(strings.TrimSpace(body.ViewerID), 32, "…"),
+		Text:     textutil.TruncateRunes(text, liveNoteChatMaxRunes, "…"),
 	})
 	if err != nil {
 		slog.Error("live notes: append chat failed", "err", err)
@@ -1046,7 +1047,7 @@ func ServeLiveShareNoteFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	files := make([]service.LiveNoteFile, 0, len(body.Files))
 	for _, f := range body.Files {
-		path := truncateRunes(strings.TrimSpace(f.Path), liveNotePathMaxRunes)
+		path := textutil.TruncateRunes(strings.TrimSpace(f.Path), liveNotePathMaxRunes, "…")
 		if path == "" || f.OpenedAt <= 0 {
 			// One malformed entry must not discard the batch: the client retries
 			// the whole thing, and dropping the rest would lose real events.
@@ -1106,13 +1107,13 @@ func ServeLiveShareNoteScreen(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	sharer := truncateRunes(strings.TrimSpace(body.Sharer), liveNoteSharerMaxRunes)
+	sharer := textutil.TruncateRunes(strings.TrimSpace(body.Sharer), liveNoteSharerMaxRunes, "…")
 	if sharer != "" && sharer != "host" && !strings.HasPrefix(sharer, "viewer:") {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
 	if err := service.SetLiveNoteScreenSharer(r.Context(), body.Token, projectID, sharer,
-		truncateRunes(strings.TrimSpace(body.SharerName), liveNoteSpeakerMaxRunes), body.At); err != nil {
+		textutil.TruncateRunes(strings.TrimSpace(body.SharerName), liveNoteSpeakerMaxRunes, "…"), body.At); err != nil {
 		slog.Error("live notes: record screen sharer failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -1304,10 +1305,10 @@ func ServeLiveShareNoteSegment(w http.ResponseWriter, r *http.Request) {
 
 	seg := service.LiveNoteSegment{
 		Channel:    channel,
-		Speaker:    truncateRunes(strings.TrimSpace(r.FormValue("speaker")), liveNoteSpeakerMaxRunes),
+		Speaker:    textutil.TruncateRunes(strings.TrimSpace(r.FormValue("speaker")), liveNoteSpeakerMaxRunes, "…"),
 		StartedAt:  startedAt,
 		DurationMS: capInt64(parseLiveNoteMillis(r.FormValue("durationMs")), liveNoteSegmentMaxDurationMS),
-		Text:       truncateRunes(text, liveNoteTextMaxRunes),
+		Text:       textutil.TruncateRunes(text, liveNoteTextMaxRunes, "…"),
 	}
 	id, err := service.AppendLiveNoteSegment(r.Context(), token, projectID, seg)
 	if err != nil {
@@ -1449,7 +1450,7 @@ func ServeLiveShareNotesMinutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	title := truncateRunes(strings.TrimSpace(body.Title), 80)
+	title := textutil.TruncateRunes(strings.TrimSpace(body.Title), 80, "…")
 	// The proofread switch is read when the job is accepted, not when it was
 	// configured: a user who turns it off expects the next generation to skip
 	// that model pass.
