@@ -24,7 +24,6 @@ const (
 	argKind             = "kind"
 	argQuote            = "quote"
 	argMessageID        = "message_id"
-	argScope            = "scope"
 	argAction           = "action"
 	argID               = "id"
 

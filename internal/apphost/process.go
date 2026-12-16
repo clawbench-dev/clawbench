@@ -144,14 +144,6 @@ func (s *Supervisor) SetRestartOnFailure(id string, on bool) {
 	s.mu.Unlock()
 }
 
-// ForgetRestartOnFailure drops an override (app removed or reinstalled). The
-// next start reads the manifest again.
-func (s *Supervisor) ForgetRestartOnFailure(id string) {
-	s.mu.Lock()
-	delete(s.restartOverride, id)
-	s.mu.Unlock()
-}
-
 // RestartOnFailure returns the effective value for the detail page: the
 // in-process override if the user toggled it, otherwise the manifest default.
 func (s *Supervisor) RestartOnFailure(id string) bool {

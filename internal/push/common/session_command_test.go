@@ -27,30 +27,6 @@ func TestFormatSessionLabel(t *testing.T) {
 	}
 }
 
-func TestParseSessionCommand(t *testing.T) {
-	tests := []struct {
-		text      string
-		wantID    string
-		wantMsg   string
-		wantMatch bool
-	}{
-		{"@a1b2c3d4 hello world", "a1b2c3d4", "hello world", true},
-		{"@a1b2c3d4", "a1b2c3d4", "", true},
-		{"hello", "", "", false},
-		{"@short no", "", "", false},
-		{"@A1B2C3D4 hello", "A1B2C3D4", "hello", true},
-		{" @a1b2c3d4 hello ", "a1b2c3d4", "hello", true},
-		{"@a1b2c3d4 line1\nline2", "a1b2c3d4", "line1\nline2", true},
-	}
-	for _, tt := range tests {
-		gotID, gotMsg, gotMatch := ParseSessionCommand(tt.text)
-		if gotID != tt.wantID || gotMsg != tt.wantMsg || gotMatch != tt.wantMatch {
-			t.Errorf("ParseSessionCommand(%q) = (%q, %q, %v), want (%q, %q, %v)",
-				tt.text, gotID, gotMsg, gotMatch, tt.wantID, tt.wantMsg, tt.wantMatch)
-		}
-	}
-}
-
 // TestResolveTarget covers the branch that picks between an explicit target
 // and the user's sticky session.
 func TestResolveTarget(t *testing.T) {

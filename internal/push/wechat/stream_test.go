@@ -136,10 +136,6 @@ func TestParseInbound_QuoteGoesLast(t *testing.T) {
 	if !strings.Contains(text, common.T("PushQuoteLabel")) || !strings.Contains(text, "原始问题") {
 		t.Errorf("the quoted body must survive, got %q", text)
 	}
-	// And the routing parse must still find the target.
-	if shortID, rest, ok := common.ParseSessionCommand(text); !ok || shortID != "deadbeef" {
-		t.Errorf("ParseSessionCommand(%q) = (%q, %q, %v), want deadbeef", text, shortID, rest, ok)
-	}
 }
 
 func TestParseInbound_FileWithoutName(t *testing.T) {
