@@ -640,7 +640,7 @@ cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直
 - **首选方位不是固定的**：`top`（默认）/ `bottom` / `left` / `right`，那一侧放不下就翻到对面；两边都不够选空间大的那一侧；交叉轴一律夹进视口（留 6dp 边距）。箭头始终指着锚点中心，夹取之后也跟着移，且不会滑出气泡的圆角。规则见 `utils/tooltipPosition.ts` 的头部注释。
 - **短名与长解释分开放**：`title` 保留短名（它同时是 `ActionBar` 折叠后「更多」菜单那一行的文字、也是 `aria-label` 的兜底），**长解释写 `data-tip`**。指令在显示时**寄存** `title`（搬到 `data-tip-title`、从 DOM 移除），离开时还原 —— 所以 `[title="…"]` 选择器、E2E、屏幕阅读器照旧工作，而系统气泡不会和我们的同时出现。两个字符串都要给时：`title` 短、`data-tip` 长。
 - **手势**：鼠标悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手时 `preventDefault`，否则松手还会触发一次点击 —— 发现名字的手势不得同时按下按钮）。触屏没有 hover，所以 `(hover: hover)` 之外不弹。
-- **颜色是反色，不是跳一档背景**（红线 4）：`--text-bold` 作底、`--bg-primary` 作字。跳一档的 `--bg-elevated` 在 36 套主题里 15 套与面板底色几乎一样（github-light 实测 1.00），气泡会直接融进背景；反色配方在 36 套主题下最差 4.99:1（solarized-light）。
+- **配色跟随主题，不是反色**：气泡底 = `color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))`（把主题自己的文字色掺进页面底色，深色主题得到「略亮一点的深色」、浅色主题得到「略深一点的浅色」），文字 `--text-bold`，1px `--border-color` 描边 + `--shadow-md` 定边。**不要用 `--bg-elevated` / `--bg-tertiary`**（红线 4：36 套主题里 15 套它们与页面底色差不到 1.12，github-light 的 `--bg-elevated` 与页面完全相同，气泡会直接融进背景）。实测 36 套主题下文字对比度最差 4.55:1；填充色最贴近页面时只有 1.10:1，靠描边 + 阴影定义边缘（与 `PopupMenu` / `.context-menu` 同一配方）。箭头用**同一个自定义属性** `--tip-chip-bg`，换填充色不会留下一个旧色的箭头。守卫：`assets/__tests__/tooltip.css.test.ts`。
 - 长文案**折行**（`white-space: normal`，上限 240dp），不再被截断 —— 这正是气泡能承载比按钮短名更长内容的前提。
 - 守卫：`directives/__tests__/tip.test.ts`（手势、容器委派、寄存 title、翻面）、`utils/__tests__/tooltipPosition.test.ts`（定位算术）。
 
