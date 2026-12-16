@@ -61,6 +61,26 @@ export interface ClawbenchDragItem {
   images?: string[]
 }
 
+/** 调外部服务时可以带的东西。只有清单 `outbound` 里允许的方法与请求头才会生效。 */
+export interface ClawbenchOutboundOptions {
+  /** 默认 GET。 */
+  method?: string
+  /** 追加在清单里那个地址前缀后面的片段。 */
+  path?: string
+  query?: Record<string, string>
+  /** 只有清单里声明过的请求头名才能带。 */
+  headers?: Record<string, string>
+  body?: string
+}
+
+/** `outbound` 的返回。`body` 永远是原始文本，平台不解析。 */
+export interface ClawbenchOutboundResult {
+  status: number
+  headers: Record<string, string>
+  body: string
+  truncated: boolean
+}
+
 /** 流式调用的取消选项。 */
 export interface ClawbenchStreamOptions {
   signal?: AbortSignal
@@ -85,6 +105,8 @@ export interface ClawbenchClient {
   invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
   /** 列项目里的一层目录；需要清单里声明 `file.list`。 */
   list(path?: string): Promise<ClawbenchDirListing>
+  /** 调清单 `outbound` 里声明过的外部服务；需要清单里声明 `net.fetch`。 */
+  outbound(service: string, options?: ClawbenchOutboundOptions): Promise<ClawbenchOutboundResult>
   /** 写当前项目里的一个文件；需要清单里声明 `file.write`。 */
   writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
   /** 最近一次收到的宿主环境；还没收到时返回 null。 */
@@ -166,6 +188,7 @@ declare global {
 export declare function getClient(): ClawbenchClient
 export declare function invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
 export declare function list(path?: string): Promise<ClawbenchDirListing>
+export declare function outbound(service: string, options?: ClawbenchOutboundOptions): Promise<ClawbenchOutboundResult>
 export declare function writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
 export declare function getContext(): ClawbenchContext | null
 export declare function onContext(fn: (ctx: ClawbenchContext) => void): () => void
@@ -200,6 +223,7 @@ declare const _default: {
   getClient: typeof getClient
   invoke: typeof invoke
   list: typeof list
+  outbound: typeof outbound
   writeFile: typeof writeFile
   getContext: typeof getContext
   onContext: typeof onContext
