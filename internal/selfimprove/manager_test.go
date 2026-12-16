@@ -32,6 +32,70 @@ func TestNextRunTime(t *testing.T) {
 	cfg12 := model.SelfImproveConfig{At: "03:00", Interval: "12h"}
 	last = time.Date(2026, 12, 14, 3, 0, 0, 0, loc)
 	assert.Equal(t, time.Date(2026, 12, 14, 15, 0, 0, 0, loc), nextRunTime(cfg12, &last, now))
+
+	// A 36h interval is not a whole number of days: keep "add the interval,
+	// then snap forward to the wall clock".
+	cfg36 := model.SelfImproveConfig{At: "03:00", Interval: "36h"}
+	last = time.Date(2026, 12, 14, 3, 0, 0, 0, loc)
+	assert.Equal(t, time.Date(2026, 12, 16, 3, 0, 0, 0, loc), nextRunTime(cfg36, &last, now))
+}
+
+// The slot is anchored on the HH:MM a run consumed, not on the instant it
+// started: the ticker fires up to 30s late, and anchoring on 03:00:15 made
+// "tomorrow 03:00" look already past and skipped a whole day.
+func TestNextRunTime_LateStartAndCatchUpKeepTheDailySlot(t *testing.T) {
+	loc := time.Local
+	cfg := model.SelfImproveConfig{At: "03:00", Interval: "24h", CatchUp: true}
+
+	late := time.Date(2026, 12, 16, 3, 0, 15, 0, loc)
+	now := time.Date(2026, 12, 16, 3, 30, 0, 0, loc)
+	assert.Equal(t, time.Date(2026, 12, 17, 3, 0, 0, 0, loc), nextSlot(cfg, RunState{ScheduledAt: &late}, now))
+
+	// The machine was off at 03:00 and the pass caught up at 09:00: that pass
+	// consumed today's slot, so the next one is tomorrow 03:00.
+	caught := time.Date(2026, 12, 16, 9, 0, 0, 0, loc)
+	now = time.Date(2026, 12, 16, 9, 5, 0, 0, loc)
+	assert.Equal(t, time.Date(2026, 12, 17, 3, 0, 0, 0, loc), nextSlot(cfg, RunState{ScheduledAt: &caught}, now))
+
+	// A 48h interval still means "every other day at 03:00".
+	cfg2 := model.SelfImproveConfig{At: "03:00", Interval: "48h", CatchUp: true}
+	last := time.Date(2026, 12, 16, 3, 0, 0, 0, loc)
+	now = time.Date(2026, 12, 16, 10, 0, 0, 0, loc)
+	assert.Equal(t, time.Date(2026, 12, 18, 3, 0, 0, 0, loc), nextSlot(cfg2, RunState{ScheduledAt: &last}, now))
+}
+
+// A manual pass must not move the slot. The 2026-12-15 19:51 manual pass wrote
+// At and nothing else; falling back to At for the anchor put the next slot a
+// whole day out and 12-16 03:00 never ran.
+func TestNextSlot_ManualPassDoesNotPushTheSlotOut(t *testing.T) {
+	loc := time.Local
+	cfg := model.SelfImproveConfig{At: "03:00", Interval: "24h", CatchUp: true}
+	manual := time.Date(2026, 12, 15, 19, 51, 11, 0, loc)
+
+	// No scheduled pass on record: the slot is still tomorrow 03:00, not the
+	// day after the manual run.
+	now := time.Date(2026, 12, 15, 23, 10, 7, 0, loc)
+	got := nextSlot(cfg, RunState{At: &manual, Status: runStatusOK}, now)
+	assert.Equal(t, time.Date(2026, 12, 16, 3, 0, 0, 0, loc), got)
+
+	// A scheduled pass IS the anchor: yesterday's 03:00 pass puts the next one
+	// on tomorrow 03:00, and a slot the machine slept through is caught up.
+	sched := time.Date(2026, 12, 13, 3, 0, 0, 0, loc)
+	now = time.Date(2026, 12, 15, 10, 0, 0, 0, loc)
+	got = nextSlot(cfg, RunState{At: &manual, ScheduledAt: &sched, Status: runStatusOK}, now)
+	assert.Equal(t, now, got, "a missed slot is caught up immediately")
+
+	// Catch-up off: a missed slot is skipped, never run on start.
+	cfg.CatchUp = false
+	got = nextSlot(cfg, RunState{At: &manual, ScheduledAt: &sched, Status: runStatusOK}, now)
+	assert.Equal(t, time.Date(2026, 12, 16, 3, 0, 0, 0, loc), got)
+
+	// A scheduled pass that is not yet due: the next slot stays tomorrow 03:00.
+	cfg.CatchUp = true
+	sched = time.Date(2026, 12, 15, 3, 0, 0, 0, loc)
+	now = time.Date(2026, 12, 15, 10, 0, 0, 0, loc)
+	got = nextSlot(cfg, RunState{ScheduledAt: &sched, Status: runStatusOK}, now)
+	assert.Equal(t, time.Date(2026, 12, 16, 3, 0, 0, 0, loc), got)
 }
 
 func TestStatusOf_Counts(t *testing.T) {

@@ -372,27 +372,7 @@ func (m *Manager) Start() {
 	stop := m.stopCh
 	done := m.doneCh
 	last, _ := LoadRunState()
-	anchor := last.ScheduledAt
-	if anchor == nil {
-		// Installs from before ScheduledAt existed only have At; using it once is
-		// better than skipping a day after the upgrade.
-		anchor = last.At
-	}
-	now := time.Now()
-	next := nextRunTime(cfg, anchor, now)
-	if next.Before(now) {
-		if cfg.CatchUp {
-			next = now
-		} else {
-			// Catch-up off means "missed runs are skipped", not "run as soon as
-			// the process starts". Walk forward to the first future slot.
-			for next.Before(now) {
-				prev := next
-				next = nextRunTime(cfg, &prev, now)
-			}
-		}
-	}
-	m.nextRun = next
+	m.nextRun = nextSlot(cfg, last, time.Now())
 	m.stateMu.Unlock()
 
 	go func() {
@@ -446,11 +426,43 @@ func (m *Manager) isRunning() bool {
 	return m.running
 }
 
+// nextSlot returns when the scheduler should next fire, given the persisted
+// run state and the current time.
+//
+// Only a SCHEDULED pass may move the slot. A manual pass ("现在处理一遍") writes
+// At but leaves ScheduledAt alone, so it can never push tonight's pass a day
+// out; when no scheduled pass is on record the slot is the next occurrence of
+// the configured wall-clock time from now. Falling back to At there would let
+// exactly the manual run that ScheduledAt exists to ignore move the slot — a
+// manual pass at 19:51 on the 15th put the 16th 03:00 slot a day out.
+func nextSlot(cfg model.SelfImproveConfig, last RunState, now time.Time) time.Time {
+	next := nextRunTime(cfg, last.ScheduledAt, now)
+	if next.Before(now) {
+		if cfg.CatchUp {
+			return now
+		}
+		// Catch-up off means "missed runs are skipped", not "run as soon as
+		// the process starts". Walk forward to the first future slot.
+		for next.Before(now) {
+			prev := next
+			next = nextRunTime(cfg, &prev, now)
+		}
+	}
+	return next
+}
+
 // nextRunTime computes the next scheduled pass.
 //
-// With a previous run it is "last run + interval", snapped to the configured
-// wall-clock time on that day. Without one it is the next occurrence of that
-// time. Kept pure so it can be tested without waiting for a ticker.
+// With a previous scheduled run it is "last run + interval", snapped to the
+// configured wall-clock time on that day. Without one it is the next occurrence
+// of that time. Kept pure so it can be tested without waiting for a ticker.
+//
+// A day-or-longer interval is a wall-clock cadence ("每天 03:00"), so the slot
+// is anchored on the HH:MM that the previous run consumed, not on the exact
+// instant it started: the ticker fires up to 30s late, and a pass that started
+// at 03:00:15 used to make "tomorrow 03:00" look already past and skip a whole
+// day. A catch-up run at 09:00 consumed today's 03:00 slot too, so the next one
+// is tomorrow 03:00 rather than the day after.
 func nextRunTime(cfg model.SelfImproveConfig, lastAt *time.Time, now time.Time) time.Time {
 	hour, minute := 3, 0
 	if h, m, ok := parseClock(cfg.At); ok {
@@ -460,23 +472,39 @@ func nextRunTime(cfg model.SelfImproveConfig, lastAt *time.Time, now time.Time) 
 	if d, err := time.ParseDuration(cfg.Interval); err == nil && d >= time.Hour {
 		interval = d
 	}
-	base := now
-	if lastAt != nil {
-		base = lastAt.Add(interval)
-	}
 	// A sub-day interval is "every N hours", not "once a day at HH:MM": snapping
 	// it to the wall clock would silently turn 12h into 24h.
 	if interval < 24*time.Hour {
-		return base
+		if lastAt == nil {
+			return now
+		}
+		return lastAt.Add(interval)
 	}
-	candidate := time.Date(base.Year(), base.Month(), base.Day(), hour, minute, 0, 0, base.Location())
-	if candidate.Before(base) {
-		candidate = candidate.AddDate(0, 0, 1)
+	// Not a whole number of days (36h, say): keep the old "add the interval,
+	// then snap forward to the wall clock" reading.
+	if interval%(24*time.Hour) != 0 {
+		base := now
+		if lastAt != nil {
+			base = lastAt.Add(interval)
+		}
+		candidate := time.Date(base.Year(), base.Month(), base.Day(), hour, minute, 0, 0, base.Location())
+		if candidate.Before(base) {
+			candidate = candidate.AddDate(0, 0, 1)
+		}
+		return candidate
 	}
-	if lastAt == nil && candidate.Before(now) {
-		candidate = candidate.AddDate(0, 0, 1)
+	days := int(interval / (24 * time.Hour))
+	anchor := now
+	if lastAt != nil {
+		anchor = *lastAt
 	}
-	return candidate
+	// The slot this anchor consumed: the most recent HH:MM at or before it.
+	slot := time.Date(anchor.Year(), anchor.Month(), anchor.Day(), hour, minute, 0, 0, anchor.Location())
+	if slot.After(anchor) {
+		slot = slot.AddDate(0, 0, -1)
+	}
+	next := slot.AddDate(0, 0, days)
+	return next
 }
 
 func parseClock(s string) (int, int, bool) {
