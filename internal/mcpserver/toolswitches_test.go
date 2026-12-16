@@ -26,23 +26,59 @@ func withDataDir(t *testing.T) string {
 func TestLoadEnabledCreatesDefaults(t *testing.T) {
 	dir := withDataDir(t)
 
-	// 文件不存在：全部启用，并落盘。
+	// 文件不存在：全部启用，并落盘（内容是「一个都没禁用」）。
 	enabled, err := LoadEnabled(dir)
 	require.NoError(t, err)
 	for _, name := range toolNames() {
 		require.True(t, enabled[name], "%s 默认应启用", name)
 	}
-	_, statErr := os.Stat(ToolsPath(dir))
-	require.NoError(t, statErr, "默认值应写入 mcp-tools.json")
+	data, readErr := os.ReadFile(ToolsPath(dir))
+	require.NoError(t, readErr, "默认值应写入 mcp-tools.json")
+	require.Contains(t, string(data), `"disabled": []`)
+}
+
+// 新加的工具对已存在的数据目录也默认启用：文件里记的是「禁用名单」，
+// 没写进去的名字就是开着的。这是「除非用户自己禁用，否则全部启用」的落点。
+func TestLoadEnabledNewToolIsOnByDefault(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["delete_task"]}`), 0o600))
+
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	require.False(t, enabled["delete_task"])
+	for _, name := range toolNames() {
+		if name == "delete_task" {
+			continue
+		}
+		require.True(t, enabled[name], "%s 不在禁用名单里就应启用", name)
+	}
+}
+
+// 旧版（启用名单）文件一次性换成新格式，且**不保留旧勾选**：
+// 旧格式分不清「用户关了它」和「它是之后才加的」，照换算只会把新工具锁死。
+func TestLoadEnabledLegacyEnabledFileMigratesToAllOn(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"enabled":["list_tasks"]}`), 0o600))
+
+	enabled, err := LoadEnabled(dir)
+	require.NoError(t, err)
+	for _, name := range toolNames() {
+		require.True(t, enabled[name], "旧格式迁移后 %s 应启用", name)
+	}
+	data, readErr := os.ReadFile(ToolsPath(dir))
+	require.NoError(t, readErr)
+	require.Contains(t, string(data), `"disabled": []`, "迁移后应改写为新格式")
+	require.NotContains(t, string(data), `"enabled"`)
 }
 
 func TestLoadEnabledIgnoresUnknownNames(t *testing.T) {
 	dir := withDataDir(t)
-	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"enabled":["list_tasks","tool_that_no_longer_exists"]}`), 0o600))
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["list_tasks","tool_that_no_longer_exists"]}`), 0o600))
 	enabled, err := LoadEnabled(dir)
 	require.NoError(t, err)
-	require.True(t, enabled["list_tasks"])
+	require.NotContains(t, enabled, "list_tasks")
 	require.NotContains(t, enabled, "tool_that_no_longer_exists")
+	require.True(t, enabled["query_usage"], "未知名字不该影响其它工具")
 }
 
 func TestLoadEnabledBrokenFileFailsLoud(t *testing.T) {
@@ -59,6 +95,7 @@ func TestSaveEnabledIgnoresUnknown(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, enabled["list_tasks"])
 	require.NotContains(t, enabled, "bogus")
+	require.False(t, enabled["delete_task"], "未包含在名单里的工具就是被禁用的")
 }
 
 // 空数组表示「一个都不开」，不是「全部开」。

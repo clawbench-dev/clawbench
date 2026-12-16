@@ -571,3 +571,40 @@ func TestServeAgentsPatch_MCPServersRejectsNonObject(t *testing.T) {
 	w := callHandler(ServeAgents, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
+
+// TestServeAgentsPatch_MCPServersBuiltinDisabledRoundTrip pins the per-agent
+// 「用户取消了内置 clawbench 服务」 flag: it is part of the same policy object
+// and must survive the round trip (the built-in server is on by default, so
+// this flag is the only way to turn it off).
+func TestServeAgentsPatch_MCPServersBuiltinDisabledRoundTrip(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	req := newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
+		"id": "claude",
+		"mcp_servers": map[string]any{
+			"mode":            "all",
+			"names":           []any{},
+			"builtinDisabled": true,
+		},
+	})
+	req = withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	got := model.GetAgent("claude").MCPServers
+	assert.True(t, got.BuiltinDisabled)
+
+	// 再改回开启：同一个字段写 false 即可。
+	req = newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
+		"id": "claude",
+		"mcp_servers": map[string]any{
+			"mode":            "all",
+			"names":           []any{},
+			"builtinDisabled": false,
+		},
+	})
+	req = withAuthCookie(req, model.SessionToken)
+	w = callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.False(t, model.GetAgent("claude").MCPServers.BuiltinDisabled)
+}

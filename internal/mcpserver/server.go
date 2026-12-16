@@ -36,7 +36,7 @@ func Run(ctx context.Context, dataDir string) error {
 	}
 
 	// 工具级开关：只注册启用的工具，没启用的对模型完全不存在。
-	// 文件不存在时按默认值（只读全开、写与删全关）创建；读失败直接报错，
+	// 文件不存在时按默认值（全部启用）创建；读失败直接报错，
 	// 不悄悄退回默认值。
 	enabled, err := LoadEnabled(dataDir)
 	if err != nil {

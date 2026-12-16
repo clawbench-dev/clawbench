@@ -366,11 +366,3 @@ func Catalog(enabled map[string]bool) []ToolInfo {
 	}
 	return out
 }
-
-// defaultEnabledNames 返回默认启用集合：全部工具。
-//
-// 默认全开是产品决定——开箱即用，不想用的由用户在设置页按组或逐个取消。
-// 之前默认只开只读，用户反馈那样等于「装了但一半功能用不了」，还要自己找。
-func defaultEnabledNames() []string {
-	return toolNames()
-}

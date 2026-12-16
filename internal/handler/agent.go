@@ -1367,7 +1367,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	}
 
 	// MCP enablement policy. The payload is the policy object itself:
-	//   {"mode":"all"|"none"|"selected","names":["a","b"]}
+	//   {"mode":"all"|"none"|"selected","names":["a","b"],"builtinDisabled":false}
 	// Only the policy is stored; the server definitions live in config.yaml.
 	//
 	// No connection teardown is needed: ACPConn compares a policy hash before
@@ -1389,6 +1389,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 					policy.Names = append(policy.Names, s)
 				}
 			}
+		}
+		if off, ok := raw["builtinDisabled"].(bool); ok {
+			policy.BuiltinDisabled = off
 		}
 		switch policy.Normalized().Mode {
 		case model.MCPPolicyAll, model.MCPPolicyNone, model.MCPPolicySelected:

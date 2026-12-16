@@ -67,6 +67,9 @@ type agentRecord struct {
 	Default    bool      `json:"-"`
 	ProjectID  *int64    `json:"projectId"`
 	ProviderID *int64    `json:"providerId"`
+	// SourceApp 非空表示这是应用自带的智能体：它的 MCP 由应用清单决定，
+	// 内置 clawbench 服务不挂（见 model.builtinEnabledFor）。
+	SourceApp  string    `json:"sourceApp"`
 	MCPServers mcpPolicy `json:"mcpServers"`
 	// SkillAllow 是这个智能体自动带上（注入系统提示词）的技能名。
 	SkillAllow []string `json:"skillAllow"`

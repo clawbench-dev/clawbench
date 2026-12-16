@@ -132,6 +132,11 @@ type MCPServerPolicy struct {
 	Mode MCPPolicyMode `json:"mode"`
 	// Names is consulted only when Mode is MCPPolicySelected.
 	Names []string `json:"names"`
+	// BuiltinDisabled records that the user unticked the built-in clawbench
+	// server for this agent. The built-in server is on by default for every
+	// non-app agent (see builtinEnabledFor); this flag is the only way the user
+	// turns it off. Zero value = on.
+	BuiltinDisabled bool `json:"builtinDisabled,omitempty"`
 }
 
 // Normalized returns the policy with its zero value resolved.
@@ -145,7 +150,7 @@ func (p MCPServerPolicy) Normalized() MCPServerPolicy {
 	case MCPPolicyAll, MCPPolicyNone, MCPPolicySelected:
 		return p
 	default:
-		return MCPServerPolicy{Mode: MCPPolicyAll, Names: p.Names}
+		return MCPServerPolicy{Mode: MCPPolicyAll, Names: p.Names, BuiltinDisabled: p.BuiltinDisabled}
 	}
 }
 
@@ -288,9 +293,10 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	} else {
 		out = userServers(MCPServersSnapshot(), appServerProvider(), policy, allowed, caps, seen)
 	}
-	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。
+	// 内置服务是虚拟的：不在用户配置里。默认给每个非应用智能体都挂上，
+	// 只有用户在智能体的 MCP 列表里取消（BuiltinDisabled）才不挂。
 	// 它是 stdio，永远满足传输能力门。
-	if appendBuiltin(policy, allowed) {
+	if builtinEnabledFor(agent, policy) {
 		if s, ok := builtinServerProvider(); ok {
 			out = append(out, s)
 		}
@@ -367,13 +373,20 @@ func allowedSet(policy MCPServerPolicy) map[string]bool {
 	return allowed
 }
 
-// appendBuiltin 判断内置虚拟服务是否应该出现在这个策略下。
+// builtinEnabledFor 判断内置虚拟服务是否应该出现在这个智能体上。
 //
-//   - All：出现（与用户配的服务一视同仁）；
-//   - Selected：仅当 names 里勾了 BuiltinMCPServerName；
-//   - None：不出现（前面已提前返回）。
-func appendBuiltin(policy MCPServerPolicy, allowed map[string]bool) bool {
-	return policy.Mode == MCPPolicyAll || allowed[BuiltinMCPServerName]
+// 默认**都挂**：第三方 CLI 智能体一装上 ClawBench 就能用内置工具，用户想关
+// 就在该智能体的 MCP 列表里取消（记 BuiltinDisabled）。
+//
+//   - 应用智能体（SourceApp 非空）不挂：它的 MCP 由应用清单决定，
+//     清单没点名就不能给（见 docs/spec/features/hosted-apps.md）。
+//   - 用户取消过（BuiltinDisabled）→ 不挂；
+//   - none 策略在前面已提前返回，到不了这里。
+func builtinEnabledFor(agent *Agent, policy MCPServerPolicy) bool {
+	if agent != nil && agent.SourceApp != "" {
+		return false
+	}
+	return !policy.BuiltinDisabled
 }
 
 // transportAllowed applies the capability gate. stdio is always allowed; the
@@ -453,10 +466,10 @@ func versionServers(agent *Agent, policy MCPServerPolicy, allowed map[string]boo
 		seen[s.Name] = true
 		selected = append(selected, s)
 	}
-	// 内置服务的勾选状态必须进版本号，否则用户勾上/取消后版本不变、会话不重建。
+	// 内置服务的开关状态必须进版本号，否则用户取消/恢复后版本不变、会话不重建。
 	// 它的配置是稳定的（同一可执行文件路径），所以只要 provider 每次返回相同
 	// 内容，版本就不会每轮抖动。
-	if appendBuiltin(policy, allowed) {
+	if builtinEnabledFor(agent, policy) {
 		if s, ok := builtinServerProvider(); ok {
 			selected = append(selected, s)
 		}

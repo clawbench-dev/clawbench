@@ -433,8 +433,8 @@ describe('SettingsAgentDetail', () => {
     })
     await flushPromises()
 
-    // x + built-in clawbench, one of them selected.
-    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('Selected 1 of 2')
+    // x + built-in clawbench: the built-in one is on by default, so both count.
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('Selected 2 of 2')
     expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
 
     await wrapper.find('[data-action="mcp_policy"]').trigger('click')

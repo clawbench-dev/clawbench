@@ -1774,6 +1774,9 @@ paths:
         返回全部 MCP 工具（名称、中文标签、分组、描述、是否只读、是否危险、
         定义字节数、当前是否启用），以及启用数 / 总数。
 
+        **默认全部启用**：磁盘上只记「被用户关掉的工具」（禁用名单），
+        没被关掉的、以及以后新增的工具都算启用。
+
         工具级开关只控制「是否暴露给模型」：未启用的工具不会出现在 MCP 的
         tools/list 里，也就不占上下文。**勾选不改变危险动作的执行前确认**——
         delete_task 等勾上后照样会弹窗。配置变化需要新会话（MCP 子进程重连）
@@ -1791,8 +1794,8 @@ paths:
       summary: 保存 MCP 工具的启用集合
       description: |
         body 里 `enabled` 是启用工具的完整名单（不是增量）。未知工具名会被忽略；
-        `enabled: []` 表示一个都不启用（不是「全部启用」）。保存后返回与 GET
-        相同结构的当前状态。
+        `enabled: []` 表示一个都不启用（不是「全部启用」）。服务端按这份名单换算成
+        禁用名单落盘。保存后返回与 GET 相同结构的当前状态。
       operationId: mcpToolsUpdate
       requestBody:
         required: true
@@ -9572,8 +9575,11 @@ paths:
         已创建会话不受作用域变化影响。
 
         `mcp_servers` 是 MCP 启用策略
-        `{"mode":"all"|"none"|"selected","names":["a"]}`：只存策略（定义在
-        `mcp.servers`），省略 `mode` 即 `all`，下一轮生效。
+        `{"mode":"all"|"none"|"selected","names":["a"],"builtinDisabled":false}`：只存策略
+        （定义在 `mcp.servers`），省略 `mode` 即 `all`，下一轮生效。
+        `builtinDisabled` 是「用户把这个智能体的内置 clawbench 服务取消了」的标记：
+        内置服务默认给每个非应用智能体都挂上，只有它为 `true` 才不挂；应用自带的
+        智能体（`sourceApp` 非空）一律不挂。
 
         `tool_policy` 是工具授权
         `{"allow":["fs.read"|"fs.write"|"exec"],"maxRounds":N,"maxToolCalls":N,"maxSubagents":N,"bashTimeoutSec":N}`，

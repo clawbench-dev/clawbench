@@ -47,6 +47,9 @@
       </div>
       <div v-else-if="modeBanner" class="mcp-drawer__banner">{{ modeBanner }}</div>
 
+      <div v-if="!unsupported && !isAppAgent" class="mcp-drawer__hint">
+        {{ t('settings.items.mcpAgentBuiltInHint') }}
+      </div>
       <div v-if="showsSlowStartHint" class="mcp-drawer__hint mcp-drawer__hint--warn">
         {{ t('settings.items.mcpAgentSlowStart') }}
       </div>
@@ -89,8 +92,8 @@
             type="checkbox"
             class="settings-item__choice"
             :checked="isMcpServerEnabled(agent, srv.name)"
-            :disabled="mode !== 'selected' || !transportSupported(srv.transport) || saving"
-            @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"
+            :disabled="rowDisabled(srv) || saving"
+            @change="toggle(srv, ($event.target as HTMLInputElement).checked)"
           />
         </span>
         <span class="mcp-drawer__body">
@@ -148,7 +151,13 @@ const query = ref('')
 const error = ref('')
 const saving = ref(false)
 
+/** PATCH 出去的策略形状（与后端 mcp_servers 一致）。 */
+type McpPolicyPayload = { mode: string; names: string[]; builtinDisabled?: boolean }
+
 const isAppAgent = computed(() => !!props.agent?.sourceApp)
+
+/** 内置 clawbench 服务是否被用户取消（默认没取消）。 */
+const builtinDisabled = computed(() => props.agent?.mcpServers?.builtinDisabled === true)
 
 const appName = computed(() => {
   const id = props.agent?.sourceApp
@@ -210,7 +219,17 @@ function transportSupported(transport: string): boolean {
   return isMcpTransportSupported(props.agent, transport)
 }
 
-async function save(policy: { mode: string; names: string[] }) {
+/**
+ * 内置 clawbench 那一行的勾选框：默认开着，由 builtinDisabled 单独控制，
+ * 所以在「全部启用」模式下也能直接取消（其余服务的勾选只在 selected 模式
+ * 可用）。策略为「全部禁用」时整行都关，先切回别的模式才能勾。
+ */
+function rowDisabled(srv: McpServerRow): boolean {
+  if (srv.builtin) return mode.value === 'none'
+  return mode.value !== 'selected' || !transportSupported(srv.transport)
+}
+
+async function save(policy: McpPolicyPayload) {
   if (!props.agent || saving.value) return
   saving.value = true
   error.value = ''
@@ -226,20 +245,27 @@ async function save(policy: { mode: string; names: string[] }) {
 
 function setMode(next: McpPolicyMode) {
   // 从「全部启用」切到「只选这几个」时，把当前全部服务预勾上：否则一按就变成
-  // 「一个都不选」，等于把所有 MCP（含内置那条）一起关掉。从「关闭」切过来
-  // 则保持空选——本来就是全关。
+  // 「一个都不选」，等于把所有 MCP 一起关掉。从「关闭」切过来则保持空选——
+  // 本来就是全关。
   // 预勾只收这个后端真能用的：SSE 服务在勾选框上是灰的，写进 names 等于留下
   // 一条看不见却生效的配置，只能先切回「关闭」才删得掉。
+  // 内置服务不在 names 里（它由 builtinDisabled 单独控制），所以不算进预勾。
   const names = next === 'selected' && mode.value === 'all'
-    ? servers.value.filter((s) => transportSupported(s.transport)).map((s) => s.name)
+    ? servers.value
+      .filter((s) => !s.builtin && transportSupported(s.transport))
+      .map((s) => s.name)
     : (props.agent?.mcpServers?.names ?? [])
-  void save({ mode: next, names })
+  void save({ mode: next, names, builtinDisabled: builtinDisabled.value })
 }
 
-function toggle(name: string, checked: boolean) {
+function toggle(srv: McpServerRow, checked: boolean) {
+  if (srv.builtin) {
+    void save({ mode: mode.value, names: props.agent?.mcpServers?.names ?? [], builtinDisabled: !checked })
+    return
+  }
   const current = props.agent?.mcpServers?.names ?? []
-  const next = checked ? [...current, name] : current.filter((n) => n !== name)
-  void save({ mode: 'selected', names: next })
+  const next = checked ? [...current, srv.name] : current.filter((n) => n !== srv.name)
+  void save({ mode: 'selected', names: next, builtinDisabled: builtinDisabled.value })
 }
 
 // A policy change re-fetches the agent list (patchAgentField does that for
