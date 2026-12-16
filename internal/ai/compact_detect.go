@@ -252,18 +252,6 @@ const (
 	compactUsageMinTokens = 1000
 )
 
-// isGrokCompactionMessage reports whether a grok stream event type announces a
-// FINISHED compaction. The binary also emits auto_compact_started / *_failed /
-// compact_cancelled — none of those mean the context was rewritten, so they are
-// deliberately excluded.
-func isGrokCompactionCompleted(eventType string) bool {
-	switch eventType {
-	case "compact_completed", "auto_compact_completed":
-		return true
-	}
-	return false
-}
-
 // metaBool reads a boolean field that may be a real bool or a JSON-ish
 // string/number (the bundles serialize some flags as 1/"true").
 func metaBool(v any) bool {

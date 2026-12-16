@@ -222,18 +222,6 @@ func metaString(v any) string {
 	return ""
 }
 
-// metaMaxInt returns the maximum of base and vals (used to keep the richest
-// value across multiple notifications).
-func metaMaxInt(base int, vals ...int) int {
-	out := base
-	for _, v := range vals {
-		if v > out {
-			out = v
-		}
-	}
-	return out
-}
-
 // hasTokenCounters reports whether the usage carries real token counters.
 func (u *MetaTokenUsage) HasTokenCounters() bool {
 	return u.InputTokens != 0 || u.OutputTokens != 0 || u.TotalTokens != 0 ||

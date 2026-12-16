@@ -45,16 +45,6 @@ func TestIsClaudeCompactionText(t *testing.T) {
 	assert.False(t, IsClaudeCompactionText(""))
 }
 
-func TestIsGrokCompactionCompleted(t *testing.T) {
-	assert.True(t, isGrokCompactionCompleted("compact_completed"))
-	assert.True(t, isGrokCompactionCompleted("auto_compact_completed"))
-	// Started/failed/cancelled events do not mean the context was rewritten.
-	assert.False(t, isGrokCompactionCompleted("auto_compact_started"))
-	assert.False(t, isGrokCompactionCompleted("auto_compact_failed"))
-	assert.False(t, isGrokCompactionCompleted("compact_cancelled"))
-	assert.False(t, isGrokCompactionCompleted("text"))
-}
-
 // TestStreamParser_ReportsCompactionOnce pins the latch: the CLI repeats the
 // compaction flag on every item emitted while compacting, but the service layer
 // must be told about the compaction a single time.

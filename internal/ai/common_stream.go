@@ -75,12 +75,3 @@ func normalizeToolInput(rawInput []byte, pathMappings map[string]string) ([]byte
 func NormalizeToolInputForTest(rawInput []byte, pathMappings map[string]string) ([]byte, error) {
 	return normalizeToolInput(rawInput, pathMappings)
 }
-
-// execCommandJSON is a shared helper that returns canonical {"command":"..."} JSON
-// for Bash tool call input normalization. Used by codex_stream.go for its resume
-// output parser.
-func execCommandJSON(command string) string {
-	m := map[string]string{"command": command}
-	b, _ := json.Marshal(m)
-	return string(b)
-}

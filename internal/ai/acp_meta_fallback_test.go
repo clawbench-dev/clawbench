@@ -404,9 +404,6 @@ func TestExportSeams_DelegateToTheSameImplementation(t *testing.T) {
 	if got := MetaFloat(json.Number("1.25")); got != 1.25 {
 		t.Errorf("MetaFloat = %v", got)
 	}
-	if got := MetaMaxInt(3, 1, 9, 4); got != 9 {
-		t.Errorf("MetaMaxInt = %d", got)
-	}
 
 	// Tool-call mapping: the status and the display cap.
 	tool := &ToolCall{}
@@ -414,23 +411,6 @@ func TestExportSeams_DelegateToTheSameImplementation(t *testing.T) {
 	MapToolCallStatus(&done, tool)
 	if !tool.Done || tool.Status != "success" {
 		t.Fatalf("MapToolCallStatus did not mark the call done: %+v", tool)
-	}
-	long := strings.Repeat("x", MaxToolOutputBytes+10)
-	got := TruncateToolOutput(long)
-	if !strings.HasPrefix(got, strings.Repeat("x", MaxToolOutputBytes)) || !strings.Contains(got, "truncated") {
-		t.Fatalf("TruncateToolOutput must keep the head and announce the cut, got %d bytes", len(got))
-	}
-	if short := TruncateToolOutput("ok"); short != "ok" {
-		t.Fatalf("a short output must pass through, got %q", short)
-	}
-	if got := ExecCommandJSON("ls -la"); got != `{"command":"ls -la"}` {
-		t.Fatalf("ExecCommandJSON = %q", got)
-	}
-	if got := CompactDetectedEvent("codebuddy"); got.Type == "" {
-		t.Fatalf("CompactDetectedEvent = %+v", got)
-	}
-	if got := IsLimitErrorText("rate limit exceeded"); got != isLimitErrorText("rate limit exceeded") {
-		t.Fatalf("IsLimitErrorText wrapper diverged: %v", got)
 	}
 }
 
@@ -459,9 +439,6 @@ func TestExportSeams_ToolNameResolution(t *testing.T) {
 	if got, err := NormalizeToolInput([]byte(`{"filePath":"/a"}`), nil); err != nil || len(got) == 0 {
 		t.Fatalf("NormalizeToolInput = %q, %v", got, err)
 	}
-	if got := StreamErrorReason("rate limit exceeded"); got != streamErrorReason("rate limit exceeded") {
-		t.Fatalf("StreamErrorReason diverged: %q", got)
-	}
 }
 
 // TestExportSeams_EmittersReachTheChannel pins the three send forms: a normal
@@ -469,24 +446,18 @@ func TestExportSeams_ToolNameResolution(t *testing.T) {
 // form delivers without blocking.
 func TestExportSeams_EmittersReachTheChannel(t *testing.T) {
 	ch := make(chan StreamEvent, 8)
-	if !TryEmitStreamEvent(ch, "test", StreamEvent{Type: "content", Content: "a"}) {
-		t.Fatal("a send into a channel with room must report delivery")
-	}
-	if !EmitCriticalStreamEventReport(ch, "test", StreamEvent{Type: "done"}) {
-		t.Fatal("a critical send must report delivery")
-	}
 	ForwardACPEvent(ch, StreamEvent{Type: "thinking", Content: "b"})
-	EmitStreamEvent(ch, "test", StreamEvent{Type: "error", Error: "x"})
+	emitStreamEvent(ch, "test", StreamEvent{Type: "error", Error: "x"})
 
 	var kinds []string
-	for range 4 {
+	for range 2 {
 		select {
 		case ev := <-ch:
 			kinds = append(kinds, ev.Type)
 		default:
 		}
 	}
-	want := []string{"content", "done", "thinking", "error"}
+	want := []string{"thinking", "error"}
 	if strings.Join(kinds, ",") != strings.Join(want, ",") {
 		t.Fatalf("kinds = %v, want %v", kinds, want)
 	}
@@ -584,14 +555,7 @@ func TestExportSeams_MappingWrappers(t *testing.T) {
 		t.Fatal("ExtractMetaToolNameFlat must read the flat key")
 	}
 
-	// The update-level meta accessor and the per-agent remap table.
-	meta := ACPUpdateMeta(acp.SessionUpdate{AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{
-		Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: "x"}},
-		Meta:    acptest.Meta(map[string]any{"k": "v"}),
-	}})
-	if meta["k"] != "v" {
-		t.Fatalf("ACPUpdateMeta = %v", meta)
-	}
+	// The per-agent remap table.
 	if got := ACPRemapsForBackend("claude"); got == nil {
 		t.Fatal("ACPRemapsForBackend must fall back to the generic table")
 	}
@@ -602,14 +566,6 @@ func TestExportSeams_MappingWrappers(t *testing.T) {
 	}
 	if IsACPToolCallWrapperForTest("anything", "no-such-backend") != isACPToolCallWrapper("anything", "no-such-backend") {
 		t.Fatal("IsACPToolCallWrapperForTest diverged")
-	}
-	if IsGrokCompactionCompleted("x") != isGrokCompactionCompleted("x") {
-		t.Fatal("IsGrokCompactionCompleted diverged")
-	}
-	if AgentProcessEnv() == nil {
-		// nil is a legitimate answer on a platform with no overrides; only the
-		// wrapper identity matters here.
-		_ = agentProcessEnv()
 	}
 }
 

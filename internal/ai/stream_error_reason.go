@@ -85,22 +85,3 @@ func isLimitErrorText(text string) bool {
 	}
 	return false
 }
-
-// streamErrorReason picks the warning reason for an in-band error frame.
-//
-// A limit failure is a PERMANENT failure (abnormalTerminalFailure in the
-// service layer) so auto-continue does not re-send a request that can only fail
-// again — and so the UI can name the real remedy instead of a generic
-// "request failed". Everything else is a request-level failure, which the
-// retry path may well fix.
-//
-// Without a reason the error event still becomes a warning block, but
-// classifyTurnAbnormality cannot tell it apart from a clean finish: the turn
-// then reports success to auto-continue, auto-cruise, the notification push and
-// scheduled tasks.
-func streamErrorReason(text string) string {
-	if isLimitErrorText(text) {
-		return ReasonQuotaExhausted
-	}
-	return ReasonRequestFailed
-}

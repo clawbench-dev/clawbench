@@ -27,24 +27,6 @@ import (
 // consumer's expectations about buffering stay uniform across emit paths.
 const streamChanSize = 512
 
-// EmitStreamEvent sends one event to a stream channel, honoring the critical
-// event policy (critical events wait briefly for room, deltas are dropped).
-func EmitStreamEvent(ch chan<- StreamEvent, source string, event StreamEvent) {
-	emitStreamEvent(ch, source, event)
-}
-
-// TryEmitStreamEvent is EmitStreamEvent with a delivery report, for callers
-// that latch a one-shot signal and retry on the next frame.
-func TryEmitStreamEvent(ch chan<- StreamEvent, source string, event StreamEvent) bool {
-	return tryEmitStreamEvent(ch, source, event)
-}
-
-// EmitCriticalStreamEventReport is the delivery-reporting form of the critical
-// send, used where a dropped one-shot signal must not be treated as reported.
-func EmitCriticalStreamEventReport(ch chan<- StreamEvent, source string, event StreamEvent) bool {
-	return emitCriticalStreamEventReport(ch, source, event)
-}
-
 // ForwardACPEvent emits an event produced on the ACP notification goroutine.
 // It must be used (rather than EmitStreamEvent) by anything running on that
 // goroutine: the shared SDK queue kills the connection on overflow, so that
@@ -53,7 +35,7 @@ func ForwardACPEvent(ch chan<- StreamEvent, event StreamEvent) {
 	forwardACPEvent(ch, event)
 }
 
-// MetaString / MetaInt / MetaFloat / MetaMaxInt read loosely-typed _meta
+// MetaString / MetaInt / MetaFloat read loosely-typed _meta
 // values. Agents encode the same quantity as int, float64 or json.Number
 // depending on the adapter, so every backend parser goes through these.
 func MetaString(v any) string { return metaString(v) }
@@ -62,9 +44,6 @@ func MetaString(v any) string { return metaString(v) }
 func MetaBool(v any) bool     { return metaBool(v) }
 func MetaInt(v any) int       { return metaInt(v) }
 func MetaFloat(v any) float64 { return metaFloat(v) }
-func MetaMaxInt(base int, vals ...int) int {
-	return metaMaxInt(base, vals...)
-}
 
 // ExtractToolName resolves a canonical tool name from a title, kind, backend id
 // and (optionally) the raw tool-call id.
@@ -131,9 +110,6 @@ func ParseGenericACPToolCallUpdate(tcu acp.SessionToolCallUpdate, backendID stri
 	return parseGenericACPToolCallUpdate(tcu, backendID)
 }
 
-// ACPUpdateMeta returns the _meta of any ACP session update variant.
-func ACPUpdateMeta(update acp.SessionUpdate) map[string]any { return acpUpdateMeta(update) }
-
 // MapToolCallName fills a ToolCall's name from an update's title/kind when the
 // backend has no better source.
 func MapToolCallName(tcu acp.SessionToolCallUpdate, tool *ToolCall, backendID string) {
@@ -167,34 +143,12 @@ func NormalizeToolInput(rawInput []byte, pathMappings map[string]string) ([]byte
 	return normalizeToolInput(rawInput, pathMappings)
 }
 
-// TruncateToolOutput bounds a tool result's text for display.
-func TruncateToolOutput(output string) string { return truncateToolOutput(output) }
-
-// StreamErrorReason turns a backend's raw error text into a user-facing reason.
-func StreamErrorReason(text string) string { return streamErrorReason(text) }
-
-// CompactDetectedEvent builds the internal compaction signal event.
-func CompactDetectedEvent(source string) StreamEvent { return compactDetectedEvent(source) }
-
 // MaxToolOutputBytes is the shared display cap for a tool result's text.
 const MaxToolOutputBytes = maxToolOutputBytes
-
-// IsGrokCompactionCompleted reports whether a Grok event type marks the end of
-// a context compaction.
-func IsGrokCompactionCompleted(eventType string) bool { return isGrokCompactionCompleted(eventType) }
-
-// ExecCommandJSON builds the canonical {"command":"..."} tool input.
-func ExecCommandJSON(command string) string { return execCommandJSON(command) }
-
-// AgentProcessEnv returns the environment overrides an agent CLI needs.
-func AgentProcessEnv() []string { return agentProcessEnv() }
 
 // CriticalSendTimeout is the bounded wait a critical event may spend waiting
 // for room in a full stream channel.
 var CriticalSendTimeout = criticalSendTimeout
-
-// IsLimitErrorText reports whether an error text describes a quota/limit hit.
-func IsLimitErrorText(text string) bool { return isLimitErrorText(text) }
 
 // IsACPToolCallWrapperForTest exposes the wrapper-frame predicate for tests.
 func IsACPToolCallWrapperForTest(title, backendID string) bool {
