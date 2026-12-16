@@ -93,9 +93,10 @@ describe('ShortcutTipTicker', () => {
   it('cleans up timers on unmount', async () => {
     const wrapper = await mountTicker()
     wrapper.unmount()
-    // advancing timers after unmount must not throw
+    const pending = vi.getTimerCount()
+    // advancing timers after unmount must not touch the unmounted component
     vi.advanceTimersByTime(props.showMs * 10)
-    expect(true).toBe(true)
+    expect(pending).toBe(0)
   })
 
   it('renders context tips when no tips prop is given', async () => {

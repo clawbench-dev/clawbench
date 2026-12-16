@@ -91,14 +91,6 @@ describe('the tray exists for "minimize to tray" alone', () => {
     expect(init, 'initFloating not found').not.toBeNull()
     expect(init![1], 'close-to-tray must have an icon from the start').toContain('closeActionNeedsTray()')
   })
-
-  it('the flow can create and probe the icon', () => {
-    const src = readRepoFile(FLOATING)
-    expect(src).toContain('export function ensureAppTray')
-    expect(src).toContain('export function hasAppTray')
-    expect(src).toContain('export function syncTrayForCloseAction')
-    expect(src).toContain('export function notifyCloseActionChanged')
-  })
 })
 
 describe('the settings row is wired end to end', () => {

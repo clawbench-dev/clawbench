@@ -3,9 +3,6 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { ref, reactive, nextTick, type Component } from 'vue'
 import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
-import WallpaperSetting from '@/components/settings/WallpaperSetting.vue'
-import MeetingRelaySetting from '@/components/settings/MeetingRelaySetting.vue'
-import KbSetting from '@/components/settings/KbSetting.vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
@@ -521,7 +518,6 @@ const CARD_BODY_STUBS = {
   PasswordChangeDialog: true,
   ProjectsSetting: true,
   ProjectDetailSetting: true,
-  WallpaperSetting: true,
   TlsCertPanel: true,
   MCPSetting: true,
   ProviderSetting: true,
@@ -530,8 +526,6 @@ const CARD_BODY_STUBS = {
   SkillsDiscoveredSetting: true,
   ForgeCredentialsRow: true,
   MailSetting: true,
-  MeetingRelaySetting: true,
-  KbSetting: true,
 } as const
 
 function mountCategory(categoryId: string, { deep = false, attach = false, stubs = {} }: { deep?: boolean; attach?: boolean; stubs?: Record<string, unknown> } = {}) {
@@ -746,16 +740,10 @@ describe('SettingsCategory', () => {
     // leave an empty card — the exact failure this pins.
     it('renders the relay form in its own card', async () => {
       // The meeting page's field table (plugins/live/settings.ts) declares
-      // MeetingRelaySetting as this card's body; the page no longer imports it.
-      // Mount the component directly — see declaredCardBody.
-      declaredCardBody('meeting', 'meetingRelay')
-      const wrapper = mount(MeetingRelaySetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-
-      expect(wrapper.find('[data-role="relay-url"]').exists()).toBe(true)
-      expect(wrapper.find('[data-role="relay-key"]').exists()).toBe(true)
-      expect(wrapper.find('[data-role="relay-secret"]').exists()).toBe(true)
-      expect(wrapper.find('[data-action="relay-save-test"]').exists()).toBe(true)
+      // MeetingRelaySetting as this card's body; its content is covered by
+      // MeetingRelaySetting.test.ts. Here only the declaration matters.
+      const spec = declaredCardBody('meeting', 'meetingRelay')
+      expect(spec.sectionHeader).toBe('settings.items.meetingRelaySection')
     })
   })
 
@@ -908,65 +896,11 @@ describe('SettingsCategory', () => {
 
     it('declares the wallpaper component as the card body', () => {
       // The body is no longer imported by SettingsCategory: the appearance
-      // page's field table names it on the item that opens the card.
+      // page's field table names it on the item that opens the card. The
+      // component's own behaviour is covered by WallpaperSetting.test.ts.
       const spec = declaredCardBody('appearance', 'panelOpacity')
       expect(spec.sectionHeader).toBe('settings.items.wallpaperSection')
-      // And the component itself renders (mounted directly — see the helper).
-      const wrapper = mount(WallpaperSetting, {
-        props: { description: '壁纸' },
-        global: { plugins: [i18n], stubs: { SettingsGroupPanel: true } },
-      })
-      expect(wrapper.exists()).toBe(true)
     })
-
-    it('enables the panel-opacity slider once the device turns the wallpaper on', async () => {
-      // The choice is per-device local state, so an enabled wallpaper is
-      // resolvable on first paint with no server data — the slider must not sit
-      // disabled waiting for /api/config.
-      localConfig.wallpaperEnabled = true
-      localConfig.wallpaperMode = 'wave'
-      const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-      const slider = wallpaper.find('input[type="range"]')
-      expect(slider.attributes('disabled')).toBeUndefined()
-    })
-
-    it('disables the panel-opacity slider on a fresh device, where the wallpaper is off by default', async () => {
-      // localDefaults.wallpaperEnabled is false, so a device that never touched
-      // the setting has no background and nothing to tune.
-      localConfig.wallpaperEnabled = false
-      const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-      const slider = wallpaper.find('input[type="range"]')
-      expect(slider.attributes('disabled')).toBeDefined()
-    })
-
-    // 20s, not the 5s default: mounting the appearance pane pulls in the whole
-    // WallpaperSetting subtree. Alone that is ~1s, but in the full 1000-file run
-    // the worker was slow enough to blow the default (same reason the 50-tile
-    // gallery test in WallpaperSetting.test.ts carries 20s). The assertion needs
-    // the real gallery, so the timeout is what gives.
-    it('renders the gallery thumbnail for a locally selected image', async () => {
-      localConfig.wallpaperMode = 'local'
-      localConfig.wallpaperLocalSelected = 'local-1-a.png'
-      serverConfig.value = {
-        ...serverConfig.value,
-        appearance: {
-          local: { items: [{ file: 'local-1-a.png', name: 'a.png', uploaded_at: 1, size: 10 }] },
-          bing: {},
-        },
-      }
-      try {
-        // Mounted directly: the panel is the card body declared in the
-        // appearance field table, not something SettingsCategory imports.
-        const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-        await flushPromises()
-        expect(wallpaper.find('img.wallpaper-gallery__thumb').exists()).toBe(true)
-      } finally {
-        localConfig.wallpaperMode = 'wave'
-        localConfig.wallpaperLocalSelected = ''
-      }
-    }, 20_000)
 
     it('renders the auto-fit row as an action, not a switch', () => {
       const wrapper = mountCategory('appearance')
@@ -1832,11 +1766,8 @@ describe('SettingsCategory', () => {
       expect(statusRow.find('input[type="checkbox"]').exists()).toBe(false)
 
       // The status card's body is declared in plugins/kb/settings.ts (the page
-      // no longer imports it) and mounted directly — see declaredCardBody.
+      // no longer imports it).
       expect(declaredCardBody('kb', 'kbStatus').sectionHeader).toBe('settings.items.kbStatusSection')
-      const card = mount(KbSetting, { global: { plugins: [i18n], stubs: { KbIndexProgress: true } } })
-      await flushPromises()
-      expect(card.find('.kb-setting').exists()).toBe(true)
     })
 
     it('RAG 检索 renders one panel and nothing from 会话管理', () => {

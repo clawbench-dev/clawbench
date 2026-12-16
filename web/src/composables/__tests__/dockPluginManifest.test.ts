@@ -479,6 +479,52 @@ describe('settings pages', () => {
   })
 })
 
+describe('plugin manifest runtime contract', () => {
+  it('answers "available" with a boolean and does not throw', () => {
+    for (const [path, mod] of Object.entries(PLUGIN_MODULES)) {
+      const available = (mod.default as { available?: () => unknown }).available
+      if (!available) continue
+      let verdict: unknown
+      expect(() => { verdict = available() }, `${path}.available() threw`).not.toThrow()
+      expect(typeof verdict, `${path}.available() must return a boolean`).toBe('boolean')
+    }
+  })
+
+  it('declares a settingsCategory that exists in the settings field map', () => {
+    for (const [path, mod] of Object.entries(PLUGIN_MODULES)) {
+      const category = (mod.default as { settingsCategory?: string }).settingsCategory
+      if (!category) continue
+      expect(
+        Object.prototype.hasOwnProperty.call(categoryItems, category),
+        `${path} points at settings category "${category}", which does not exist`,
+      ).toBe(true)
+    }
+  })
+
+  it('gives every closable tab a description and a group for the plugin manager', () => {
+    const groups = new Set<string>()
+    for (const [path, mod] of Object.entries(PLUGIN_MODULES)) {
+      const m = mod.default as { id?: string; closable?: boolean; descriptionKey?: string; group?: string }
+      if (m.group) groups.add(m.group)
+      if (m.closable === false || m.id === 'chat') continue
+      expect(m.descriptionKey, `${path} is closable but has no description`).toBeTruthy()
+      expect(m.group, `${path} is closable but declares no group`).toBeTruthy()
+    }
+    expect(groups.size, 'the manager groups rows by this value').toBeGreaterThan(1)
+  })
+
+  it('declares one icon for a dock tab and its settings row', () => {
+    for (const [path, mod] of Object.entries(PLUGIN_MODULES)) {
+      const m = mod.default as { icon?: unknown; settingsPage?: { icon?: unknown } }
+      if (!m.settingsPage?.icon) continue
+      expect(
+        m.settingsPage.icon,
+        `${path}: 设置页图标与左侧栏 tab 图标不一致（应同为一个 lucide 图标）`,
+      ).toBe(m.icon)
+    }
+  })
+})
+
 describe('dockTabs.ts stays import-free', () => {
   it('has no runtime import', () => {
     // A batch of component tests mock `lucide-vue-next` with only the handful of

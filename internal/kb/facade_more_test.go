@@ -24,47 +24,6 @@ type wantErr struct{}
 
 func (wantErr) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
 
-// An upload whose stream breaks before any byte arrives is reported as a read
-// failure, and no file is left in the collection directory: a half-written copy
-// would be indexed later as if it were complete.
-func TestAddDocumentFromReader_BrokenStreamLeavesNoCopy(t *testing.T) {
-	col := newCollectionForImport(t)
-	_, err := AddDocumentFromReader(col.ID, "policy.txt", wantErr{})
-	require.ErrorContains(t, err, "read upload")
-
-	entries, readErr := os.ReadDir(filepath.Join(KnowledgeDir(), strconv.FormatInt(col.ID, 10)))
-	if readErr != nil && !os.IsNotExist(readErr) {
-		t.Fatal(readErr)
-	}
-	require.Empty(t, entries, "a failed upload must not leave a copy behind")
-}
-
-// An upload over the per-file cap is refused with the too-large reason, and the
-// partial copy is removed.
-func TestAddDocumentFromReader_RefusesAnOversizedUpload(t *testing.T) {
-	col := newCollectionForImport(t)
-	// The config used by these tests caps files at 50MB; a shorter cap is set
-	// through the package config so the test does not write 50MB.
-	mu.Lock()
-	globalCfg.MaxFileMB = 1
-	mu.Unlock()
-	t.Cleanup(func() {
-		mu.Lock()
-		globalCfg.MaxFileMB = 50
-		mu.Unlock()
-	})
-
-	big := bytes.Repeat([]byte("a"), (1<<20)+10)
-	_, err := AddDocumentFromReader(col.ID, "big.txt", bytes.NewReader(big))
-	require.ErrorIs(t, err, ErrFileTooLarge)
-
-	entries, readErr := os.ReadDir(filepath.Join(KnowledgeDir(), strconv.FormatInt(col.ID, 10)))
-	if readErr != nil && !os.IsNotExist(readErr) {
-		t.Fatal(readErr)
-	}
-	require.Empty(t, entries, "the oversized copy must be removed")
-}
-
 // An upload of a known-unsupported type is refused by extension before anything
 // is read from the stream.
 func TestAddDocumentFromReader_RefusesUnsupportedExtensionBeforeReading(t *testing.T) {

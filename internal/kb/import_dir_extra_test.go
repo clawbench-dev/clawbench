@@ -17,15 +17,9 @@ func TestImportDirectory_RejectsBadInput(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{"a.md": "内容"})
 
-	// A cancelled request must not start copying: the user closed the dialog,
-	// and the counts would describe work nobody is waiting for.
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := ImportDirectory(cancelled, col.ID, root)
-	require.ErrorIs(t, err, context.Canceled)
-
-	// An unknown library is refused before the tree is walked.
-	_, err = ImportDirectory(context.Background(), 9999, root)
+	// Cancellation (TestImportDirectoryStopsOnCancelledContext) is covered in
+	// reindex_test.go; here only the remaining input guards.
+	_, err := ImportDirectory(context.Background(), 9999, root)
 	require.ErrorIs(t, err, ErrCollectionNotFound)
 
 	// A path that does not exist reports the folder, not a walk failure: that
@@ -63,14 +57,7 @@ func TestPreviewDirectory_CountsWithoutCopying(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, docs)
 
-	// After a real import the same folder previews as duplicates, which is how
-	// the panel tells "already imported" from "new files".
-	_, err = ImportDirectory(context.Background(), col.ID, root)
-	require.NoError(t, err)
-	res, err = PreviewDirectory(context.Background(), col.ID, root)
-	require.NoError(t, err)
-	require.Equal(t, 0, res.Added)
-	require.Equal(t, 2, res.Duplicates)
+	// "Already imported" preview is covered by TestPreviewDirectory_AgreesWithImportOnDuplicates.
 }
 
 func TestCollectDirFiles_SkipsHiddenDeepAndUnreadableEntries(t *testing.T) {

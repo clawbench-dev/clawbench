@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -149,15 +148,39 @@ func TestRecoverGroupDrainPanic_TerminalCleanup(t *testing.T) {
 	}
 }
 
-// RunGroupDrainLoop must actually install the panic barrier (the helper being
-// correct is not enough — a source guard catches the wiring being dropped).
+// RunGroupDrainLoop must actually install the panic barrier: driving the loop
+// with a turn runner that panics must leave a terminal state (running cleared,
+// streaming row closed) instead of unwinding the goroutine. Testing the helper
+// (recoverGroupDrainPanic) alone stays green if the call site is dropped.
 func TestRunGroupDrainLoop_InstallsPanicBarrier(t *testing.T) {
-	src, err := os.ReadFile("group_orchestrator.go")
-	if err != nil {
-		t.Fatalf("read source: %v", err)
+	setupGroupDB(t)
+	project := "/tmp/gorch-panic-barrier"
+	if _, err := store.ProjectIDForPath(project); err != nil {
+		t.Fatalf("ProjectIDForPath: %v", err)
 	}
-	if !strings.Contains(string(src), "defer recoverGroupDrainPanic(groupID)") {
-		t.Fatal("RunGroupDrainLoop must defer recoverGroupDrainPanic; without it a member-turn panic kills the process")
+	groupID, _, err := CreateGroup(project, "G", "codebuddy", "agent-host", "Host")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	SetSessionRunning(groupID, true, true)
+	orphanID, err := AddChatMessageWithAgent(project, "claude", groupID, "assistant", "half", nil, true, "", "row-x")
+	if err != nil {
+		t.Fatalf("seed streaming row: %v", err)
+	}
+
+	restore := SetRunGroupTurnDrainForTest(func(_ context.Context, _ string, _ int64, _ QueuedRow, _ groupTurnRunner) DrainResult {
+		panic("boom in a member turn")
+	})
+	defer SetRunGroupTurnDrainForTest(restore)
+
+	// The loop must swallow the panic and clean up rather than crash.
+	RunGroupDrainLoop(context.Background(), groupID, project, 1, "first", nil)
+
+	if IsSessionRunning(groupID) {
+		t.Fatal("a panic in a group turn must clear the session's running state")
+	}
+	if isStreaming(t, orphanID) {
+		t.Fatal("a panic in a group turn must close the orphan streaming row")
 	}
 }
 

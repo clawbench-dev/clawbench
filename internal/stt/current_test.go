@@ -28,34 +28,39 @@ func (fakeProvider) Transcribe(_ context.Context, _ io.Reader, _ string) (string
 }
 
 func TestPeakRMS(t *testing.T) {
-	assert.Zero(t, PeakRMS(nil))
-	assert.Zero(t, PeakRMS([]byte{1}), "a single byte is not a sample")
-
-	// 16384 of 32768 = half scale.
-	pcm := []byte{0x00, 0x40}
-	assert.InDelta(t, 0.5, PeakRMS(pcm), 0.001)
-
-	// Negative peaks are folded to their magnitude.
-	neg := []byte{0x00, 0xC0} // -16384
-	assert.InDelta(t, 0.5, PeakRMS(neg), 0.001)
+	for _, tc := range []struct {
+		name string
+		pcm  []byte
+		want float64
+	}{
+		{"empty", nil, 0},
+		{"single byte is not a sample", []byte{1}, 0},
+		{"half scale", []byte{0x00, 0x40}, 0.5},
+		{"negative peaks folded to magnitude", []byte{0x00, 0xC0}, 0.5},
+	} {
+		assert.InDelta(t, tc.want, PeakRMS(tc.pcm), 0.001, tc.name)
+	}
 }
 
 func TestWAVFromPCM(t *testing.T) {
 	pcm := []byte{1, 2, 3, 4}
-	out := WAVFromPCM(pcm, 16000)
-
-	require.Len(t, out, 44+len(pcm))
-	assert.Equal(t, "RIFF", string(out[0:4]))
-	assert.Equal(t, "WAVE", string(out[8:12]))
-	assert.Equal(t, "fmt ", string(out[12:16]))
-	assert.Equal(t, "data", string(out[36:40]))
-	assert.Equal(t, uint32(16000), binary.LittleEndian.Uint32(out[24:28]), "sample rate")
-	assert.Equal(t, uint32(len(pcm)), binary.LittleEndian.Uint32(out[40:44]), "data size")
-	assert.Equal(t, pcm, out[44:])
-
-	// An out-of-range rate falls back to 16 kHz instead of truncating silently.
-	fallback := WAVFromPCM(pcm, 0)
-	assert.Equal(t, uint32(16000), binary.LittleEndian.Uint32(fallback[24:28]))
-	fallback = WAVFromPCM(pcm, 999_999)
-	assert.Equal(t, uint32(16000), binary.LittleEndian.Uint32(fallback[24:28]))
+	for _, tc := range []struct {
+		name     string
+		rate     int
+		wantRate uint32
+	}{
+		{"requested rate", 16000, 16000},
+		{"zero rate falls back to 16kHz", 0, 16000},
+		{"out-of-range rate falls back to 16kHz", 999_999, 16000},
+	} {
+		out := WAVFromPCM(pcm, tc.rate)
+		require.Len(t, out, 44+len(pcm), tc.name)
+		assert.Equal(t, "RIFF", string(out[0:4]), tc.name)
+		assert.Equal(t, "WAVE", string(out[8:12]), tc.name)
+		assert.Equal(t, "fmt ", string(out[12:16]), tc.name)
+		assert.Equal(t, "data", string(out[36:40]), tc.name)
+		assert.Equal(t, tc.wantRate, binary.LittleEndian.Uint32(out[24:28]), tc.name+": sample rate")
+		assert.Equal(t, uint32(len(pcm)), binary.LittleEndian.Uint32(out[40:44]), tc.name+": data size")
+		assert.Equal(t, pcm, out[44:], tc.name)
+	}
 }

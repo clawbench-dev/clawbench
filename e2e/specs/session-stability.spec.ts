@@ -106,29 +106,27 @@ test.describe.serial('Session Stability', () => {
 
   test('should not create ghost session when sending a message', async ({ page }) => {
     const chat = new ChatPage(page)
+    const listSessions = () =>
+      page.evaluate(async () => {
+        const resp = await fetch('/api/ai/sessions')
+        const data = await resp.json()
+        return (data.sessions || []) as Array<{ id: string }>
+      })
 
-    // Count sessions before
-    const sessionCountBefore = await page.evaluate(async () => {
-      const resp = await fetch('/api/ai/sessions')
-      const data = await resp.json()
-      return data.sessions?.length || 0
-    })
+    const sessionsBefore = await listSessions()
 
-    // Send a message
+    // Send a message to the current session.
     const uniqueText = 'stability_ghost_' + Date.now()
     await chat.sendAndAwaitACPReply(uniqueText, 60000)
 
-    // Count sessions after — should NOT have increased
-    // (a ghost session would be created if POST /api/ai/chat had no session_id)
-    const sessionCountAfter = await page.evaluate(async () => {
-      const resp = await fetch('/api/ai/sessions')
-      const data = await resp.json()
-      return data.sessions?.length || 0
-    })
-
-    // Session count should stay the same (message goes to existing session)
-    // Allow +1 for the case where the initial empty session wasn't counted
-    expect(sessionCountAfter).toBeLessThanOrEqual(sessionCountBefore + 1)
+    // No new session may appear (a ghost would be created if POST /api/ai/chat
+    // had no session_id). The message must land in one of the sessions that
+    // already existed.
+    const sessionsAfter = await listSessions()
+    const beforeIds = new Set(sessionsBefore.map(s => s.id))
+    const newIds = sessionsAfter.map(s => s.id).filter(id => !beforeIds.has(id))
+    expect(newIds).toEqual([])
+    expect(sessionsAfter.some(s => beforeIds.has(s.id))).toBe(true)
   })
 
   test('should keep correct session after creating a second session', async ({ page }) => {
@@ -165,24 +163,6 @@ test.describe.serial('Session Stability', () => {
     await expect(chat.getLastUserMessage()).toContainText(secondMsg)
   })
 
-  test('POST /api/ai/chat without session_id returns 400 (no ghost session)', async ({ page }) => {
-    // The backend resolves the session from `?session_id=` and falls back to
-    // the `chat_session_id` cookie. To exercise the genuinely-missing case we
-    // must clear that cookie first, otherwise the request legitimately succeeds
-    // against the cookie's session (200, not 400).
-    await page.context().clearCookies({ name: /chat_session_id$/ })
-
-    const result = await page.evaluate(async () => {
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: 'test ghost session' }),
-      })
-      return { status: resp.status, body: await resp.json().catch(() => ({})) }
-    })
-
-    // Should return 400 with SessionIdRequired error
-    expect(result.status).toBe(400)
-    expect(result.body.error).toContain('session_id')
-  })
+  // POST /api/ai/chat without session_id → 400 is covered by the handler
+  // test TestAIChat_POST_NoSessionID_Returns400 (no UI involved).
 })

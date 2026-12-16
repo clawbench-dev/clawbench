@@ -655,109 +655,44 @@ func TestAddChatMessage_AutoTitleFromFiles_TextTakesPrecedence(t *testing.T) {
 	assert.Equal(t, "My question", title)
 }
 
-func TestExtractPlainText_PlainText(t *testing.T) {
-	assert.Equal(t, "hello world", service.ExtractPlainText("hello world"))
-}
-
-func TestExtractPlainText_BlockJSON(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"退出 plan","input":null,"done":false}]}`
-	assert.Equal(t, "退出 plan", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONMultipleText(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}`
-	assert.Equal(t, "hello\n\nworld", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONWithToolUse(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"read the file"},{"type":"tool_use","name":"read","input":{}}]}`
-	assert.Equal(t, "read the file", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONNoText(t *testing.T) {
-	content := `{"blocks":[{"type":"tool_use","name":"read","input":{}}]}`
-	// Recognized wrapper with no text blocks → empty string (no user-facing text)
-	assert.Equal(t, "", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_InvalidJSON(t *testing.T) {
-	content := `{"blocks":invalid}`
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NestedACPNotificationJSON(t *testing.T) {
-	// Historical dirty data: the whole ACP notification was serialized into the
-	// text field of a text block. Must unwrap to the real user text.
-	content := `{"blocks":[{"text":"{\"content\":{\"text\":\"hi\",\"type\":\"text\"},\"messageId\":\"85d9b9a9-00a4-4ea1-8abe-0d0ef6bc2426\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`
-	assert.Equal(t, "hi", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NestedACPNotificationChinese(t *testing.T) {
-	content := `{"blocks":[{"text":"{\"content\":{\"text\":\"你好\",\"type\":\"text\"},\"messageId\":\"c6d0b19a-5847-46f5-adce-5abb4f950b72\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`
-	assert.Equal(t, "你好", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BareContentArray(t *testing.T) {
-	// ACP content array serialized directly as the message content.
-	content := `[{"type":"text","text":"hello from array"},{"type":"image","image":{}}]`
-	assert.Equal(t, "hello from array", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BareContentArraySkipsThinking(t *testing.T) {
-	// Non-text array elements (thinking etc.) must not leak into the extracted
-	// text — mirrors the frontend behavior.
-	content := `[{"type":"thinking","text":"inner reasoning"},{"type":"text","text":"final answer"}]`
-	assert.Equal(t, "final answer", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_DeepNestingCapped(t *testing.T) {
-	// Pathological deep nesting must not hang or panic; it degrades gracefully
-	// to empty (recognized wrapper whose text exceeds the unwrap depth).
+func TestExtractPlainText(t *testing.T) {
+	// Pathological deep nesting: 12 levels of {"text": ...} must not hang or
+	// panic; it degrades gracefully to empty (recognized wrapper whose text
+	// exceeds the unwrap depth).
 	nested := `"leaf"`
 	for range 12 {
 		nested = `{"text":` + nested + `}`
 	}
-	assert.Equal(t, "", service.ExtractPlainText(nested))
-}
 
-func TestExtractPlainText_BareContentArrayStrings(t *testing.T) {
-	content := `["part one", "part two"]`
-	assert.Equal(t, "part one\n\npart two", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_ACPNotificationDirect(t *testing.T) {
-	// Whole ACP notification stored directly as content.
-	content := `{"content":{"text":"直接存的通知","type":"text"},"messageId":"abc","sessionUpdate":"user_message_chunk"}`
-	assert.Equal(t, "直接存的通知", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksWithWhitespacePrefix(t *testing.T) {
-	// JSON with leading whitespace/newline should still be unwrapped.
-	content := "{\n  \"blocks\": [{\"type\": \"text\", \"text\": \"换行格式\"}]\n}"
-	assert.Equal(t, "换行格式", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksEmptyTextKeepsOriginal(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"","input":null,"done":false}]}`
-	// Recognized wrapper with empty text → empty string (no user-facing text)
-	assert.Equal(t, "", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_PlainTextJSONLikeKeepsOriginal(t *testing.T) {
-	// User typed something that starts with { but isn't a known wrapper.
-	content := `{"foo": "bar"}`
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NonJSONArrayKeepsOriginal(t *testing.T) {
-	content := "[PWA] Service Worker skipped"
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksWithThinkingOnlyKeepsOriginal(t *testing.T) {
-	content := `{"blocks":[{"type":"thinking","text":"inner thought"}]}`
-	// Recognized wrapper with no text block → empty string
-	assert.Equal(t, "", service.ExtractPlainText(content))
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"plain text passes through", "hello world", "hello world"},
+		{"block JSON single text", `{"blocks":[{"type":"text","text":"退出 plan","input":null,"done":false}]}`, "退出 plan"},
+		{"block JSON multiple text joined", `{"blocks":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}`, "hello\n\nworld"},
+		{"block JSON with tool_use keeps text only", `{"blocks":[{"type":"text","text":"read the file"},{"type":"tool_use","name":"read","input":{}}]}`, "read the file"},
+		{"block JSON no text block is empty", `{"blocks":[{"type":"tool_use","name":"read","input":{}}]}`, ""},
+		{"invalid JSON returns original", `{"blocks":invalid}`, `{"blocks":invalid}`},
+		{"nested ACP notification JSON unwrapped", `{"blocks":[{"text":"{\"content\":{\"text\":\"hi\",\"type\":\"text\"},\"messageId\":\"85d9b9a9-00a4-4ea1-8abe-0d0ef6bc2426\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`, "hi"},
+		{"nested ACP notification Chinese unwrapped", `{"blocks":[{"text":"{\"content\":{\"text\":\"你好\",\"type\":\"text\"},\"messageId\":\"c6d0b19a-5847-46f5-adce-5abb4f950b72\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`, "你好"},
+		{"bare content array text", `[{"type":"text","text":"hello from array"},{"type":"image","image":{}}]`, "hello from array"},
+		{"bare content array skips thinking", `[{"type":"thinking","text":"inner reasoning"},{"type":"text","text":"final answer"}]`, "final answer"},
+		{"bare content array strings joined", `["part one", "part two"]`, "part one\n\npart two"},
+		{"bare non-JSON array returns original", "[PWA] Service Worker skipped", "[PWA] Service Worker skipped"},
+		{"ACP notification stored directly", `{"content":{"text":"直接存的通知","type":"text"},"messageId":"abc","sessionUpdate":"user_message_chunk"}`, "直接存的通知"},
+		{"blocks JSON with whitespace prefix", "{\n  \"blocks\": [{\"type\": \"text\", \"text\": \"换行格式\"}]\n}", "换行格式"},
+		{"blocks with empty text is empty", `{"blocks":[{"type":"text","text":"","input":null,"done":false}]}`, ""},
+		{"JSON-like plain text returns original", `{"foo": "bar"}`, `{"foo": "bar"}`},
+		{"blocks with thinking only is empty", `{"blocks":[{"type":"thinking","text":"inner thought"}]}`, ""},
+		{"deep nesting capped to empty", nested, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, service.ExtractPlainText(tc.content))
+		})
+	}
 }
 
 func TestAddChatMessage_AutoTitleBlockFormat(t *testing.T) {
@@ -1552,14 +1487,7 @@ func TestGetMessageIDBeforeTime(t *testing.T) {
 	assert.Equal(t, 0, id, "should return 0 when no messages before the given time")
 }
 
-// Ensure TestMain-like global DB save/restore works correctly
-func TestGlobalDBPreservedAcrossParallelTests(t *testing.T) {
-	originalDB := store.UnsafeDBForTest()
-	setupDB(t)
-	// Within this test, store.UnsafeDBForTest() is our in-memory DB
-	assert.NotNil(t, store.UnsafeDBForTest())
-	assert.NotEqual(t, originalDB, store.UnsafeDBForTest()) // if originalDB was nil or different
-}
+// ---------- GetChatHistory / AddChatMessage ----------
 
 func TestAddChatMessage_StreamingFalse(t *testing.T) {
 	setupDB(t)
@@ -3836,17 +3764,6 @@ func TestGetSessionFullInfo(t *testing.T) {
 	assert.Equal(t, "gpt-4o", info.Model)
 }
 
-func TestGetSessionFullInfo_WithThinkingEffort(t *testing.T) {
-	_ = setupDB(t)
-
-	sid, err := service.CreateSession("/project", "claude", "Thinking", "claude", "", "default", "chat")
-	assert.NoError(t, err)
-	// ThinkingEffort is no longer persisted to DB; it comes from ACP runtime.
-	// This test now only verifies that GetSessionFullInfo returns without error.
-	info := service.GetSessionFullInfo(sid)
-	assert.NotNil(t, info)
-}
-
 func TestGetSessionFullInfo_NotFound(t *testing.T) {
 	_ = setupDB(t)
 
@@ -5654,6 +5571,83 @@ func TestClaimNextAndMaterialize_Atomic_NoDoubleConsume(t *testing.T) {
 	_, _, ok, err := service.ClaimNextAndMaterialize(sid)
 	assert.NoError(t, err)
 	assert.False(t, ok)
+}
+
+// TestClaimNextAndMaterialize_ConcurrentManyGoroutines is the full-scale
+// atomicity check: many goroutines race to drain a multi-message queue.
+// Every queued message must be claimed exactly once (no duplicate or lost
+// claim), the materialized chat_history rows must be one per message in FIFO
+// order, and the queue must end empty.
+func TestClaimNextAndMaterialize_ConcurrentManyGoroutines(t *testing.T) {
+	db := setupDB(t)
+	db.SetMaxOpenConns(1)
+	sid := helperCreateSession(t, "/project", "claude", "Queue Concurrent")
+
+	const (
+		messageCount = 40
+		workers      = 16
+	)
+	wantContents := make(map[string]bool, messageCount)
+	for i := range messageCount {
+		content := fmt.Sprintf("msg-%02d", i)
+		wantContents[content] = true
+		_, err := service.AddQueuedMessage("/project", "claude", sid, content, nil, fmt.Sprintf("q-%02d", i), "")
+		require.NoError(t, err)
+	}
+
+	type claimResult struct {
+		row   service.QueuedRow
+		ok    bool
+		err   error
+		msgID int64
+	}
+	results := make(chan claimResult, messageCount+workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				row, msgID, ok, err := service.ClaimNextAndMaterialize(sid)
+				results <- claimResult{row: row, ok: ok, err: err, msgID: msgID}
+				if err != nil || !ok {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	claimed := make(map[string]int)
+	claimedIDs := make(map[int64]bool)
+	for res := range results {
+		require.NoError(t, res.err, "concurrent claim must not surface a DB error")
+		if !res.ok {
+			continue
+		}
+		claimed[res.row.Content]++
+		claimedIDs[res.msgID] = true
+	}
+
+	assert.Len(t, claimed, messageCount, "every queued message must be claimed")
+	for content, n := range claimed {
+		assert.Equal(t, 1, n, "message %q must be claimed exactly once, got %d", content, n)
+	}
+	for content := range wantContents {
+		assert.Equal(t, 1, claimed[content], "message %q must be claimed", content)
+	}
+	assert.Len(t, claimedIDs, messageCount, "each claim must materialize a distinct chat_history row")
+
+	// The queue is drained, and the materialized history preserves FIFO order.
+	assert.Equal(t, 0, service.GetQueuedCount(sid), "queue must be empty after all claims")
+	msgs, err := service.GetChatHistory("/project", "claude", sid)
+	require.NoError(t, err)
+	require.Len(t, msgs, messageCount)
+	for i, m := range msgs {
+		assert.Equal(t, fmt.Sprintf("msg-%02d", i), m.Content,
+			"materialized history must stay in FIFO order at index %d", i)
+	}
 }
 
 // TestClaimNextAndMaterialize_DBError_NotEmptyQueue verifies a real DB error

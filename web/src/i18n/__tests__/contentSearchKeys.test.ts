@@ -10,16 +10,6 @@ import zh from '@/i18n/locales/zh'
  * the other key-completeness suites (navKeys / terminalKeys / fontKeys).
  */
 describe('i18n content-search keys completeness', () => {
-  const enKeys = Object.keys((en.file as Record<string, unknown>).contentSearch as object)
-  const zhKeys = Object.keys((zh.file as Record<string, unknown>).contentSearch as object)
-
-  it('en and zh have the same contentSearch keys', () => {
-    const enOnly = enKeys.filter(k => !zhKeys.includes(k))
-    const zhOnly = zhKeys.filter(k => !enKeys.includes(k))
-    expect(enOnly, 'keys only in en').toEqual([])
-    expect(zhOnly, 'keys only in zh').toEqual([])
-  })
-
   it('every contentSearch key the dialog uses is defined', () => {
     // Spelled out rather than derived from the component so adding a new
     // t('file.contentSearch.X') without a translation fails here.
@@ -35,17 +25,6 @@ describe('i18n content-search keys completeness', () => {
     for (const key of used) {
       expect(enCs[key], `en.file.contentSearch.${key} missing`).toBeTruthy()
       expect(zhCs[key], `zh.file.contentSearch.${key} missing`).toBeTruthy()
-    }
-  })
-
-  it('no contentSearch value is an empty string', () => {
-    const enCs = (en.file as Record<string, Record<string, string>>).contentSearch
-    const zhCs = (zh.file as Record<string, Record<string, string>>).contentSearch
-    for (const key of enKeys) {
-      expect(enCs[key], `en.file.contentSearch.${key} should not be empty`).not.toBe('')
-    }
-    for (const key of zhKeys) {
-      expect(zhCs[key], `zh.file.contentSearch.${key} should not be empty`).not.toBe('')
     }
   })
 

@@ -21,33 +21,6 @@ type errBody struct{}
 func (errBody) Read([]byte) (int, error) { return 0, errors.New("body exploded") }
 func (errBody) Close() error             { return nil }
 
-// TestDoubaoTranscribe_DefaultBaseURL covers the two fallbacks that only apply
-// to a provider built by hand: an empty BaseURL and an empty ResourceID. The
-// transport fails the request on purpose so the test never touches the network
-// — the assertion is on the URL that was about to be called.
-func TestDoubaoTranscribe_DefaultBaseURL(t *testing.T) {
-	var gotURL, gotResource string
-	p := &DoubaoProvider{
-		APIKey: "test-key",
-		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			gotURL = r.URL.String()
-			gotResource = r.Header.Get("X-Api-Resource-Id")
-			return nil, errors.New("no network in this test")
-		})},
-	}
-
-	_, err := p.Transcribe(context.Background(), strings.NewReader(string(doubaoMP3)), "zh")
-	if err == nil || !strings.Contains(err.Error(), "request failed") {
-		t.Fatalf("want a request error, got %v", err)
-	}
-	if want := DoubaoBaseURL + doubaoFlashPath; gotURL != want {
-		t.Errorf("request URL = %q, want %q", gotURL, want)
-	}
-	if gotResource != DoubaoDefaultResourceID {
-		t.Errorf("X-Api-Resource-Id = %q, want the duration-billed default", gotResource)
-	}
-}
-
 // TestDoubaoTranscribe_ReadResponseError covers a body that dies mid-read: the
 // caller must get an error rather than a truncated transcript.
 func TestDoubaoTranscribe_ReadResponseError(t *testing.T) {

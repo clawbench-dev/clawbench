@@ -5,6 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // failingMessenger overrides the mock's always-success methods so the runner's
@@ -596,59 +599,76 @@ func TestModelIndexAcceptsRowsIDsAndLabels(t *testing.T) {
 
 // --- dispatch ---------------------------------------------------------------
 
+// TestHandleDispatchesEveryRoute pins the dispatch table itself: each route
+// kind must reach its own handler and produce that handler's reply. The
+// handlers' detailed behaviour lives in the per-command tests above; here a
+// wrong or missing case in Handle shows up as a missing distinct title/body.
+// RouteSetModel shares Model with RouteListModels and is the only route that
+// mutates state (SetModel instead of replying).
 func TestHandleDispatchesEveryRoute(t *testing.T) {
+	makeMessenger := func() *mockMessenger {
+		m := newMessenger(t)
+		m.lastReply, m.lastReplyOK = "the-last-reply", true
+		return m
+	}
 	routes := []struct {
+		name  string
 		route Route
 		check func(t *testing.T, h *recordingHost, m *mockMessenger)
 	}{
-		{Route{Kind: RouteListSessions}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("list did not reply")
-			}
+		{"list", Route{Kind: RouteListSessions}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushSessionListTitle"), h.sent[0].title)
+			assert.Contains(t, h.sent[0].body, "1. a：First")
 		}},
-		{Route{Kind: RouteShowLastReply}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("show did not reply")
-			}
+		{"show", Route{Kind: RouteShowLastReply}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushShowTitle"), h.sent[0].title)
+			assert.Contains(t, h.sent[0].body, "the-last-reply")
 		}},
-		{Route{Kind: RouteStopSession}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("stop did not reply")
-			}
+		{"stop", Route{Kind: RouteStopSession}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushStoppedTitle"), h.sent[0].title)
 		}},
-		{Route{Kind: RouteNewSession}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("new did not reply")
-			}
+		{"new", Route{Kind: RouteNewSession}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushNewTitle"), h.sent[0].title)
 		}},
-		{Route{Kind: RouteHelp}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("help did not reply")
-			}
+		{"help", Route{Kind: RouteHelp}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushHelpTitle"), h.sent[0].title)
+			assert.Contains(t, h.sent[0].body, HelpText())
 		}},
-		{Route{Kind: RouteStatus}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("status did not reply")
-			}
+		{"status", Route{Kind: RouteStatus}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushStatusTitle"), h.sent[0].title)
+			assert.Contains(t, h.sent[0].body, "First")
 		}},
-		{Route{Kind: RouteListModels}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent) == 0 {
-				t.Error("model list did not reply")
-			}
+		{"list models", Route{Kind: RouteListModels}, func(t *testing.T, h *recordingHost, m *mockMessenger) {
+			require.Len(t, h.sent, 1)
+			assert.Contains(t, h.sent[0].title, "First")
+			assert.Contains(t, h.sent[0].body, "1. Model One")
+			assert.Empty(t, m.setModelCalls, "listing models must not select one")
 		}},
-		{Route{Kind: RouteNoTarget}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
-			if len(h.sent)+len(h.texts) == 0 {
-				t.Error("no-target did not reply")
-			}
+		{"set model", Route{Kind: RouteSetModel, Arg: "m2"}, func(t *testing.T, h *recordingHost, m *mockMessenger) {
+			assert.Equal(t, []string{"m2"}, m.setModelCalls)
+			assert.NotEmpty(t, h.sent, "setting a model must still confirm")
+		}},
+		{"no target", Route{Kind: RouteNoTarget}, func(t *testing.T, h *recordingHost, _ *mockMessenger) {
+			// markdownStyle has NoTargetTitleKey set, so the hint is a titled Send.
+			require.Len(t, h.sent, 1)
+			assert.Equal(t, T("PushNoSessionTitle"), h.sent[0].title)
+			assert.Equal(t, T("PushNoSessionSelected"), h.sent[0].body)
 		}},
 	}
 	for _, c := range routes {
-		m := newMessenger(t)
-		m.lastReply, m.lastReplyOK = "reply", true
-		h := &recordingHost{scope: "chat", target: "s1"}
-		r := newRunnerForTest(h, m)
-		r.Style = markdownStyle()
-		r.Handle(context.Background(), c.route)
-		c.check(t, h, m)
+		t.Run(c.name, func(t *testing.T) {
+			m := makeMessenger()
+			h := &recordingHost{scope: "chat", target: "s1"}
+			r := newRunnerForTest(h, m)
+			r.Style = markdownStyle()
+			r.Handle(context.Background(), c.route)
+			c.check(t, h, m)
+		})
 	}
 }

@@ -87,6 +87,14 @@ describe('detectAskQuestion', () => {
     expect(result.found).toBe(false)
   })
 
+  it('returns found=false for plain text and skips matchAll when the tag is absent', () => {
+    const matchAllSpy = vi.spyOn(String.prototype, 'matchAll')
+    expect(detectAskQuestion('Hello, this is a normal chat message').found).toBe(false)
+    expect(detectAskQuestion('').found).toBe(false)
+    expect(matchAllSpy).not.toHaveBeenCalled()
+    matchAllSpy.mockRestore()
+  })
+
   it('returns found=false for a non-standard closing tag', () => {
     // Only </clawbench-ask-question> closes a payload. A model-obfuscated close
     // is not tolerated: the span stays unparsed and renders as text.

@@ -17,21 +17,9 @@ import (
 // (gmodel, q35model) instead of models. Discovery must stay with the ACP
 // adapter, so a re-added ModelSource here would be a regression.
 
-func TestQoderBackendPlugin_Registered(t *testing.T) {
+func TestQoderBackendPlugin_AcpCommandIsNative(t *testing.T) {
 	plugin := backends.Lookup("qoder")
 	require.NotNil(t, plugin, "qoder should be registered in the backends registry")
-	assert.Equal(t, "qoder", plugin.ID)
-	assert.Equal(t, "qoder", plugin.Spec.Backend,
-		"Backend is what ACP event dispatch keys on; it must match the plugin id")
-}
-
-func TestQoderBackendPlugin_SpecFields(t *testing.T) {
-	plugin := backends.Lookup("qoder")
-	require.NotNil(t, plugin)
-
-	assert.Equal(t, "Qoder", plugin.Spec.Name)
-	assert.NotEmpty(t, plugin.Spec.Specialty)
-	assert.Equal(t, "qodercli", plugin.Spec.DefaultCmd)
 	assert.Equal(t, "qodercli --acp", plugin.Spec.AcpCommand)
 	assert.True(t, plugin.Spec.ACPLoadSession, "initialize advertises loadSession:true")
 	assert.Equal(t, "qodercli login", plugin.Spec.LoginCmd)

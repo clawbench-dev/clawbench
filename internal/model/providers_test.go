@@ -148,7 +148,7 @@ func TestListProviders_ReturnsIndependentSlice(t *testing.T) {
 
 	first := ListProviders()
 	first[0] = nil
-	_ = append(first, &Provider{ID: 99, Name: "ghost"})
+	first = append(first, &Provider{ID: 99, Name: "ghost"})
 
 	second := ListProviders()
 	if len(second) != 1 || second[0] == nil || second[0].ID != 1 {

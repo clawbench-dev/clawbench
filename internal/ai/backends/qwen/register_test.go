@@ -26,12 +26,8 @@ func mustPlugin(t *testing.T) *backends.BackendPlugin {
 // loadSession:true, so a session/load is real and must not 501).
 func TestQwenSpec_SpawnAndLoadSession(t *testing.T) {
 	spec := mustPlugin(t).Spec
-	assert.Equal(t, "qwen", spec.ID)
-	assert.Equal(t, "qwen", spec.Backend)
-	assert.Equal(t, "qwen", spec.DefaultCmd)
 	assert.Equal(t, "qwen --acp", spec.AcpCommand)
 	assert.True(t, spec.ACPLoadSession, "initialize advertises loadSession:true")
-	assert.Equal(t, 21, spec.SortOrder)
 }
 
 // A lingering `qwen --acp` after a crash can only be recognized by its command

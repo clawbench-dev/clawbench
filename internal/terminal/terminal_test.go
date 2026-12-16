@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -893,10 +894,16 @@ func TestManager_HandleWebSocket_Disabled(t *testing.T) {
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
-	// The WebSocket upgrade may succeed but the handler returns an error
-	// before upgrading, resulting in a non-101 response
+	// The handler refuses before upgrading, so the dial must fail with a
+	// non-101 HTTP response.
 	if err == nil {
-		t.Log("WebSocket connected despite terminal disabled (acceptable if server handles gracefully)")
+		t.Fatal("expected WebSocket dial to fail when terminal is disabled")
+	}
+	if resp == nil {
+		t.Fatalf("expected an HTTP response rejecting the upgrade, got transport error: %v", err)
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		t.Fatal("expected a non-101 response when terminal is disabled")
 	}
 }
 
@@ -974,10 +981,12 @@ func TestManager_HandleWebSocket_ClientInput(t *testing.T) {
 	conn := dialWS(t, baseURL)
 
 	// Read initial status message
-	_ = readServerMessage(t, conn)
+	if msg := readServerMessage(t, conn); msg.Type != "status" {
+		t.Fatalf("expected status message, got %q", msg.Type)
+	}
 
 	// Send an input message
-	inputMsg := ClientMessage{Type: "input", Data: "echo hello\n"}
+	inputMsg := ClientMessage{Type: "input", Data: "echo hello_from_terminal_test\n"}
 	data, _ := json.Marshal(inputMsg)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -985,12 +994,27 @@ func TestManager_HandleWebSocket_ClientInput(t *testing.T) {
 		t.Fatalf("failed to send input: %v", err)
 	}
 
-	// Read output (may be multiple messages; just verify we get something)
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel2()
-	_, _, err := conn.Read(ctx2)
-	if err != nil {
-		t.Logf("read after input: %v (may be normal)", err)
+	// The marker must eventually show up in an output frame.
+	deadline := time.Now().Add(5 * time.Second)
+	var got strings.Builder
+	for !strings.Contains(got.String(), "hello_from_terminal_test") {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("shell output %q never contained the input marker", got.String())
+		}
+		readCtx, readCancel := context.WithTimeout(context.Background(), remaining)
+		_, raw, err := conn.Read(readCtx)
+		readCancel()
+		if err != nil {
+			t.Fatalf("read after input: %v (output so far: %q)", err, got.String())
+		}
+		var msg ServerMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatalf("unmarshal server message: %v", err)
+		}
+		if msg.Type == "output" {
+			got.WriteString(msg.Data)
+		}
 	}
 }
 
@@ -1009,9 +1033,16 @@ func TestManager_HandleWebSocket_ResizeMessage(t *testing.T) {
 
 	baseURL := startTestServer(t, mgr)
 	conn := dialWS(t, baseURL)
-
-	// Read initial status message
-	_ = readServerMessage(t, conn)
+	statusMsg := readServerMessage(t, conn)
+	if statusMsg.Type != "status" || statusMsg.SessionID == "" {
+		t.Fatalf("expected initial status message with session id, got %+v", statusMsg)
+	}
+	mgr.mu.Lock()
+	sess := mgr.sessions[statusMsg.SessionID]
+	mgr.mu.Unlock()
+	if sess == nil {
+		t.Fatalf("session %q not tracked by the manager", statusMsg.SessionID)
+	}
 
 	// Send a resize message
 	resizeMsg := ClientMessage{Type: "resize", Cols: 120, Rows: 40}
@@ -1020,6 +1051,19 @@ func TestManager_HandleWebSocket_ResizeMessage(t *testing.T) {
 	defer cancel()
 	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
 		t.Fatalf("failed to send resize: %v", err)
+	}
+
+	// The PTY must actually carry the new size.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		ws, err := pty.GetsizeFull(sess.ptmx)
+		if err == nil && ws.Cols == 120 && ws.Rows == 40 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("PTY size not updated after resize message: %v (cols=%d rows=%d)", err, ws.Cols, ws.Rows)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -1171,7 +1215,13 @@ func TestManager_HandleWebSocket_InvalidMessage(t *testing.T) {
 	conn := dialWS(t, baseURL)
 
 	// Read initial status message
-	_ = readServerMessage(t, conn)
+	statusMsg := readServerMessage(t, conn)
+	if statusMsg.Type != "status" {
+		t.Fatalf("expected status message, got %q", statusMsg.Type)
+	}
+	mgr.mu.Lock()
+	sess := mgr.sessions[statusMsg.SessionID]
+	mgr.mu.Unlock()
 
 	// Send invalid JSON
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1180,14 +1230,28 @@ func TestManager_HandleWebSocket_InvalidMessage(t *testing.T) {
 		t.Fatalf("failed to send invalid message: %v", err)
 	}
 
-	// Connection should still be alive (invalid messages are logged and skipped)
-	// Send a valid resize message to verify
-	resizeMsg := ClientMessage{Type: "resize", Cols: 80, Rows: 24}
+	// Connection must still be alive: a valid resize sent afterwards must
+	// reach the PTY.
+	resizeMsg := ClientMessage{Type: "resize", Cols: 90, Rows: 30}
 	data, _ := json.Marshal(resizeMsg)
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel2()
 	if err := conn.Write(ctx2, websocket.MessageText, data); err != nil {
 		t.Fatalf("failed to send resize after invalid message: %v", err)
+	}
+	if sess == nil {
+		t.Fatal("session disappeared after invalid message")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		ws, err := pty.GetsizeFull(sess.ptmx)
+		if err == nil && ws.Cols == 90 && ws.Rows == 30 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("resize after invalid message was not processed: err=%v cols=%d rows=%d", err, ws.Cols, ws.Rows)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -1214,15 +1278,23 @@ func TestManager_HandleWebSocket_Disconnect(t *testing.T) {
 	// Close the WebSocket — simulates disconnect
 	_ = conn.Close(websocket.StatusNormalClosure, "client disconnect")
 
-	// Wait for disconnect to be processed
-	time.Sleep(300 * time.Millisecond)
-
-	// Session should still exist but idle timer should be running
-	mgr.mu.Lock()
-	sess, ok := mgr.sessions[sessionID]
-	mgr.mu.Unlock()
-	if ok && sess != nil && !sess.closed {
-		t.Log("session still alive after disconnect (expected — idle timer running)")
+	// The read loop must notice the disconnect and clear the client, while
+	// the session itself stays tracked until its idle timer fires.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mgr.mu.Lock()
+		sess := mgr.sessions[sessionID]
+		mgr.mu.Unlock()
+		if sess != nil && !sess.HasClient() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %q still has a client attached after disconnect (tracked=%v)", sessionID, sess != nil)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := mgr.SessionCount(); got != 1 {
+		t.Fatalf("expected the idle session to stay tracked, got %d sessions", got)
 	}
 }
 
@@ -1253,6 +1325,15 @@ func TestManager_HandleWebSocket_SessionExpiredReconnect(t *testing.T) {
 	mgr.CloseSessionByID(sessionID)
 	time.Sleep(200 * time.Millisecond)
 
+	// The expired session must be gone from the manager before we reconnect.
+	deadline := time.Now().Add(3 * time.Second)
+	for mgr.SessionCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected closed session to be removed, still have %d", mgr.SessionCount())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	// Try to reconnect to the expired session — should create a new one
 	reconnectURL := baseURL + "?session=" + sessionID
 	conn2 := dialWS(t, reconnectURL)
@@ -1260,9 +1341,11 @@ func TestManager_HandleWebSocket_SessionExpiredReconnect(t *testing.T) {
 	if msg.Type != "status" {
 		t.Fatalf("expected status message, got %q", msg.Type)
 	}
-	// New session should have a different ID since the old one expired
+	if msg.SessionID == "" {
+		t.Fatal("expected a non-empty session ID on reconnect")
+	}
 	if msg.SessionID == sessionID {
-		t.Log("reconnected to same session ID (acceptable if session was still alive)")
+		t.Fatalf("reconnecting to an expired session must mint a new session ID, got %q", msg.SessionID)
 	}
 }
 

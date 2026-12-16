@@ -10,12 +10,6 @@ import (
 
 // ── SelectOptionDef ──────────────────────────────────────────────────────────
 
-func TestSelectOptionDef_Fields(t *testing.T) {
-	opt := SelectOptionDef{ID: "code", Name: "Code"}
-	assert.Equal(t, "code", opt.ID)
-	assert.Equal(t, "Code", opt.Name)
-}
-
 func TestSelectOptionDef_JSONRoundTrip(t *testing.T) {
 	opt := SelectOptionDef{ID: "ask", Name: "Ask"}
 	b, err := json.Marshal(opt)
@@ -43,24 +37,6 @@ func TestSelectOptionDef_EmptyName(t *testing.T) {
 }
 
 // ── SelectState ──────────────────────────────────────────────────────────────
-
-func TestSelectState_Fields(t *testing.T) {
-	s := SelectState{
-		CurrentID: "code",
-		Available: []SelectOptionDef{{ID: "ask"}, {ID: "code"}},
-		Category:  "mode",
-	}
-	assert.Equal(t, "code", s.CurrentID)
-	assert.Len(t, s.Available, 2)
-	assert.Equal(t, "mode", s.Category)
-}
-
-func TestSelectState_Empty(t *testing.T) {
-	s := SelectState{}
-	assert.Empty(t, s.CurrentID)
-	assert.Nil(t, s.Available)
-	assert.Empty(t, s.Category)
-}
 
 func TestSelectState_IsEmpty(t *testing.T) {
 	t.Run("AllEmpty", func(t *testing.T) {

@@ -64,11 +64,8 @@ test.describe('Queued messages ordering', () => {
     M3 = `qmsg-charlie-${run}`
 
     chat = new ChatPage(page)
-    // Block the upgrade check so the "New Version Available" overlay never
-    // appears and cannot intercept clicks on the send button.
-    await page.route('**/api/upgrade/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"hasUpdate":false,"latestVersion":""}' }))
-    // Dismiss the first-run Welcome overlay so the chat panel is reachable.
-    await page.evaluate(() => localStorage.setItem('clawbench_welcome_dismissed', 'true'))
+    // The auth fixture already stubs /api/upgrade/** and dismisses the welcome
+    // overlay; just reload so addInitScript (localStorage) takes effect.
     await reloadPage(page)
     await expect(page.locator('.chat-textarea')).toBeVisible({ timeout: 10000 })
     // The server (and its default session) is shared by every spec in a run, so

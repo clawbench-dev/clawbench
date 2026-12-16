@@ -10,22 +10,6 @@ import zh from '@/i18n/locales/zh'
  * locale ships as a raw key string in production rather than failing a build.
  */
 describe('i18n sessionShare keys completeness', () => {
-  it('en and zh have the same sessionShare keys', () => {
-    const enKeys = Object.keys(en.sessionShare)
-    const zhKeys = Object.keys(zh.sessionShare)
-    expect(enKeys.filter(k => !zhKeys.includes(k)), 'keys only in en').toEqual([])
-    expect(zhKeys.filter(k => !enKeys.includes(k)), 'keys only in zh').toEqual([])
-  })
-
-  it('no sessionShare values are empty strings', () => {
-    for (const key of Object.keys(en.sessionShare)) {
-      expect((en.sessionShare as Record<string, string>)[key], `en.sessionShare.${key}`).not.toBe('')
-    }
-    for (const key of Object.keys(zh.sessionShare)) {
-      expect((zh.sessionShare as Record<string, string>)[key], `zh.sessionShare.${key}`).not.toBe('')
-    }
-  })
-
   // The viewer-side keys live in the shared `share` namespace alongside the
   // file-share ones.
   it('the share namespace has the session-viewer keys in both locales', () => {

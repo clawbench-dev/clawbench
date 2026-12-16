@@ -12,7 +12,8 @@ test.describe.serial('group duplicate agents', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'serial group test')
   test.setTimeout(60000)
 
-  test('create-group API keeps duplicate agents with unique names', async ({ page }) => {
+  test('create-group API keeps duplicate agents with unique names', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pure HTTP contract — one browser is enough')
     const result = await page.evaluate(async () => {
       const post = async (url: string, body: unknown) =>
         (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
@@ -56,7 +57,8 @@ test.describe.serial('group duplicate agents', () => {
     expect(names).toContain('Alice')
   })
 
-  test('add-members API draws the next pool name (no reuse)', async ({ page }) => {
+  test('add-members API draws the next pool name (no reuse)', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pure HTTP contract — one browser is enough')
     const result = await page.evaluate(async () => {
       const post = async (url: string, body: unknown) =>
         (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()

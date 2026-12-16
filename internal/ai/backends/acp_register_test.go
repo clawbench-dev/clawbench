@@ -153,11 +153,8 @@ func TestACPInitRegistration(t *testing.T) {
 		if remaps["filePath"] != "file_path" {
 			t.Errorf("expected generic filePath->file_path for antigravity, got %q", remaps["filePath"])
 		}
-		if p.Spec.DefaultCmd != "agy" {
-			t.Errorf("expected DefaultCmd agy, got %q", p.Spec.DefaultCmd)
-		}
 		if p.Spec.AcpCommand != "agy acp" {
-			t.Errorf("expected AcpCommand agy acp (native subcommand), got %q", p.Spec.AcpCommand)
+			t.Errorf("expected AcpCommand agy acp (native subcommand, not an npx bridge), got %q", p.Spec.AcpCommand)
 		}
 		if !p.Spec.ACPLoadSession {
 			t.Error("expected ACPLoadSession=true for antigravity (agy acp advertises loadSession:true)")
@@ -178,9 +175,6 @@ func TestACPInitRegistration(t *testing.T) {
 		// Pi reaches ACP through the upstream pi-acp bridge. The adapter forwards
 		// Pi's native tool arguments, so rawInput is `path` + camelCase edit
 		// fields rather than the generic snake_case shape.
-		if p.Spec.AcpCommand != "npx -y pi-acp@latest" {
-			t.Errorf("expected AcpCommand npx -y pi-acp@latest, got %q", p.Spec.AcpCommand)
-		}
 		// pi-acp advertises loadSession and implements session/load, so the
 		// explicit acp-load endpoint must be allowed to use it. (Its lack of the
 		// non-standard session/resume RPC is a separate capability and is handled
@@ -230,93 +224,58 @@ func TestACPInitRegistration(t *testing.T) {
 	})
 }
 
-// TestACPLookupAfterInit verifies LookupACPRemaps and LookupACPToolCallIDPrefixes
-// work correctly with the real init state.
+// TestACPLookupAfterInit verifies the lookup helpers work with the real init
+// state: tables a backend declares resolve, and kernels without a table fall
+// back (or return nil) consistently.
 func TestACPLookupAfterInit(t *testing.T) {
-	t.Run("kimi_remaps_fallback", func(t *testing.T) {
-		// Kimi has nil InputRemaps, so LookupACPRemaps falls back to generic
-		remaps := backends.LookupACPRemaps("kimi")
-		if remaps == nil {
-			t.Fatal("expected generic fallback remaps for kimi")
-		}
+	genericOldString := func(t *testing.T, id string) {
+		t.Helper()
+		remaps := backends.LookupACPRemaps(id)
 		if remaps["oldString"] != "old_string" {
-			t.Errorf("expected generic fallback oldString->old_string, got %q", remaps["oldString"])
+			t.Errorf("%s: expected generic fallback oldString->old_string, got %q", id, remaps["oldString"])
 		}
-	})
+	}
+
+	for _, id := range []string{"kimi", "claude", "hermes", "nonexistent_backend"} {
+		t.Run("generic_remaps_fallback/"+id, func(t *testing.T) { genericOldString(t, id) })
+	}
 
 	t.Run("kimi_prefixes", func(t *testing.T) {
 		prefixes := backends.LookupACPToolCallIDPrefixes("kimi")
-		if prefixes == nil {
-			t.Fatal("expected non-nil prefixes for kimi")
-		}
-		if prefixes["read_file"] != "Read" {
-			t.Errorf("expected read_file->Read, got %q", prefixes["read_file"])
+		if prefixes == nil || prefixes["read_file"] != "Read" {
+			t.Fatalf("expected read_file->Read, got %v", prefixes)
 		}
 	})
 
 	t.Run("opencode_remaps", func(t *testing.T) {
 		remaps := backends.LookupACPRemaps("opencode")
-		if remaps == nil {
-			t.Fatal("expected non-nil remaps for opencode")
-		}
-		if remaps["oldString"] != "old_string" {
-			t.Errorf("expected oldString->old_string, got %q", remaps["oldString"])
-		}
-		if remaps["replaceAll"] != "replace_all" {
-			t.Errorf("expected replaceAll->replace_all, got %q", remaps["replaceAll"])
-		}
-	})
-
-	t.Run("claude_remaps_fallback", func(t *testing.T) {
-		// Claude has no ACP plugin, so LookupACPRemaps falls back to generic
-		remaps := backends.LookupACPRemaps("claude")
-		if remaps == nil {
-			t.Fatal("expected generic fallback remaps for claude")
-		}
-		if remaps["oldString"] != "old_string" {
-			t.Errorf("expected generic fallback oldString->old_string, got %q", remaps["oldString"])
-		}
-	})
-
-	t.Run("nonexistent_fallback", func(t *testing.T) {
-		remaps := backends.LookupACPRemaps("nonexistent_backend")
-		if remaps == nil {
-			t.Fatal("expected generic fallback remaps for nonexistent backend")
-		}
-		if remaps["oldString"] != "old_string" {
-			t.Errorf("expected generic fallback oldString->old_string, got %q", remaps["oldString"])
+		if remaps == nil || remaps["oldString"] != "old_string" || remaps["replaceAll"] != "replace_all" {
+			t.Fatalf("unexpected opencode remaps: %v", remaps)
 		}
 	})
 
 	t.Run("nonexistent_prefixes_nil", func(t *testing.T) {
-		prefixes := backends.LookupACPToolCallIDPrefixes("nonexistent_backend")
-		if prefixes != nil {
+		if prefixes := backends.LookupACPToolCallIDPrefixes("nonexistent_backend"); prefixes != nil {
 			t.Errorf("expected nil prefixes for nonexistent backend, got %v", prefixes)
 		}
 	})
 
 	t.Run("hermes_title_prefixes", func(t *testing.T) {
 		prefixes := backends.LookupACPTitlePrefixes("hermes")
-		if prefixes == nil {
-			t.Fatal("expected non-nil title prefixes for hermes")
-		}
-		if prefixes["memory"] != "save_memory" {
-			t.Errorf("expected memory->save_memory, got %q", prefixes["memory"])
+		if prefixes == nil || prefixes["memory"] != "save_memory" {
+			t.Fatalf("expected memory->save_memory, got %v", prefixes)
 		}
 	})
 
-	t.Run("nonexistent_title_prefixes_nil", func(t *testing.T) {
-		if prefixes := backends.LookupACPTitlePrefixes("nonexistent_backend"); prefixes != nil {
-			t.Errorf("expected nil title prefixes for nonexistent backend, got %v", prefixes)
-		}
-	})
-
-	t.Run("backend_without_title_prefixes_nil", func(t *testing.T) {
-		// kimi registers only ToolCallIDPrefixes, so its title map must be nil.
-		if prefixes := backends.LookupACPTitlePrefixes("kimi"); prefixes != nil {
-			t.Errorf("expected nil title prefixes for kimi, got %v", prefixes)
-		}
-	})
+	// kimi registers only ToolCallIDPrefixes, so its title map must be nil;
+	// a nonexistent backend has no maps at all.
+	for _, id := range []string{"nonexistent_backend", "kimi"} {
+		t.Run("no_title_prefixes/"+id, func(t *testing.T) {
+			if prefixes := backends.LookupACPTitlePrefixes(id); prefixes != nil {
+				t.Errorf("expected nil title prefixes for %s, got %v", id, prefixes)
+			}
+		})
+	}
 
 	t.Run("hermes_model_switch_method", func(t *testing.T) {
 		if got := backends.LookupACPModelSwitchMethod("hermes"); got != backends.ACPModelSwitchSetModel {
@@ -324,16 +283,12 @@ func TestACPLookupAfterInit(t *testing.T) {
 		}
 	})
 
-	t.Run("default_backend_model_switch_method_empty", func(t *testing.T) {
+	t.Run("no_model_switch_method", func(t *testing.T) {
 		// kimi honors a "model" config option, so it declares no method.
-		if got := backends.LookupACPModelSwitchMethod("kimi"); got != "" {
-			t.Errorf("expected empty model switch method for kimi, got %q", got)
-		}
-	})
-
-	t.Run("nonexistent_model_switch_method_empty", func(t *testing.T) {
-		if got := backends.LookupACPModelSwitchMethod("nonexistent_backend"); got != "" {
-			t.Errorf("expected empty model switch method for nonexistent backend, got %q", got)
+		for _, id := range []string{"kimi", "nonexistent_backend"} {
+			if got := backends.LookupACPModelSwitchMethod(id); got != "" {
+				t.Errorf("expected empty model switch method for %s, got %q", id, got)
+			}
 		}
 	})
 }

@@ -102,8 +102,11 @@ vi.mock('@/composables/useDialog', () => ({
   useDialog: () => ({ confirm: mockDialogConfirm }),
 }))
 
+const { capturedBackHandler } = vi.hoisted(() => ({ capturedBackHandler: { current: null as (() => void) | null } }))
 vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
+  useFeatureBackHandler: vi.fn((_id: string, _enabled: () => boolean, handler: () => void) => {
+    capturedBackHandler.current = handler
+  }),
   PRIORITY_PAGE: 100,
 }))
 
@@ -192,6 +195,7 @@ beforeEach(() => {
   mockRestarting.value = false
   mockChangedColdFields.value = []
   pendingSettingsCategory.value = null
+  capturedBackHandler.current = null
 })
 
 describe('SettingsPage — mount', () => {
@@ -317,6 +321,47 @@ describe('SettingsPage — header', () => {
     expect(mockNavStack.value).toEqual(['agents', 'agents:copy'])
     // No guard: the source page's unsaved edits are irrelevant to a new agent.
     expect(checkAllGuards).not.toHaveBeenCalled()
+  })
+})
+
+describe('SettingsPage — active toggle and back gesture', () => {
+  it('preserves nav stack when becoming active', async () => {
+    const wrapper = mountPage({ active: false }, { navStack: ['general'], currentCategory: 'general' })
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+    // Refresh on activation must not reset the navigation stack.
+    expect(pushNav).not.toHaveBeenCalled()
+    expect(popNav).not.toHaveBeenCalled()
+    expect(truncateNav).not.toHaveBeenCalled()
+    expect(wrapper.find('.settings-breadcrumb').exists()).toBe(true)
+  })
+
+  it('back gesture pops nav immediately when all guards pass', async () => {
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(popNav).toHaveBeenCalled()
+    expect(mockDialogConfirm).not.toHaveBeenCalled()
+  })
+
+  it('back gesture asks for confirmation when guards fail and cancels on dismiss', async () => {
+    checkAllGuards.mockReturnValueOnce(false)
+    mockDialogConfirm.mockResolvedValueOnce(false)
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalled()
+    expect(popNav).not.toHaveBeenCalled()
+  })
+
+  it('back gesture pops nav when the user confirms discarding edits', async () => {
+    checkAllGuards.mockReturnValueOnce(false)
+    mockDialogConfirm.mockResolvedValueOnce(true)
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalled()
+    expect(popNav).toHaveBeenCalled()
   })
 })
 

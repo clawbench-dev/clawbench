@@ -73,49 +73,6 @@ func TestAddDocumentFromPath_ReportsMissingFileAndMissingCollection(t *testing.T
 	require.Empty(t, docs)
 }
 
-func TestAddDocumentFromReader_RejectsOversizedUpload(t *testing.T) {
-	withTempKB(t)
-	col, err := CreateCollection("库", "", ScopeGlobal, 0)
-	require.NoError(t, err)
-	setMaxFileMB(t, 1)
-
-	big := strings.Repeat("a", (1<<20)+1024)
-	_, err = AddDocumentFromReader(col.ID, "big.txt", strings.NewReader(big))
-	var fe *FileError
-	require.ErrorAs(t, err, &fe)
-	require.Equal(t, ReasonFileTooLarge, fe.Reason)
-	require.ErrorIs(t, err, ErrFileTooLarge)
-
-	// The partial copy must not stay behind: it would be re-indexed on the next
-	// start as a document nobody asked for.
-	entries, readErr := os.ReadDir(filepath.Join(KnowledgeDir(), fmt.Sprint(col.ID)))
-	if readErr == nil {
-		require.Empty(t, entries)
-	}
-}
-
-// failingReader hands out its bytes and then fails, so the "read upload" branch
-// (as opposed to a clean EOF) is exercised: a broken client connection must be
-// an error, not an empty document.
-type failingReader struct{ done bool }
-
-func (r *failingReader) Read(p []byte) (int, error) {
-	if r.done {
-		return 0, fmt.Errorf("connection reset")
-	}
-	r.done = true
-	return copy(p, "partial"), nil
-}
-
-func TestAddDocumentFromReader_ReportsBrokenStream(t *testing.T) {
-	withTempKB(t)
-	col, err := CreateCollection("库", "", ScopeGlobal, 0)
-	require.NoError(t, err)
-
-	_, err = AddDocumentFromReader(col.ID, "broken.txt", &failingReader{})
-	require.ErrorContains(t, err, "read upload")
-}
-
 // TestMoveDocument_RejectsUnknownTargets covers the guards ahead of the move.
 // The happy path and the duplicate case live in store_test.go; what is added
 // here is that an unknown document or library is refused BEFORE the stored

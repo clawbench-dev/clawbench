@@ -521,6 +521,24 @@ describe('SessionDrawer', () => {
 
   // ── Thinking tab content ──
 
+  it('opens on the thinking tab when initialTab="thinking"', async () => {
+    const wrapper = mountDrawer({ initialTab: 'thinking' })
+    await nextTick()
+    expect(wrapper.vm._getActiveTab()).toBe('thinking')
+    const rawState = (wrapper.vm as any).$.devtoolsRawSetupState
+    expect(rawState.thinkingLevels.value.length).toBe(3)
+  })
+
+  it('marks the identity currentModeId as the current mode in the mode tab', async () => {
+    const wrapper = mountDrawer()
+    wrapper.vm._setActiveTab('mode')
+    await nextTick()
+    const rows = wrapper.findAll('.thinking-item')
+    const current = rows.filter(r => r.classes().includes('current'))
+    expect(current).toHaveLength(1)
+    expect(current[0].text()).toContain('Code')
+  })
+
   it('shows thinking effort items on thinking tab', async () => {
     const wrapper = mountDrawer()
     wrapper.vm._setActiveTab('thinking')

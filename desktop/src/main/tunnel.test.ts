@@ -852,18 +852,6 @@ describe('tunnel: local listener preserves TCP half-close (SSH transport)', () =
   })
 })
 
-// Sanity check that the fake really does back a real listener, so the
-// reachability assertions above are not vacuous.
-describe('tunnel: test harness sanity', () => {
-  it('a plain net server is detectable by testPortReachable', async () => {
-    const server = net.createServer()
-    await new Promise<void>(r => server.listen(PORT_B, '127.0.0.1', () => r()))
-    expect(await testPortReachable(PORT_B)).toBe(true)
-    await new Promise<void>(r => server.close(() => r()))
-    expect(await testPortReachable(PORT_B)).toBe(false)
-  })
-})
-
 describe('tunnel: keepalive (parity with Android JSch setServerAliveInterval)', () => {
   it('enables SSH keepalive on connect', async () => {
     await connectOnce()

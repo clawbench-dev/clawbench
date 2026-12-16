@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
 	"clawbench/internal/ws"
@@ -2603,6 +2605,32 @@ func TestEmitSessionEvent_CancelledWithSessionTitle(t *testing.T) {
 
 // --- EmitSessionEvent: DingTalk push path (lines 82-84) ---
 
+// recordingPushDB is a common.PushDB stand-in that records whether the push
+// pipeline actually enumerated subscribers. EmitSessionEvent reaches it only
+// when a backend reports IsStarted()==true and the push mode selects it — a
+// deterministic signal that the service wired the DingTalk/Feishu path.
+type recordingPushDB struct {
+	subscribers []common.SubscriberInfo
+	getCalls    atomic.Int32
+}
+
+func (r *recordingPushDB) MergeConfigSubscribers(_ []string) {}
+func (r *recordingPushDB) GetSubscribers() ([]common.SubscriberInfo, error) {
+	r.getCalls.Add(1)
+	return r.subscribers, nil
+}
+func (r *recordingPushDB) UpsertSubscriber(_, _, _, _ string) error { return nil }
+func (r *recordingPushDB) DeleteSubscriber(_ string) error          { return nil }
+func (r *recordingPushDB) GetLastSessionID(_ string) (string, error) {
+	return "", nil
+}
+func (r *recordingPushDB) SetLastSessionID(_, _ string) error { return nil }
+
+// staticClientChecker lets a test force the push "client online" gate.
+type staticClientChecker struct{ connected bool }
+
+func (c staticClientChecker) HasConnectedClients() bool { return c.connected }
+
 func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 	db := setupChatTestDB(t)
 	cleanup := store.SetDBForTest(db, db)
@@ -2642,7 +2670,19 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 	_ = mgr.Subscribe(nil, &writeMu, "test-client-dt", "")
 	mgr.DisconnectClient("test-client-dt")
 
-	// Set DingTalk manager as started to exercise lines 82-84
+	origMode := model.ConfigInstance.PushMode
+	model.ConfigInstance.PushMode = "dingtalk"
+	t.Cleanup(func() { model.ConfigInstance.PushMode = origMode })
+
+	// A subscriber list is required for FanOut to reach GetSubscribers; an empty
+	// list is enough (the push attempt is observable via getCalls, the failed
+	// HTTP send is not asserted on).
+	sink := &recordingPushDB{}
+	dingtalk.RegisterDBAdapter(sink)
+	t.Cleanup(func() { dingtalk.RegisterDBAdapter(nil) })
+	dingtalk.RegisterClientChecker(staticClientChecker{connected: false})
+
+	// Set DingTalk manager as started
 	origMgr := dingtalk.GetManager()
 	dtMgr := dingtalk.NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s", AgentID: 1})
 	dtMgr.SetStartedForTest(true)
@@ -2652,8 +2692,10 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 		dingtalk.SetManager(origMgr)
 	}()
 
-	// Should not panic — DingTalk code path exercised (IsStarted()=true, PushSessionEvent returns false)
 	EmitSessionEvent("session-dt-1", "completed", true)
+
+	assert.GreaterOrEqual(t, sink.getCalls.Load(), int32(1),
+		"a started DingTalk manager in dingtalk push mode must enumerate subscribers for the completion push")
 }
 
 // --- EmitSessionPushNotification ---
@@ -3314,8 +3356,18 @@ func TestEmitSessionEvent_Completed_FeishuStarted(t *testing.T) {
 	model.ConfigInstance.PushMode = "feishu"
 	defer func() { model.ConfigInstance.PushMode = origPushMode }()
 
-	// Should not panic — Feishu code path exercised
+	// The feishu push path is observable via the DB adapter being asked for
+	// subscribers: it is only reached when a started Feishu manager is active
+	// in feishu push mode.
+	sink := &recordingPushDB{}
+	feishu.RegisterDBAdapter(sink)
+	t.Cleanup(func() { feishu.RegisterDBAdapter(nil) })
+	feishu.RegisterClientChecker(staticClientChecker{connected: false})
+
 	EmitSessionEvent("session-feishu-1", "completed", true)
+
+	assert.GreaterOrEqual(t, sink.getCalls.Load(), int32(1),
+		"a started Feishu manager in feishu push mode must enumerate subscribers for the completion push")
 }
 
 // TestEmitTurnTerminal_BroadcastsDoneAndCompleted pins the three steps every

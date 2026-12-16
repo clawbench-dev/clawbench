@@ -71,101 +71,127 @@ func (r *metricsTestRig) setDemand(count, intervalMs int) {
 // TestMetricsPusher_PrimesSamplerAtStartup pins that the sampler is primed once
 // before the loop: GetResources returns all-zero rates on its first call, and
 // priming is what lets the frontend drop its "fetch twice" workaround.
+//
+// Driven with synctest so the test outcome does not depend on wall-clock
+// sleeps: time only advances when the test advances it, so "exactly one
+// sample after N ticks" is deterministic under any machine load.
 func TestMetricsPusher_PrimesSamplerAtStartup(t *testing.T) {
-	rig := newMetricsTestRig()
-	// No demand at all — the only sample must be the startup prime.
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		// No demand at all — the only sample must be the startup prime.
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait() // let the worker run its startup prime and create the ticker
 
-	time.Sleep(60 * time.Millisecond)
+		// Advance several ticks without demand; the prime must not repeat.
+		time.Sleep(5 * testMetricsTick)
+		synctest.Wait()
 
-	samples, pushes := rig.counts()
-	if samples != 1 {
-		t.Fatalf("expected exactly 1 startup-prime sample, got %d", samples)
-	}
-	if pushes != 0 {
-		t.Fatalf("expected no pushes without demand, got %d", pushes)
-	}
+		samples, pushes := rig.counts()
+		if samples != 1 {
+			t.Fatalf("expected exactly 1 startup-prime sample, got %d", samples)
+		}
+		if pushes != 0 {
+			t.Fatalf("expected no pushes without demand, got %d", pushes)
+		}
+	})
 }
 
 // TestMetricsPusher_NoDemandNoSampling is the cost-control guarantee: with no
 // declared watchers the worker must not touch the sampler.
 func TestMetricsPusher_NoDemandNoSampling(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait() // let the prime happen
 
-	time.Sleep(30 * time.Millisecond) // let the prime happen
-	rig.mu.Lock()
-	before := rig.sampleCalls
-	rig.mu.Unlock()
+		rig.mu.Lock()
+		before := rig.sampleCalls
+		rig.mu.Unlock()
 
-	time.Sleep(100 * time.Millisecond)
+		time.Sleep(10 * testMetricsTick)
+		synctest.Wait()
 
-	samples, pushes := rig.counts()
-	if samples != before {
-		t.Fatalf("sampler ran with no demand: %d -> %d", before, samples)
-	}
-	if pushes != 0 {
-		t.Fatalf("expected no pushes without demand, got %d", pushes)
-	}
+		samples, pushes := rig.counts()
+		if samples != before {
+			t.Fatalf("sampler ran with no demand: %d -> %d", before, samples)
+		}
+		if pushes != 0 {
+			t.Fatalf("expected no pushes without demand, got %d", pushes)
+		}
+	})
 }
 
 // TestMetricsPusher_PushesAtRequestedRate verifies a fast declared rate is
 // honored on a faster tick.
 func TestMetricsPusher_PushesAtRequestedRate(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.setDemand(1, 20)
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.setDemand(1, 20)
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait()
 
-	time.Sleep(150 * time.Millisecond)
+		time.Sleep(15 * testMetricsTick)
+		synctest.Wait()
 
-	_, pushes := rig.counts()
-	if pushes < 3 {
-		t.Fatalf("expected several pushes at a 20ms rate over 150ms, got %d", pushes)
-	}
+		_, pushes := rig.counts()
+		if pushes < 3 {
+			t.Fatalf("expected several pushes at a 20ms rate over 150ms, got %d", pushes)
+		}
+	})
 }
 
 // TestMetricsPusher_HonorsSlowerInterval verifies a slower declared rate is not
 // over-served just because the tick is faster.
 func TestMetricsPusher_HonorsSlowerInterval(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.setDemand(1, 100)
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.setDemand(1, 100)
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait()
 
-	time.Sleep(250 * time.Millisecond)
+		time.Sleep(25 * testMetricsTick)
+		synctest.Wait()
 
-	_, pushes := rig.counts()
-	// ~2 pushes fit in 250ms at a 100ms interval; a broken implementation that
-	// ignored the interval would emit ~25.
-	if pushes < 1 || pushes > 4 {
-		t.Fatalf("expected ~2 pushes at a 100ms rate over 250ms, got %d", pushes)
-	}
+		_, pushes := rig.counts()
+		// ~2 pushes fit in 250ms at a 100ms interval; a broken implementation that
+		// ignored the interval would emit ~25.
+		if pushes < 1 || pushes > 4 {
+			t.Fatalf("expected ~2 pushes at a 100ms rate over 250ms, got %d", pushes)
+		}
+	})
 }
 
 // TestMetricsPusher_StopsWhenDemandDrops verifies sampling halts once the last
 // watcher leaves.
 func TestMetricsPusher_StopsWhenDemandDrops(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.setDemand(1, 10)
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.setDemand(1, 10)
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait()
 
-	time.Sleep(60 * time.Millisecond)
-	rig.setDemand(0, 0)
-	time.Sleep(30 * time.Millisecond) // let the drop be observed
+		time.Sleep(6 * testMetricsTick)
+		synctest.Wait()
+		rig.setDemand(0, 0)
+		time.Sleep(3 * testMetricsTick) // let the drop be observed
+		synctest.Wait()
 
-	rig.mu.Lock()
-	before := rig.sampleCalls
-	rig.mu.Unlock()
+		rig.mu.Lock()
+		before := rig.sampleCalls
+		rig.mu.Unlock()
 
-	time.Sleep(80 * time.Millisecond)
+		time.Sleep(8 * testMetricsTick)
+		synctest.Wait()
 
-	if samples, _ := rig.counts(); samples != before {
-		t.Fatalf("sampler kept running after demand dropped: %d -> %d", before, samples)
-	}
+		if samples, _ := rig.counts(); samples != before {
+			t.Fatalf("sampler kept running after demand dropped: %d -> %d", before, samples)
+		}
+	})
 }
 
 // TestMetricsPusher_ResumesImmediatelyOnNewDemand verifies that after a period
@@ -205,41 +231,51 @@ func TestMetricsPusher_ResumesImmediatelyOnNewDemand(t *testing.T) {
 // TestMetricsPusher_SampleErrorIsNotFatal verifies a failing sample does not
 // stop the loop.
 func TestMetricsPusher_SampleErrorIsNotFatal(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.sampleErr = errors.New("all resource samplers failed")
-	rig.setDemand(1, 10)
-	rig.pusher.Start()
-	defer rig.pusher.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.sampleErr = errors.New("all resource samplers failed")
+		rig.setDemand(1, 10)
+		rig.pusher.Start()
+		defer rig.pusher.Stop()
+		synctest.Wait()
 
-	time.Sleep(100 * time.Millisecond)
+		time.Sleep(10 * testMetricsTick)
+		synctest.Wait()
 
-	if samples, pushes := rig.counts(); samples < 3 {
-		t.Fatalf("expected the loop to keep sampling after errors, got %d samples", samples)
-	} else if pushes != 0 {
-		t.Fatalf("expected no pushes while sampling fails, got %d", pushes)
-	}
+		if samples, pushes := rig.counts(); samples < 3 {
+			t.Fatalf("expected the loop to keep sampling after errors, got %d samples", samples)
+		} else if pushes != 0 {
+			t.Fatalf("expected no pushes while sampling fails, got %d", pushes)
+		}
+	})
 }
 
 // TestMetricsPusher_StartStop_IdempotentAndRestartable mirrors the QueueReaper
 // lifecycle tests: repeated Start/Stop must not panic, and a restart must work.
 func TestMetricsPusher_StartStop_IdempotentAndRestartable(t *testing.T) {
-	rig := newMetricsTestRig()
-	rig.setDemand(1, 10)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newMetricsTestRig()
+		rig.setDemand(1, 10)
 
-	rig.pusher.Start()
-	rig.pusher.Start() // idempotent
-	time.Sleep(40 * time.Millisecond)
-	rig.pusher.Stop()
-	rig.pusher.Stop() // idempotent
+		rig.pusher.Start()
+		rig.pusher.Start() // idempotent
+		synctest.Wait()
+		time.Sleep(4 * testMetricsTick)
+		synctest.Wait()
+		rig.pusher.Stop()
+		rig.pusher.Stop() // idempotent
 
-	// Restart must not close an already-closed channel.
-	rig.pusher.Start()
-	time.Sleep(40 * time.Millisecond)
-	rig.pusher.Stop()
+		// Restart must not close an already-closed channel.
+		rig.pusher.Start()
+		synctest.Wait()
+		time.Sleep(4 * testMetricsTick)
+		synctest.Wait()
+		rig.pusher.Stop()
 
-	if _, pushes := rig.counts(); pushes == 0 {
-		t.Fatal("expected pushes across the restart")
-	}
+		if _, pushes := rig.counts(); pushes == 0 {
+			t.Fatal("expected pushes across the restart")
+		}
+	})
 }
 
 // TestStopMetricsPusher_SafeWhenNeverStarted verifies the shutdown defer is safe

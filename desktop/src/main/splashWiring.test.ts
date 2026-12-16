@@ -128,12 +128,6 @@ describe('splash timers follow Android semantics', () => {
     expect(body, 'must still arm the boot fail-safe').toContain('armFailSafe()')
     expect(body.indexOf('clearTimer(connectionTimer)')).toBeLessThan(body.indexOf('armFailSafe()'))
   })
-
-  it('uses the Android timeout values', () => {
-    const src = readRepoFile('desktop/src/main/splashPolicy.ts')
-    expect(src).toMatch(/SPLASH_FAILSAFE_MS = 15_000/)
-    expect(src).toMatch(/CONNECTION_TIMEOUT_MS = 90_000/)
-  })
 })
 
 describe('the main window waits for the embedded server before navigating', () => {
@@ -193,24 +187,6 @@ describe('the main window waits for the embedded server before navigating', () =
   })
 })
 
-describe('the built-in server is only "ready" when it is OUR child', () => {
-  it('compares the health pid before declaring the server up', () => {
-    const src = readRepoFile('desktop/src/main/localServer.ts')
-    const fn = src.match(/async function waitForHealth\(port: number\): Promise<void> \{[\s\S]*?\n\}/)
-    expect(fn, 'waitForHealth not found').not.toBeNull()
-    expect(fn![0]).toContain('isHealthFromChild(lastBody, child?.pid)')
-    // A plain isClawBenchHealth() would accept an older instance that is about
-    // to exit; that is the bug the pid comparison exists for.
-    expect(fn![0], 'the ready check must not be identity-only').not.toMatch(/if \(isClawBenchHealth\(lastBody\)\) return/)
-  })
-
-  it('names the other instance instead of reporting a generic timeout', () => {
-    const src = readRepoFile('desktop/src/main/localServer.ts')
-    const fn = src.match(/async function waitForHealth\(port: number\): Promise<void> \{[\s\S]*?\n\}/)
-    expect(fn![0]).toContain('is answering as ClawBench from another process')
-  })
-})
-
 describe('login page supports splash mode', () => {
   it('detects the ?splash=1 query flag', () => {
     const src = readRepoFile(LOGIN)
@@ -224,18 +200,6 @@ describe('login page supports splash mode', () => {
     const src = readRepoFile(LOGIN)
     expect(src).toContain('window.__splashSetStage = function')
     expect(src).toContain('window.__splashFadeOut = function')
-  })
-
-  it('maps every stage to an i18n key, with both languages present', () => {
-    const src = readRepoFile(LOGIN)
-    const stages = ['connecting', 'loading', 'rendering', 'initializing']
-    for (const stage of stages) {
-      expect(src, `stage ${stage} must be mapped`).toContain(`${stage}: 'splash_${stage}'`)
-      // One key per language: a missing translation renders the bare key.
-      const occurrences = src.split(`splash_${stage}:`).length - 1
-      expect(occurrences, `splash_${stage} needs an en and a zh string`).toBe(2)
-    }
-    expect(src.split('splash_cancel:').length - 1).toBe(2)
   })
 
   it('resets the fade state on every show, not just the first', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import QuoteQuestionBar from '../QuoteQuestionBar.vue'
 import { useVisualViewportInset } from '@/composables/useVisualViewportInset'
 
@@ -66,10 +67,14 @@ function installVisualViewport(next?: Partial<typeof vvState>) {
 
 const QUOTE = { text: 'build failed on main', filePath: 'acme/widgets#7', language: 'issue', startLine: 0, endLine: 0 }
 
+const liveWrappers: ReturnType<typeof mount>[] = []
+
 function mountBar(props: Record<string, unknown> = {}) {
-  return mount(QuoteQuestionBar, {
+  const wrapper = mount(QuoteQuestionBar, {
     props: { visible: true, quoteData: null, composerMode: false, ...props },
   })
+  liveWrappers.push(wrapper)
+  return wrapper
 }
 
 beforeEach(() => {
@@ -82,6 +87,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const w of liveWrappers.splice(0)) {
+    try { w.unmount() } catch { /* already unmounted */ }
+  }
   const { uninstall, bottomInset } = useVisualViewportInset()
   uninstall()
   // The composable is a module singleton; leaving a value set would leak into
@@ -806,5 +814,119 @@ describe('QuoteQuestionBar — hold to send to another conversation', () => {
 
     expect(wrapper.emitted('add')).toHaveLength(1)
     expect(wrapper.emitted('add')[0][1]).toEqual({ pickTarget: false })
+  })
+})
+
+describe('QuoteQuestionBar — auto-expand / selection-loss / keyboard guards', () => {
+  it('pins on pointerdown so selection loss on click does not hide the bar', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    await flushPromises()
+    await wrapper.find('.quote-bar-toolbar').trigger('pointerdown')
+    expect(wrapper.emitted('pin')).toBeTruthy()
+  })
+
+  it('stays collapsed (no auto-expand, no pin) when the bar becomes visible', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE, visible: false })
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+    expect((wrapper.vm as any).expanded).toBe(false)
+    expect(wrapper.emitted('pin')).toBeFalsy()
+    expect(wrapper.find('.quote-bar-toolbar').exists()).toBe(true)
+    expect(wrapper.find('.qq-textarea').exists()).toBe(false)
+  })
+
+  it('does not focus the input while collapsed', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    await flushPromises()
+    expect((wrapper.vm as any).expanded).toBe(false)
+    expect(document.activeElement?.classList.contains('qq-textarea')).toBe(false)
+  })
+
+  it('emits close on Escape only while visible', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(wrapper.emitted('close')).toBeTruthy()
+
+    const hidden = mountBar({ quoteData: QUOTE, visible: false })
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(hidden.emitted('close')).toBeFalsy()
+  })
+
+  it('does not emit close on other keys', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }))
+    expect(wrapper.emitted('close')).toBeFalsy()
+  })
+
+  it('expands the collapsed bar on Enter while focus is on the page body', async () => {
+    // A previous test may have left a bar listening on `document`; unmount it
+    // so the key event under test is handled by THIS wrapper's bar.
+    for (const w of liveWrappers.splice(0)) {
+      try { w.unmount() } catch { /* already unmounted */ }
+    }
+    const wrapper = mountBar({ quoteData: QUOTE })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.expanded).toBe(false)
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(vm.expanded).toBe(true)
+  })
+
+  it('ignores Enter while focus is in an editable field', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const vm = wrapper.vm as any
+    const ta = document.createElement('textarea')
+    document.body.appendChild(ta)
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(vm.expanded).toBe(false)
+    ta.remove()
+  })
+
+  it('expands on Enter from a READ-ONLY contenteditable region (CodeMirror browse)', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const vm = wrapper.vm as any
+    await nextTick()
+    const cm = document.createElement('div')
+    cm.className = 'cm-content'
+    cm.setAttribute('contenteditable', 'true')
+    cm.setAttribute('aria-readonly', 'true')
+    Object.defineProperty(cm, 'isContentEditable', { value: true })
+    const line = document.createElement('div')
+    line.className = 'cm-line'
+    Object.defineProperty(line, 'isContentEditable', { value: true })
+    cm.appendChild(line)
+    document.body.appendChild(cm)
+    try {
+      line.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      expect(vm.expanded).toBe(true)
+    } finally {
+      cm.remove()
+    }
+  })
+
+  it('still ignores Enter in a genuinely editable contenteditable field', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const vm = wrapper.vm as any
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true')
+    Object.defineProperty(editable, 'isContentEditable', { value: true })
+    document.body.appendChild(editable)
+    editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(vm.expanded).toBe(false)
+    editable.remove()
+  })
+
+  it('does not re-expand (or send) on Enter once already expanded', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const vm = wrapper.vm as any
+    await vm.expand()
+    await flushPromises()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(vm.expanded).toBe(true)
+    expect(wrapper.emitted('send')).toBeFalsy()
   })
 })

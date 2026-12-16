@@ -15,44 +15,56 @@ import (
 )
 
 func TestGetFS_EmbedFallback(t *testing.T) {
-	// In test environment, the disk build dir likely doesn't exist at CWD,
-	// so GetFS should return the embedded distFS.
-	fsys := GetFS()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
 
-	// If the embedded dist/ directory is empty (no frontend build),
-	// we can still verify it returns a valid fs.FS.
+	// No disk build dir in CWD — GetFS must fall back to the embedded FS,
+	// which is exactly what EmbeddedFS() returns.
+	fsys := GetFS()
 	if fsys == nil {
 		t.Fatal("GetFS() returned nil")
 	}
+	assert.False(t, DiskDirExists(), "empty CWD must not report a disk build dir")
 
-	// Verify it's the embed FS by checking that it's not os.DirFS
-	// (os.DirFS(DiskDirName) would fail if the dir doesn't exist)
-	if _, err := os.Stat(DiskDirName); err != nil {
-		// No disk build dir — must be using embed
-		_, err := fs.Stat(fsys, "index.html")
-		if err != nil {
-			// Empty embed (no build) — expected in test env
-			t.Log("GetFS() returns embed FS with no index.html (empty embed, expected in test env)")
-		} else {
-			t.Log("GetFS() returns embed FS with index.html")
-		}
+	emb := EmbeddedFS()
+	for _, name := range []string{".", "index.html"} {
+		_, gotErr := fs.Stat(fsys, name)
+		_, wantErr := fs.Stat(emb, name)
+		assert.Equal(t, wantErr == nil, gotErr == nil, "GetFS() must mirror EmbeddedFS() for %q", name)
 	}
 }
 
 func TestDiskDirExists(t *testing.T) {
-	result := DiskDirExists()
-	// In test environment, the disk build dir typically doesn't exist at CWD
-	if result {
-		// dir exists — verify it's actually a directory
-		fi, err := os.Stat(DiskDirName)
-		if err != nil {
-			t.Fatalf("DiskDirExists() = true but os.Stat failed: %v", err)
-		}
-		if !fi.IsDir() {
-			t.Fatal("DiskDirExists() = true but the disk dir is not a directory")
-		}
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
-	// If false, that's expected in test environment
+	defer func() { _ = os.Chdir(origDir) }()
+
+	// Missing in CWD → false; not a directory in CWD → still false.
+	tmpDir := t.TempDir()
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatal(err)
+	}
+	assert.False(t, DiskDirExists())
+
+	if err := os.WriteFile(filepath.Join(tmpDir, DiskDirName), []byte("not a dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assert.False(t, DiskDirExists(), "a regular file with the dir name must not count")
+	_ = os.Remove(filepath.Join(tmpDir, DiskDirName))
+
+	// An actual directory → true.
+	if err := os.Mkdir(filepath.Join(tmpDir, DiskDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assert.True(t, DiskDirExists())
 }
 
 func TestServeFileFromFS_NotFound(t *testing.T) {

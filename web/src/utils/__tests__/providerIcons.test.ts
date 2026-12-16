@@ -162,15 +162,19 @@ describe('providerIcons', () => {
         })
 
         // Unknown / edge cases
-        it('returns null for unknown models', () => {
+        it('returns null for unknown models and prefixes without an icon', () => {
             expect(getModelProvider('some-custom-model')).toBeNull()
             expect(getModelProvider('')).toBeNull()
+            expect(getModelProvider('unknown-provider/unknown-model')).toBeNull()
         })
 
         it('is case-insensitive', () => {
             expect(getModelProvider('CLAUDE-SONNET-4-6')).toBe('claude')
             expect(getModelProvider('GPT-4O')).toBe('openai')
             expect(getModelProvider('DeepSeek-Chat')).toBe('deepseek')
+            expect(getModelProvider('Azure/GPT-4o')).toBe('openai')
+            expect(getModelProvider('Anthropic/Claude-3-Opus')).toBe('claude')
+            expect(getModelProvider('bedrock/claude-3-opus')).toBe('claude')
         })
     })
 

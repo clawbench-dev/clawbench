@@ -393,10 +393,12 @@ vi.mock('@/composables/useDialog.ts', () => ({
 }))
 
 // Mock useChatKeyboard
+const mockKeyboardActivate = vi.fn()
+const mockKeyboardDeactivate = vi.fn()
 vi.mock('@/composables/useChatKeyboard', () => ({
   useChatKeyboard: () => ({
-    activate: vi.fn(),
-    debounceDeactivate: vi.fn(),
+    activate: mockKeyboardActivate,
+    debounceDeactivate: mockKeyboardDeactivate,
   }),
 }))
 
@@ -953,6 +955,62 @@ describe('ChatInputBar', () => {
   it('exposes injectToInput method', () => {
     const wrapper = mountBar()
     expect(typeof wrapper.vm.injectToInput).toBe('function')
+  })
+
+  it('prefillInput replaces existing content with the restored text', async () => {
+    const wrapper = mountBar()
+    wrapper.vm.injectToInput('stale draft')
+    await wrapper.vm.$nextTick()
+    wrapper.vm.prefillInput('editable question')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.inputText).toBe('editable question')
+  })
+
+  it('prefillInput fills an empty input and clears it when the text is empty', async () => {
+    const wrapper = mountBar()
+    wrapper.vm.prefillInput('editable question')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.inputText).toBe('editable question')
+    wrapper.vm.prefillInput('')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.inputText).toBe('')
+  })
+
+  it('renders multiple staged quote chips in order', async () => {
+    const wrapper = mountBar({
+      quotes: [
+        { id: 'q1', text: 'one', filePath: '/a.ts', language: 'ts', startLine: 1, endLine: 2, note: '' },
+        { id: 'q2', text: 'two', filePath: '/b.ts', language: 'ts', startLine: 8, endLine: 8, note: 'check this' },
+      ],
+    })
+    await nextTick()
+
+    const chips = wrapper.findAll('.attachment-quote')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].text()).toContain('a.ts:1-2')
+    expect(chips[1].text()).toContain('b.ts:8')
+    expect(chips[1].attributes('title')).toBe('check this')
+  })
+
+  it('removes and navigates a specific staged quote', async () => {
+    const quote = { id: 'q2', text: 'two', filePath: '/b.ts', language: 'ts', startLine: 8, endLine: 8, note: '' }
+    const wrapper = mountBar({ quotes: [quote] })
+    await nextTick()
+
+    await wrapper.find('.attachment-quote').trigger('click')
+    await wrapper.find('.attachment-close-btn').trigger('click')
+
+    expect(wrapper.emitted('quote-click')![0]).toEqual([quote])
+    expect(wrapper.emitted('remove-quote')![0]).toEqual(['q2'])
+  })
+
+  it('sends staged quotes without requiring input text', async () => {
+    const wrapper = mountBar({
+      quotes: [{ id: 'q1', text: 'one', filePath: '/a.ts', language: 'ts', startLine: 1, endLine: 1, note: '' }],
+    })
+    expect(wrapper.vm.hasInputContent).toBeTruthy()
+    await wrapper.find('.chat-send-btn').trigger('click')
+    expect(wrapper.emitted('send')![0]).toEqual([''])
   })
 
   it('clearInput resets inputText', async () => {
@@ -1877,13 +1935,20 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.session-info-model-warn').exists()).toBe(false)
   })
 
-  it('textarea focus and blur events', async () => {
+  it('focus switches the placeholder to the plain hint and activates the keyboard; blur restores the rotating hints', async () => {
     const wrapper = mountBar()
     const textarea = wrapper.find('.chat-textarea')
+    expect(textarea.attributes('placeholder')).not.toBe('Type a message...')
+
+    mockKeyboardActivate.mockClear()
+    mockKeyboardDeactivate.mockClear()
     await textarea.trigger('focus')
+    expect(mockKeyboardActivate).toHaveBeenCalledTimes(1)
+    expect(textarea.attributes('placeholder')).toBe('Type a message...')
+
     await textarea.trigger('blur')
-    // No assertion needed — just covering the event handlers
-    expect(true).toBe(true)
+    expect(mockKeyboardDeactivate).toHaveBeenCalledTimes(1)
+    expect(textarea.attributes('placeholder')).not.toBe('Type a message...')
   })
 
   it('user-msg-index button emits open-user-msg-index', async () => {
@@ -1906,17 +1971,15 @@ describe('ChatInputBar', () => {
     expect(wrapper.emitted('open-session-search')).toBeTruthy()
   })
 
-  it('exposes deleteDraft method', async () => {
+  it('exposes deleteDraft method that clears the persisted draft for the session', async () => {
     const wrapper = mountBar({ currentSessionId: 'sess-1' })
     // Write a draft by setting inputText and switching session
     wrapper.vm.inputText = 'my draft'
     await wrapper.vm.$nextTick()
-    // deleteDraft is exposed
-    expect(typeof wrapper.vm.deleteDraft).toBe('function')
+    wrapper.vm.saveDraft()
+    expect(wrapper.vm.hasDraft('sess-1')).toBe(true)
     wrapper.vm.deleteDraft('sess-1')
-    // Verify the draft is deleted by checking inputText after switching back
-    // (draftCache is internal, so we just verify no crash)
-    expect(true).toBe(true)
+    expect(wrapper.vm.hasDraft('sess-1')).toBe(false)
   })
 
   it('toggleAttachMenu calls drawer toggle', async () => {
@@ -2044,14 +2107,13 @@ describe('ChatInputBar', () => {
 
   it('opening quick menu closes other menus (mutual exclusion)', async () => {
     const wrapper = mountBar()
+    mockDrawerClose.mockClear()
     // The send button with empty input opens the quick menu
-    // Click the send button (empty input → toggleQuickMenu)
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    // The quick menu watcher (line 776) should close other menus
-    // We can't directly verify internal refs, but the watcher code is executed
-    // Just verify no crash and the menu opens
-    expect(true).toBe(true)
+    expect(wrapper.vm.showQuickMenu).toBe(true)
+    // Opening it closes the attach / settings drawers (one popup at a time).
+    expect(mockDrawerClose).toHaveBeenCalled()
   })
 
   it('command menu shows the /btw built-in when input starts with /', async () => {
@@ -3314,17 +3376,15 @@ describe('ChatInputBar', () => {
     }
   })
 
-  it('quick menu opening triggers menu exclusion watcher', async () => {
+  it('clicking send again with empty input toggles the quick menu closed', async () => {
     const wrapper = mountBar()
-    // First open the quick menu by clicking send with empty input
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    // The showQuickMenu watcher (line 776) should have called attachDrawer.close()
-    // and settingsDrawer.close()
-    // Now close it by clicking send again
+    expect(wrapper.vm.showQuickMenu).toBe(true)
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    expect(true).toBe(true)
+    expect(wrapper.vm.showQuickMenu).toBe(false)
+    expect(wrapper.emitted('send')).toBeFalsy()
   })
 
   describe('session info bar (group gating)', () => {

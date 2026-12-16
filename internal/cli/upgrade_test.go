@@ -153,16 +153,10 @@ func TestRunUpgradeReplaceCommand_BothRequiredMissing(t *testing.T) {
 
 // ---------- killProcessForce tests ----------
 
-func TestKillProcessForce_DeadPID(t *testing.T) {
-	// Killing a non-existent PID should not panic or return an error
-	// (the function ignores the error from syscall.Kill)
+// Killing a non-existent PID must be a silent no-op (the error from the kill
+// syscall is deliberately ignored).
+func TestKillProcessForce_DeadPIDIsSilentlyIgnored(t *testing.T) {
 	killProcessForce(999999999)
-}
-
-func TestKillProcessForce_CurrentProcess(t *testing.T) {
-	// Sending SIGKILL to ourselves would be fatal, so just verify
-	// the function exists and is callable. We test with a dead PID only.
-	killProcessForce(999999998)
 }
 
 // ---------- RunUpgradeReplaceCommand: --tmp-dir parsing ----------

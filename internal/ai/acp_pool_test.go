@@ -407,57 +407,63 @@ func TestACPConn_GetSetCachedPlanState(t *testing.T) {
 // --- configKilledConnectionError ---
 
 func TestConfigKilledConnectionError_Value(t *testing.T) {
-	err := errConfigKilledConnection("model", "gpt-4")
-	var cerr *configKilledConnectionError
-	assert.ErrorAs(t, err, &cerr)
-	assert.Equal(t, "model", cerr.ConfigID())
-	assert.Equal(t, "gpt-4", cerr.Value())
-	assert.Contains(t, cerr.Error(), "model")
-	assert.Contains(t, cerr.Error(), "gpt-4")
-}
-
-func TestConfigKilledConnectionError_EmptyValue(t *testing.T) {
-	err := errConfigKilledConnection("mode", "")
-	var cerr *configKilledConnectionError
-	assert.ErrorAs(t, err, &cerr)
-	assert.Equal(t, "mode", cerr.ConfigID())
-	assert.Equal(t, "", cerr.Value())
-	assert.NotContains(t, cerr.Error(), "value=")
-}
-
-func TestConfigKilledConnectionError_Diagnostics(t *testing.T) {
-	err := &configKilledConnectionError{
-		configID: "thinkingEffort",
-		value:    "high",
-		diag:     crashDiagnostics{ExitCode: 1, StderrTail: "panic"},
+	cases := []struct {
+		name           string
+		configID       string
+		value          string
+		diag           crashDiagnostics
+		wantContains   []string
+		wantNotContain []string
+	}{
+		{
+			name: "value", configID: "model", value: "gpt-4",
+			wantContains: []string{"model", "gpt-4"},
+		},
+		{
+			name: "empty_value_has_no_value_field", configID: "mode", value: "",
+			wantNotContain: []string{"value="},
+		},
+		{
+			name: "diagnostics", configID: "thinkingEffort", value: "high",
+			diag:         crashDiagnostics{ExitCode: 1, StderrTail: "panic"},
+			wantContains: []string{"thinkingEffort", "high", "exit_code=1", "panic"},
+		},
 	}
-	errMsg := err.Error()
-	assert.Contains(t, errMsg, "thinkingEffort")
-	assert.Contains(t, errMsg, "high")
-	assert.Contains(t, errMsg, "exit_code=1")
-	assert.Contains(t, errMsg, "panic")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &configKilledConnectionError{configID: tc.configID, value: tc.value, diag: tc.diag}
+			var cerr *configKilledConnectionError
+			assert.ErrorAs(t, err, &cerr)
+			assert.Equal(t, tc.configID, cerr.ConfigID())
+			assert.Equal(t, tc.value, cerr.Value())
+			for _, want := range tc.wantContains {
+				assert.Contains(t, cerr.Error(), want)
+			}
+			for _, unwanted := range tc.wantNotContain {
+				assert.NotContains(t, cerr.Error(), unwanted)
+			}
+		})
+	}
 }
 
 // --- crashDiagnostics.String ---
 
-func TestCrashDiagnostics_String_Empty(t *testing.T) {
-	d := crashDiagnostics{}
-	assert.Equal(t, "", d.String())
-}
-
-func TestCrashDiagnostics_String_ExitCodeOnly(t *testing.T) {
-	d := crashDiagnostics{ExitCode: 137}
-	assert.Equal(t, " (exit_code=137 (SIGKILL (possible OOM killer)))", d.String())
-}
-
-func TestCrashDiagnostics_String_StderrOnly(t *testing.T) {
-	d := crashDiagnostics{StderrTail: "segfault"}
-	assert.Equal(t, " (stderr: segfault)", d.String())
-}
-
-func TestCrashDiagnostics_String_Both(t *testing.T) {
-	d := crashDiagnostics{ExitCode: 1, StderrTail: "out of memory"}
-	assert.Equal(t, " (exit_code=1 (general error), stderr: out of memory)", d.String())
+func TestCrashDiagnostics_String(t *testing.T) {
+	cases := []struct {
+		name string
+		d    crashDiagnostics
+		want string
+	}{
+		{"empty", crashDiagnostics{}, ""},
+		{"exit_code_only", crashDiagnostics{ExitCode: 137}, " (exit_code=137 (SIGKILL (possible OOM killer)))"},
+		{"stderr_only", crashDiagnostics{StderrTail: "segfault"}, " (stderr: segfault)"},
+		{"both", crashDiagnostics{ExitCode: 1, StderrTail: "out of memory"}, " (exit_code=1 (general error), stderr: out of memory)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.d.String())
+		})
+	}
 }
 
 // --- ACPConn.SetCachedConfigState derives modeState ---

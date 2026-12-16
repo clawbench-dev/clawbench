@@ -69,15 +69,43 @@ describe('TabPanel', () => {
   it('forwards header clicks through the header-click event', async () => {
     wrapper = mountTab('browse', 'browse', 'My Title')
     await nextTick()
-    const onHeaderClick = vi.fn()
-    // TabPanel emits 'header-click' from the header; remount with listener
-    wrapper.unmount()
+    await wrapper.find('.bs-header').trigger('click')
+    expect(wrapper.emitted('header-click')).toHaveLength(1)
+  })
+
+  it('renders the title in the default header and hides the header when noHeader is set', async () => {
+    wrapper = mountTab('browse', 'browse', 'My Title')
+    await nextTick()
+    expect(wrapper.find('.bs-header').text()).toBe('My Title')
+
+    await wrapper.setProps({ noHeader: true })
+    expect(wrapper.find('.bs-header').exists()).toBe(false)
+    expect(wrapper.find('.tab-slot-content').exists()).toBe(true)
+  })
+
+  it('renders a header slot instead of the default title when provided', async () => {
     wrapper = mount(TabPanel, {
-      props: { activeTab: 'browse', tabId: 'browse', title: 'My Title' },
+      props: { activeTab: 'browse', tabId: 'browse', title: 'Ignored' },
+      slots: { default: '<div class="tab-slot-content">content</div>', header: '<span class="custom-header">Custom</span>' },
       attachTo: document.body,
     })
-    wrapper.vm.$emit('header-click')
-    // emit spy: use wrapper.emitted
-    expect(wrapper.emitted('header-click')).toBeTruthy()
+    await nextTick()
+    expect(wrapper.find('.custom-header').exists()).toBe(true)
+    expect(wrapper.find('.bs-header').text()).not.toContain('Ignored')
+  })
+
+  it('renders the footer slot only when provided', async () => {
+    wrapper = mountTab('browse', 'browse', 'T')
+    await nextTick()
+    expect(wrapper.find('.bs-footer').exists()).toBe(false)
+
+    wrapper.unmount()
+    wrapper = mount(TabPanel, {
+      props: { activeTab: 'browse', tabId: 'browse', title: 'T' },
+      slots: { default: '<div>content</div>', footer: '<div class="custom-footer">foot</div>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    expect(wrapper.find('.bs-footer .custom-footer').exists()).toBe(true)
   })
 })

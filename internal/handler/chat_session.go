@@ -2097,6 +2097,11 @@ func writeForkError(w http.ResponseWriter, r *http.Request, err error) {
 		writeLocalizedErrorf(w, r, http.StatusConflict, "GroupMemberLimitReached", map[string]any{jsonMaxCount: service.MaxGroupMembers})
 	case errors.Is(err, service.ErrFreeGroupNeedsTwoMembers):
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+	case strings.Contains(errMsg, "does not belong to project"):
+		// The source session lives in another project: a permission failure,
+		// matching session rewind's ownership gate (403 AccessDenied), not a
+		// server error.
+		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 	case strings.Contains(errMsg, "group member"):
 		// A member row is a hidden connection carrier with no timeline of its
 		// own; it is not a forkable conversation.

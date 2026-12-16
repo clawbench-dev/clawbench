@@ -1294,3 +1294,80 @@ func TestServeGroupHost_ValidatesRequest(t *testing.T) {
 		env.ProjectDir))
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+// TestGroupMutations_OtherProjectIsForbidden pins the project boundary on every
+// group-configuration surface. A request carrying another project's cookie (or
+// a group id belonging to another project) must be rejected with 403 before
+// the service layer runs, and the group must stay untouched — otherwise anyone
+// who knows a group id could rewrite its host, settings, or member list.
+func TestGroupMutations_OtherProjectIsForbidden(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	groupID, hostMemberID, err := service.CreateGroup(env.ProjectDir, "讨论组", "codebuddy", "codebuddy", "Host")
+	require.NoError(t, err)
+	memberID, err := service.AddGroupMember(env.ProjectDir, groupID, "claude", "claude", "A")
+	require.NoError(t, err)
+
+	other := filepath.Join(filepath.Dir(env.ProjectDir), "other-project")
+	require.NoError(t, os.MkdirAll(other, 0o755))
+
+	// Snapshot the state the endpoints must not change.
+	require.False(t, service.GetGroupParallelDefault(groupID))
+	require.Equal(t, hostMemberID, service.GetGroupHostMember(groupID))
+
+	cases := []struct {
+		name string
+		call func(*http.Request) *httptest.ResponseRecorder
+		req  *http.Request
+	}{
+		{
+			name: "settings PATCH",
+			call: func(r *http.Request) *httptest.ResponseRecorder { return callHandlerWithAuth(ServeGroupSettings, r) },
+			req:  newRequest(t, http.MethodPatch, "/api/group/settings", map[string]any{"groupId": groupID, "parallelDefault": true}),
+		},
+		{
+			name: "host change",
+			call: func(r *http.Request) *httptest.ResponseRecorder { return callHandlerWithAuth(ServeGroupHost, r) },
+			req:  newRequest(t, http.MethodPatch, "/api/group/host", map[string]any{"groupId": groupID, "memberId": memberID}),
+		},
+		{
+			name: "members add",
+			call: func(r *http.Request) *httptest.ResponseRecorder { return callHandlerWithAuth(ServeGroupMembers, r) },
+			req:  newRequest(t, http.MethodPost, "/api/group/members", map[string]any{"groupId": groupID, "agentIds": []string{"claude"}}),
+		},
+		{
+			name: "members disable",
+			call: func(r *http.Request) *httptest.ResponseRecorder { return callHandlerWithAuth(ServeGroupMembers, r) },
+			req:  newRequest(t, http.MethodPatch, "/api/group/members", map[string]any{"groupId": groupID, "memberId": memberID, "disabled": true}),
+		},
+		{
+			name: "members remove",
+			call: func(r *http.Request) *httptest.ResponseRecorder { return callHandlerWithAuth(ServeGroupMembers, r) },
+			req:  newRequest(t, http.MethodDelete, "/api/group/members", map[string]any{"groupId": groupID, "memberId": memberID}),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := withProjectCookie(tc.req, other)
+			w := tc.call(req)
+			assertStatus(t, w, http.StatusForbidden)
+		})
+	}
+
+	// Nothing was mutated.
+	assert.False(t, service.GetGroupParallelDefault(groupID), "parallelDefault must not change")
+	assert.Equal(t, hostMemberID, service.GetGroupHostMember(groupID), "host must not change")
+	members, err := service.ListGroupMembersIncludingRemoved(groupID)
+	require.NoError(t, err)
+	found := false
+	for _, m := range members {
+		if m.ID == memberID {
+			found = true
+			assert.False(t, m.Disabled, "member must not be disabled")
+			assert.False(t, m.Removed, "member must not be removed")
+		}
+	}
+	assert.True(t, found, "the member must still be in the group")
+}

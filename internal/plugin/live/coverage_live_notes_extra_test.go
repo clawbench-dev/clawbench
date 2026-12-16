@@ -193,6 +193,12 @@ func TestServeLiveNotesRename_ValidatesAndReturnsTheRecord(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, "产品评审", body.Session.Title)
+
+	// The trimmed title must be persisted, not just echoed back.
+	note, exists, getErr := service.GetLiveNote(token)
+	require.NoError(t, getErr)
+	require.True(t, exists)
+	assert.Equal(t, "产品评审", note.Title)
 }
 
 // A meeting that never produced artifacts has no folder, so the artifact endpoint

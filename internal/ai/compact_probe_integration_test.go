@@ -383,14 +383,3 @@ func TestCompactSignalProbe_ACP(t *testing.T) {
 		})
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Report aggregation
-// ---------------------------------------------------------------------------
-
-// TestCompactSignalProbe_Summary re-runs nothing; it exists so a single grep of
-// the test log can be pasted into the issue as the coverage table. Kept as a
-// separate entry point because Go gives no cross-test shared state.
-func TestCompactSignalProbe_Summary(t *testing.T) {
-	t.Skip("informational: the per-backend PROBE lines above ARE the summary table")
-}

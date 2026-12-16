@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -568,4 +569,30 @@ func TestServeForkSession_InvalidTargetKind(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeForkSession, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestServeForkSession_OtherProjectIsRejected pins the project boundary on the
+// fork endpoint: a session that belongs to another project must not be forkable
+// from this project, and no new session may be created from it.
+func TestServeForkSession_OtherProjectIsRejected(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	other := filepath.Join(filepath.Dir(env.ProjectDir), "other-project")
+	sessID, err := service.CreateSession(other, "claude", "Other", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(other, "claude", sessID, "user", "Hello", nil, false, "")
+	require.NoError(t, err)
+
+	beforeCount, _ := service.GetSessionCount(env.ProjectDir)
+
+	req := newRequest(t, http.MethodPost, "/api/ai/session/fork", map[string]string{"sessionId": sessID})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeForkSession, req)
+
+	// Cross-project fork is a permission failure, matching session rewind (403).
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+
+	afterCount, _ := service.GetSessionCount(env.ProjectDir)
+	assert.Equal(t, beforeCount, afterCount, "a rejected fork must not create a session")
 }

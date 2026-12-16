@@ -129,30 +129,34 @@ func TestAppendClientLog_RenameFailureFallsThrough(t *testing.T) {
 // in isolation and kept passing when the handler's calls to it were deleted —
 // it proved nothing about the wiring.
 
-// hostileSeparators are the characters different readers treat as a line
-// break. Escaping only "\n"/"\r" is not enough: Python's str.splitlines()
-// also breaks on VT/FF/FS/GS/RS/NEL, and JS treats U+2028/U+2029 as line
-// terminators, so a forged record could still be produced with one of these.
-var hostileSeparators = map[string]string{
-	"LF":        "\n",
-	"CR":        "\r",
-	"VT":        "\v",
-	"FF":        "\f",
-	"FS":        "\x1c",
-	"GS":        "\x1d",
-	"RS":        "\x1e",
-	"NEL":       "\u0085",
-	"LS U+2028": "\u2028",
-	"PS U+2029": "\u2029",
-}
-
 // Every field lands in the log line, so a break in ANY of them forges a record.
+// Besides "\n"/"\r", Python's str.splitlines() also breaks on VT/FF/FS/GS/RS/NEL
+// and JS treats U+2028/U+2029 as line terminators, so all of those must be
+// escaped too. NUL is included because many tools treat a file containing NUL
+// as binary and truncate its display.
 func TestServeClientLog_NoFieldCanForgeALine(t *testing.T) {
-	for name, sep := range hostileSeparators {
+	cases := map[string]struct {
+		sep     string
+		wantEsc string
+	}{
+		"LF":  {"\n", `\n`},
+		"CR":  {"\r", `\r`},
+		"VT":  {"\v", `\u000b`},
+		"FF":  {"\f", `\u000c`},
+		"FS":  {"\x1c", `\u001c`},
+		"GS":  {"\x1d", `\u001d`},
+		"RS":  {"\x1e", `\u001e`},
+		"NEL": {"\u0085", `\u0085`},
+		"LS":  {"\u2028", `\u2028`},
+		"PS":  {"\u2029", `\u2029`},
+		"NUL": {"\x00", `\0`},
+	}
+
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			logDir := setupClientLogTest(t)
 
-			forged := "Legit" + sep + "2026-01-01T00:00:00.000 [js] I/Real: FORGED"
+			forged := "Legit" + tc.sep + "2026-01-01T00:00:00.000 [js] I/Real: FORGED"
 			body := map[string]any{"entries": []ClientLogEntry{{
 				Level: forged, Tag: forged, Msg: forged, Source: forged,
 				Ts: 1700000000000,
@@ -172,32 +176,19 @@ func TestServeClientLog_NoFieldCanForgeALine(t *testing.T) {
 
 			// And the separator must not be followed by the attacker's forged
 			// timestamp, which is what would make a second line look real.
-			assert.NotContains(t, content, sep+"2026-01-01",
+			assert.NotContains(t, content, tc.sep+"2026-01-01",
 				"separator must not be followed by a forged timestamp")
 
 			// No raw control byte survives into the file.
-			if sep != "\n" {
-				assert.NotContains(t, content, sep,
+			if tc.sep != "\n" {
+				assert.NotContains(t, content, tc.sep,
 					"separator must be escaped, not persisted")
 			}
+			// The escaped form must be present so the byte stays visible.
+			assert.Contains(t, content, tc.wantEsc,
+				"separator must be rendered as a visible escape")
 		})
 	}
-}
-
-// NUL would make many tools treat the log as binary and truncate display.
-func TestServeClientLog_EscapesNul(t *testing.T) {
-	logDir := setupClientLogTest(t)
-
-	body := map[string]any{"entries": []ClientLogEntry{{
-		Level: "I", Tag: "T", Msg: "a\x00b", Ts: 1700000000000,
-	}}}
-	req := newRequest(t, http.MethodPost, "/api/client-log", body)
-	w := callHandler(ServeClientLog, req)
-	require.Equal(t, http.StatusOK, w.Code)
-
-	content := readClientLog(t, logDir)
-	assert.NotContains(t, content, "\x00")
-	assert.Contains(t, content, `\0`)
 }
 
 // The per-field cap must actually be applied by the handler, so one field

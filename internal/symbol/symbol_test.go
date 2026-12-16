@@ -89,109 +89,30 @@ var DefaultTimeout = 30
 	}
 }
 
-func TestExtractSymbols_Python(t *testing.T) {
-	src := []byte(`import os
-
-class MyClass:
-    def __init__(self):
-        pass
-
-    def my_method(self):
-        return 42
-
-async def async_func():
-    pass
-`)
-
-	result := ExtractSymbols("test.py", src)
-	if result.Lang != "python" {
-		t.Errorf("expected lang=python, got %s", result.Lang)
-	}
-
-	symbolNames := make(map[string]bool)
-	for _, s := range result.Symbols {
-		symbolNames[s.Name] = true
-	}
-
-	for _, name := range []string{"MyClass", "__init__", "my_method", "async_func"} {
-		if !symbolNames[name] {
-			t.Errorf("expected symbol %s not found", name)
+func TestExtractSymbols_Languages(t *testing.T) {
+	for _, tc := range []struct {
+		file, src, lang string
+		want            map[string]string // symbol name -> kind
+	}{
+		{"test.py", "class MyClass:\n    def __init__(self):\n        pass\n    def my_method(self):\n        pass\nasync def async_func():\n    pass\n", "python",
+			map[string]string{"MyClass": "class", "my_method": "function", "async_func": "function"}},
+		{"test.ts", "interface User { name: string; }\ntype Result<T> = { data: T };\nenum Color { Red }\nclass App {\n  constructor(name: string) {}\n  greet(): string { return \"\"; }\n}\nfunction add(a: number, b: number): number { return a + b; }\n", "typescript",
+			map[string]string{"User": "interface", "App": "class", "greet": "method", "add": "function"}},
+		{"test.rs", "pub struct Config { pub port: u16 }\npub trait Handler { fn handle(&self); }\nimpl Config { pub fn new() -> Self { Self { port: 8080 } } }\npub fn start_server() {}\n", "rust",
+			map[string]string{"Config": "type", "Handler": "type", "start_server": "function"}},
+	} {
+		result := ExtractSymbols(tc.file, []byte(tc.src))
+		if result.Lang != tc.lang {
+			t.Errorf("%s: lang = %q, want %q", tc.file, result.Lang, tc.lang)
 		}
-	}
-}
-
-func TestExtractSymbols_TypeScript(t *testing.T) {
-	src := []byte(`interface User {
-  name: string;
-}
-
-type Result<T> = { data: T; };
-
-enum Color { Red, Green, Blue }
-
-class App {
-  constructor(name: string) {}
-  greet(): string { return ""; }
-}
-
-function add(a: number, b: number): number { return a + b; }
-`)
-
-	result := ExtractSymbols("test.ts", src)
-	if result.Lang != "typescript" {
-		t.Errorf("expected lang=typescript, got %s", result.Lang)
-	}
-
-	symbolKinds := make(map[string]string)
-	for _, s := range result.Symbols {
-		symbolKinds[s.Name] = s.Kind
-	}
-
-	if symbolKinds["User"] != "interface" {
-		t.Errorf("expected User kind=interface, got %s", symbolKinds["User"])
-	}
-	if symbolKinds["App"] != "class" {
-		t.Errorf("expected App kind=class, got %s", symbolKinds["App"])
-	}
-	if symbolKinds["greet"] != "method" {
-		t.Errorf("expected greet kind=method, got %s", symbolKinds["greet"])
-	}
-	if symbolKinds["add"] != "function" {
-		t.Errorf("expected add kind=function, got %s", symbolKinds["add"])
-	}
-}
-
-func TestExtractSymbols_Rust(t *testing.T) {
-	src := []byte(`use std::io;
-
-pub struct Config {
-    pub port: u16,
-}
-
-pub trait Handler {
-    fn handle(&self);
-}
-
-impl Config {
-    pub fn new() -> Self { Self { port: 8080 } }
-}
-
-pub fn start_server() -> io::Result<()> { Ok(()) }
-`)
-
-	result := ExtractSymbols("test.rs", src)
-	if result.Lang != "rust" {
-		t.Errorf("expected lang=rust, got %s", result.Lang)
-	}
-
-	symbolNames := make(map[string]bool)
-	for _, s := range result.Symbols {
-		symbolNames[s.Name] = true
-	}
-
-	for _, name := range []string{"Config", "Handler", "start_server"} {
-		if !symbolNames[name] {
-			t.Errorf("expected symbol %s not found", name)
+		got := make(map[string]string, len(result.Symbols))
+		for _, sym := range result.Symbols {
+			got[sym.Name] = sym.Kind
+		}
+		for name, kind := range tc.want {
+			if got[name] != kind {
+				t.Errorf("%s: %s kind = %q, want %q (all: %v)", tc.file, name, got[name], kind, got)
+			}
 		}
 	}
 }

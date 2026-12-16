@@ -3836,8 +3836,8 @@ func TestRefactor_Terminal_OutputByteLimit(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // newAliveACPConn creates a ClientSideConnection with an open Done() channel,
-// simulating a live ACP agent process. The caller must close the write end
-// of the pipe to simulate process death.
+// simulating a live ACP agent process. The caller must close the write end of
+// the pipe to simulate process death.
 func newAliveACPConn(t *testing.T) (*acp.ClientSideConnection, *io.PipeWriter) {
 	t.Helper()
 	pr, pw := io.Pipe()
@@ -3846,126 +3846,89 @@ func newAliveACPConn(t *testing.T) (*acp.ClientSideConnection, *io.PipeWriter) {
 	return conn, pw
 }
 
-// TestRefactor_HandlePromptCancel_ProcessAlive_KeepsAlive verifies that
-// handlePromptCancel does NOT mark the connection dead when the ACP process
-// is still alive (conn.Done() is still open). This prevents an unnecessary
-// kill+respawn+LoadSession cycle on the next prompt.
-func TestRefactor_HandlePromptCancel_ProcessAlive_KeepsAlive(t *testing.T) {
-	agent := &model.Agent{ID: "test-cancel-alive", Backend: "acp-stdio", AcpCommand: "echo"}
-	conn := newACPConn(agent, "test-cancel-alive")
-
-	acpConn, pipeW := newAliveACPConn(t)
-	defer pipeW.Close()
-
-	conn.mu.Lock()
-	conn.alive = true
-	conn.conn = acpConn
-	conn.acpSID = "test-session-123"
-	conn.mu.Unlock()
-
-	// Verify initial state
-	assert.True(t, conn.alive, "connection should be alive before cancel")
-
-	// Call handlePromptCancel — process is alive, so it should NOT mark dead
-	conn.handlePromptCancel(acpConn)
-
-	conn.mu.Lock()
-	assert.True(t, conn.alive, "connection should remain alive when process is alive after user cancel")
-	conn.mu.Unlock()
+// markPeerDead closes the peer's pipe and waits for Done() to fire, so the
+// connection is observably dead before the test proceeds.
+func markPeerDead(t *testing.T, conn *acp.ClientSideConnection, pw *io.PipeWriter) {
+	t.Helper()
+	_ = pw.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Done() did not close after the peer pipe was closed")
+	}
 }
 
-// TestRefactor_HandlePromptCancel_ProcessDead_MarksDead verifies that
-// handlePromptCancel DOES mark the connection dead when the ACP process
-// has died (conn.Done() is closed).
-func TestRefactor_HandlePromptCancel_ProcessDead_MarksDead(t *testing.T) {
-	agent := &model.Agent{ID: "test-cancel-dead", Backend: "acp-stdio", AcpCommand: "echo"}
-	conn := newACPConn(agent, "test-cancel-dead")
+// handlePromptCancel marks the connection dead only when the peer is gone;
+// a user cancel against a live process must keep the connection reusable.
+func TestRefactor_HandlePromptCancel(t *testing.T) {
+	t.Run("ProcessAlive_KeepsAlive", func(t *testing.T) {
+		conn := newACPConn(&model.Agent{ID: "test-cancel-alive", Backend: "acp-stdio"}, "test-cancel-alive")
+		acpConn, _ := newAliveACPConn(t)
 
-	acpConn, pipeW := newAliveACPConn(t)
+		conn.mu.Lock()
+		conn.alive = true
+		conn.conn = acpConn
+		conn.acpSID = "test-session-alive"
+		conn.mu.Unlock()
 
-	conn.mu.Lock()
-	conn.alive = true
-	conn.conn = acpConn
-	conn.acpSID = "test-session-456"
-	conn.mu.Unlock()
+		conn.handlePromptCancel(acpConn)
 
-	// Simulate process death: close the pipe so conn.Done() fires
-	pipeW.Close()
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		assert.True(t, conn.alive, "a user cancel on a live process must keep the connection alive")
+	})
 
-	// Give watchProcessDeath-like goroutine a moment to propagate
-	time.Sleep(50 * time.Millisecond)
+	t.Run("ProcessDead_MarksDead", func(t *testing.T) {
+		conn := newACPConn(&model.Agent{ID: "test-cancel-dead", Backend: "acp-stdio"}, "test-cancel-dead")
+		acpConn, pw := newAliveACPConn(t)
 
-	// Call handlePromptCancel — process is dead, so it should mark dead
-	conn.handlePromptCancel(acpConn)
+		conn.mu.Lock()
+		conn.alive = true
+		conn.conn = acpConn
+		conn.acpSID = "test-session-dead"
+		conn.mu.Unlock()
 
-	conn.mu.Lock()
-	assert.False(t, conn.alive, "connection should be marked dead when process has died")
-	conn.mu.Unlock()
-}
+		markPeerDead(t, acpConn, pw)
 
-// TestRefactor_HandlePromptCancel_ConnNil_MarksDead verifies that
-// handlePromptCancel marks the connection dead when conn is nil
-// AND the oldConn matches what was previously set. When c.conn is nil,
-// isAliveLocked returns false, so markDeadIfCurrent is called. But if
-// c.conn doesn't match oldConn, the stale-goroutine protection kicks in.
-func TestRefactor_HandlePromptCancel_ConnNil_MarksDead(t *testing.T) {
-	agent := &model.Agent{ID: "test-cancel-nil", Backend: "acp-stdio", AcpCommand: "echo"}
-	conn := newACPConn(agent, "test-cancel-nil")
+		conn.handlePromptCancel(acpConn)
 
-	acpConn, _ := newAliveACPConn(t)
-	conn.mu.Lock()
-	conn.alive = true
-	conn.conn = acpConn
-	conn.acpSID = "test-session-nil"
-	conn.mu.Unlock()
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		assert.False(t, conn.alive, "a cancel after the process died must mark the connection dead")
+	})
 
-	// Simulate process death: set conn = nil so isAliveLocked returns false.
-	// But also keep the reference to oldConn so markDeadIfCurrent can match.
-	// In practice, when process dies, watchProcessDeath clears conn AFTER
-	// calling promptCancel — but there's a window where conn is still set.
-	// The key scenario: conn is nil → isAliveLocked returns false →
-	// markDeadIfCurrent is called. Since c.conn == nil != oldConn, the
-	// stale protection means alive stays true.
-	conn.mu.Lock()
-	conn.conn = nil
-	conn.mu.Unlock()
+	// A stale prompt's cancel (conn already replaced by a respawn, or c.conn
+	// cleared) must not clobber the current alive state.
+	t.Run("StaleOrReplacedConn_DoesNotClobber", func(t *testing.T) {
+		oldConn, oldPW := newAliveACPConn(t)
+		newConn, newPW := newAliveACPConn(t)
+		defer newPW.Close()
 
-	// Call handlePromptCancel — conn is nil, isAliveLocked returns false,
-	// but c.conn != oldConn so markDeadIfCurrent doesn't match → alive stays true
-	conn.handlePromptCancel(acpConn)
+		cases := []struct {
+			name    string
+			current *acp.ClientSideConnection
+		}{
+			{"Respawned", newConn},
+			{"ConnNil", nil},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				conn := newACPConn(&model.Agent{ID: "test-cancel-stale", Backend: "acp-stdio"}, "test-cancel-stale")
+				conn.mu.Lock()
+				conn.alive = true
+				conn.conn = tc.current
+				conn.acpSID = "test-session-stale"
+				conn.mu.Unlock()
 
-	conn.mu.Lock()
-	// When conn is nil AND oldConn doesn't match, the stale protection
-	// correctly keeps alive=true — the connection may have been replaced
-	// by a respawn. This is correct behavior.
-	assert.True(t, conn.alive, "when conn is nil and oldConn doesn't match, stale protection keeps alive=true")
-	conn.mu.Unlock()
-}
+				conn.handlePromptCancel(oldConn)
 
-// TestRefactor_HandlePromptCancel_StaleConn_DoesNotClobber verifies the
-// stale-goroutine protection: if a concurrent respawn has replaced the
-// connection, the old prompt's handlePromptCancel must not clobber
-// the new connection's alive=true state.
-func TestRefactor_HandlePromptCancel_StaleConn_DoesNotClobber(t *testing.T) {
-	agent := &model.Agent{ID: "test-cancel-stale", Backend: "acp-stdio", AcpCommand: "echo"}
-	conn := newACPConn(agent, "test-cancel-stale")
-
-	oldConn, _ := newAliveACPConn(t)
-	newConn, _ := newAliveACPConn(t)
-
-	// Simulate: old prompt was in flight with oldConn, but respawn replaced it
-	conn.mu.Lock()
-	conn.alive = true
-	conn.conn = newConn // respawned connection
-	conn.acpSID = "test-session-789"
-	conn.mu.Unlock()
-
-	// Old prompt tries to cancel with oldConn (doesn't match current)
-	conn.handlePromptCancel(oldConn)
-
-	conn.mu.Lock()
-	assert.True(t, conn.alive, "stale cancel should not clobber the respawned connection's alive state")
-	conn.mu.Unlock()
+				conn.mu.Lock()
+				defer conn.mu.Unlock()
+				assert.True(t, conn.alive, "a stale cancel must not clobber the current connection's alive state")
+			})
+		}
+		oldPW.Close()
+	})
 }
 
 // ---------------------------------------------------------------------------

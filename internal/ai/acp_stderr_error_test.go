@@ -158,8 +158,12 @@ func TestGetOrCreateConnNoSession_SuccessClearsEarlierFailure(t *testing.T) {
 	agent := &model.Agent{ID: agentID, Backend: "acp-stdio", AcpCommand: "echo"}
 
 	alive := newACPConn(agent, key)
+	// Keep the peer pipe open: a reader that returns EOF immediately makes
+	// Done() close, and isAliveLocked then treats the conn as dead (flaky).
+	peerR, peerW := io.Pipe()
+	t.Cleanup(func() { _ = peerW.Close(); _ = peerR.Close() })
 	alive.mu.Lock()
-	alive.conn = acp.NewClientSideConnection(nil, io.Discard, strings.NewReader(""))
+	alive.conn = acp.NewClientSideConnection(nil, io.Discard, peerR)
 	alive.alive = true
 	alive.aliveNow.Store(true)
 	alive.mu.Unlock()

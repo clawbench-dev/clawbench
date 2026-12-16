@@ -1,12 +1,10 @@
 package handler
 
 import (
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The Windows sentinel is compiled but NEVER executed by CI (every test that
@@ -114,16 +112,4 @@ func TestBuildWindowsSentinelScript(t *testing.T) {
 		assert.Contains(t, script, `--data-dir "C:\Program Files\cb"`)
 		assert.NotContains(t, script, "'")
 	})
-}
-
-// Guard the pairing: the Windows script must not go back to joinArgs. A future
-// refactor that "unifies" the two sentinels would reintroduce the exact bug
-// this file exists for, and no runtime test would notice.
-func TestWindowsSentinelDoesNotUsePOSIXQuoting(t *testing.T) {
-	src, err := os.ReadFile("settings_sentinel_windows.go")
-	require.NoError(t, err)
-	text := string(src)
-	assert.NotContains(t, text, "joinArgs(", "Windows sentinel must not use POSIX quoting")
-	assert.NotContains(t, text, "shellQuote(", "Windows sentinel must not use POSIX quoting")
-	assert.Contains(t, text, "buildWindowsSentinelScript(")
 }

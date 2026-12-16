@@ -11,24 +11,13 @@ import (
 
 // --- Backend plugin registration ---
 
-func TestZcodeBackendPlugin_RegisteredInBackends(t *testing.T) {
+func TestZcodeBackendPlugin_AcpCommand(t *testing.T) {
 	plugin := backends.Lookup("zcode")
 	require.NotNil(t, plugin, "zcode should be registered in backends registry")
-	assert.Equal(t, "zcode", plugin.ID)
-}
-
-func TestZcodeBackendPlugin_SpecFields(t *testing.T) {
-	plugin := backends.Lookup("zcode")
-	require.NotNil(t, plugin)
-	assert.Equal(t, "zcode", plugin.Spec.ID)
-	assert.Equal(t, "zcode", plugin.Spec.Backend)
 	assert.Equal(t, "zcode-acp-server", plugin.Spec.DefaultCmd)
-	assert.Equal(t, "ZCode", plugin.Spec.Name)
 	assert.Equal(t, "npx -y zcode-acp-server", plugin.Spec.AcpCommand)
 	assert.True(t, plugin.Spec.ACPLoadSession)
-	assert.Equal(t, "npm install -g zcode-acp-server", plugin.Spec.InstallCmd)
 	assert.Equal(t, []string{"low", "high", "max"}, plugin.Spec.ThinkingEffortLevels)
-	assert.NotZero(t, plugin.Spec.SortOrder)
 }
 
 // The zcode bridge (zcode-acp-server) resolves the zcode CLI itself

@@ -63,11 +63,31 @@ test.describe('Chat drop overlay — leaves the column', () => {
   })
 
   test('hint does not appear when the column is dragged onto from the sidebar side', async ({ page }) => {
-    // Sanity check that the hint is genuinely scoped to the chat column and
-    // not to the whole right half (which also contains the session list).
+    // The hint is scoped to `.chat-col` — dragging (and holding) over the
+    // session sidebar must not light it up.
     const sidebar = page.locator('.session-sidebar').first()
-    if (!(await sidebar.isVisible())) test.skip()
+    await expect(sidebar).toBeVisible()
+    const box = (await sidebar.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
 
-    await expect(hint(page)).toBeHidden()
+    const fire = (type: string) =>
+      page.evaluate(
+        ({ x, y, type }) => {
+          const dt = new DataTransfer()
+          dt.items.add(new File(['x'], 'a.txt', { type: 'text/plain' }))
+          document
+            .elementFromPoint(x, y)
+            ?.dispatchEvent(
+              new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }),
+            )
+        },
+        { x, y, type },
+      )
+
+    await fire('dragenter')
+    await fire('dragover')
+    await page.waitForTimeout(200)
+    await expect(hint(page)).toHaveCount(0)
   })
 })

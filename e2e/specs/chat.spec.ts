@@ -65,21 +65,6 @@ test.describe('Chat', () => {
     await expect(mockProItem).toHaveClass(/current/)
   })
 
-  test('should show stop button during AI response', async ({ page }) => {
-    // Send a message
-    const countBefore = await chat.sendMessage('Hello')
-
-    // The stop button appears while AI is generating.
-    // ACP mock responds quickly (~500ms), so we may or may not catch it.
-    // The key assertion is that after the response completes, the stop button is gone.
-    // Wait for the response to complete — this implicitly verifies the chat flow works.
-    await chat.waitForReply(30000, countBefore)
-
-    // After response completes, stop button should be gone
-    // Use stopButton disappearing as the definitive signal (session_complete processed)
-    await expect(chat.stopButton).not.toBeVisible({ timeout: 15000 })
-  })
-
   // ───────────────────────────────────────────────────────
   // File upload
   // ───────────────────────────────────────────────────────
@@ -214,32 +199,5 @@ test.describe('Chat', () => {
     // And that one must have content behind it, not be an empty shell.
     await reply.locator('.chat-thinking .thinking-header').click()
     await expect(reply.locator('.chat-thinking .thinking-inline-content')).toContainText('Processing user request')
-  })
-
-  // ───────────────────────────────────────────────────────
-  // Summary toggle
-  // ───────────────────────────────────────────────────────
-
-  test('should show summary toggle on completed assistant message', async ({ page }) => {
-    // Send a message and wait for reply
-    await chat.sendAndAwaitACPReply('Tell me a short story')
-
-    // Summary toggle only appears after async summary generation completes.
-    // The summarize backend must be configured and working.
-    // Use a soft check with generous timeout since summary is async.
-    const summaryBtn = page.locator('.summary-toggle-btn')
-    const isSummaryVisible = await summaryBtn.isVisible({ timeout: 15000 }).catch(() => false)
-
-    // Soft assertion: summary depends on async backend generation
-    // If summarize is not configured or too slow, the button won't appear — that's acceptable
-    if (!isSummaryVisible) {
-      // At minimum, verify the assistant message exists
-      const assistantMsg = page.locator('.chat-message.assistant').first()
-      const hasAssistant = await assistantMsg.isVisible({ timeout: 5000 }).catch(() => false)
-      // Assistant message should exist regardless of summary
-      expect(hasAssistant).toBeTruthy()
-    } else {
-      await expect(summaryBtn).toBeVisible()
-    }
   })
 })

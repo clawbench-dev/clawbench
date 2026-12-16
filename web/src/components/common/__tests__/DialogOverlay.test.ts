@@ -56,6 +56,9 @@ function setDialogState(overrides: Partial<{
   singleLine: boolean
   enterInsertsNewline: boolean
   hint: string
+  extraText: string
+  extraPrimedText: string
+  onExtraAction: (() => void) | null
   resolve: ((v: string | boolean | null) => void) | null
 }> = {}) {
   const { state } = useDialog()
@@ -69,6 +72,9 @@ function setDialogState(overrides: Partial<{
     confirmText: '',
     cancelText: '',
     dangerous: false,
+    extraText: '',
+    extraPrimedText: '',
+    onExtraAction: null,
     generateText: '',
     onGenerate: null,
     singleLine: false,
@@ -727,5 +733,85 @@ describe('DialogOverlay', () => {
 
     expect(ev.defaultPrevented).toBe(true)
     expect(resolveFn).toHaveBeenCalledWith('line one')
+  })
+  // ── Extra (two-step destructive) action button ──
+
+  it('renders the extra button with extraText, and not in alert dialogs', async () => {
+    setDialogState({ type: 'confirm', extraText: 'Delete permanently', extraPrimedText: 'Confirm delete' })
+    wrapper = mountDialog()
+    await nextTick()
+    expect($('.dlg-extra')?.textContent).toBe('Delete permanently')
+
+    wrapper.unmount()
+    document.body.querySelectorAll('.dlg-overlay').forEach(el => el.remove())
+    setDialogState({ type: 'alert', extraText: 'Delete permanently' })
+    wrapper = mountDialog()
+    await nextTick()
+    expect($('.dlg-extra')).toBeFalsy()
+  })
+
+  it('does not render the extra button when extraText is empty', async () => {
+    setDialogState({ type: 'confirm', extraText: '' })
+    wrapper = mountDialog()
+    await nextTick()
+    expect($('.dlg-extra')).toBeFalsy()
+  })
+
+  it('primes the extra button on first click, then fires onExtraAction and resolves null on second click', async () => {
+    const onExtraAction = vi.fn()
+    const resolveFn = vi.fn()
+    setDialogState({ type: 'confirm', extraText: 'Delete permanently', extraPrimedText: 'Confirm delete', onExtraAction, resolve: resolveFn })
+    wrapper = mountDialog()
+    await nextTick()
+    await nextTick()
+    expect((wrapper.vm as any).extraPrimed).toBe(false)
+
+    $('.dlg-extra')!.click()
+    await nextTick()
+    expect((wrapper.vm as any).extraPrimed).toBe(true)
+    expect($('.dlg-extra')!.textContent).toBe('Confirm delete')
+    expect(onExtraAction).not.toHaveBeenCalled()
+    expect(resolveFn).not.toHaveBeenCalled()
+
+    $('.dlg-extra')!.click()
+    await nextTick()
+    expect(onExtraAction).toHaveBeenCalledOnce()
+    expect(resolveFn).toHaveBeenCalledWith(null)
+  })
+
+  it('resets the primed state and cancels when the overlay background is clicked', async () => {
+    const resolveFn = vi.fn()
+    setDialogState({ type: 'confirm', extraText: 'Delete permanently', extraPrimedText: 'Confirm delete', resolve: resolveFn })
+    wrapper = mountDialog()
+    await nextTick()
+    await nextTick()
+    $('.dlg-extra')!.click()
+    await nextTick()
+    expect((wrapper.vm as any).extraPrimed).toBe(true)
+
+    $('.dlg-overlay')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(resolveFn).toHaveBeenCalledWith(false)
+    expect((wrapper.vm as any).extraPrimed).toBe(false)
+  })
+
+  it('resets the primed state when the dialog opens again', async () => {
+    setDialogState({ type: 'confirm', extraText: 'Delete permanently', extraPrimedText: 'Confirm delete' })
+    wrapper = mountDialog()
+    await nextTick()
+    await nextTick()
+    $('.dlg-extra')!.click()
+    await nextTick()
+    expect((wrapper.vm as any).extraPrimed).toBe(true)
+
+    const { state } = useDialog()
+    state.value.visible = false
+    await nextTick()
+    state.value.visible = true
+    await nextTick()
+    await nextTick()
+    expect((wrapper.vm as any).extraPrimed).toBe(false)
+    expect($('.dlg-extra')!.classList.contains('dlg-extra-primed')).toBe(false)
+    expect($('.dlg-extra')!.textContent).toBe('Delete permanently')
   })
 })

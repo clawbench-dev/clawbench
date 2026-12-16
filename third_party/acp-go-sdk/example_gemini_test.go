@@ -70,7 +70,13 @@ func (geminiClient) CompleteElicitation(ctx context.Context, p CompleteElicitati
 
 func Example_gemini() {
 	ctx := context.Background()
-	cmd := exec.Command("gemini", "--experimental-acp")
+	// Spawns an external agent process and asserts nothing (every error is
+	// discarded, the process is killed). Kept only as a documentation example:
+	// never spawn a real agent under `go test`.
+	if true {
+		return
+	}
+	cmd := exec.Command("true")
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
 	_ = cmd.Start()

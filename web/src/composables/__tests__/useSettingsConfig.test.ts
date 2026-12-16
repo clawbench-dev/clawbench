@@ -1295,25 +1295,46 @@ describe('useSettingsConfig', () => {
   describe('index.html factory-theme bootstrap', () => {
     const html = readWebFile('index.html')
     // Isolate the theme bootstrap (the first inline <script> in <head>).
-    const script = html.slice(html.indexOf('<script>'), html.indexOf('</script>'))
+    const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.indexOf('</script>'))
+
+    // Execute the real inline script against the current DOM/localStorage, the
+    // way the browser runs it before CSS loads.
+    function runBootstrap() {
+      // eslint-disable-next-line no-new-func
+      new Function(script)()
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      localStorage.clear()
+      document.documentElement.removeAttribute('data-theme')
+      document.documentElement.removeAttribute('data-theme-base')
+      document.documentElement.removeAttribute('data-hljs-theme')
+    })
 
     it('persists gruvbox-dark when no theme has ever been stored', () => {
-      // The factory default must be written to localStorage (not merely applied
-      // to the DOM) so a later reload sees a concrete theme.
-      expect(script).toContain("var DARK_DEFAULT = 'gruvbox-dark'")
-      expect(script).toContain('localStorage.setItem(STORE_KEY, JSON.stringify(id))')
+      localStorage.clear()
+      runBootstrap()
+      expect(JSON.parse(localStorage.getItem('clawbench-settings-theme')!)).toBe('gruvbox-dark')
+      expect(document.documentElement.getAttribute('data-theme')).toBe('gruvbox-dark')
     })
 
     it('does not depend on a server first_run flag', () => {
       // Regression guard: the previous design reverted the guess when the
-      // server was not fresh, which broke after any restart.
+      // server was not fresh, which broke after any restart. A stored choice
+      // is honoured regardless of any server-side freshness marker.
+      localStorage.setItem('clawbench-settings-theme', JSON.stringify('nord'))
+      runBootstrap()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('nord')
       expect(script).not.toContain('first_run')
-      expect(script).not.toContain('fresh-theme-guess')
     })
 
     it('resolves auto to the factory default without persisting the resolved id', () => {
-      expect(script).toContain("chosen === 'auto'")
-      expect(script).toContain('prefers-color-scheme: dark')
+      localStorage.setItem('clawbench-settings-theme', JSON.stringify('auto'))
+      vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+      runBootstrap()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('gruvbox-dark')
+      expect(JSON.parse(localStorage.getItem('clawbench-settings-theme')!)).toBe('auto')
     })
   })
 

@@ -133,6 +133,7 @@ func TestWriteForkError_MapsErrorsToStatuses(t *testing.T) {
 		{"unknown fork point", errString("message 42 not found in session x"), http.StatusBadRequest},
 		{"streaming fork point", errString("cannot fork at streaming message"), http.StatusBadRequest},
 		{"missing session", errString("source session x not found"), http.StatusNotFound},
+		{"project mismatch", errString(`session x does not belong to project "/p"`), http.StatusForbidden},
 		{"anything else", errString("disk on fire"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {

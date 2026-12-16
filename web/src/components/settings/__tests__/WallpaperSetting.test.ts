@@ -953,6 +953,25 @@ describe('WallpaperSetting', () => {
       expect(opacity.attributes('disabled')).toBeUndefined()
     })
 
+    it('enables the panel-opacity slider once the device turns the wallpaper on', async () => {
+      // The choice is per-device local state, so an enabled wallpaper is
+      // resolvable on first paint with no server data — the slider must not sit
+      // disabled waiting for /api/config.
+      chooseDevice('wave', '', true)
+      const wrapper = mountSetting()
+      await nextTick()
+      const opacity = wrapper.findAll('input[type="range"]').find(i => (i.element as HTMLInputElement).min === '0')!
+      expect(opacity.attributes('disabled')).toBeUndefined()
+    })
+
+    it('disables the panel-opacity slider on a fresh device, where the wallpaper is off by default', async () => {
+      chooseDevice('wave', '', false)
+      const wrapper = mountSetting()
+      await nextTick()
+      const opacity = wrapper.findAll('input[type="range"]').find(i => (i.element as HTMLInputElement).min === '0')!
+      expect(opacity.attributes('disabled')).toBeDefined()
+    })
+
     it('persists panel opacity to localStorage, never to the server', async () => {
       serverConfig.value = serverWith([{ file: 'local-1-a.png', name: 'a.png' }])
       chooseDevice('local', 'local-1-a.png')

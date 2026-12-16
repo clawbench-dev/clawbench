@@ -58,24 +58,3 @@ func TestExtractMetaToolNameFlat(t *testing.T) {
 		assert.Equal(t, "", extractMetaToolNameFlat(meta))
 	})
 }
-
-func TestGenericACPRemaps(t *testing.T) {
-	t.Run("carries the shared camelCase set", func(t *testing.T) {
-		assert.Contains(t, GenericACPRemaps, "oldString")
-		assert.Contains(t, GenericACPRemaps, "dirPath")
-		assert.Contains(t, GenericACPRemaps, "replaceAll")
-	})
-
-	t.Run("does not repeat defaultMappings it does not need", func(t *testing.T) {
-		// normalizeToolInput applies cmd/exec to every backend, so a copy here
-		// would be a second place to keep in sync.
-		assert.NotContains(t, GenericACPRemaps, "cmd")
-		assert.NotContains(t, GenericACPRemaps, "exec")
-	})
-
-	t.Run("is the fallback when the backend registry is not wired", func(t *testing.T) {
-		// No backends package imported in this binary, so LookupACPRemapsFn is
-		// nil and the shared table must be returned.
-		assert.Equal(t, GenericACPRemaps, acpRemapsForBackend("any-backend"))
-	})
-}

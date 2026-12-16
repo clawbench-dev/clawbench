@@ -17,6 +17,7 @@ test.describe('MCP management API', () => {
   test.setTimeout(90000)
 
   test('read → replace → read back manages the global list', async ({ page }) => {
+    // Pure config-API contract (no UI); the page only supplies the cookie jar.
     await page.goto('/')
     await page.waitForTimeout(1000)
 

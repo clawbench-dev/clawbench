@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures'
+import { createSessionShare } from '../helpers/share'
 
 /**
  * The share page's "fit to screen" SWITCH.
@@ -17,52 +18,6 @@ import { test, expect } from '../fixtures'
  * screen size independently of the window, which is exactly the situation the
  * fit measures.
  */
-
-/** Create a shared conversation and return its path. */
-async function shareConversation(page: import('@playwright/test').Page): Promise<string> {
-  const shared = await page.evaluate(async () => {
-    const created = await fetch('/api/ai/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentId: 'acp-mock' }),
-    })
-    if (!created.ok) throw new Error(`create session: ${created.status}`)
-    const createdBody = await created.text()
-    const sessionId = (JSON.parse(createdBody) as { sessionId?: string }).sessionId
-    // A missing id must fail HERE with the real payload: the share call below
-    // would otherwise answer a bare 400 ("SessionIdRequired") and hide the
-    // actual problem behind a status code.
-    if (!sessionId) throw new Error(`create session returned no id: ${createdBody}`)
-
-    const sent = await fetch('/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId, message: 'scale_probe_' + Date.now() }),
-    })
-    if (!sent.ok) throw new Error(`send: ${sent.status}`)
-
-    // The reply (and the persistence of the exchange) lands asynchronously:
-    // asking for the share immediately sometimes answers 400
-    // ShareSessionNoContent even though the send succeeded. Poll instead of
-    // sleeping — the share endpoint IS the readiness signal, so a fixed delay
-    // would still be a guess.
-    const deadline = Date.now() + 15000
-    let lastError = ''
-    while (Date.now() < deadline) {
-      const share = await fetch('/api/share/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId }),
-      })
-      if (share.ok) return (await share.json()) as { token: string; path: string }
-      lastError = `${share.status} ${await share.text()}`
-      if (!/ShareSessionNoContent/.test(lastError)) break // a real error, not a race
-      await new Promise((r) => setTimeout(r, 200))
-    }
-    throw new Error(`share failed: ${lastError} (sessionId=${sessionId})`)
-  })
-  return shared.path
-}
 
 /** The root font size the share page actually rendered at, in px. */
 async function rootFontPx(page: import('@playwright/test').Page): Promise<number> {
@@ -94,7 +49,7 @@ test.describe('Share page fit-to-screen switch', () => {
     test.skip(!screenOverrideSupported(browserName), 'newContext({screen}) is chromium-only')
     // The default matters: a share link is opened by strangers, and silently
     // enlarging their page would be a surprise.
-    const path = await shareConversation(page)
+    const path = await createSessionShare(page, 'scale_probe')
     const ctx = await page.context().browser()!.newContext({
       viewport: { width: 1200, height: 800 },
       screen: HI_DPI_SCREEN,
@@ -115,7 +70,7 @@ test.describe('Share page fit-to-screen switch', () => {
 
   test('one click enlarges the page, a second click restores it', async ({ page, browserName }) => {
     test.skip(!screenOverrideSupported(browserName), 'newContext({screen}) is chromium-only')
-    const path = await shareConversation(page)
+    const path = await createSessionShare(page, 'scale_probe')
     const ctx = await page.context().browser()!.newContext({
       viewport: { width: 1200, height: 800 },
       screen: HI_DPI_SCREEN,
@@ -148,7 +103,7 @@ test.describe('Share page fit-to-screen switch', () => {
     test.skip(!screenOverrideSupported(browserName), 'newContext({screen}) is chromium-only')
     // A reader who fitted the page expects it to stay fitted when they come
     // back — the switch is a preference, not a one-off action.
-    const path = await shareConversation(page)
+    const path = await createSessionShare(page, 'scale_probe')
     const ctx = await page.context().browser()!.newContext({
       viewport: { width: 1200, height: 800 },
       screen: HI_DPI_SCREEN,
@@ -177,7 +132,7 @@ test.describe('Share page fit-to-screen switch', () => {
     // anything. A button that visibly does nothing reads as broken, and in a
     // phone topbar it would also eat the last of the file name's room — so it
     // is absent rather than disabled.
-    const path = await shareConversation(page)
+    const path = await createSessionShare(page, 'scale_probe')
     const ctx = await page.context().browser()!.newContext({
       viewport: { width: 1200, height: 800 },
       screen: REFERENCE_SCREEN,
@@ -237,7 +192,7 @@ test.describe('Share page fit-to-screen switch', () => {
     test.skip(!screenOverrideSupported(browserName), 'newContext({screen}) is chromium-only')
     // Scaling grows every element without widening the window, so the failure
     // mode is a horizontal overflow: content pushed past the right edge.
-    const path = await shareConversation(page)
+    const path = await createSessionShare(page, 'scale_probe')
     const ctx = await page.context().browser()!.newContext({
       viewport: { width: 900, height: 700 },
       screen: HI_DPI_SCREEN,

@@ -1488,13 +1488,6 @@ func TestHasUnreadTasks_SkippedExecutionNotUnread(t *testing.T) {
 	assert.Zero(t, tasks[0].UnreadCount, "a skipped execution must not inflate the task's unread count")
 }
 
-// ---------- dbRead initialization ----------
-
-func TestDBRead_Initialized_SchedulerDB(t *testing.T) {
-	_ = setupSchedulerDB(t)
-	assert.NotNil(t, store.ReadDB(), "dbRead should be initialized in test setup")
-}
-
 // ---------- ISS-200: Cron re-parse failure pauses task ----------
 
 func TestCronReparseFailure_SetsStatusToPaused(t *testing.T) {
