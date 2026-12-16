@@ -278,6 +278,7 @@ function onNameInput(e: Event) {
 
 function validateName(name: string): string {
   if (!name) return t('settings.secrets.errNameRequired')
+  if (name.length > 128) return t('settings.secrets.errNameTooLong')
   if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) return t('settings.secrets.errNameFormat')
   if (RESERVED_NAMES.has(name)) return t('settings.secrets.errNameReserved')
   if (editorMode.value === 'add' && secrets.value.some(s => s.name === name)) {

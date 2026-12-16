@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -39,8 +41,17 @@ type Requester interface {
 
 const (
 	defaultHTTPTimeoutSec = 30
+	maxHTTPTimeoutSec     = 300
 	maxHTTPResponseBytes  = 256 * 1024
 )
+
+// httpClient refuses redirects: a substituted secret in the original URL/header
+// would otherwise be replayed to whatever host the redirect names.
+var httpClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // JSON Schema keywords and type names shared by the tool specs below.
 const (
@@ -58,6 +69,9 @@ const (
 // for this turn). The redactor scrubs values from every output; callers also
 // install the same redactor on the runner so other tools' output is scrubbed.
 func Tools(values map[string]string, redactor *secretredact.Registry, requester Requester) []tools.Tool {
+	if values == nil {
+		values = make(map[string]string)
+	}
 	if requester == nil {
 		requester = secretrequest.Default()
 	}
@@ -65,7 +79,7 @@ func Tools(values map[string]string, redactor *secretredact.Registry, requester 
 		listTool{},
 		httpTool{values: values, redactor: redactor},
 		runTool{values: values, redactor: redactor},
-		requestTool{requester: requester},
+		requestTool{requester: requester, values: values, redactor: redactor},
 	}
 }
 
@@ -235,7 +249,7 @@ func (t httpTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	}
 	defer cancel()
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return tools.Result{Text: redact(t.redactor, fmt.Sprintf("request failed: %v", err)), IsError: true}
 	}
@@ -255,7 +269,7 @@ func (t httpTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 // body and returns a request bound to the call's deadline. The caller cancels
 // via the returned func.
 func (t httpTool) buildRequest(env tools.Env, method string, args httpArgs) (*http.Request, context.CancelFunc, error) {
-	url, err := substitute(args.URL, t.values)
+	target, err := substitute(args.URL, t.values)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,6 +285,9 @@ func (t httpTool) buildRequest(env tools.Env, method string, args httpArgs) (*ht
 		}
 		headers[k] = sub
 	}
+	if verr := validateTargetURL(target); verr != nil {
+		return nil, nil, verr
+	}
 
 	base := env.Ctx
 	if base == nil {
@@ -280,9 +297,12 @@ func (t httpTool) buildRequest(env tools.Env, method string, args httpArgs) (*ht
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeoutSec
 	}
+	if timeout > maxHTTPTimeoutSec {
+		timeout = maxHTTPTimeoutSec
+	}
 	ctx, cancel := context.WithTimeout(base, time.Duration(timeout)*time.Second)
 
-	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if err != nil {
 		cancel()
 		return nil, nil, fmt.Errorf("could not build request: %w", err)
@@ -291,6 +311,30 @@ func (t httpTool) buildRequest(env tools.Env, method string, args httpArgs) (*ht
 		req.Header.Set(k, v)
 	}
 	return req, cancel, nil
+}
+
+// validateTargetURL rejects non-HTTP schemes and link-local metadata endpoints.
+// Loopback/private targets stay allowed (calling a local service is a normal
+// use case); link-local is where cloud instance credentials live.
+func validateTargetURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid url: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("unsupported url scheme %q (use http or https)", u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("url has no host")
+	}
+	if strings.EqualFold(host, "metadata.google.internal") {
+		return fmt.Errorf("link-local metadata addresses are not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
+		return fmt.Errorf("link-local addresses are not allowed")
+	}
+	return nil
 }
 
 // formatResponse renders the status line and a capped response body.
@@ -305,6 +349,9 @@ func formatResponse(resp *http.Response) (string, error) {
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "HTTP %s\n", resp.Status)
+	if loc := resp.Header.Get("Location"); loc != "" {
+		fmt.Fprintf(&out, "Location: %s\n", loc)
+	}
 	if len(rawBody) == 0 {
 		out.WriteString("(empty response body)")
 	} else {
@@ -378,6 +425,8 @@ func (t runTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 
 type requestTool struct {
 	requester Requester
+	values    map[string]string
+	redactor  *secretredact.Registry
 }
 
 func (requestTool) Name() string { return ToolRequest }
@@ -439,27 +488,45 @@ func (t requestTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 
 	outcome, err := t.requester.Request(ctx, name, description, reason)
 	if err != nil {
-		switch {
-		case errors.Is(err, secretrequest.ErrAlreadyExists):
-			return tools.Result{Text: fmt.Sprintf("Credential %s already exists; you can use it as $%s.", name, name)}
-		case errors.Is(err, secretrequest.ErrNoClient):
-			return tools.Result{Text: fmt.Sprintf("Cannot ask the user for credential %s: %v.", name, err), IsError: true}
-		case errors.Is(err, secretrequest.ErrTimeout):
-			return tools.Result{Text: fmt.Sprintf("Timed out waiting for the user to provide credential %s.", name), IsError: true}
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			return tools.Result{Text: fmt.Sprintf("The request for credential %s was cancelled.", name), IsError: true}
-		default:
-			return tools.Result{Text: err.Error(), IsError: true}
-		}
+		return secretRequestFailure(name, err)
 	}
-	switch outcome {
-	case secretrequest.OutcomeSaved:
+	if outcome == secretrequest.OutcomeSaved {
+		t.registerSaved(name)
 		return tools.Result{Text: fmt.Sprintf("The user saved credential %s. You can now use it as $%s.", name, name)}
-	case secretrequest.OutcomeDeclined:
+	}
+	if outcome == secretrequest.OutcomeDeclined {
 		return tools.Result{Text: fmt.Sprintf("The user declined to provide credential %s.", name), IsError: true}
-	case secretrequest.OutcomeTimeout:
+	}
+	return tools.Result{Text: fmt.Sprintf("Could not ask the user for credential %s.", name), IsError: true}
+}
+
+func secretRequestFailure(name string, err error) tools.Result {
+	switch {
+	case errors.Is(err, secretrequest.ErrAlreadyExists):
+		return tools.Result{Text: fmt.Sprintf("Credential %s already exists; you can use it as $%s.", name, name)}
+	case errors.Is(err, secretrequest.ErrNoClient):
+		return tools.Result{Text: fmt.Sprintf("Cannot ask the user for credential %s: %v.", name, err), IsError: true}
+	case errors.Is(err, secretrequest.ErrTimeout):
 		return tools.Result{Text: fmt.Sprintf("Timed out waiting for the user to provide credential %s.", name), IsError: true}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return tools.Result{Text: fmt.Sprintf("The request for credential %s was cancelled.", name), IsError: true}
 	default:
-		return tools.Result{Text: fmt.Sprintf("Could not ask the user for credential %s.", name), IsError: true}
+		return tools.Result{Text: err.Error(), IsError: true}
+	}
+}
+
+// registerSaved makes a credential the user just entered usable in the rest of
+// THIS turn: the tool map and redaction registry were snapshotted before the
+// user answered.
+func (t requestTool) registerSaved(name string) {
+	vals, err := secretstore.Resolve([]string{name})
+	if err != nil {
+		return
+	}
+	for k, v := range vals {
+		t.values[k] = v
+		if t.redactor != nil {
+			t.redactor.Register(k, v)
+		}
 	}
 }

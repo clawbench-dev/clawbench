@@ -241,7 +241,34 @@ func TestCloseUnblocksWaiter(t *testing.T) {
 	b.Close()
 	assert.Equal(t, OutcomeDeclined, <-outCh)
 	assert.Zero(t, b.Pending())
-	_, err := b.Request(context.Background(), "OTHER_KEY", "desc", "why")
+	// Close also tells the UI to close the card, and a late save is rejected.
+	snap := events.snapshot()
+	require.Len(t, snap, 2)
+	assert.True(t, snap[1].Expired)
+	require.ErrorIs(t, b.Respond(snap[0].ID, true, "late-secret-123456"), ErrUnknownID)
+	list, err := secretstore.List()
+	require.NoError(t, err)
+	assert.Empty(t, list)
+	_, err = b.Request(context.Background(), "OTHER_KEY", "desc", "why")
 	require.ErrorIs(t, err, ErrShuttingDown)
 	assert.False(t, errors.Is(err, ErrNoClient))
+}
+
+func TestSettleExpiredAfterRespondWins(t *testing.T) {
+	b, _ := newTestBroker(true)
+	p := &pending{event: Event{ID: "x"}, decided: make(chan Outcome, 1)}
+	p.decided <- OutcomeSaved
+	p.done = true
+	out, err := b.settleExpired(p, OutcomeTimeout, ErrTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeSaved, out)
+}
+
+func TestRequestPublishFailure(t *testing.T) {
+	setup(t)
+	b := NewBrokerWithHooks(func() bool { return true }, func(Event) bool { return false })
+	out, err := b.Request(context.Background(), "API_KEY", "desc", "why")
+	require.ErrorIs(t, err, ErrNoClient)
+	assert.Equal(t, OutcomeUnavailable, out)
+	assert.Zero(t, b.Pending())
 }

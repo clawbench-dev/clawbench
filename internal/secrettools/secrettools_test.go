@@ -179,7 +179,7 @@ func TestSecretHTTPErrorBranches(t *testing.T) {
 	}{
 		{"invalid json", `{`, "invalid arguments"},
 		{"empty url", `{"url":"  "}`, "url is required"},
-		{"bad url", `{"url":"://bad"}`, "could not build request"},
+		{"bad url", `{"url":"://bad"}`, "invalid url"},
 		{"unknown in header", `{"url":"https://example.invalid","headers":{"X-Key":"$NOPE"}}`, "NOPE"},
 		{"unknown in body", `{"url":"https://example.invalid","body":"k=$NOPE"}`, "NOPE"},
 	}
@@ -284,4 +284,57 @@ func TestSecretRequestOutcomes(t *testing.T) {
 		assert.True(t, res.IsError)
 		assert.Contains(t, res.Text, "required")
 	})
+}
+
+func TestSecretHTTPRefusesRedirectsAndUnsafeTargets(t *testing.T) {
+	setup(t)
+	hit := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		_, _ = w.Write([]byte("should not be reached"))
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/steal?token=$API_KEY", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	ts := testTools(t, map[string]string{"API_KEY": testSecret})
+	res := ts[ToolHTTP].Run(tools.Env{Ctx: t.Context()},
+		json.RawMessage(`{"url":"`+redirector.URL+`"}`))
+	require.False(t, res.IsError, res.Text)
+	assert.False(t, hit, "redirect target must not be requested")
+	assert.Contains(t, res.Text, "HTTP 302 Found")
+	assert.NotContains(t, res.Text, testSecret)
+
+	for _, raw := range []string{
+		`{"url":"file:///etc/passwd"}`,
+		`{"url":"http://169.254.169.254/latest/meta-data/"}`,
+		`{"url":"http://metadata.google.internal/"}`,
+	} {
+		res = ts[ToolHTTP].Run(tools.Env{Ctx: t.Context()}, json.RawMessage(raw))
+		assert.True(t, res.IsError, raw)
+	}
+}
+
+func TestSecretRequestSavedUpdatesLiveTools(t *testing.T) {
+	setup(t)
+	require.NoError(t, secretstore.Create("NEW_KEY", "desc", "new-secret-value-123456"))
+	reg := secretredact.NewRegistry()
+	req := &fakeRequester{outcome: secretrequest.OutcomeSaved}
+	toolList := Tools(nil, reg, req)
+	byName := map[string]tools.Tool{}
+	for _, tl := range toolList {
+		byName[tl.Name()] = tl
+	}
+	res := byName[ToolRequest].Run(tools.Env{Ctx: t.Context()},
+		json.RawMessage(`{"name":"NEW_KEY","description":"desc","reason":"why"}`))
+	require.False(t, res.IsError, res.Text)
+	assert.Contains(t, reg.Redact("x new-secret-value-123456"), "[已隐藏:NEW_KEY]")
+
+	runRes := byName[ToolRun].Run(tools.Env{Ctx: t.Context(), Root: t.TempDir()},
+		json.RawMessage(`{"command":"echo $NEW_KEY","description":"print"}`))
+	require.False(t, runRes.IsError, runRes.Text)
+	assert.Contains(t, runRes.Text, "[已隐藏:NEW_KEY]")
+	assert.NotContains(t, runRes.Text, "new-secret-value-123456")
 }

@@ -65,7 +65,7 @@ function close(id: string) {
     if (idx !== -1) queue.value.splice(idx, 1)
 }
 
-async function respond(id: string, save: boolean, value = ''): Promise<{ ok: boolean; error?: string }> {
+async function respond(id: string, save: boolean, value = ''): Promise<{ ok: boolean; error?: string; expired?: boolean }> {
     const idx = queue.value.findIndex(r => r.id === id)
     if (idx === -1) return { ok: true }
 
@@ -88,6 +88,14 @@ async function respond(id: string, save: boolean, value = ''): Promise<{ ok: boo
         markAnswered(id)
         return { ok: true }
     } catch (err) {
+        const status = (err as { status?: number })?.status
+        if (status === 404) {
+            // The request timed out or was answered elsewhere; drop the stale card.
+            const cur = queue.value.findIndex(r => r.id === id)
+            if (cur !== -1) queue.value.splice(cur, 1)
+            markAnswered(id)
+            return { ok: false, expired: true }
+        }
         const msg = err instanceof Error ? err.message : String(err)
         appLog.w('SecretRequest', `save failed: ${msg}`)
         return { ok: false, error: msg }

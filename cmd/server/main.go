@@ -55,6 +55,7 @@ import (
 	"clawbench/internal/push/webhook"
 	"clawbench/internal/push/wechat"
 	"clawbench/internal/rag"
+	"clawbench/internal/secretrequest"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/speech"
@@ -1904,6 +1905,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
 	// 而不是让 MCP 进程干等到 2 分钟超时。
 	defer confirm.Default().Close()
+	defer secretrequest.Default().Close()
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
 	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。

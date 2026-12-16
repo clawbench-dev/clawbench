@@ -245,9 +245,9 @@ var toolMetas = map[string]toolMeta{
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
 	// 凭证（给第三方 CLI 的 MCP 工具）
-	"secret_list":    {Label: "列出凭证", Group: GroupConfig, ReadOnly: true},
-	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig},
-	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig},
+	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
+	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},
+	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, Dangerous: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
 }
 

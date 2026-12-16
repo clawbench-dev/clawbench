@@ -138,7 +138,7 @@ async function save() {
   const res = await respond(req.id, true, value.value)
   submitting.value = false
   if (!res.ok) {
-    errorMsg.value = res.error || t('secretRequest.saveFailed', { error: '' })
+    if (!res.expired) errorMsg.value = res.error || t('secretRequest.saveFailed', { error: '' })
     return
   }
   value.value = ''

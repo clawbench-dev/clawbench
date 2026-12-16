@@ -219,41 +219,19 @@ func Update(oldName, newName, description, newValue string) error {
 		}
 	}
 
-	var res sql.Result
-	var err error
+	var (
+		res sql.Result
+		err error
+	)
 	if oldName == newName {
-		if newValue != "" {
-			res, err = store.WriteExec(
-				`UPDATE secrets SET description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
-				description, enc, oldName,
-			)
-		} else {
-			res, err = store.WriteExec(
-				`UPDATE secrets SET description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
-				description, oldName,
-			)
-		}
+		res, err = updateSameName(oldName, description, enc, newValue != "")
 	} else {
-		var taken int
-		if qerr := store.ReadDB().QueryRow(`SELECT COUNT(*) FROM secrets WHERE name = ?`, newName).Scan(&taken); qerr != nil {
-			return qerr
-		}
-		if taken > 0 {
-			return ErrNameExists
-		}
-		if newValue != "" {
-			res, err = store.WriteExec(
-				`UPDATE secrets SET name = ?, description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
-				newName, description, enc, oldName,
-			)
-		} else {
-			res, err = store.WriteExec(
-				`UPDATE secrets SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
-				newName, description, oldName,
-			)
-		}
+		res, err = updateRename(oldName, newName, description, enc, newValue != "")
 	}
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique constraint failed") {
+			return ErrNameExists
+		}
 		return err
 	}
 	n, err := res.RowsAffected()
@@ -264,6 +242,48 @@ func Update(oldName, newName, description, newValue string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func updateSameName(name, description, enc string, replaceValue bool) (sql.Result, error) {
+	if replaceValue {
+		return store.WriteExec(
+			`UPDATE secrets SET description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+			description, enc, name,
+		)
+	}
+	return store.WriteExec(
+		`UPDATE secrets SET description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+		description, name,
+	)
+}
+
+func updateRename(oldName, newName, description, enc string, replaceValue bool) (sql.Result, error) {
+	// Check the source row before the target collision: renaming a missing row
+	// onto an existing name is "not found", not "name exists".
+	var oldCount int
+	if qerr := store.ReadDB().QueryRow(`SELECT COUNT(*) FROM secrets WHERE name = ?`, oldName).Scan(&oldCount); qerr != nil {
+		return nil, qerr
+	}
+	if oldCount == 0 {
+		return nil, ErrNotFound
+	}
+	var taken int
+	if qerr := store.ReadDB().QueryRow(`SELECT COUNT(*) FROM secrets WHERE name = ?`, newName).Scan(&taken); qerr != nil {
+		return nil, qerr
+	}
+	if taken > 0 {
+		return nil, ErrNameExists
+	}
+	if replaceValue {
+		return store.WriteExec(
+			`UPDATE secrets SET name = ?, description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+			newName, description, enc, oldName,
+		)
+	}
+	return store.WriteExec(
+		`UPDATE secrets SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+		newName, description, oldName,
+	)
 }
 
 // UpdateMeta changes a credential's description without touching its value.
@@ -452,7 +472,16 @@ func loadOrCreateKey() ([]byte, error) {
 		return nil, err
 	}
 	if data, readErr := os.ReadFile(path); readErr == nil {
-		return validateKey(data)
+		if len(data) == 0 {
+			// A crash between O_CREATE|O_EXCL and the write leaves an empty
+			// file. Treat it as incomplete and recreate instead of bricking
+			// every credential operation until someone deletes the file.
+			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+				return nil, rmErr
+			}
+		} else {
+			return validateKey(data)
+		}
 	} else if !os.IsNotExist(readErr) {
 		return nil, readErr
 	}

@@ -4061,6 +4061,7 @@ export default {
       infoBody: '命令输出在交回给 AI 前会把凭证值替换掉，对话和中转站日志里不会出现明文。但这挡不住 AI 主动把值编码后输出或写进文件；如果别人拿到了整个数据目录，也仍然能解开。',
       errNameRequired: '请填写名称',
       errNameFormat: '只能使用大写字母、数字和下划线，且不能以数字开头',
+      errNameTooLong: '名称太长（最多 128 个字符）',
       errNameReserved: '这是系统环境变量名，不能用作凭证名',
       errNameExists: '这个名字已经存在',
       errValueRequired: '请填写值',

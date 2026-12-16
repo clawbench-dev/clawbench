@@ -67,11 +67,16 @@ type Spec struct {
 	AllowedPaths []string
 	// Policy decides which tools exist at all.
 	Policy model.ToolPolicy
-	// Redact, when set, scrubs credential values from every tool result and
-	// progress update before it reaches the UI, the stored transcript, or the
-	// model. The built-in backend wires it to the process-local credential
-	// registry for the turn; nil leaves tool output untouched.
+	// Redact, when set, scrubs credential values from every tool result before
+	// it reaches the UI, the stored transcript, or the model. The built-in
+	// backend wires it to the turn's credential registry; nil leaves tool output
+	// untouched.
 	Redact func(string) string
+	// RedactionActive reports whether Redact currently has values to scrub.
+	// While true, live progress updates are suppressed: a value split across
+	// throttled chunks cannot be safely redacted mid-stream, and progress is
+	// persisted in streaming rows. Nil with Redact set means "always active".
+	RedactionActive func() bool
 	// ExtraTools are tools supplied by the caller — MCP servers today, whose
 	// names all start with tools.MCPNamePrefix. They are appended to the
 	// capability-derived list, so they travel the same declaration, event and
@@ -1741,12 +1746,15 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		// far; this turns each report into an event the UI can paint, so a
 		// three-minute build is not a card that sits still and then jumps.
 		callEnv.OnUpdate = func(partial string) {
+			if r.redactionActive() {
+				return
+			}
 			r.emitUpdate(Event{
 				Kind:       EventToolUpdate,
 				ToolCallID: c.ID,
 				ToolName:   c.Name,
 				ToolInput:  c.Arguments,
-				ToolOutput: r.redactText(partial),
+				ToolOutput: partial,
 			})
 		}
 		res = tool.Run(callEnv, []byte(c.Arguments))
@@ -1782,6 +1790,16 @@ func (r *runner) redactText(s string) string {
 		return s
 	}
 	return r.spec.Redact(s)
+}
+
+func (r *runner) redactionActive() bool {
+	if r.spec.Redact == nil {
+		return false
+	}
+	if r.spec.RedactionActive == nil {
+		return true
+	}
+	return r.spec.RedactionActive()
 }
 
 func (r *runner) availableToolNames() string {

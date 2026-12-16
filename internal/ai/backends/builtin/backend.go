@@ -320,10 +320,11 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 		}
 		// Credentials travel the same tool-calling path as MCP tools: no prompt
 		// section lists them; secret_list is how the model discovers names.
-		secretTools, redact := attachSecrets(spec.Policy)
+		secretTools, redact, redactionActive := attachSecrets(spec.Policy)
 		spec.ExtraTools = append(spec.ExtraTools, toolList...)
 		spec.ExtraTools = append(spec.ExtraTools, secretTools...)
 		spec.Redact = redact
+		spec.RedactionActive = redactionActive
 		spec.ToolNotes = append(spec.ToolNotes, notes...)
 
 		runEvents := agentcore.Run(ctx, spec)
@@ -344,9 +345,9 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 // commands and secret_http can reach the network — the same reach bash already
 // grants. They are attached even when the vault is empty so secret_request can
 // ask the user for the first credential.
-func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string) {
+func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string, func() bool) {
 	if !policy.Has(model.CapExec) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	values, err := secretstore.ResolveAll()
 	if err != nil {
@@ -355,7 +356,7 @@ func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string) 
 	}
 	reg := secretredact.NewRegistry()
 	reg.RegisterAll(values)
-	return secrettools.Tools(values, reg, secretrequest.Default()), reg.Redact
+	return secrettools.Tools(values, reg, secretrequest.Default()), reg.Redact, func() bool { return reg.Len() > 0 }
 }
 
 // attachMCP resolves this agent's MCP policy and returns the tools it may use.

@@ -301,3 +301,22 @@ func TestUpdateMetaRenameAndValue(t *testing.T) {
 	assert.ErrorIs(t, Update("NEWER_NAME", "bad-name", "x", ""), ErrInvalidName)
 	assert.ErrorIs(t, Update("NEWER_NAME", "OTHER2", "x", "a\x00b"), ErrInvalidValue)
 }
+
+func TestUpdateMissingOldOntoExistingReportsNotFound(t *testing.T) {
+	setup(t)
+	require.NoError(t, Put("EXISTING", "x", "value-123456"))
+	assert.ErrorIs(t, Update("MISSING", "EXISTING", "y", ""), ErrNotFound)
+}
+
+func TestEmptyKeyFileIsRecreated(t *testing.T) {
+	setup(t)
+	keyFile := filepath.Join(model.DataDir, "secret.key")
+	require.NoError(t, os.WriteFile(keyFile, nil, 0o600))
+	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+	info, err := os.Stat(keyFile)
+	require.NoError(t, err)
+	assert.Equal(t, int64(32), info.Size())
+	vals, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["API_KEY"])
+}

@@ -68,13 +68,12 @@ func TestRun_RedactsToolResultAndProgress(t *testing.T) {
 			t.Fatalf("event leaked the raw secret: %q", ev.ToolOutput)
 		}
 	}
-	sawUpdate := false
+	// Live progress is suppressed while redaction is active: a value split
+	// across throttled chunks could otherwise leak its prefix into a persisted
+	// streaming update. Only the final redacted result is emitted.
 	for _, ev := range events {
-		if ev.Kind == EventToolUpdate && strings.Contains(ev.ToolOutput, "partial "+redacted) {
-			sawUpdate = true
+		if ev.Kind == EventToolUpdate {
+			t.Fatalf("progress update must be suppressed while secrets are registered: %q", ev.ToolOutput)
 		}
-	}
-	if !sawUpdate {
-		t.Fatalf("progress update was not redacted")
 	}
 }

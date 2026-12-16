@@ -60,9 +60,11 @@ var (
 )
 
 type pending struct {
-	event     Event
-	decided   chan Outcome
-	resolving bool
+	event   Event
+	decided chan Outcome
+	// done is guarded by Broker.mu: the request has already been settled (by
+	// Respond, timeout, context cancel, or Close) and its outcome is in decided.
+	done bool
 }
 
 // Broker tracks pending requests. One process-wide instance serves both the
@@ -176,42 +178,51 @@ func (b *Broker) Request(ctx context.Context, name, description, reason string) 
 	case outcome := <-p.decided:
 		return outcome, nil
 	case <-timer.C:
-		b.take(p.event.ID)
-		b.publishClosed(p.event.ID)
-		return OutcomeTimeout, ErrTimeout
+		return b.settleExpired(p, OutcomeTimeout, ErrTimeout)
 	case <-ctx.Done():
-		b.take(p.event.ID)
-		b.publishClosed(p.event.ID)
-		return OutcomeDeclined, ctx.Err()
+		return b.settleExpired(p, OutcomeDeclined, ctx.Err())
 	}
+}
+
+// settleExpired claims the timeout/cancel outcome unless Respond already
+// settled the request while we were waiting for the lock. In that case the
+// user's answer wins: a credential that was actually saved must not be
+// reported as timed out.
+func (b *Broker) settleExpired(p *pending, fallback Outcome, fallbackErr error) (Outcome, error) {
+	b.mu.Lock()
+	if p.done {
+		outcome := <-p.decided
+		b.mu.Unlock()
+		return outcome, nil
+	}
+	p.done = true
+	delete(b.pending, p.event.ID)
+	b.mu.Unlock()
+	b.publishClosed(p.event.ID)
+	return fallback, fallbackErr
 }
 
 // Respond answers a pending request from the UI. On save the value is written
 // directly to the vault; it never travels back to the model. If validation or
 // storage fails the pending request stays open so the user can correct it.
 func (b *Broker) Respond(id string, save bool, value string) error {
+	// Hold the broker lock across validation/storage and settling so a timeout
+	// or shutdown cannot race in between: either the value is stored and the
+	// waiter receives OutcomeSaved, or nothing is stored and the request is
+	// already gone.
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	p, ok := b.pending[id]
-	if !ok || p.resolving {
-		b.mu.Unlock()
+	if !ok || p.done {
 		return ErrUnknownID
 	}
-	p.resolving = true
-	b.mu.Unlock()
-
 	if save {
 		if err := secretstore.Create(p.event.Name, p.event.Description, value); err != nil {
-			b.mu.Lock()
-			p.resolving = false
-			b.mu.Unlock()
 			return err
 		}
 	}
-
-	b.mu.Lock()
+	p.done = true
 	delete(b.pending, id)
-	b.mu.Unlock()
-
 	if save {
 		p.decided <- OutcomeSaved
 	} else {
@@ -237,17 +248,19 @@ func (b *Broker) Pending() int {
 func (b *Broker) Close() {
 	b.mu.Lock()
 	b.closing = true
-	ps := make([]*pending, 0, len(b.pending))
+	ids := make([]string, 0, len(b.pending))
 	for id, p := range b.pending {
-		ps = append(ps, p)
+		if p.done {
+			continue
+		}
+		p.done = true
+		p.decided <- OutcomeDeclined
 		delete(b.pending, id)
+		ids = append(ids, id)
 	}
 	b.mu.Unlock()
-	for _, p := range ps {
-		select {
-		case p.decided <- OutcomeDeclined:
-		default:
-		}
+	for _, id := range ids {
+		b.publishClosed(id)
 	}
 }
 

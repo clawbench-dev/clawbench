@@ -4056,6 +4056,7 @@ export default {
       infoBody: 'Command output has credential values replaced before it is returned to the AI, so chats and relay logs never contain the plaintext. This does not stop the AI from encoding the value into its output or writing it to a file, and anyone who obtains the whole data directory can still decrypt it.',
       errNameRequired: 'Enter a name',
       errNameFormat: 'Use uppercase letters, digits and underscores only, and do not start with a digit',
+      errNameTooLong: 'Name is too long (128 characters max)',
       errNameReserved: 'This is a system environment variable name and cannot be used as a credential name',
       errNameExists: 'This name already exists',
       errValueRequired: 'Enter a value',

@@ -147,6 +147,21 @@ describe('SecretRequestDialog', () => {
     expect(queue.value).toHaveLength(1)
   })
 
+  it('treats a 404 on save as expired and closes the card', async () => {
+    const err = Object.assign(new Error('Not found'), { status: 404 })
+    apiPostMock.mockRejectedValueOnce(err)
+    const { enqueue, queue } = useSecretRequest()
+    enqueue(req())
+    const wrapper = mountDialog()
+    await nextTick()
+    await wrapper.find('#secret-request-value').setValue('secret')
+    await wrapper.find('.fbtn-primary').trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(queue.value).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Not found')
+  })
+
   it('decline and close send save:false and remove the card', async () => {
     const { enqueue, queue } = useSecretRequest()
     enqueue(req())
