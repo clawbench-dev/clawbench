@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-  <header class="header" :class="{ 'header--frameless': hasCustomControls, 'header--has-meter': showUsageMeter }">
+  <header class="header" :class="{ 'header--frameless': hasCustomControls, 'header--has-meter': showUsageMeter }" v-tip>
     <button
       class="header-logo-btn"
       type="button"
@@ -113,7 +113,7 @@
             >
               <span v-if="block.showHeader" class="item-nest-line" aria-hidden="true"></span>
               <Projector :size="14" class="item-icon" />
-              <span class="item-body">
+              <span class="item-body" :title="item.path">
                 <span class="item-name">
                   {{ item.name }}
                   <span v-if="block.showHeader && item.kind !== 'plain'" class="item-kind">{{
@@ -122,7 +122,6 @@
                 </span>
                 <span class="item-path">{{ item.displayPath }}</span>
               </span>
-              <HintTooltip :content="item.path" />
               <!-- The currently open project has no remove button at all: it is
                    not removable (removing it also clears the server-side
                    default-project flag, so a restart would silently fall back to
@@ -163,11 +162,10 @@
           @click="selectRecentFile(entry)"
         >
           <FileIcon :path="entry.path" :size="16" class="item-icon" />
-          <span class="item-body">
+          <span class="item-body" :title="entry.path">
             <span class="item-name">{{ baseName(entry.path) }}</span>
             <span class="item-path">{{ dirName(entry.path) }}</span>
           </span>
-          <HintTooltip :content="entry.path" />
           <button
             class="item-remove-btn"
             type="button"
@@ -360,7 +358,6 @@ import SystemResourcesPanel from '@/components/common/SystemResourcesPanel.vue'
 import ServerSwitchDialog from '@/components/common/ServerSwitchDialog.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
-import HintTooltip from '@/components/common/HintTooltip.vue'
 import ShortcutTipTicker from '@/components/common/ShortcutTipTicker.vue'
 import { useRecentFiles } from '@/composables/useRecentFiles'
 import { useMenuKeyboard } from '@/composables/useMenuKeyboard'
