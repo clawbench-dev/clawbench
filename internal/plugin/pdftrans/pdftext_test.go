@@ -182,8 +182,12 @@ func TestServePDFText_ReturnsCachedTranslations(t *testing.T) {
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ConfigInstance.HelperModel.Model = "test"
 	_, err = texttrans.Translate(context.Background(), block.Text, "zh", false)
 	require.NoError(t, err)
@@ -403,8 +407,12 @@ func TestServePDFText_VirtualArchiveEntryReturnsCachedTranslations(t *testing.T)
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ConfigInstance.HelperModel.Model = "test"
 	_, err = texttrans.Translate(context.Background(), block.Text, "zh", false)
 	require.NoError(t, err)

@@ -2401,7 +2401,6 @@ paths:
 
         `helper_model.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
         显式选模型时，取该 provider 的默认模型（保证在其模型清单内），而不是空串；
-        只有旧写法（只配 `helper_model.api.base_url`、不绑 provider）才回退到内置默认值。
 
         `helper_model.tasks` 是**每个场景各自的模型**，键是场景名，值是一组
         `provider_id` / `model`。只有「自己配过」的场景会出现在这里：没配的场景
@@ -2469,11 +2468,10 @@ paths:
         `allow_meetings` / `allow_download`、`share.link_ttl_days`（0–3650，0 = 永久）、
         `share.show_project_name`；`git_history.page_size`（1–200）。全部热更新。
 
-        `port_forward.enabled` 仍是白名单键但**值被忽略**，存储值恒为 `true`。
 
         `port_forward.transport` 是真正的服务端开关：`ssh` / `h2` 落库并立即启停 SSH
         监听器（不需要重启），已废弃的 `both` 仍返回 200 但存储为 `h2`。其他值返回 400
-        （`port_forward.transport must be one of: ssh,h2,both`），非字符串返回 400
+        （`port_forward.transport must be one of: ssh,h2`），非字符串返回 400
         （`port_forward.transport must be a string`）。
 
         `user.nickname` 非法值返回 400，与智能体同名返回 **409**

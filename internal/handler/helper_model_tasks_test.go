@@ -277,41 +277,6 @@ func TestHelperModelTasks_ClearAllDoesNotPersistControlKey(t *testing.T) {
 		"tasks_cleared is a PATCH instruction, not config; it must not reach config.yaml")
 }
 
-// 清空通用辅助模型（provider_id: null）时必须同时清掉 legacy api/format：
-// 内存里 SummaryEndpoint 不再回落到旧端点，磁盘上的旧键也要删掉。
-func TestHelperModel_ProviderNullClearsLegacyEndpoint(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	prev := model.ConfigInstance.HelperModel
-	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
-	model.ConfigInstance.HelperModel = model.HelperModelConfig{
-		Model:  "old-model",
-		Format: "openai",
-		API:    model.APIConfig{BaseURL: "https://legacy.example/v1", Key: "k"},
-	}
-	// 磁盘上也有旧块（模拟升级自 ai_summary 的安装）。
-	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o755))
-	require.NoError(t, os.WriteFile(cfgPath, []byte("helper_model:\n  model: old-model\n  format: openai\n  api:\n    base_url: https://legacy.example/v1\n    key: k\n"), 0o600))
-
-	body := `{"helper_model":{"provider_id":null,"model":""}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-	assert.False(t, model.ConfigInstance.HelperModel.SummaryConfigured(),
-		"clearing provider_id must make the model unconfigured, even with a legacy api block")
-	assert.Empty(t, model.ConfigInstance.HelperModel.API.BaseURL)
-	assert.Empty(t, model.ConfigInstance.HelperModel.Format)
-
-	data, err := os.ReadFile(cfgPath)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "legacy.example", "the legacy api block must be removed from disk")
-}
-
 func patchRawConfig(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))

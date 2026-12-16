@@ -497,6 +497,10 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// translated label would be wrong (the server's English name for it is
 		// "Japanese").
 		"utils/textLanguage.ts": "native name of the detected language (日本語) used to classify script, never UI prose",
+		// Not copy: the punctuation that ends a sentence / allows a soft break
+		// (。！？；… ，,、). It is the set the stream segmenter splits on — the
+		// model's own output is matched against it, nothing here is rendered.
+		"utils/streamSpeech.ts": "sentence-boundary punctuation set for the stream segmenter (matched, never rendered)",
 	}
 
 	var offenders []string

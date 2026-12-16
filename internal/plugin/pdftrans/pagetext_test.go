@@ -56,10 +56,13 @@ func withVisionSetup(t *testing.T, helperURL, helperModel string, vision bool) {
 	})
 
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = helperURL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: helperURL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ConfigInstance.HelperModel.Model = helperModel
-	model.ReplaceProviders(nil)
 	if helperModel != "" {
 		model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
 			"test": {
@@ -256,12 +259,20 @@ func TestServePDFPageText_VisionFailureIsBadGateway(t *testing.T) {
 func TestResolveVisionTarget_PrefersHelperThenProvider(t *testing.T) {
 	helper := openAISSE(t, "helper")
 	withVisionSetup(t, helper.URL, "helper-vision", true)
-	// A provider row exists too, but the helper wins.
-	model.ReplaceProviders([]*model.Provider{{
-		ID: 1, Name: "P", Protocol: model.ProviderProtocolOpenAI,
-		BaseURL: "https://provider.invalid/v1", APIKey: "k",
-		Models: []string{"provider-vision"},
-	}})
+	// A second provider row exists too, but the helper model's provider wins.
+	model.ReplaceProviders([]*model.Provider{
+		{
+			ID: 1, Name: "Helper", Protocol: model.ProviderProtocolOpenAI,
+			BaseURL: helper.URL, APIKey: "k", Models: []string{"helper-vision"},
+		},
+		{
+			ID: 2, Name: "P", Protocol: model.ProviderProtocolOpenAI,
+			BaseURL: "https://provider.invalid/v1", APIKey: "k",
+			Models: []string{"provider-vision"},
+		},
+	})
+	pid := int64(1)
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
 		"test": {ID: "test", Protocol: "openai", Models: []model.CatalogModel{
 			{ID: "helper-vision", Vision: true},
@@ -277,7 +288,12 @@ func TestResolveVisionTarget_PrefersHelperThenProvider(t *testing.T) {
 func TestResolveVisionTarget_AnthropicHelperWins(t *testing.T) {
 	// Helper on an Anthropic endpoint is a valid vision target too.
 	withVisionSetup(t, "https://anthropic.invalid/v1", "claude-vision", true)
-	model.ConfigInstance.HelperModel.Format = "anthropic"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolAnthropic,
+		BaseURL: "https://anthropic.example/v1", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
 		"test": {ID: "test", Protocol: "anthropic", Models: []model.CatalogModel{
 			{ID: "claude-vision", Vision: true},
@@ -354,18 +370,19 @@ func TestRecognizePageText_NoTargetIsReported(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoModel)
 }
 
-func TestRecognizePageText_ClientBuildFailureWrapsVisionFailed(t *testing.T) {
-	// resolveVisionTarget succeeded but llm.New rejects the protocol.
+func TestRecognizePageText_UnsupportedProtocolIsNoVisionModel(t *testing.T) {
+	// A provider speaking a protocol the vision client cannot use is skipped
+	// while resolving the target, so the answer is "no vision model" rather
+	// than a failed call.
 	withVisionSetup(t, "https://helper.invalid", "vision-model", true)
-	prev := model.ConfigInstance.HelperModel.Format
-	t.Cleanup(func() { model.ConfigInstance.HelperModel.Format = prev })
-	model.ConfigInstance.HelperModel.Format = "bogus-protocol"
-	model.ReplaceProviders(nil)
-	model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
-		"test": {ID: "test", Protocol: "openai", Models: []model.CatalogModel{{ID: "vision-model", Vision: true}}},
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolGemini,
+		BaseURL: "https://helper.invalid", APIKey: "k", AuthMode: model.ProviderAuthAuto,
 	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	_, err := recognizePageText(context.Background(), tinyPNG, "image/png")
-	require.ErrorIs(t, err, ErrVisionFailed)
+	require.ErrorIs(t, err, ErrNoVisionModel)
 }
 
 func TestRecognizePageText_TruncatedIsFailure(t *testing.T) {

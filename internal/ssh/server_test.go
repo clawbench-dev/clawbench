@@ -30,7 +30,7 @@ import (
 // testServerHelper creates and starts an SSH server on a random port for testing.
 func testServerHelper(t *testing.T, password string, portReg *portregistry.Registry) *Server {
 	t.Helper()
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, password, portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, password, portReg)
 
 	// Find an available port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -458,7 +458,7 @@ func TestSSHServer_HostKeyPersistence(t *testing.T) {
 	portReg := newTestRegistry(t)
 
 	// First server: generates and saves host key
-	srv1 := NewServer(model.PortForwardConfig{Enabled: true, Port: 0, HostKey: keyPath}, 0, "test", portReg)
+	srv1 := NewServer(model.PortForwardConfig{Port: 0, HostKey: keyPath}, 0, "test", portReg)
 
 	// Find port
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -479,7 +479,7 @@ func TestSSHServer_HostKeyPersistence(t *testing.T) {
 	}
 
 	// Second server: loads existing host key
-	srv2 := NewServer(model.PortForwardConfig{Enabled: true, Port: 0, HostKey: keyPath}, 0, "test", portReg)
+	srv2 := NewServer(model.PortForwardConfig{Port: 0, HostKey: keyPath}, 0, "test", portReg)
 	listener2, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr2 := listener2.Addr().String()
 	listener2.Close()
@@ -501,7 +501,7 @@ func TestSSHServer_EphemeralKeyChangesOnRestart(t *testing.T) {
 	portReg := newTestRegistry(t)
 
 	// First server with ephemeral key
-	srv1 := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv1 := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := listener.Addr().String()
 	listener.Close()
@@ -515,7 +515,7 @@ func TestSSHServer_EphemeralKeyChangesOnRestart(t *testing.T) {
 	srv1.Close()
 
 	// Second server with ephemeral key (should be different)
-	srv2 := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv2 := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	listener2, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr2 := listener2.Addr().String()
 	listener2.Close()
@@ -539,13 +539,13 @@ func TestSSHServer_AutoPortAssignment(t *testing.T) {
 	portReg := newTestRegistry(t)
 
 	// Port 0 should auto-assign to mainPort+1
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 20000, "test", portReg)
 	if srv.Port() != 20001 {
 		t.Errorf("expected auto-assigned port 20001, got %d", srv.Port())
 	}
 
 	// Explicit port should be used as-is
-	srv2 := NewServer(model.PortForwardConfig{Enabled: true, Port: 22222}, 20000, "test", portReg)
+	srv2 := NewServer(model.PortForwardConfig{Port: 22222}, 20000, "test", portReg)
 	if srv2.Port() != 22222 {
 		t.Errorf("expected explicit port 22222, got %d", srv2.Port())
 	}
@@ -834,7 +834,7 @@ func TestSSHServer_LoadHostKey_PermissivePermissions(t *testing.T) {
 	require.NoError(t, os.WriteFile(keyPath, keyBytes, 0o644)) // permissive
 
 	// loadHostKey should fix permissions and succeed
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", nil)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", nil)
 	loadedSigner, err := srv.loadHostKey(keyPath)
 	if err != nil {
 		t.Fatalf("expected loadHostKey to succeed, got: %v", err)
@@ -860,7 +860,7 @@ func TestSSHServer_LoadHostKey_ParseError(t *testing.T) {
 	// Write invalid key data
 	require.NoError(t, os.WriteFile(keyPath, []byte("not a valid key"), 0o600))
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", nil)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", nil)
 	_, err := srv.loadHostKey(keyPath)
 	if err == nil {
 		t.Error("expected error for invalid key data")
@@ -884,7 +884,7 @@ func TestSSHServer_GenerateAndSaveHostKey_WriteFail(t *testing.T) {
 	defer func() { _ = os.Chmod(readOnlyDir, 0o755) }()
 
 	keyPath := filepath.Join(readOnlyDir, "ssh_host_key")
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", nil)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", nil)
 
 	// Should fall back to ephemeral key when save fails
 	signer, err := srv.generateAndSaveHostKey(keyPath)
@@ -1155,7 +1155,7 @@ func TestExtractIP_NoPort(t *testing.T) {
 
 func TestNewServer_PortZeroDefaultsToMainPortPlusOne(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 20000, "test", portReg)
 	if srv.Port() != 20001 {
 		t.Errorf("expected port 20001, got %d", srv.Port())
 	}
@@ -1163,7 +1163,7 @@ func TestNewServer_PortZeroDefaultsToMainPortPlusOne(t *testing.T) {
 
 func TestNewServer_ExplicitPort(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 22222}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 22222}, 20000, "test", portReg)
 	if srv.Port() != 22222 {
 		t.Errorf("expected port 22222, got %d", srv.Port())
 	}
@@ -1171,7 +1171,7 @@ func TestNewServer_ExplicitPort(t *testing.T) {
 
 func TestNewServer_AuthTrackerInitialized(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	if srv.authTracker == nil {
 		t.Error("expected authTracker to be initialized")
 	}
@@ -1180,12 +1180,12 @@ func TestNewServer_AuthTrackerInitialized(t *testing.T) {
 func TestNewServer_PasswordIsSHA256(t *testing.T) {
 	portReg := newTestRegistry(t)
 	sha256PW := "sha256:" + sha256Hex("mypassword")
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, sha256PW, portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, sha256PW, portReg)
 	if !srv.passwordIsSHA256 {
 		t.Error("expected passwordIsSHA256=true for sha256:-prefixed password")
 	}
 
-	srv2 := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "plaintext", portReg)
+	srv2 := NewServer(model.PortForwardConfig{Port: 0}, 0, "plaintext", portReg)
 	if srv2.passwordIsSHA256 {
 		t.Error("expected passwordIsSHA256=false for plaintext password")
 	}
@@ -1193,7 +1193,7 @@ func TestNewServer_PasswordIsSHA256(t *testing.T) {
 
 func TestServer_Port(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 12345}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 12345}, 0, "test", portReg)
 	if srv.Port() != 12345 {
 		t.Errorf("expected port 12345, got %d", srv.Port())
 	}
@@ -1201,7 +1201,7 @@ func TestServer_Port(t *testing.T) {
 
 func TestServer_ConnectionStats_NoConnections(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	stats := srv.ConnectionStats()
 	if stats.Connected {
 		t.Error("expected Connected=false")
@@ -1219,7 +1219,7 @@ func TestServer_ConnectionStats_NoConnections(t *testing.T) {
 
 func TestServer_ConnectionStats_WithConnections(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	// Simulate connection state
 	now := time.Now()
@@ -1246,7 +1246,7 @@ func TestServer_ConnectionStats_WithConnections(t *testing.T) {
 
 func TestServer_ConnectionStats_ZeroTimeNoLastConnected(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	// Even with connections but zero lastConnected time
 	srv.mu.Lock()
@@ -1262,7 +1262,7 @@ func TestServer_ConnectionStats_ZeroTimeNoLastConnected(t *testing.T) {
 
 func TestServer_Fingerprint_BeforeInitHostKey(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	if srv.Fingerprint() != "" {
 		t.Error("expected empty fingerprint before InitHostKey")
 	}
@@ -1270,7 +1270,7 @@ func TestServer_Fingerprint_BeforeInitHostKey(t *testing.T) {
 
 func TestServer_Fingerprint_AfterInitHostKey(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 	err := srv.InitHostKey()
 	if err != nil {
 		t.Fatalf("InitHostKey failed: %v", err)
@@ -1286,7 +1286,7 @@ func TestServer_Fingerprint_AfterInitHostKey(t *testing.T) {
 
 func TestServer_InitHostKey(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	err := srv.InitHostKey()
 	if err != nil {
@@ -1302,7 +1302,7 @@ func TestServer_InitHostKey(t *testing.T) {
 
 func TestServer_InitHostKey_Idempotent(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	err := srv.InitHostKey()
 	if err != nil {
@@ -1325,7 +1325,7 @@ func TestServer_InitHostKey_Idempotent(t *testing.T) {
 
 func TestServer_GenerateHostKey(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	signer, err := srv.generateHostKey()
 	if err != nil {
@@ -1343,7 +1343,7 @@ func TestServer_GenerateHostKey(t *testing.T) {
 
 func TestServer_GenerateHostKey_UniqueKeys(t *testing.T) {
 	portReg := newTestRegistry(t)
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, 0, "test", portReg)
 
 	signer1, _ := srv.generateHostKey()
 	signer2, _ := srv.generateHostKey()
@@ -1517,7 +1517,7 @@ func TestSSHReverseForward_RejectsMainPort(t *testing.T) {
 	portReg := newTestRegistry(t)
 	portReg.SetReservedPorts(mainPort)
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, mainPort, "test-password", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: 0}, mainPort, "test-password", portReg)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("failed to find ssh port: %v", err)
@@ -1767,7 +1767,7 @@ func TestSSHServer_BindRetry_SucceedsOncePortFreed(t *testing.T) {
 	blocker, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	require.NoError(t, err)
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: port}, 20000, "test", portReg)
 	srv.SetBindRetryForTest(3*time.Second, 20*time.Millisecond)
 	srv.addr = fmt.Sprintf("127.0.0.1:%d", port)
 
@@ -1808,7 +1808,7 @@ func TestSSHServer_BindRetry_GivesUpWhenPortStaysHeld(t *testing.T) {
 	require.NoError(t, err)
 	defer blocker.Close()
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: port}, 20000, "test", portReg)
 	srv.SetBindRetryForTest(200*time.Millisecond, 20*time.Millisecond)
 	srv.addr = fmt.Sprintf("127.0.0.1:%d", port)
 
@@ -1827,7 +1827,7 @@ func TestSSHServer_BindRetry_CloseDuringRetryStopsBinding(t *testing.T) {
 	blocker, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	require.NoError(t, err)
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: port}, 20000, "test", portReg)
 	srv.SetBindRetryForTest(5*time.Second, 20*time.Millisecond)
 	srv.addr = fmt.Sprintf("127.0.0.1:%d", port)
 
@@ -1862,7 +1862,7 @@ func TestSSHServer_CloseDuringPublishDoesNotLeakListener(t *testing.T) {
 	portReg := newTestRegistry(t)
 	port := freePort(t)
 
-	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test", portReg)
+	srv := NewServer(model.PortForwardConfig{Port: port}, 20000, "test", portReg)
 	srv.addr = fmt.Sprintf("127.0.0.1:%d", port)
 	srv.SetBindRetryForTest(time.Second, 10*time.Millisecond)
 	srv.SetAfterBindHookForTest(func() { srv.Close() })

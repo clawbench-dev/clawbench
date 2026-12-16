@@ -36,7 +36,12 @@ func TestTriggerChatRecommendation_Disabled(t *testing.T) {
 	defer cleanup()
 
 	model.ConfigInstance = model.Config{} // RecommendEnabled = false
-	model.ConfigInstance.HelperModel.API.BaseURL = "https://example.com"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "https://example.com", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "conclusion here"}}
 	triggerChatRecommendation(context.Background(), "sess-rec-disabled", "/test", 11, blocks)
@@ -73,8 +78,12 @@ func TestTriggerChatRecommendation_EmitsEvent(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "The build passed."}}
 	triggerChatRecommendation(context.Background(), "sess-rec-emit", "/test", 13, blocks)
@@ -99,7 +108,12 @@ func TestTriggerChatRecommendation_EmptyConclusion(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = "https://example.com"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "https://example.com", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	// No text blocks → empty conclusion → no call, no event
 	triggerChatRecommendation(context.Background(), "sess-rec-empty", "/test", 14, nil)
@@ -205,8 +219,12 @@ func TestTriggerChatRecommendation_SurvivesSummaryStrippedContent(t *testing.T) 
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	defer func() { model.ConfigInstance = model.Config{} }()
 
 	sessionID := "sess-rec-stripped"
@@ -278,8 +296,12 @@ func TestTriggerChatSummarization_RecommendSurvivesCancelledCtx(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	defer func() { model.ConfigInstance = model.Config{} }()
 
 	sessionID := "sess-rec-cancelctx"

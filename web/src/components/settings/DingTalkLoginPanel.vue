@@ -176,7 +176,6 @@ const statusFailed = ref(false)
 interface PersistedDingTalkConfig {
   push_mode?: string
   dingtalk?: {
-    enabled?: boolean
     app_key?: string
     app_secret?: string
   }
@@ -199,15 +198,14 @@ const isTerminal = computed(() => isSuccess.value || isFailed.value)
  * reloaded on startup, so they are what the panel must fall back to — showing
  * "not started" after either event is exactly the bug this guards against.
  *
- * Mirrors the server's own start gate (dingtalkPushEnabled): mode, explicit
- * enable flag, and both credentials.
+ * Mirrors the server's own start gate: push_mode is the only switch, plus both
+ * credentials.
  */
 const savedConnection = computed(() => {
   const cfg = serverConfig.value as PersistedDingTalkConfig
   if (cfg.push_mode !== 'dingtalk') return null
   const dt = cfg.dingtalk
-  if (!dt || dt.enabled === false) return null
-  if (!dt.app_key || !dt.app_secret) return null
+  if (!dt || !dt.app_key || !dt.app_secret) return null
   return { appKey: dt.app_key }
 })
 

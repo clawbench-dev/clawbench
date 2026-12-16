@@ -57,14 +57,12 @@ func TestServeConfig_Get(t *testing.T) {
 	cfg.RAG.Model = "bge-m3"
 	cfg.RAG.ChunkSize = 512
 	cfg.RAG.SearchLimit = 20
-	cfg.PortForward.Enabled = true
 	cfg.PortForward.Port = 20001
 	cfg.Summarize.TTSBackend = "simple"
 	cfg.HelperModel.Model = ""
 	cfg.WebDAV = model.WebDAVConfig{
 		Enabled:      true,
 		Root:         "/srv/share",
-		Username:     "davuser",
 		Password:     "davpass",
 		PasswordAuto: true,
 		ReadOnly:     true,
@@ -152,7 +150,7 @@ func TestServeConfig_Get(t *testing.T) {
 	require.NotNil(t, webdav, "GET /api/config must include the webdav section")
 	assert.Equal(t, true, webdav["enabled"])
 	assert.Equal(t, "/srv/share", webdav["root"])
-	assert.Equal(t, "davuser", webdav["username"])
+	assert.Equal(t, model.DefaultWebDAVUsername, webdav["username"])
 	assert.Equal(t, "davpass", webdav["password"])
 	assert.Equal(t, true, webdav["password_auto"])
 	assert.Equal(t, true, webdav["read_only"])
@@ -1101,17 +1099,7 @@ func TestApplyConfigPatchCoversEveryPatchableField(t *testing.T) {
 
 // ignoredOnPurpose are PATCHable config paths whose value the server accepts and
 // then discards. Keeping this list short and justified is the point.
-var ignoredOnPurpose = map[string]bool{
-	// Pinned to "both" by applyConfigPatch (see the transport pin there). The
-	// frontend still PATCHes and reads the field, so it must stay whitelisted;
-	// it just no longer reaches ConfigInstance.
-	"port_forward.transport": true,
-	// Legacy retention keys: accepted for old clients (200), deliberately not
-	// applied — cfgwrite drops them and nothing reads the fields.
-	"session.archive_retention_enabled": true,
-	"session.archive_retention_days":    true,
-	"rag.retention_days":                true,
-}
+var ignoredOnPurpose = map[string]bool{}
 
 // An unsupported language would make every background-localized string fall
 // back to its message key, so it is rejected at the boundary.
@@ -1595,12 +1583,11 @@ func TestServeConfig_Patch_ColdFields_NeedRestart(t *testing.T) {
 	defer teardown()
 
 	cfg := model.Config{}
-	cfg.PortForward.Enabled = false
 	cfg.RAG.BaseURL = "http://localhost:11434"
 	model.ConfigInstance = cfg
 
 	// All patchable fields are now hot-reload — no restart should be needed
-	body := `{"port_forward":{"enabled":true},"rag":{"base_url":"http://other:11434"}}`
+	body := `{"port_forward":{"port":2222},"rag":{"base_url":"http://other:11434"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -1623,12 +1610,10 @@ func TestServeConfig_Patch_MixedHotAndColdFields(t *testing.T) {
 
 	cfg := model.Config{}
 	cfg.Chat.SystemPromptInterval = 10
-	cfg.PortForward.Enabled = false
 	model.ConfigInstance = cfg
 
-	// Mix of hot (chat.system_prompt_interval, port_forward.enabled) fields
-	// port_forward.enabled is now a hot-reload field (SSH tunnel can be toggled at runtime)
-	body := `{"chat":{"system_prompt_interval":20},"port_forward":{"enabled":true}}`
+	// Mix of hot fields (chat.system_prompt_interval, port_forward.port)
+	body := `{"chat":{"system_prompt_interval":20},"port_forward":{"port":2222}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -1827,40 +1812,6 @@ func TestServeConfig_Patch_AnchorRejectionShowsTheTimeForm(t *testing.T) {
 				"a rejected anchor must show the accepted form that carries a time; got %q", msg)
 		})
 	}
-}
-
-func TestServeConfig_Patch_TTSFormatInvalid(t *testing.T) {
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-
-	cfg := model.Config{}
-	model.ConfigInstance = cfg
-
-	body := `{"tts":{"format":"ogg"}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "tts.format must be one of")
-}
-
-func TestServeConfig_Patch_TTSFormatEmptyAllowed(t *testing.T) {
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-
-	cfg := model.Config{}
-	model.ConfigInstance = cfg
-
-	// Empty format string is allowed (means "use default")
-	body := `{"tts":{"format":""}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
 }
 
 func TestServeConfig_Patch_TTSSpeedTooLow(t *testing.T) {
@@ -2429,37 +2380,22 @@ func TestServeConfigPatch_NoExistingConfig(t *testing.T) {
 	assert.Equal(t, 20, model.ConfigInstance.Chat.SystemPromptInterval)
 }
 
-// TestServeConfigPatch_DropsLegacySTTKeys pins the write-path cleanup: a
-// config.yaml that still carries the flat stt.* keys must have them removed, so
-// a hand-edit of one cannot look effective while nothing reads it.
-func TestServeConfigPatch_DropsLegacySTTKeys(t *testing.T) {
+// A legacy flat stt.* key is no longer accepted: cfgmigrate rewrites the file
+// on startup, so a PATCH carrying the old spelling is a forbidden field.
+func TestServeConfigPatch_RejectsLegacySTTKeys(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	configDir := filepath.Join(model.DataDir, "config")
-	require.NoError(t, os.MkdirAll(configDir, 0o755))
-	configPath := filepath.Join(configDir, "config.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte(
-		"stt:\n  provider: vllm\n  api_key: old-flat-key\n  base_url: http://old/v1\n  streaming: true\n",
-	), 0o600))
-
 	model.ConfigInstance = model.Config{}
 
-	body := `{"stt":{"vllm":{"api_key":"new-key"}}}`
+	body := `{"stt":{"api_key":"old-flat-key"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	written, err := os.ReadFile(configPath)
-	require.NoError(t, err)
-	text := string(written)
-	for _, legacy := range []string{"old-flat-key", "http://old/v1"} {
-		assert.NotContains(t, text, legacy, "the flat stt.* key must be dropped from config.yaml")
-	}
-	assert.Contains(t, text, "new-key", "the per-engine key must be written")
-	assert.Contains(t, text, "vllm:", "the per-engine section must be written")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "forbidden_field")
 }
 
 // --- IsRunningUnderSupervisor ---
@@ -2613,16 +2549,14 @@ func TestServeConfigPatch_TTSModelAndVoice(t *testing.T) {
 	cfg.TTS.Engine = "edge"
 	model.ConfigInstance = cfg
 
-	body := `{"tts":{"tts_model":"test-model","voice":"test-voice","format":"mp3","speed":1.5,"max_cache_files":200}}`
+	body := `{"tts":{"voice":"test-voice","speed":1.5,"max_cache_files":200}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "test-model", model.ConfigInstance.TTS.TTSModel)
 	assert.Equal(t, "test-voice", model.ConfigInstance.TTS.Voice)
-	assert.Equal(t, "mp3", model.ConfigInstance.TTS.Format)
 	assert.Equal(t, 1.5, model.ConfigInstance.TTS.Speed)
 	assert.Equal(t, 200, model.ConfigInstance.TTS.MaxCacheFiles)
 }
@@ -2636,36 +2570,13 @@ func TestServeConfigPatch_PortForward(t *testing.T) {
 	cfg := model.Config{}
 	model.ConfigInstance = cfg
 
-	body := `{"port_forward":{"enabled":true,"port":2222}}`
+	body := `{"port_forward":{"port":2222}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, model.ConfigInstance.PortForward.Enabled)
-	assert.Equal(t, 2222, model.ConfigInstance.PortForward.Port)
-}
-
-func TestServeConfigPatch_PortForwardEnabledCannotBeTurnedOff(t *testing.T) {
-	// The SSH listener is always on (see ApplyDefaults), so `enabled: false` is
-	// accepted for backward compatibility and then ignored. A 400 would break
-	// older clients that still send the field; honoring it would let a client
-	// put the runtime into a state the loader immediately converges away from.
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-
-	model.ConfigInstance = model.Config{}
-
-	body := `{"port_forward":{"enabled":false,"port":2222}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, model.ConfigInstance.PortForward.Enabled, "enabled must stay pinned true")
-	// The rest of the patch still applies — only the pinned field is dropped.
 	assert.Equal(t, 2222, model.ConfigInstance.PortForward.Port)
 }
 
@@ -3667,14 +3578,11 @@ func TestServeConfigPatch_PortForwardTransportSSHIsApplied(t *testing.T) {
 	assert.Contains(t, gw.Body.String(), `"transport":"ssh"`)
 }
 
-// Each accepted value must be stored — except the retired "both", which is
-// normalized to "h2" (its old meaning was "h2 is available, probe it first").
-// Old clients still send it, so rejecting it would break their save.
+// Each accepted value must be stored.
 func TestServeConfigPatch_PortForwardTransportAcceptedValues(t *testing.T) {
 	tests := map[string]string{
-		model.TransportSSH:  model.TransportSSH,
-		model.TransportH2:   model.TransportH2,
-		model.TransportBoth: model.TransportH2,
+		model.TransportSSH: model.TransportSSH,
+		model.TransportH2:  model.TransportH2,
 	}
 	for sent, want := range tests {
 		t.Run(sent, func(t *testing.T) {
@@ -3713,7 +3621,7 @@ func TestServeConfigPatch_PortForwardTransportInvalidRejected(t *testing.T) {
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "port_forward.transport must be one of: ssh,h2,both")
+	assert.Contains(t, w.Body.String(), "port_forward.transport must be one of: ssh,h2")
 	assert.Equal(t, before, model.ConfigInstance.PortForward.Transport,
 		"a rejected value must not be applied")
 }
@@ -3834,7 +3742,7 @@ func TestServeConfigPatch_PortForwardTransportAbsentKeepsValue(t *testing.T) {
 	cfg.PortForward.Transport = model.TransportSSH
 	model.ConfigInstance = cfg
 
-	body := `{"port_forward":{"enabled":true}}`
+	body := `{"port_forward":{"port":2222}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -3854,7 +3762,6 @@ func TestServeConfigGet_PortForwardExposesTransport(t *testing.T) {
 			defer teardown()
 
 			cfg := model.Config{}
-			cfg.PortForward.Enabled = true
 			cfg.PortForward.Port = 2222
 			cfg.PortForward.Transport = want
 			cfg.PortForward.HostKey = "/secret/host_key"
@@ -4235,7 +4142,7 @@ func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
 	oldRoot := t.TempDir()
 	newRoot := t.TempDir()
 	model.ConfigInstance = model.Config{
-		WebDAV: model.WebDAVConfig{Enabled: true, Root: oldRoot, Username: "u", Password: "p", ReadOnly: true},
+		WebDAV: model.WebDAVConfig{Enabled: true, Root: oldRoot, Password: "p", ReadOnly: true},
 	}
 
 	body := `{"webdav":{"root":` + strconv.Quote(newRoot) + `,"password":"davpass","read_only":false,"hide":["private"]}}`
@@ -4246,8 +4153,6 @@ func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, newRoot, model.ConfigInstance.WebDAV.Root)
-	assert.Equal(t, model.DefaultWebDAVUsername, model.ConfigInstance.WebDAV.Username,
-		"the username is fixed regardless of what the file said")
 	assert.Equal(t, "davpass", model.ConfigInstance.WebDAV.Password)
 	assert.False(t, model.ConfigInstance.WebDAV.ReadOnly, "read_only must reach ConfigInstance")
 	assert.Equal(t, []string{"private"}, model.ConfigInstance.WebDAV.Hide)
@@ -4273,7 +4178,6 @@ func TestMergeGeneratedWebDAVPassword_ReachesTheWrite(t *testing.T) {
 	patch := map[string]any{"webdav": map[string]any{"enabled": true}}
 	dav := model.WebDAVConfig{
 		Enabled:      true,
-		Username:     model.DefaultWebDAVUsername,
 		Password:     "generated-value",
 		PasswordAuto: true,
 	}
@@ -4295,7 +4199,7 @@ func TestMergeGeneratedWebDAVPassword_ReachesTheWrite(t *testing.T) {
 // 用户自己给了密码时，不该再补一个生成值盖掉它。
 func TestMergeGeneratedWebDAVPassword_SkipsUserPassword(t *testing.T) {
 	patch := map[string]any{"webdav": map[string]any{"enabled": true, "password": "mine"}}
-	dav := model.WebDAVConfig{Enabled: true, Username: "u", Password: "mine"}
+	dav := model.WebDAVConfig{Enabled: true, Password: "mine"}
 
 	writePatch := mergeGeneratedWebDAVPassword(patch, dav)
 	assert.Equal(t, "mine", writePatch["webdav"].(map[string]any)["password"])
@@ -4308,7 +4212,6 @@ func TestMergeGeneratedWebDAVPassword_EmptyMeansGenerate(t *testing.T) {
 	patch := map[string]any{"webdav": map[string]any{"password": ""}}
 	dav := model.WebDAVConfig{
 		Enabled:      true,
-		Username:     model.DefaultWebDAVUsername,
 		Password:     "freshly-generated",
 		PasswordAuto: true,
 	}

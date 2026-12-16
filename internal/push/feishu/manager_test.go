@@ -17,7 +17,6 @@ func TestGetManager_Nil(t *testing.T) {
 
 func TestManager_Reconfigure_InPlace(t *testing.T) {
 	origCfg := &model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_test",
 		AppSecret: "secret1",
 		Users:     []string{"ou_user1"},
@@ -26,7 +25,6 @@ func TestManager_Reconfigure_InPlace(t *testing.T) {
 
 	// Change only users — should be in-place
 	newCfg := &model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_test",
 		AppSecret: "secret1",
 		Users:     []string{"ou_user1", "ou_user2"},
@@ -39,7 +37,6 @@ func TestManager_Reconfigure_InPlace(t *testing.T) {
 
 func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 	origCfg := &model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_test",
 		AppSecret: "secret1",
 	}
@@ -47,7 +44,6 @@ func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 
 	// Change AppID — should require restart
 	newCfg := &model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_other",
 		AppSecret: "secret1",
 	}
@@ -58,32 +54,12 @@ func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 
 	// Change AppSecret — should require restart
 	newCfg2 := &model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_test",
 		AppSecret: "secret2",
 	}
 	result2 := mgr.Reconfigure(newCfg2)
 	if !result2.NeedsRestart {
 		t.Error("expected NeedsRestart=true for app_secret change")
-	}
-}
-
-func TestManager_Reconfigure_EnabledChange(t *testing.T) {
-	origCfg := &model.FeishuConfig{
-		Enabled:   true,
-		AppID:     "cli_test",
-		AppSecret: "secret1",
-	}
-	mgr := NewManager(origCfg)
-
-	newCfg := &model.FeishuConfig{
-		Enabled:   false,
-		AppID:     "cli_test",
-		AppSecret: "secret1",
-	}
-	result := mgr.Reconfigure(newCfg)
-	if !result.NeedsRestart {
-		t.Error("expected NeedsRestart=true for enabled change")
 	}
 }
 
@@ -104,7 +80,7 @@ func TestManager_Start_MissingCredentials(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "", AppSecret: ""})
+	mgr := NewManager(&model.FeishuConfig{AppID: "", AppSecret: ""})
 	err := mgr.Start()
 	if err != nil {
 		t.Fatalf("expected nil error for missing credentials, got %v", err)
@@ -119,7 +95,7 @@ func TestManager_Start_NilDB(t *testing.T) {
 	defer func() { db = origDB }()
 	db = nil
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret"})
+	mgr := NewManager(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret"})
 	err := mgr.Start()
 	if err != nil {
 		t.Fatalf("expected nil error for nil DB, got %v", err)
@@ -148,8 +124,8 @@ func TestManager_Reconfigure_WithDB(t *testing.T) {
 		},
 	}
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_old"}})
-	result := mgr.Reconfigure(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_new_user"}})
+	mgr := NewManager(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_old"}})
+	result := mgr.Reconfigure(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_new_user"}})
 
 	if result.NeedsRestart {
 		t.Error("should not need restart for in-place update")
@@ -164,8 +140,8 @@ func TestManager_Reconfigure_NilDB(t *testing.T) {
 	defer func() { db = origDB }()
 	db = nil
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_old"}})
-	result := mgr.Reconfigure(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_new_user"}})
+	mgr := NewManager(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_old"}})
+	result := mgr.Reconfigure(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret", Users: []string{"ou_new_user"}})
 
 	if result.NeedsRestart {
 		t.Error("should not need restart for in-place update")
@@ -174,7 +150,7 @@ func TestManager_Reconfigure_NilDB(t *testing.T) {
 }
 
 func TestManager_SetStartedForTest(t *testing.T) {
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "test", AppSecret: "test"})
+	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 
 	if mgr.started {
 		t.Error("expected started=false initially")
@@ -287,7 +263,7 @@ func TestManager_Start_AlreadyStarted(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret"})
+	mgr := NewManager(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret"})
 	mgr.started = true
 
 	err := mgr.Start()
@@ -309,7 +285,6 @@ func TestManager_Start_Success(t *testing.T) {
 	}
 
 	mgr := NewManager(&model.FeishuConfig{
-		Enabled:   true,
 		AppID:     "cli_test",
 		AppSecret: "secret",
 		Users:     []string{"ou_user1"},
@@ -347,7 +322,7 @@ func TestManager_Stop_Started(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.FeishuConfig{Enabled: true, AppID: "cli_test", AppSecret: "secret"})
+	mgr := NewManager(&model.FeishuConfig{AppID: "cli_test", AppSecret: "secret"})
 	_ = mgr.Start()
 
 	// Pre-cache a token to verify it's cleared on stop

@@ -87,9 +87,6 @@ var hotReloadFields = map[string]bool{
 	"session.max_count":                      true,
 	"session.deleted_retention_enabled":      true,
 	"session.deleted_retention_days":         true,
-	"session.archive_retention_enabled":      true, // legacy, accepted and ignored
-	"session.archive_retention_days":         true, // legacy, accepted and ignored
-	"rag.retention_days":                     true, // legacy, accepted and ignored
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -107,8 +104,6 @@ var hotReloadFields = map[string]bool{
 	"terminal.buffer_lines": true,
 	// TTS engine + sub-configs — recreate provider
 	"tts.engine":              true,
-	"tts.tts_model":           true, // forward-compatible: MiniMax TTS model name (no-op until MiniMax provider is wired)
-	"tts.format":              true, // forward-compatible: audio format override (no-op, inferred from engine)
 	"tts.openai.base_url":     true,
 	"tts.openai.api_key":      true,
 	"tts.openai.model":        true,
@@ -205,7 +200,6 @@ var hotReloadFields = map[string]bool{
 	"live.tcp_port": true,
 	// Port Forward — transport decides which listener exists; switching it
 	// starts or stops the SSH listener (see hotReloadSSH in cmd/server).
-	"port_forward.enabled":       true,
 	"port_forward.port":          true,
 	"port_forward.allowed_ports": true,
 	"port_forward.transport":     true,
@@ -229,12 +223,10 @@ var hotReloadFields = map[string]bool{
 	"kb.max_text_mb":           true,
 	"kb.poll_interval":         true,
 	"kb.embed_batch_size":      true,
-	"dingtalk.enabled":         true,
 	"dingtalk.app_key":         true,
 	"dingtalk.app_secret":      true,
 	"dingtalk.agent_id":        true,
 	"dingtalk.users":           true,
-	"feishu.enabled":           true,
 	"feishu.app_id":            true,
 	"feishu.app_secret":        true,
 	"feishu.users":             true,
@@ -648,8 +640,6 @@ type configTerminal struct {
 
 type configTTS struct {
 	Engine        string            `json:"engine"`
-	TTSModel      string            `json:"tts_model"`
-	Format        string            `json:"format"`
 	Speed         float64           `json:"speed"`
 	Voice         string            `json:"voice"`
 	MaxCacheFiles int               `json:"max_cache_files"`
@@ -876,7 +866,6 @@ type configMeeting struct {
 }
 
 type configDingTalk struct {
-	Enabled   bool     `json:"enabled"`
 	AppKey    string   `json:"app_key"`
 	AppSecret string   `json:"app_secret"`
 	AgentID   int64    `json:"agent_id"`
@@ -884,7 +873,6 @@ type configDingTalk struct {
 }
 
 type configFeishu struct {
-	Enabled   bool     `json:"enabled"`
 	AppID     string   `json:"app_id"`
 	AppSecret string   `json:"app_secret"`
 	Users     []string `json:"users"`
@@ -1383,9 +1371,6 @@ var PatchableConfigPaths = map[string]bool{
 	"session.max_count":                      true,
 	"session.deleted_retention_enabled":      true,
 	"session.deleted_retention_days":         true,
-	"session.archive_retention_enabled":      true, // legacy, accepted and ignored
-	"session.archive_retention_days":         true, // legacy, accepted and ignored
-	"rag.retention_days":                     true, // legacy, accepted and ignored
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -1393,8 +1378,6 @@ var PatchableConfigPaths = map[string]bool{
 	"upload.retention_enabled":               true,
 	"upload.retention_days":                  true,
 	"tts.engine":                             true,
-	"tts.tts_model":                          true,
-	"tts.format":                             true,
 	"tts.speed":                              true,
 	"tts.voice":                              true,
 	"tts.max_cache_files":                    true,
@@ -1478,10 +1461,9 @@ var PatchableConfigPaths = map[string]bool{
 	"rag.batch_size":                         true,
 	"rag.search_limit":                       true,
 	"rag.search_pool_size":                   true,
-	"port_forward.enabled":                   true,
 	"port_forward.port":                      true,
 	"port_forward.allowed_ports":             true,
-	"port_forward.transport":                 true, // accepted but ignored: pinned to "both" in applyConfigPatch
+	"port_forward.transport":                 true,
 	"summarize.tts_backend":                  true,
 	"summarize.auto_junk_ratio":              true,
 	"helper_model.model":                     true,
@@ -1495,12 +1477,10 @@ var PatchableConfigPaths = map[string]bool{
 	"meeting.agent_minutes":                  true,
 	"meeting.agent_minutes_max_rounds":       true,
 	"live.tcp_port":                          true,
-	"dingtalk.enabled":                       true,
 	"dingtalk.app_key":                       true,
 	"dingtalk.app_secret":                    true,
 	"dingtalk.agent_id":                      true,
 	"dingtalk.users":                         true,
-	"feishu.enabled":                         true,
 	"feishu.app_id":                          true,
 	"feishu.app_secret":                      true,
 	"feishu.users":                           true,
@@ -1695,12 +1675,6 @@ var validSummarizeBackends = map[string]bool{
 	"": true, "simple": true, "api": true, "auto": true,
 }
 
-// validTTSFormats is the set of valid TTS output format values.
-// Empty string is accepted separately (means "use default"), not as a format value.
-var validTTSFormats = map[string]bool{
-	"mp3": true, "wav": true, "pcm": true,
-}
-
 // validOpenAIStreamModes is the set of valid OpenAI TTS stream modes.
 var validOpenAIStreamModes = map[string]bool{
 	"auto": true, "sse": true, "audio": true,
@@ -1796,8 +1770,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		},
 		TTS: configTTS{
 			Engine:        cfg.TTS.Engine,
-			TTSModel:      cfg.TTS.TTSModel,
-			Format:        cfg.TTS.Format,
 			Speed:         cfg.TTS.Speed,
 			Voice:         cfg.TTS.Voice,
 			MaxCacheFiles: cfg.TTS.MaxCacheFiles,
@@ -1906,14 +1878,12 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			AgentMinutesMaxRounds: cfg.Meeting.AgentMinutesMaxRounds,
 		},
 		DingTalk: configDingTalk{
-			Enabled:   cfg.DingTalk.Enabled,
 			AppKey:    cfg.DingTalk.AppKey,
 			AppSecret: cfg.DingTalk.AppSecret,
 			AgentID:   cfg.DingTalk.AgentID,
 			Users:     cfg.DingTalk.Users,
 		},
 		Feishu: configFeishu{
-			Enabled:   cfg.Feishu.Enabled,
 			AppID:     cfg.Feishu.AppID,
 			AppSecret: cfg.Feishu.AppSecret,
 			Users:     cfg.Feishu.Users,
@@ -1987,7 +1957,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		WebDAV: configWebDAV{
 			Enabled:      cfg.WebDAV.Enabled,
 			Root:         cfg.WebDAV.Root,
-			Username:     cfg.WebDAV.Username,
+			Username:     model.DefaultWebDAVUsername,
 			Password:     cfg.WebDAV.Password,
 			PasswordAuto: cfg.WebDAV.PasswordAuto,
 			ReadOnly:     cfg.WebDAV.ReadOnly,
@@ -2994,11 +2964,6 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 				return fmt.Errorf("tts.engine must be one of: edge,openai,alibaba,tencent,volcano,minimax")
 			}
 		}
-		if format, ok := tts["format"].(string); ok {
-			if format != "" && !validTTSFormats[format] {
-				return fmt.Errorf("tts.format must be one of: mp3,wav,pcm")
-			}
-		}
 		if speed, ok := tts["speed"].(float64); ok {
 			if speed < 0.5 || speed > 3.0 {
 				return fmt.Errorf("tts.speed must be between 0.5 and 3.0")
@@ -3596,10 +3561,9 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 
 	if v, ok := patch["push_mode"].(string); ok {
 		cfg.PushMode = v
-		cfg.DingTalk.Enabled = (v == "dingtalk")
-		cfg.Feishu.Enabled = (v == "feishu")
-		// WeChat has no Enabled flag: its gate is PushMode == "wechat" &&
-		// BotToken != "" (see model.WeChatConfig). Nothing to sync here.
+		// WeChat has no Enabled flag either: its gate is PushMode == "wechat"
+		// && BotToken != "" (see model.WeChatConfig). DingTalk and Feishu lost
+		// their Enabled fields too — PushMode is the single source of truth.
 	}
 
 	if tlsMap, ok := patch["tls"].(map[string]any); ok {
@@ -3744,9 +3708,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := session["deleted_retention_days"].(float64); ok {
 			cfg.Session.DeletedRetentionDays = int(v)
 		}
-		// Deprecated session.archive_retention_* keys stay listed in
-		// PatchableConfigPaths so old clients keep getting 200, but are
-		// ignored here: cfgwrite drops them and nothing reads the fields.
 		if v, ok := session["delete_acp_on_destroy"].(bool); ok {
 			cfg.Session.DeleteACPOnDestroy = v
 		}
@@ -3780,12 +3741,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	if tts, ok := patch["tts"].(map[string]any); ok {
 		if v, ok := tts["engine"].(string); ok {
 			cfg.TTS.Engine = v
-		}
-		if v, ok := tts["tts_model"].(string); ok {
-			cfg.TTS.TTSModel = v
-		}
-		if v, ok := tts["format"].(string); ok {
-			cfg.TTS.Format = v
 		}
 		if v, ok := tts["speed"].(float64); ok {
 			cfg.TTS.Speed = v
@@ -3967,8 +3922,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := rag["search_pool_size"].(float64); ok {
 			cfg.RAG.SearchPoolSize = int(v)
 		}
-		// Deprecated rag.retention_days is accepted (PatchableConfigPaths) and
-		// ignored: nothing reads it and cfgwrite drops it on write.
 	}
 
 	if live, ok := patch["live"].(map[string]any); ok {
@@ -3978,13 +3931,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	}
 
 	if pf, ok := patch["port_forward"].(map[string]any); ok {
-		// port_forward.enabled is deliberately NOT applied: the feature itself
-		// is always available (see ApplyDefaults); which wire carries it is the
-		// transport below. It stays accepted so an older client that still
-		// sends it gets a 200 rather than a 400, and the value is pinned back
-		// to true here so a PATCH cannot leave the runtime — or the file —
-		// disagreeing with the load-time invariant.
-		cfg.PortForward.Enabled = true
 		if v, ok := pf["port"].(float64); ok {
 			cfg.PortForward.Port = int(v)
 		}
@@ -3992,9 +3938,8 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 			cfg.PortForward.AllowedPorts = v
 		}
 		// Only applied when the patch carries it: omitting the field must not
-		// reset the operator's choice. The retired "both" (old clients still
-		// send it) normalizes to "h2".
-		if v, ok := pf[jsonTransport].(string); ok {
+		// reset the operator's choice.
+		if v, ok := pf["transport"].(string); ok {
 			cfg.PortForward.Transport = model.NormalizePortForwardTransport(v)
 		}
 	}
@@ -4013,19 +3958,10 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 			cfg.HelperModel.Model = v
 		}
 		// provider_id is the only way to point the summary model at an
-		// endpoint; null clears it. The legacy format/api fields are no longer
-		// writable (they remain readable only as a hand-edited-config
-		// fallback).
+		// endpoint; null clears it.
 		if raw, present := aiSummary["provider_id"]; present {
 			if raw == nil {
 				cfg.HelperModel.ProviderID = nil
-				// Clearing the general model must also drop the legacy
-				// api/format fallback: SummaryEndpoint() reads them whenever
-				// provider_id is nil, so leaving them would keep calling the
-				// old endpoint (and make "configured" checks disagree with the
-				// provider_id-only ones). cfgwrite.Patch removes them on disk.
-				cfg.HelperModel.API = model.APIConfig{}
-				cfg.HelperModel.Format = ""
 			} else if n, ok := raw.(float64); ok && n > 0 {
 				pid := int64(n)
 				cfg.HelperModel.ProviderID = &pid
@@ -4131,9 +4067,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	}
 
 	if dingtalk, ok := patch["dingtalk"].(map[string]any); ok {
-		if v, ok := dingtalk["enabled"].(bool); ok {
-			cfg.DingTalk.Enabled = v
-		}
 		if v, ok := dingtalk["app_key"].(string); ok {
 			cfg.DingTalk.AppKey = v
 		}
@@ -4155,9 +4088,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	}
 
 	if feishu, ok := patch["feishu"].(map[string]any); ok {
-		if v, ok := feishu["enabled"].(bool); ok {
-			cfg.Feishu.Enabled = v
-		}
 		if v, ok := feishu["app_id"].(string); ok {
 			cfg.Feishu.AppID = v
 		}

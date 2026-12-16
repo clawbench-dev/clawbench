@@ -82,27 +82,13 @@ func TestResolveSkillsDirs(t *testing.T) {
 	})
 }
 
-// TestApplyDefaults_SkillsMigratesLegacyDir pins the migration from the
-// pre-multi-directory `dir` key to `dirs`. Without it, upgrading silently drops
-// the user's configured skill directory.
-func TestApplyDefaults_SkillsMigratesLegacyDir(t *testing.T) {
+// TestApplyDefaults_SkillsDirsHaveNoDefault pins that an empty dirs list stays
+// empty: there is no synthesized default directory, and a legacy single-dir
+// key is migrated once by internal/cfgmigrate, not on load.
+func TestApplyDefaults_SkillsDirsHaveNoDefault(t *testing.T) {
 	origDataDir := DataDir
 	t.Cleanup(func() { DataDir = origDataDir })
 	DataDir = t.TempDir()
-
-	t.Run("legacy dir becomes the single entry in dirs", func(t *testing.T) {
-		cfg := Config{Skills: SkillsConfig{LegacyDir: "/legacy/skills"}}
-		ApplyDefaults(&cfg, nil)
-		assert.Equal(t, []string{"/legacy/skills"}, cfg.Skills.Dirs)
-		assert.Empty(t, cfg.Skills.LegacyDir, "the legacy key must be cleared so it is not written back")
-	})
-
-	t.Run("dirs wins when both are present", func(t *testing.T) {
-		cfg := Config{Skills: SkillsConfig{Dirs: []string{"/new/a"}, LegacyDir: "/legacy"}}
-		ApplyDefaults(&cfg, nil)
-		assert.Equal(t, []string{"/new/a"}, cfg.Skills.Dirs)
-		assert.Empty(t, cfg.Skills.LegacyDir)
-	})
 
 	t.Run("neither present leaves dirs empty (no default)", func(t *testing.T) {
 		cfg := Config{}

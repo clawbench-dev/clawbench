@@ -61,6 +61,7 @@ flowchart TD
 ### 功能清单
 
 - **零配置启动**：没有 `config.yaml` 也能运行，系统自动填充所有默认值（端口、密码、TTS 引擎等）。`config.yaml` 是可选的增强，不是必须的前置步骤
+- **旧配置项名字只在启动时洗一次**：`internal/cfgmigrate` 管 `config.yaml` 的 `config_version`。文件没有这个键（或小于当前版本）时，启动流程把旧名字搬走、废弃键与早已不存在的整段删掉、旧值归一，整文件写回并打上版本号（写回失败只记 warn，不影响启动）。之后读配置的代码只认一种名字，没有兼容分支——新增改名要加版本号并在 `Clean` 里加规则。注意：这只覆盖 `config.yaml` 的配置项名字，数据库迁移仍走 `schema_migrations`，历史聊天内容与活着的旧客户端另有兼容逻辑
 - **首次访问欢迎面板**：用户首次访问时显示 `WelcomeOverlay`（不是分步向导）。[WelcomeOverlay 详情](../features/setup-wizard.md)。Agent 创建通过自动发现或 `AgentInstallDialog` 完成，不存在 `/api/setup/*` 端点
 - **Agent 自动发现**：启动时检测 PATH 中是否存在 AI CLI 工具，为新发现的工具自动在数据库中创建 Agent（含 ACP 命令检测，即检查后端规格中的 `AcpCommand` 字段）。用户安装新 CLI 后重启即自动识别
 - **传输只有一条**：有 `acp_command` 的智能体一律走 ACP stdio，`Transport` 是推导值（`Agent.DeriveTransport()`），库里那列已删除。没有 ACP 命令的智能体根本跑不起来，所以不存在传输切换（PATCH `transport` 会被 400 拒绝）。唯一的例外是内置智能体，它的值是 `in-process`（进程内实现，不走 CLI 也不走 ACP）。已移除后端（vecli）的清理迁移曾经存在，现已随代码一起删除；老库里如果还留着这类没有 ACP、也没有进程内实现的条目，它们跑不动，需要手动删除（删除时按删除接口同一套接管把会话交给存活智能体）

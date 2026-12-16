@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **60 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **62 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -368,6 +368,20 @@ UNIQUE：`(message_id)`
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_btw_questions_session(session_id, anchor_message_id, id)`
+
+### self_improve_sessions（自我提升整理台账）
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 被整理的会话 |
+| project_id | INTEGER | NOT NULL | `0` | 项目 id |
+| proposed | INTEGER | NOT NULL | `0` | 这一趟为这个会话提出几条（记忆 + 技能） |
+| last_message_id | INTEGER | NOT NULL | `0` | 喂给模型的最高 chat_history id；之后有新消息还能再被挑中 |
+| ok | INTEGER | NOT NULL | `1` | `0` 表示这一趟失败，下次重试 |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| improved_at | DATETIME | | CURRENT_TIMESTAMP | 整理时间 |
+
+索引：`idx_self_improve_sessions_at(improved_at)`
 
 ### session_tags（会话标签）
 
@@ -1469,6 +1483,16 @@ erDiagram
         TEXT model
         TEXT error
         DATETIME created_at
+    }
+
+    self_improve_sessions {
+        TEXT session_id PK
+        INTEGER project_id
+        INTEGER proposed
+        INTEGER last_message_id
+        INTEGER ok
+        TEXT error
+        DATETIME improved_at
     }
 
     session_tags {

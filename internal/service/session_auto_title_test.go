@@ -268,8 +268,12 @@ func TestGenerateSessionTitleFromMessages_PayloadCarriesQuote(t *testing.T) {
 	insertAutoRenameUserMessageWithFiles(t, 303, "sess-payload-quote", "修了",
 		`[{"path":"OpenCode 额度耗尽卡死修复","kind":"quote","text":"未修的既有缺陷"}]`)
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	title, err := GenerateSessionTitleFromMessages(context.Background(), "sess-payload-quote", "")
 	require.NoError(t, err)
@@ -294,8 +298,12 @@ func TestGenerateSessionTitleFromMessages_NoUserMessages(t *testing.T) {
 
 	insertSessionWithTitle(t, "sess-empty", "t", TitleSourcePlaceholder)
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	_, err := GenerateSessionTitleFromMessages(context.Background(), "sess-empty", "")
 	assert.ErrorIs(t, err, ErrNoUserMessages)
@@ -308,8 +316,12 @@ func TestGenerateSessionTitleFromMessages_ReturnsModelTitle(t *testing.T) {
 	insertSessionWithTitle(t, "sess-gen", "t", TitleSourcePlaceholder)
 	insertAutoRenameUserMessage(t, 121, "sess-gen", "登录总是超时")
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	title, err := GenerateSessionTitleFromMessages(context.Background(), "sess-gen", "")
 	require.NoError(t, err)
@@ -401,8 +413,12 @@ func TestAutoRenameSession_AppliesModelTitle(t *testing.T) {
 	insertSessionWithTitle(t, "sess-auto", "本地标题", TitleSourceAuto)
 	insertAutoRenameUserMessage(t, 131, "sess-auto", "帮我看下登录")
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ChatAutoRenameEnabled = true
 	t.Cleanup(func() { model.ChatAutoRenameEnabled = false })
 
@@ -420,8 +436,12 @@ func TestAutoRenameSession_ModelFailureKeepsLocalTitle(t *testing.T) {
 	insertSessionWithTitle(t, "sess-auto-fail", "本地标题", TitleSourceAuto)
 	insertAutoRenameUserMessage(t, 141, "sess-auto-fail", "问题")
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ChatAutoRenameEnabled = true
 	t.Cleanup(func() { model.ChatAutoRenameEnabled = false })
 
@@ -438,8 +458,12 @@ func TestAutoRenameSession_UserRenameDuringCallWins(t *testing.T) {
 	insertSessionWithTitle(t, "sess-auto-race", "本地标题", TitleSourceAuto)
 	insertAutoRenameUserMessage(t, 151, "sess-auto-race", "问题")
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ChatAutoRenameEnabled = true
 	t.Cleanup(func() { model.ChatAutoRenameEnabled = false })
 
@@ -464,7 +488,12 @@ func TestAutoRenameEnabled_RequiresToggleAndModel(t *testing.T) {
 	model.ChatAutoRenameEnabled = true
 	assert.False(t, AutoRenameEnabled(), "off when no summary model is configured")
 
-	model.ConfigInstance.HelperModel.API.BaseURL = "https://example.com"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "https://example.com", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	assert.True(t, AutoRenameEnabled())
 }
 
@@ -577,8 +606,12 @@ func TestAutoRenameSession_BlankModelTitleKeepsLocalTitle(t *testing.T) {
 	insertSessionWithTitle(t, "sess-blank", "本地标题", TitleSourceAuto)
 	insertAutoRenameUserMessage(t, 211, "sess-blank", "问题")
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ChatAutoRenameEnabled = true
 	t.Cleanup(func() { model.ChatAutoRenameEnabled = false })
 

@@ -64,7 +64,7 @@ type SkillsConfig struct {
 	//
 	// An empty list means "no user directories" — it is NOT replaced by a
 	// default. The legacy single-directory key (`dir`) is migrated into this
-	// list on load — see main.go.
+	// list once by internal/cfgmigrate.
 	Dirs []string `yaml:"dirs"`
 	// ProjectDirs are skill directories scoped to one project, like Repos: a
 	// ProjectID of 0 is global (i.e. an entry of Dirs), a positive id makes the
@@ -74,10 +74,6 @@ type SkillsConfig struct {
 	// whose project no longer exists is dropped at scan time — a leftover must
 	// not leak another project's skills into every session.
 	ProjectDirs []SkillDir `yaml:"project_dirs,omitempty"`
-	// LegacyDir is the pre-multi-directory key, kept ONLY so a config written
-	// by an older build still parses. Never read at runtime: main.go moves a
-	// non-empty value into Dirs on load, and the next save drops the key.
-	LegacyDir string `yaml:"dir,omitempty"`
 	// RefreshHours is the periodic git pull interval. 0 disables periodic
 	// refresh (the startup pull still runs).
 	RefreshHours int `yaml:"refresh_hours"`

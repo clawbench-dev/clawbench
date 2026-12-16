@@ -153,7 +153,12 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 	writeDoc("# 项目\n\n**ClawBench** 是一个多端 AI 工作台。\n")
 
 	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
-	model.ConfigInstance.HelperModel.API.BaseURL = "http://summary.invalid"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "http://summary.invalid", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ConfigInstance.HelperModel.Model = "summary-model"
 
 	oldEnrich := sttEnrichDoc
@@ -259,7 +264,12 @@ func TestSTTEnhancementPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
-	model.ConfigInstance.HelperModel.API.BaseURL = "http://summary.invalid"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "http://summary.invalid", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	model.ConfigInstance.HelperModel.Model = "summary-model"
 
 	oldEnrich := sttEnrichDoc

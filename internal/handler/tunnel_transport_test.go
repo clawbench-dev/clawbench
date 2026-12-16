@@ -65,16 +65,3 @@ func TestTunnelStream_PassesTransportGateWhenH2(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.NotContains(t, w.Body.String(), "TunnelTransportDisabled")
 }
-
-// The retired "both" must still open the h2 endpoints: an install that has not
-// been rewritten yet keeps working until ApplyDefaults normalizes it.
-func TestTunnelStream_RetiredBothStillServesH2(t *testing.T) {
-	withTunnelTransport(t, model.TransportBoth)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/tunnel/stream", http.NoBody)
-	w := httptest.NewRecorder()
-	TunnelStream(w, req)
-
-	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.NotContains(t, w.Body.String(), "TunnelTransportDisabled")
-}

@@ -235,24 +235,18 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 	// The provider is the supported configuration: its protocol also decides the
 	// request shape, which a URL heuristic cannot recover for Anthropic-style
 	// gateways that do not contain "anthropic" in the host.
-	if p := model.GetProvider(providerID); p != nil && p.BaseURL != "" {
-		if p.Protocol != model.ProviderProtocolAnthropic && p.Protocol != model.ProviderProtocolOpenAI {
-			return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Provider %q uses the %s protocol, which the summary model does not support", p.Name, p.Protocol)}
-		}
-		format := model.ProviderProtocolOpenAI
-		if p.Protocol == model.ProviderProtocolAnthropic {
-			format = model.ProviderProtocolAnthropic
-		}
-		return testAPISummarizer(ctx, p.BaseURL, p.APIKey, modelName, format)
-	}
-
-	// Legacy shape, kept until the startup migration rewrites config.yaml.
-	baseURL := resolveStringValue(values, "helper_model.api.base_url", model.ConfigInstance.HelperModel.API.BaseURL)
-	apiKey := resolveStringValue(values, "helper_model.api.key", model.ConfigInstance.HelperModel.API.Key)
-	if baseURL == "" {
+	p := model.GetProvider(providerID)
+	if p == nil || p.BaseURL == "" {
 		return ConnectivityTestResult{Success: false, Message: "AI summary provider is required"}
 	}
-	return testAPISummarizer(ctx, baseURL, apiKey, modelName, "")
+	if p.Protocol != model.ProviderProtocolAnthropic && p.Protocol != model.ProviderProtocolOpenAI {
+		return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Provider %q uses the %s protocol, which the summary model does not support", p.Name, p.Protocol)}
+	}
+	format := model.ProviderProtocolOpenAI
+	if p.Protocol == model.ProviderProtocolAnthropic {
+		format = model.ProviderProtocolAnthropic
+	}
+	return testAPISummarizer(ctx, p.BaseURL, p.APIKey, modelName, format)
 }
 
 // summaryTaskProviderID reads a scene's draft provider_id (`<field>.provider_id`)

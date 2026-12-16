@@ -113,8 +113,10 @@ func (m *Manager) Reconfigure(cfg *model.FeishuConfig) ReconfigureResult {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 
-	// Credentials or enabled changed — these require full restart
-	if m.cfg.AppID != cfg.AppID || m.cfg.AppSecret != cfg.AppSecret || m.cfg.Enabled != cfg.Enabled {
+	// Credentials changed — these require full restart. Whether the channel is
+	// on at all is decided by push_mode (hotReloadFeishu starts/stops the
+	// manager), not by a stored bool.
+	if m.cfg.AppID != cfg.AppID || m.cfg.AppSecret != cfg.AppSecret {
 		return ReconfigureResult{NeedsRestart: true}
 	}
 

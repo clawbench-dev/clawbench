@@ -152,7 +152,6 @@ const statusFailed = ref(false)
 /** The slice of GET /api/config that decides whether a setup is saved. */
 interface PersistedFeishuConfig {
   feishu?: {
-    enabled?: boolean
     app_id?: string
     app_secret?: string
   }

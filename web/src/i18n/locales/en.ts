@@ -5029,7 +5029,6 @@ export default {
       ttsEngineVolcano: 'Volcano Engine (Doubao)',
       ttsEngineMinimax: 'MiniMax',
       ttsEngineSystem: 'Phone voice (this device only)',
-      ttsModel: 'TTS Model',
       summarizeTtsSection: 'Voice Summary',
       summarizeTtsBackend: 'Voice Summary Method',
       summarizeTtsBackendDesc: 'Summarize AI output messages for speech playback',

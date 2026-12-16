@@ -204,7 +204,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 约束与行为：
 
 - **强制引用**：设置页不再写 `format` / `api.*`；PATCH 白名单只接受 `provider_id` 与 `model`。
-- **端点回退（无启动迁移）**：`helper_model.api` 端点块只在未绑 provider 时作为回退读取（provider 优先），设置页从不写入；更早的 `summarize.tts_api` / `tts_model` 键已删除、不再读取，legacy agent 后端值（claude/codebuddy/…）直接丢弃并落回 `simple`。`tts_backend="api"` 而辅助模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
+- **旧键由 `internal/cfgmigrate` 一次性清洗**：`helper_model.api` / `format` 端点块、`ai_summary` 整块、`summarize.tts_api` / `tts_model`、legacy agent 后端值（claude/codebuddy/…）在启动时被搬走或删掉（`config_version` 标记，见 `docs/spec/infra/config-and-discovery.md`），读路径不再有回退分支。`tts_backend="api"` 而辅助模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
 - **协议限制**：摘要器只会说 OpenAI / Anthropic 两种线格式；绑定 Gemini 提供商在 PATCH 时 400，运行时也视为未配置。
 - **引用守卫**：摘要正在使用的 provider 不能删除（`ProviderUsedBySummary`），也不能把协议改成 Gemini。
 - **模型列表**：`GET /api/providers/{id}/models` 返回该端点实测（或目录兜底）的模型，另带已保存清单 `curated`；网关不暴露列表时返回空数组与原因，设置页退化为手填。

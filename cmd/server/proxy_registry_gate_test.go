@@ -33,47 +33,24 @@ func TestShouldCreateProxyRegistry(t *testing.T) {
 		cfg  model.Config
 	}{
 		{
-			name: "SSH enabled, transport unset (pre-T8 config)",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: true, Port: 20001}},
-		},
-		{
-			name: "SSH disabled, transport unset — h2 tunnel still needs the registry",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: false}},
+			name: "transport unset",
+			cfg:  model.Config{PortForward: model.PortForwardConfig{Port: 20001}},
 		},
 		{
 			name: "zero-value config",
 			cfg:  model.Config{},
 		},
-
-		// --- port_forward.transport is pinned to "both", so it can no longer
-		// --- select a "no registry" configuration. These are the old T8 rows.
 		{
-			name: "transport=ssh, SSH enabled",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: true, Transport: model.TransportSSH}},
+			name: "transport=ssh",
+			cfg:  model.Config{PortForward: model.PortForwardConfig{Transport: model.TransportSSH}},
 		},
 		{
-			name: "transport=ssh, SSH disabled — the former false cell, now unreachable",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportSSH}},
-		},
-		{
-			name: "transport=h2, SSH disabled — h2 rides the main server",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportH2}},
-		},
-		{
-			name: "transport=h2, SSH enabled",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: true, Transport: model.TransportH2}},
-		},
-		{
-			name: "transport=both, SSH disabled — the default",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportBoth}},
-		},
-		{
-			name: "transport=both, SSH enabled",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: true, Transport: model.TransportBoth}},
+			name: "transport=h2",
+			cfg:  model.Config{PortForward: model.PortForwardConfig{Transport: model.TransportH2}},
 		},
 		{
 			name: "unrecognized transport still creates the registry",
-			cfg:  model.Config{PortForward: model.PortForwardConfig{Enabled: false, Transport: "quic"}},
+			cfg:  model.Config{PortForward: model.PortForwardConfig{Transport: "quic"}},
 		},
 	}
 
@@ -83,16 +60,6 @@ func TestShouldCreateProxyRegistry(t *testing.T) {
 				"the registry gate is unconditional — every config must create it")
 		})
 	}
-}
-
-// TestShouldCreateProxyRegistry_FormerFalseCellNowTrue is the focused guard for
-// the exact configuration that used to be the only "no registry" cell. It is
-// asserted directly (not via the table) so a regression that reintroduces a
-// transport-based condition fails on the intended line.
-func TestShouldCreateProxyRegistry_FormerFalseCellNowTrue(t *testing.T) {
-	require.True(t, shouldCreateProxyRegistry(model.Config{
-		PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportSSH},
-	}), "enabled:false + transport:ssh must not disable the registry — it is shared by both transports")
 }
 
 // TestShouldCreateProxyRegistry_DefaultTransportCreatesRegistry is the direct
@@ -116,7 +83,7 @@ func TestShouldCreateProxyRegistry_DefaultTransportCreatesRegistry(t *testing.T)
 
 // TestProxyRegistryGate_NilRegistryYields503 wires the remaining chain together:
 // with no registry (manually nil'd here — no longer reachable through
-// configuration, see TestShouldCreateProxyRegistry_FormerFalseCellNowTrue) BOTH
+// configuration, see TestShouldCreateProxyRegistry) BOTH
 // h2 tunnel endpoints must answer 503 rather than dereference a nil singleton.
 //
 // The gate no longer produces this state, but the handler nil guard is still
@@ -129,8 +96,8 @@ func TestProxyRegistryGate_NilRegistryYields503(t *testing.T) {
 
 	// No config can ask for "no registry" any more.
 	require.True(t, shouldCreateProxyRegistry(model.Config{
-		PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportSSH},
-	}), "the former no-registry config now creates one")
+		PortForward: model.PortForwardConfig{Transport: model.TransportSSH},
+	}), "the gate is unconditional")
 	require.Nil(t, service.ProxyService, "no registry exists (manually nil'd)")
 
 	for _, tc := range []struct {
@@ -174,7 +141,6 @@ func TestHotReloadSSH_CreatesRegistryWhenTransportSwitchesToH2(t *testing.T) {
 
 	hotReloadSSH(model.Config{
 		PortForward: model.PortForwardConfig{
-			Enabled:      false,
 			Transport:    model.TransportH2,
 			AllowedPorts: "3000-4000",
 		},
@@ -208,7 +174,7 @@ func TestHotReloadSSH_CreatesRegistryForFormerDisabledCell(t *testing.T) {
 	})
 
 	hotReloadSSH(model.Config{
-		PortForward: model.PortForwardConfig{Enabled: false, Transport: model.TransportSSH},
+		PortForward: model.PortForwardConfig{Transport: model.TransportSSH},
 	}, 20000)
 
 	require.NotNil(t, service.ProxyService,
@@ -297,7 +263,7 @@ func TestStartSSHServer_ClearsReferenceOnBindFailure(t *testing.T) {
 	port := blocker.Addr().(*net.TCPAddr).Port
 
 	srv := ssh.NewServer(
-		model.PortForwardConfig{Enabled: true, Port: port}, 20000, "pw", nil,
+		model.PortForwardConfig{Port: port}, 20000, "pw", nil,
 	)
 	// Keep the test fast; the production window is deliberately generous.
 	srv.SetBindRetryForTest(150*time.Millisecond, 10*time.Millisecond)
@@ -338,7 +304,7 @@ func TestReleaseSSHPortOnShutdown_ClosesPublishedServer(t *testing.T) {
 	require.NoError(t, ln.Close())
 
 	srv := ssh.NewServer(
-		model.PortForwardConfig{Enabled: true, Port: port}, 20000, "pw", nil,
+		model.PortForwardConfig{Port: port}, 20000, "pw", nil,
 	)
 	srv.SetBindRetryForTest(time.Second, 10*time.Millisecond)
 	startSSHServer(srv)

@@ -89,19 +89,6 @@ func TestSelfImproveModelOverride_UsesProviderDefaultModel(t *testing.T) {
 	assert.Equal(t, "p7:cheap-model", selfImproveModelOverride())
 }
 
-// legacy 端点（只有 helper_model.api，没有 provider_id）无法表达"用哪个提供商"：
-// 返回裸模型名会被发到内置智能体自己绑的提供商（另一个端点）。宁可不覆盖。
-func TestSelfImproveModelOverride_LegacyEndpointIsEmpty(t *testing.T) {
-	withHelperProviders(t)
-
-	model.ConfigInstance.HelperModel = model.HelperModelConfig{
-		Model: "legacy-model",
-		Format: "openai",
-		API:    model.APIConfig{BaseURL: "https://legacy.example/v1", Key: "k"},
-	}
-	assert.Empty(t, selfImproveModelOverride())
-}
-
 // 场景指着自己的提供商，所以内置智能体没绑提供商时也能跑 —— 否则用户把模型
 // 配在辅助模型页、却因为内置智能体没绑提供商而跑不起来。
 func TestBuiltinAgentForModel_ScopedOverrideNeedsNoAgentBinding(t *testing.T) {

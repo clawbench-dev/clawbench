@@ -30,7 +30,7 @@ const (
 	// SourceOwnNative is the skill directory owned by the agent being served.
 	SourceOwnNative SourceKind = 0
 	// SourceUserDir is a directory the user configured explicitly
-	// (config skills.dir).
+	// (config skills.dirs).
 	//
 	// It outranks SourceProject deliberately: a project directory comes from the
 	// working tree and may be a freshly cloned repository the user never read,

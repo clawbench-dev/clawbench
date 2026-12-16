@@ -5038,7 +5038,6 @@ export default {
       ttsEngineVolcano: '火山引擎（豆包）',
       ttsEngineMinimax: 'MiniMax',
       ttsEngineSystem: '手机系统朗读（仅本机）',
-      ttsModel: 'TTS模型',
       summarizeTtsSection: '语音摘要',
       summarizeTtsBackend: '语音摘要方式',
       summarizeTtsBackendDesc: '对 AI 输出的消息进行摘要，便于语音朗读',

@@ -208,7 +208,6 @@ func TestPersistDingTalkLogin_WritesConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, dingTalkSectionKey, model.ConfigInstance.PushMode)
-	assert.True(t, model.ConfigInstance.DingTalk.Enabled)
 	assert.Equal(t, "app-key-1", model.ConfigInstance.DingTalk.AppKey)
 	assert.Equal(t, "app-secret-1", model.ConfigInstance.DingTalk.AppSecret)
 	assert.Equal(t, int64(12345), model.ConfigInstance.DingTalk.AgentID)
@@ -217,7 +216,6 @@ func TestPersistDingTalkLogin_WritesConfig(t *testing.T) {
 	cfg := readDingTalkYAML(t)
 	assert.Equal(t, dingTalkSectionKey, cfg[configKeyPushMode])
 	section := dingTalkYAMLSection(t, cfg)
-	assert.Equal(t, true, section[configKeyEnabled])
 	assert.Equal(t, "app-key-1", section["app_key"])
 	assert.Equal(t, "app-secret-1", section["app_secret"])
 	assert.Equal(t, 12345, section["agent_id"])

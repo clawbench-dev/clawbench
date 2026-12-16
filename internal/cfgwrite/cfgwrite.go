@@ -120,43 +120,13 @@ func Patch(patch map[string]any) error {
 	// not survive in the sibling file.
 	backup(configPath, bakPath, raw, strippingAutoPassword)
 
-	// Whether this patch clears the general helper model's provider. Read
-	// BEFORE the merge, because the merge keeps an explicit null and a missing
-	// key looks the same afterwards. Clearing the provider means the legacy
-	// api/format fallback must go too, or SummaryEndpoint() silently keeps
-	// calling the old endpoint.
-	helperModelPatched, _ := patch["helper_model"].(map[string]any)
-	clearingHelperProvider := false
-	if helperModelPatched != nil {
-		if pid, present := helperModelPatched["provider_id"]; present && pid == nil {
-			clearingHelperProvider = true
-		}
-	}
-
 	// Merge patch into raw map (only touched fields are modified)
 	MergePatchIntoRaw(raw, patch)
 
-	// One-time cleanup of the legacy chat.user_nickname key.
-	dropLegacyChatNickname(raw)
-	// The pre-per-engine flat stt.* keys: leaving them in the file would make a
-	// hand-edit of one look effective while nothing reads it.
-	model.DropLegacySTTKeys(raw)
-	// 旧名 ai_summary（已改名为 helper_model）：同样不能在文件里留着，
-	// 否则手改它会看起来有效，其实没人在读。
-	model.DropLegacyHelperModelKey(raw)
-	// 「自我提升模型」现在住在 helper_model.tasks.self_improve 里：旧的
-	// self_improve.provider_id / .model 不能留在文件里，否则手改它会看起来有效，
-	// 其实没人在读。
-	model.DropLegacySelfImproveModelKeys(raw)
-	// `tasks_cleared` 是 PATCH 的控制字段，不是配置：不能留在文件里。
-	model.DropTransientHelperModelKeys(raw)
-	if clearingHelperProvider {
-		model.DropLegacyHelperModelEndpoint(raw)
-	}
-	// Retention keys from the removed archive-cleanup feature. The settings API
-	// still accepts them from older clients, but they must not accumulate in
-	// config.yaml where a hand-edit would look effective while nothing reads it.
-	dropLegacyRetentionKeys(raw)
+	// `tasks_cleared` is a PATCH control field, not configuration: it must not
+	// be persisted. Old config keys are cleaned once at startup by
+	// internal/cfgmigrate, so the write path no longer carries any compat.
+	dropTransientHelperModelKeys(raw)
 
 	data, err := yaml.Marshal(raw)
 	if err != nil {
@@ -177,43 +147,47 @@ func Patch(patch map[string]any) error {
 	return nil
 }
 
-// dropLegacyRetentionKeys removes the old archive-cleanup knobs, in place.
-// Delete is now a soft delete aged out by session.deleted_retention_*; the RAG
-// worker that read rag.retention_days no longer exists.
-func dropLegacyRetentionKeys(raw map[string]any) {
-	if session, ok := raw["session"].(map[string]any); ok {
-		delete(session, "archive_retention_enabled")
-		delete(session, "archive_retention_days")
-	}
-	if rag, ok := raw["rag"].(map[string]any); ok {
-		delete(rag, "retention_days")
-	}
-}
-
-// dropLegacyChatNickname migrates the legacy chat.user_nickname key into
-// user.nickname and removes it, in place on the generic config map.
-func dropLegacyChatNickname(raw map[string]any) {
-	chatMap, ok := raw["chat"].(map[string]any)
+// dropTransientHelperModelKeys removes write-only control keys from the
+// `helper_model` block, in place. `tasks_cleared` is a PATCH instruction
+// ("clear every scene's own binding"), not configuration: persisting it would
+// leave a key that looks effective when hand-edited but is only ever read from
+// a request body.
+func dropTransientHelperModelKeys(raw map[string]any) {
+	hm, ok := raw["helper_model"].(map[string]any)
 	if !ok {
 		return
 	}
-	legacy, exists := chatMap["user_nickname"]
-	if !exists {
-		return
+	delete(hm, "tasks_cleared")
+}
+
+// WriteRaw replaces config.yaml with raw (already cleaned by cfgmigrate).
+//
+// Unlike Patch it merges nothing: the caller hands over the whole document. It
+// backs up the previous file and writes 0600 + atomic rename, same as Patch.
+func WriteRaw(raw map[string]any) error {
+	configDir := filepath.Join(model.DataDir, "config")
+	configPath := filepath.Join(configDir, "config.yaml")
+	tmpPath := configPath + ".tmp"
+	bakPath := configPath + ".bak"
+
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	userMap, _ := raw["user"].(map[string]any)
-	if userMap == nil {
-		userMap = make(map[string]any, 2)
-		raw["user"] = userMap
+	backup(configPath, bakPath, raw, false)
+
+	data, err := yaml.Marshal(raw)
+	if err != nil {
+		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	if _, hasNew := userMap["nickname"]; !hasNew {
-		legacyStr, _ := legacy.(string)
-		if strings.TrimSpace(legacyStr) != model.DefaultUserNickname {
-			userMap["nickname"] = legacy
-		}
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+		return fmt.Errorf("failed to write temp config: %w", err)
 	}
-	delete(chatMap, "user_nickname")
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to rename config file: %w", err)
+	}
+	return nil
 }
 
 // backup copies the current config.yaml to bakPath before it is overwritten.

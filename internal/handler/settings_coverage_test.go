@@ -355,25 +355,6 @@ func TestServeConfigPatch_RAGKeyWithStars(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// --- ServeConfig PATCH: tts.tts_model ---
-
-func TestServeConfigPatch_TTSModelName(t *testing.T) {
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-
-	cfg := model.Config{}
-	model.ConfigInstance = cfg
-
-	body := `{"tts":{"tts_model":"test-tts-model"}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "test-tts-model", model.ConfigInstance.TTS.TTSModel)
-}
-
 // --- hotReloadWarnings ---
 
 func TestAddHotReloadWarning_AndApply(t *testing.T) {
@@ -408,14 +389,13 @@ func TestServeConfigPatch_DingTalkConfig(t *testing.T) {
 	cfg := model.Config{}
 	model.ConfigInstance = cfg
 
-	body := `{"dingtalk":{"enabled":true,"app_key":"test-key","app_secret":"test-secret","agent_id":123,"users":["user1"]}}`
+	body := `{"dingtalk":{"app_key":"test-key","app_secret":"test-secret","agent_id":123,"users":["user1"]}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, model.ConfigInstance.DingTalk.Enabled)
 	assert.Equal(t, "test-key", model.ConfigInstance.DingTalk.AppKey)
 }
 
@@ -451,7 +431,6 @@ func TestServeConfigPatch_PushModeValid(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "dingtalk", model.ConfigInstance.PushMode)
-	assert.True(t, model.ConfigInstance.DingTalk.Enabled)
 }
 
 func TestServeConfigPatch_PushModeInvalid(t *testing.T) {
@@ -510,7 +489,6 @@ func TestServeConfigPatch_SummarizeTTSBackendAPIWithoutBaseURL(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Summarize.TTSBackend = "api"
-	model.ConfigInstance.HelperModel.API.BaseURL = ""
 
 	body := `{"helper_model":{"model":"test"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))

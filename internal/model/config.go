@@ -137,11 +137,15 @@ type UserConfig struct {
 
 // Config holds the application configuration.
 type Config struct {
-	Port         int    `yaml:"port"`
-	Host         string `yaml:"host"`      // Bind address (empty = 0.0.0.0, "localhost" = 127.0.0.1 only)
-	LogLevel     string `yaml:"log_level"` // Log level: "debug", "info", "warn", "error" (default: "info")
-	Password     string `yaml:"password"`
-	DefaultAgent string `yaml:"default_agent"`
+	// ConfigVersion is the config.yaml format version. internal/cfgmigrate
+	// bumps it when a one-time cleanup of old key names has been applied to
+	// the file; a file without it is cleaned on startup and rewritten.
+	ConfigVersion int    `yaml:"config_version"`
+	Port          int    `yaml:"port"`
+	Host          string `yaml:"host"`      // Bind address (empty = 0.0.0.0, "localhost" = 127.0.0.1 only)
+	LogLevel      string `yaml:"log_level"` // Log level: "debug", "info", "warn", "error" (default: "info")
+	Password      string `yaml:"password"`
+	DefaultAgent  string `yaml:"default_agent"`
 	// Language is the UI language ("zh" / "en"). It exists so background
 	// goroutines with no HTTP request in scope (scheduled tasks, push
 	// notifications, auto-continue) can localize the strings they persist.
@@ -152,10 +156,6 @@ type Config struct {
 	LogMaxDays int    `yaml:"log_max_days"`
 	TLS        struct {
 		CertDir string `yaml:"cert_dir"` // Directory containing HTTPS cert/key files; presence of valid files enables HTTPS
-		// Deprecated legacy fields — read for migration only, not used at runtime.
-		Enabled  bool   `yaml:"enabled"`
-		CertFile string `yaml:"cert_file"`
-		KeyFile  string `yaml:"key_file"`
 	} `yaml:"tls"`
 	Fonts struct {
 		Dir string `yaml:"dir"` // Directory containing user-supplied font files (default: <DataDir>/fonts)
@@ -252,12 +252,6 @@ type Config struct {
 		// DeletedRetentionDays is how long a deleted session is kept before the
 		// worker purges it. 0 = keep forever. (default: 7)
 		DeletedRetentionDays int `yaml:"deleted_retention_days"`
-		// Deprecated: archive auto-cleanup was replaced by deleted-session
-		// retention. These two fields exist only so an older client can still
-		// PATCH them without a 400; nothing reads them, and cfgwrite removes
-		// them from config.yaml.
-		ArchiveRetentionEnabled bool `yaml:"archive_retention_enabled"`
-		ArchiveRetentionDays    int  `yaml:"archive_retention_days"`
 		// DeleteACPOnDestroy makes a permanent delete also remove the agent's
 		// own session (ACP session/delete), so no ghost transcript is left in
 		// the CLI's data directory. Archiving never deletes. Best-effort: an
@@ -276,9 +270,7 @@ type Config struct {
 		// engine silently overwrote it with that engine's first voice. The
 		// OpenAI engine has its own tts.openai.voice.
 		Voice             string           `yaml:"voice"`               // Edge voice (default: "zh-CN-XiaoxiaoNeural")
-		TTSModel          string           `yaml:"tts_model"`           // legacy reserved field; MiniMax now uses tts.minimax.model (this key has no effect)
 		Speed             float64          `yaml:"speed"`               // Speech speed multiplier (default: 1.0) — shared: "how fast I want to hear it" is one preference
-		Format            string           `yaml:"format"`              // legacy reserved field; the audio format is per engine and not configurable (no effect)
 		InlineCodeMaxLen  int              `yaml:"inline_code_max_len"` // Max inline code content length (runes) to preserve for TTS; longer code is removed (default: 100)
 		MaxSummarizeRunes int              `yaml:"max_summarize_runes"` // Max runes for summarization input; longer text is truncated (default: 10000, simple mode: 1000)
 		MaxCacheFiles     int              `yaml:"max_cache_files"`     // Max cached TTS audio files to keep; oldest are auto-deleted (0=unlimited, default: 100)
@@ -706,15 +698,17 @@ type WebDAVConfig struct {
 	// itself publish the filesystem.
 	Root string `yaml:"root"`
 
-	// Username / Password authenticate the WebDAV client. This is deliberately
-	// NOT the app's login password: the app has no username at all, and its
-	// credential lives only in memory (see model.PasswordHash), so a restarted
-	// server would silently start rejecting a mount that had been working.
+	// Password authenticates the WebDAV client. This is deliberately NOT the
+	// app's login password: the app has no username at all, and its credential
+	// lives only in memory (see model.PasswordHash), so a restarted server
+	// would silently start rejecting a mount that had been working.
 	//
-	// The pair is stored in cleartext in config.yaml (mode 0600) because
-	// WebDAV Digest-free Basic auth needs the value itself — a hash cannot be
-	// sent to the client. An empty either half means every request is refused.
-	Username string `yaml:"username"`
+	// Stored in cleartext in config.yaml (mode 0600) because WebDAV
+	// Digest-free Basic auth needs the value itself — a hash cannot be sent to
+	// the client. An empty password means every request is refused.
+	//
+	// There is no Username field: the username is always
+	// DefaultWebDAVUsername (see internal/plugin/webdav).
 	Password string `yaml:"password"`
 
 	// PasswordAuto records that Password was generated by the server rather than
@@ -741,10 +735,10 @@ type WebDAVConfig struct {
 // node_modules dump.
 var DefaultWebDAVHide = []string{".git", "node_modules", ".env", ".ssh", "config"}
 
-// DefaultWebDAVUsername is the WebDAV username used when none is configured.
-// It is the application's own name, not the OS user: the mount dialog is filled
-// in by a human, and "clawbench" is the one string that is the same on every
-// install. The user may change it.
+// DefaultWebDAVUsername is the WebDAV username. It is the application's own
+// name, not the OS user: the mount dialog is filled in by a human, and
+// "clawbench" is the one string that is the same on every install. It is fixed
+// — config.yaml cannot override it.
 const DefaultWebDAVUsername = "clawbench"
 
 // FeaturePolicyConfig mirrors the sub-switches of the tasks and share features
@@ -1017,8 +1011,11 @@ type TerminalConfig struct {
 }
 
 // DingTalkConfig holds configuration for DingTalk enterprise bot push notifications.
+//
+// There is no Enabled field: the channel is on when push_mode == "dingtalk".
+// It used to be a bool synced from push_mode on every load, which meant a
+// hand-written or PATCHed value was silently reverted at the next start.
 type DingTalkConfig struct {
-	Enabled   bool     `yaml:"enabled"`    // Enable DingTalk push (default: false)
 	AppKey    string   `yaml:"app_key"`    // Enterprise app AppKey (ClientID)
 	AppSecret string   `yaml:"app_secret"` // Enterprise app AppSecret (ClientSecret)
 	AgentID   int64    `yaml:"agent_id"`   // Enterprise application agent_id (numeric, from DingTalk developer console)
@@ -1026,8 +1023,9 @@ type DingTalkConfig struct {
 }
 
 // FeishuConfig holds configuration for Feishu (飞书) enterprise bot push notifications.
+//
+// No Enabled field, for the same reason as DingTalkConfig.
 type FeishuConfig struct {
-	Enabled   bool     `yaml:"enabled"`    // Enable Feishu push (default: false)
 	AppID     string   `yaml:"app_id"`     // Enterprise app App ID (from Feishu developer console)
 	AppSecret string   `yaml:"app_secret"` // Enterprise app App Secret, masked after save
 	Users     []string `yaml:"users"`      // Static Feishu open_id list for single-chat push
@@ -1036,10 +1034,9 @@ type FeishuConfig struct {
 // WeChatConfig holds the personal-WeChat (iLink Bot) push credentials. The
 // values are produced by the QR login flow, not typed by the user.
 //
-// Deliberately has NO Enabled field: for DingTalk/Feishu, Enabled is derived
-// from PushMode by ApplyDefaults, which cannot express "logged out". WeChat's
-// gate is PushMode == "wechat" && BotToken != "", so a stale token left behind
-// by a failed re-login cannot silently re-enable the channel.
+// Deliberately has NO Enabled field: WeChat's gate is PushMode == "wechat" &&
+// BotToken != "", so a stale token left behind by a failed re-login cannot
+// silently re-enable the channel.
 //
 // Deliberately has NO Users list: a push needs a context_token, which the
 // platform only mints when the user messages the bot, so a static subscriber
@@ -1087,12 +1084,6 @@ type HelperModelConfig struct {
 	// the shared model. Nil = not configured.
 	ProviderID *int64 `yaml:"provider_id,omitempty"`
 	Model      string `yaml:"model"` // Model name (empty = backend default)
-
-	// Endpoint fallback for configs written before the provider binding existed
-	// (and for hand-edited files): read only while provider_id is absent. The
-	// settings UI never writes them.
-	Format string    `yaml:"format,omitempty"` // "openai" / "anthropic" ("" = detect from base_url)
-	API    APIConfig `yaml:"api,omitempty"`    // API endpoint + key
 
 	// Tasks is 每个场景各自用哪个模型, keyed by task id (see summary_task.go).
 	//
@@ -1189,18 +1180,12 @@ type RAGConfig struct {
 	BaseURL        string `yaml:"base_url"`         // OpenAI-compatible API base URL (default: "http://localhost:11434")
 	Model          string `yaml:"model"`            // Embedding model name (default: "bge-m3")
 	APIKey         string `yaml:"api_key"`          // API key for the embedding service (optional, for cloud providers)
-	OllamaBaseURL  string `yaml:"ollama_base_url"`  // Deprecated: use base_url
-	OllamaModel    string `yaml:"ollama_model"`     // Deprecated: use model
 	ChunkSize      int    `yaml:"chunk_size"`       // Chunk size in tokens (default: 512)
 	ChunkOverlap   int    `yaml:"chunk_overlap"`    // Overlap between chunks in tokens (default: 64)
 	PollInterval   string `yaml:"poll_interval"`    // Indexer poll interval (default: "5s")
 	BatchSize      int    `yaml:"batch_size"`       // Messages per indexer batch (default: 50)
 	SearchLimit    int    `yaml:"search_limit"`     // Default search result limit (default: 100)
 	SearchPoolSize int    `yaml:"search_pool_size"` // Candidates per search source before RRF fusion (default: 20)
-	// Deprecated: the RAG cleanup worker that read this was removed; deleted
-	// sessions are aged out by session.deleted_retention_*. Kept only so older
-	// clients can PATCH it without a 400; cfgwrite removes it from config.yaml.
-	RetentionDays int `yaml:"retention_days"`
 }
 
 // KBConfig holds configuration for the knowledge base.
@@ -1298,12 +1283,6 @@ type TTSMinimaxConfig struct {
 	BaseURL string `yaml:"base_url"` // default https://api.minimax.chat
 	Model   string `yaml:"model"`    // default speech-02-hd
 	Voice   string `yaml:"voice"`    // voice id, e.g. female-shaonv
-}
-
-// APIConfig holds configuration for the API-based summarization backend.
-type APIConfig struct {
-	BaseURL string `yaml:"base_url"` // Endpoint URL: bare host, partial base (…/v1), or full endpoint (…/v1/chat/completions) — completed by summarize.BuildEndpointURL
-	Key     string `yaml:"key"`      // API key (sent as Bearer token for OpenAI, x-api-key for Anthropic)
 }
 
 // ConfigInstance holds the resolved configuration after ApplyDefaults.

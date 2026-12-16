@@ -108,7 +108,7 @@ var ProxyService *Registry
 
 // NewProxyRegistry creates a new port registry and starts background health checks.
 // It also restores any previously persisted ports from the database.
-// The caller (main.go) decides whether to create this based on port_forward.enabled.
+// The caller (main.go) always creates this; see shouldCreateProxyRegistry.
 func NewProxyRegistry(selfPort int) *Registry {
 	ctx, cancel := context.WithCancel(context.Background())
 	allowedPorts := "1024-65535" // default: non-privileged ports only (ISS-186 — was empty=allow-all)

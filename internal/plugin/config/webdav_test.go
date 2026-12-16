@@ -19,9 +19,8 @@ func TestDefaultWebDAV_EnabledButNotSharing(t *testing.T) {
 	assert.True(t, cfg.WebDAV.Enabled, "webdav must default to ON, matching the developer profile")
 	assert.False(t, cfg.WebDAV.ReadOnly, "webdav must default to writable")
 	assert.Empty(t, cfg.WebDAV.Root, "root must default to empty (unconfigured)")
-	// 用户名有默认值、密码没有：密码是秘密，不该凭空出现在一个还没选目录的
-	// 安装里；它只在开启共享时按需生成（见 TestApplyWebDAV_Generates...）。
-	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
+	// 密码没有默认值：密码是秘密，不该凭空出现在一个还没选目录的安装里；
+	// 它只在开启共享时按需生成（见 TestApplyWebDAV_Generates...）。
 	assert.Empty(t, cfg.WebDAV.Password, "a password must not exist until sharing is enabled")
 	assert.Equal(t, model.DefaultWebDAVHide, cfg.WebDAV.Hide)
 }
@@ -81,16 +80,6 @@ func TestApplyWebDAV(t *testing.T) {
 	assert.Equal(t, []string{".env", "secrets"}, cfg.WebDAV.Hide)
 }
 
-// 用户名是固定的：即使 patch 里带着（旧客户端、手改的 config.yaml），也一律
-// 覆盖成默认值。否则界面上写着 clawbench，挂载端却要填另一个。
-func TestApplyWebDAV_ForcesFixedUsername(t *testing.T) {
-	cfg := model.Config{WebDAV: model.WebDAVConfig{Username: "legacy-user"}}
-	applyWebDAV(&cfg, map[string]any{
-		"webdav": map[string]any{"username": "someone-else"},
-	})
-	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
-}
-
 // 相对路径必须被拒：它的落点取决于进程 CWD，换个启动方式就换了个目录。
 func TestValidateWebDAV_RejectsRelativeRoot(t *testing.T) {
 	err := validateWebDAV(map[string]any{
@@ -105,13 +94,6 @@ func TestValidateWebDAV_AllowsEmptyRoot(t *testing.T) {
 	assert.NoError(t, validateWebDAV(map[string]any{
 		"webdav": map[string]any{"root": ""},
 	}))
-}
-
-// 用户名不可 PATCH：它不在 Fields 里，写进来会被 400 拒掉，而不是"保存成功
-// 但没生效"。
-func TestValidateWebDAV_UsernameIsNotPatchable(t *testing.T) {
-	assert.False(t, WebDAV.Fields["webdav.username"], "the username must not be a patchable field")
-	assert.False(t, Owns("webdav.username"), "nothing may claim ownership of webdav.username")
 }
 
 // 密码可以单独给（用户名固定，不需要配对）；空密码也合法——它表示"下次开启
@@ -214,8 +196,6 @@ func TestApplyWebDAV_GeneratesPasswordWhenEnabledWithoutOne(t *testing.T) {
 	// 生成的密码要能直接进 Basic 认证头：冒号和换行都会把凭据解析弄坏。
 	assert.NotContains(t, cfg.WebDAV.Password, ":")
 	assert.NotContains(t, cfg.WebDAV.Password, "\n")
-	// 用户名为空时同样补默认值：只有密码没有用户名还是连不上。
-	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
 }
 
 // 关着的时候不生成：那等于凭空往 config.yaml 里写一个此刻毫无用处的秘密。
@@ -270,11 +250,4 @@ func TestWebDAVPasswordAlphabet_OmitsLookalikes(t *testing.T) {
 		assert.NotContains(t, webdavPasswordAlphabet, string(c),
 			"%q reads as another character when copied by hand", c)
 	}
-}
-
-// 默认用户名。
-func TestDefaultWebDAV_SeedsUsername(t *testing.T) {
-	cfg := &model.Config{}
-	defaultWebDAV(cfg, func(string) bool { return false })
-	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
 }

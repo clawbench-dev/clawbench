@@ -78,24 +78,6 @@ func TestBuildAISummarizer_MissingProviderRowIsUnconfigured(t *testing.T) {
 	assert.Nil(t, buildAISummarizer(model.SummaryTaskTTSSummary))
 }
 
-// An helper_model.api endpoint block (configs written before the provider
-// binding existed, or hand-edited files) is a supported fallback while no
-// provider is bound — no migration rewrites it into a providers row.
-func TestBuildAISummarizer_UsesEndpointFallbackWithoutProvider(t *testing.T) {
-	model.ReplaceProviders(nil)
-	t.Cleanup(func() { model.ReplaceProviders(nil) })
-
-	setHelperModel(t, model.HelperModelConfig{
-		Model:  "legacy-model",
-		Format: "openai",
-		API:    model.APIConfig{BaseURL: "https://legacy.example/v1", Key: "sk-legacy"},
-	})
-
-	s := buildAISummarizer(model.SummaryTaskTTSSummary)
-	require.NotNil(t, s, "an explicit endpoint block is a configured summary model")
-	assert.IsType(t, &summarize.OpenAISummarizer{}, s)
-}
-
 // The TTS summarizer must follow the TTS scene specifically, not whatever the
 // general helper model says, when the scene has its own model bound.
 func TestBuildAISummarizer_SceneUsesItsOwnModel(t *testing.T) {

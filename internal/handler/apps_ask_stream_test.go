@@ -18,13 +18,20 @@ import (
 
 func configureSummary(t *testing.T, baseURL string) {
 	t.Helper()
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: baseURL, APIKey: "test-key", AuthMode: model.ProviderAuthAuto,
+	}})
 	prev := model.ConfigInstance.HelperModel
 	model.ConfigInstance.HelperModel = model.HelperModelConfig{
-		API:    model.APIConfig{BaseURL: baseURL, Key: "test-key"},
-		Format: "openai",
-		Model:  "test-model",
+		ProviderID: &pid,
+		Model:      "test-model",
 	}
-	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
+	t.Cleanup(func() {
+		model.ConfigInstance.HelperModel = prev
+		model.ReplaceProviders(nil)
+	})
 }
 
 type sseFrame struct {

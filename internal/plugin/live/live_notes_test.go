@@ -763,8 +763,12 @@ func withSummaryModel(t *testing.T, baseURL string) {
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = baseURL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: baseURL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 	// ApplyDefaults normally fills these in; tests that replace the whole
 	// ConfigInstance must mirror the production defaults or the artifact chain
 	// silently skips the proofread step.

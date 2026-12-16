@@ -31,6 +31,8 @@ import (
 	// go generate ./internal/ai/backends/all
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
+	"clawbench/internal/cfgmigrate"
+	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
 	"clawbench/internal/frontend"
@@ -975,12 +977,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Load configuration — config/config.yaml is optional
 	var cfg model.Config
 	var presence map[string]bool
-	// Legacy value extracted from the raw map for migration (chat.user_nickname
-	// moved to the first-class user section).
-	var legacyUserNickname string
-	// rawConfigMap is the whole file as parsed YAML. Kept because the typed
-	// struct silently drops keys it no longer has, and the stt migration needs
-	// the old flat stt.* fields to move them into the per-engine sections.
+	// rawConfigMap is the whole file as parsed YAML. It is handed to
+	// cfgmigrate so a file written by an older build can be cleaned once and
+	// rewritten with config_version set — after that nothing reads old key
+	// names.
 	var rawConfigMap map[string]any
 
 	// Search for config in priority order:
@@ -996,18 +996,31 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			fmt.Fprintf(os.Stderr, "Failed to parse %s: %v\n", configPath, err)
 			os.Exit(1)
 		}
-		presence = model.ParsePresenceMap(raw)
 		rawConfigMap = raw
 
-		// Capture the legacy chat.user_nickname for migration into the
-		// first-class user section. It was a chat field until the nickname
-		// became the human user's identity, used by meetings and injected into
-		// agent prompts as well.
-		if chatMap, ok := raw["chat"].(map[string]any); ok {
-			if n, ok := chatMap["user_nickname"].(string); ok && strings.TrimSpace(n) != "" {
-				legacyUserNickname = n
+		// One-time cleanup of old config key names. A file that has not been
+		// cleaned yet is rewritten to the current shape and stamped with
+		// config_version; a failure only logs — the server still starts with
+		// whatever the typed unmarshal produced below.
+		if !cfgmigrate.IsClean(rawConfigMap) {
+			if cfgmigrate.Clean(rawConfigMap) {
+				if werr := cfgwrite.WriteRaw(rawConfigMap); werr != nil {
+					slog.Warn("config cleanup could not be written back; old keys stay on disk",
+						"path", configPath, "err", werr)
+				} else {
+					slog.Info("config.yaml cleaned to the current format",
+						"path", configPath, "version", cfgmigrate.ConfigVersion)
+				}
+			}
+			// Re-encode the cleaned map so the typed unmarshal reads the new
+			// key names.
+			if cleaned, merr := yaml.Marshal(rawConfigMap); merr == nil {
+				data = cleaned
+			} else {
+				slog.Warn("config cleanup could not be re-encoded", "err", merr)
 			}
 		}
+		presence = model.ParsePresenceMap(rawConfigMap)
 
 		// Parse into typed config struct
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
@@ -1020,40 +1033,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(1)
 	}
 	// If file doesn't exist: cfg stays zero-value, presence is nil → all defaults apply
-
-	// Migrate legacy chat.user_nickname into user.nickname. The new value wins
-	// when both are present (a user who already edited the new key must not be
-	// overwritten by the stale one). A legacy value equal to the fallback
-	// literal is DROPPED: the old ApplyDefaults materialized "User" into every
-	// config, so keeping it would make an unconfigured install look configured
-	// (and would pre-fill "User" in the meeting UI). An empty value now means
-	// "not configured", and the literal is applied at use time.
-	if strings.TrimSpace(cfg.User.Nickname) == "" {
-		if legacy := strings.TrimSpace(legacyUserNickname); legacy != "" && legacy != model.DefaultUserNickname {
-			cfg.User.Nickname = legacy
-		}
-	}
-
-	// Move the pre-per-engine flat stt.* keys into their engine sections before
-	// defaults run: the typed struct no longer has those fields, so they would
-	// otherwise be dropped silently and every existing install would come up
-	// with an empty recogniser configuration.
-	model.MigrateLegacySTT(rawConfigMap, &cfg, presence)
-
-	// 「摘要模型」改名为「通用辅助模型」(ai_summary → helper_model)。同样在
-	// 默认值之前搬：旧块的类型化字段已经不存在，不搬就等于升级后所有 11 个
-	// 场景一起变成"没有模型"。
-	model.MigrateLegacyHelperModel(rawConfigMap, &cfg, presence)
-
-	// 「自我提升模型」从 self_improve 的两个字段搬进辅助模型的一个场景
-	// （helper_model.tasks.self_improve）。同样在默认值之前搬：旧字段的类型化
-	// 成员已经不存在，不搬就等于升级后明明配过整理模型却变成跟随通用辅助模型。
-	model.MigrateLegacySelfImproveModel(rawConfigMap, &cfg, presence)
-
-	// 中间开发版本用过的旧场景名（text_translate / session_title …）不在
-	// SummaryTaskOrder() 里：不认识的场景直接丢掉，否则会一直躺在 map 和
-	// config.yaml 里，谁都不读。
-	model.DropUnknownHelperModelTasks(&cfg)
 
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)

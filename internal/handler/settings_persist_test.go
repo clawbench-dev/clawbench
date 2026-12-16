@@ -288,26 +288,6 @@ func TestPersist_TTSSpeed(t *testing.T) {
 	assert.Equal(t, 1.5, getNestedValue(cfg, "tts.speed"))
 }
 
-func TestPersist_TTSModel(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-
-	cfg := patchAndReadConfig(t, `{"tts":{"tts_model":"Speech-2.8-Turbo"}}`)
-	assert.Equal(t, "Speech-2.8-Turbo", getNestedValue(cfg, "tts.tts_model"))
-}
-
-func TestPersist_TTSFormat(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-
-	cfg := patchAndReadConfig(t, `{"tts":{"format":"mp3"}}`)
-	assert.Equal(t, "mp3", getNestedValue(cfg, "tts.format"))
-}
-
 func TestPersist_SummarizeTTSBackend(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
@@ -594,16 +574,6 @@ func TestPersist_SessionDeletedRetentionDays(t *testing.T) {
 }
 
 // ─── Port Forward section ──────────────────────────────────────
-
-func TestPersist_PortForwardEnabled(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-
-	cfg := patchAndReadConfig(t, `{"port_forward":{"enabled":false}}`)
-	assert.Equal(t, false, getNestedValue(cfg, "port_forward.enabled"))
-}
 
 func TestPersist_PortForwardPort(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
@@ -989,65 +959,6 @@ func TestPersist_AutoPasswordStrippedFromBackupToo(t *testing.T) {
 	}
 }
 
-// The nickname moved from chat.user_nickname to the first-class user section.
-// The write path merges into the existing file, so without an explicit cleanup
-// the old key would survive forever and a hand-edit of it would look effective
-// while being ignored. The new value wins when both are present.
-func TestWriteConfigYAML_MigratesLegacyNicknameKey(t *testing.T) {
-	teardown := setupPersistTestEnv(t)
-	defer teardown()
-
-	configPath := filepath.Join(model.DataDir, "config", "config.yaml")
-	require.NoError(t, os.WriteFile(configPath,
-		[]byte("chat:\n  user_nickname: 老板\n  page_size: 20\n"), 0o600))
-
-	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.User.Nickname = "老板"
-	model.ConfigInstance.Chat.PageSize = 20
-
-	require.NoError(t, writeConfigYAML(map[string]any{"chat": map[string]any{"page_size": 20}}))
-
-	data, err := os.ReadFile(configPath)
-	require.NoError(t, err)
-	var raw map[string]any
-	require.NoError(t, yaml.Unmarshal(data, &raw))
-
-	assert.Equal(t, "老板", getNestedValue(raw, "user.nickname"),
-		"the legacy value must move into the new section")
-	assert.Nil(t, getNestedValue(raw, "chat.user_nickname"),
-		"the legacy key must be removed so it cannot be edited into a no-op")
-	assert.EqualValues(t, 20, getNestedValue(raw, "chat.page_size"),
-		"unrelated keys must be untouched")
-}
-
-// The old ApplyDefaults wrote the fallback literal into every config. Migrating
-// it would make an unconfigured install look configured (and pre-fill "User" in
-// the meeting UI), so a legacy value equal to the fallback is dropped: empty
-// now means "not configured".
-func TestWriteConfigYAML_DropsLegacyFallbackNickname(t *testing.T) {
-	teardown := setupPersistTestEnv(t)
-	defer teardown()
-
-	configPath := filepath.Join(model.DataDir, "config", "config.yaml")
-	require.NoError(t, os.WriteFile(configPath,
-		[]byte("chat:\n  user_nickname: User\n  page_size: 20\n"), 0o600))
-
-	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.Chat.PageSize = 20
-
-	require.NoError(t, writeConfigYAML(map[string]any{"chat": map[string]any{"page_size": 20}}))
-
-	data, err := os.ReadFile(configPath)
-	require.NoError(t, err)
-	var raw map[string]any
-	require.NoError(t, yaml.Unmarshal(data, &raw))
-
-	assert.Nil(t, getNestedValue(raw, "user.nickname"),
-		"the fallback literal must not be carried into the config")
-	assert.Nil(t, getNestedValue(raw, "chat.user_nickname"),
-		"the legacy key must still be removed")
-}
-
 func TestPersist_MeetingConfig(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
@@ -1078,41 +989,6 @@ func TestPersist_SelfImproveProjectContext(t *testing.T) {
 	cfg = patchAndReadConfig(t, `{"self_improve":{"project_context":true}}`)
 	assert.Equal(t, true, getNestedValue(cfg, "self_improve.project_context"))
 	assert.True(t, model.ConfigInstance.SelfImprove.ProjectContext)
-}
-
-// Old clients still send the retired archive-retention / RAG-retention keys.
-// They must keep getting a 200 (never a 400), must not mutate the in-memory
-// runtime config (they are ignored), and must not come back in config.yaml
-// (cfgwrite drops them).
-func TestPersist_LegacyRetentionKeysAcceptedAndIgnored(t *testing.T) {
-	cleanup := setupPersistTestEnv(t)
-	defer cleanup()
-
-	model.ConfigInstance = model.Config{}
-	// Seed non-zero values in memory so an accidental assignment is visible:
-	// the deprecated fields start at zero, so comparing the result to the
-	// patched value catches both "wrote it" and "zeroed it".
-	model.ConfigInstance.Session.ArchiveRetentionEnabled = true
-	model.ConfigInstance.Session.ArchiveRetentionDays = 9
-	model.ConfigInstance.RAG.RetentionDays = 11
-
-	cfg := patchAndReadConfig(t,
-		`{"session":{"archive_retention_enabled":false,"archive_retention_days":30},"rag":{"retention_days":90}}`)
-
-	assert.True(t, model.ConfigInstance.Session.ArchiveRetentionEnabled,
-		"deprecated archive_retention_enabled must not be written to the runtime config")
-	assert.Equal(t, 9, model.ConfigInstance.Session.ArchiveRetentionDays,
-		"deprecated archive_retention_days must not be written to the runtime config")
-	assert.Equal(t, 11, model.ConfigInstance.RAG.RetentionDays,
-		"deprecated rag.retention_days must not be written to the runtime config")
-
-	session, _ := cfg["session"].(map[string]any)
-	require.NotNil(t, session, "session section must exist")
-	assert.NotContains(t, session, "archive_retention_enabled")
-	assert.NotContains(t, session, "archive_retention_days")
-	rag, _ := cfg["rag"].(map[string]any)
-	require.NotNil(t, rag, "rag section must exist")
-	assert.NotContains(t, rag, "retention_days")
 }
 
 // Every self_improve key the settings page edits has to round-trip through

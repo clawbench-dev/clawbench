@@ -149,9 +149,6 @@ func TestApplyDefaultsEmptyConfig(t *testing.T) {
 	if cfg.Session.MaxCount != 15 {
 		t.Errorf("Session.MaxCount = %d, want 15", cfg.Session.MaxCount)
 	}
-	if !cfg.PortForward.Enabled {
-		t.Error("PortForward.Enabled should default to true when not in config")
-	}
 	if cfg.TTS.Engine != "edge" {
 		t.Errorf("TTS.Engine = %q, want %q", cfg.TTS.Engine, "edge")
 	}
@@ -438,29 +435,6 @@ func TestApplyDefaults_STTExplicitFalseSurvives(t *testing.T) {
 	}
 }
 
-func TestApplyDefaultsPortForwardEnabledIsAlwaysPinned(t *testing.T) {
-	// The SSH tunnel listener is always on. The switch that used to control it
-	// was removed because its scope could not be honest: the transport choice
-	// is client-local, so the server could neither enforce a per-client value
-	// nor let one client's choice avoid breaking another's.
-	//
-	// Explicitly-false configs (hand-edited, or written by an older build) are
-	// converged on load — this is the single repair point, mirroring the
-	// Transport pin below it.
-	cfg := Config{}
-	presence := map[string]bool{
-		"port_forward":         true,
-		"port_forward.enabled": true,
-	}
-	cfg.PortForward.Enabled = false
-
-	ApplyDefaults(&cfg, presence)
-
-	if !cfg.PortForward.Enabled {
-		t.Error("PortForward.Enabled must be pinned true; an explicit false must not survive ApplyDefaults")
-	}
-}
-
 func TestApplyDefaultsFontsDirPreserved(t *testing.T) {
 	setupTestBinDir(t)
 
@@ -473,16 +447,6 @@ func TestApplyDefaultsFontsDirPreserved(t *testing.T) {
 	}
 	if cfg.ResolveFontsDir() != "/custom/font-dir" {
 		t.Errorf("ResolveFontsDir() = %q, want %q", cfg.ResolveFontsDir(), "/custom/font-dir")
-	}
-}
-
-func TestApplyDefaultsBoolPresencePortForwardNoSection(t *testing.T) {
-	cfg := Config{}
-	// No port_forward section at all in config
-	ApplyDefaults(&cfg, nil)
-
-	if !cfg.PortForward.Enabled {
-		t.Error("PortForward.Enabled should default to true when port_forward section is absent from config")
 	}
 }
 
@@ -751,23 +715,6 @@ func TestApplyDefaults_RAGEnabledExplicitFalse(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_RAGOllamaMigration(t *testing.T) {
-	setupTestBinDir(t)
-
-	// When Ollama fields are set but new fields are empty, should migrate
-	cfg := Config{}
-	cfg.RAG.OllamaBaseURL = "http://old-ollama:11434"
-	cfg.RAG.OllamaModel = "old-model"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.RAG.BaseURL != "http://old-ollama:11434" {
-		t.Errorf("RAG.BaseURL = %q, want %q (migrated from OllamaBaseURL)", cfg.RAG.BaseURL, "http://old-ollama:11434")
-	}
-	if cfg.RAG.Model != "old-model" {
-		t.Errorf("RAG.Model = %q, want %q (migrated from OllamaModel)", cfg.RAG.Model, "old-model")
-	}
-}
-
 func TestApplyDefaults_TTSCacheFiles(t *testing.T) {
 	setupTestBinDir(t)
 
@@ -952,23 +899,6 @@ func TestApplyDefaults_LogLevel(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_SummarizeTTSBackendLegacyAgentDropped(t *testing.T) {
-	setupTestBinDir(t)
-
-	// Removed agent backends are dropped, not migrated: there is no equivalent
-	// to map them onto, so they fall through to the simple default.
-	for _, backend := range []string{"claude", "codebuddy", "opencode", "codex"} {
-		t.Run("tts_backend_"+backend, func(t *testing.T) {
-			cfg := Config{}
-			cfg.Summarize.TTSBackend = backend
-			ApplyDefaults(&cfg, nil)
-			if cfg.Summarize.TTSBackend != "simple" {
-				t.Errorf("Summarize.TTSBackend = %q after dropping legacy %q, want %q", cfg.Summarize.TTSBackend, backend, "simple")
-			}
-		})
-	}
-}
-
 func TestApplyDefaults_SummarizeTTSBackendNonAgent(t *testing.T) {
 	setupTestBinDir(t)
 
@@ -1142,48 +1072,6 @@ func TestApplyDefaults_Language(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_HelperModelFormatDefault(t *testing.T) {
-	setupTestBinDir(t)
-
-	cfg := Config{}
-	cfg.HelperModel.API.BaseURL = "https://api.openai.com/v1"
-	ApplyDefaults(&cfg, nil)
-	if cfg.HelperModel.Format != "openai" {
-		t.Errorf("HelperModel.Format = %q, want %q (defaulted when base_url set)", cfg.HelperModel.Format, "openai")
-	}
-}
-
-func TestApplyDefaults_HelperModelEmptyBaseURLNoFormat(t *testing.T) {
-	setupTestBinDir(t)
-
-	cfg := Config{}
-	ApplyDefaults(&cfg, nil)
-	if cfg.HelperModel.Format != "" {
-		t.Errorf("HelperModel.Format = %q, want empty when no base_url", cfg.HelperModel.Format)
-	}
-}
-
-func TestApplyDefaults_RAGExplicitOverridesOllama(t *testing.T) {
-	setupTestBinDir(t)
-
-	// When both new and old fields are set, new fields take precedence
-	cfg := Config{}
-	cfg.RAG.BaseURL = "http://new-url:11434"
-	cfg.RAG.Model = "new-model"
-	cfg.RAG.OllamaBaseURL = "http://old-url:11434"
-	cfg.RAG.OllamaModel = "old-model"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.RAG.BaseURL != "http://new-url:11434" {
-		t.Errorf("RAG.BaseURL = %q, want %q (new field should take precedence)", cfg.RAG.BaseURL, "http://new-url:11434")
-	}
-	if cfg.RAG.Model != "new-model" {
-		t.Errorf("RAG.Model = %q, want %q (new field should take precedence)", cfg.RAG.Model, "new-model")
-	}
-}
-
-// TestApplyDefaults_AutoPasswordEntropy verifies ISS-269: auto-generated
-// password has 128 bits of entropy (16 bytes = 32 hex chars), not 32 bits.
 func TestApplyDefaults_AutoPasswordEntropy(t *testing.T) {
 	setupTestBinDir(t)
 
@@ -1204,8 +1092,7 @@ func TestApplyDefaults_AutoPasswordEntropy(t *testing.T) {
 }
 
 func TestApplyDefaults_PushMode_DefaultNative(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
+	setupTestBinDir(t)
 
 	cfg := Config{}
 	ApplyDefaults(&cfg, nil)
@@ -1213,112 +1100,17 @@ func TestApplyDefaults_PushMode_DefaultNative(t *testing.T) {
 	if cfg.PushMode != "native" {
 		t.Errorf("expected PushMode=native, got %q", cfg.PushMode)
 	}
-	if cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=false when PushMode=native")
-	}
 }
 
-func TestApplyDefaults_PushMode_MigrationFromDingTalkEnabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
+func TestApplyDefaults_PushMode_ExplicitValueSurvives(t *testing.T) {
+	setupTestBinDir(t)
 
-	cfg := Config{}
-	cfg.DingTalk.Enabled = true
-	cfg.DingTalk.AppKey = "test-key"
-	cfg.DingTalk.AppSecret = "test-secret"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "dingtalk" {
-		t.Errorf("expected PushMode=dingtalk when DingTalk.Enabled=true, got %q", cfg.PushMode)
-	}
-	if !cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=true when PushMode=dingtalk")
-	}
-}
-
-func TestApplyDefaults_PushMode_ExplicitNativeKeepsDingTalkDisabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
-
-	cfg := Config{}
-	cfg.PushMode = "native"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "native" {
-		t.Errorf("expected PushMode=native, got %q", cfg.PushMode)
-	}
-	if cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=false when PushMode=native")
-	}
-}
-
-func TestApplyDefaults_PushMode_ExplicitDingTalkSyncsEnabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
-
-	cfg := Config{}
-	cfg.PushMode = "dingtalk"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "dingtalk" {
-		t.Errorf("expected PushMode=dingtalk, got %q", cfg.PushMode)
-	}
-	if !cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=true when PushMode=dingtalk")
-	}
-}
-
-func TestApplyDefaults_PushMode_DisabledSyncsEnabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
-
-	cfg := Config{}
-	cfg.PushMode = "disabled"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "disabled" {
-		t.Errorf("expected PushMode=disabled, got %q", cfg.PushMode)
-	}
-	if cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=false when PushMode=disabled")
-	}
-}
-
-func TestApplyDefaults_PushMode_MigrationFromFeishuEnabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
-
-	cfg := Config{}
-	cfg.Feishu.Enabled = true
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "feishu" {
-		t.Errorf("expected PushMode=feishu when Feishu.Enabled=true, got %q", cfg.PushMode)
-	}
-	if !cfg.Feishu.Enabled {
-		t.Error("expected Feishu.Enabled=true when PushMode=feishu")
-	}
-	if cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=false when PushMode=feishu")
-	}
-}
-
-func TestApplyDefaults_PushMode_ExplicitFeishuSyncsEnabled(t *testing.T) {
-	tmpDir := setupTestBinDir(t)
-	_ = tmpDir
-
-	cfg := Config{}
-	cfg.PushMode = "feishu"
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.PushMode != "feishu" {
-		t.Errorf("expected PushMode=feishu, got %q", cfg.PushMode)
-	}
-	if !cfg.Feishu.Enabled {
-		t.Error("expected Feishu.Enabled=true when PushMode=feishu")
-	}
-	if cfg.DingTalk.Enabled {
-		t.Error("expected DingTalk.Enabled=false when PushMode=feishu")
+	for _, mode := range []string{"native", "dingtalk", "feishu", "wechat", "webhook", "disabled"} {
+		cfg := Config{PushMode: mode}
+		ApplyDefaults(&cfg, nil)
+		if cfg.PushMode != mode {
+			t.Errorf("PushMode = %q, want %q preserved", cfg.PushMode, mode)
+		}
 	}
 }
 
@@ -1404,9 +1196,6 @@ func TestApplyDefaultsPortForwardTransport(t *testing.T) {
 		{name: "omitted (zero value)", input: "", want: TransportH2},
 		{name: "explicit ssh is preserved", input: TransportSSH, want: TransportSSH},
 		{name: "explicit h2 is preserved", input: TransportH2, want: TransportH2},
-		// "both" used to mean "probe h2 first" — it now converges on h2 so an
-		// old config file does not keep a wire the server no longer offers.
-		{name: "retired both becomes h2", input: TransportBoth, want: TransportH2},
 		// Hand-edited config.yaml, or a downgrade from a build that knew more
 		// transports. Converging beats storing a value no client can interpret.
 		{name: "unknown value", input: "quic", want: TransportH2},
@@ -1454,9 +1243,6 @@ func TestApplyDefaultsPortForwardTransportDoesNotAffectOtherFields(t *testing.T)
 	cfg := Config{}
 	ApplyDefaults(&cfg, nil)
 
-	if !cfg.PortForward.Enabled {
-		t.Error("Enabled should still default to true")
-	}
 	if cfg.PortForward.HostKey == "" {
 		t.Error("HostKey should still be defaulted")
 	}
@@ -1467,12 +1253,11 @@ func TestApplyDefaultsPortForwardTransportDoesNotAffectOtherFields(t *testing.T)
 
 func TestNormalizePortForwardTransport(t *testing.T) {
 	tests := map[string]string{
-		TransportSSH:  TransportSSH,
-		TransportH2:   TransportH2,
-		TransportBoth: TransportH2,
-		"":            TransportH2,
-		"quic":        TransportH2,
-		"SSH":         TransportH2,
+		TransportSSH: TransportSSH,
+		TransportH2:  TransportH2,
+		"":           TransportH2,
+		"quic":       TransportH2,
+		"SSH":        TransportH2,
 	}
 	for input, want := range tests {
 		if got := NormalizePortForwardTransport(input); got != want {
@@ -1482,13 +1267,13 @@ func TestNormalizePortForwardTransport(t *testing.T) {
 }
 
 func TestIsValidPortForwardTransport(t *testing.T) {
-	valid := []string{TransportSSH, TransportH2, TransportBoth}
+	valid := []string{TransportSSH, TransportH2}
 	for _, v := range valid {
 		if !IsValidPortForwardTransport(v) {
 			t.Errorf("IsValidPortForwardTransport(%q) = false, want true", v)
 		}
 	}
-	invalid := []string{"", "quic", "SSH", " ssh", "ssh ", "websocket", "h3"}
+	invalid := []string{"", "both", "quic", "SSH", " ssh", "ssh ", "websocket", "h3"}
 	for _, v := range invalid {
 		if IsValidPortForwardTransport(v) {
 			t.Errorf("IsValidPortForwardTransport(%q) = true, want false", v)

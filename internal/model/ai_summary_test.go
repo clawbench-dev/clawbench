@@ -49,37 +49,6 @@ func TestSummaryEndpoint_MissingProviderIsUnconfigured(t *testing.T) {
 	}
 }
 
-// The endpoint-block shape keeps working as a fallback for configs written
-// before the provider binding existed; this is what keeps an upgraded install
-// reading as configured instead of silently dropping its summary model.
-func TestSummaryEndpoint_LegacyFallback(t *testing.T) {
-	cfg := HelperModelConfig{API: APIConfig{BaseURL: "https://legacy.example/v1", Key: "old"}}
-	base, key, format, ok := cfg.SummaryEndpoint()
-	if !ok || base != "https://legacy.example/v1" || key != "old" || format != "" {
-		t.Fatalf("legacy endpoint = %q/%q/%q ok=%v", base, key, format, ok)
-	}
-}
-
-// A bound provider wins over the endpoint-block fallback, so a config with both
-// cannot keep calling the old service.
-func TestSummaryEndpoint_ProviderWinsOverLegacy(t *testing.T) {
-	pid := int64(44)
-	ReplaceProviders([]*Provider{{
-		ID: 44, Name: "New", Protocol: ProviderProtocolOpenAI,
-		BaseURL: "https://new.example/v1", APIKey: "new", AuthMode: ProviderAuthAuto,
-	}})
-	t.Cleanup(func() { ReplaceProviders(nil) })
-
-	cfg := HelperModelConfig{
-		ProviderID: &pid,
-		API:        APIConfig{BaseURL: "https://legacy.example/v1", Key: "old"},
-	}
-	base, _, _, ok := cfg.SummaryEndpoint()
-	if !ok || base != "https://new.example/v1" {
-		t.Fatalf("base = %q, want the provider endpoint", base)
-	}
-}
-
 func TestDefaultModelID_PrefersCuratedProviderList(t *testing.T) {
 	pid := int64(77)
 	ReplaceProviders([]*Provider{{

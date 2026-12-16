@@ -845,7 +845,6 @@ const serverDefaults: Record<string, unknown> = {
   // switch was turned on.
   'webdav.enabled': false,
   'webdav.root': '',
-  'webdav.username': 'clawbench',
   'webdav.password': '',
   'webdav.read_only': false,
   'webdav.hide': ['.git', 'node_modules', '.env', '.ssh', 'config'],
@@ -898,7 +897,6 @@ const serverDefaults: Record<string, unknown> = {
   'terminal.buffer_lines': 2000,
   'default_agent': '',
   'tts.engine': 'edge',
-  'tts.format': '',
   'tts.speed': 1.0,
   'tts.max_cache_files': 100,
   // Vendor TTS engines: documented defaults, mirroring model.ApplyDefaults so

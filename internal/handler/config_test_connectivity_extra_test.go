@@ -607,7 +607,7 @@ func TestTestPortForward_ServerPortClosed(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
-	sshServerRef = ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "pw", nil)
+	sshServerRef = ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "pw", nil)
 	service.ProxyService = nil
 	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
 
@@ -657,11 +657,16 @@ func TestServeConfigTest_DispatchesSummarizeAndPortForward(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 1, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+
 	cases := []struct {
 		category string
 		values   map[string]any
 	}{
-		{"summarize_voice", map[string]any{"helper_model.api.base_url": srv.URL, "helper_model.api.key": "k"}},
+		{"summarize_voice", map[string]any{"helper_model.provider_id": float64(1)}},
 		{"port_forward", map[string]any{}},
 	}
 	for _, tc := range cases {

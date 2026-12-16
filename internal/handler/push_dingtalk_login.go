@@ -97,7 +97,6 @@ type DingTalkCredentials struct {
 const (
 	dingTalkSectionKey = "dingtalk"
 	configKeyPushMode  = "push_mode"
-	configKeyEnabled   = "enabled"
 )
 
 // PersistDingTalkLogin stores the credentials produced by a QR scan.
@@ -122,13 +121,11 @@ func persistDingTalkCredentials(creds DingTalkCredentials) error {
 
 	model.ConfigInstance.DingTalk.AppKey = creds.AppKey
 	model.ConfigInstance.DingTalk.AppSecret = creds.AppSecret
-	model.ConfigInstance.DingTalk.Enabled = true
 	model.ConfigInstance.PushMode = dingTalkSectionKey
 
 	patchDingTalk := map[string]any{
-		configKeyEnabled: true,
-		"app_key":        creds.AppKey,
-		"app_secret":     creds.AppSecret,
+		"app_key":    creds.AppKey,
+		"app_secret": creds.AppSecret,
 	}
 	// AgentID == 0 means the scan could not supply one — keep whatever the
 	// user already configured, both in memory and on disk.

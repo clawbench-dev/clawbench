@@ -50,7 +50,7 @@ func TestServeSSHInfoFull_Enabled(t *testing.T) {
 	_, _ = service.ProxyService.RegisterPort(8080, "", "API", "http", "")
 
 	// Create and set an SSH server reference
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestServeSSHInfoFull_NonLocalhostTarget_UsesReverseProxyRoute(t *testing.T)
 		t.Skip("reverse proxy did not start (port likely in use), skipping reverse proxy assertions")
 	}
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestServeSSHInfoFull_AutoPort(t *testing.T) {
 		service.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 30000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 0}, 30000, "test", service.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestServeSSHInfoFull_HostFromHeader(t *testing.T) {
 		service.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
 	origSSH := sshServerRef
 	sshServerRef = srv
 	defer func() { sshServerRef = origSSH }()
@@ -274,7 +274,7 @@ func TestServeSSHInfoFull_EmptyPortList(t *testing.T) {
 		service.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
 	origSSH := sshServerRef
 	sshServerRef = srv
 	defer func() { sshServerRef = origSSH }()
@@ -321,7 +321,7 @@ func TestServeSSHInfoFull_ConnectionStats_Enabled(t *testing.T) {
 		service.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestSetSSHServer_GetSSHServer(t *testing.T) {
 	assert.Nil(t, GetSSHServer())
 
 	// Set a server
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", nil)
 	SetSSHServer(srv)
 	assert.Equal(t, srv, GetSSHServer())
 
@@ -400,7 +400,7 @@ func TestServeSSHInfoFull_NilProxyService(t *testing.T) {
 	service.ProxyService = nil
 	defer func() { service.ProxyService = origProxy }()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", nil)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestServeSSHInfo_MinimalPayloadOnly(t *testing.T) {
 	}()
 	_, _ = service.ProxyService.RegisterPort(5173, "internal-db", "DB", "http", "")
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -505,7 +505,7 @@ func TestServeSSHInfo_ReportsConfiguredTransport(t *testing.T) {
 		sshServerRef = origSSH
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "pw", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "pw", nil)
 
 	cases := []struct {
 		name      string
@@ -554,7 +554,7 @@ func TestServeSSHInfoFull_IncludesReverseCommand(t *testing.T) {
 	serverPort, err := service.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
 	require.NoError(t, err)
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
 	require.NoError(t, srv.InitHostKey())
 	origSSH := sshServerRef
 	sshServerRef = srv
@@ -590,7 +590,7 @@ func TestServeSSHInfoFull_MixedDirectionsRenderBothFlags(t *testing.T) {
 	revPort, err := service.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
 	require.NoError(t, err)
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
 	require.NoError(t, srv.InitHostKey())
 	origSSH := sshServerRef
 	sshServerRef = srv
@@ -616,7 +616,7 @@ func TestClearSSHServer_ClearsMatchingReference(t *testing.T) {
 	origSSH := sshServerRef
 	defer func() { sshServerRef = origSSH }()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "pw", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "pw", nil)
 	SetSSHServer(srv)
 
 	ClearSSHServer(srv)
@@ -632,8 +632,8 @@ func TestClearSSHServer_LeavesSuccessorUntouched(t *testing.T) {
 	origSSH := sshServerRef
 	defer func() { sshServerRef = origSSH }()
 
-	failed := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "pw", nil)
-	successor := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20002}, 20000, "pw", nil)
+	failed := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "pw", nil)
+	successor := ssh.NewServer(model.PortForwardConfig{Port: 20002}, 20000, "pw", nil)
 
 	SetSSHServer(successor)
 	ClearSSHServer(failed) // the late failure of the *previous* server
@@ -646,7 +646,7 @@ func TestClearSSHServer_NilReferenceIsNoop(t *testing.T) {
 	defer func() { sshServerRef = origSSH }()
 
 	SetSSHServer(nil)
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "pw", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "pw", nil)
 
 	ClearSSHServer(srv) // must not panic
 
@@ -661,7 +661,7 @@ func TestServeSSHInfo_ReportsDisabledAfterBindFailure(t *testing.T) {
 	origSSH := sshServerRef
 	defer func() { sshServerRef = origSSH }()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: 20001}, 20000, "pw", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "pw", nil)
 	SetSSHServer(srv)
 	ClearSSHServer(srv)
 

@@ -29,8 +29,12 @@ func TestTriggerChatRecommendation_RecommendError(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "conclusion"}}
 	triggerChatRecommendation(context.Background(), "sess-rec-err", "/test", 21, blocks)
@@ -47,7 +51,12 @@ func TestTriggerChatRecommendation_CancelledContextShortCircuits(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = "https://example.com"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "https://example.com", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // session cancelled before the goroutine body runs
@@ -72,8 +81,12 @@ func TestTriggerChatRecommendation_NilManager(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Chat.RecommendEnabled = true
-	model.ConfigInstance.HelperModel.API.BaseURL = srv.URL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 
 	blocks := []model.ContentBlock{{Type: "text", Text: "conclusion"}}
 	assert.NotPanics(t, func() {

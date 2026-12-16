@@ -546,8 +546,17 @@ func withHelperModel(t *testing.T, baseURL string) {
 	prev := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = prev })
 	model.ConfigInstance = model.Config{}
-	model.ConfigInstance.HelperModel.API.BaseURL = baseURL
-	model.ConfigInstance.HelperModel.Format = "openai"
+	if baseURL == "" {
+		// No endpoint at all = no summary model configured.
+		model.ReplaceProviders(nil)
+		return
+	}
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: baseURL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	model.ConfigInstance.HelperModel.ProviderID = &pid
 }
 
 func TestGenerateLiveNotesMinutes_EmptyTranscript(t *testing.T) {
