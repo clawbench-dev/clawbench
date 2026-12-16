@@ -24,6 +24,10 @@ import (
 // ErrNotFound is returned when a credential name does not exist.
 var ErrNotFound = errors.New("secret not found")
 
+// ErrNameExists is returned when creating a credential whose name is already
+// taken, or renaming onto an existing name.
+var ErrNameExists = errors.New("secret name already exists")
+
 // ErrInvalidName is returned when a credential name is not a valid environment
 // variable identifier (uppercase letters, digits, underscore; must not start
 // with a digit).
@@ -159,6 +163,107 @@ func Put(name, description, value string) error {
 		name, description, enc,
 	)
 	return err
+}
+
+// Create inserts a new credential and fails with ErrNameExists if the name is
+// already taken. Put replaces an existing entry instead.
+func Create(name, description, value string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if err := ValidateValue(value); err != nil {
+		return err
+	}
+	enc, err := encrypt(value)
+	if err != nil {
+		return err
+	}
+	res, err := store.WriteExec(
+		`INSERT INTO secrets(name, description, value, created_at, updated_at)
+		 VALUES(?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		 ON CONFLICT(name) DO NOTHING`,
+		name, description, enc,
+	)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNameExists
+	}
+	return nil
+}
+
+// Update changes a credential's name and description, and replaces its value
+// only when newValue is non-empty (an empty newValue keeps the stored value).
+// An empty newName keeps the old name. Returns ErrNotFound when oldName does
+// not exist and ErrNameExists when renaming onto a taken name.
+func Update(oldName, newName, description, newValue string) error {
+	if newName == "" {
+		newName = oldName
+	}
+	if err := ValidateName(newName); err != nil {
+		return err
+	}
+	enc := ""
+	if newValue != "" {
+		if err := ValidateValue(newValue); err != nil {
+			return err
+		}
+		var err error
+		if enc, err = encrypt(newValue); err != nil {
+			return err
+		}
+	}
+
+	var res sql.Result
+	var err error
+	if oldName == newName {
+		if newValue != "" {
+			res, err = store.WriteExec(
+				`UPDATE secrets SET description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+				description, enc, oldName,
+			)
+		} else {
+			res, err = store.WriteExec(
+				`UPDATE secrets SET description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+				description, oldName,
+			)
+		}
+	} else {
+		var taken int
+		if qerr := store.ReadDB().QueryRow(`SELECT COUNT(*) FROM secrets WHERE name = ?`, newName).Scan(&taken); qerr != nil {
+			return qerr
+		}
+		if taken > 0 {
+			return ErrNameExists
+		}
+		if newValue != "" {
+			res, err = store.WriteExec(
+				`UPDATE secrets SET name = ?, description = ?, value = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+				newName, description, enc, oldName,
+			)
+		} else {
+			res, err = store.WriteExec(
+				`UPDATE secrets SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+				newName, description, oldName,
+			)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UpdateMeta changes a credential's description without touching its value.

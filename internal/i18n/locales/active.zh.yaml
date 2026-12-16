@@ -703,3 +703,9 @@ VoiceprintEmbedFailed: 声纹计算失败，请重试
 # 市场
 MarketSourceOfficialMCP: 官方 MCP 注册表
 MarketCategoryRemote: 远程
+# 凭证
+InvalidSecretName: 凭证名只能使用大写字母、数字和下划线，且不能以数字开头
+ReservedSecretName: 这是系统环境变量名，不能用作凭证名
+InvalidSecretValue: 凭证值不能为空，也不能包含空字符
+SecretNameExists: 这个凭证名已经存在
+SecretNotFound: 这个凭证不存在

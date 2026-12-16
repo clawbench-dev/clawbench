@@ -165,6 +165,7 @@ import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
 import VoiceprintSetting from './VoiceprintSetting.vue'
+import SecretsSetting from './SecretsSetting.vue'
 import SettingsAgentSessions from './SettingsAgentSessions.vue'
 import DockPluginSetting from './DockPluginSetting.vue'
 import AppDetailSetting from './AppDetailSetting.vue'
@@ -425,6 +426,9 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
   const id = props.categoryId
   if (id === 'voiceprint') {
     return { component: VoiceprintSetting } as SpecialSettingsPage
+  }
+  if (id === 'secrets') {
+    return { component: SecretsSetting } as SpecialSettingsPage
   }
   if (id === 'agents') {
     return {

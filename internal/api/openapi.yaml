@@ -80,12 +80,97 @@ tags:
     description: 按需下载的 draw.io 编辑器
   - name: Markets
     description: 市场（MCP / 技能 / 应用的源管理、浏览、详情与安装）
+  - name: Secrets
+    description: 凭证管理（值只写不读）
 
 security:
   - cookieAuth: []
   - aiToken: []
 
 paths:
+  # ── Secrets ───────────────────────────────────────────────────────────────
+  /api/secrets:
+    get:
+      tags: [Secrets]
+      summary: 列出凭证（只返回名称、用途与修改时间）
+      operationId: secretsList
+      responses:
+        "200":
+          description: 凭证元数据列表
+    post:
+      tags: [Secrets]
+      summary: 新建凭证
+      operationId: secretsCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, value]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "201":
+          description: 新建后的元数据（不含值）
+        "400":
+          description: 名称或值不合法
+        "409":
+          description: 名称已存在
+
+  /api/secrets/{name}:
+    put:
+      tags: [Secrets]
+      summary: 修改凭证的名称、用途，或重新设置值
+      description: 路径里的 name 是当前名称；请求体里的 name 是新名称（留空表示不改名）。value 留空表示保留原值。
+      operationId: secretsUpdate
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "200":
+          description: 修改后的元数据（不含值）
+        "400":
+          description: 名称或值不合法
+        "404":
+          description: 凭证不存在
+        "409":
+          description: 新名称已存在
+    delete:
+      tags: [Secrets]
+      summary: 删除凭证
+      operationId: secretsDelete
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除结果
+
   # ── Markets ───────────────────────────────────────────────────────────────
   /api/markets:
     get:

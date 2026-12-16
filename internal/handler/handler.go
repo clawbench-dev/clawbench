@@ -574,6 +574,9 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register(legacyLocalFilePrefix, ServeLocalFile)
 	register("/api/agents", ServeAgents)
 	register("/api/agents/", ServeAgentSubRoutes)
+	// 凭证管理（值只写不读，列表只返回名称与用途）。
+	register("/api/secrets", ServeSecrets)
+	register("/api/secrets/", ServeSecretSubRoutes)
 
 	// MCP 工具的确认回答：人在界面上点按钮，走普通登录鉴权（不是 MCP 令牌）。
 	// 危险动作清单与卡点都在 internal/confirm。

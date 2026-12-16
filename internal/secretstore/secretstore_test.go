@@ -252,3 +252,52 @@ func TestResolveMissingTableErrorSurfaces(t *testing.T) {
 	_, err = ResolveAll()
 	require.Error(t, err)
 }
+
+func TestCreateRejectsDuplicate(t *testing.T) {
+	setup(t)
+	require.NoError(t, Create("API_KEY", "x", "value-123456"))
+	assert.ErrorIs(t, Create("API_KEY", "y", "other-123456"), ErrNameExists)
+	assert.ErrorIs(t, Create("bad-name", "y", "other-123456"), ErrInvalidName)
+	assert.ErrorIs(t, Create("API_KEY_2", "y", ""), ErrInvalidValue)
+}
+
+func TestUpdateMetaRenameAndValue(t *testing.T) {
+	setup(t)
+	require.NoError(t, Put("OLD_NAME", "old desc", "value-123456"))
+
+	// Meta-only update keeps the name and value.
+	require.NoError(t, Update("OLD_NAME", "", "new desc", ""))
+	meta, err := GetMeta("OLD_NAME")
+	require.NoError(t, err)
+	assert.Equal(t, "new desc", meta.Description)
+	vals, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["OLD_NAME"])
+
+	// Rename keeps the value when newValue is empty.
+	require.NoError(t, Update("OLD_NAME", "NEW_NAME", "renamed", ""))
+	_, err = GetMeta("OLD_NAME")
+	assert.ErrorIs(t, err, ErrNotFound)
+	vals, err = ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["NEW_NAME"])
+
+	// Rename plus new value replaces the value.
+	require.NoError(t, Update("NEW_NAME", "NEWER_NAME", "renamed twice", "new-value-789"))
+	vals, err = ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "new-value-789", vals["NEWER_NAME"])
+
+	// Renaming onto an existing name is rejected and leaves both untouched.
+	require.NoError(t, Put("OTHER", "other", "other-value-1"))
+	assert.ErrorIs(t, Update("NEWER_NAME", "OTHER", "x", ""), ErrNameExists)
+	vals, err = ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "new-value-789", vals["NEWER_NAME"])
+	assert.Equal(t, "other-value-1", vals["OTHER"])
+
+	// Missing source / invalid target name / invalid new value.
+	assert.ErrorIs(t, Update("MISSING", "", "x", ""), ErrNotFound)
+	assert.ErrorIs(t, Update("NEWER_NAME", "bad-name", "x", ""), ErrInvalidName)
+	assert.ErrorIs(t, Update("NEWER_NAME", "OTHER2", "x", "a\x00b"), ErrInvalidValue)
+}

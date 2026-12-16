@@ -96,6 +96,7 @@ import {
   MonitorSmartphone,
   Sparkles,
   Wrench,
+  KeyRound,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -229,6 +230,7 @@ const groupDefs = [
       { id: 'tools', icon: Wrench },
       { id: 'debug', icon: Bug },
       { id: 'security', icon: Shield },
+      { id: 'secrets', icon: KeyRound },
       { id: 'about', icon: Info },
     ],
   },

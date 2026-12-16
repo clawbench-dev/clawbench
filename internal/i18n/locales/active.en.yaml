@@ -721,3 +721,9 @@ VoiceprintEmbedFailed: Could not compute the voiceprint; please try again
 # Market
 MarketSourceOfficialMCP: Official MCP Registry
 MarketCategoryRemote: Remote
+# Secrets
+InvalidSecretName: A credential name may only use uppercase letters, digits and underscores, and cannot start with a digit
+ReservedSecretName: This is a system environment variable name and cannot be used as a credential name
+InvalidSecretValue: The credential value cannot be empty or contain NUL characters
+SecretNameExists: A credential with this name already exists
+SecretNotFound: This credential does not exist

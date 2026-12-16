@@ -470,6 +470,8 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.logCapture', descriptionKey: 'settings.items.logCaptureDesc', key: 'logCapture', type: 'switch', source: 'local', sectionHeader: 'settings.items.debugSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.reconfigureServer', descriptionKey: 'settings.items.reconfigureServerDesc', key: 'reconfigureServer', type: 'action', source: 'local', appOnly: true, sectionHeader: 'settings.items.debugSection' } },
   ],
+  // Credential vault: a dedicated page (SecretsSetting.vue), no generic rows.
+  secrets: [],
   security: [
     // HTTPS certificate: its own card, opened by a placeholder item that the
     // dedicated component fills (TlsCertPanel). The directory row stays below
