@@ -607,6 +607,33 @@ describe('QuoteQuestionBar — hold to send to another conversation', () => {
     expect(wrapper.emitted('add')[1][1]).toEqual({ pickTarget: false })
   })
 
+  it('the latch expires on its own when the commit task never ran', async () => {
+    // The reset in the deferred commit only runs if that task runs. If the
+    // instance is torn down (or the task is dropped) between the release and
+    // the task, the latch stays armed on the surviving state and every later
+    // tap is swallowed with no feedback — the reported dead button that only a
+    // page reload cured. The tail window must bound it regardless.
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const btn = quoteAction(wrapper)
+
+    // A hold whose commit task is dropped (instance gone / task lost): the
+    // latch is armed and nothing ever clears it.
+    await hold(btn)
+    vi.clearAllTimers()
+    // Past the tail window: a fresh SHORT tap (press + release + click) must
+    // commit. Inside this tap the user is long past the hold's tail window, so
+    // the stale latch must not swallow the click.
+    await vi.advanceTimersByTimeAsync(2000)
+
+    await btn.trigger('mousedown')
+    await vi.advanceTimersByTimeAsync(60)
+    await btn.trigger('mouseup')
+    await btn.trigger('click')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wrapper.emitted('add')).toHaveLength(1)
+    expect(wrapper.emitted('add')[0][1]).toEqual({ pickTarget: false })
+  })
+
   it('swallows at most ONE click per hold', async () => {
     const wrapper = mountBar({ quoteData: QUOTE })
     const btn = quoteAction(wrapper)

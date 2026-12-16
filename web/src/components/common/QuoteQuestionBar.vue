@@ -619,9 +619,23 @@ let holdArmed = false
  * card used to skip the reset and leave the button dead for the rest of the
  * session.
  *
- * Deliberately a boolean, not "any click within N ms of the hold": the tail
- * click is dispatched by the browser immediately after the release, while a
- * genuine second tap can easily land inside any window wide enough to cover it.
+ * AND it must expire on its own. The reset in `finally` only runs in the task
+ * that delivered the commit — the latch is armed on RELEASE and consumed by the
+ * tail click the browser dispatches right after it. That tail click does NOT
+ * always arrive: `preventDefault` on the release cancels it (touch), a pointer
+ * that drifts off the button between press and release means the release lands
+ * elsewhere, and a press that ends in a native menu or a lost window produces
+ * none either. In all of those the latch stayed armed and the NEXT tap on 引用
+ * was swallowed silently — the reported dead button, which only a page reload
+ * cured (the flag is module state inside the component instance, so it
+ * outlived every bar).
+ *
+ * So the latch is also bounded by `holdSuppressedUntil`: past that window a
+ * click is treated as an ordinary tap regardless. The window has to be long
+ * enough for the tail click (which lands within a few ms of the release) and
+ * short enough that the user's next deliberate tap is never inside it — the
+ * 1000ms tail window was chosen for exactly that, and the drift that used to
+ * leave it armed is now bounded by the same value.
  */
 let suppressNextClick = false
 /** Compatibility mouse events before this timestamp belong to a touch hold. */
@@ -684,18 +698,24 @@ function cancelHold() {
 }
 
 function onAddClick() {
-  if (suppressNextClick) {
+  if (suppressNextClick && Date.now() < holdSuppressedUntil) {
     suppressNextClick = false
     return
   }
+  // A latch from a hold whose tail click never arrived (preventDefault'ed
+  // release, pointer drifted off the button) expires with the tail window:
+  // past it, every click is an ordinary tap. Without this expiry the latch
+  // stayed armed forever and the button read as dead until a page reload.
+  suppressNextClick = false
   handleAdd(false)
 }
 
 function onSendClick() {
-  if (suppressNextClick) {
+  if (suppressNextClick && Date.now() < holdSuppressedUntil) {
     suppressNextClick = false
     return
   }
+  suppressNextClick = false
   handleSend(false)
 }
 
