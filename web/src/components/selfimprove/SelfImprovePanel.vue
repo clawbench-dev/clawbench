@@ -92,35 +92,40 @@
           <template v-else>
             <div v-for="group in memoryGroups" :key="group.scope" class="si-memgroup" :data-memory-scope="group.scope">
               <h3 class="si-memgroup__title">
-                <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
-                {{ t(memoryScopeKey(group.scope)) }}
-                <span class="si-memgroup__count">{{ group.items.length }}</span>
+                <button
+                  class="si-memgroup__toggle"
+                  type="button"
+                  :aria-expanded="!isCollapsed(`memory:${group.scope}`)"
+                  @click="toggleGroup(`memory:${group.scope}`)"
+                >
+                  <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
+                  {{ t(memoryScopeKey(group.scope)) }}
+                  <span class="si-memgroup__count">{{ group.items.length }}</span>
+                  <ChevronDown
+                    :size="12"
+                    class="si-memgroup__chevron"
+                    :class="{ 'is-collapsed': isCollapsed(`memory:${group.scope}`) }"
+                  />
+                </button>
+                <span class="si-memgroup__rule" aria-hidden="true"></span>
               </h3>
-              <ul class="si-list">
-                <li v-for="m in group.items" :key="m.id" class="si-card si-memory" :data-memory-id="m.id">
+              <ul v-show="!isCollapsed(`memory:${group.scope}`)" class="si-list">
+                <li
+                  v-for="m in group.items"
+                  :key="m.id"
+                  class="si-card si-card--click si-memory"
+                  :data-memory-id="m.id"
+                  @click="beginEditMemory(m)"
+                >
                   <div class="si-card__head is-static">
                     <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
-                    <span class="si-card__title">
-                      <span class="si-card__skill">{{ m.subject }}</span>
-                      <span class="si-card__brief">{{ m.content }}</span>
-                    </span>
+                    <span class="si-card__skill">{{ m.subject }}</span>
                     <span v-if="isStale(m)" class="si-badge is-warn" :title="t('selfImprove.memory.staleHint')">
                       {{ t('selfImprove.memory.stale') }}
                     </span>
                   </div>
-                  <div class="si-memory__meta">
-                    <span>{{ t('selfImprove.memory.confirmed', { n: m.confirmed_count }) }}</span>
-                    <span>·</span>
-                    <span>
-                      {{ t('selfImprove.memory.lastConfirmed', {
-                        at: formatRelativeTime(m.last_confirmed_at || m.applied_at || m.created_at),
-                      }) }}
-                    </span>
-                    <span>·</span>
-                    <span>{{ t('selfImprove.memory.sources', { n: m.sources?.length ?? 0 }) }}</span>
-                  </div>
-
-                  <div v-if="editingMemory === m.id" class="si-memory__edit">
+                  <p v-if="editingMemory !== m.id" class="si-card__body">{{ m.content }}</p>
+                  <div v-if="editingMemory === m.id" class="si-memory__edit" @click.stop>
                     <textarea
                       v-model="editDraft"
                       class="si-memory__input"
@@ -134,55 +139,93 @@
                         type="button"
                         :disabled="savingMemory || !editDraft.trim() || editDraft.trim() === m.content"
                         data-action="save-memory"
-                        @click="saveMemory(m)"
+                        @click.stop="saveMemory(m)"
                       >{{ t('common.save') }}</button>
-                      <button class="si-litebtn" type="button" data-action="cancel-edit-memory" @click="cancelEditMemory">
+                      <button
+                        class="si-litebtn"
+                        type="button"
+                        data-action="cancel-edit-memory"
+                        @click.stop="cancelEditMemory"
+                      >
                         {{ t('common.cancel') }}
                       </button>
                     </div>
                   </div>
-                  <div v-else class="si-card__actions">
-                    <button
-                      class="si-litebtn"
-                      type="button"
-                      :disabled="savingMemory"
-                      data-action="edit-memory"
-                      @click="startEditMemory(m)"
-                    >
-                      <Pencil :size="13" /> {{ t('selfImprove.memory.edit') }}
-                    </button>
-                    <button
-                      class="si-litebtn"
-                      type="button"
-                      :disabled="savingMemory"
-                      data-action="delete-memory"
-                      @click="removeMemory(m)"
-                    >
-                      <Trash2 :size="13" /> {{ t('selfImprove.memory.delete') }}
-                    </button>
+                  <div v-else class="si-card__foot">
+                    <div class="si-memory__meta">
+                      <span>{{ t('selfImprove.memory.confirmed', { n: m.confirmed_count }) }}</span>
+                      <span>·</span>
+                      <span>
+                        {{ t('selfImprove.memory.lastConfirmed', {
+                          at: formatRelativeTime(m.last_confirmed_at || m.applied_at || m.created_at),
+                        }) }}
+                      </span>
+                      <span>·</span>
+                      <span>{{ t('selfImprove.memory.sources', { n: m.sources?.length ?? 0 }) }}</span>
+                    </div>
+                    <div class="si-card__actions">
+                      <button
+                        class="icon-btn"
+                        type="button"
+                        :disabled="savingMemory"
+                        :title="t('selfImprove.memory.edit')"
+                        :aria-label="t('selfImprove.memory.edit')"
+                        data-action="edit-memory"
+                        @click.stop="startEditMemory(m)"
+                      >
+                        <Pencil :size="14" />
+                      </button>
+                      <button
+                        class="icon-btn is-danger"
+                        type="button"
+                        :disabled="savingMemory"
+                        :title="t('selfImprove.memory.delete')"
+                        :aria-label="t('selfImprove.memory.delete')"
+                        data-action="delete-memory"
+                        @click.stop="removeMemory(m)"
+                      >
+                        <Trash2 :size="14" />
+                      </button>
+                    </div>
                   </div>
                 </li>
               </ul>
             </div>
           </template>
 
-          <!-- 已删除：离开生效的那批记忆，不管是自己删的还是 AI 查出来删的，
+          <!-- 回收站：离开生效的那批记忆，不管是自己删的还是 AI 查出来删的，
                都摆在这里，带一个标签说是谁删的。到期（默认 7 天）才会真删。 -->
           <div v-if="deletedMemories.length" class="si-memgroup si-memgroup--deleted" data-deleted-memories>
             <h3 class="si-memgroup__title">
-              {{ t('selfImprove.memory.deletedSection.title') }}
-              <span class="si-memgroup__count">{{ deletedMemories.length }}</span>
               <button
-                class="si-litebtn si-memgroup__clear"
+                class="si-memgroup__toggle"
+                type="button"
+                :aria-expanded="!isCollapsed('memory:deleted')"
+                @click="toggleGroup('memory:deleted')"
+              >
+                <Trash2 :size="12" />
+                {{ t('selfImprove.memory.deletedSection.title') }}
+                <span class="si-memgroup__count">{{ deletedMemories.length }}</span>
+                <ChevronDown
+                  :size="12"
+                  class="si-memgroup__chevron"
+                  :class="{ 'is-collapsed': isCollapsed('memory:deleted') }"
+                />
+              </button>
+              <span class="si-memgroup__rule" aria-hidden="true"></span>
+              <button
+                class="icon-btn is-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
+                :title="t('selfImprove.deleted.clear')"
+                :aria-label="t('selfImprove.deleted.clear')"
                 data-action="clear-deleted-memory"
                 @click="clearDeletedMemoryRows"
               >
-                <Trash2 :size="12" /> {{ t('selfImprove.deleted.clear') }}
+                <Trash2 :size="14" />
               </button>
             </h3>
-            <ul class="si-list">
+            <ul v-show="!isCollapsed('memory:deleted')" class="si-list">
               <li
                 v-for="m in deletedMemories"
                 :key="m.id"
@@ -191,26 +234,24 @@
               >
                 <div class="si-card__head is-static">
                   <span class="si-badge si-badge--action">{{ t(memoryKindKey(m.kind)) }}</span>
-                  <span class="si-card__title">
-                    <span class="si-card__skill">{{ m.subject }}</span>
-                    <span class="si-card__brief">{{ m.content }}</span>
-                  </span>
+                  <span class="si-card__skill">{{ m.subject }}</span>
                   <span class="si-badge is-warn" :data-deleted-by="m.deleted_by || 'unknown'">
                     {{ t(deletedByKey(m.deleted_by)) }}
                   </span>
                 </div>
-                <div v-if="m.deleted_reason" class="si-memory__meta">
-                  <span class="si-memory__reason">{{ m.deleted_reason }}</span>
-                </div>
+                <p class="si-card__body">{{ m.content }}</p>
+                <p v-if="m.deleted_reason" class="si-memory__reason">{{ m.deleted_reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="si-litebtn"
+                    class="icon-btn"
                     type="button"
                     :disabled="savingMemory"
+                    :title="t('selfImprove.deleted.restore')"
+                    :aria-label="t('selfImprove.deleted.restore')"
                     data-action="restore-memory"
                     @click="restoreMemoryRow(m)"
                   >
-                    <RotateCcw :size="13" /> {{ t('selfImprove.deleted.restore') }}
+                    <RotateCcw :size="14" />
                   </button>
                 </div>
               </li>
@@ -239,25 +280,37 @@
           <template v-else>
             <div v-for="group in skillScopeGroups" :key="group.scope" class="si-memgroup" :data-skill-scope="group.scope">
               <h3 class="si-memgroup__title">
-                <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
-                {{ t(memoryScopeKey(group.scope)) }}
-                <span class="si-memgroup__count">{{ group.items.length }}</span>
+                <button
+                  class="si-memgroup__toggle"
+                  type="button"
+                  :aria-expanded="!isCollapsed(`skill:${group.scope}`)"
+                  @click="toggleGroup(`skill:${group.scope}`)"
+                >
+                  <component :is="group.scope === 'global' ? Globe : Folder" :size="12" />
+                  {{ t(memoryScopeKey(group.scope)) }}
+                  <span class="si-memgroup__count">{{ group.items.length }}</span>
+                  <ChevronDown
+                    :size="12"
+                    class="si-memgroup__chevron"
+                    :class="{ 'is-collapsed': isCollapsed(`skill:${group.scope}`) }"
+                  />
+                </button>
+                <span class="si-memgroup__rule" aria-hidden="true"></span>
               </h3>
-              <ul class="si-list">
+              <ul v-show="!isCollapsed(`skill:${group.scope}`)" class="si-list">
                 <li
                   v-for="s in group.items"
                   :key="s.name"
-                  class="si-card si-skill"
+                  class="si-card si-card--click si-skill"
                   :data-skill="s.name"
+                  @click="beginEditSkill(s)"
                 >
                   <div class="si-card__head is-static">
-                    <span class="si-card__title">
-                      <span class="si-card__skill">{{ s.name }}</span>
-                      <span class="si-card__brief">{{ s.description || '—' }}</span>
-                    </span>
+                    <span class="si-card__skill">{{ s.name }}</span>
                   </div>
+                  <p v-if="editingSkill !== s.name" class="si-card__body">{{ s.description || '—' }}</p>
 
-                  <div v-if="editingSkill === s.name" class="si-memory__edit">
+                  <div v-if="editingSkill === s.name" class="si-memory__edit" @click.stop>
                     <label class="si-skill__edit-row">
                       <span class="si-skill__edit-label">{{ t('selfImprove.skill.editDescLabel') }}</span>
                       <textarea
@@ -284,55 +337,82 @@
                         type="button"
                         :disabled="savingSkill || !skillDescDraft.trim()"
                         data-action="save-skill"
-                        @click="saveSkill(s)"
+                        @click.stop="saveSkill(s)"
                       >{{ t('common.save') }}</button>
-                      <button class="si-litebtn" type="button" data-action="cancel-edit-skill" @click="cancelEditSkill">
+                      <button
+                        class="si-litebtn"
+                        type="button"
+                        data-action="cancel-edit-skill"
+                        @click.stop="cancelEditSkill"
+                      >
                         {{ t('common.cancel') }}
                       </button>
                     </div>
                   </div>
-                  <div v-else class="si-card__actions">
-                    <button
-                      class="si-litebtn"
-                      type="button"
-                      :disabled="savingSkill"
-                      data-action="edit-skill"
-                      @click="startEditSkill(s)"
-                    >
-                      <Pencil :size="13" /> {{ t('selfImprove.skill.edit') }}
-                    </button>
-                    <button
-                      class="si-litebtn"
-                      type="button"
-                      :disabled="savingSkill"
-                      data-action="delete-skill"
-                      @click="removeSkill(s)"
-                    >
-                      <Trash2 :size="13" /> {{ t('selfImprove.skill.delete') }}
-                    </button>
+                  <div v-else class="si-card__foot">
+                    <div class="si-card__actions">
+                      <button
+                        class="icon-btn"
+                        type="button"
+                        :disabled="savingSkill"
+                        :title="t('selfImprove.skill.edit')"
+                        :aria-label="t('selfImprove.skill.edit')"
+                        data-action="edit-skill"
+                        @click.stop="startEditSkill(s)"
+                      >
+                        <Pencil :size="14" />
+                      </button>
+                      <button
+                        class="icon-btn is-danger"
+                        type="button"
+                        :disabled="savingSkill"
+                        :title="t('selfImprove.skill.delete')"
+                        :aria-label="t('selfImprove.skill.delete')"
+                        data-action="delete-skill"
+                        @click.stop="removeSkill(s)"
+                      >
+                        <Trash2 :size="14" />
+                      </button>
+                    </div>
                   </div>
                 </li>
               </ul>
             </div>
           </template>
 
-          <!-- 已删除的技能：和记忆那边同一套规矩——离开列表、带「谁删的」标签，
+          <!-- 回收站里的技能：和记忆那边同一套规矩——离开列表、带「谁删的」标签，
                到期（默认 7 天）才真删，期间的可以恢复。 -->
           <div v-if="deletedSkills.length" class="si-memgroup si-memgroup--deleted" data-deleted-skills>
             <h3 class="si-memgroup__title">
-              {{ t('selfImprove.skill.deletedSection.title') }}
-              <span class="si-memgroup__count">{{ deletedSkills.length }}</span>
               <button
-                class="si-litebtn si-memgroup__clear"
+                class="si-memgroup__toggle"
+                type="button"
+                :aria-expanded="!isCollapsed('skill:deleted')"
+                @click="toggleGroup('skill:deleted')"
+              >
+                <Trash2 :size="12" />
+                {{ t('selfImprove.skill.deletedSection.title') }}
+                <span class="si-memgroup__count">{{ deletedSkills.length }}</span>
+                <ChevronDown
+                  :size="12"
+                  class="si-memgroup__chevron"
+                  :class="{ 'is-collapsed': isCollapsed('skill:deleted') }"
+                />
+              </button>
+              <span class="si-memgroup__rule" aria-hidden="true"></span>
+              <button
+                class="icon-btn is-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
+                :title="t('selfImprove.deleted.clear')"
+                :aria-label="t('selfImprove.deleted.clear')"
                 data-action="clear-deleted-skill"
                 @click="clearDeletedSkillRows"
               >
-                <Trash2 :size="12" /> {{ t('selfImprove.deleted.clear') }}
+                <Trash2 :size="14" />
               </button>
             </h3>
-            <ul class="si-list">
+            <ul v-show="!isCollapsed('skill:deleted')" class="si-list">
               <li
                 v-for="s in deletedSkills"
                 :key="`${s.scope}-${s.projectId}-${s.name}`"
@@ -340,26 +420,24 @@
                 :data-deleted-skill="s.name"
               >
                 <div class="si-card__head is-static">
-                  <span class="si-card__title">
-                    <span class="si-card__skill">{{ s.name }}</span>
-                    <span class="si-card__brief">{{ s.description || '—' }}</span>
-                  </span>
+                  <span class="si-card__skill">{{ s.name }}</span>
                   <span class="si-badge is-warn" :data-deleted-by="s.deletedBy || 'unknown'">
                     {{ t(deletedByKey(s.deletedBy)) }}
                   </span>
                 </div>
-                <div v-if="s.reason" class="si-memory__meta">
-                  <span class="si-memory__reason">{{ s.reason }}</span>
-                </div>
+                <p class="si-card__body">{{ s.description || '—' }}</p>
+                <p v-if="s.reason" class="si-memory__reason">{{ s.reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="si-litebtn"
+                    class="icon-btn"
                     type="button"
                     :disabled="savingSkill"
+                    :title="t('selfImprove.deleted.restore')"
+                    :aria-label="t('selfImprove.deleted.restore')"
                     data-action="restore-skill"
                     @click="restoreSkillRow(s)"
                   >
-                    <RotateCcw :size="13" /> {{ t('selfImprove.deleted.restore') }}
+                    <RotateCcw :size="14" />
                   </button>
                 </div>
               </li>
@@ -409,7 +487,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
   Folder, Globe, LoaderCircle, AlertCircle,
-  Brain, Play, Pencil, Sparkles, RotateCcw,
+  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -470,6 +548,23 @@ const loadError = ref('')
 /** Status could not be read: the panel says so instead of "not enabled". */
 const statusError = ref(false)
 
+/**
+ * 折叠的分组（键是 `tab:scope`，记忆和技能各自记，互不影响）。
+ *
+ * 面板只在内存里记这两个状态，**不落盘**：这是「看列表时的临时整理」，
+ * 不该在下次打开时变成一个静默记住的偏好。默认全部展开——第一次进来
+ * 的人要能看见所有内容，而不是先看到四个折叠起来的标题。
+ */
+const collapsedGroups = ref<Record<string, boolean>>({})
+
+function toggleGroup(key: string): void {
+  collapsedGroups.value = { ...collapsedGroups.value, [key]: !collapsedGroups.value[key] }
+}
+
+function isCollapsed(key: string): boolean {
+  return !!collapsedGroups.value[key]
+}
+
 // The two lists the panel still shows: what is injected (记忆) and what the
 // loop may edit (技能). There is no review queue any more — the learning agent
 // writes as it goes — so there is nothing to list "pending".
@@ -487,7 +582,7 @@ let runTicker: ReturnType<typeof setInterval> | null = null
 const editingMemory = ref('')
 const editDraft = ref('')
 const savingMemory = ref(false)
-/** 正在清空「已删除」区（记忆和技能共用这一个忙碌标记） */
+/** 正在清空回收站（记忆和技能共用这一个忙碌标记） */
 const clearingDeleted = ref(false)
 
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
@@ -552,6 +647,15 @@ function startEditSkill(s: ManagedSkill): void {
   editingSkill.value = s.name
   skillDescDraft.value = s.description
   skillNameDraft.value = s.name
+}
+
+/**
+ * 点整张卡片也能进编辑。正在编辑的那张卡再点一次什么都不做——否则刚敲了
+ * 一半的草稿会被「重新开始编辑」冲掉。
+ */
+function beginEditSkill(s: ManagedSkill): void {
+  if (editingSkill.value === s.name) return
+  startEditSkill(s)
 }
 
 function cancelEditSkill(): void {
@@ -619,7 +723,7 @@ async function restoreSkillRow(s: DeletedSkill): Promise<void> {
   }
 }
 
-/** 清空「已删除」里的全部记忆——不用等保留期，立刻扔掉。 */
+/** 清空回收站里的全部记忆——不用等保留期，立刻扔掉。 */
 async function clearDeletedMemoryRows(): Promise<void> {
   const ok = await dialog.confirm(t('selfImprove.deleted.clearConfirm'), {
     title: t('selfImprove.deleted.clear'),
@@ -640,7 +744,7 @@ async function clearDeletedMemoryRows(): Promise<void> {
   }
 }
 
-/** 清空「已删除」里的全部技能。 */
+/** 清空回收站里的全部技能。 */
 async function clearDeletedSkillRows(): Promise<void> {
   const ok = await dialog.confirm(t('selfImprove.deleted.clearConfirm'), {
     title: t('selfImprove.deleted.clear'),
@@ -795,6 +899,12 @@ function stopTicker(): void {
 function startEditMemory(m: MemoryEntry): void {
   editingMemory.value = m.id
   editDraft.value = m.content
+}
+
+/** 点整张卡片也能进编辑（同 `beginEditSkill`：正在编辑时不再重置草稿）。 */
+function beginEditMemory(m: MemoryEntry): void {
+  if (editingMemory.value === m.id) return
+  startEditMemory(m)
 }
 
 function cancelEditMemory(): void {
@@ -995,51 +1105,6 @@ onBeforeUnmount(stopTicker)
   gap: var(--space-3);
 }
 
-.si-bulkbar,
-.si-applybar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-}
-
-.si-applybar__text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.si-applybar__count {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.si-applybar__hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-check-all {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.si-bulkbar__count {
-  flex: 1;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
 .si-list {
   list-style: none;
   margin: 0;
@@ -1051,9 +1116,20 @@ onBeforeUnmount(stopTicker)
 
 .si-card {
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
   overflow: hidden;
+  transition: border-color var(--duration-base) ease, box-shadow var(--duration-base) ease;
+}
+
+/* The resting card is separated by a hairline border only — a shadow on every
+   row turns a list of 20 into a stack of tiles. Hover is where depth appears,
+   the same recipe TaskListPage's `.task-item` uses. */
+@media (hover: hover) {
+  .si-card:hover {
+    border-color: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
+    box-shadow: var(--shadow-sm);
+  }
 }
 
 .si-card.is-open {
@@ -1072,82 +1148,80 @@ onBeforeUnmount(stopTicker)
 .si-card__head.is-static {
   cursor: default;
   flex-wrap: wrap;
+  padding-bottom: var(--space-2);
 }
 
-.si-card__check,
-.si-card__check-placeholder {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-}
-
-/* Native checkboxes default to the browser's blue, which clashes with every
-   theme accent here. One accent-color declaration covers both the row check
-   and the select-all box. */
-.si-card__check,
-.si-check-all input {
-  accent-color: var(--accent-color);
+/* The whole card is the edit target on the two live lists, so the head must
+   read as clickable again — `.is-static` above dropped the pointer. */
+.si-card--click {
   cursor: pointer;
 }
 
-.si-card__title {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.si-card--click .si-card__head.is-static {
+  cursor: pointer;
 }
 
 .si-card__skill {
+  flex: 1;
+  min-width: 0;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
 }
 
-.si-card__brief {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* The entry's sentence: it was squeezed into the one-line `.si-card__brief`
+   next to the subject, so every memory on screen read as an ellipsis. It is
+   the thing the user came to read — give it the body slot and let it wrap. */
+.si-card__body {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
 }
 
-.si-card__date {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-card__chevron {
-  flex-shrink: 0;
-  color: var(--text-muted);
-  transition: transform var(--duration-base);
-}
-
-.si-card__chevron.is-open {
-  transform: rotate(180deg);
-}
-
-.si-card__detail {
-  padding: 0 var(--space-4) var(--space-4);
-  border-top: 1px solid var(--border-color);
-  padding-top: var(--space-3);
-}
-
+/* 行内操作一律靠右对齐：同一列卡片上，编辑/删除/恢复落在同一条竖线上，
+   不会一张在左一张在右。编辑框里的保存/取消同理——表单按钮靠右是惯例。 */
 .si-card__actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--space-2);
   margin-top: var(--space-3);
-  padding: 0 var(--space-4) var(--space-1);
+  padding: 0 var(--space-4) var(--space-3);
 }
 
-.si-card.is-flat .si-card__actions {
-  padding-bottom: var(--space-3);
+/* Inside the inline editor the box already has its own 8dp inset, so the
+   action row must not indent a second time — the buttons would sit 8dp deeper
+   than the textarea right above them. */
+.si-memory__edit .si-card__actions {
+  padding: 0;
 }
 
-.si-card__inline-btn {
+/* Footer row: the meta text on the left, the row's icon actions flush right on
+   the same line. The meta used to sit above a second full-width button row,
+   which is what made every card read as three stacked bands. */
+.si-card__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.si-card__foot .si-memory__meta {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.si-card__foot .si-card__actions {
+  margin-top: 0;
+  margin-left: auto;
+  padding: 0;
+  gap: var(--space-1);
   flex-shrink: 0;
+  flex-wrap: nowrap;
 }
 
 /* ── 轻量按钮 ───────────────────────────────────────────────
@@ -1198,43 +1272,12 @@ onBeforeUnmount(stopTicker)
 }
 
 .si-litebtn:active {
-  transform: scale(0.97);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
 .si-litebtn:disabled {
   opacity: var(--opacity-muted);
   cursor: not-allowed;
-}
-
-/* ── Detail rows ─────────────────────────────────────────── */
-.si-detail {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-2) var(--space-4);
-  margin: 0;
-  font-size: var(--font-size-sm);
-}
-
-.si-detail dt {
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.si-detail dd {
-  margin: 0;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.si-detail__evidence {
-  color: var(--text-secondary);
-}
-
-.si-detail__note {
-  margin: var(--space-3) 0 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
 }
 
 /* ── Badges ──────────────────────────────────────────────── */
@@ -1252,32 +1295,18 @@ onBeforeUnmount(stopTicker)
   white-space: nowrap;
 }
 
-.si-badge.is-ok {
-  background: color-mix(in srgb, var(--color-green) 14%, transparent);
-  color: var(--color-green);
-}
-
 .si-badge.is-warn {
   background: color-mix(in srgb, var(--color-yellow) 16%, transparent);
   color: var(--color-yellow);
 }
 
-.si-badge.is-current {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
-}
-
-.si-error-line {
-  margin-top: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-red);
-  padding: 0 var(--space-4);
-}
-
-.si-reason {
-  padding: 0 var(--space-4) var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
+/* 徽标：类型（偏好 / 事实 / 环境）。它和「久未确认」原来长得一模一样（都是
+   中性灰药丸），两种含义在屏幕上分不出来。给它一层主题色淡底做区分，但
+   **文字仍用中性色**——15 套主题里主题色作正文色对比度不足 4.5:1，徽标
+   里的字也要能读。 */
+.si-badge--action {
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  color: var(--text-secondary);
 }
 
 .si-note {
@@ -1299,47 +1328,6 @@ onBeforeUnmount(stopTicker)
 
 @keyframes si-spin {
   to { transform: rotate(360deg); }
-}
-
-.si-failed {
-  margin-top: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--color-red) 45%, transparent);
-  background: color-mix(in srgb, var(--color-red) 8%, transparent);
-}
-
-.si-failed__title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-red);
-  margin-bottom: var(--space-2);
-}
-
-.si-failed__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-}
-
-.si-failed__list > li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.si-failed__skill {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-medium);
-}
-
-.si-failed__error {
-  color: var(--color-red);
-  overflow-wrap: anywhere;
 }
 
 /* ── Manual run ──────────────────────────────────────────── */
@@ -1396,130 +1384,24 @@ onBeforeUnmount(stopTicker)
   color: var(--color-red);
 }
 
-/* ── Type filter ─────────────────────────────────────────── */
-.si-typefilter {
-  align-self: flex-start;
-  width: auto;
-}
-
-/* ── Replacement (旧 → 新) ───────────────────────────────── */
-.si-replace {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-bottom: var(--space-3);
-}
-
-.si-replace__row {
-  display: flex;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-sm);
-}
-
-.si-replace__row.is-old {
-  background: var(--diff-del-bg);
-  box-shadow: inset 3px 0 0 var(--diff-del-accent);
-  color: var(--text-secondary);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
-}
-
-.si-replace__row.is-new {
-  background: var(--diff-add-bg);
-  box-shadow: inset 3px 0 0 var(--diff-add-accent);
-  color: var(--text-primary);
-}
-
-.si-replace__tag {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-replace__text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.si-replace__arrow {
-  padding-left: var(--space-3);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-/* ── Evidence ────────────────────────────────────────────── */
-.si-evidence {
-  margin-top: var(--space-3);
-  font-size: var(--font-size-sm);
-}
-
-.si-evidence__summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-}
-
-.si-evidence__quote {
-  margin: var(--space-2) 0 0;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-color);
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.si-evidence__sources {
-  list-style: none;
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.si-evidence__source {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.si-evidence__source .si-evidence__quote {
-  margin: 0;
-  border-left: none;
-  padding-left: 0;
-}
-
-.si-linkbtn {
-  border: none;
-  background: none;
-  padding: 0;
-  font-size: var(--font-size-xs);
-  color: var(--accent-color);
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 /* ── Memory tab ──────────────────────────────────────────── */
+/* The count line under the tabs is text, not another card: a boxed strip on
+   top of a card list stacked two surfaces of the same weight. Inline text is
+   quieter and leaves the cards as the only surface in the section. */
 .si-membar {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
+  padding: var(--space-1) var(--space-1) 0;
 }
 
 .si-membar__text {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
 .si-membar__count {
@@ -1533,18 +1415,7 @@ onBeforeUnmount(stopTicker)
   color: var(--text-muted);
 }
 
-.si-membar__btn {
-  flex-shrink: 0;
-}
-
 /* ── 技能卡 ──────────────────────────────────────────────── */
-.si-skill__meta {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
 /* 编辑区里的两行（简介 / 名字）：标签在上、输入在下，和记忆那边「改一句话」
    的一行文本框同一个位置、同一副样子。 */
 .si-skill__edit-row {
@@ -1575,6 +1446,10 @@ onBeforeUnmount(stopTicker)
   border-color: var(--accent-color);
 }
 
+/* 分组标题：一个可折叠的按钮 + 一条把标题和下面列表连起来的发丝线。
+   之前它只有 11px 灰字，一屏十几张卡时看不出「这一组从哪开始、到哪结束」。
+   线用 `flex: 1` 吃掉剩余宽度，所以它自动跟着标题长度伸缩，也自动在窄屏
+   换行时落到标题后面而不是顶在文字上。 */
 .si-memgroup__title {
   display: flex;
   flex-wrap: wrap;
@@ -1586,12 +1461,51 @@ onBeforeUnmount(stopTicker)
   color: var(--text-muted);
 }
 
+.si-memgroup__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: calc(24 * var(--dp));
+  padding: 0 var(--space-2);
+  margin-left: calc(var(--space-2) * -1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
+}
+
+.si-memgroup__toggle:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
+}
+
+.si-memgroup__toggle:focus-visible {
+  outline: calc(2 * var(--dp)) solid var(--accent-color);
+  outline-offset: calc(1 * var(--dp));
+}
+
+.si-memgroup__chevron {
+  flex-shrink: 0;
+  transition: transform var(--duration-base) ease;
+}
+
+.si-memgroup__chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.si-memgroup__rule {
+  flex: 1;
+  min-width: var(--space-4);
+  height: 1px;
+  background: var(--border-color);
+}
+
 /* 清空按钮：跟标题同一行，贴着右边放 */
 .si-memgroup__clear {
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .si-memgroup__count {
@@ -1607,6 +1521,18 @@ onBeforeUnmount(stopTicker)
   padding: 0 var(--space-4);
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+
+/* Why an entry was deleted: a short explanatory line under the body, in the
+   muted tone (not a badge — it is a sentence, and a sentence in a pill reads as
+   a status). */
+.si-memory__reason {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: var(--line-height-snug);
+  overflow-wrap: anywhere;
 }
 
 .si-memory__edit {
@@ -1629,14 +1555,6 @@ onBeforeUnmount(stopTicker)
 .si-memory__input:focus {
   outline: none;
   border-color: var(--accent-color);
-}
-
-.si-version__loading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
 }
 
 </style>

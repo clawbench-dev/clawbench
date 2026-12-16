@@ -213,7 +213,7 @@ export async function deleteSkill(name: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`))
 }
 
-/** Deleted skills still inside their retention window (the 已删除 section). */
+/** Deleted skills still inside their retention window (the 回收站 section). */
 export async function fetchDeletedSkills(): Promise<DeletedSkill[]> {
   const data = await apiGet<{ items?: DeletedSkill[] }>(withProject('/api/self-improve/deleted-skills'))
   return Array.isArray(data.items) ? data.items : []
@@ -225,7 +225,7 @@ export async function restoreDeletedSkill(name: string): Promise<void> {
 }
 
 /**
- * Empty the 已删除 skill section: every deleted skill is thrown away at once,
+ * Empty the 回收站 skill section: every deleted skill is thrown away at once,
  * without waiting for the retention window.
  */
 export async function clearDeletedSkills(): Promise<void> {
@@ -275,7 +275,7 @@ export async function restoreMemory(id: string): Promise<void> {
 }
 
 /**
- * Empty the 已删除 memory section: every deleted entry is thrown away at once,
+ * Empty the 回收站 memory section: every deleted entry is thrown away at once,
  * without waiting for the retention window.
  */
 export async function clearDeletedMemory(): Promise<void> {

@@ -211,7 +211,7 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-memory-id="m3"]').exists()).toBe(false)
   })
 
-  it('已删除的记忆进「已删除」区，带「谁删的」标签和原因', async () => {
+  it('已删除的记忆进回收站，带「谁删的」标签和原因', async () => {
     // A deletion is a deletion: the user's own click and the review agent's
     // both land here, labelled with who did it. AI deletions also carry the
     // reason. Neither is injected any more.
@@ -292,7 +292,7 @@ describe('SelfImprovePanel', () => {
     expect(clearDeletedSkills).toHaveBeenCalled()
   })
 
-  it('已删除的技能也进「已删除」区，可以恢复', async () => {
+  it('已删除的技能也进回收站，可以恢复', async () => {
     deletedSkills.value = [{
       name: 'old-skill', scope: 'project', projectId: 1,
       deletedAt: '2026-12-18T00:00:00Z', deletedBy: 'user', description: '旧做法',
@@ -694,12 +694,134 @@ describe('SelfImprovePanel · 审查回归', () => {
     w.unmount()
   })
 
-  it('「已删除」标题在窄屏可换行（si-memgroup__title 允许折行）', async () => {
+  it('回收站标题在窄屏可换行（si-memgroup__title 允许折行）', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
     const rule = src.slice(src.indexOf('.si-memgroup__title {'), src.indexOf('}', src.indexOf('.si-memgroup__title {')))
     expect(rule).toContain('flex-wrap: wrap')
+  })
+
+  it('点整张记忆卡片进入编辑，正在编辑时再点不冲掉草稿', async () => {
+    memories.value = [mem({ id: 'm1', content: '旧的一句话' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    // Clicking the card body (not the pencil) opens the inline editor.
+    await w.find('[data-memory-id="m1"] .si-card__body').trigger('click')
+    await flushPromises()
+    const input = w.find('[data-memory-edit-input]')
+    expect(input.exists()).toBe(true)
+    await input.setValue('改了一半')
+
+    // Clicking the same card again must keep the draft — re-entering the edit
+    // would reset it to the stored sentence.
+    await w.find('[data-memory-id="m1"]').trigger('click')
+    await flushPromises()
+    expect((w.find('[data-memory-edit-input]').element as HTMLTextAreaElement).value).toBe('改了一半')
+  })
+
+  it('点整张技能卡片进入编辑', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    await w.find('[data-skill="clawbench-dev"] .si-card__body').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-skill-desc-input]').exists()).toBe(true)
+  })
+
+  it('点分组标题折叠 / 展开该组的列表', async () => {
+    memories.value = [mem({ id: 'm1' }), mem({ id: 'g1', scope: 'global', project_id: 0, subject: '沟通偏好' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    const globalGroup = w.find('[data-memory-scope="global"]')
+    const toggle = globalGroup.find('.si-memgroup__toggle')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(globalGroup.find('ul').attributes('style') ?? '').not.toContain('display: none')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(globalGroup.find('ul').attributes('style')).toContain('display: none')
+    // The other group is untouched: collapsing one scope is not a global toggle.
+    expect(w.find('[data-memory-scope="project"] ul').attributes('style') ?? '').not.toContain('display: none')
+
+    await toggle.trigger('click')
+    expect(globalGroup.find('ul').attributes('style') ?? '').not.toContain('display: none')
+  })
+})
+
+// ── 视觉契约 ─────────────────────────────────────────────────────────────────
+//
+// The panel's cards used to be three stacked bands (subject / meta / a row of
+// two text buttons), which is why the list read as flat strips. The row's
+// actions are now the shared 24dp icon buttons (`.icon-btn`), the destructive
+// one wearing the shared danger variant, and the card's sentence gets a body
+// slot of its own. jsdom has no CSS engine, so the shape is pinned by reading
+// the source.
+describe('SelfImprovePanel · 视觉契约', () => {
+  async function panelSource(): Promise<string> {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    return readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
+  }
+
+  it('每张卡片上的编辑 / 删除是纯图标按钮，且删除用共享的危险色', async () => {
+    const src = await panelSource()
+    // Both actions appear twice (memory tab + skill tab), and each of them
+    // must be an icon button without visible text. Delete wears the shared
+    // `.is-danger` recipe (red at rest — on a touch screen there is no hover
+    // to reveal it), not a local colour of its own.
+    expect(src.match(/class="icon-btn"\s*[^>]*data-action="edit-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // No visible label left on them: the icon is the only thing in the button.
+    expect(src).not.toMatch(/Pencil[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.edit'\)/)
+    expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.delete'\)/)
+    // Icon-only buttons still have to name themselves for hover and for
+    // screen readers — the title is the only explanation left.
+    expect(src).toMatch(/:title="t\('selfImprove\.memory\.edit'\)"/)
+    expect(src).toMatch(/:aria-label="t\('selfImprove\.memory\.delete'\)"/)
+  })
+
+  it('卡片正文有自己的槽位，整句不再被压成一行省略号', async () => {
+    const src = await panelSource()
+    expect(src).toContain('class="si-card__body"')
+    // The old one-line slot is gone — it is what made every entry unreadable.
+    expect(src).not.toContain('class="si-card__brief"')
+  })
+
+  it('计数条不再是又一块卡片（去掉底色与描边）', async () => {
+    const src = await panelSource()
+    const at = src.indexOf('.si-membar {')
+    expect(at).toBeGreaterThan(-1)
+    const rule = src.slice(at, src.indexOf('}', at))
+    expect(rule).not.toMatch(/background:/)
+    expect(rule).not.toMatch(/border:/)
+  })
+
+  it('回收站：恢复与清空也是纯图标按钮，清空用共享危险色', async () => {
+    const src = await panelSource()
+    // Restore is an icon button with no visible label on both deleted lists.
+    expect(src.match(/class="icon-btn"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // Clearing the whole deleted block is destructive: same shared red recipe.
+    expect(src.match(/class="icon-btn is-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
+    expect(src).not.toMatch(/RotateCcw[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.restore'\)/)
+    expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.clear'\)/)
+  })
+
+  it('分组标题可折叠，并带一条把组头与列表分开的发丝线', async () => {
+    const src = await panelSource()
+    // Every group header (memory/skill scopes + both deleted sections) toggles.
+    expect(src.match(/class="si-memgroup__toggle"/g) ?? []).toHaveLength(4)
+    expect(src.match(/class="si-memgroup__rule"/g) ?? []).toHaveLength(4)
+    // aria-expanded must reflect the state — a collapsed group that still says
+    // "expanded" is a silent lie to a screen reader.
+    expect(src.match(/:aria-expanded="!isCollapsed\(/g) ?? []).toHaveLength(4)
+    // The list itself has to disappear with the toggle, not just the arrow.
+    expect(src.match(/v-show="!isCollapsed\(/g) ?? []).toHaveLength(4)
   })
 
   it('页头标题用共享的标题字号，不是继承来的正文 15px', async () => {
@@ -716,5 +838,20 @@ describe('SelfImprovePanel · 审查回归', () => {
     expect(rule).toMatch(/font-size:\s*var\(--font-size-md\)/)
     expect(rule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
     expect(rule).not.toMatch(/--font-size-xl|--font-size-2xl/)
+  })
+
+  it('整张卡片可点进编辑，但正在编辑的那张不重置草稿', async () => {
+    const src = await panelSource()
+    expect(src).toMatch(/class="si-card si-card--click si-memory"/)
+    expect(src).toMatch(/class="si-card si-card--click si-skill"/)
+    // The guard lives in the handler so a second click on the card being
+    // edited cannot wipe half-typed text.
+    expect(src).toMatch(/function beginEditMemory\(m: MemoryEntry\): void \{\s*\n\s*if \(editingMemory\.value === m\.id\) return/)
+    expect(src).toMatch(/function beginEditSkill\(s: ManagedSkill\): void \{\s*\n\s*if \(editingSkill\.value === s\.name\) return/)
+    // The icon buttons and the editor must stop the click from bubbling back
+    // into the card (otherwise "delete" would open the editor instead).
+    for (const action of ['edit-memory', 'delete-memory', 'edit-skill', 'delete-skill']) {
+      expect(src).toMatch(new RegExp(`data-action="${action}"\\s*\\n\\s*@click\\.stop=`))
+    }
   })
 })

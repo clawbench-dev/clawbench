@@ -119,7 +119,7 @@ export interface ManagedSkill {
   description: string
 }
 
-/** 已经被删除、还在保留期里的技能（对应记忆那边的「已删除」）。 */
+/** 已经被删除、还在保留期里的技能（对应记忆那边的「回收站」）。 */
 export interface DeletedSkill {
   name: string
   scope: SuggestionScope

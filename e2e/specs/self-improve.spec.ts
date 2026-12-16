@@ -4,15 +4,15 @@ import { tmpdir } from 'os'
 import { test, expect } from '../fixtures/auth.fixture'
 
 /**
- * 自我提升：记忆 / 技能两个页签（已删除区、恢复、清空），以及设置页入口。
+ * 自我提升：记忆 / 技能两个页签（回收站、恢复、清空），以及设置页入口。
  *
  * NOTE: the panel was reworked (the review queue — pending / agreed / rejected
  * tabs — is gone; the learner writes as it goes, leaving only 记忆 and 技能).
  * This spec was trimmed to the parts that are still true instead of being
  * rewritten blind: it does NOT cover the edit / delete / restore flows yet.
  * Re-extend it against the new panel before adding new cases:
- *   - 记忆：全局/本项目分组 + 改一句话 + 删除→已删除→恢复 + 清空
- *   - 技能：分组 + 改简介/改名 + 删除→已删除→恢复 + 清空
+ *   - 记忆：全局/本项目分组 + 改一句话 + 删除→回收站→恢复 + 清空
+ *   - 技能：分组 + 改简介/改名 + 删除→回收站→恢复 + 清空
  *   - 页脚「现在处理一遍」禁用态；聊天框「总结经验」按钮
  *
  * The spec seeds the SERVER's data directory (read from the global-setup state

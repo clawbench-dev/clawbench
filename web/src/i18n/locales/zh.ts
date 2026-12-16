@@ -2162,7 +2162,7 @@ export default {
       restored: '已恢复',
       restore: '恢复',
       clear: '清空',
-      clearConfirm: '清空「已删除」里的全部条目？不用等保留期，立刻扔掉，之后没法恢复。',
+      clearConfirm: '清空回收站里的全部条目？不用等保留期，立刻扔掉，之后没法恢复。',
       cleared: '已清空',
     },
     // 聊天 ActionBar 的「总结经验」失败时按服务端 msgKey 取文案——服务端那句
@@ -2194,7 +2194,7 @@ export default {
       emptyHint: '整理归档会话后，值得留下的偏好、事实和环境情况会出现在这里，确认后生效。',
       edit: '改一句话',
       delete: '删除',
-      deleteConfirm: '删除「{subject}」这条记忆？它不会再带进对话，会进「已删除」，保留期内可以恢复，到期后彻底删除。',
+      deleteConfirm: '删除「{subject}」这条记忆？它不会再带进对话，会进回收站，保留期内可以恢复，到期后彻底删除。',
       saved: '已保存',
       deleted: '已删除',
       confirmed: '确认过 {n} 次',
@@ -2205,7 +2205,7 @@ export default {
       injectNote: '采纳并应用后，这句话会直接进入后续对话的系统提示词。',
       privacy: '记忆会随提示词发给模型提供商；写入前服务端会丢弃含密钥、密码、私钥等敏感模式的内容。',
       deletedSection: {
-        title: '已删除',
+        title: '回收站',
       },
       kind: {
         preference: '偏好',
@@ -2227,7 +2227,7 @@ export default {
       empty: '还没有托管技能',
       emptyHint: '建议被应用后，会在这里出现它维护的技能。',
       deletedSection: {
-        title: '已删除',
+        title: '回收站',
       },
       edit: '改一下',
       editDescLabel: '简介（模型靠它决定什么时候用这个技能）',
@@ -4130,7 +4130,7 @@ export default {
       selfImproveMemoryInjectLimit: '每个作用域的注入上限（字）',
       selfImproveMemoryInjectLimitDesc: '全局和本项目各算各的。这两个上限每一轮都要发，超了从最弱的整条丢，不截半句。',
       selfImproveMemoryMaxEntries: '每个作用域最多存几条',
-      selfImproveMemoryMaxEntriesDesc: '满了会拒绝新增，并点名最弱的一条；先删掉一条再应用。删掉的先进「已删除」区，到期前能恢复。',
+      selfImproveMemoryMaxEntriesDesc: '满了会拒绝新增，并点名最弱的一条；先删掉一条再应用。删掉的先进回收站，到期前能恢复。',
       selfImproveRetentionSection: '保留',
       selfImproveRejectedKeep: '已拒绝的建议最多留几条',
       selfImproveRejectedKeepDesc: '按条数，不按时间。超出时挤掉最旧的。',

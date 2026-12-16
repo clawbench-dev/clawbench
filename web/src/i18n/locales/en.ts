@@ -2141,7 +2141,7 @@ export default {
       restored: 'Restored',
       restore: 'Restore',
       clear: 'Clear',
-      clearConfirm: 'Clear everything in the Deleted section? This does not wait for the retention window — it is gone for good.',
+      clearConfirm: 'Clear everything in the trash? This does not wait for the retention window — it is gone for good.',
       cleared: 'Cleared',
     },
     // The chat Action Bar's 「总结经验」 maps the server's msgKey to its own
@@ -2173,7 +2173,7 @@ export default {
       emptyHint: 'After archived sessions are reviewed, preferences, facts and environment details worth keeping show up here once confirmed.',
       edit: 'Edit',
       delete: 'Delete',
-      deleteConfirm: 'Delete the memory "{subject}"? It stops riding along in conversations and moves to Deleted — restorable during the retention window, permanently removed once it expires.',
+      deleteConfirm: 'Delete the memory "{subject}"? It stops riding along in conversations and moves to the trash — restorable during the retention window, permanently removed once it expires.',
       saved: 'Saved',
       deleted: 'Deleted',
       confirmed: 'Confirmed {n}×',
@@ -2184,7 +2184,7 @@ export default {
       injectNote: 'Once accepted and applied, this sentence goes straight into the system prompt of later conversations.',
       privacy: 'Memories are sent to the model provider with the prompt; content matching secrets (API keys, passwords, private keys) is dropped by the server before it is stored.',
       deletedSection: {
-        title: 'Deleted',
+        title: 'Trash',
       },
       kind: {
         preference: 'Preference',
@@ -2206,7 +2206,7 @@ export default {
       empty: 'No managed skills yet',
       emptyHint: 'Skills maintained by self-improvement appear here once a suggestion is applied.',
       deletedSection: {
-        title: 'Deleted',
+        title: 'Trash',
       },
       edit: 'Edit',
       editDescLabel: 'Description (what the model uses to decide when to pick this skill)',
@@ -4121,7 +4121,7 @@ export default {
       selfImproveMemoryInjectLimit: 'Injection limit per scope (characters)',
       selfImproveMemoryInjectLimitDesc: 'Global and this project are counted separately. Both blocks are sent on every turn; past the limit the weakest whole entries are dropped, never half a sentence.',
       selfImproveMemoryMaxEntries: 'Max entries per scope',
-      selfImproveMemoryMaxEntriesDesc: 'At the cap new entries are refused and the weakest one is named; delete one first, then apply. Deleted entries go to the 已删除 section and can be restored until the retention window ends.',
+      selfImproveMemoryMaxEntriesDesc: 'At the cap new entries are refused and the weakest one is named; delete one first, then apply. Deleted entries go to the trash and can be restored until the retention window ends.',
       selfImproveRetentionSection: 'Retention',
       selfImproveRejectedKeep: 'Max dismissed suggestions kept',
       selfImproveRejectedKeepDesc: 'By count, not by age. Oldest are dropped past the limit.',
