@@ -305,4 +305,3 @@ func TestCriticalSendTimeout_FitsNotificationQueueBudget(t *testing.T) {
 	assert.Less(t, worstCaseEvents, notificationQueueSafetyBudget,
 		"criticalSendTimeout is long enough that a burst could overflow the SDK notification queue and kill the connection")
 }
-
