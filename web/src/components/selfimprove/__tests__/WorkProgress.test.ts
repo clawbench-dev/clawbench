@@ -21,17 +21,35 @@ describe('WorkProgress', () => {
     expect(w.find('.si-progress__fill').attributes('style')).toContain('width: 60%')
   })
 
-  it('跑着的那一轮盖过整体进度：文字换「正在整理 done / total」，条走这一轮', () => {
+  it('跑着时总量不变（分母仍是数据库总量），本轮进度只作补充行', () => {
     const w = mountProgress({
-      pending: 8,
-      improved: 12,
+      // `improved` 是服务端现查的，已含这一轮做完的 3 个：15 = 12 旧 + 3 新。
+      pending: 5,
+      improved: 15,
       countsKnown: true,
       progress: { total: 12, done: 3 },
     })
-    expect(w.text()).toContain('正在整理 3 / 12')
-    expect(w.find('.si-progress__fill').attributes('style')).toContain('width: 25%')
-    // 「还剩多少」那一行照旧在：跑着的时候用户更想知道还剩多少。
-    expect(w.text()).toContain('还有 8 个会话待整理')
+    // 主数字是「数据库总量」的账，不是这一轮的 3 / 12：刷新前后不跳。
+    expect(w.text()).toContain('正在整理…')
+    expect(w.text()).toContain('已整理 15 / 20')
+    // 这一轮做了多少放在下面那行；「还剩多少」也还在。
+    expect(w.text()).toContain('本轮 3 / 12')
+    expect(w.text()).toContain('还有 5 个会话待整理')
+    // 15 / 20 = 75% —— 分子就是 improved，**不能**再加 pass.done（那会算两遍）。
+    expect(w.find('.si-progress__fill').attributes('style')).toContain('width: 75%')
+  })
+
+  it('分子只认 improved，不把本轮 done 再加一遍（防回归）', () => {
+    const w = mountProgress({
+      pending: 0,
+      improved: 20,
+      countsKnown: true,
+      // 服务端已把这一轮的 5 个算进 improved=20 里了：再加一次会得到 25 / 20。
+      progress: { total: 5, done: 5 },
+    })
+    expect(w.text()).toContain('已整理 20 / 20')
+    expect(w.text()).not.toContain('25 / 20')
+    expect(w.find('.si-progress__fill').attributes('style')).toContain('width: 100%')
   })
 
   it('都整理完了说「全部整理完了」，不显示一个空荡荡的 0', () => {

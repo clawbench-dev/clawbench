@@ -422,6 +422,31 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 	return removed, nil
 }
 
+// PurgeDeletedSkill throws away ONE deleted skill (its directory plus the
+// sidecar metadata), right now, without waiting for the retention window — the
+// per-card 删除 button in the trash.
+//
+// Like ClearDeletedSkills it removes the directory and the .json sidecar; the
+// difference is scope: only the named skill of the given scope goes.
+func PurgeDeletedSkill(scope Scope, projectID int64, name string) error {
+	if !managedSkillNameRE.MatchString(name) {
+		return ErrSkillNotFound
+	}
+	dir := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", scope, projectID), name)
+	if _, err := os.Stat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return ErrSkillNotFound
+		}
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("删除技能失败：%w", err)
+	}
+	_ = os.Remove(dir + ".json")
+	skill.Global().Invalidate()
+	return nil
+}
+
 // ClearDeletedSkills throws away every deleted skill, right now, without waiting
 // for the retention window — the 清空 button's backend on the skill tab.
 //

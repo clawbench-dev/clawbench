@@ -26,9 +26,13 @@ import {
   deleteMemory,
   fetchMemories,
   fetchStatusStrict,
+  moveMemoryScope,
+  purgeDeletedMemory,
+  purgeDeletedSkill,
   runNow,
   running,
   setSelfImproveProjectRoot,
+  stopRun,
   summarizeSession,
   updateMemory,
   useSelfImprove,
@@ -280,5 +284,135 @@ describe('summarizeSession', () => {
     await expect(summarizeSession('sess-1')).rejects.toThrow()
 
     expect(dataRevision('selfimprove')).toBe(before)
+  })
+})
+
+
+describe('runNow · 本次量级（limit）', () => {
+  it('传了 limit 就带进请求体；不传就不带', async () => {
+    apiPost.mockResolvedValue({ started: true })
+    apiGet.mockResolvedValue(statusBody({
+      lastRun: { status: 'ok', suggestions: 1, applied: 0, at: '2026-12-20T03:00:00Z' },
+    }))
+    const p = runNow(50)
+    await advanceRun()
+    await p
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/self-improve/run',
+      expect.objectContaining({ limit: 50 }),
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    )
+  })
+
+  it('不传 limit 时请求体里没有 limit 字段', async () => {
+    apiPost.mockResolvedValue({ started: true })
+    apiGet.mockResolvedValue(statusBody({
+      lastRun: { status: 'ok', suggestions: 1, applied: 0, at: '2026-12-20T03:00:00Z' },
+    }))
+    const p = runNow()
+    await advanceRun()
+    await p
+    const body = apiPost.mock.calls[0][1] as Record<string, unknown>
+    expect('limit' in body).toBe(false)
+  })
+})
+
+describe('stopRun', () => {
+  it('POST /api/self-improve/run/stop，返回服务端的 stopped', async () => {
+    apiPost.mockResolvedValue({ stopped: true })
+    const r = await stopRun()
+    expect(apiPost).toHaveBeenCalledWith('/api/self-improve/run/stop', {})
+    expect(r.stopped).toBe(true)
+  })
+
+  it('没停到东西也正常返回（stopped=false）', async () => {
+    apiPost.mockResolvedValue({ stopped: false })
+    const r = await stopRun()
+    expect(r.stopped).toBe(false)
+  })
+})
+
+describe('moveMemoryScope', () => {
+  it('作用域放在 query 里，body 只有 scope', async () => {
+    setSelfImproveProjectRoot('/p')
+    apiPost.mockResolvedValue({ id: 'm1', scope: 'global' })
+    await moveMemoryScope('m1', 'global')
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/self-improve/memory/m1/scope?project_path=%2Fp',
+      { scope: 'global' },
+    )
+  })
+})
+
+describe('status 合并 · lastRun 不跨轮残留', () => {
+  it('上一轮 stopped=true，下一轮正常跑完 ⇒ stopped 必须消失', async () => {
+    apiGet.mockResolvedValueOnce(statusBody({
+      lastRun: { status: 'ok', suggestions: 2, applied: 0, sessions: 4, stopped: true, at: '2026-12-20T03:00:00Z' },
+    }))
+    await fetchStatusStrict()
+    expect(useSelfImprove().status.value.lastRun.stopped).toBe(true)
+
+    // 服务端下一轮正常结束：stopped 是 omitempty，响应里根本没有这个键。
+    apiGet.mockResolvedValueOnce(statusBody({
+      lastRun: { status: 'ok', suggestions: 1, applied: 0, sessions: 6, at: '2026-12-21T03:00:00Z' },
+    }))
+    await fetchStatusStrict()
+    const run = useSelfImprove().status.value.lastRun
+    expect(run.stopped).toBeUndefined()
+    expect(run.sessions).toBe(6)
+    expect(run.suggestions).toBe(1)
+  })
+})
+
+describe('status 合并 · 轮次结束后 progress 必须消失', () => {
+  it('跑着时有 progress，下一轮空闲的响应没有这个字段 ⇒ 清成 null', async () => {
+    apiGet.mockResolvedValueOnce(statusBody({
+      running: true,
+      progress: { total: 20, done: 17, startedAt: '2026-12-16T22:43:14+08:00' },
+    }))
+    await fetchStatusStrict()
+    expect(useSelfImprove().status.value.progress).toEqual(
+      expect.objectContaining({ total: 20, done: 17 }),
+    )
+
+    // 服务端那一轮结束了：progress 是 omitempty，响应里根本没有这个键。
+    apiGet.mockResolvedValueOnce(statusBody({ running: false }))
+    await fetchStatusStrict()
+    // 不清掉的话面板会一直停在「正在整理… 本轮 17 / 20」。
+    expect(useSelfImprove().status.value.progress).toBeNull()
+    expect(useSelfImprove().status.value.running).toBe(false)
+  })
+
+  it('空闲时的响应把 canStop 也带回来（false 是有效答案，不能被省略成 undefined）', async () => {
+    apiGet.mockResolvedValueOnce(statusBody({ running: true, canStop: true }))
+    await fetchStatusStrict()
+    expect(useSelfImprove().status.value.canStop).toBe(true)
+
+    apiGet.mockResolvedValueOnce(statusBody({ running: true, canStop: false }))
+    await fetchStatusStrict()
+    expect(useSelfImprove().status.value.canStop).toBe(false)
+  })
+})
+
+
+describe('回收站单条彻底删除', () => {
+  it('purgeDeletedMemory 走 POST .../purge，作用域在 query 里', async () => {
+    setSelfImproveProjectRoot('/p')
+    apiPost.mockResolvedValue({ ok: true })
+    await purgeDeletedMemory('m1')
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/self-improve/memory/m1/purge?project_path=%2Fp',
+      {},
+    )
+  })
+
+  it('purgeDeletedSkill 走 POST .../purge', async () => {
+    setSelfImproveProjectRoot('/p')
+    apiPost.mockResolvedValue({ ok: true })
+    await purgeDeletedSkill('old-skill')
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/self-improve/deleted-skills/old-skill/purge?project_path=%2Fp',
+      {},
+    )
   })
 })

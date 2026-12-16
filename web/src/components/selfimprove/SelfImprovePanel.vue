@@ -88,6 +88,7 @@
           <div class="si-membar">
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
+              <span class="si-membar__split">{{ memorySplit }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
             </div>
           </div>
@@ -175,6 +176,19 @@
                     </div>
                     <div class="si-card__actions">
                       <button
+                        class="si-litebtn si-litebtn--scope"
+                        type="button"
+                        :disabled="savingMemory"
+                        :title="m.scope === 'global' ? t('selfImprove.memory.demoteHint') : t('selfImprove.memory.promoteHint')"
+                        :aria-label="m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote')"
+                        data-action="move-memory-scope"
+                        :data-target-scope="m.scope === 'global' ? 'project' : 'global'"
+                        @click.stop="toggleMemoryScope(m)"
+                      >
+                        <component :is="m.scope === 'global' ? Folder : Globe" :size="13" />
+                        {{ m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote') }}
+                      </button>
+                      <button
                         class="icon-btn"
                         type="button"
                         :disabled="savingMemory"
@@ -204,9 +218,10 @@
           </template>
 
           <!-- 回收站：离开生效的那批记忆，不管是自己删的还是 AI 查出来删的，
-               都摆在这里，带一个标签说是谁删的。到期（默认 7 天）才会真删。 -->
-          <div v-if="deletedMemories.length" class="si-memgroup si-memgroup--deleted" data-deleted-memories>
-            <h3 class="si-memgroup__title">
+               都摆在这里，带一个标签说是谁删的。到期（默认 7 天）才会真删。
+               样式上和生效中的卡片明显区分：虚线框、斜纹底、删除线、整体压暗。 -->
+          <div v-if="deletedMemories.length" class="si-trash" data-deleted-memories>
+            <h3 class="si-trash__title">
               <button
                 class="si-memgroup__toggle"
                 type="button"
@@ -239,7 +254,7 @@
               <li
                 v-for="m in deletedMemories"
                 :key="m.id"
-                class="si-card si-memory"
+                class="si-card si-card--trash si-memory"
                 :data-deleted-id="m.id"
               >
                 <div class="si-card__head is-static">
@@ -262,6 +277,17 @@
                     @click="restoreMemoryRow(m)"
                   >
                     <RotateCcw :size="14" />
+                  </button>
+                  <button
+                    class="icon-btn is-danger"
+                    type="button"
+                    :disabled="savingMemory"
+                    :title="t('selfImprove.deleted.purge')"
+                    :aria-label="t('selfImprove.deleted.purge')"
+                    data-action="purge-memory"
+                    @click="purgeMemoryRow(m)"
+                  >
+                    <Trash2 :size="14" />
                   </button>
                 </div>
               </li>
@@ -391,9 +417,9 @@
           </template>
 
           <!-- 回收站里的技能：和记忆那边同一套规矩——离开列表、带「谁删的」标签，
-               到期（默认 7 天）才真删，期间的可以恢复。 -->
-          <div v-if="deletedSkills.length" class="si-memgroup si-memgroup--deleted" data-deleted-skills>
-            <h3 class="si-memgroup__title">
+               到期（默认 7 天）才真删，期间的可以恢复。样式也和生效中的区分。 -->
+          <div v-if="deletedSkills.length" class="si-trash" data-deleted-skills>
+            <h3 class="si-trash__title">
               <button
                 class="si-memgroup__toggle"
                 type="button"
@@ -426,7 +452,7 @@
               <li
                 v-for="s in deletedSkills"
                 :key="`${s.scope}-${s.projectId}-${s.name}`"
-                class="si-card si-skill"
+                class="si-card si-card--trash si-skill"
                 :data-deleted-skill="s.name"
               >
                 <div class="si-card__head is-static">
@@ -449,6 +475,17 @@
                   >
                     <RotateCcw :size="14" />
                   </button>
+                  <button
+                    class="icon-btn is-danger"
+                    type="button"
+                    :disabled="savingSkill"
+                    :title="t('selfImprove.deleted.purge')"
+                    :aria-label="t('selfImprove.deleted.purge')"
+                    data-action="purge-skill"
+                    @click="purgeSkillRow(s)"
+                  >
+                    <Trash2 :size="14" />
+                  </button>
                 </div>
               </li>
             </ul>
@@ -459,9 +496,10 @@
     </div>
 
     <!-- Footer 固定在面板底部（不随 .si-body 滚动）：手动触发一次整理
-         (design 10)。运行中显示秒表并禁用；结束后在按钮旁给出这次的结果
-         （新增 N 条 / 没有新建议 / 失败原因），而不是只让「上次整理」那行
-         悄悄变一下。 -->
+         (design 10)。点下去先弹一个框让用户选这次处理多少个会话（默认是设置里
+         的那个量，可以改大）；跑起来之后这个按钮变成「停止」，随时可以打断。
+         结束后在按钮旁给出这次的结果（新增 N 条 / 没有新建议 / 失败原因 /
+         手动停止），而不是只让「上次整理」那行悄悄变一下。 -->
     <footer class="si-footer">
       <div class="si-runbar">
         <!-- The notice comes first: the footer pushes its content to the
@@ -472,37 +510,100 @@
           {{ runNotice.text }}
         </span>
         <button
+          v-if="running"
+          class="fbtn si-runbar__btn is-stop"
+          type="button"
+          :disabled="stopping || !canStopRun"
+          :title="canStopRun ? t('selfImprove.run.stop') : t('selfImprove.run.stopOtherProject')"
+          data-action="stop-run"
+          @click="stopCurrentRun"
+        >
+          <Square :size="12" />
+          <span class="si-runbar__label" data-run-elapsed>
+            {{ stopping ? t('selfImprove.run.stopping') : `${t('selfImprove.run.stop')} ${runElapsed}` }}
+          </span>
+        </button>
+        <button
+          v-else
           class="fbtn si-runbar__btn"
           type="button"
-          :disabled="!statusLoaded || statusError || !status.enabled || !status.modelConfigured || running"
+          :disabled="!statusLoaded || statusError || !status.enabled || !status.modelConfigured"
           :title="statusLoaded && !status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
           data-action="run-now"
-          @click="startRun"
+          @click="openRunDialog"
         >
-          <component :is="running ? LoaderCircle : Play" :size="13" :class="{ 'si-spin': running }" />
-          <span v-if="running" class="si-runbar__label" data-run-elapsed>
-            {{ t('selfImprove.run.running', { s: runElapsed }) }}
-          </span>
-          <span v-else class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
+          <Play :size="13" />
+          <span class="si-runbar__label">{{ t('selfImprove.run.button') }}</span>
         </button>
       </div>
     </footer>
+
+    <!-- 手动执行的量级选择框：默认填设置里的那个量，用户可以改大一次多跑一些，
+         上限就是待整理的总数。 -->
+    <ModalDialog
+      :open="runDialogOpen"
+      :title="t('selfImprove.run.dialog.title')"
+      :z-index="2600"
+      @close="closeRunDialog"
+    >
+      <div class="si-rundlg">
+        <p class="si-rundlg__desc">
+          {{ runDialogDesc }}
+        </p>
+        <div class="si-rundlg__field">
+          <label class="si-rundlg__label" for="si-run-limit">{{ t('selfImprove.run.dialog.label') }}</label>
+          <input
+            id="si-run-limit"
+            v-model.number="runLimitDraft"
+            class="si-rundlg__input"
+            type="number"
+            min="1"
+            :max="maxLimit"
+            step="1"
+            data-run-limit-input
+          />
+          <span class="si-rundlg__unit">{{ t('selfImprove.run.dialog.unit') }}</span>
+        </div>
+        <div class="si-rundlg__quick">
+          <button
+            v-for="opt in quickLimits"
+            :key="opt"
+            type="button"
+            class="si-rundlg__qbtn"
+            :class="{ 'is-active': runLimitDraft === opt }"
+            @click="runLimitDraft = opt"
+          >{{ opt === maxLimit ? t('selfImprove.run.dialog.all', { n: opt }) : opt }}</button>
+        </div>
+        <p class="si-rundlg__estimate" data-run-estimate>{{ estimateText }}</p>
+      </div>
+      <template #footer>
+        <button class="fbtn" type="button" @click="closeRunDialog">{{ t('common.cancel') }}</button>
+        <button
+          class="fbtn fbtn-primary"
+          type="button"
+          :disabled="!runLimitValid"
+          data-action="confirm-run"
+          @click="confirmRun"
+        >{{ t('selfImprove.run.dialog.start') }}</button>
+      </template>
+    </ModalDialog>
 
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
-  Folder, Globe, LoaderCircle, AlertCircle,
-  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown,
+  Folder, Globe, AlertCircle,
+  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
 import LastRunLine from './LastRunLine.vue'
 import WorkProgress from './WorkProgress.vue'
 import { useToast } from '@/composables/useToast'
@@ -519,11 +620,15 @@ import {
   deleteSkill,
   clearDeletedMemory,
   clearDeletedSkills,
+  purgeDeletedMemory,
+  purgeDeletedSkill,
   restoreDeletedSkill,
   restoreMemory,
+  moveMemoryScope,
   updateSkill,
   fetchStatusStrict,
   runNow,
+  stopRun,
   setSelfImproveProjectRoot,
   updateMemory,
   useSelfImprove,
@@ -588,6 +693,83 @@ const memoryRaw = ref<MemoryEntry[]>([])
 const runElapsed = ref('')
 const runNotice = ref<{ text: string; tone: 'ok' | 'error' } | null>(null)
 let runTicker: ReturnType<typeof setInterval> | null = null
+/** 正在等停止请求回来（按钮上显示「正在停止…」并禁用）。 */
+const stopping = ref(false)
+/** 手动执行的量级弹框。 */
+const runDialogOpen = ref(false)
+const runLimitDraft = ref(20)
+
+/** 待整理的总数：弹框的上限，也是「全部」那个快捷项的数字。 */
+const pendingCount = computed(() => Math.max(0, status.value.pending ?? 0))
+/**
+ * 服务端是否真的读到了这个计数。读不到时 `pending` 就是 0 —— 那不代表
+ * 「没有待整理」，只代表「不知道」，不能拿它当门把用户挡回去。
+ */
+const countsKnown = computed(() => status.value.countsKnown === true)
+/** 默认量级 = 设置里的「每轮最多处理几个」。服务端没给时退回 20（后端默认）。 */
+const defaultLimit = computed(() => {
+  const n = status.value.maxSessions
+  return typeof n === 'number' && n > 0 ? n : 20
+})
+/**
+ * 弹框输入的上限：待整理总数。计数未知时不设上限（按一个宽松的数放开，
+ * 真正的判断交给服务端的 ListPending —— 它知道得比这里清楚）。
+ */
+const maxLimit = computed(() => (countsKnown.value ? Math.max(1, pendingCount.value) : 1000))
+/** 弹框里默认填的数字：设置里的量，但不超过待整理总数。 */
+const initialLimit = computed(() => Math.min(defaultLimit.value, maxLimit.value))
+const runLimitValid = computed(() => {
+  const n = Number(runLimitDraft.value)
+  return Number.isFinite(n) && n >= 1 && n <= maxLimit.value
+})
+/** 快捷选项：设置里的默认量、常用的两档、以及「全部」。去重并过滤掉超过上限的。 */
+const quickLimits = computed(() => {
+  const max = maxLimit.value
+  const out = new Set<number>()
+  const def = defaultLimit.value
+  if (def >= 1 && def <= max) out.add(def)
+  for (const n of [50, 100]) if (n <= max && n !== def) out.add(n)
+  out.add(max)
+  return [...out].sort((a, b) => a - b)
+})
+/**
+ * 这个项目能不能停掉正在跑的那一轮（服务端算的）。运行标志是全进程一个：
+ * 定时那趟或别的项目的手动轮次也会让本面板显示「停止」，但停掉的是别人的
+ * 活——这种时候按钮禁用并说明原因。
+ *
+ * 服务端现在总是返回这个字段（`false` 是有效答案），所以只认 `true`。
+ */
+const canStopRun = computed(() => status.value.canStop === true)
+
+const estimateText = computed(() => {
+  const n = Number(runLimitDraft.value) || 0
+  if (n <= 0) return ''
+  // 上次那一轮每个会话平均多久（毫秒）；没有上一次就按 8 秒估。
+  const run = status.value.lastRun
+  const perSession = run?.durationMs && run?.sessions
+    ? run.durationMs / run.sessions
+    : 8000
+  const minutes = Math.round((n * perSession) / 60_000)
+  return minutes < 1
+    ? t('selfImprove.run.dialog.estimateShort', { n })
+    : t('selfImprove.run.dialog.estimate', { n, m: minutes })
+})
+
+/**
+ * 弹框顶部那句：说的默认值必须和输入框里预填的那个数一致（待整理只有 10
+ * 个、设置里是 20 时，不能一边说「默认 20」一边填 10）。计数读不到时干脆
+ * 不说数字，免得把「不知道」说成一个具体的量。
+ */
+const runDialogDesc = computed(() => {
+  if (!countsKnown.value) return t('selfImprove.run.dialog.descUnknown')
+  const n = initialLimit.value
+  const head = t('selfImprove.run.dialog.desc', { pending: pendingCount.value, n })
+  // 被待整理总数压小了：补一句为什么填的不是设置里的那个数。
+  if (n < defaultLimit.value) {
+    return `${head} ${t('selfImprove.run.dialog.capped', { pending: pendingCount.value, n })}`
+  }
+  return head
+})
 
 // ── Memory tab ─────────────────────────────────────────────────────────────
 const editingMemory = ref('')
@@ -613,6 +795,18 @@ const memoryGroups = computed(() => {
   ]
 })
 const memoryList = computed(() => liveMemories.value)
+
+/**
+ * 数量的拆分：「共 N 条」旁边补一句「全局 g 条 · 本项目 p 条」。
+ * 项目切换后总数和列表永远对得上（全局的在哪都看得见，本项目的只在这个
+ * 项目显示），这句话把两个数字说清楚，消除「明明显示有 67 条却看不到」的
+ * 割裂感。只有全局真的有条目时才显示拆分，否则就是一句废话。
+ */
+const memorySplit = computed(() => {
+  const g = liveMemories.value.filter((m) => m.scope === 'global').length
+  if (g === 0) return ''
+  return t('selfImprove.memory.split', { g, p: liveMemories.value.length - g })
+})
 
 
 
@@ -734,6 +928,32 @@ async function restoreSkillRow(s: DeletedSkill): Promise<void> {
   }
 }
 
+/**
+ * 彻底删掉回收站里的一个技能（卡片上的删除图标）。
+ *
+ * 和「清空」不同，这只删这一条；和「删除技能」也不同，那个只是移进回收站。
+ * 不可恢复，所以先二次确认，并把名字说清楚——用户要知道自己删的是哪个。
+ */
+async function purgeSkillRow(s: DeletedSkill): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.deleted.purgeSkillConfirm', { name: s.name }), {
+    title: t('selfImprove.deleted.purge'),
+    confirmText: t('selfImprove.deleted.purge'),
+    dangerous: true,
+  })
+  if (!ok) return
+  savingSkill.value = true
+  try {
+    await purgeDeletedSkill(s.name)
+    toast.show(t('selfImprove.deleted.purged'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'purge skill failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingSkill.value = false
+  }
+}
+
 /** 清空回收站里的全部记忆——不用等保留期，立刻扔掉。 */
 async function clearDeletedMemoryRows(): Promise<void> {
   const ok = await dialog.confirm(t('selfImprove.deleted.clearConfirm'), {
@@ -791,7 +1011,65 @@ async function restoreMemoryRow(m: MemoryEntry): Promise<void> {
   }
 }
 
+/**
+ * 彻底删掉回收站里的一条记忆（卡片上的删除图标）。
+ *
+ * 不可恢复：和「删除记忆」不同（那是归档、保留期内能恢复），这条直接扔掉。
+ * 先二次确认，确认文案带上主题——用户要知道自己删的是哪一条。
+ */
+async function purgeMemoryRow(m: MemoryEntry): Promise<void> {
+  const ok = await dialog.confirm(t('selfImprove.deleted.purgeMemoryConfirm', { subject: m.subject }), {
+    title: t('selfImprove.deleted.purge'),
+    confirmText: t('selfImprove.deleted.purge'),
+    dangerous: true,
+  })
+  if (!ok) return
+  savingMemory.value = true
+  try {
+    await purgeDeletedMemory(m.id)
+    toast.show(t('selfImprove.deleted.purged'), { icon: 'success', type: 'success' })
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'purge memory failed', e)
+    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
 
+/**
+ * 升级为全局 / 降级为项目（卡片上的那个按钮）。
+ *
+ * 方向由条目现在的作用域决定：项目级 → 全局，全局级 → 项目。目标作用域里
+ * 已有同主题的记忆、或目标已满，服务端会 409 拒绝——那不是「失败」这种
+ * 模糊说法，而是要说清楚为什么没动。
+ */
+async function toggleMemoryScope(m: MemoryEntry): Promise<void> {
+  const target = m.scope === 'global' ? 'project' : 'global'
+  if (target === 'project' && !store.state.projectRoot) {
+    toast.show(t('selfImprove.memory.demoteNoProject'), { type: 'error' })
+    return
+  }
+  savingMemory.value = true
+  try {
+    await moveMemoryScope(m.id, target)
+    toast.show(
+      t(target === 'global' ? 'selfImprove.memory.promoted' : 'selfImprove.memory.demoted'),
+      { icon: 'success', type: 'success' },
+    )
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'move memory scope failed', e)
+    // 服务端那句是有信息量的（「记忆已满（20 条）：请先归档「X」再应用」/
+    // 「目标作用域里已有一条同主题的记忆」）——用户要知道该先删哪条。
+    // 自己的 i18n 当主句（语言跟着界面走），服务端那句作为细节带上。
+    const base = t(target === 'global' ? 'selfImprove.memory.promoteFailed' : 'selfImprove.memory.demoteFailed')
+    const detail = e instanceof Error ? e.message.trim() : ''
+    toast.show(detail ? `${base}（${detail}）` : base, { type: 'error' })
+  } finally {
+    savingMemory.value = false
+  }
+}
 
 /**
  * Fetch one status + all four lists. `silent` keeps the skeleton out of a
@@ -854,23 +1132,63 @@ function openSettings(): void {
 // ── Manual run ─────────────────────────────────────────────────────────────
 
 /**
- * 「现在处理一遍」. The store flips `running` before the request leaves, so the
- * button turns into a stopwatch immediately; when it resolves the notice says
- * what the pass did — including "the pass failed and here is why", which must
- * not look like "nothing new to learn".
+ * 「现在处理一遍」→ 先弹框选这次处理多少（默认是设置里的量，可以改大），
+ * 确认后才真正开始。
  */
-async function startRun(): Promise<void> {
+function openRunDialog(): void {
+  if (running.value) return
+  // 只有「确实读到了计数、且真的是 0」才说没有待整理的会话。计数读不到时
+  // 不要拿 0 当答案——那是把一次读失败说成「没什么可做的」，交给服务端判断。
+  if (countsKnown.value && pendingCount.value <= 0) {
+    runNotice.value = { tone: 'ok', text: t('selfImprove.run.dialog.noPending') }
+    return
+  }
+  runLimitDraft.value = initialLimit.value
+  runDialogOpen.value = true
+  // 弹框打开后把焦点放到数字输入框：键盘用户不用先 Tab 才能改量级。
+  // ModalDialog 自己在 watch(open) 里也排了一个 nextTick（把焦点放到遮罩上），
+  // 同一个 tick 里谁后注册谁生效——所以这里再延一拍，保证排在它后面。
+  void nextTick(() => {
+    setTimeout(() => {
+      const el = document.getElementById('si-run-limit') as HTMLInputElement | null
+      el?.focus()
+      el?.select()
+    }, 0)
+  })
+}
+
+function closeRunDialog(): void {
+  runDialogOpen.value = false
+}
+
+/** 弹框里点了「开始整理」。 */
+function confirmRun(): void {
+  if (!runLimitValid.value) return
+  const limit = Math.max(1, Math.trunc(Number(runLimitDraft.value)))
+  closeRunDialog()
+  void startRun(limit)
+}
+
+/**
+ * 真正开始一轮。`limit` 是弹框里选的量；store 立刻把 `running` 翻成 true，
+ * 底部按钮随之变成「停止」。结束时给出这一轮的结果——失败要说原因，
+ * 手动停止要说明「剩下的留到下次」，不能和「没有新建议」混在一起。
+ */
+async function startRun(limit: number): Promise<void> {
   if (running.value) return
   runNotice.value = null
-  startTicker()
+  // 秒表由下面那个 `watch(running)` 负责起停：store 在请求发出前就把
+  // `running` 翻成 true，这里再调一次会跟 watch 抢同一个定时器。
   try {
-    const result: RunNowResult = await runNow()
+    const result: RunNowResult = await runNow(limit)
     const run = result.run
     if (run.status === 'failed') {
       runNotice.value = {
         tone: 'error',
         text: t('selfImprove.run.failed', { error: run.error || t('selfImprove.lastRun.unknownError') }),
       }
+    } else if (run.stopped) {
+      runNotice.value = { tone: 'ok', text: t('selfImprove.run.stopped') }
     } else if (result.added > 0) {
       runNotice.value = { tone: 'ok', text: t('selfImprove.run.added', { n: result.added }) }
     } else {
@@ -883,19 +1201,53 @@ async function startRun(): Promise<void> {
       tone: 'error',
       text: t('selfImprove.run.failed', { error: e instanceof Error ? e.message : String(e) }),
     }
-  } finally {
-    stopTicker()
   }
 }
 
-function startTicker(): void {
-  const t0 = Date.now()
-  runElapsed.value = '0:00'
-  stopTicker()
-  runTicker = setInterval(() => {
-    const sec = Math.floor((Date.now() - t0) / 1000)
+/**
+ * 底部那个「停止」：请服务端取消这一轮。已经处理完的会话保留进度，剩下的
+ * 留到下一轮。请求本身失败时也要把「没停下来」说出来——不能让用户以为
+ * 点了就停了。
+ */
+async function stopCurrentRun(): Promise<void> {
+  if (!running.value || stopping.value) return
+  stopping.value = true
+  try {
+    const r = await stopRun()
+    if (!r.stopped) {
+      // 服务端说「没停到任何一轮」= 点的时候那一轮已经自己结束了。这时说
+      // 「已停止，剩下的留到下次」是反过来的话：没有「剩下的」，那一轮
+      // 是跑完的。只说这一轮已经结束，结果交给「上次整理」那行。
+      runNotice.value = { tone: 'ok', text: t('selfImprove.run.alreadyFinished') }
+    }
+  } catch (e) {
+    appLog.w(TAG, 'stop run failed', e)
+    runNotice.value = {
+      tone: 'error',
+      text: t('selfImprove.run.failed', { error: e instanceof Error ? e.message : String(e) }),
+    }
+  } finally {
+    stopping.value = false
+  }
+}
+
+/**
+ * 秒表。`startedAt` 是服务端给的这一轮开始时刻（`progress.startedAt`）——
+ * 面板中途打开或刷新时用它接上真实已跑时长，而不是从 0:00 重新数。
+ * 没给（刚点下去那一刻还没拿到 status）就从现在开始数。
+ */
+function startTicker(startedAt?: string | number): void {
+  const parsed = typeof startedAt === 'number'
+    ? startedAt
+    : startedAt ? Date.parse(startedAt) : NaN
+  const t0 = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, Date.now()) : Date.now()
+  const tick = (): void => {
+    const sec = Math.max(0, Math.floor((Date.now() - t0) / 1000))
     runElapsed.value = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
-  }, 500)
+  }
+  tick()
+  stopTicker()
+  runTicker = setInterval(tick, 500)
 }
 
 function stopTicker(): void {
@@ -904,6 +1256,23 @@ function stopTicker(): void {
     runTicker = null
   }
 }
+
+/**
+ * 只要 `running` 是 true 就一定有秒表在走：定时那趟在跑、或者面板是中途
+ * 打开的，都不经过 `startRun()`，所以在这里兜底（否则按钮上会是空的
+ * 「停止 」）。停了就收掉定时器，并把最后那次读数留着。
+ */
+watch(
+  running,
+  (on) => {
+    if (!on) {
+      stopTicker()
+      return
+    }
+    startTicker(status.value.progress?.startedAt ?? undefined)
+  },
+  { immediate: true },
+)
 
 // ── Memory tab ─────────────────────────────────────────────────────────────
 
@@ -1282,6 +1651,14 @@ onBeforeUnmount(stopTicker)
   color: var(--accent-color);
 }
 
+/* 卡片上的「升为全局 / 降为项目」：图标 + 文字，和纯图标按钮区分开（它改的
+   是作用域，比编辑/删除更"重"一点，值得一行字）。 */
+.si-litebtn--scope {
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+}
+
 .si-litebtn:active {
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
@@ -1333,14 +1710,6 @@ onBeforeUnmount(stopTicker)
   border-top: 1px solid var(--border-color);
 }
 
-.si-spin {
-  animation: si-spin 1s linear infinite;
-}
-
-@keyframes si-spin {
-  to { transform: rotate(360deg); }
-}
-
 /* ── Manual run ──────────────────────────────────────────── */
 /* Footer: pinned under the scrolling body. Same recipe as the task form's
    `.form-footer` (TaskFormPage): --bg-primary surface with a top divider,
@@ -1373,6 +1742,17 @@ onBeforeUnmount(stopTicker)
 
 .si-runbar__btn {
   flex-shrink: 0;
+}
+
+/* 「停止」按钮：红色描边，和主操作明显区分——它是个打断动作。 */
+.si-runbar__btn.is-stop {
+  border-color: color-mix(in srgb, var(--color-red) 55%, transparent);
+  color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 10%, transparent);
+}
+
+.si-runbar__btn.is-stop:hover {
+  border-color: var(--color-red);
 }
 
 /* The stopwatch must not make the button jump every second. */
@@ -1525,6 +1905,63 @@ onBeforeUnmount(stopTicker)
   background: var(--bg-tertiary);
 }
 
+/* ── 回收站：和生效中的卡片明显区分 ───────────────────────────
+   生效中的卡片是实线框、正常底色；回收站是虚线框 + 斜纹底 + 整体压暗 +
+   标题上的删除线。一眼就能看出「这些已经不在生效列表里了」，
+   而不是和上面的卡片长得一模一样让人误以为还能用。 */
+.si-trash {
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--text-primary) 3%, transparent) 0 10px,
+    transparent 10px 20px
+  );
+}
+
+.si-trash__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
+}
+
+.si-card--trash {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--bg-secondary) 60%, transparent);
+  opacity: 0.78;
+}
+
+@media (hover: hover) {
+  .si-card--trash:hover {
+    border-color: var(--border-color);
+    box-shadow: none;
+  }
+}
+
+.si-card--trash .si-card__skill {
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-normal);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-primary) 28%, transparent);
+}
+
+.si-card--trash .si-card__body {
+  color: var(--text-muted);
+}
+
+/* ── 数量拆分：「全局 g 条 · 本项目 p 条」 ─────────────────── */
+.si-membar__split {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .si-memory__meta {
   display: flex;
   flex-wrap: wrap;
@@ -1566,6 +2003,89 @@ onBeforeUnmount(stopTicker)
 .si-memory__input:focus {
   outline: none;
   border-color: var(--accent-color);
+}
+
+/* ── 手动执行的量级弹框 ─────────────────────────────────── */
+.si-rundlg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-7);
+}
+
+.si-rundlg__desc {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.si-rundlg__field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.si-rundlg__label {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.si-rundlg__input {
+  width: calc(110 * var(--dp));
+  height: calc(32 * var(--dp));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.si-rundlg__input:focus {
+  border-color: var(--accent-color);
+}
+
+.si-rundlg__unit {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.si-rundlg__quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.si-rundlg__qbtn {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  transition: border-color var(--duration-base) ease, color var(--duration-base) ease, background var(--duration-base) ease;
+}
+
+.si-rundlg__qbtn:hover,
+.si-rundlg__qbtn.is-active {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+}
+
+.si-rundlg__estimate {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  line-height: 1.55;
 }
 
 </style>

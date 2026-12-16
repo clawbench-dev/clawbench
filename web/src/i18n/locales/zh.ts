@@ -2165,6 +2165,11 @@ export default {
       clear: '清空',
       clearConfirm: '清空回收站里的全部条目？不用等保留期，立刻扔掉，之后没法恢复。',
       cleared: '已清空',
+      // 单条彻底删除（回收站卡片上的删除图标）：不用等保留期，直接扔掉这一条。
+      purge: '彻底删除',
+      purgeMemoryConfirm: '彻底删除「{subject}」这条记忆？不用等保留期，立刻扔掉，之后没法恢复。',
+      purgeSkillConfirm: '彻底删除技能「{name}」？不用等保留期，立刻扔掉，之后没法恢复。',
+      purged: '已彻底删除',
     },
     // 聊天 ActionBar 的「总结经验」失败时按服务端 msgKey 取文案——服务端那句
     // 已经本地化了，但它的中文/英文可能不是这个应用的语言（比如服务端判定
@@ -2179,11 +2184,29 @@ export default {
     },
     run: {
       button: '现在处理一遍',
-      running: '整理中 {s}',
+      stop: '停止',
+      stopOtherProject: '这一轮属于别的项目（或定时整理），当前项目的面板不能停它。',
+      stopping: '正在停止…',
+      stopped: '已停止，剩下的留到下次。',
+      alreadyFinished: '这一轮已经结束了。',
       modelMissing: '还没配自我提升模型，请去「设置 → 模型 → 辅助模型」里选一个。',
       added: '这次提出 {n} 条新建议。',
       none: '这次没有新的建议。',
       failed: '这次整理失败：{error}',
+      // 手动执行前的弹框：让用户选这次处理多少个会话
+      dialog: {
+        title: '这次处理多少会话？',
+        desc: '待整理的归档会话共 {pending} 个。默认按设置里的量（{n} 个）处理，你可以改大一次多跑一些。',
+        capped: '待整理只有 {pending} 个，所以已经按 {n} 填好了。',
+        descUnknown: '读不到待整理的会话数。直接填这次想处理多少个就行，服务端会按实际剩下的来。',
+        label: '本次最多',
+        unit: '个会话',
+        all: '全部 {n}',
+        estimate: '将处理 {n} 个会话，按上次的速度大约 {m} 分钟。跑的过程中随时可以在底部点「停止」。',
+        estimateShort: '将处理 {n} 个会话，大约 1 分钟内。跑的过程中随时可以在底部点「停止」。',
+        start: '开始整理',
+        noPending: '这个项目没有待整理的会话。',
+      },
     },
     evidence: {
       openSession: '打开会话',
@@ -2191,6 +2214,8 @@ export default {
     memory: {
       count: '共 {n} 条生效中的记忆',
       hint: '这些会在每轮对话里带上，已确认的记忆直接遵守。',
+      // 数字拆分：总数 + 其中全局 / 本项目各多少。项目切换后数字与列表永远对得上。
+      split: '全局 {g} 条 · 本项目 {p} 条',
       empty: '还没有记忆',
       emptyHint: '整理归档会话后，值得留下的偏好、事实和环境情况会出现在这里，确认后生效。',
       edit: '改一句话',
@@ -2205,6 +2230,16 @@ export default {
       staleHint: '超过 90 天没有再次确认。只是提醒，系统不会自动改也不会删。',
       injectNote: '采纳并应用后，这句话会直接进入后续对话的系统提示词。',
       privacy: '记忆会随提示词发给模型提供商；写入前服务端会丢弃含密钥、密码、私钥等敏感模式的内容。',
+      // 作用域升降：项目级 ⇄ 全局
+      promote: '升为全局',
+      demote: '降为项目',
+      promoteHint: '升级为全局记忆：所有项目都能看到并遵守这条。',
+      demoteHint: '降为当前项目的记忆：其他项目就看不到这条了。',
+      promoted: '已升级为全局记忆',
+      demoted: '已降为当前项目的记忆',
+      promoteFailed: '升级失败：目标里已有一条同主题的记忆，或全局记忆已满。',
+      demoteFailed: '降级失败：当前项目里已有一条同主题的记忆，或本项目记忆已满。',
+      demoteNoProject: '当前目录还没登记成项目，无法降为项目记忆。',
       deletedSection: {
         title: '回收站',
       },
@@ -2220,13 +2255,16 @@ export default {
       ok: '上次整理：{at} · 提出 {n} 条',
       done: '上次整理处理了 {n} 个归档或已删除的会话，提出 {m} 条',
       failed: '上次整理失败：{error}',
+      stopped: '上次整理被手动停止：处理了 {n} 个会话，剩下的留到了下次。',
       unknownError: '未知错误',
     },
     // 整理进度：一共多少个已归档会话、已经整理了几个、还剩几个待整理。
+    // 分母永远是数据库总量；正在跑的那一轮只作为补充信息。
     progress: {
       label: '整理进度',
       ratio: '已整理 {done} / {total}',
-      running: '正在整理 {done} / {total}',
+      running: '正在整理…',
+      passLine: '本轮 {done} / {total}',
       remaining: '还有 {n} 个会话待整理',
       allDone: '全部整理完了',
     },

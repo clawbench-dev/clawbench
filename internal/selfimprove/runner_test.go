@@ -159,7 +159,7 @@ func TestRunPass_OneSessionFailsOthersProceed(t *testing.T) {
 	}
 	SetSessionSource(src)
 	m := &Manager{}
-	st := m.runPass(context.Background(), 0, nowFixture())
+	st := m.runPass(context.Background(), 0, 0, nowFixture())
 	assert.Equal(t, "ok", st.Status, "one failure is not a failed pass")
 	assert.Equal(t, 2, st.Sessions)
 	assert.Equal(t, 1, st.FailedSessions)
@@ -197,7 +197,7 @@ func TestRunPass_SkipsProcessedAndAppliesCap(t *testing.T) {
 	// RunNow reads the config; runPass reads it too, so set it right before.
 	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 2
 	m := &Manager{}
-	st := m.runPass(context.Background(), 0, nowFixture())
+	st := m.runPass(context.Background(), 0, 0, nowFixture())
 	assert.Equal(t, 2, st.Sessions, "cap limits the pass")
 	assert.Equal(t, 0, st.FailedSessions)
 }
@@ -206,7 +206,7 @@ func TestRunPass_NoSourceFailsLoud(t *testing.T) {
 	useTempDataDir(t)
 	SetSessionSource(nil)
 	m := &Manager{}
-	st := m.runPass(context.Background(), 0, nowFixture())
+	st := m.runPass(context.Background(), 0, 0, nowFixture())
 	assert.Equal(t, "failed", st.Status)
 	assert.NotEmpty(t, st.Error)
 }
@@ -218,7 +218,7 @@ func TestRunPass_NoPendingWorkIsOK(t *testing.T) {
 	useFakeModel(t, f)
 	SetSessionSource(&fakeSource{})
 	t.Cleanup(func() { SetSessionSource(nil) })
-	st := (&Manager{}).runPass(context.Background(), 0, nowFixture())
+	st := (&Manager{}).runPass(context.Background(), 0, 0, nowFixture())
 	assert.Equal(t, "ok", st.Status)
 	assert.Equal(t, 0, st.Sessions)
 }
@@ -234,7 +234,7 @@ func TestRunPass_ContextCancelledStops(t *testing.T) {
 	t.Cleanup(func() { SetSessionSource(nil) })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	st := (&Manager{}).runPass(ctx, 0, nowFixture())
+	st := (&Manager{}).runPass(ctx, 0, 0, nowFixture())
 	assert.Equal(t, "failed", st.Status)
 	assert.Contains(t, st.Error, "超时")
 }
@@ -243,7 +243,7 @@ func TestRunPass_ListErrorFails(t *testing.T) {
 	useTempDataDir(t)
 	SetSessionSource(&fakeSource{listErr: errors.New("db locked")})
 	t.Cleanup(func() { SetSessionSource(nil) })
-	st := (&Manager{}).runPass(context.Background(), 0, nowFixture())
+	st := (&Manager{}).runPass(context.Background(), 0, 0, nowFixture())
 	assert.Equal(t, "failed", st.Status)
 	assert.Contains(t, st.Error, "db locked")
 }
@@ -292,11 +292,179 @@ func TestRunPass_RecordsImprovement(t *testing.T) {
 	t.Cleanup(func() { SetSessionSource(nil) })
 	useFakeLearner(t, &fakeLearner{})
 
-	(&Manager{}).runPass(context.Background(), 0, nowFixture())
+	(&Manager{}).runPass(context.Background(), 0, 0, nowFixture())
 
 	rec, ok := src.improved("s1")
 	require.True(t, ok, "the pass must record the improvement")
 	assert.True(t, rec.OK)
 	assert.Equal(t, int64(7), rec.ProjectID)
 	assert.Equal(t, int64(1), rec.LastMessageID, "the cursor is the last message it read")
+}
+
+// ── 本次处理量（limit）与用户停止 ────────────────────────────────────────────
+
+// The run dialog sends a per-pass limit: this pass takes on exactly that many
+// sessions even though more are pending. 0 keeps the configured cap.
+func TestRunPass_LimitTakesOnExactlyThatMany(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{})
+	useFakeLearner(t, &fakeLearner{})
+	t.Cleanup(func() { SetSessionSource(nil) })
+	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 5
+	src := &fakeSource{
+		sessions: []SourceSession{
+			{ID: "a", ProjectID: 1}, {ID: "b", ProjectID: 1}, {ID: "c", ProjectID: 1}, {ID: "d", ProjectID: 1},
+		},
+		messages: map[string][]SourceMessage{
+			"a": {msgText("user", 1, "a")}, "b": {msgText("user", 1, "b")},
+			"c": {msgText("user", 1, "c")}, "d": {msgText("user", 1, "d")},
+		},
+	}
+	SetSessionSource(src)
+	st := (&Manager{}).runPass(context.Background(), 1, 2, nowFixture())
+	assert.Equal(t, 2, st.Sessions, "the per-pass limit caps this pass")
+	// 0 falls back to the configured cap.
+	st = (&Manager{}).runPass(context.Background(), 1, 0, nowFixture())
+	assert.Equal(t, 4, st.Sessions, "limit 0 falls back to max_sessions_per_run")
+}
+
+// 停止 is a normal outcome: the sessions processed keep their ledger rows and
+// the run state reads ok with Stopped=true — never "failed".
+func TestRunPass_UserStopIsNotAFailure(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{})
+	// A learner that blocks until the test releases it, so the stop lands
+	// while the first session is still being processed.
+	block := make(chan struct{})
+	learner := &blockingLearner{entered: make(chan struct{}, 1), release: block}
+	orig := DefaultLearner()
+	SetSessionLearner(learner)
+	t.Cleanup(func() { SetSessionLearner(orig) })
+	t.Cleanup(func() { SetSessionSource(nil) })
+	src := &fakeSource{
+		sessions: []SourceSession{
+			{ID: "a", ProjectID: 1}, {ID: "b", ProjectID: 1}, {ID: "c", ProjectID: 1},
+		},
+		messages: map[string][]SourceMessage{
+			"a": {msgText("user", 1, "a")}, "b": {msgText("user", 1, "b")}, "c": {msgText("user", 1, "c")},
+		},
+	}
+	SetSessionSource(src)
+	m := &Manager{}
+	// The stop must be armed AFTER the pass started (StopPass before run()
+	// would hit nothing), so drive run() in the background like RunNow does.
+	go func() { _ = m.run(1, 0, false) }()
+	// Wait until the learner is inside the first session, then stop.
+	<-learner.entered
+	require.True(t, m.StopPass(1), "StopPass must find the pass in flight")
+	close(block)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && m.isRunning() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	require.False(t, m.isRunning())
+	st, err := LoadRunState()
+	require.NoError(t, err)
+	assert.Equal(t, "ok", st.Status, "a user stop is not a failure")
+	assert.True(t, st.Stopped, "the stop is visible in the run state")
+	// Session a was cancelled mid-flight; the ledger row marks it not-OK so
+	// the next pass picks it up again.
+	rec, ok := src.improved("a")
+	require.True(t, ok)
+	assert.False(t, rec.OK, "the interrupted session is retried next time")
+	// b and c were never taken on.
+	_, ok = src.improved("b")
+	assert.False(t, ok, "sessions after the stop were never processed")
+}
+
+// blockingLearner blocks inside Learn until released, so a test can stop the
+// pass while a session is mid-flight.
+type blockingLearner struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (f *blockingLearner) Learn(ctx context.Context, spec LearnSpec) (LearnOutcome, error) {
+	f.entered <- struct{}{}
+	<-f.release
+	// Honor cancellation like the real learner would.
+	if err := ctx.Err(); err != nil {
+		return LearnOutcome{}, err
+	}
+	return LearnOutcome{}, nil
+}
+
+// StopPass with nothing running reports false rather than pretending to stop.
+func TestStopPass_NothingRunningIsFalse(t *testing.T) {
+	assert.False(t, (&Manager{}).StopPass(1))
+}
+
+// 停止落在最后一个会话上：循环不会再进下一轮去检查 ctx，所以这里必须补一次
+// 判断——否则那一轮会被写成普通的 ok/failed（失败时还会显示「全部处理失败」）。
+func TestRunPass_UserStopOnTheLastSessionStillCountsAsStopped(t *testing.T) {
+	useTempDataDir(t)
+	useFakeModel(t, &fakeSummarizer{})
+	block := make(chan struct{})
+	learner := &blockingLearner{entered: make(chan struct{}, 1), release: block}
+	orig := DefaultLearner()
+	SetSessionLearner(learner)
+	t.Cleanup(func() { SetSessionLearner(orig); SetSessionSource(nil) })
+	// 只有一个会话：它就是最后一个。
+	src := &fakeSource{
+		sessions: []SourceSession{{ID: "only", ProjectID: 1}},
+		messages: map[string][]SourceMessage{"only": {msgText("user", 1, "x")}},
+	}
+	SetSessionSource(src)
+	m := &Manager{}
+	go func() { _ = m.run(1, 0, false) }()
+	<-learner.entered
+	require.True(t, m.StopPass(1))
+	close(block)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && m.isRunning() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	st, err := LoadRunState()
+	require.NoError(t, err)
+	assert.True(t, st.Stopped, "a stop during the last session is still a stop")
+	assert.Equal(t, "ok", st.Status, "a stop is never a failure")
+}
+
+// 运行标志是全进程一个，但停止要认项目：项目 B 的面板不能把项目 A 那一轮停掉。
+func TestStopPass_AnotherProjectCannotStopIt(t *testing.T) {
+	m := &Manager{}
+	m.stateMu.Lock()
+	m.running = true
+	cancel := func() { t.Log("cancelled") }
+	m.passCancel = cancel
+	m.passProjectID = 7
+	m.stateMu.Unlock()
+
+	assert.False(t, m.StopPass(9), "another project must not stop this pass")
+	assert.False(t, m.wasUserStopped(), "and it must not be marked as a user stop")
+	assert.True(t, m.StopPass(7), "the owning project can stop it")
+	assert.True(t, m.wasUserStopped())
+	// 0 means "whatever is running" (the scheduled all-projects pass).
+	m2 := &Manager{running: true, passCancel: func() {}, passProjectID: 7}
+	assert.True(t, m2.StopPass(0))
+}
+
+// StatusOf 告诉前端「这个项目能不能停这一轮」：停止是全进程的，别的项目的
+// 面板不该提供停掉别人那一轮的按钮。
+func TestStatusOf_ReportsCanStopPerProject(t *testing.T) {
+	useTempDataDir(t)
+	m := &Manager{}
+	assert.False(t, m.StatusOf(3).CanStop, "idle: nothing to stop")
+	m.stateMu.Lock()
+	m.running = true
+	m.passProjectID = 7
+	m.passTotal = 4
+	m.stateMu.Unlock()
+	assert.True(t, m.StatusOf(7).CanStop, "the owning project can stop it")
+	assert.False(t, m.StatusOf(3).CanStop, "another project cannot")
+	// 定时那趟是全项目的：谁都能停。
+	m.stateMu.Lock()
+	m.passProjectID = 0
+	m.stateMu.Unlock()
+	assert.True(t, m.StatusOf(3).CanStop)
 }

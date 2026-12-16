@@ -28,12 +28,12 @@ import { useI18n } from 'vue-i18n'
 /**
  * 整理进度条。
  *
- * 两个状态共用一条：**正在跑的那一轮** 与 **积压的整体进度**。
- *  - 跑着：`progress.total` 是这一轮挑了几条，`done` 是已做完几条；
- *    文字用「正在整理 3 / 12」，条走的是这一轮的百分比。
- *  - 没跑：`improved / (improved + pending)` 是「一共多少已归档会话里
- *    已经整理了多少」，文字用「已整理 12 / 20」。
- * 不管哪个状态，下面那行永远回答「还有几个待整理」——那是用户最想知道的。
+ * 两个状态共用一条，**分母永远是数据库总量**（已整理 + 待整理）：
+ *  - 没跑：`improved / (improved + pending)`，文字「已整理 12 / 20」。
+ *  - 跑着：同样显示「已整理 x / y」的总账（`improved` 是服务端现查的，
+ *    已含本轮做完的），下面那行补一句「本轮 3 / 20」——用户要的是
+ *    「总量永远在这」，本轮数字是补充信息，不是主数字。刷新前后数字不跳。
+ * 下面那行永远回答「还有几个待整理」——那是用户最想知道的。
  *
  * 计数读不到（countsKnown=false）就整块不画：显示一个 0 会被读成
  * 「已经没什么要整理的了」，比不显示更糟。
@@ -53,37 +53,44 @@ const { t } = useI18n()
 
 /** 这一轮有没有东西可画（total 为 0 的「跑着」等于没进度可讲）。 */
 const pass = computed(() => (props.progress && props.progress.total > 0 ? props.progress : null))
-/** 一共多少条已归档会话：已整理 + 待整理。 */
+/** 一共多少条已归档会话：已整理 + 待整理。**这是数据库的总量，刷新前后都不变。** */
 const total = computed(() => props.improved + props.pending)
 
 const visible = computed(() => props.countsKnown && (total.value > 0 || !!pass.value))
 
+/**
+ * 进度条的分子直接用服务端的 `improved`：它每次都是现查数据库，已经包含
+ * 这一轮刚做完的会话（每处理完一个就写账本行）。所以**不能**再加
+ * `pass.done` —— 那会把同一个会话算两遍，界面出现「已整理 21 / 20」。
+ */
+const done = computed(() => props.improved)
+const percent = computed(() => {
+  if (total.value <= 0) return 0
+  return Math.min(100, Math.round((done.value / total.value) * 100))
+})
+
 const label = computed(() => {
-  if (pass.value) {
-    return t('selfImprove.progress.running', { done: pass.value.done, total: pass.value.total })
-  }
+  if (pass.value) return t('selfImprove.progress.running')
   return t('selfImprove.progress.label')
 })
 
 const value = computed(() => {
-  if (pass.value) return `${percent.value}%`
-  return t('selfImprove.progress.ratio', { done: props.improved, total: total.value })
-})
-
-const percent = computed(() => {
-  if (pass.value) {
-    return Math.min(100, Math.round((pass.value.done / pass.value.total) * 100))
-  }
-  if (total.value <= 0) return 0
-  return Math.min(100, Math.round((props.improved / total.value) * 100))
+  // 跑着的时候也显示「已整理 x / y」的总账，而不是「本轮 3 / 20」——用户要的
+  // 是「数据库总量永远在这」，本轮数字放到下面的提示行里。
+  return t('selfImprove.progress.ratio', { done: done.value, total: total.value })
 })
 
 const hint = computed(() => {
-  if (props.pending > 0) {
-    return t('selfImprove.progress.remaining', { n: props.pending })
+  const parts: string[] = []
+  if (pass.value) {
+    parts.push(t('selfImprove.progress.passLine', { done: pass.value.done, total: pass.value.total }))
   }
-  if (props.improved > 0) return t('selfImprove.progress.allDone')
-  return ''
+  if (props.pending > 0) {
+    parts.push(t('selfImprove.progress.remaining', { n: props.pending }))
+  } else if (!pass.value && props.improved > 0) {
+    parts.push(t('selfImprove.progress.allDone'))
+  }
+  return parts.join(' · ')
 })
 </script>
 

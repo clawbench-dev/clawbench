@@ -56,6 +56,8 @@ export const DEFAULT_STATUS: SelfImproveStatus = {
   lastRun: { status: 'never', suggestions: 0, applied: 0 },
   modelConfigured: false,
   managedSkills: 0,
+  progress: null,
+  canStop: false,
 }
 
 const status = ref<SelfImproveStatus>({ ...DEFAULT_STATUS })
@@ -156,13 +158,25 @@ function refreshStatusShared(strict: boolean): Promise<StatusRead> {
   return inFlightRefresh
 }
 
-/** A server response over the defaults, nested `lastRun` included. */
+/**
+ * A server response over the defaults.
+ *
+ * Nothing from the PREVIOUS `status.value` may be carried over: the server
+ * sends the whole `Summary` every time, and several fields are `omitempty`
+ * (`progress`, `model`, `nextRunAt`, `maxSessions`, and the `lastRun` internals
+ * `stopped` / `error` / `sessions` / `durationMs`). Merging over the old value
+ * would keep a finished pass's `progress` forever — the panel would sit on
+ * 「正在整理… 本轮 17 / 20」 long after the pass ended — and keep a previous
+ * `lastRun.stopped: true` on every later success.
+ */
 function adopt(data: Partial<SelfImproveStatus>): SelfImproveStatus {
   return {
     ...DEFAULT_STATUS,
-    ...status.value,
     ...data,
-    lastRun: { ...DEFAULT_STATUS.lastRun, ...status.value.lastRun, ...(data.lastRun ?? {}) },
+    lastRun: { ...DEFAULT_STATUS.lastRun, ...(data.lastRun ?? {}) },
+    // Absent `progress` means "nothing in flight" — say so explicitly instead
+    // of leaving the previous pass's bar on screen.
+    progress: data.progress ?? null,
   }
 }
 
@@ -232,6 +246,14 @@ export async function clearDeletedSkills(): Promise<void> {
   await apiPost(withProject('/api/self-improve/deleted-skills/clear'), {})
 }
 
+/**
+ * Throw ONE deleted skill away for good — the per-card 删除 button in the trash.
+ * Unlike deleteSkill (which only moves it into the trash) this cannot be undone.
+ */
+export async function purgeDeletedSkill(name: string): Promise<void> {
+  await apiPost(withProject(`/api/self-improve/deleted-skills/${encodeURIComponent(name)}/purge`), {})
+}
+
 // ── Memory ─────────────────────────────────────────────────────────────────
 
 /**
@@ -266,12 +288,25 @@ export async function deleteMemory(id: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}`))
 }
 
-/**
- * Bring a deleted memory back, while its retention window (default 7 days) is
+/** Bring a deleted memory back, while its retention window (default 7 days) is
  * still open. Once the purge has run there is nothing left to restore.
  */
 export async function restoreMemory(id: string): Promise<void> {
   await apiPost(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/restore`), {})
+}
+
+/**
+ * Move one memory between 项目 and 全局 — the card's 升为全局 / 降为项目 button.
+ *
+ * It is a move, not a copy: the entry leaves the source scope's file. The scope
+ * rides in the query (like every other memory call) so a project switch cannot
+ * point it at the wrong project.
+ */
+export async function moveMemoryScope(id: string, scope: 'global' | 'project'): Promise<MemoryEntry> {
+  return apiPost<MemoryEntry>(
+    withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/scope`),
+    { scope },
+  )
 }
 
 /**
@@ -280,6 +315,15 @@ export async function restoreMemory(id: string): Promise<void> {
  */
 export async function clearDeletedMemory(): Promise<void> {
   await apiPost(withProject('/api/self-improve/memory/clear-deleted'), {})
+}
+
+/**
+ * Throw ONE deleted memory away for good — the per-card 删除 button in the
+ * trash. Unlike deleteMemory (an archive, restorable during the retention
+ * window) this cannot be undone.
+ */
+export async function purgeDeletedMemory(id: string): Promise<void> {
+  await apiPost(withProject(`/api/self-improve/memory/${encodeURIComponent(id)}/purge`), {})
 }
 
 // ── Manual run ─────────────────────────────────────────────────────────────
@@ -293,15 +337,18 @@ export async function clearDeletedMemory(): Promise<void> {
  * is what "新增 N 条 / 没有新建议" reports. A failed pass resolves too — with
  * `run.status === 'failed'` and the server's reason — rather than rejecting:
  * "the run crashed" is the result the caller must display, not an exception.
+ *
+ * `limit` is how many sessions THIS pass takes on (the run dialog's number);
+ * omitted ⇒ the server uses the configured max_sessions_per_run.
  */
-export async function runNow(): Promise<RunNowResult> {
+export async function runNow(limit?: number): Promise<RunNowResult> {
   const before = status.value.lastRun?.at ?? null
   manualRunning.value = true
   const token = ++watchToken
   try {
     await apiPost(
       '/api/self-improve/run',
-      { projectPath: projectRoot },
+      { projectPath: projectRoot, ...(limit && limit > 0 ? { limit } : {}) },
       { timeoutMs: RUN_TIMEOUT_MS },
     )
     return await watchRun(token, before)
@@ -309,6 +356,18 @@ export async function runNow(): Promise<RunNowResult> {
     if (token === watchToken) manualRunning.value = false
     throw e
   }
+}
+
+/**
+ * Stop the pass in flight (the panel's 停止 button).
+ *
+ * The server cancels the current pass: what has been processed keeps its
+ * ledger rows, the rest stays pending. Resolves with `stopped: false` when the
+ * click landed after the pass had already ended on its own — not an error.
+ */
+export async function stopRun(): Promise<{ stopped: boolean }> {
+  const data = await apiPost<{ stopped?: boolean }>('/api/self-improve/run/stop', {})
+  return { stopped: data?.stopped === true }
 }
 
 /**

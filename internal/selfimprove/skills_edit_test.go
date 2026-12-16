@@ -248,3 +248,36 @@ func TestListManagedSkills_DirNameIsIdentity(t *testing.T) {
 	require.Len(t, deleted, 1)
 	assert.Equal(t, "deploy-dir", deleted[0].Name)
 }
+
+// ── 回收站单条彻底删除（卡片上的删除按钮） ───────────────────────────────
+
+// 只删这一个技能：它的目录和元数据都没了，同一作用域里别的已删除技能留着。
+func TestPurgeDeletedSkill_OnlyThatOne(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "gone", "要删的", "# 要删的\n")
+	require.NoError(t, err)
+	_, err = CreateManagedSkill(ScopeProject, 4, "keep", "留着的", "# 留着的\n")
+	require.NoError(t, err)
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "gone", DeletedByUser, ""))
+	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, "keep", DeletedByUser, ""))
+
+	require.NoError(t, PurgeDeletedSkill(ScopeProject, 4, "gone"))
+
+	deleted := ListDeletedSkills(4)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, "keep", deleted[0].Name, "other trashed skills stay")
+	// 目录和元数据都真的没了。
+	dir := filepath.Join(DeletedSkillsRoot(), "project-p4", "gone")
+	_, statErr := os.Stat(dir)
+	assert.True(t, os.IsNotExist(statErr), "the skill directory must be gone")
+	_, metaErr := os.Stat(dir + ".json")
+	assert.True(t, os.IsNotExist(metaErr), "the metadata sidecar must be gone too")
+}
+
+// 不存在的技能报 ErrSkillNotFound（路由映射成 404），不静默成功。
+func TestPurgeDeletedSkill_UnknownIsNotFound(t *testing.T) {
+	useTempDataDir(t)
+	assert.ErrorIs(t, PurgeDeletedSkill(ScopeProject, 4, "nope"), ErrSkillNotFound)
+	// 非法名字也是 not found，不会去删别的路径。
+	assert.ErrorIs(t, PurgeDeletedSkill(ScopeProject, 4, "../escape"), ErrSkillNotFound)
+}

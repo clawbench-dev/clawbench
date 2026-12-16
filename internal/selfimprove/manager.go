@@ -21,11 +21,27 @@ type Manager struct {
 	// passTotal / passDone are the pass in flight: how many sessions it took
 	// on and how many it has finished. Read by StatusOf for the panel's
 	// progress line; only meaningful while running.
-	passTotal int
-	passDone  int
-	stopCh    chan struct{}
-	doneCh    chan struct{}
-	nextRun   time.Time
+	passTotal     int
+	passDone      int
+	passStartedAt time.Time
+	// passProjectID is which project the pass in flight belongs to (0 = the
+	// scheduled all-projects pass). The 停止 button is global, but the panel
+	// showing it is per project: with this, a panel for another project can
+	// say "a pass for project X is running" instead of offering to stop
+	// something it does not own.
+	passProjectID int64
+	// passCancel stops the pass in flight (the panel's 停止 button). Nil when
+	// nothing is running; installed together with `running` so a stop that
+	// arrives right after the click still lands on the pass it meant.
+	passCancel context.CancelFunc
+	// userStopped records that the last cancellation was the user pressing
+	// 停止 rather than the timeout running out. The two are reported
+	// differently: a stop is a normal outcome ("processed so far stays"),
+	// a timeout is a failure.
+	userStopped bool
+	stopCh      chan struct{}
+	doneCh      chan struct{}
+	nextRun     time.Time
 }
 
 var defaultManager = &Manager{}
@@ -43,6 +59,7 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 		Enabled:       model.ConfigInstance.SelfImprove.Enabled,
 		LastRun:       state,
 		ManagedSkills: len(managed),
+		MaxSessions:   model.ConfigInstance.SelfImprove.MaxSessionsPerRun,
 	}
 	// The badge shows whether a model is available to run a pass at all: the
 	// learning agent (the built-in one) is what the loop needs now.
@@ -53,8 +70,18 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 	m.stateMu.Lock()
 	out.Running = m.running
 	next := m.nextRun
+	// The pass in flight is process-wide; only the project it belongs to (or
+	// the scheduled all-projects pass) may stop it.
+	if m.running {
+		out.CanStop = m.passProjectID <= 0 || m.passProjectID == projectID
+	}
 	if m.running && m.passTotal > 0 {
-		out.Progress = &RunProgress{Total: m.passTotal, Done: m.passDone}
+		p := &RunProgress{Total: m.passTotal, Done: m.passDone}
+		if !m.passStartedAt.IsZero() {
+			t := m.passStartedAt
+			p.StartedAt = &t
+		}
+		out.Progress = p
 	}
 	m.stateMu.Unlock()
 	if !next.IsZero() {
@@ -183,25 +210,62 @@ func recordImprovementWithRetry(src SessionSource, rec SessionImprovement) error
 // projectID <= 0 means every project. Order is fixed — old debt first — because
 // mixing this pass's new suggestions with last pass's backlog makes the list
 // impossible to reason about (design 9.4).
-func (m *Manager) RunNow(projectID int64) error {
-	return m.run(projectID, false)
+//
+// limit is how many sessions THIS pass takes on (the run dialog's number);
+// 0 or negative falls back to self_improve.max_sessions_per_run.
+func (m *Manager) RunNow(projectID int64, limit int) error {
+	return m.run(projectID, limit, false)
+}
+
+// StopPass cancels the pass in flight (the panel's 停止 button). What has
+// already been processed keeps its ledger rows; the rest stays pending for the
+// next pass. A stop is a normal outcome, not a failure.
+//
+// projectID scopes the stop to the pass it names: the running flag is
+// process-wide, so a panel for project B must not silently kill a pass that
+// belongs to project A. 0 means "whatever is running" (the scheduled
+// all-projects pass). False when nothing was running, or when the pass in
+// flight belongs to a different project — the caller reports "already
+// finished" rather than pretending it stopped something.
+func (m *Manager) StopPass(projectID int64) bool {
+	m.stateMu.Lock()
+	cancel := m.passCancel
+	owner := m.passProjectID
+	if cancel != nil && (projectID <= 0 || owner <= 0 || owner == projectID) {
+		m.userStopped = true
+	} else {
+		cancel = nil
+	}
+	m.stateMu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
 
 // run is the shared body. scheduled marks the pass that the wall clock
 // triggered: only that one advances the next slot (see Start).
-func (m *Manager) run(projectID int64, scheduled bool) error {
+func (m *Manager) run(projectID int64, limit int, scheduled bool) error {
 	m.stateMu.Lock()
 	if m.running {
 		m.stateMu.Unlock()
 		return errors.New("整理正在进行中")
 	}
 	m.running = true
+	m.userStopped = false
+	ctx, cancel := context.WithCancel(context.Background())
+	m.passCancel = cancel
+	m.passProjectID = projectID
 	m.stateMu.Unlock()
 
 	go func() {
+		defer cancel()
 		defer func() {
 			m.stateMu.Lock()
 			m.running = false
+			m.passCancel = nil
+			m.passProjectID = 0
 			m.stateMu.Unlock()
 		}()
 		cfg := model.ConfigInstance.SelfImprove
@@ -209,14 +273,17 @@ func (m *Manager) run(projectID int64, scheduled bool) error {
 		if d, err := time.ParseDuration(cfg.MaxDuration); err == nil && d > 0 {
 			timeout = d
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		// Named passCtx/passCancel: the outer cancel() stops the pass on a user
+		// 停止, this one only bounds it by max_duration. Reusing the names would
+		// shadow the pair that StopPass holds.
+		passCtx, passCancel := context.WithTimeout(ctx, timeout)
+		defer passCancel()
 
 		started := time.Now()
 		// No "apply the backlog first" step any more: there is no backlog. Each
 		// session the agent reads is written as it goes, so a pass is just the
 		// pass (design §6).
-		state := m.runPass(ctx, projectID, started)
+		state := m.runPass(passCtx, projectID, limit, started)
 		if scheduled {
 			state.ScheduledAt = &started
 		}
@@ -234,7 +301,10 @@ const (
 // runPass walks the pending sessions one by one. One session failing is
 // recorded in its progress file and skipped: a single bad conversation must not
 // cost the whole night's pass (design 6.7).
-func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Time) RunState {
+//
+// limit is how many sessions this pass takes on; <= 0 falls back to the
+// configured max_sessions_per_run.
+func (m *Manager) runPass(ctx context.Context, projectID int64, limit int, started time.Time) RunState {
 	state := RunState{At: &started, Status: runStatusOK}
 	// Remove whatever an earlier pass left behind: a pass that died between
 	// exporting a transcript and deleting it leaves the session's full text
@@ -247,8 +317,10 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 		state.Error = "没有可用的会话来源（数据库未就绪）"
 		return state
 	}
-	cfg := model.ConfigInstance.SelfImprove
-	todo, err := pendingWork(src, projectID, cfg.MaxSessionsPerRun)
+	if limit <= 0 {
+		limit = model.ConfigInstance.SelfImprove.MaxSessionsPerRun
+	}
+	todo, err := pendingWork(src, projectID, limit)
 	if err != nil {
 		state.Status = runStatusFailed
 		state.Error = err.Error()
@@ -258,12 +330,19 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 	// The pass in flight: how many sessions this one took on, and how many it
 	// has finished. StatusOf reads these for 「正在整理 3 / 12」; cleared when
 	// the pass ends so an idle panel never shows a stale bar.
-	m.setPassProgress(len(todo), 0)
+	m.setPassProgressAt(len(todo), 0, started)
 	defer m.setPassProgress(0, 0)
 	for _, s := range todo {
 		if ctx.Err() != nil {
-			state.Status = runStatusFailed
-			state.Error = "整理超时，剩下的留到下次"
+			// Cancelled while idle between sessions. A user stop is NOT a
+			// failure: what ran stands, the rest stays pending. A timeout
+			// (WithTimeout on the same ctx) stays a failure.
+			if m.wasUserStopped() {
+				state.Stopped = true
+			} else {
+				state.Status = runStatusFailed
+				state.Error = "整理超时，剩下的留到下次"
+			}
 			break
 		}
 		state.Sessions++
@@ -287,13 +366,8 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 		}
 		m.bumpPassDone()
 	}
-	if state.Sessions > 0 && state.FailedSessions == state.Sessions {
-		state.Status = runStatusFailed
-		if state.Error == "" {
-			state.Error = "这一批会话全部处理失败"
-		}
-	}
 	state.DurationMs = time.Since(started).Milliseconds()
+	m.finalizePassState(ctx, &state)
 
 	// Purge what was deleted long enough ago. One pass covers both halves:
 	// a deleted memory and a deleted skill share the same retention window.
@@ -304,6 +378,31 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 	}
 
 	return state
+}
+
+// finalizePassState settles the pass's outcome after the session loop.
+//
+// It exists as its own function for two reasons: the loop only notices a
+// cancellation at the TOP of the next iteration, so a 停止 pressed during the
+// LAST session would otherwise leave the pass looking like an ordinary
+// ok/failed one; and keeping that check plus the two branches inside runPass
+// pushed its cyclomatic complexity over the lint budget.
+func (m *Manager) finalizePassState(ctx context.Context, state *RunState) {
+	if !state.Stopped && ctx.Err() != nil && m.wasUserStopped() {
+		state.Stopped = true
+	}
+	if state.Stopped {
+		// A stop never reads as a failure, even when the sessions processed
+		// before the stop all failed — the user ended it on purpose.
+		state.Status = runStatusOK
+		return
+	}
+	if state.Sessions > 0 && state.FailedSessions == state.Sessions {
+		state.Status = runStatusFailed
+		if state.Error == "" {
+			state.Error = "这一批会话全部处理失败"
+		}
+	}
 }
 
 // pendingWork asks the source for the sessions that still have work: never
@@ -358,7 +457,7 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 
 // RunAllProjects is the scheduled entry point.
 func (m *Manager) RunAllProjects() {
-	if err := m.run(0, true); err != nil {
+	if err := m.run(0, 0, true); err != nil {
 		slog.Info("self-improve: scheduled pass skipped", slog.String("err", err.Error()))
 		return
 	}
@@ -437,13 +536,29 @@ func (m *Manager) isRunning() bool {
 	return m.running
 }
 
+// wasUserStopped reports whether the pass in flight was cancelled by the user's
+// 停止 click (as opposed to the max_duration timeout). Read by runPass to
+// decide whether an early exit is a normal outcome or a failure.
+func (m *Manager) wasUserStopped() bool {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	return m.userStopped
+}
+
 // setPassProgress records the size of the pass in flight and resets its
 // counter. Called once when the pass knows how many sessions it took on, and
 // again with zeros when it ends.
 func (m *Manager) setPassProgress(total, done int) {
+	m.setPassProgressAt(total, done, time.Time{})
+}
+
+// setPassProgressAt is setPassProgress with the pass's start time, so a panel
+// that reloaded mid-pass can resume the stopwatch truthfully.
+func (m *Manager) setPassProgressAt(total, done int, startedAt time.Time) {
 	m.stateMu.Lock()
 	m.passTotal = total
 	m.passDone = done
+	m.passStartedAt = startedAt
 	m.stateMu.Unlock()
 }
 

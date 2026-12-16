@@ -19,6 +19,7 @@ import (
 func MountSelfImproveRoutes(m plugins.Mount) {
 	m.Auth("/api/self-improve/status", ServeStatus)
 	m.Auth("/api/self-improve/run", ServeRun)
+	m.Auth("/api/self-improve/run/stop", ServeRunStop)
 	m.Auth("/api/self-improve/sessions/", ServeSessionSummary)
 	m.Auth("/api/self-improve/skills", ServeSkills)
 	m.Auth("/api/self-improve/skills/", ServeSkillAction)
@@ -83,8 +84,16 @@ func ServeRun(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProjectID   int64  `json:"projectId"`
 		ProjectPath string `json:"projectPath"`
+		// Limit is how many sessions THIS pass takes on (the run dialog's
+		// number). 0 falls back to self_improve.max_sessions_per_run; a
+		// negative value is a client error rather than "use the default".
+		Limit int `json:"limit"`
 	}
 	_ = httpx.DecodeOptionalJSON(r, &body)
+	if body.Limit < 0 {
+		writeErr(w, http.StatusBadRequest, "无效的处理数量")
+		return
+	}
 	// A pass always runs for ONE project. projectId=0 means "every project"
 	// to RunNow, which is the scheduled pass's job — a manual click must not
 	// silently sweep the whole instance, so a missing/invalid project is a 400
@@ -111,11 +120,30 @@ func ServeRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := core.Default().RunNow(pid); err != nil {
+	if err := core.Default().RunNow(pid, body.Limit); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"started": true})
+}
+
+// ServeRunStop cancels the pass in flight (the panel's 停止 button).
+//
+//	POST /api/self-improve/run/stop
+//
+// Sessions already processed keep their ledger rows; the rest stay pending for
+// the next pass. "Nothing was running" is not an error: the click may land
+// right after the pass ended on its own, and answering 409 would show a failure
+// for a state the user asked for anyway.
+func ServeRunStop(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	// The pass in flight is process-wide; the caller's project decides whether
+	// it may be stopped. A panel for another project gets stopped=false rather
+	// than killing a pass it does not own.
+	stopped := core.Default().StopPass(projectID(r))
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stopped": stopped})
 }
 
 // ServeSessionSummary turns ONE chat session into queue records on demand: the
@@ -243,10 +271,10 @@ func ServeDeletedSkills(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// ServeDeletedSkillsAction restores one deleted skill while its retention
-// window is still open:
+// ServeDeletedSkillsAction restores or purges one deleted skill:
 //
 //	POST /api/self-improve/deleted-skills/{name}/restore
+//	POST /api/self-improve/deleted-skills/{name}/purge   （彻底删除，卡片上的删除按钮）
 func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
@@ -257,7 +285,7 @@ func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, action, hasSlash := strings.Cut(rest, "/")
-	if !hasSlash || action != "restore" || name == "" {
+	if !hasSlash || name == "" || (action != "restore" && action != "purge") {
 		writeErr(w, http.StatusNotFound, "接口不存在")
 		return
 	}
@@ -268,6 +296,18 @@ func ServeDeletedSkillsAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		writeErr(w, http.StatusNotFound, "这个已删除的技能不存在")
+		return
+	}
+	if action == "purge" {
+		if perr := core.PurgeDeletedSkill(scope, pid, name); perr != nil {
+			if errors.Is(perr, core.ErrSkillNotFound) {
+				writeErr(w, http.StatusNotFound, "这个已删除的技能不存在")
+				return
+			}
+			writeErr(w, http.StatusConflict, perr.Error())
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	if err := core.RestoreSkill(scope, pid, name); err != nil {
@@ -465,10 +505,12 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
 }
 
-// ServeMemoryAction edits, archives or restores one memory entry:
-//   - PATCH  /api/self-improve/memory/{id}  {"content":"...","subject":"..."}
-//   - DELETE /api/self-improve/memory/{id}
-//   - POST   /api/self-improve/memory/{id}/restore
+// ServeMemoryAction edits, archives, restores or moves one memory entry:
+//
+//	PATCH  /api/self-improve/memory/{id}  {"content":"...","subject":"..."}
+//	DELETE /api/self-improve/memory/{id}
+//	POST   /api/self-improve/memory/{id}/restore
+//	POST   /api/self-improve/memory/{id}/scope   {"scope":"global"|"project"}
 //
 // Delete is an archive, not a purge (design 8.6): the entry leaves injection
 // and can be restored (POST .../restore). An id that exists in neither scope
@@ -485,6 +527,29 @@ func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		serveMemoryRestore(w, r, id)
+		return
+	}
+	if hasSlash && action == "scope" {
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		if id == "" {
+			writeErr(w, http.StatusNotFound, "接口不存在")
+			return
+		}
+		serveMemoryScope(w, r, id)
+		return
+	}
+	// 回收站里单条的彻底删除（卡片上的那个图标按钮）：只删已经进回收站的条目。
+	if hasSlash && action == "purge" {
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		if id == "" {
+			writeErr(w, http.StatusNotFound, "接口不存在")
+			return
+		}
+		serveMemoryPurge(w, r, id)
 		return
 	}
 	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
@@ -590,4 +655,82 @@ func serveMemoryRestore(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// serveMemoryPurge throws one deleted memory away for good — the per-card 删除
+// button in the trash. Unlike DeleteMemory (an archive, recoverable during the
+// retention window) this is irreversible; the UI confirms first.
+//
+//	POST /api/self-improve/memory/{id}/purge
+func serveMemoryPurge(w http.ResponseWriter, r *http.Request, id string) {
+	scope, projectIDForScope, _, ok, err := findMemory(id, projectID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		return
+	}
+	if err = core.PurgeDeletedMemoryEntry(scope, projectIDForScope, id); err != nil {
+		switch {
+		case errors.Is(err, core.ErrMemoryNotFound):
+			writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		case errors.Is(err, core.ErrMemoryNotDeleted):
+			writeErr(w, http.StatusConflict, "这条记忆还在生效列表里，请先删除它")
+		default:
+			writeMemoryErr(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// serveMemoryScope moves one entry between 项目 and 全局 (the card's
+// 升为全局 / 降为项目 buttons).
+//
+//	POST /api/self-improve/memory/{id}/scope  {"scope":"global"|"project"}
+//
+// The target scope decides where the project id comes from: promoting reads
+// the entry's own project (the caller may not promote another project's
+// memory), demoting lands it in the project the request is scoped to.
+func serveMemoryScope(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Scope string `json:"scope"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	pid := projectID(r)
+	var moved core.MemoryEntry
+	var err error
+	switch core.Scope(strings.TrimSpace(body.Scope)) {
+	case core.ScopeGlobal:
+		moved, err = core.MoveMemoryScope(id, pid, time.Now())
+	case core.ScopeProject:
+		if pid <= 0 {
+			writeErr(w, http.StatusBadRequest, "当前目录不是项目，无法降为项目记忆")
+			return
+		}
+		moved, err = core.MoveMemoryScope(id, pid, time.Now())
+	default:
+		writeErr(w, http.StatusBadRequest, "scope 只能是 global 或 project")
+		return
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, core.ErrMemoryNotFound):
+			writeErr(w, http.StatusNotFound, "这条记忆不存在")
+		case errors.Is(err, core.ErrMemoryScopeConflict):
+			writeErr(w, http.StatusConflict, "目标作用域里已有一条同主题的记忆")
+		case errors.Is(err, core.ErrMemoryNeedsProject):
+			writeErr(w, http.StatusBadRequest, "当前目录不是项目，无法在作用域之间搬移这条记忆")
+		case errors.Is(err, core.ErrMemoryNotLive):
+			writeErr(w, http.StatusConflict, "只有生效中的记忆才能切换作用域")
+		default:
+			writeMemoryErr(w, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, moved)
 }

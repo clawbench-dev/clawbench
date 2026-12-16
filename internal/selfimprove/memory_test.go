@@ -2,6 +2,7 @@ package selfimprove
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,4 +360,193 @@ func TestArchiveRestoreEdit_MissingEntry(t *testing.T) {
 	require.NoError(t, err)
 	_, err = EditMemory(ScopeProject, 2, e.ID, "", "", now)
 	assert.Error(t, err)
+}
+
+// ── 记忆作用域升降（升为全局 / 降为项目） ───────────────────────────────────
+
+// Promoting a project memory moves it into the global file and takes it OUT of
+// the project file: a copy would be injected twice and editing one would drift
+// from the other.
+func TestMoveMemoryScope_PromoteProjectToGlobal(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+
+	moved, err := MoveMemoryScope(entry.ID, 3, now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, ScopeGlobal, moved.Scope)
+	assert.Equal(t, int64(0), moved.ProjectID)
+	assert.Equal(t, entry.ID, moved.ID, "the id is the same entry, moved")
+	assert.Equal(t, "输出到 .clawbench-web/", moved.Content)
+
+	global, err := ListMemory(ScopeGlobal, 0)
+	require.NoError(t, err)
+	require.Len(t, global, 1)
+	project, err := ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	assert.Empty(t, project, "the project copy must be gone — a move, not a copy")
+}
+
+// Demoting a global memory lands it in the requesting project, out of global.
+func TestMoveMemoryScope_DemoteGlobalToProject(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeGlobal, 0, MemoryPreference, "称呼", "叫用户泷泽", now), now)
+	require.NoError(t, err)
+
+	moved, err := MoveMemoryScope(entry.ID, 9, now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, moved.Scope)
+	assert.Equal(t, int64(9), moved.ProjectID)
+
+	global, err := ListMemory(ScopeGlobal, 0)
+	require.NoError(t, err)
+	assert.Empty(t, global, "the global copy must be gone")
+	project, err := ListMemory(ScopeProject, 9)
+	require.NoError(t, err)
+	require.Len(t, project, 1)
+}
+
+// A same-subject entry already living in the target scope is a conflict the
+// user must resolve — never a silent merge.
+func TestMoveMemoryScope_ConflictInTargetScope(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	proj, _, err := UpsertMemory(memEntry(ScopeProject, 4, MemoryFact, "产物目录", "项目级版本", now), now)
+	require.NoError(t, err)
+	_, _, err = UpsertMemory(memEntry(ScopeGlobal, 0, MemoryFact, "产物目录", "全局版本", now), now)
+	require.NoError(t, err)
+
+	_, err = MoveMemoryScope(proj.ID, 4, now)
+	assert.ErrorIs(t, err, ErrMemoryScopeConflict)
+	// Nothing moved.
+	p, _ := ListMemory(ScopeProject, 4)
+	require.Len(t, p, 1, "a refused move must leave the entry where it was")
+}
+
+// Unknown id is ErrMemoryNotFound (the route maps it to 404).
+func TestMoveMemoryScope_UnknownID(t *testing.T) {
+	useTempDataDir(t)
+	_, err := MoveMemoryScope("mem-nope", 1, nowFixture())
+	assert.ErrorIs(t, err, ErrMemoryNotFound)
+}
+
+// Demoting needs a real project: with projectID 0 there is nowhere to land.
+func TestMoveMemoryScope_DemoteNeedsProject(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeGlobal, 0, MemoryFact, "称呼", "叫用户泷泽", now), now)
+	require.NoError(t, err)
+
+	_, err = MoveMemoryScope(entry.ID, 0, now)
+	require.Error(t, err)
+	// It stayed global.
+	g, _ := ListMemory(ScopeGlobal, 0)
+	require.Len(t, g, 1)
+}
+
+// Another project's memory is not promotable from this project's panel.
+func TestMoveMemoryScope_OtherProjectsMemoryIsNotFound(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 5, MemoryFact, "端口", "20000", now), now)
+	require.NoError(t, err)
+
+	_, err = MoveMemoryScope(entry.ID, 6, now)
+	assert.ErrorIs(t, err, ErrMemoryNotFound)
+}
+
+// 搬移的写入顺序是「先写目标、再删源」：第二次写失败时最坏是两边各一份
+// （用户看得见、能删），绝不是这条记忆在两个文件里都没了。
+func TestMoveMemoryScope_FailedSecondWriteNeverLosesTheEntry(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+
+	// 第一次写（目标：全局）成功，第二次写（删源）失败。
+	orig := saveMemoryScope
+	calls := 0
+	saveMemoryScope = func(scope Scope, pid int64, list []MemoryEntry) error {
+		calls++
+		if calls == 2 {
+			return errors.New("disk full")
+		}
+		return orig(scope, pid, list)
+	}
+	t.Cleanup(func() { saveMemoryScope = orig })
+
+	_, err = MoveMemoryScope(entry.ID, 3, now.Add(time.Hour))
+	require.Error(t, err, "the failed write is reported")
+
+	// 这条记忆仍在：最坏是全局和项目各有一份，不是两处都没了。
+	global, gerr := ListMemory(ScopeGlobal, 0)
+	require.NoError(t, gerr)
+	project, perr := ListMemory(ScopeProject, 3)
+	require.NoError(t, perr)
+	// 最坏情况是两边各一份（2），最好情况是一份（1）；绝不能是 0。
+	assert.GreaterOrEqual(t, len(global)+len(project), 1, "the entry must still exist in at least one scope")
+}
+
+// 只有生效中的记忆才能换作用域：把回收站里的一条搬过去只是把垃圾挪个地方。
+func TestMoveMemoryScope_DeletedEntryIsRefused(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	entry, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "产物目录", "输出到 .clawbench-web/", now), now)
+	require.NoError(t, err)
+	require.NoError(t, DeleteMemory(ScopeProject, 3, entry.ID, DeletedByUser, "", now))
+
+	_, err = MoveMemoryScope(entry.ID, 3, now)
+	assert.ErrorIs(t, err, ErrMemoryNotLive)
+	// 它还在原来的作用域里，没被挪动。
+	project, _ := ListMemory(ScopeProject, 3)
+	require.Len(t, project, 1)
+}
+
+// ── 回收站单条彻底删除（卡片上的删除按钮） ───────────────────────────────
+
+// 只删这一条：同一作用域里的别的已删除条目和所有生效中的条目都不受影响。
+func TestPurgeDeletedMemoryEntry_OnlyThatOne(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	live, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "活的", "还在生效", now), now)
+	require.NoError(t, err)
+	gone, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "要删的", "进回收站了", now), now)
+	require.NoError(t, err)
+	keep, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "留着的", "也进回收站", now), now)
+	require.NoError(t, err)
+	require.NoError(t, DeleteMemory(ScopeProject, 3, gone.ID, DeletedByUser, "", now))
+	require.NoError(t, DeleteMemory(ScopeProject, 3, keep.ID, DeletedByUser, "", now))
+
+	require.NoError(t, PurgeDeletedMemoryEntry(ScopeProject, 3, gone.ID))
+
+	list, err := ListMemory(ScopeProject, 3)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(list))
+	for _, e := range list {
+		ids = append(ids, e.ID)
+	}
+	assert.NotContains(t, ids, gone.ID, "the purged entry is gone for good")
+	assert.Contains(t, ids, keep.ID, "other trashed entries stay")
+	assert.Contains(t, ids, live.ID, "live entries are never touched")
+}
+
+// 生效中的条目不能「彻底删除」：那会跳过可恢复的归档这一步。
+func TestPurgeDeletedMemoryEntry_LiveEntryIsRefused(t *testing.T) {
+	useTempDataDir(t)
+	now := nowFixture()
+	live, _, err := UpsertMemory(memEntry(ScopeProject, 3, MemoryFact, "活的", "还在生效", now), now)
+	require.NoError(t, err)
+
+	err = PurgeDeletedMemoryEntry(ScopeProject, 3, live.ID)
+	assert.ErrorIs(t, err, ErrMemoryNotDeleted)
+	// 它还在。
+	list, _ := ListMemory(ScopeProject, 3)
+	require.Len(t, list, 1)
+}
+
+func TestPurgeDeletedMemoryEntry_UnknownID(t *testing.T) {
+	useTempDataDir(t)
+	assert.ErrorIs(t, PurgeDeletedMemoryEntry(ScopeProject, 3, "mem-nope"), ErrMemoryNotFound)
 }

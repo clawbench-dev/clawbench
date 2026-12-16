@@ -57,6 +57,10 @@ type RunState struct {
 	Applied        int    `json:"applied"`
 	Error          string `json:"error,omitempty"`
 	DurationMs     int64  `json:"durationMs,omitempty"`
+	// Stopped marks a pass the user cancelled from the panel: the sessions
+	// already processed keep their ledger rows, the rest stay pending. It is
+	// NOT a failure — the work done stands, so the line stays neutral.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Summary is the aggregate the dock badge and the panel header read.
@@ -84,17 +88,32 @@ type Summary struct {
 	// source, database error). The panel then omits the progress line instead
 	// of printing a 0 that reads as "nothing left to do".
 	CountsKnown bool `json:"countsKnown"`
+	// CanStop says whether THIS project may stop the pass in flight. The 停止
+	// button is process-wide, so a panel for another project must not offer to
+	// kill a pass it does not own — the server decides, since only it knows
+	// both ids. NOT omitempty: `false` is a real answer (and the client reads
+	// an absent field as "nothing to stop").
+	CanStop bool `json:"canStop"`
 	// Progress is how far the pass IN FLIGHT has got, set only while
 	// Running. Absent when idle — a finished pass reports itself through
 	// LastRun, and a stale 12/12 bar would read as still working.
 	Progress *RunProgress `json:"progress,omitempty"`
+	// MaxSessions is the configured per-run cap (self_improve.max_sessions_per_run,
+	// defaulted). The run dialog defaults its input to it: "the default the user
+	// can then change" without the client having to read the whole config.
+	MaxSessions int `json:"maxSessions,omitempty"`
 }
 
 // RunProgress is one pass in flight: how many sessions it took on, and how
-// many it has finished. The panel renders 「正在整理 3 / 12」 from this.
+// many it has finished. The panel renders 「本轮 3 / 12」 from this (the main
+// number stays the database total).
+//
+// StartedAt is when the pass began, so a panel that was reloaded mid-pass can
+// still show a truthful stopwatch instead of restarting from 0:00.
 type RunProgress struct {
-	Total int `json:"total"`
-	Done  int `json:"done"`
+	Total     int        `json:"total"`
+	Done      int        `json:"done"`
+	StartedAt *time.Time `json:"startedAt,omitempty"`
 }
 
 // ManagedSkill is one skill under the managed roots.

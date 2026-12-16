@@ -41,6 +41,11 @@ export interface LastRun {
   failedSessions?: number
   /** How many of `suggestions` were memories. */
   memories?: number
+  /**
+   * 这一轮是用户手动停掉的，不是失败：已经处理完的会话保留了进度，剩下的
+   * 留到下一轮。界面要把它和「失败」分开说。
+   */
+  stopped?: boolean
 }
 
 /** One stored memory entry (design 7.2, `MemoryEntry` in memory_store.go). */
@@ -99,7 +104,17 @@ export interface SelfImproveStatus {
   /** 计数读不出来时为 false：面板据此不画进度条，而不是显示一个假的 0。 */
   countsKnown?: boolean
   /** 正在跑的这一轮进度；只在 running 时有，跑完就没有了。 */
-  progress?: { total: number; done: number } | null
+  progress?: { total: number; done: number; startedAt?: string | null } | null
+  /**
+   * 这个项目能不能停掉正在跑的那一轮。运行标志是全进程一个，但「停止」要认
+   * 项目：面板属于别的项目时不能假装自己停得掉它（服务端说了算）。
+   */
+  canStop?: boolean
+  /**
+   * 设置里配的「每轮最多处理几个」。手动执行的弹框用它当默认值——用户能在
+   * 弹框里改，所以客户端不必去读整份配置。
+   */
+  maxSessions?: number
 }
 
 /** Result of a manual 「现在处理一遍」: what the run that just finished did. */
@@ -109,7 +124,6 @@ export interface RunNowResult {
   /** Suggestions created by this run (0 ⇒ "nothing new"). */
   added: number
 }
-
 /**
  * Result of summarizing ONE conversation (the chat Action Bar's 「总结经验」).
  * `skills` / `memory` count what was saved; 0/0 is the honest "this

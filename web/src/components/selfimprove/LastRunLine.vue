@@ -40,6 +40,16 @@ const line = computed<Line | null>(() => {
       status: 'failed',
     }
   }
+  // 手动停止：不是失败——已经处理完的保留了进度，剩下的留到下次。要说出来，
+  // 但不能红，和失败区分开。
+  if (run.stopped) {
+    return {
+      tone: 'muted',
+      icon: Clock,
+      text: t('selfImprove.lastRun.stopped', { n: run.sessions ?? 0 }),
+      status: 'stopped',
+    }
+  }
   return {
     tone: 'ok',
     icon: CheckCircle2,

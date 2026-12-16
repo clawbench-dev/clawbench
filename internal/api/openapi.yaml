@@ -13803,12 +13803,19 @@ paths:
           description: |
             自我提升的汇总状态：开关与运行态、上次整理结果、下次运行时间，
             以及进度用的两个计数（pending / improved，countsKnown 表示这两个数是否读到了）
-            和正在跑的这一轮的 progress（total / done，只在 running 时有）。
+            和正在跑的这一轮的 progress（total / done / startedAt，只在 running 时有）。
+            另有 maxSessions（设置里每轮最多处理几个，手动执行的弹框拿它当默认值）
+            和 canStop（这个项目能不能停掉正在跑的那一轮——运行标志是全进程的，
+            停止要认项目）。
   /api/self-improve/run:
     post:
       tags: [SelfImprove]
       summary: 处理当前项目的待处理会话（后台执行，轮询 status）
-      description: 读取已归档 / 已软删除的单聊会话，逐个交给整理模型产出记忆与技能建议；结果一律先待审。
+      description: |
+        读取已归档 / 已软删除的单聊会话，从最近往回逐个交给整理智能体，边读边写记忆与技能。
+        结果立即生效，不留待审队列。手动执行可用 limit 指定本次处理多少个会话（0 = 按设置里的
+        max_sessions_per_run）；跑的过程中可用 POST /api/self-improve/run/stop 停止，已处理的会话
+        保留进度，剩下的留到下一轮。
       operationId: selfImproveRun
       requestBody:
         content:
@@ -13818,11 +13825,35 @@ paths:
               properties:
                 projectId:
                   type: integer
+                projectPath:
+                  type: string
+                limit:
+                  type: integer
+                  description: 本次最多处理几个会话；0 = 按设置里的 max_sessions_per_run
       responses:
         "200":
           description: 已开始
+        "400":
+          description: 无效的项目，或 limit 为负数
         "409":
           description: 已有整理在进行
+  /api/self-improve/run/stop:
+    post:
+      tags: [SelfImprove]
+      summary: 停止正在进行的整理
+      description: |
+        取消当前那一轮整理：已经处理完的会话保留进度，剩下的留到下一轮。没有整理在跑时也返回 200
+        （stopped=false）——点击落在一轮刚结束之后不算错误。
+      operationId: selfImproveRunStop
+      parameters:
+        - name: project_path
+          in: query
+          description: 项目路径；缺省时取 clawbench_project cookie。停止要认项目：不属于这个项目的那一轮返回 stopped=false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {stopped: 是否真的停掉了一轮}"
   /api/self-improve/sessions/{id}/summary:
     post:
       tags: [SelfImprove]
@@ -14043,6 +14074,70 @@ paths:
           description: 已恢复
         "404":
           description: 这条记忆不存在（或已过保留期被清掉）
+  /api/self-improve/memory/{id}/scope:
+    post:
+      tags: [SelfImprove]
+      summary: 把一条记忆升级为全局或降级为项目
+      description: |
+        是搬移不是复制：升级后项目文件里不再有这条，降级后全局文件里不再有这条，否则同一句话会被
+        注入两次、改一处另一处悄悄漂移。目标作用域里已有同主题记忆时返回 409（合并与否由用户决定）。
+      operationId: selfImproveMemoryScope
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope:
+                  type: string
+                  enum: [global, project]
+      responses:
+        "200":
+          description: 搬移后的记忆条目（scope / project_id 已更新）
+        "400":
+          description: scope 不是 global/project，或当前目录不是项目却要求降级
+        "404":
+          description: 这条记忆不存在，或不属于当前可见的作用域
+        "409":
+          description: 目标作用域里已有同主题的记忆
+  /api/self-improve/memory/{id}/purge:
+    post:
+      tags: [SelfImprove]
+      summary: 彻底删除回收站里的一条记忆
+      description: |
+        回收站卡片上那个删除按钮走的这个：不用等保留期，立刻把这一条扔掉，之后没法恢复
+        （和 DELETE /memory/{id} 不同——那只是归档，保留期内还能恢复）。只能删已经进回收站的条目，
+        生效中的会返回 409。前端会先二次确认。
+      operationId: selfImprovePurgeMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已彻底删除
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 这条记忆还在生效列表里，得先删除它（归档）才能彻底删掉
   /api/self-improve/memory/clear-deleted:
     post:
       tags: [SelfImprove]
@@ -14094,6 +14189,29 @@ paths:
       responses:
         "200":
           description: 已恢复
+        "404":
+          description: 这个已删除的技能不存在
+  /api/self-improve/deleted-skills/{name}/purge:
+    post:
+      tags: [SelfImprove]
+      summary: 彻底删除回收站里的一个技能
+      description: |
+        回收站卡片上那个删除按钮走的这个：不用等保留期，立刻把技能目录连同它的元数据一起扔掉，
+        之后没法恢复。前端会先二次确认。
+      operationId: selfImprovePurgeSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已彻底删除
         "404":
           description: 这个已删除的技能不存在
   /api/self-improve/deleted-skills/clear:

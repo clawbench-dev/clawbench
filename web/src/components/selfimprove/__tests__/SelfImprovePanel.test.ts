@@ -18,7 +18,7 @@ vi.mock('lucide-vue-next', () => {
     'Lightbulb', 'Sparkles', 'Check', 'X', 'CheckCircle2', 'Inbox', 'Trash2', 'Undo2', 'History',
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
-    'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X',
+    'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X', 'Square',
     'Stethoscope',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
@@ -38,6 +38,8 @@ const skills = ref<ManagedSkill[]>([])
 const deletedSkills = ref<DeletedSkill[]>([])
 
 const runNow = vi.fn()
+const stopRun = vi.fn().mockResolvedValue({ stopped: true })
+const moveMemoryScope = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
@@ -47,6 +49,8 @@ const restoreMemory = vi.fn().mockResolvedValue(undefined)
 const restoreDeletedSkill = vi.fn().mockResolvedValue(undefined)
 const clearDeletedMemory = vi.fn().mockResolvedValue(undefined)
 const clearDeletedSkills = vi.fn().mockResolvedValue(undefined)
+const purgeDeletedMemory = vi.fn().mockResolvedValue(undefined)
+const purgeDeletedSkill = vi.fn().mockResolvedValue(undefined)
 const fetchStatusStrict = vi.fn()
 /** Queue of one-shot overrides for the next `fetchMemories` call (stale response cases). */
 const nextMemories: Array<() => Promise<MemoryEntry[]>> = []
@@ -67,6 +71,9 @@ const HOIST = vi.hoisted(() => ({
     lastRun: { status: 'never', suggestions: 0, applied: 0 },
     modelConfigured: false,
     managedSkills: 0,
+    progress: null,
+    // 服务端总是返回这个字段；夹具里的「可以停」让它默认成立。
+    canStop: true,
   } as SelfImproveStatus,
 }))
 
@@ -97,9 +104,13 @@ vi.mock('@/plugins/selfimprove/store', () => {
     restoreDeletedSkill: (...args: unknown[]) => restoreDeletedSkill(...args),
     clearDeletedMemory: (...args: unknown[]) => clearDeletedMemory(...args),
     clearDeletedSkills: (...args: unknown[]) => clearDeletedSkills(...args),
+    purgeDeletedMemory: (...args: unknown[]) => purgeDeletedMemory(...args),
+    purgeDeletedSkill: (...args: unknown[]) => purgeDeletedSkill(...args),
     updateSkill: (...a: unknown[]) => updateSkill(...a),
     deleteSkill: (...a: unknown[]) => deleteSkill(...a),
     runNow: (...args: unknown[]) => runNow(...args),
+    stopRun: (...args: unknown[]) => stopRun(...args),
+    moveMemoryScope: (...args: unknown[]) => moveMemoryScope(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
     setSelfImproveProjectRoot: (...args: unknown[]) => setSelfImproveProjectRoot(...args),
@@ -170,10 +181,12 @@ function mountPanel() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // clearAllMocks 也清掉了这些默认返回值：补回它们。
+  stopRun.mockResolvedValue({ stopped: true })
   // The revision bus is global: a bump in an earlier case would otherwise be
   // seen by the panels mounted in this one.
   resetDataRevisionForTest()
-  status.value = { ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true }
+  status.value = { ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true, pending: 40, maxSessions: 20 }
   skills.value = []
   memories.value = []
   deletedSkills.value = []
@@ -464,28 +477,101 @@ describe('SelfImprovePanel', () => {
 
   // The real runNow resolves only after the server's pass ends (minutes), so the
 // hook flips `running` right away. Each case below drives that same sequence:
-// click the enabled button, then wait for the mocked store to resolve.
+// click the enabled button (which opens the limit dialog), confirm the dialog,
+// then wait for the mocked store to resolve.
   async function clickRun(w: ReturnType<typeof mountPanel>): Promise<void> {
     const btn = w.find('[data-action="run-now"]')
     await btn.trigger('click')
     await flushPromises()
+    // The dialog must be open now; confirm it with the default limit.
+    const confirm = w.find('[data-action="confirm-run"]')
+    expect(confirm.exists()).toBe(true)
+    await confirm.trigger('click')
+    await flushPromises()
   }
 
-  it('「现在处理一遍」有新增时给出条数', async () => {
+  it('「现在处理一遍」先弹框选量级，确认后才开始', async () => {
+    status.value = {
+      ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true,
+      pending: 40, maxSessions: 20,
+    }
     runNow.mockResolvedValue({ run: { status: 'ok', suggestions: 3, applied: 0, at: '2026-12-20T03:10:00Z' }, added: 3 } satisfies RunNowResult)
     const w = mountPanel()
     await flushPromises()
-    await clickRun(w)
-    expect(runNow).toHaveBeenCalled()
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    // 弹框打开了，默认值是设置里的量。
+    const input = w.find('[data-run-limit-input]')
+    expect(input.exists()).toBe(true)
+    expect((input.element as HTMLInputElement).value).toBe('20')
+    // 直接点确认（等价于用户按默认值开始）。
+    await w.find('[data-action="confirm-run"]').trigger('click')
+    await flushPromises()
+    expect(runNow).toHaveBeenCalledWith(20)
     expect(w.find('[data-run-notice]').text()).toContain('提出 3 条')
   })
 
-  it('「现在处理一遍」没产出时说没有新建议', async () => {
+  it('弹框里改大量级（不超过待整理总数）后按它执行', async () => {
+    status.value = {
+      ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true,
+      pending: 60, maxSessions: 20,
+    }
     runNow.mockResolvedValue({ run: { status: 'ok', suggestions: 0, applied: 0 }, added: 0 } satisfies RunNowResult)
     const w = mountPanel()
     await flushPromises()
-    await clickRun(w)
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-run-limit-input]').setValue('50')
+    await w.find('[data-action="confirm-run"]').trigger('click')
+    await flushPromises()
+    expect(runNow).toHaveBeenCalledWith(50)
     expect(w.find('[data-run-notice]').text()).toContain('没有新的建议')
+  })
+
+  it('弹框的上限是待整理总数，超出的输入无法确认', async () => {
+    status.value = {
+      ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true,
+      pending: 10, maxSessions: 20, countsKnown: true,
+    }
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    // 快捷项里有「全部 10」。
+    expect(w.text()).toContain('全部 10')
+    await w.find('[data-run-limit-input]').setValue('99')
+    expect(w.find('[data-action="confirm-run"]').attributes('disabled')).toBeDefined()
+    // 「现在处理一遍」本身没被调过：确认被挡住了。
+    expect(runNow).not.toHaveBeenCalled()
+  })
+
+  it('没有待整理会话时点「现在处理一遍」不弹框，直接说明没有要处理的', async () => {
+    status.value = {
+      ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true,
+      pending: 0, maxSessions: 20, countsKnown: true,
+    }
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-run-limit-input]').exists()).toBe(false)
+    expect(w.find('[data-run-notice]').text()).toContain('没有待整理的会话')
+  })
+
+  it('计数读不到时不谎报「没有待整理」，照样弹框交给服务端判断', async () => {
+    status.value = {
+      ...HOIST.DEFAULT_STATUS, enabled: true, modelConfigured: true,
+      pending: 0, maxSessions: 20, countsKnown: false,
+    }
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-run-limit-input]').exists()).toBe(true)
+    expect(w.text()).not.toContain('没有待整理的会话')
+    // 上限没被假的 0 卡死（能改到比默认值大）。
+    await w.find('[data-run-limit-input]').setValue('50')
+    expect(w.find('[data-action="confirm-run"]').attributes('disabled')).toBeUndefined()
   })
 
   it('「现在处理一遍」失败时把原因说出来', async () => {
@@ -507,13 +593,55 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-action="run-now"]').attributes('disabled')).toBeDefined()
   })
 
-  it('运行中按钮禁用并显示秒表', async () => {
+  it('运行中底部按钮变成「停止」并显示秒表', async () => {
     setRunning(true)
     const w = mountPanel()
     await flushPromises()
-    const btn = w.find('[data-action="run-now"]')
-    expect(btn.attributes('disabled')).toBeDefined()
-    expect(w.find('[data-run-elapsed]').exists()).toBe(true)
+    // 运行中不再显示「现在处理一遍」，而是「停止」。
+    expect(w.find('[data-action="run-now"]').exists()).toBe(false)
+    const stop = w.find('[data-action="stop-run"]')
+    expect(stop.exists()).toBe(true)
+    // 秒表里必须有数字：面板中途打开（定时那趟在跑）时不能只印一个空的「停止 」。
+    expect(w.find('[data-run-elapsed]').text()).toMatch(/\d+:\d{2}/)
+    expect(stop.text()).toContain('停止')
+  })
+
+  it('中途打开面板时秒表接上服务端给的本轮开始时刻（不是从 0:00 重数）', async () => {
+    // 服务端说这一轮 3 分 20 秒前就开始了。
+    status.value = {
+      ...status.value,
+      progress: { total: 20, done: 3, startedAt: new Date(Date.now() - 200_000).toISOString() },
+    }
+    setRunning(true)
+    const w = mountPanel()
+    await flushPromises()
+    const elapsed = w.find('[data-run-elapsed]').text()
+    const m = /(\d+):(\d{2})/.exec(elapsed)
+    expect(m).not.toBeNull()
+    // 至少 3 分钟：接上了服务端的 startedAt，而不是从 0:00 数。
+    expect(Number(m![1])).toBeGreaterThanOrEqual(3)
+  })
+
+  it('点「停止」调用 stopRun', async () => {
+    stopRun.mockResolvedValue({ stopped: true })
+    setRunning(true)
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="stop-run"]').trigger('click')
+    await flushPromises()
+    expect(stopRun).toHaveBeenCalled()
+  })
+
+  it('一轮被手动停掉后说「已停止，剩下的留到下次」，不是「没有新建议」', async () => {
+    runNow.mockResolvedValue({
+      run: { status: 'ok', suggestions: 0, applied: 0, stopped: true }, added: 0,
+    } satisfies RunNowResult)
+    const w = mountPanel()
+    await flushPromises()
+    await clickRun(w)
+    const notice = w.find('[data-run-notice]')
+    expect(notice.text()).toContain('已停止')
+    expect(notice.text()).not.toContain('没有新的建议')
   })
 
   it('上次整理那行说「处理了 N 个会话，提出 M 条」', async () => {
@@ -687,6 +815,8 @@ describe('SelfImprovePanel · 审查回归', () => {
     const w = mountPanel()
     await flushPromises()
     await w.find('[data-action="run-now"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-action="confirm-run"]').trigger('click')
     await flushPromises()
     const notice = w.find('[data-run-notice]')
     expect(notice.classes()).toContain('is-error')
@@ -876,5 +1006,142 @@ describe('SelfImprovePanel · 视觉契约', () => {
     const w = mountPanel()
     await flushPromises()
     expect(w.find('[data-work-progress]').exists()).toBe(false)
+  })
+})
+
+// ── 记忆升降作用域 & 回收站样式 ────────────────────────────────────────────
+describe('SelfImprovePanel · 升为全局 / 降为项目', () => {
+  it('项目级卡片显示「升为全局」，点它调用 moveMemoryScope(id, global)', async () => {
+    memories.value = [mem({ id: 'p1', scope: 'project' })]
+    moveMemoryScope.mockResolvedValue(mem({ id: 'p1', scope: 'global' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const btn = w.find('[data-memory-id="p1"] [data-action="move-memory-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('升为全局')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveMemoryScope).toHaveBeenCalledWith('p1', 'global')
+  })
+
+  it('全局级卡片显示「降为项目」，点它调用 moveMemoryScope(id, project)', async () => {
+    memories.value = [mem({ id: 'g1', scope: 'global', project_id: 0, subject: '沟通偏好' })]
+    moveMemoryScope.mockResolvedValue(mem({ id: 'g1', scope: 'project' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const btn = w.find('[data-memory-id="g1"] [data-action="move-memory-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('降为项目')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveMemoryScope).toHaveBeenCalledWith('g1', 'project')
+  })
+
+  it('升降失败时给出失败原因（不静默）', async () => {
+    memories.value = [mem({ id: 'p1', scope: 'project' })]
+    moveMemoryScope.mockRejectedValue(new Error('conflict'))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-id="p1"] [data-action="move-memory-scope"]').trigger('click')
+    await flushPromises()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('升级失败'), expect.anything())
+  })
+
+  it('数量拆分：有全局记忆时显示「全局 g 条 · 本项目 p 条」', async () => {
+    memories.value = [
+      mem({ id: 'g1', scope: 'global', project_id: 0, subject: '沟通偏好' }),
+      mem({ id: 'p1', scope: 'project' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    expect(w.text()).toContain('全局 1 条 · 本项目 1 条')
+  })
+})
+
+describe('SelfImprovePanel · 回收站样式区分（视觉契约）', () => {
+  it('回收站卡片带 si-card--trash，容器是虚线斜纹的 si-trash', async () => {
+    memories.value = [mem({ id: 'w1', status: 'deleted', archived_at: '2026-12-18T00:00:00Z', deleted_by: 'user' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const trash = w.find('[data-deleted-memories]')
+    expect(trash.exists()).toBe(true)
+    expect(trash.classes()).toContain('si-trash')
+    expect(w.find('[data-deleted-id="w1"]').classes()).toContain('si-card--trash')
+  })
+
+  it('回收站容器虚线描边 + 斜纹底，卡片虚线 + 压暗 + 标题删除线', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
+    const trashRule = src.slice(src.indexOf('.si-trash {'), src.indexOf('}', src.indexOf('.si-trash {')))
+    expect(trashRule).toMatch(/border:\s*1px dashed/)
+    expect(trashRule).toMatch(/repeating-linear-gradient/)
+    const cardRule = src.slice(src.indexOf('.si-card--trash {'), src.indexOf('}', src.indexOf('.si-card--trash {')))
+    expect(cardRule).toMatch(/border-style:\s*dashed/)
+    expect(cardRule).toMatch(/opacity/)
+    const subjectRule = src.slice(
+      src.indexOf('.si-card--trash .si-card__skill {'),
+      src.indexOf('}', src.indexOf('.si-card--trash .si-card__skill {')),
+    )
+    expect(subjectRule).toMatch(/text-decoration:\s*line-through/)
+  })
+})
+
+// ── 回收站卡片上的「彻底删除」按钮 ─────────────────────────────────────────
+describe('SelfImprovePanel · 回收站单条彻底删除', () => {
+  it('每条已删除的记忆都有一个删除图标按钮，点它先二次确认', async () => {
+    memories.value = [
+      mem({ id: 'w1', status: 'deleted', archived_at: '2026-12-18T00:00:00Z', deleted_by: 'user', subject: '要删的' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const btn = w.find('[data-deleted-id="w1"] [data-action="purge-memory"]')
+    expect(btn.exists()).toBe(true)
+    // 拒绝确认 → 什么都不做
+    confirm.mockResolvedValueOnce(false)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(purgeDeletedMemory).not.toHaveBeenCalled()
+    // 确认 → 调 purge，并把主题说出来
+    confirm.mockResolvedValueOnce(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(purgeDeletedMemory).toHaveBeenCalledWith('w1')
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain('要删的')
+  })
+
+  it('每条已删除的技能也都有一个删除图标按钮，确认后调 purgeDeletedSkill', async () => {
+    deletedSkills.value = [{
+      name: 'old-skill', scope: 'project', projectId: 1,
+      deletedAt: '2026-12-18T00:00:00Z', deletedBy: 'user', description: '旧做法',
+    }]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const btn = w.find('[data-deleted-skill="old-skill"] [data-action="purge-skill"]')
+    expect(btn.exists()).toBe(true)
+    confirm.mockResolvedValueOnce(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(purgeDeletedSkill).toHaveBeenCalledWith('old-skill')
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain('old-skill')
+  })
+
+  it('彻底删除按钮是危险色的纯图标按钮（和恢复按钮同一档）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
+    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // 没有可见文字：图标是按钮里唯一的东西（title/aria-label 说明它）。
+    expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.purge'\)/)
+    expect(src).toMatch(/:title="t\('selfImprove\.deleted\.purge'\)"/)
+    expect(src).toMatch(/:aria-label="t\('selfImprove\.deleted\.purge'\)"/)
   })
 })

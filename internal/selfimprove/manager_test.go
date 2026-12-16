@@ -204,8 +204,8 @@ func TestRunNow_FullPass(t *testing.T) {
 	t.Cleanup(func() { SetSessionSource(nil) })
 
 	m := &Manager{}
-	require.NoError(t, m.RunNow(0))
-	assert.Error(t, (&Manager{running: true}).RunNow(0), "a second pass is refused while one runs")
+	require.NoError(t, m.RunNow(0, 0))
+	assert.Error(t, (&Manager{running: true}).RunNow(0, 0), "a second pass is refused while one runs")
 	for range 200 {
 		if !m.isRunning() {
 			break
@@ -373,7 +373,7 @@ func TestRecordImprovement_RetriesOnce(t *testing.T) {
 	t.Cleanup(func() { SetSessionSource(nil) })
 
 	m := &Manager{}
-	require.NoError(t, m.RunNow(3))
+	require.NoError(t, m.RunNow(3, 0))
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) && m.isRunning() {
 		time.Sleep(10 * time.Millisecond)

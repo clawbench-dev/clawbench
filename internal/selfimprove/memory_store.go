@@ -127,6 +127,142 @@ func (e MemoryEntry) Live() bool {
 // string comparison would break the day the message changes.
 var ErrMemoryNotFound = errors.New("selfimprove: memory not found")
 
+// ErrMemoryScopeConflict is returned when a scope move would collide with an
+// entry that already lives in the target scope with the same subject (the two
+// would be the same topic, so one has to win — the user's call, not a silent
+// merge).
+var ErrMemoryScopeConflict = errors.New("selfimprove: memory subject already exists in the target scope")
+
+// ErrMemoryNeedsProject is returned when a move needs a real project id (demoting
+// a global entry, or promoting a project entry) and none was given. The route
+// maps it to 400 with a sentence the user can act on.
+var ErrMemoryNeedsProject = errors.New("selfimprove: this move needs a project")
+
+// ErrMemoryNotLive is returned when a move is asked for an entry that is not in
+// injection (deleted / archived / merged). Only live entries have a scope worth
+// moving: carrying an archived one into the other file would just move a
+// trash row around. The UI only offers the button on live cards, so this is
+// the API's own guard.
+var ErrMemoryNotLive = errors.New("selfimprove: only live memories can change scope")
+
+// ErrMemoryNotDeleted is returned when a permanent delete is asked for an entry
+// that is not in the trash. Deleting a live entry outright would skip the
+// recoverable archive step the whole design rests on.
+var ErrMemoryNotDeleted = errors.New("selfimprove: only deleted memories can be purged")
+
+// saveMemoryScope is the write step of a scope move. It is a package var so
+// tests can inject a write failure and prove the move's ordering rule (target
+// first, source second) never loses an entry.
+var saveMemoryScope = saveMemoryLocked
+
+// MoveMemoryScope moves one entry between 项目 and 全局, keeping everything
+// about it (id, subject, content, confirmations, sources).
+//
+// It is a move, not a copy: promoting a project memory removes it from the
+// project file, otherwise the same sentence would be injected twice (once in
+// each scope) and editing one would silently drift from the other.
+//
+// projectID is the source project for a demotion (from global) and the target
+// for a promotion (to global); the direction is decided by the entry's current
+// scope, so the caller cannot promote a global entry by mistake.
+func MoveMemoryScope(id string, projectID int64, now time.Time) (MemoryEntry, error) {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+
+	global, err := loadMemoryLocked(ScopeGlobal, 0)
+	if err != nil {
+		return MemoryEntry{}, err
+	}
+	for i := range global {
+		if global[i].ID == id {
+			if !global[i].Live() {
+				return MemoryEntry{}, ErrMemoryNotLive
+			}
+			return demoteLocked(global, i, projectID, now)
+		}
+	}
+	return promoteLocked(global, id, projectID, now)
+}
+
+// demoteLocked moves global[i] into the project. Caller holds memoryMu and
+// passes the loaded global list (it is replaced, not mutated in place).
+//
+// The TARGET file is written first and the source removed second: if the
+// second write fails, the worst case is a duplicate the user can see and
+// delete — never an entry that vanished from both files.
+func demoteLocked(global []MemoryEntry, i int, projectID int64, now time.Time) (MemoryEntry, error) {
+	if projectID <= 0 {
+		return MemoryEntry{}, ErrMemoryNeedsProject
+	}
+	entry := global[i]
+	project, perr := loadMemoryLocked(ScopeProject, projectID)
+	if perr != nil {
+		return MemoryEntry{}, perr
+	}
+	if _, dup := findLiveBySubject(project, entry.Subject); dup {
+		return MemoryEntry{}, ErrMemoryScopeConflict
+	}
+	if cerr := checkMemoryCapacity(project); cerr != nil {
+		return MemoryEntry{}, cerr
+	}
+	entry.Scope = ScopeProject
+	entry.ProjectID = projectID
+	entry.UpdatedAt = now
+	if serr := saveMemoryScope(ScopeProject, projectID, append(project, entry)); serr != nil {
+		return MemoryEntry{}, serr
+	}
+	remaining := append(append([]MemoryEntry{}, global[:i]...), global[i+1:]...)
+	if serr := saveMemoryScope(ScopeGlobal, 0, remaining); serr != nil {
+		return MemoryEntry{}, serr
+	}
+	return entry, nil
+}
+
+// promoteLocked moves one project entry into the global list. Same
+// target-first write order as demoteLocked.
+func promoteLocked(global []MemoryEntry, id string, projectID int64, now time.Time) (MemoryEntry, error) {
+	// The entry must belong to this project: another project's memory is not
+	// something this project's panel may promote.
+	if projectID <= 0 {
+		return MemoryEntry{}, ErrMemoryNotFound
+	}
+	project, perr := loadMemoryLocked(ScopeProject, projectID)
+	if perr != nil {
+		return MemoryEntry{}, perr
+	}
+	pi := -1
+	for i := range project {
+		if project[i].ID == id {
+			pi = i
+			break
+		}
+	}
+	if pi < 0 {
+		return MemoryEntry{}, ErrMemoryNotFound
+	}
+	entry := project[pi]
+	if !entry.Live() {
+		return MemoryEntry{}, ErrMemoryNotLive
+	}
+	if _, dup := findLiveBySubject(global, entry.Subject); dup {
+		return MemoryEntry{}, ErrMemoryScopeConflict
+	}
+	if cerr := checkMemoryCapacity(global); cerr != nil {
+		return MemoryEntry{}, cerr
+	}
+	entry.Scope = ScopeGlobal
+	entry.ProjectID = 0
+	entry.UpdatedAt = now
+	if serr := saveMemoryScope(ScopeGlobal, 0, append(global, entry)); serr != nil {
+		return MemoryEntry{}, serr
+	}
+	remaining := append(append([]MemoryEntry{}, project[:pi]...), project[pi+1:]...)
+	if serr := saveMemoryScope(ScopeProject, projectID, remaining); serr != nil {
+		return MemoryEntry{}, serr
+	}
+	return entry, nil
+}
+
 var memoryMu sync.RWMutex
 
 func memoryDir() string { return filepath.Join(Root(), "memory") }
@@ -336,9 +472,9 @@ func checkMemoryCapacity(list []MemoryEntry) error {
 		return nil
 	}
 	if w, ok := WeakestMemory(list); ok {
-		return fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再应用", limit, w.Subject)
+		return fmt.Errorf("记忆已满（%d 条）：请先归档「%s」再继续", limit, w.Subject)
 	}
-	return fmt.Errorf("记忆已满（%d 条）：请先归档一条再应用", limit)
+	return fmt.Errorf("记忆已满（%d 条）：请先归档一条再继续", limit)
 }
 
 // RedactMemoryText drops a candidate whose text carries a secret or personal
@@ -429,6 +565,36 @@ func RestoreMemory(scope Scope, projectID int64, id string, now time.Time) error
 		}
 	}
 	return ErrMemoryNotFound
+}
+
+// PurgeDeletedMemoryEntry throws away ONE deleted entry, right now, without
+// waiting for the retention window — the per-card 删除 button in the trash.
+//
+// It only touches an entry that is ALREADY deleted: calling it on a live entry
+// is a conflict, not a silent delete. Deleting is irreversible (unlike
+// DeleteMemory, which is an archive) and the UI confirms first.
+func PurgeDeletedMemoryEntry(scope Scope, projectID int64, id string) error {
+	memoryMu.Lock()
+	defer memoryMu.Unlock()
+	list, err := loadMemoryLocked(scope, projectID)
+	if err != nil {
+		return err
+	}
+	idx := -1
+	for i := range list {
+		if list[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return ErrMemoryNotFound
+	}
+	if list[idx].ArchivedAt == nil {
+		return ErrMemoryNotDeleted
+	}
+	kept := append(append([]MemoryEntry{}, list[:idx]...), list[idx+1:]...)
+	return saveMemoryLocked(scope, projectID, kept)
 }
 
 // ClearDeletedMemory throws away every deleted entry of one scope, right now,
