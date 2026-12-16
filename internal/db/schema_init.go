@@ -1685,6 +1685,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create agent tables: %w", err)
 	}
 
+	// Create the credential vault table.
+	if _, err := store.WriteExec(dbschema.SecretsDDL); err != nil {
+		return fmt.Errorf("failed to create secrets table: %w", err)
+	}
+
 	// Schema migrations: add columns that may not exist in older databases.
 	// NOTE: Migration reads go through store.ReadDB(); the read pool is opened by
 	// store.Open before any migration runs, so reads here see the write pool's
