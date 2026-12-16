@@ -217,9 +217,50 @@ func agentForPush(agentID string) *model.Agent {
 	return nil
 }
 
-type dingtalkSessionMessenger struct{}
+// pushSessionInfo converts one service-level session row to the push
+// package's view. Shared by the three channel messengers so the field mapping
+// cannot drift between channels.
+func pushSessionInfo(s service.DingTalkSessionInfo) common.SessionInfo {
+	return common.SessionInfo{
+		ID:          s.ID,
+		Title:       s.Title,
+		ProjectPath: s.ProjectPath,
+		Backend:     s.Backend,
+		AgentID:     s.AgentID,
+		Model:       s.Model,
+	}
+}
 
-func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
+// pushSessionInfos converts a session list, preserving nil for an empty list.
+func pushSessionInfos(sessions []service.DingTalkSessionInfo) []common.SessionInfo {
+	result := make([]common.SessionInfo, len(sessions))
+	for i, s := range sessions {
+		result[i] = pushSessionInfo(s)
+	}
+	return result
+}
+
+// pushSessionInfoFor returns the push view of one session, or the underlying
+// error when the session does not exist.
+func pushSessionInfoFor(sessionID string) (common.SessionInfo, error) {
+	info, err := service.GetSessionInfoForPush(sessionID)
+	if err != nil {
+		return common.SessionInfo{}, err
+	}
+	return pushSessionInfo(info), nil
+}
+
+// listRecentSessionsForPush adapts service.ListRecentSessions to the push view.
+func listRecentSessionsForPush(limit int) ([]common.SessionInfo, error) {
+	sessions, err := service.ListRecentSessions(limit)
+	if err != nil {
+		return nil, err
+	}
+	return pushSessionInfos(sessions), nil
+}
+
+// findSessionsByPrefixForPush adapts the session search to the push view.
+func findSessionsByPrefixForPush(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
 	var sessions []service.DingTalkSessionInfo
 	var err error
 	if runningOnly {
@@ -230,37 +271,17 @@ func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly 
 	if err != nil {
 		return nil, err
 	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return pushSessionInfos(sessions), nil
+}
+
+type dingtalkSessionMessenger struct{}
+
+func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (dingtalkSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (dingtalkSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -268,18 +289,7 @@ func (dingtalkSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (dingtalkSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (dingtalkSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
@@ -356,47 +366,11 @@ func (feishuDBAdapter) SetLastSessionID(userID, sessionID string) error {
 type feishuSessionMessenger struct{}
 
 func (feishuSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
-	var sessions []service.DingTalkSessionInfo
-	var err error
-	if runningOnly {
-		sessions, err = service.FindRunningSessionsByPrefix(prefix)
-	} else {
-		sessions, err = service.FindSessionsByPrefix(prefix)
-	}
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (feishuSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (feishuSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -404,18 +378,7 @@ func (feishuSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (feishuSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (feishuSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
@@ -518,47 +481,11 @@ func (wechatDBAdapter) SetContextToken(userID, token string) error {
 type wechatSessionMessenger struct{}
 
 func (wechatSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
-	var sessions []service.DingTalkSessionInfo
-	var err error
-	if runningOnly {
-		sessions, err = service.FindRunningSessionsByPrefix(prefix)
-	} else {
-		sessions, err = service.FindSessionsByPrefix(prefix)
-	}
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (wechatSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (wechatSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -566,18 +493,7 @@ func (wechatSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (wechatSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (wechatSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
