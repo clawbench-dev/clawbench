@@ -81,7 +81,7 @@ window.clawbench.onContext((ctx) => {
 ## 链接
 
 - 仓库：<https://github.com/clawbench-dev/clawbench>
-- 应用开发文档：<https://github.com/clawbench-dev/clawbench/tree/main/docs/app-dev>
+- 应用开发文档：<https://github.com/clawbench-dev/clawbench/tree/main/hosted-apps-dev/docs>
 
 ## 许可证
 

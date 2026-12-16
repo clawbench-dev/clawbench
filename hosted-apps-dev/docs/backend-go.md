@@ -5,11 +5,10 @@
 
 **没有任何 SDK 需要安装。** 用标准库（Go）、`http` 模块（Node）、`http.server`（Python）
 都行，本文用 Go 的标准库写。完整可跑的例子是
-[`hosted-apps-dev/todo-app`](../../hosted-apps-dev/todo-app/main.go)，它同样只用标准库。
+[`todo-app`](../todo-app/main.go)，它同样只用标准库。
 
 > 以前有一个 Go SDK（`sdk/go`）把下面这些收成了函数。它已删除：剩下的事情用标准库
-> 写不到几十行，反而少一个要跟着平台版本走的依赖。见
-> [`sdk/README.md`](../../sdk/README.md)。
+> 写不到几十行，反而少一个要跟着平台版本走的依赖。
 
 - [1. 平台和你的服务之间的约定](#1-平台和你的服务之间的约定)
 - [2. 最小服务](#2-最小服务)

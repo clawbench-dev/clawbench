@@ -25,9 +25,9 @@ var docPaths = struct {
 	specHosted string // 规格：托管应用
 	specIndex  string
 }{
-	manifest:   filepath.Join("..", "..", "docs", "app-dev", "manifest.md"),
-	faq:        filepath.Join("..", "..", "docs", "app-dev", "faq.md"),
-	route:      filepath.Join("..", "..", "docs", "app-dev", "README.md"),
+	manifest:   filepath.Join("..", "..", "hosted-apps-dev", "docs", "manifest.md"),
+	faq:        filepath.Join("..", "..", "hosted-apps-dev", "docs", "faq.md"),
+	route:      filepath.Join("..", "..", "hosted-apps-dev", "docs", "README.md"),
 	specHosted: filepath.Join("..", "..", "docs", "spec", "features", "hosted-apps.md"),
 	specIndex:  filepath.Join("..", "..", "docs", "spec", "README.md"),
 }

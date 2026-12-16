@@ -2,9 +2,7 @@
 
 这份文件是给**写应用的人和 AI** 看的：动手之前先读它，能省掉大部分返工。
 
-比它更细的说明在 [`docs/app-dev/`](../docs/app-dev/README.md)；比它更权威的定义在
-[`docs/spec/features/hosted-apps.md`](../docs/spec/features/hosted-apps.md)。
-本文与那两份冲突时，以 spec 为准，并且本文要改过来。
+比它更细的说明在 [`docs/`](docs/README.md)。两者冲突时以那份为准，并且本文要改过来。
 
 ---
 
@@ -167,7 +165,8 @@ await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
 ### 1. 复制脚手架
 
 ```bash
-cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
+cd hosted-apps-dev
+cp -r scaffold ~/.clawbench/apps/my-app
 ```
 
 （`~/.clawbench` 是默认数据目录，不确定就看「设置 → 配置手册」。）
@@ -258,7 +257,7 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
   - `ctx.host.*` —— **只有卡片才有**：`readCard()` 按 id 取数据、`open()` 请求跳转、
     `onTheme()` 订阅主题。页面里没有 `host`，用的是 `window.clawbench`。
 
-细节见 [`docs/app-dev/cards.md`](../docs/app-dev/cards.md)。
+细节见 [`docs/cards.md`](docs/cards.md)。
 
 ---
 
@@ -310,5 +309,5 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
 - 清单字段变了 → 改第五节那张表；
 - 出现新的坑 → 加进第八节，不要只加在 FAQ 里。
 
-**本文里的每一条规矩，都应当在 spec 里有对应的说明。** 如果某条规矩只在本文出现，
+**本文里的每一条规矩，都应当在平台侧有对应的实现。** 如果某条规矩只在本文出现，
 说明它还没被真正落实，要小心。

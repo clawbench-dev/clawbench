@@ -123,4 +123,4 @@ export function mount(root, ctx) {
 - 装好应用后新建一个该智能体的会话就能看到；发第一条消息后它会被卸载。
 - 页面报错会冒到主界面的控制台（同页运行）。设置里打开「调试日志捕获」也能在 `client.log` 里看到。
 - 改完 `welcome.js` 后重装应用（版本号变了地址就变），否则浏览器可能还在用旧模块。
-- 完整例子：[`hosted-apps-dev/todo-app/welcome.js`](../../hosted-apps-dev/todo-app/welcome.js)。
+- 完整例子：[`todo-app/welcome.js`](../todo-app/welcome.js)。

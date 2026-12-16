@@ -25,7 +25,7 @@
 
 应用后端就是一个普通 HTTP 服务：读 `APP_PORT` 起服务、调用平台时带上那几个请求头，
 用标准库写几十行就够。写法见 [后端（自己的 HTTP 服务）](backend-go.md)，完整例子是
-[`hosted-apps-dev/todo-app`](../../hosted-apps-dev/todo-app/main.go)。
+[`todo-app`](../todo-app/main.go)。
 
 前端（应用页面）仍然用 npm 包 `@xulongzhe/clawbench-app-sdk`。
 

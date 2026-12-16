@@ -3,7 +3,8 @@
 复制一份，改成你自己的。
 
 ```bash
-cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
+cd hosted-apps-dev
+cp -r scaffold ~/.clawbench/apps/my-app
 ```
 
 `manifest.json` 里的 `id` 已经写成 `my-app`，和上面的目录名对得上，所以复制完就能用。
@@ -32,6 +33,5 @@ cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
 
 ## 下一步
 
-- 完整文档：[`docs/app-dev/`](../../docs/app-dev/README.md)
-- 平台规格：[`docs/spec/features/hosted-apps.md`](../../docs/spec/features/hosted-apps.md)
+- 完整文档：[`docs/`](../docs/README.md)
 - 完整例子：[`todo-app`](../todo-app/)，先看上一级那份 [`README`](../README.md)

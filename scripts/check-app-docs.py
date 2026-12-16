@@ -2,7 +2,7 @@
 """Checks that the app development docs only mention capabilities that exist.
 
 能力名出现在文档里但不在平台能力表里，读文档的人照着写清单，装应用时却报
-"未知能力"。这里把 `docs/app-dev/*.md` 里出现的 `xxx.yyy` 形态的能力名和
+"未知能力"。这里把 `hosted-apps-dev/docs/*.md` 里出现的 `xxx.yyy` 形态的能力名和
 能力表对照：表里没有的必须是已知的非能力词（例如文件名、域名），否则报错。
 
 用法：python3 scripts/check-app-docs.py
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "internal" / "apphost" / "workspace.go"
-DOCS = ROOT / "docs" / "app-dev"
+DOCS = ROOT / "hosted-apps-dev" / "docs"
 
 # 只认"看起来像能力名"的词。两条线索把它和文件名、域名、变量区分开：
 #   - 出现在反引号或双引号里（文档示范能力名时的固定写法）；
@@ -23,7 +23,17 @@ CAPABILITY = re.compile(r"[`\"]([a-z]+(?:-[a-z]+)?\.[a-z]+)[`\"]")
 
 
 # 文档里同样用反引号写、但不是能力名的词。
-NON_CAPABILITY = {"window.clawbench"}
+NON_CAPABILITY = {
+    "window.clawbench",
+    # 页面里的 JS 接口（和 window.clawbench 一类），不是清单能力名
+    "clawbench.outbound",
+    "host.request",
+    # Python 标准库模块名
+    "http.server",
+    # 清单里卡片的字段名
+    "demo.attributes",
+    "demo.data",
+}
 HOST_PREFIXES = ("ctx.", "window.", "this.", "result.", "err.", "console.")
 FILE_SUFFIXES = (".mod", ".md", ".json", ".go", ".js", ".mjs", ".html", ".svg", ".log", ".txt", ".pdf", ".png", ".yaml", ".yml", ".d.ts")
 
