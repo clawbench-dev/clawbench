@@ -332,3 +332,39 @@ describe('ChatPanelContent — rewind does not prefill the input', () => {
     expect(source).not.toMatch(/^\s*prefillInput,$/m)
   })
 })
+
+// ── 「输出完毕后朗读」：点一下要用一句话说明刚才那一下做了什么 ──
+//
+// 按钮只有一个闹钟图标，光看图形猜不出「点了会等这轮写完再读」。所以点下去
+// 要把说明弹成 toast（待读时和取消时各一句），否则用户只能靠猜。
+// 源码级校验：面板太重，不在这里挂载。
+describe('ChatPanelContent — 待读朗读点击有提示', () => {
+  async function toggleBody() {
+    const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    const start = source.indexOf('function toggleStreamingSpeech')
+    expect(start, 'toggleStreamingSpeech must exist').toBeGreaterThanOrEqual(0)
+    const end = source.indexOf('\n}\n', start)
+    expect(end).toBeGreaterThan(start)
+    return source.slice(start, end)
+  }
+
+  it('排上「输出完毕后朗读」时弹出说明', async () => {
+    const body = await toggleBody()
+    expect(body).toMatch(/toast\.show\(t\('chat\.speech\.afterPending'\)/)
+  })
+
+  it('取消待读时也弹一句', async () => {
+    const body = await toggleBody()
+    expect(body).toMatch(/toast\.show\(t\('chat\.speech\.afterCancelled'\)/)
+  })
+
+  it('两句文案中英文都有', async () => {
+    const zh = (await import('@/i18n/locales/zh')).default as any
+    const en = (await import('@/i18n/locales/en')).default as any
+    for (const loc of [zh, en]) {
+      expect(loc.chat.speech.afterPending).toBeTruthy()
+      expect(loc.chat.speech.afterCancelled).toBeTruthy()
+    }
+  })
+})

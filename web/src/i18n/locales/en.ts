@@ -1529,7 +1529,8 @@ export default {
       playing: 'Playing',
       speak: 'Read',
       speaking: 'Speaking',
-      afterPending: 'Will read when done (click again to cancel)',
+      afterPending: 'Will read after the reply finishes — click to cancel',
+      afterCancelled: 'Cancelled — this reply will not be read aloud',
     },
     voice: {
       recording: 'Recording',

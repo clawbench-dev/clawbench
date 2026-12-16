@@ -1544,7 +1544,8 @@ export default {
       playing: '朗读中',
       speak: '朗读',
       speaking: '朗读中',
-      afterPending: '读完后朗读（再点一下取消）',
+      afterPending: '回复写完后再读，点一下取消',
+      afterCancelled: '已取消：这轮写完不再朗读',
     },
     voice: {
       recording: '录音中',

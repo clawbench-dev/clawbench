@@ -1601,10 +1601,14 @@ function toggleStreamingSpeech(id) {
   const next = new Set(pendingAfterIds.value)
   if (next.has(key)) {
     next.delete(key)
+    toast.show(t('chat.speech.afterCancelled'), { type: 'info', icon: 'mute' })
   } else {
     next.add(key)
     // 记进 streamSpokenIds：自动朗读开着时，`done`/成员收尾的自动朗读不要再读一遍。
     streamSpokenIds.add(key)
+    // 按钮只有一个闹钟图标，光看图形猜不出「点了会等这轮写完再读」——
+    // 点下去时把这句话明说出来，用户才知道刚才那一下算不算生效。
+    toast.show(t('chat.speech.afterPending'), { type: 'info', icon: 'pending' })
   }
   pendingAfterIds.value = next
 }
