@@ -420,6 +420,7 @@ import MenuSelect, { type MenuSelectOption } from '@/components/common/MenuSelec
 import MeetingRegenerateSheet from './MeetingRegenerateSheet.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation'
 import { onAppResume } from '@/composables/useAppForeground'
@@ -1121,14 +1122,9 @@ async function askRename(): Promise<void> {
   record.value = updated
 }
 
-async function copy(text: string): Promise<void> {
+function copy(text: string): void {
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.show(t('common.copied'), { type: 'success', icon: 'copy' })
-  } catch (e) {
-    appLog.w('MeetingDetail', 'copy failed', e)
-  }
+  copyToClipboard(text, () => toast.show(t('common.copied'), { type: 'success', icon: 'copy' }), () => appLog.w('MeetingDetail', 'copy failed'))
 }
 
 /**
