@@ -617,6 +617,7 @@
           @close="quoteQuestion.closeSheet()"
           @pin="quoteQuestion.pinBar()"
           @unpin="quoteQuestion.unpinBar()"
+          @translate="onQuoteBarTranslate"
         />
       </Teleport>
 
@@ -633,10 +634,10 @@
         @close="cancelTarget()"
       />
 
-      <!-- Translation result from the Android native selection menu. The menu
-           dismisses before the reply arrives and cannot host content, so the
-           answer opens in a sheet that mirrors the toolbar's translation
-           panel. Removing the text closes the request. -->
+      <!-- Translation result sheet. Shared by the desktop floating toolbar's
+           翻译 button and the Android native selection menu (whose menu
+           dismisses before the reply arrives and cannot host content).
+           Removing the text closes the request. -->
       <TranslateSheet
         :open="!!quoteQuestion.nativeTranslateText.value"
         :text="quoteQuestion.nativeTranslateText.value"
@@ -2965,6 +2966,18 @@ function onQuoteBarAdd(note: string, opts?: { pickTarget?: boolean }) {
 }
 function onQuoteBarSend(text: string, opts?: { pickTarget?: boolean }) {
   quoteQuestion.sendMessage(text, opts)
+}
+
+/**
+ * 桌面端点「翻译」：走和手机端同一个底部弹窗（TranslateSheet）。
+ *
+ * 译文不再长在工具条里 —— 工具条长高一截会连带把位置算乱。这里的做法是塞上
+ * 选区文字，弹窗一打开就自己发请求；清掉文字就关闭。先收起工具条，同一段
+ * 选区在下一趟检查里会被认出来并跳过，不会把条又弹回来。
+ */
+function onQuoteBarTranslate(text: string) {
+  quoteQuestion.nativeTranslateText.value = text
+  quoteQuestion.hideBar()
 }
 // Android's own text-selection menu (see ClawBenchWebView.java) calls this when
 // the user taps 引用 / 评论. Installed here rather than inside the composable so

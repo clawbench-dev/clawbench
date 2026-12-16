@@ -355,6 +355,106 @@ describe('useQuoteQuestion', () => {
     })
   })
 
+  describe('hiding the bar for a live selection (翻译 → bottom sheet)', () => {
+    function mountWithComposable() {
+      const TestComponent = defineComponent({
+        setup() { useQuoteQuestion(); return () => h('div') },
+      })
+      return mount(TestComponent)
+    }
+
+    /** Create a quotable DOM selection and return its container. */
+    function selectInMarkdown(text: string) {
+      const container = document.createElement('div')
+      container.className = 'markdown-body'
+      container.setAttribute('data-file-path', '/a.md')
+      const span = document.createElement('span')
+      span.textContent = text
+      container.appendChild(span)
+      document.body.appendChild(container)
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      return container
+    }
+
+    function runSelectionCheck() {
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+    }
+
+    it('keeps the bar hidden when the same selection is checked again after hideBar', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+
+      // 翻译: hand the text to the sheet and dismiss the toolbar.
+      qq.hideBar()
+      expect(qq.visible.value).toBe(false)
+
+      // The delayed pointerup check / selectionchange still sees the text.
+      runSelectionCheck()
+      expect(qq.visible.value, 'the same selection must not bring the bar back').toBe(false)
+      expect(ctx.quoteData.value).toBeNull()
+
+      wrapper.unmount()
+    })
+
+    it('shows the bar again for a different selection after hideBar', () => {
+      const wrapper = mountWithComposable()
+      const container = selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      qq.hideBar()
+
+      // The user picks another snippet (no empty-selection check in between).
+      const span = document.createElement('span')
+      span.textContent = 'another sentence'
+      container.appendChild(span)
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+      runSelectionCheck()
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('another sentence')
+
+      wrapper.unmount()
+    })
+
+    it('does not swallow the next selection after the hidden one was cleared', () => {
+      // Regression: the old one-shot boolean stayed armed when the selection
+      // vanished before the delayed check ran, eating the NEXT selection's bar.
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      qq.hideBar()
+
+      // Selection cleared (click outside) before the next check.
+      window.getSelection()?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      runSelectionCheck()
+      expect(qq.visible.value).toBe(false)
+
+      // A fresh selection must show the bar normally.
+      selectInMarkdown('another sentence')
+      runSelectionCheck()
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('another sentence')
+
+      wrapper.unmount()
+    })
+  })
+
   describe('scroll dismissal (issue #544)', () => {
     function mountWithComposable() {
       const TestComponent = defineComponent({

@@ -179,13 +179,12 @@ const lastSelectionQuote = ref<QuoteData | null>(null)
 const expandRequest = ref(0)
 
 /**
- * Text the Android native selection menu asked us to translate.
+ * Text to translate in the bottom sheet (TranslateSheet).
  *
- * The native menu dismisses as soon as an item is tapped, so there is nothing
- * left on screen to show the answer next to (the web toolbar shows its
- * translation inline, under the actions). The frontend instead opens a bottom
- * sheet — the same surface the app already uses for selection pickers — and
- * renders the translation panel inside it with the toolbar's own look.
+ * Shared by both entry points: the Android native selection menu (which cannot
+ * host content) and the desktop floating toolbar's 翻译 button. The request,
+ * busy state, language chips and copy button live in the sheet, so the toolbar
+ * never grows and its anchored position stays put.
  *
  * A ref rather than a boolean: the sheet reads the text directly, and clearing
  * it on close is what marks the request as handled.
@@ -245,6 +244,17 @@ let pointerReleaseTimer: ReturnType<typeof setTimeout> | null = null
  * button still down, surfacing the bar mid-drag — the very defect being fixed.
  */
 let showTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * 我们自己主动收起工具条时还留在页面上的那段选区文字。
+ *
+ * 点「翻译」→ hideBar() 收起工具条并弹底部面板，但选区还在，所以下一次检查
+ * （指针抬起后 120ms 那次、以及任何 selectionchange）会判定「有选区」并把
+ * 条重新显示出来 —— 用户看到的就是工具条没关掉 / 闪一下又回来。
+ *
+ * 记住被收起的那段文字而不是用一个一次性开关：同一段选区一直跳过，选区被
+ * 清空或换成别的文字就失效，这样不会吞掉之后新选的文字。
+ */
+let suppressedSelectionText: string | null = null
 
 /**
  * Rect the floating toolbar should attach to: the BOUNDING BOX of the whole
@@ -337,6 +347,8 @@ let lastPointerActivity = 0
 function evaluateSelection() {
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+    // The selection is gone: any "ignore this selection" state is stale now.
+    suppressedSelectionText = null
     // In composer mode the bar stays open (it was opened deliberately, not by a
     // selection) and an already-captured quote survives — otherwise deselecting
     // would silently discard the snippet the user picked.
@@ -385,6 +397,7 @@ function evaluateSelection() {
   // Only selections inside quotable content (see quotableContainer) are ours.
   const container = quotableContainer(sel)
   if (!container) {
+    suppressedSelectionText = null
     if (!barPinned.value && !composerContext.value) {
       barVisible.value = false
       barSource.value = null
@@ -392,6 +405,34 @@ function evaluateSelection() {
       lastSelectionQuote.value = null
     }
     return
+  }
+
+  const derived = deriveQuoteData(sel, container)
+  if (!derived) {
+    suppressedSelectionText = null
+    if (!barPinned.value && !composerContext.value) {
+      barVisible.value = false
+      barSource.value = null
+      anchorRect.value = null
+      lastSelectionQuote.value = null
+    }
+    return
+  }
+
+  // We deliberately hid the bar for THIS selection (翻译 → bottom sheet). The
+  // delayed pointerup check / selectionchange still sees the same text and
+  // would put the bar straight back. Keep it hidden until the selection is
+  // cleared or replaced — a new selection must show normally.
+  if (suppressedSelectionText !== null) {
+    if (derived.text === suppressedSelectionText) {
+      barVisible.value = false
+      barSource.value = null
+      setQuoteData(null)
+      anchorRect.value = null
+      lastSelectionQuote.value = null
+      return
+    }
+    suppressedSelectionText = null
   }
 
   // Capture where the selection sits so the bar can float next to it. Done once
@@ -403,17 +444,6 @@ function evaluateSelection() {
   followAnchorEl.value = null
   // ...and which surface it belongs to, so a scroll elsewhere cannot dismiss it.
   quoteAnchorEl.value = container
-
-  const derived = deriveQuoteData(sel, container)
-  if (!derived) {
-    if (!barPinned.value && !composerContext.value) {
-      barVisible.value = false
-      barSource.value = null
-      anchorRect.value = null
-      lastSelectionQuote.value = null
-    }
-    return
-  }
 
   // Remember it for the Android native selection menu: by the time that menu's
   // item is tapped the DOM selection is already gone, so this is the only copy.
@@ -865,6 +895,8 @@ export function useQuoteQuestion() {
       document.removeEventListener('touchcancel', onPointerUp)
       document.removeEventListener('scroll', onScroll, true)
       pointerCount = 0
+      // 模块级状态，留到下一个实例身上会默默吞掉它的第一次选区。
+      suppressedSelectionText = null
       if (pointerReleaseTimer) {
         clearTimeout(pointerReleaseTimer)
         pointerReleaseTimer = null
@@ -898,6 +930,9 @@ export function useQuoteQuestion() {
     anchorRect.value = null
     followAnchorEl.value = null
     lastSelectionQuote.value = null
+    // closeSheet 会把选区清掉，用不上那个抑制状态；但它也是「清场」入口
+    // （测试、切会话），所以不能给下一次留下一个没用掉的标记。
+    suppressedSelectionText = null
     resetInspectContext()
   }
 
@@ -1046,6 +1081,12 @@ export function useQuoteQuestion() {
         return
       }
     }
+    // Capture the still-live selection BEFORE tearing the quote down: it is
+    // what the next selection check must recognise and skip (翻译 → sheet).
+    const live = window.getSelection()
+    suppressedSelectionText = live && !live.isCollapsed
+      ? live.toString().trim() || null
+      : null
     cancelPendingShow()
     barVisible.value = false
     barPinned.value = false
@@ -1245,8 +1286,8 @@ export function useQuoteQuestion() {
       return
     }
 
-    // "翻译" has no inline place to show its answer: the native menu is gone by
-    // the time we run, so the panel is opened in a bottom sheet instead.
+    // "翻译" opens the shared bottom sheet (same as the desktop toolbar's
+    // translate button): there is no inline place to show the answer.
     if (action === 'translate') {
       nativeTranslateText.value = data.text || ''
       return
@@ -1466,8 +1507,8 @@ export function useQuoteQuestion() {
     composerAttachment,
     // Bumped by the Android native menu to ask the bar to open its input.
     expandRequest,
-    // Selection text the Android native menu asked to translate (the sheet
-    // reads it, and clearing it closes the request).
+    // Selection text to translate in the bottom sheet (set by the toolbar's
+    // 翻译 button and the Android native menu; clearing it closes the sheet).
     nativeTranslateText,
     openSheet: () => { sheetOpen.value = true },
     closeSheet,

@@ -1,10 +1,9 @@
 <template>
-  <!-- The Android native selection menu has nowhere to show a translation: the
-       menu dismisses as soon as an item is tapped, so the answer would have to
-       appear in a UI we do not draw. This sheet is that display place — the
-       same bottom sheet the app uses for every other picker, carrying the
-       toolbar's own translation panel inside it so the result reads exactly as
-       it does on the desktop bar (language chips, translated text, copy). -->
+  <!-- The translation result sheet, shared by the desktop floating toolbar's
+       翻译 button and the Android native selection menu (whose menu dismisses
+       as soon as an item is tapped and cannot host content). It is the same
+       bottom sheet the app uses for every other picker: source snippet,
+       language chips, translated text and copy. -->
   <BottomSheet
     :open="open"
     auto
@@ -20,12 +19,13 @@
 
     <div class="qts-body">
       <!-- The source snippet: the sheet is about one selection, and after the
-           native menu closes this is the only place the words still appear. -->
+           native menu closes / the toolbar hides this is the only place the
+           words still appear. -->
       <div v-if="text" class="qts-source">{{ text }}</div>
 
-      <!-- In flight: the panel is reserved before the reply arrives, the same
-           treatment the toolbar got, so a press on 翻译 is visibly doing
-           something during the multi-second model call. -->
+      <!-- In flight: the panel is reserved before the reply arrives so a
+           press on 翻译 is visibly doing something during the multi-second
+           model call. -->
       <div v-if="translating" class="qts-panel qts-panel--busy">
         <div class="qts-loading">
           <LoadingIndicator size="sm" inline />
@@ -60,13 +60,12 @@
 
 <script setup lang="ts">
 /**
- * Translation result sheet (mobile).
+ * Translation result sheet (desktop toolbar + Android native menu).
  *
- * The desktop flow shows the translation inline under the toolbar's actions;
- * here the entry point is the Android native text-selection menu, which cannot
- * host arbitrary content. This component performs the same request as the
- * toolbar (`onTranslateClick` in QuoteQuestionBar) so both paths agree on the
- * target languages, the busy state and the failure caption.
+ * Both entry points hand the selected text to `nativeTranslateText` and open
+ * this sheet: the toolbar no longer grows a translation panel, and the native
+ * menu cannot host arbitrary content. Target languages, busy state, language
+ * chips and failure caption all live here.
  */
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -228,8 +227,8 @@ watch(
   overflow-y: auto;
 }
 
-/* Mirrors the toolbar's translation panel: the same language chips, the same
-   text treatment, so the result looks identical on both platforms. */
+/* Language chips + translated text, matching the app's other translation
+   panels. */
 .qts-panel {
   display: flex;
   flex-direction: column;

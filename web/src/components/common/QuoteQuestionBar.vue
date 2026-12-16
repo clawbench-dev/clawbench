@@ -54,25 +54,18 @@
           <Quote :size="14" />
           <span>{{ t('quoteBar.quoteSelection') }}</span>
         </button>
-        <!-- Translate the selection. There is one obvious target — the language
-             the interface is already in — so this is a plain button, not a
-             language picker: a user reading English in a Chinese UI wants
-             Chinese, and asking them to choose would be a second click for the
-             only answer. The result APPENDS to the toolbar (see the
-             `.qq-translation` block below) instead of opening a dialog: the
-             selection stays alive behind the bar, so the translated text sits
-             next to the words it came from. -->
+        <!-- Translate the selection. The toolbar only announces the action;
+             the request and the result live in TranslateSheet, the same bottom
+             sheet the Android native menu opens. Keeping the result out of the
+             toolbar avoids growing it (which used to move the anchor). -->
         <button
           class="quote-bar-action"
           type="button"
-          :disabled="translating"
           :title="t('quoteBar.translateHint')"
           :aria-label="t('quoteBar.translate')"
-          :aria-busy="translating"
           @click.stop="onTranslateClick"
         >
-          <LoadingIndicator v-if="translating" size="sm" inline />
-          <Languages v-else :size="14" />
+          <Languages :size="14" />
           <span>{{ t('quoteBar.translate') }}</span>
         </button>
         <!-- Inspect mode only: the pointer always lands on the innermost
@@ -87,47 +80,6 @@
           <ArrowUp :size="14" />
           <span>{{ t('quoteBar.selectParent') }}</span>
         </button>
-        </div>
-        <!-- Translation in flight: the panel is reserved BEFORE the reply
-             arrives, so pressing 翻译 visibly does something during the (often
-             several-second) model call. Without this the only signal was a
-             button that looked identical while disabled, and the bar read as
-             unresponsive. -->
-        <div v-if="translating" class="qq-translation qq-translation--busy" @pointerdown="onRowPointerDown">
-          <div class="qq-translation-loading">
-            <LoadingIndicator size="sm" inline />
-            <span>{{ t('quoteBar.translating') }}</span>
-          </div>
-        </div>
-        <!-- Translation result. Sits UNDER the actions, in the toolbar's own
-             width: the bar is `max-content` and anchored, so a long translation
-             must be allowed to wrap/scroll instead of stretching the bar across
-             the viewport (see .qq-translation-text).
-
-             When the selection was already in the interface language the reply
-             carries EVERY other supported language, so the panel gets a row of
-             language chips and shows one at a time — seven stacked paragraphs
-             would bury the selection this bar is attached to. -->
-        <div v-if="hasTranslation" class="qq-translation" @pointerdown="onRowPointerDown">
-          <div v-if="translations.length > 1" class="qq-translation-langs">
-            <button
-              v-for="tr in translations"
-              :key="tr.code"
-              type="button"
-              class="qq-translation-lang"
-              :class="{ 'is-active': tr.code === activeLang }"
-              @pointerdown.stop="onRowPointerDown"
-              @click.stop="activeLang = tr.code"
-            >{{ tr.label }}</button>
-          </div>
-          <span v-else class="qq-translation-lang">{{ translations[0].label }}</span>
-          <div class="qq-translation-text">{{ activeTranslation?.text || '' }}</div>
-          <CopyButton
-            :text="activeTranslation?.text || ''"
-            class="qq-translation-copy"
-            :title-key="'common.copy'"
-            @pointerdown.stop="onRowPointerDown"
-          />
         </div>
       </div>
 
@@ -260,21 +212,12 @@ import { computeSelectionToolbarStyle } from '@/utils/selectionToolbarPosition'
 import { useVisualViewportInset } from '@/composables/useVisualViewportInset'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useAgents } from '@/composables/useAgents'
-import { useToast } from '@/composables/useToast'
 import { useChosenTarget, chooseTarget, clearChosenTarget } from '@/composables/useConversationTarget'
-import { apiGet, apiPost } from '@/utils/api'
-import { appLog } from '@/utils/appLog'
-import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
-import { translationTargets } from '@/utils/textLanguage'
-import { SUPPORTED_LOCALES } from '@/i18n/locales'
-import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 
-const { t, locale } = useI18n()
-const toast = useToast()
+const { t } = useI18n()
 
 // ── Destination row ────────────────────────────────────────────
 // The bar shows WHICH conversation the comment will land in, so "send" is never
@@ -332,7 +275,7 @@ const props = defineProps({
   // element inspector. Non-empty also enables the "select parent" action.
   contextLabel: { type: String, default: '' },
 })
-const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin', 'select-parent'])
+const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin', 'select-parent', 'translate'])
 
 const expanded = ref(false)
 const inputText = ref('')
@@ -586,144 +529,15 @@ function onCopyAction() {
 
 // ── Translation of the selection ──────────────────────────────
 //
-// Normally the target is the interface's own language — the one the user is
-// demonstrably reading right now. But when the SELECTION is already in that
-// language, translating into it would hand the same words back, so it becomes a
-// request for the other supported languages instead (see translationTargets).
-//
-// The supported list comes from the server rather than SUPPORTED_LOCALES: the
-// interface ships two languages while the translator accepts eight, and "the
-// other ones" has to mean what the server can actually produce.
-const translating = ref(false)
-/** Bumped whenever a translation becomes stale (new selection / bar hidden),
- *  so a late reply cannot overwrite the panel or leave the button disabled. */
-let translateSeq = 0
-/** code → translation, in the order the languages were resolved. */
-const translations = ref([])
-/** Which of the translations the panel is showing. */
-const activeLang = ref('')
-
-/** Human label for a language code, preferring the server's own label. */
-const langLabelOf = (code) =>
-  serverLangs.value.find((l) => l.code === code)?.label
-  ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label
-  ?? code
-
-/** Language names written in their own language: the chip that names a
- *  language is part of the translation, so a Chinese reader must not see
- *  "Simplified Chinese". The server's label is an English name and is kept
- *  only for languages missing here (the table lives beside SUPPORTED_LOCALES
- *  so the two lists do not drift). */
-const nativeLangLabelOf = (code) =>
-  NATIVE_LANG_LABELS[code] ?? langLabelOf(code)
-
-/** What the panel currently shows: only after a translation has produced text. */
-const hasTranslation = computed(() => translations.value.length > 0)
-const activeTranslation = computed(
-  () => translations.value.find((tr) => tr.code === activeLang.value) ?? translations.value[0] ?? null,
-)
-
-/**
- * The languages the server accepts, cached for the session.
- *
- * Loaded lazily on the first translate click — nothing else in the app needs
- * the list, and a failed read must not break translation: it falls back to the
- * interface language alone, which is the old behaviour.
- */
-const serverLangs = ref([])
-let langsPromise = null
-
-function loadServerLangs() {
-  if (serverLangs.value.length) return Promise.resolve(serverLangs.value)
-  if (!langsPromise) {
-    langsPromise = apiGet('/api/ai/translate/langs')
-      .then((res) => {
-        const langs = Array.isArray(res?.langs) ? res.langs : []
-        if (langs.length) serverLangs.value = langs
-        return langs
-      })
-      .catch((e) => {
-        appLog.w('QuoteQuestionBar', 'load translate langs failed', e)
-        return []
-      })
-  }
-  return langsPromise
-}
-
-async function onTranslateClick() {
+// The toolbar only emits the selected text. The request, busy state, language
+// chips and copy button all live in TranslateSheet, shared by desktop and the
+// Android native menu. Nothing is rendered under the toolbar: that would make
+// it taller and move its anchored position.
+function onTranslateClick() {
   const text = props.quoteData?.text || ''
-  if (!text || translating.value) return
-  // Pin while the model works: the request can take several seconds and the
-  // selection may be lost meanwhile (clicking anywhere, a scroll). Without the
-  // pin the global selection handler would tear the bar down mid-request and
-  // the translation would land nowhere.
-  emit('pin')
-  // The result belongs to THIS selection: a stale one from the previous
-  // selection must go the moment a new request starts, otherwise the panel
-  // shows the old translation while the new one is still in flight.
-  translations.value = []
-  activeLang.value = ''
-  translating.value = true
-  const seq = ++translateSeq
-  try {
-    const langs = await loadServerLangs()
-    const supported = langs.map((l) => l.code)
-    // Without the server's list we can still do the original thing: translate
-    // into the interface language.
-    const targets = supported.length
-      ? translationTargets(text, String(locale.value || 'zh'), supported)
-      : [String(locale.value || 'zh')]
-    if (!targets.length) {
-      // Nothing to translate into (the interface language is not supported and
-      // the text is already in it): tell the user instead of silently doing
-      // nothing after the button flash.
-      throw new Error(t('quoteBar.translateNoTarget'))
-    }
-
-    // One call per target, in parallel: the server caches per (text, language),
-    // so a language that was already translated answers instantly. allSettled:
-    // one language failing must not throw away the others that succeeded (a
-    // 7-language round with one 429 is not a total failure).
-    const settled = await Promise.allSettled(
-      targets.map(async (code) => {
-        const res = await apiPost('/api/ai/translate', { text, targetLang: code }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
-        return { code, label: nativeLangLabelOf(code), text: String(res?.translation?.text || '') }
-      }),
-    )
-    // The bar moved on to another selection (or closed) while the model worked:
-    // this reply belongs to text the user is no longer looking at.
-    if (seq !== translateSeq) return
-    const results = []
-    let firstError = null
-    for (const r of settled) {
-      if (r.status === 'fulfilled') results.push(r.value)
-      else if (!firstError) firstError = r.reason
-    }
-    const usable = results.filter((r) => r.text)
-    if (!usable.length) throw firstError instanceof Error ? firstError : new Error(t('quoteBar.translateFailed'))
-    translations.value = usable
-    activeLang.value = usable[0].code
-  } catch (e) {
-    if (seq !== translateSeq) return
-    appLog.w('QuoteQuestionBar', 'translate failed', e)
-    const message = e instanceof Error && e.message ? e.message : t('quoteBar.translateFailed')
-    toast.show(message, { type: 'error', icon: 'warning' })
-  } finally {
-    if (seq === translateSeq) translating.value = false
-  }
+  if (!text) return
+  emit('translate', text)
 }
-
-// A new selection (or hiding the bar) must not show the previous selection's
-// translation — the toolbar describes whichever words are selected NOW. The
-// visible→false leg also cancels in-flight work: the bar is gone, so a reply
-// landing later would be shown to no one (and a stale `translating` would
-// disable the button for the next selection).
-watch(() => [props.quoteData?.text, props.visible], () => {
-  translations.value = []
-  activeLang.value = ''
-  translating.value = false
-  translateSeq++
-})
 
 function autoResizeTextarea() {
   const el = inputRef.value
@@ -1026,14 +840,6 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
   -webkit-touch-callout: none;
 }
 
-/* The translate action is busy while the model works — a second press would
-   fire the same request again, and the bar would show no sign anything was
-   happening. */
-.quote-bar-action:disabled {
-  opacity: var(--opacity-muted);
-  cursor: default;
-}
-
 @media (hover: hover) {
   .quote-bar-action:hover {
     color: var(--text-primary);
@@ -1045,110 +851,6 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
    colour to mark it as primary, but on a toolbar where every item is a peer
    (copy / comment / quote) the lone coloured label read as a selected state
    rather than a hierarchy cue. Hover already communicates interactivity. */
-
-/* ── Translation result (collapsed toolbar) ──
-   Sits directly under the actions, inside the bar's frame. The bar is
-   `max-content` and anchored to the selection, so the text must NOT be allowed
-   to size the bar: a 400-word paragraph would stretch the toolbar across the
-   viewport and re-anchor it away from the words it describes. A fixed width
-   cap plus internal scrolling keeps the bar's footprint unchanged no matter how
-   long the translation is. */
-.qq-translation {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  align-items: flex-start;
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  border-top: 1px solid var(--border-color);
-  width: calc(280 * var(--dp));
-  max-width: 100%;
-}
-
-/* Busy panel: same frame as the result panel, so the bar does not jump when
-   the text arrives. */
-.qq-translation--busy {
-  padding-bottom: var(--space-3);
-}
-
-.qq-translation-loading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.qq-translation-lang {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-/* Language chips: one per language when the reply carries several. Same sharp
-   scale as the toolbar's actions (@ --radius-xs, no pill), and they wrap — the
-   panel is 280px wide and seven labels do not fit on one line. */
-.qq-translation-langs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  width: 100%;
-}
-
-button.qq-translation-lang {
-  padding: 0 var(--space-2);
-  height: calc(20 * var(--dp));
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  transition: color var(--duration-base), background var(--duration-base);
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-
-button.qq-translation-lang.is-active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-}
-
-@media (hover: hover) {
-  button.qq-translation-lang:hover {
-    color: var(--text-secondary);
-  }
-}
-
-.qq-translation-text {
-  width: 100%;
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  overflow-y: auto;
-  max-height: calc(120 * var(--dp));
-}
-
-/* Its own copy affordance: the toolbar's copy takes the SELECTION, and once a
-   translation exists the thing the user wants to keep is usually the
-   translation. Reuses the shared CopyButton (icon swap, constant footprint). */
-.qq-translation-copy {
-  align-self: flex-end;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  border-radius: var(--radius-xs);
-  color: var(--text-muted);
-  transition: color var(--duration-base), background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .qq-translation-copy:hover {
-    color: var(--text-primary);
-    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  }
-}
 
 /* ===== Expanded panel ===== */
 .quote-bar-expanded {
