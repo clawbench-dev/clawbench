@@ -701,4 +701,20 @@ describe('SelfImprovePanel · 审查回归', () => {
     const rule = src.slice(src.indexOf('.si-memgroup__title {'), src.indexOf('}', src.indexOf('.si-memgroup__title {')))
     expect(rule).toContain('flex-wrap: wrap')
   })
+
+  it('页头标题用共享的标题字号，不是继承来的正文 15px', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
+    const at = src.indexOf('.si-breadcrumb {')
+    expect(at).toBeGreaterThan(-1)
+    const rule = src.slice(at, src.indexOf('}', at)).replace(/\/\*[\s\S]*?\*\//g, '')
+    // Every other panel header title (.kb-title / .share-breadcrumb /
+    // .forge-header-title / .settings-page__title) is --font-size-md + semibold.
+    // Without a declaration this one inherited body's --font-size-xl (15px) and
+    // read as a heading bigger than the headers of every other panel.
+    expect(rule).toMatch(/font-size:\s*var\(--font-size-md\)/)
+    expect(rule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
+    expect(rule).not.toMatch(/--font-size-xl|--font-size-2xl/)
+  })
 })

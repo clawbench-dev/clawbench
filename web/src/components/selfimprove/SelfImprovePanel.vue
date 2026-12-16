@@ -902,8 +902,15 @@ onBeforeUnmount(stopTicker)
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-weight: var(--font-weight-medium);
   min-width: 0;
+  /* The panel header's title tier — same as every other panel header
+     (.kb-title / .share-breadcrumb / .forge-header-title / .settings-page__title).
+     Without this it inherited body's --font-size-xl and read as a heading
+     competing with the page title. */
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 
 /* ActionBar (size="header") provides size / radius / hover; the UA default
