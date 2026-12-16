@@ -59,6 +59,32 @@ func (f *fakeSource) ReadMessages(sessionID string) ([]SourceMessage, error) {
 	return f.messages[sessionID], nil
 }
 
+// Counts counts the same sessions ListPending would hand back, without the
+// cap. The real source answers it with COUNT queries.
+func (f *fakeSource) Counts(projectID int64) (WorkCounts, error) {
+	if f.listErr != nil {
+		return WorkCounts{}, f.listErr
+	}
+	var out WorkCounts
+	done := map[string]bool{}
+	for _, rec := range f.improvements {
+		if rec.OK {
+			done[rec.SessionID] = true
+		}
+	}
+	for _, s := range f.sessions {
+		if projectID > 0 && s.ProjectID != projectID {
+			continue
+		}
+		if done[s.ID] {
+			out.Improved++
+		} else {
+			out.Pending++
+		}
+	}
+	return out, nil
+}
+
 // RecordImprovement keeps the ledger row in memory, the way the real source
 // writes it to the database.
 func (f *fakeSource) RecordImprovement(rec SessionImprovement) error {

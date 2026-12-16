@@ -854,4 +854,27 @@ describe('SelfImprovePanel · 视觉契约', () => {
       expect(src).toMatch(new RegExp(`data-action="${action}"\\s*\\n\\s*@click\\.stop=`))
     }
   })
+
+  it('整理进度：一共多少会话 / 已整理多少 / 还剩多少 都接在 status 上', async () => {
+    // The panel renders the progress block from the status aggregate's count
+    // fields, and from `progress` while a pass is running. If any of them is
+    // dropped from the binding the block silently reads 0 / 0.
+    const src = await panelSource()
+    expect(src).toMatch(/<WorkProgress/)
+    expect(src).toMatch(/:pending="status\.pending \?\? 0"/)
+    expect(src).toMatch(/:improved="status\.improved \?\? 0"/)
+    expect(src).toMatch(/:counts-known="status\.countsKnown === true"/)
+    expect(src).toMatch(/:progress="status\.progress \?\? null"/)
+    // 进度块在两个页签之外：它是「这一摊事做到哪了」的总结，不是某条内容。
+    expect(src.indexOf('<WorkProgress')).toBeLessThan(src.indexOf('class="si-tabs"'))
+  })
+
+  it('计数读不到时进度块不显示（不拿 0 冒充「都整理完了」）', async () => {
+    // countsKnown defaults to undefined in the fixture — the block must be
+    // absent rather than showing "已整理 0 / 0".
+    memories.value = [mem({ id: 'm1' })]
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-work-progress]').exists()).toBe(false)
+  })
 })

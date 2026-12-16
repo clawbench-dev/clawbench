@@ -88,6 +88,18 @@ export interface SelfImproveStatus {
   nextRunAt?: string | null
   /** Live (injected) memory entries right now: global + this project. */
   memories?: number
+  /**
+   * 归档 / 已删除的单聊会话里还有多少条没整理过（没跑过、上次失败、
+   * 或者之后又聊了新内容）。这是进度条的分母——不传就等于「看不出还剩多少」。
+   * 不受「每晚最多处理几个」的限制：那一晚的处理量，这里说的是整个积压。
+   */
+  pending?: number
+  /** 已经整理过的会话数（有成功记账的那些）。 */
+  improved?: number
+  /** 计数读不出来时为 false：面板据此不画进度条，而不是显示一个假的 0。 */
+  countsKnown?: boolean
+  /** 正在跑的这一轮进度；只在 running 时有，跑完就没有了。 */
+  progress?: { total: number; done: number } | null
 }
 
 /** Result of a manual 「现在处理一遍」: what the run that just finished did. */

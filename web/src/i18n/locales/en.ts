@@ -2200,6 +2200,15 @@ export default {
       failed: 'Last review failed: {error}',
       unknownError: 'unknown error',
     },
+    // Review progress: how many archived sessions there are, how many are done,
+    // how many are still waiting.
+    progress: {
+      label: 'Review progress',
+      ratio: '{done} of {total} reviewed',
+      running: 'Reviewing {done} of {total}',
+      remaining: '{n} sessions still waiting',
+      allDone: 'All caught up',
+    },
     skill: {
       count: '{n} managed skills',
       hint: 'Self-improvement can only edit these skills.',

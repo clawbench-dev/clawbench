@@ -70,6 +70,31 @@ type Summary struct {
 	Model           string     `json:"model,omitempty"`
 	ManagedSkills   int        `json:"managedSkills"`
 	NextRunAt       *time.Time `json:"nextRunAt,omitempty"`
+	// Pending is how many archived / soft-deleted chat sessions still have
+	// work (never reviewed, failed last time, or new messages since). This is
+	// the DENOMINATOR of the panel's progress line: without it the user sees
+	// 「这次处理了 3 个」 and cannot tell whether that was 3 of 3 or 3 of 90.
+	//
+	// Not capped by max_sessions_per_run: a pass takes N a night, but the
+	// backlog is the honest number for 「还有多少待处理」.
+	Pending int `json:"pending"`
+	// Improved is how many sessions have a successful ledger row.
+	Improved int `json:"improved"`
+	// CountsKnown is false when the counts could not be read (no session
+	// source, database error). The panel then omits the progress line instead
+	// of printing a 0 that reads as "nothing left to do".
+	CountsKnown bool `json:"countsKnown"`
+	// Progress is how far the pass IN FLIGHT has got, set only while
+	// Running. Absent when idle — a finished pass reports itself through
+	// LastRun, and a stale 12/12 bar would read as still working.
+	Progress *RunProgress `json:"progress,omitempty"`
+}
+
+// RunProgress is one pass in flight: how many sessions it took on, and how
+// many it has finished. The panel renders 「正在整理 3 / 12」 from this.
+type RunProgress struct {
+	Total int `json:"total"`
+	Done  int `json:"done"`
 }
 
 // ManagedSkill is one skill under the managed roots.

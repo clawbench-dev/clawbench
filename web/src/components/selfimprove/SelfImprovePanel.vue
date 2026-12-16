@@ -54,6 +54,16 @@
 
         <LastRunLine v-if="statusLoaded && !statusError" :run="status.lastRun" />
 
+        <!-- 整理进度：一共多少会话、整理了多少、还剩多少。读不到计数时
+             整块不画（组件里判断），不要显示一个假的 0。 -->
+        <WorkProgress
+          v-if="statusLoaded && !statusError"
+          :pending="status.pending ?? 0"
+          :improved="status.improved ?? 0"
+          :counts-known="status.countsKnown === true"
+          :progress="status.progress ?? null"
+        />
+
         <!-- Five status capsules. `.seg` is the shared segmented control, the
              same one the drawer toolbars use — no bespoke button row. -->
         <div class="si-tabs" role="tablist">
@@ -494,6 +504,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LastRunLine from './LastRunLine.vue'
+import WorkProgress from './WorkProgress.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useDataRefresh } from '@/composables/useDataRevision'

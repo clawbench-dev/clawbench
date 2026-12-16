@@ -114,6 +114,43 @@ WHERE s.session_type = 'chat' AND s.archived = 1
 	return out, rows.Err()
 }
 
+// Counts answers "how much is left, how much is done" for the panel's
+// progress line: Pending is the same set ListPending returns, uncapped (a pass
+// takes max_sessions_per_run a night; the backlog is what it is), and Improved
+// is how many archived chat sessions have a successful ledger row.
+func (dbsource) Counts(projectID int64) (core.WorkCounts, error) {
+	var out core.WorkCounts
+	scope := `WHERE s.session_type = 'chat' AND s.archived = 1`
+	args := make([]any, 0, 2)
+	if projectID > 0 {
+		scope += ` AND s.project_id = ?`
+		args = append(args, projectID)
+	}
+	pending := `SELECT COUNT(*)
+FROM chat_sessions s
+LEFT JOIN self_improve_sessions j ON j.session_id = s.id
+` + scope + `
+  AND (
+    j.session_id IS NULL
+    OR j.ok = 0
+    OR EXISTS (
+      SELECT 1 FROM chat_history h
+      WHERE h.session_id = s.id AND h.streaming = 0 AND h.id > j.last_message_id
+    )
+  )`
+	if err := store.ReadDB().QueryRow(pending, args...).Scan(&out.Pending); err != nil {
+		return core.WorkCounts{}, err
+	}
+	improved := `SELECT COUNT(*)
+FROM chat_sessions s
+JOIN self_improve_sessions j ON j.session_id = s.id AND j.ok = 1
+` + scope
+	if err := store.ReadDB().QueryRow(improved, args...).Scan(&out.Improved); err != nil {
+		return core.WorkCounts{}, err
+	}
+	return out, nil
+}
+
 // RecordImprovement writes the ledger row for one session: it was improved,
 // and this many items were proposed. A failed pass writes ok = 0 so the session
 // is retried next time.

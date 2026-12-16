@@ -128,6 +128,67 @@ func TestStatusOf_SplitsMemoryAndSkill(t *testing.T) {
 	assert.Equal(t, 1, got.Memories)
 }
 
+// The panel's progress line reads Pending / Improved off the status aggregate.
+// They must come from the source's Counts (which is uncapped and scope-aware),
+// and a source that cannot answer must say "unknown" rather than 0 — a fake
+// zero reads as "nothing left to do".
+func TestStatusOf_ReportsPendingAndImprovedCounts(t *testing.T) {
+	useTempDataDir(t)
+	src := &fakeSource{
+		sessions: []SourceSession{
+			{ID: "a", ProjectID: 1},
+			{ID: "b", ProjectID: 1},
+			{ID: "c", ProjectID: 2},
+		},
+		improvements: []SessionImprovement{{SessionID: "a", ProjectID: 1, OK: true}},
+	}
+	SetSessionSource(src)
+	t.Cleanup(func() { SetSessionSource(nil) })
+
+	got := (&Manager{}).StatusOf(1)
+	assert.True(t, got.CountsKnown)
+	assert.Equal(t, 1, got.Improved, "one session of project 1 is done")
+	assert.Equal(t, 1, got.Pending, "one session of project 1 is left")
+	// The other project's session is out of scope.
+	other := (&Manager{}).StatusOf(2)
+	assert.Equal(t, 0, other.Improved)
+	assert.Equal(t, 1, other.Pending)
+
+	// A source that cannot count says so: the panel drops the line instead of
+	// claiming the backlog is empty.
+	SetSessionSource(&fakeSource{listErr: errors.New("db locked")})
+	unknown := (&Manager{}).StatusOf(1)
+	assert.False(t, unknown.CountsKnown)
+	assert.Equal(t, 0, unknown.Pending)
+}
+
+// The pass in flight reports how far it has got. Only while running: an idle
+// manager must not hand out a stale 12/12 bar.
+func TestStatusOf_ProgressOnlyWhileRunning(t *testing.T) {
+	useTempDataDir(t)
+	SetSessionSource(&fakeSource{})
+	t.Cleanup(func() { SetSessionSource(nil) })
+
+	m := &Manager{}
+	assert.Nil(t, m.StatusOf(1).Progress, "idle: no progress to show")
+
+	m.stateMu.Lock()
+	m.running = true
+	m.stateMu.Unlock()
+	m.setPassProgress(12, 3)
+	got := m.StatusOf(1)
+	require.NotNil(t, got.Progress)
+	assert.Equal(t, 12, got.Progress.Total)
+	assert.Equal(t, 3, got.Progress.Done)
+
+	// The pass ends: the bar goes away with it.
+	m.setPassProgress(0, 0)
+	m.stateMu.Lock()
+	m.running = false
+	m.stateMu.Unlock()
+	assert.Nil(t, m.StatusOf(1).Progress)
+}
+
 // TestRunNow_FullPass drives the background entry point: the old backlog is
 // applied first, then the sessions are analyzed, and the run state is saved.
 func TestRunNow_FullPass(t *testing.T) {

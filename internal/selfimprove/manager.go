@@ -18,9 +18,14 @@ import (
 type Manager struct {
 	stateMu sync.Mutex
 	running bool
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	nextRun time.Time
+	// passTotal / passDone are the pass in flight: how many sessions it took
+	// on and how many it has finished. Read by StatusOf for the panel's
+	// progress line; only meaningful while running.
+	passTotal int
+	passDone  int
+	stopCh    chan struct{}
+	doneCh    chan struct{}
+	nextRun   time.Time
 }
 
 var defaultManager = &Manager{}
@@ -48,10 +53,25 @@ func (m *Manager) StatusOf(projectID int64) Summary {
 	m.stateMu.Lock()
 	out.Running = m.running
 	next := m.nextRun
+	if m.running && m.passTotal > 0 {
+		out.Progress = &RunProgress{Total: m.passTotal, Done: m.passDone}
+	}
 	m.stateMu.Unlock()
 	if !next.IsZero() {
 		t := next
 		out.NextRunAt = &t
+	}
+	// How much work is left and how much is done. A read failure is reported
+	// as "unknown" rather than 0 — the panel drops the progress line instead
+	// of claiming the backlog is empty.
+	if src := DefaultSource(); src != nil {
+		if c, err := src.Counts(projectID); err == nil {
+			out.Pending = c.Pending
+			out.Improved = c.Improved
+			out.CountsKnown = true
+		} else {
+			slog.Debug("self-improve: count work failed", slog.String("err", err.Error()))
+		}
 	}
 	return out
 }
@@ -235,6 +255,11 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 		slog.Warn("self-improve: list sessions failed", slog.String("err", err.Error()))
 		return state
 	}
+	// The pass in flight: how many sessions this one took on, and how many it
+	// has finished. StatusOf reads these for 「正在整理 3 / 12」; cleared when
+	// the pass ends so an idle panel never shows a stale bar.
+	m.setPassProgress(len(todo), 0)
+	defer m.setPassProgress(0, 0)
 	for _, s := range todo {
 		if ctx.Err() != nil {
 			state.Status = runStatusFailed
@@ -260,6 +285,7 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 			slog.Error("self-improve: record improvement failed after retry; session will be reprocessed",
 				slog.String("session", s.ID), slog.String("err", recErr.Error()))
 		}
+		m.bumpPassDone()
 	}
 	if state.Sessions > 0 && state.FailedSessions == state.Sessions {
 		state.Status = runStatusFailed
@@ -409,6 +435,24 @@ func (m *Manager) isRunning() bool {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	return m.running
+}
+
+// setPassProgress records the size of the pass in flight and resets its
+// counter. Called once when the pass knows how many sessions it took on, and
+// again with zeros when it ends.
+func (m *Manager) setPassProgress(total, done int) {
+	m.stateMu.Lock()
+	m.passTotal = total
+	m.passDone = done
+	m.stateMu.Unlock()
+}
+
+// bumpPassDone marks one more session finished. StatusOf reads it for the
+// 「正在整理 3 / 12」 line.
+func (m *Manager) bumpPassDone() {
+	m.stateMu.Lock()
+	m.passDone++
+	m.stateMu.Unlock()
 }
 
 // nextSlot returns when the scheduler should next fire, given the persisted

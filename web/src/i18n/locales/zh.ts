@@ -2221,6 +2221,14 @@ export default {
       failed: '上次整理失败：{error}',
       unknownError: '未知错误',
     },
+    // 整理进度：一共多少个已归档会话、已经整理了几个、还剩几个待整理。
+    progress: {
+      label: '整理进度',
+      ratio: '已整理 {done} / {total}',
+      running: '正在整理 {done} / {total}',
+      remaining: '还有 {n} 个会话待整理',
+      allDone: '全部整理完了',
+    },
     skill: {
       count: '共 {n} 个托管技能',
       hint: '自我提升只会改这里的技能。',

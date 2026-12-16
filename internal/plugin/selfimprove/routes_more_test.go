@@ -315,6 +315,29 @@ func TestSource_ListPendingAndReadMessages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "user", msgs[0].Role)
+
+	// Counts is the same "has work" set without the cap: both archived chat
+	// sessions are pending, none improved yet.
+	counts, err := src.Counts(1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, counts.Pending)
+	assert.Equal(t, 0, counts.Improved)
+
+	// A successful ledger row moves one session from pending to improved; a
+	// failed one leaves it pending.
+	require.NoError(t, src.RecordImprovement(core.SessionImprovement{
+		SessionID: "a2", ProjectID: 1, OK: true, LastMessageID: 0, At: time.Now(),
+	}))
+	counts, err = src.Counts(1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, counts.Pending)
+	assert.Equal(t, 1, counts.Improved)
+
+	// Another project counts nothing.
+	otherCounts, err := src.Counts(99)
+	require.NoError(t, err)
+	assert.Equal(t, 0, otherCounts.Pending)
+	assert.Equal(t, 0, otherCounts.Improved)
 }
 
 func TestServeMemoryAction_EditAndDeleteBranches(t *testing.T) {
@@ -429,6 +452,7 @@ func TestServeSessionSummary_DisabledAndNoModelPaths(t *testing.T) {
 type emptyPullSource struct{}
 
 func (emptyPullSource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
+func (emptyPullSource) Counts(int64) (core.WorkCounts, error)                { return core.WorkCounts{}, nil }
 func (emptyPullSource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
 func (emptyPullSource) RecordImprovement(core.SessionImprovement) error      { return nil }
 

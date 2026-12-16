@@ -59,6 +59,11 @@ type SessionSource interface {
 	// messages after the one recorded in the ledger. The ledger lives in the
 	// database, so this is one query rather than a scan of per-session files.
 	ListPending(projectID int64, limit int) ([]SourceSession, error)
+	// Counts answers "how much is left, how much is done" for the panel's
+	// progress line: Pending is the same set ListPending returns, uncapped
+	// (a pass takes max_sessions_per_run a night; the backlog is what it is),
+	// and Improved is how many sessions have a successful ledger row.
+	Counts(projectID int64) (WorkCounts, error)
 	// ReadMessages returns the session's messages in id order. A session that
 	// vanished between listing and reading returns an empty slice, not an
 	// error: being purged mid-pass is normal, not a failure.
@@ -66,6 +71,13 @@ type SessionSource interface {
 	// RecordImprovement writes the ledger row for one session: it was improved
 	// (or failed, when OK is false) and this many items were proposed.
 	RecordImprovement(rec SessionImprovement) error
+}
+
+// WorkCounts is the pair the panel shows as progress: what still needs a pass,
+// and what has already been through one.
+type WorkCounts struct {
+	Pending  int `json:"pending"`
+	Improved int `json:"improved"`
 }
 
 var (

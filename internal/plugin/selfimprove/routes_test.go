@@ -159,6 +159,7 @@ func TestServeSessionSummary_InvalidSessionIDIs404(t *testing.T) {
 type emptySource struct{}
 
 func (emptySource) ListPending(int64, int) ([]core.SourceSession, error) { return nil, nil }
+func (emptySource) Counts(int64) (core.WorkCounts, error)                { return core.WorkCounts{}, nil }
 func (emptySource) ReadMessages(string) ([]core.SourceMessage, error)    { return nil, nil }
 func (emptySource) RecordImprovement(core.SessionImprovement) error      { return nil }
 
