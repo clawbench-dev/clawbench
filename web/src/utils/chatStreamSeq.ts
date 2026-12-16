@@ -27,7 +27,6 @@
 export const STREAM_SEQ_BASE = 2 ** 50
 /** 会话之间的间隔与每个会话可用的号段（与 Go 侧 streamSeqSpread / LaneSpan 一致）。 */
 export const STREAM_SEQ_SPREAD = 2 ** 30
-export const STREAM_SEQ_LANE_SPAN = 2 ** 28
 
 /**
  * 单个帧最多能跨过的号数：一帧吸收 50ms 窗口内的增量（实测几百），留足余量。

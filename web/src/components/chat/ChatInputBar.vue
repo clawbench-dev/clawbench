@@ -3197,12 +3197,6 @@ defineExpose({
   pointer-events: none;
 }
 
-/* Voice transcribing state: replaced a rotating icon; use the unified loader.
-   currentColor → the arc picks up the button's own text color. */
-.chat-attach-btn .attach-btn-spinner {
-  --li-color: currentColor;
-}
-
 /* Cancelling state of the stop button — spinner inside the danger-tinted pill */
 .chat-stop-btn .stop-spinner {
   --li-color: currentColor;

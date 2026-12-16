@@ -122,12 +122,6 @@ const detailItems = computed(() => {
 </script>
 
 <style scoped>
-.details-title {
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-lg);
-  color: var(--text-primary, #1a1a1a);
-}
-
 .details-body {
   flex: 1;
   overflow-y: auto;

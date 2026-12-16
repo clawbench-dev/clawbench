@@ -86,10 +86,3 @@ export function getCardSpec(tag: string): CardSpec | null {
 export function cardSpecsLoaded(): boolean {
   return cache !== null
 }
-
-/** Test helper: drop the cache so each case starts from a known state. */
-export function resetCardSpecsForTest(): void {
-  cache = null
-  inflight = null
-  cardSpecsEpoch.value = 0
-}

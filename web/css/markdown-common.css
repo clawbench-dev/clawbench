@@ -337,26 +337,6 @@
     margin: var(--space-3) 0;
 }
 
-.table-row-nav-btn {
-    padding: var(--space-3) var(--space-7);
-    border: 1px solid var(--border-color, #e0e0e0);
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary, #1a1a1a);
-    font-size: var(--font-size-md);
-    cursor: pointer;
-    transition: background var(--duration-base), opacity var(--duration-base);
-}
-
-.table-row-nav-btn:hover:not(:disabled) {
-    background: var(--border-color, #ddd);
-}
-
-.table-row-nav-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-}
-
 /* Image */
 .markdown-body img,
 .chat-message.assistant img,

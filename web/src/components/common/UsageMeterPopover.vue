@@ -653,10 +653,6 @@ function openSettings() {
   margin-bottom: var(--space-6);
 }
 
-.um-sep {
-  margin: 0 var(--space-2);
-}
-
 /* ── Comparison bars ─────────────────────────────────────────────────────── */
 .um-compare {
   margin-bottom: var(--space-6);

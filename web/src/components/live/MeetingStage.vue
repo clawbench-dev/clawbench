@@ -1777,11 +1777,6 @@ watch(
   cursor: default;
 }
 
-.live-btn--sm {
-  padding: 0 var(--space-3, 6px);
-  font-size: var(--font-size-xs, 11px);
-}
-
 .live-btn--danger {
   border-color: color-mix(in srgb, var(--color-red, #cf222e) 45%, transparent);
   color: var(--color-red, #cf222e);

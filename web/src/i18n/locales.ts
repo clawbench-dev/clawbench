@@ -12,5 +12,3 @@ export const SUPPORTED_LOCALES = [
   { code: 'zh', label: '简体中文' },
   { code: 'en', label: 'English' },
 ] as const
-
-export type LocaleCode = (typeof SUPPORTED_LOCALES)[number]['code']

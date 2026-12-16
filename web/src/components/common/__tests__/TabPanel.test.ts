@@ -66,13 +66,6 @@ describe('TabPanel', () => {
     expect(getComputedStyle(panel).isolation).toBe('isolate')
   })
 
-  it('forwards header clicks through the header-click event', async () => {
-    wrapper = mountTab('browse', 'browse', 'My Title')
-    await nextTick()
-    await wrapper.find('.bs-header').trigger('click')
-    expect(wrapper.emitted('header-click')).toHaveLength(1)
-  })
-
   it('renders the title in the default header and hides the header when noHeader is set', async () => {
     wrapper = mountTab('browse', 'browse', 'My Title')
     await nextTick()

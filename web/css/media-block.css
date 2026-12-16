@@ -47,9 +47,6 @@
     margin-left: auto;
     margin-right: auto;
 }
-.image-block-wrapper.image-block-align-right {
-    margin-left: auto;
-}
 
 /* ─── Floating toolbar (top-right overlay) ────────────────────────────────
    Replaces the old full-width header row. Sits over the media's top-right

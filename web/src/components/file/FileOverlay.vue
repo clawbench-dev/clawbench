@@ -36,7 +36,6 @@
             @navigate-back="emit('navigateBack')"
             @navigate-forward="emit('navigateForward')"
             @capture-scroll="emit('captureScroll', $event)"
-            @share-external="emit('shareExternal')"
             @share-link="emit('shareLink')"
             @set-as-background="(path) => emit('setAsBackground', path)"
             @quote-in-chat="(path) => emit('quoteInChat', path)"
@@ -127,7 +126,7 @@ const emit = defineEmits([
   'delete', 'showDetails', 'openGitHistory',
   'toggleToc', 'closeToc', 'toggleSearch', 'closeSearch', 'searchChange', 'toggleView', 'refresh',
   'jump', 'jumpPage', 'closeGitHistory', 'openFile',
-  'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareExternal', 'shareLink',
+  'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareLink',
   'setAsBackground',
   'captureScroll',
   'quoteInChat',

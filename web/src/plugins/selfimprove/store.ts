@@ -15,7 +15,6 @@ import { appLog } from '@/utils/appLog'
 import { bumpDataRevision } from '@/composables/useDataRevision'
 import type {
   DeletedSkill,
-  LastRun,
   MemoryEntry,
   ManagedSkill,
   RunNowResult,
@@ -105,10 +104,6 @@ export function setSelfImproveProjectRoot(root: string): void {
   if (root === projectRoot) return
   projectRoot = root
   void refreshStatus()
-}
-
-export function getSelfImproveProjectRoot(): string {
-  return projectRoot
 }
 
 export async function refreshStatus(): Promise<SelfImproveStatus> {
@@ -406,16 +401,6 @@ function watchRun(token: number, beforeAt: string | null): Promise<RunNowResult>
     // "finished". Wait a beat before the first read.
     arm(RUN_FIRST_POLL_MS)
   })
-}
-
-/**
- * Whether the last nightly pass should be surfaced as a problem.
- *
- * `failed` is the only state the badge must not swallow (design 7.8): the user
- * would otherwise read "nothing to learn" into a run that crashed.
- */
-export function lastRunNeedsAttention(run: LastRun): boolean {
-  return run.status === 'failed'
 }
 
 export function useSelfImprove() {

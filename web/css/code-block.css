@@ -68,16 +68,6 @@ pre.code-block-pre code {
     min-width: max-content;
 }
 
-/* ─── No-line-numbers mode ─── */
-.no-line-num .code-text {
-    padding-left: var(--space-3);
-    padding-right: var(--space-4);
-}
-
-.no-line-num .code-line {
-    min-height: 1.6em;
-}
-
 /* ─── Word-wrap mode ─── */
 .word-wrap .code-line {
     align-items: stretch;

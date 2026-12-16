@@ -37,7 +37,6 @@
       @overlay-close="handleOverlayCloseRequest"
       @navigate-back="handleNavBack"
       @navigate-forward="handleNavForward"
-      @share-external="emit('shareExternal')"
       @share-link="emit('shareLink')"
       @export-html="handleExportHtml"
       @fit-width="handleFitWidth"
@@ -471,7 +470,7 @@ const props = defineProps({
      *  off — the same gate OpenApiPreview uses. */
     chatQuote: { type: Boolean, default: false },
 })
-const emit = defineEmits(['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'closeSearch', 'searchChange', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareExternal', 'shareLink', 'jump', 'jumpPage', 'setAsBackground', 'captureScroll', 'quoteInChat', 'openSearch'])
+const emit = defineEmits(['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'closeSearch', 'searchChange', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareLink', 'jump', 'jumpPage', 'setAsBackground', 'captureScroll', 'quoteInChat', 'openSearch'])
 
 const fileNav = useFileNavStack()
 const fileType = computed(() => props.file ? getFileType(props.file.name) : null)

@@ -14,7 +14,6 @@
  * with sdk/js/client.js.
  */
 
-import { buildAttachDragImage } from '@/utils/attachDrag'
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
 
 export const ITEM_DRAG_MIME = 'application/x-clawbench-item'
@@ -186,17 +185,4 @@ export function readItemDragData(dt: DataTransfer | null | undefined): FileEntry
     // malformed payload — treat as non-internal
     return null
   }
-}
-
-/**
- * Begin an item drag from a host-side source (an in-page list that wants the
- * same behaviour as an app row). Callers must call `cleanupDragGhost()` from
- * their `dragend`.
- */
-export function startItemDrag(e: DragEvent, entry: FileEntry | null): boolean {
-  if (!e.dataTransfer || !entry) return false
-  if (!setItemDragData(e.dataTransfer, entry)) return false
-  e.dataTransfer.effectAllowed = 'copy'
-  e.dataTransfer.setDragImage(buildAttachDragImage(entry.title || entry.text || '', false), 14, 16)
-  return true
 }

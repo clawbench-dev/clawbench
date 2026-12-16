@@ -17,7 +17,7 @@ const i18n = createI18n({
 const FileViewerStub = {
   name: 'FileViewer',
   props: ['file', 'tocOpen', 'searchOpen', 'markdownViewMode', 'externalLoading', 'tocFile', 'pdfOutline', 'docked'],
-  emits: ['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'navigateBack', 'navigateForward', 'shareExternal', 'jump', 'jumpPage'],
+  emits: ['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'navigateBack', 'navigateForward', 'jump', 'jumpPage'],
   template: '<div class="file-viewer-stub"><button class="viewer-close-toc-stub" @click="$emit(\'closeToc\')" /></div>',
 }
 

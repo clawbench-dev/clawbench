@@ -52,7 +52,6 @@ export const NATIVE_LANG_LABELS: Readonly<Record<string, string>> = {
  * still Chinese to a reader, and splitting hairs over which block it came from
  * would cost more than it buys.
  */
-const EAST_ASIAN = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 const HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/
 const KANA = /[\u3040-\u30ff]/
 const HANGUL = /[\uac00-\ud7af]/
@@ -179,9 +178,4 @@ export function translationTargets(
   // else (another language, or no signal) → the interface language itself.
   if (src !== '' && src === ui) return supported.filter((c) => c !== ui)
   return ui ? [ui] : []
-}
-
-/** Whether a guess reads as an East-Asian script (used by tests and docs). */
-export function isEastAsian(text: string): boolean {
-  return EAST_ASIAN.test(text)
 }

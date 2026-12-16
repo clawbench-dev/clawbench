@@ -28,15 +28,6 @@ export interface ArchiveEntryContentResponse {
   truncated: boolean
 }
 
-/** Response of POST /api/file/archive/extract. */
-export interface ArchiveExtractResponse {
-  ok: boolean
-  dest: string
-  name: string
-  files: number
-  bytes: number
-}
-
 /** How an archive entry is previewed in the browser. */
 export type ArchiveEntryPreviewKind = 'image' | 'audio' | 'video' | 'text'
 

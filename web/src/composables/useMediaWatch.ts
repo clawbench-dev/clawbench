@@ -80,7 +80,7 @@ export const MAX_MEDIA_WATCH_PATHS = 200
  * Project-relative path → monotonic version. Reactive so Vue-bound image URLs
  * recompute; read via `mediaVersionFor`.
  */
-export const mediaVersions: Ref<Record<string, number>> = ref({})
+const mediaVersions: Ref<Record<string, number>> = ref({})
 
 /** Version of a media file, or 0 when it has never been reported as changed. */
 export function mediaVersionFor(path: string): number {

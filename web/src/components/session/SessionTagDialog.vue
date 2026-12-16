@@ -109,7 +109,7 @@ const props = defineProps({
   initialTags: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['close', 'saved'])
+const emit = defineEmits(['close'])
 
 const { t } = useI18n()
 const dialog = useDialog()
@@ -275,7 +275,6 @@ async function save() {
       { tags }
     )
     store.state.sessionListVersion++
-    emit('saved')
     emit('close')
   } catch (err) {
     appLog.e('SessionTagDialog', 'Failed to save tags:', err)
