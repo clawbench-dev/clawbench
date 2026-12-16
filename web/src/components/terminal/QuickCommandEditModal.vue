@@ -47,6 +47,7 @@ import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
+import '@/assets/item-edit-form.css'
 import { useQuickCommands, type QuickCommand } from '@/composables/useQuickCommands'
 import { useToast } from '@/composables/useToast'
 
@@ -123,107 +124,3 @@ async function saveCommand() {
   }
 }
 </script>
-
-<style>
-.qce-edit-content {
-  padding: var(--space-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.form-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary, #666);
-}
-
-.form-label .required {
-  color: #e53e3e;
-}
-
-.form-input {
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-  outline: none;
-  transition: border-color var(--duration-base);
-}
-
-.form-input:focus {
-  border-color: var(--accent-color, #0066cc);
-}
-
-.form-textarea {
-  resize: vertical;
-  min-height: calc(80 * var(--dp));
-  line-height: var(--line-height-normal);
-  font-family: inherit;
-}
-
-.form-error {
-  font-size: var(--font-size-sm);
-  color: #e53e3e;
-}
-
-.form-checkbox {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.form-checkbox input[type="checkbox"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  margin: 0;
-  flex-shrink: 0;
-  border: 1.5px solid var(--border-color, #999);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary, #fff);
-  cursor: pointer;
-  position: relative;
-  transition: background var(--duration-base), border-color var(--duration-base);
-}
-
-.form-checkbox input[type="checkbox"]:checked {
-  background: var(--accent-color, #0066cc);
-  border-color: var(--accent-color, #0066cc);
-}
-
-.form-checkbox input[type="checkbox"]:checked::after {
-  content: '';
-  position: absolute;
-  left: calc(4 * var(--dp));
-  top: 1px;
-  width: calc(5 * var(--dp));
-  height: calc(9 * var(--dp));
-  border: solid #fff;
-  border-width: 0 calc(2 * var(--dp)) calc(2 * var(--dp)) 0;
-  transform: rotate(45deg);
-}
-
-.form-checkbox input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--accent-color, #0066cc);
-  outline-offset: 1px;
-}
-
-.form-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
-  padding-left: calc(24 * var(--dp));
-}
-</style>

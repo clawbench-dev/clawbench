@@ -31,38 +31,30 @@
       </button>
     </PopupMenu>
 
-    <div class="qs-content">
-      <div v-if="items.length > 0" class="qs-list">
-        <VueDraggable
-          v-model="localItems"
-          handle=".qs-drag-handle"
-          @end="onDragEnd"
-        >
-            <div v-for="item in localItems" :key="item.id" class="qs-item-wrapper">
-              <div class="qs-row">
-                <span class="qs-drag-handle">≡</span>
-                <span class="qs-label">{{ item.label }}</span>
-                <span class="qs-cmd" :title="item.command">{{ item.command }}</span>
-                <button class="qs-action" @click="editItem(item)" :title="t('chat.quickSend.editItem')">
+    <ItemListShell v-if="items.length > 0" v-model:items="localItems" @end="onDragEnd">
+            <div v-for="item in localItems" :key="item.id" class="item-list-shell__item">
+              <div class="item-list-shell__row">
+                <span class="drag-handle">≡</span>
+                <span class="item-list-shell__label">{{ item.label }}</span>
+                <span class="item-list-shell__cmd" :title="item.command">{{ item.command }}</span>
+                <button class="item-list-shell__action" @click="editItem(item)" :title="t('chat.quickSend.editItem')">
                   <PencilIcon :size="14" />
                 </button>
-                <button class="qs-action danger" @click="toggleDeleteConfirm(item.id)" :title="t('chat.quickSend.deleteItem')">
+                <button class="item-list-shell__action danger" @click="toggleDeleteConfirm(item.id)" :title="t('chat.quickSend.deleteItem')">
                   <Trash2Icon :size="14" />
                 </button>
               </div>
               <!-- Inline delete confirmation -->
-              <div v-if="deleteConfirmId === item.id" class="qs-delete-confirm">
+              <div v-if="deleteConfirmId === item.id" class="item-list-shell__delete-confirm">
                 <span>{{ t('chat.quickSend.deleteConfirm') }}</span>
-                <button class="qs-confirm-btn delete" @click="doDelete(item.id)">{{ t('common.confirm') }}</button>
-                <button class="qs-confirm-btn cancel" @click="deleteConfirmId = null">{{ t('common.cancel') }}</button>
+                <button class="item-list-shell__confirm-btn delete" @click="doDelete(item.id)">{{ t('common.confirm') }}</button>
+                <button class="item-list-shell__confirm-btn cancel" @click="deleteConfirmId = null">{{ t('common.cancel') }}</button>
               </div>
             </div>
-        </VueDraggable>
-      </div>
-      <div v-else class="qs-empty">
-        <SendIcon class="qs-empty-icon empty-state__icon" />
-        <span>{{ t('chat.quickSend.emptyHint') }}</span>
-      </div>
+    </ItemListShell>
+    <div v-else class="item-list-shell__empty">
+      <SendIcon class="qs-empty-icon empty-state__icon" />
+      <span>{{ t('chat.quickSend.emptyHint') }}</span>
     </div>
 
     <!-- Edit modal (separate, not drill-down) -->
@@ -81,8 +73,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VueDraggable } from 'vue-draggable-plus'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import ItemListShell from '@/components/common/ItemListShell.vue'
 import QuickSendEditModal from './QuickSendEditModal.vue'
 import MessageClustersDrawer from './MessageClustersDrawer.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
@@ -194,186 +186,9 @@ async function onDragEnd() {
 </script>
 
 <style>
-.qs-content {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-}
-
-.qs-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-2) 0;
-}
-
-.qs-item-wrapper {
-  border-bottom: 1px solid var(--border-color, #e5e5e5);
-}
-
-.qs-item-wrapper:last-child {
-  border-bottom: none;
-}
-
-.qs-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  transition: background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .qs-row:hover {
-    background: var(--bg-tertiary, #f5f5f5);
-  }
-}
-
-.qs-drag-handle {
-  cursor: grab;
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-2xl);
-  line-height: 1;
-  user-select: none;
-  padding: 0 var(--space-1);
-}
-
-.qs-drag-handle:active {
-  cursor: grabbing;
-}
-
-.qs-label {
-  flex-shrink: 0;
-  font-weight: var(--font-weight-medium);
-  max-width: calc(100 * var(--dp));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qs-cmd {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-muted, #999);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qs-action {
-  background: none;
-  border: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  padding: var(--space-2);
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .qs-action:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary);
-  }
-
-  .qs-action.danger:hover {
-    color: #e53e3e;
-  }
-}
-
-.qs-delete-confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-5) var(--space-3) calc(28 * var(--dp));
-  background: color-mix(in srgb, #e53e3e 8%, transparent);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary, #666);
-}
-
-.qs-confirm-btn {
-  padding: calc(3 * var(--dp)) var(--space-5);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-xs);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-}
-
-.qs-confirm-btn.delete {
-  background: #e53e3e;
-  color: #fff;
-  border-color: #e53e3e;
-}
-
-.qs-confirm-btn.cancel {
-  color: var(--text-muted, #999);
-}
-
-.bs-header-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.create-btn {
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--accent-color, #0066cc);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .create-btn:hover {
-    background: rgba(0, 102, 204, 0.1);
-  }
-}
-
-.qs-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-8);
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-md);
-}
-
-/* PopupMenu teleports to body — these styles must be unscoped */
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  width: 100%;
-  padding: var(--space-4) var(--space-6);
-  border: none;
-  background: none;
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
-
-@media (hover: hover) {
-  .menu-item:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-  }
+.qs-empty-icon {
+  width: calc(40 * var(--dp));
+  height: calc(40 * var(--dp));
+  opacity: var(--opacity-muted);
 }
 </style>

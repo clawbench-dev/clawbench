@@ -103,7 +103,7 @@ describe('QuickSendDrawer', () => {
 
   it('renders empty state when no items', () => {
     const wrapper = mountDrawer()
-    expect(wrapper.find('.qs-empty').exists()).toBe(true)
+    expect(wrapper.find('.item-list-shell__empty').exists()).toBe(true)
   })
 
   it('opens edit modal when add button is triggered', async () => {
