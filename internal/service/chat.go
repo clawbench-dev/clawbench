@@ -27,6 +27,45 @@ import (
 	"clawbench/internal/ws"
 )
 
+// chatMessageColumns is the SELECT list scanned by scanChatMessage.
+const chatMessageColumns = "id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source"
+
+// scanChatMessage reads one chat_history row in chatMessageColumns order,
+// applies the bool and files-JSON conversions, and stamps sessionID.
+func scanChatMessage(scan func(dest ...any) error, sessionID string) (model.ChatMessage, error) {
+	var msg model.ChatMessage
+	var filesJSON sql.NullString
+	var streaming, indexed, injected int
+	if err := scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming,
+		&msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
+		return model.ChatMessage{}, err
+	}
+	msg.Streaming = streaming != 0
+	msg.Indexed = indexed != 0
+	msg.Injected = injected != 0
+	if filesJSON.Valid && filesJSON.String != "" {
+		msg.Files = unmarshalFilesJSON(filesJSON.String)
+	}
+	msg.SessionID = sessionID
+	return msg, nil
+}
+
+// scanChatMessageRows reads every row of a chat_history result set.
+func scanChatMessageRows(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error) {
+	messages := []model.ChatMessage{}
+	for rows.Next() {
+		msg, err := scanChatMessage(rows.Scan, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
+
 // GetChatHistory retrieves all chat messages for a given project path, backend, and session.
 // Returns full content (no stripping). Used by non-chat-panel callers (fork, RAG, etc.).
 func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage, error) {
@@ -35,7 +74,7 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 		return nil, err
 	}
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC",
+		"SELECT "+chatMessageColumns+" FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC",
 		projectID, sessionID,
 	)
 	if err != nil {
@@ -44,21 +83,10 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 	defer rows.Close()
 	messages := []model.ChatMessage{}
 	for rows.Next() {
-		var msg model.ChatMessage
-		var filesJSON sql.NullString
-		var streaming int
-		var indexed int
-		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
+		msg, err := scanChatMessage(rows.Scan, sessionID)
+		if err != nil {
 			return nil, err
 		}
-		msg.Streaming = streaming != 0
-		msg.Indexed = indexed != 0
-		msg.Injected = injected != 0
-		if filesJSON.Valid && filesJSON.String != "" {
-			msg.Files = unmarshalFilesJSON(filesJSON.String)
-		}
-		msg.SessionID = sessionID
 		messages = append(messages, msg)
 	}
 	return messages, rows.Err()
@@ -91,8 +119,8 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 
 	if limit > 0 && beforeID > 0 {
 		// Cursor-based: load messages older than beforeID
-		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM (
-			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history
+		query := `SELECT ` + chatMessageColumns + ` FROM (
+			SELECT ` + chatMessageColumns + ` FROM chat_history
 			WHERE project_id = ? AND session_id = ? AND id < ?
 			ORDER BY id DESC LIMIT ?
 		) sub ORDER BY id ASC`
@@ -107,8 +135,8 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 
 	if limit > 0 {
 		// Initial load: get the most recent (limit) messages
-		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM (
-			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history
+		query := `SELECT ` + chatMessageColumns + ` FROM (
+			SELECT ` + chatMessageColumns + ` FROM chat_history
 			WHERE project_id = ? AND session_id = ?
 			ORDER BY id DESC LIMIT ?
 		) sub ORDER BY id ASC`
@@ -122,7 +150,7 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 	}
 
 	// No limit: return all messages in chronological order
-	query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC`
+	query := "SELECT " + chatMessageColumns + " FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC"
 	rows, err := store.ReadDB().Query(query, projectID, sessionID)
 	if err != nil {
 		return messages, totalCount, err
@@ -134,29 +162,7 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 
 // scanMessages scans rows into a ChatMessage slice.
 func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error) {
-	messages := []model.ChatMessage{}
-	for rows.Next() {
-		var msg model.ChatMessage
-		var filesJSON sql.NullString
-		var streaming int
-		var indexed int
-		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
-			return nil, err
-		}
-		msg.Streaming = streaming != 0
-		msg.Indexed = indexed != 0
-		msg.Injected = injected != 0
-		if filesJSON.Valid && filesJSON.String != "" {
-			msg.Files = unmarshalFilesJSON(filesJSON.String)
-		}
-		msg.SessionID = sessionID
-		messages = append(messages, msg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return scanChatMessageRows(rows, sessionID)
 }
 
 // GetChatMessageCount returns the number of messages in a session (including streaming).
@@ -318,7 +324,7 @@ func GetMessageByID(id int64) (*model.ChatMessage, error) {
 // until dequeued), so no queued filter is needed.
 func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
+		"SELECT "+chatMessageColumns+" FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
 		sessionID,
 	)
 	if err != nil {
@@ -349,7 +355,7 @@ func GetMessagesBySessionIDRawIncludingStreaming(sessionID string) ([]model.Chat
 }
 
 func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model.ChatMessage, error) {
-	const base = "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ?"
+	const base = "SELECT " + chatMessageColumns + " FROM chat_history WHERE session_id = ?"
 	query := base + " AND streaming = 0 ORDER BY id ASC"
 	if includeStreaming {
 		query = base + " ORDER BY id ASC"
@@ -359,29 +365,7 @@ func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model
 		return nil, err
 	}
 	defer rows.Close()
-	messages := []model.ChatMessage{}
-	for rows.Next() {
-		var msg model.ChatMessage
-		var filesJSON sql.NullString
-		var streaming int
-		var indexed int
-		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
-			return nil, err
-		}
-		msg.Streaming = streaming != 0
-		msg.Indexed = indexed != 0
-		msg.Injected = injected != 0
-		if filesJSON.Valid && filesJSON.String != "" {
-			msg.Files = unmarshalFilesJSON(filesJSON.String)
-		}
-		msg.SessionID = sessionID
-		messages = append(messages, msg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return scanChatMessageRows(rows, sessionID)
 }
 
 // GetFinalizedMessageIDs returns the ids of a session's finalized messages, in
@@ -426,7 +410,7 @@ func GetMessagesByIDsInSession(sessionID string, messageIDs []int64) ([]model.Ch
 		end := min(start+shareIDChunk, len(messageIDs))
 		chunk := messageIDs[start:end]
 
-		query := "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source" +
+		query := "SELECT " + chatMessageColumns +
 			" FROM chat_history WHERE session_id = ? AND streaming = 0 AND id IN (" + sqlPlaceholders(len(chunk)) + ")" +
 			" ORDER BY id ASC"
 		args := make([]any, 0, len(chunk)+1)
@@ -459,20 +443,10 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 
 	messages := make([]model.ChatMessage, 0)
 	for rows.Next() {
-		var msg model.ChatMessage
-		var filesJSON sql.NullString
-		var streaming, indexed, injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming,
-			&msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
+		msg, err := scanChatMessage(rows.Scan, sessionID)
+		if err != nil {
 			return nil, err
 		}
-		msg.Streaming = streaming != 0
-		msg.Indexed = indexed != 0
-		msg.Injected = injected != 0
-		if filesJSON.Valid && filesJSON.String != "" {
-			msg.Files = unmarshalFilesJSON(filesJSON.String)
-		}
-		msg.SessionID = sessionID
 		messages = append(messages, msg)
 	}
 	return messages, rows.Err()
@@ -494,36 +468,14 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 // must keep using GetMessagesBySessionIDRaw.
 func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.ChatMessage, error) {
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
+		"SELECT "+chatMessageColumns+" FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
 		sessionID, afterID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	messages := []model.ChatMessage{}
-	for rows.Next() {
-		var msg model.ChatMessage
-		var filesJSON sql.NullString
-		var streaming int
-		var indexed int
-		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
-			return nil, err
-		}
-		msg.Streaming = streaming != 0
-		msg.Indexed = indexed != 0
-		msg.Injected = injected != 0
-		if filesJSON.Valid && filesJSON.String != "" {
-			msg.Files = unmarshalFilesJSON(filesJSON.String)
-		}
-		msg.SessionID = sessionID
-		messages = append(messages, msg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return messages, nil
+	return scanChatMessageRows(rows, sessionID)
 }
 
 // GetAssistantRawContents returns the raw (unmodified) content JSON of the
