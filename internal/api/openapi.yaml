@@ -9993,6 +9993,13 @@ paths:
                     只做摘要、不合成音频。返回 summary 与 speakText（speakText
                     含发言人前缀），供使用设备自带语音引擎的客户端朗读；不会创建
                     合成任务，也不会读写音频缓存。
+                skipSummary:
+                  type: boolean
+                  description: >-
+                    直接朗读 text，不做 AI 摘要，只用非 AI 的保守清理（剥离
+                    Markdown / 代码块 / 表格 / 公式）。供「输出过程中朗读」模式
+                    使用：回复还在流式输出，客户端按句切段送来，等一次模型摘要
+                    就抵消了边输出边读的意义。与 summarizeOnly 相互独立。
       responses:
         "200":
           description: >-

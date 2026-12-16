@@ -493,7 +493,7 @@ import { collectStopTargets } from '@/utils/chatStopTargets'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useNotification } from '@/composables/useNotification.ts'
 import { resolveMidTurnSupported } from '@/utils/chatSessionUtils.ts'
-import { serverConfig, patchAgentPref } from '@/composables/useSettingsConfig'
+import { serverConfig, patchAgentPref, localConfig } from '@/composables/useSettingsConfig'
 import { nextClientSeq } from '@/utils/chatStreamUtils.ts'
 import { useFileUpload } from '@/composables/useFileUpload.ts'
 import { useChatContext } from '@/composables/useChatContext.ts'
@@ -501,7 +501,7 @@ import { relativizeProjectPath } from '@/utils/quoteQuestionUtils.ts'
 import { resetQuotePin, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { fromStagedQuote, fromFileEntry, materializeQuotes, buildMessageQuote, quotableMessageText } from '@/utils/quoteItem.ts'
 import { jumpToQuoteSource as jumpToQuoteSourceImpl } from '@/utils/quoteJump'
-import { stripGroupProtocolTags, serializeMentionCards } from '@/utils/groupRouting.ts'
+import { stripGroupProtocolTags, stripGoalSatisfiedTag, serializeMentionCards } from '@/utils/groupRouting.ts'
 import { useQuoteDetail } from '@/composables/useQuoteDetail.ts'
 import { pendingMessageNavigation, consumePendingMessageNavigation, setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
 import { openExternalUrl } from '@/utils/externalLink.ts'
@@ -514,6 +514,7 @@ import { decidePendingNavigation, jumpFailureMessageKey } from '@/utils/pendingN
 import { playNotificationSound } from '@/composables/useNotificationSound.ts'
 import { useAutoSpeech, extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { pickUnspokenReply } from '@/utils/speakableReply.ts'
+import { StreamSpeechSegmenter } from '@/utils/streamSpeech.ts'
 import { useFreeDialog, freeDialogSessionId } from '@/composables/useFreeDialog.ts'
 import { useSwipeSession } from '@/composables/useSwipeSession.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
@@ -1420,10 +1421,32 @@ function handleTurnBoundary(sessionId) {
 // enqueued (useAutoSpeech plays them in order) and tagged with the speaker's
 // name so the backend can prefix the audio with "<name>说：".
 function handleMemberFinalize(messageId) {
-  if (!autoSpeech.enabled.value) return
   if (!isGroupSession.value) return
   if (!messageId) return
-  const msg = messages.value.find(m => String(m.id) === String(messageId))
+  const key = String(messageId)
+  const msg = messages.value.find(m => String(m.id) === key)
+  // 用户手动点了「输出完毕后朗读」：这位成员刚说完，现在整篇读出去。
+  if (pendingAfterIds.value.has(key)) {
+    const next = new Set(pendingAfterIds.value)
+    next.delete(key)
+    pendingAfterIds.value = next
+    if (msg && msg.role === 'assistant') {
+      const fullText = stripGroupProtocolTags(extractSpeakableText(msg.blocks || []))
+      if (fullText) {
+        spokenReplyIds.add(key)
+        const speaker = typeof props.resolveGroupSpeaker === 'function'
+          ? props.resolveGroupSpeaker(msg.agentId)
+          : null
+        // 用 speakQueued：自动朗读可能关着（手动点的不该被挡）；带发言人名让服务端
+        // 给音频加「xxx说：」前缀，与自动朗读同一口径。
+        autoSpeech.speakQueued(msg.id, fullText, speaker?.name || '')
+      }
+    }
+    return
+  }
+  if (!autoSpeech.enabled.value) return
+  // 「输出过程中朗读」已经边输出边读过这位成员了，别再整篇读一遍。
+  if (streamSpokenIds.has(key)) return
   if (!msg || msg.role !== 'assistant') return
   const raw = extractSpeakableText(msg.blocks || [])
   const fullText = stripGroupProtocolTags(raw)
@@ -1432,6 +1455,183 @@ function handleMemberFinalize(messageId) {
     ? props.resolveGroupSpeaker(msg.agentId)
     : null
   autoSpeech.speakMessage(msg.id, fullText, speaker?.name || '')
+}
+
+// ── 输出过程中朗读（新模式） ─────────────────────────────
+//
+// 老模式（输出完毕后朗读）读的是整篇回复的 AI 摘要，所以只能等 `done`；新模式
+// 不做摘要，只要把读不出来的东西（代码块、表格、公式）跳掉就能念，因此可以在
+// 回复还在流式输出时就按句切段读出去。两种模式由设置里的「朗读时机」选择
+// （localConfig.speechMode）。
+//
+// 两个入口都受「朗读时机」约束：
+//   1. 自动朗读开着时，边输出边自动开始；
+//   2. 自动朗读关着时，用户在回复还没写完时点朗读按钮 —— 「输出过程中朗读」
+//      立刻开始按句读，「输出完毕后朗读」记下这条回复、等这轮结束再读。
+//
+// 分工：`useChatStream` 把每个文本增量交到 `handleStreamContent`，这里用
+// `StreamSpeechSegmenter` 攒成段，每段作为一次独立的朗读请求发给 TTS —— 带
+// `skipSummary`，不带 messageId（带的话服务端会用数据库里的整篇最终结论覆盖掉
+// 这一小段，而且这轮还没落库）。
+//
+// 段共用同一个消息 id：消息气泡上的朗读按钮因此能反映「这条回复正在被念」，
+// 点它一下仍然能停。段按 FIFO 排队，不会互相抢占。
+
+/** 流式朗读的分段器，按消息 id 各一个（群聊里多位成员可能同时输出）。 */
+const streamSpeech = new Map()
+/** 已因新模式读过话的消息 id，避免 `done` / `stream_finalize` 时再整篇读一遍。 */
+const streamSpokenIds = new Set()
+/** 自动朗读关着、用户手动点朗读按钮开始流式朗读的消息 id。 */
+const manualStreamIds = new Set()
+/** 「输出完毕后朗读」下用户已点朗读、等这轮结束再读的消息 id（响应式：按钮要显示待读图标）。 */
+const pendingAfterIds = ref(new Set())
+
+/** 当前是否走「输出过程中朗读」。 */
+function isStreamingSpeechMode() {
+  return localConfig.speechMode === 'during'
+}
+
+/**
+ * 一个文本增量到达。
+ *
+ * 自动朗读开着，或用户手动点了这条回复的朗读按钮（自动朗读关着也能点），且选了
+ * 「输出过程中朗读」时才干活；每段立刻入队，所以听众听到的延迟大约是「一句话
+ * 写完」的时间，而不是整篇写完。
+ */
+function handleStreamContent(delta, messageId) {
+  if (!delta) return
+  if (!isStreamingSpeechMode()) return
+  const id = messageId != null ? String(messageId) : ''
+  if (!id) return
+  if (!autoSpeech.enabled.value && !manualStreamIds.has(id)) return
+  let seg = streamSpeech.get(id)
+  if (!seg) {
+    seg = new StreamSpeechSegmenter()
+    streamSpeech.set(id, seg)
+  }
+  // 这条回复已交给新模式处理：即使它整篇都是代码（一段都没念），`done` 时也不
+  // 该回落到老模式把整篇重读一遍 —— 那会把用户明确选择跳过的内容念出来。
+  streamSpokenIds.add(id)
+  for (const part of seg.feed(delta)) speakStreamSegment(id, part)
+}
+
+/** 把一个切好的段落交给朗读（不摘要）。 */
+function speakStreamSegment(id, seg) {
+  // 用户已经对这条回复按了停止（流式输出还在继续）：不再出声，也不要再排队。
+  if (autoSpeech.isStreamSpeechMuted(id)) return
+  const text = cleanStreamSegment(seg)
+  if (!text) return
+  // 群聊：与整篇朗读同一口径，带上发言人名让服务端给音频加「xxx说：」前缀。
+  // 用 speakQueued 而不是 speakMessage：手动点朗读时自动朗读可能关着，不能被挡。
+  autoSpeech.speakQueued(id, text, resolveSpeakerName(id), true)
+}
+
+/** 消息 id → 发言人显示名（单聊返回空串，服务端不加前缀）。 */
+function resolveSpeakerName(id) {
+  if (!isGroupSession.value) return ''
+  const msg = messages.value.find(m => String(m.id) === id)
+  if (!msg || typeof props.resolveGroupSpeaker !== 'function') return ''
+  return props.resolveGroupSpeaker(msg.agentId)?.name || ''
+}
+
+/**
+ * 段落出队前的最后一道清理：群聊的协议标签 / 自动巡航结束标记。
+ *
+ * 与整篇朗读同一口径（见 ChatMessageItem 的 speakableText）：群聊里私聊标签
+ * 绝不能念出来，单聊只剥掉那个无正文的结束标记。代码块、表格、公式在分段器里
+ * 已经挡掉，这里不重复做。
+ */
+function cleanStreamSegment(seg) {
+  const stripped = isGroupSession.value ? stripGroupProtocolTags(seg) : stripGoalSatisfiedTag(seg)
+  return stripped.trim()
+}
+
+/**
+ * 这一轮结束了：把每个分段器里还没读出去的尾巴交出去，然后收摊。
+ *
+ * 尾巴通常是一句话的后半截（没等到句末标点）；不 flush 它就永远不会被念。
+ */
+function finishStreamSpeech() {
+  for (const [id, seg] of streamSpeech) {
+    for (const tail of seg.flush()) speakStreamSegment(id, tail)
+  }
+  streamSpeech.clear()
+}
+
+/** 回复被重置（重试）：丢掉已攒的半段，别把两次尝试接起来念。 */
+function resetStreamSpeech() {
+  streamSpeech.clear()
+}
+
+/** 这条回复是否已排上「输出完毕后朗读」（按钮据此显示待读图标）。 */
+function isSpeechPending(id) {
+  return id != null && pendingAfterIds.value.has(String(id))
+}
+
+/**
+ * 用户回复还没写完时点了朗读按钮 —— 按「朗读时机」决定怎么读。
+ *
+ * 「输出过程中朗读」：立刻从已经输出的部分开始按句读（之后的新文字由
+ * `handleStreamContent` 接着送）。再点一下取消并静音。
+ * 「输出完毕后朗读」：记下这条回复，等这轮结束再整篇读（再点一下取消）。
+ */
+function toggleStreamingSpeech(id) {
+  const key = String(id)
+  if (isStreamingSpeechMode()) {
+    if (manualStreamIds.has(key)) {
+      manualStreamIds.delete(key)
+      autoSpeech.muteStreamSpeech(key)
+      autoSpeech.stopAudio()
+      return
+    }
+    // 重新开始：之前可能被用户按停过，先解除静音。
+    autoSpeech.clearStreamSpeechMute(key)
+    manualStreamIds.add(key)
+    streamSpokenIds.add(key)
+    const seg = new StreamSpeechSegmenter()
+    streamSpeech.set(key, seg)
+    // 已经把输出的部分喂进去：点击那一刻之前的文字也要念。
+    const msg = messages.value.find(m => String(m.id) === key)
+    const existing = msg ? extractSpeakableText(msg.blocks || []) : ''
+    for (const part of seg.feed(cleanStreamSegment(existing))) speakStreamSegment(key, part)
+    return
+  }
+  // 「输出完毕后朗读」：待读集合增删。
+  const next = new Set(pendingAfterIds.value)
+  if (next.has(key)) {
+    next.delete(key)
+  } else {
+    next.add(key)
+    // 记进 streamSpokenIds：自动朗读开着时，`done`/成员收尾的自动朗读不要再读一遍。
+    streamSpokenIds.add(key)
+  }
+  pendingAfterIds.value = next
+}
+
+/**
+ * 这一轮结束时，把「输出完毕后朗读」里待读的回复读出去（单聊）。
+ *
+ * 群聊里每位成员在 `stream_finalize` 时各自收尾（见 handleMemberFinalize），
+ * 这里只处理单聊，避免同一回复读两遍。
+ *
+ * 返回是否读了，让调用方跳过「自动朗读」那条分支。
+ */
+function speakPendingAfter() {
+  if (isGroupSession.value) return false
+  if (pendingAfterIds.value.size === 0) return false
+  const ids = [...pendingAfterIds.value]
+  pendingAfterIds.value = new Set()
+  let spoke = false
+  for (const id of ids) {
+    const msg = messages.value.find(m => String(m.id) === id)
+    if (!msg || msg.role !== 'assistant') continue
+    const text = stripGoalSatisfiedTag(extractSpeakableText(msg.blocks || []))
+    if (!text.trim()) continue
+    spokenReplyIds.add(id)
+    autoSpeech.speakText(id, text)
+    spoke = true
+  }
+  return spoke
 }
 
 // ── Reading the reply out loud ─────────────────────────
@@ -1459,6 +1659,11 @@ function speakReplyIfPending() {
   if (isGroupSession.value) return false
   const pending = pickUnspokenReply(messages.value, spokenReplyIds)
   if (!pending) return false
+  // 新模式已经边输出边读过这条回复了：`done` 时再按老模式读一遍整篇就是重读。
+  if (streamSpokenIds.has(pending.id)) {
+    spokenReplyIds.add(pending.id)
+    return false
+  }
   spokenReplyIds.add(pending.id)
   autoSpeech.speakMessage(pending.id, pending.text)
   return true
@@ -1576,6 +1781,11 @@ watch(() => identity.currentSessionId.value, (sid) => {
   // Message ids are per session's history; carrying the set over would only
   // grow it. (A same-session reload keeps it, which is the point.)
   spokenReplyIds.clear()
+  // 流式朗读的分段器属于被离开的那个会话：带着它的半段文字去读新会话是错的。
+  streamSpokenIds.clear()
+  manualStreamIds.clear()
+  pendingAfterIds.value = new Set()
+  resetStreamSpeech()
   if (freeDialog.phase.value === 'idle') return
   if (sid === freeDialogSessionId()) return
   freeDialog.stop()
@@ -1596,8 +1806,15 @@ async function onStreamEnd(reason, opts) {
   // moment the client was opened.
   const replayed = opts?.replayed === true
   if (reason === 'done') {
+    // 流式朗读：这一轮结束了，把分段器里还没读完的尾巴交出去（通常是一句还没等到
+    // 句末标点的话）。重放的 done 不 flush：那些增量本来就没进分段器。
+    if (!replayed) finishStreamSpeech()
     if (!replayed) playNotificationSound()
-    if (isGroupSession.value || replayed) {
+    // 用户手动点了「输出完毕后朗读」的回复：现在读出去，跳过下面的自动朗读分支。
+    const spokePending = replayed ? false : speakPendingAfter()
+    if (spokePending) {
+      // 已由待读队列读过，不再走自动朗读 / 成员收尾那条路。
+    } else if (isGroupSession.value || replayed) {
       // Group runs are read per speaker at stream_finalize
       // (handleMemberFinalize). The terminal `done` carries only the LAST
       // member's reply, so speaking here would duplicate/replace it.
@@ -1626,6 +1843,10 @@ async function onStreamEnd(reason, opts) {
   } else if (reason === 'cancelled') {
     // Backend already cleared queue; clear locally for immediate UI response
     clearQueue(identity.currentSessionId.value)
+    // 取消就是「别再念了」：分段器里攒着的半段不该再交出去，待读的也一起丢掉。
+    resetStreamSpeech()
+    pendingAfterIds.value = new Set()
+    manualStreamIds.clear()
     // Restore screen lock — output was cancelled, no TTS will play
     autoSpeech.onOutputEndNoSpeech()
     // User was viewing this session while cancelling — clear its unread badge.
@@ -1639,6 +1860,10 @@ async function onStreamEnd(reason, opts) {
   }
   // 'error': don't touch pending messages — backend preserves queue
   if (reason === 'error') {
+    // 出错就停：没读完的半段文字交出去也没意义，待读的也一样。
+    resetStreamSpeech()
+    pendingAfterIds.value = new Set()
+    manualStreamIds.clear()
     // Restore screen lock — output errored, no TTS will play
     autoSpeech.onOutputEndNoSpeech()
     // Refresh git state — agent may have modified files before error
@@ -1653,6 +1878,13 @@ async function onStreamEnd(reason, opts) {
 watch(loading, (newVal, oldVal) => {
   if (newVal && !oldVal) {
     autoSpeech.onOutputStart()
+    // 新一轮开始：上一轮被用户按停的「静音」不该延续到这一轮，上一轮的分段器和
+    // 「已按新模式读过」的记录也都过期了（上一轮的 done 已经用过它们）。
+    autoSpeech.clearStreamSpeechMute()
+    resetStreamSpeech()
+    streamSpokenIds.clear()
+    manualStreamIds.clear()
+    pendingAfterIds.value = new Set()
   }
 })
 
@@ -1784,6 +2016,8 @@ const stream = useChatStream({
   onStreamEnd,
   onTurnBoundary: handleTurnBoundary,
   onMemberFinalize: handleMemberFinalize,
+  onStreamContent: handleStreamContent,
+  onStreamContentReset: resetStreamSpeech,
   onReplayDone: () => { inputDisabled.value = false },
   onFileModified: (filePath) => {
     // Chat-driven file refresh: when AI's Write/Edit tool completes,
@@ -1940,6 +2174,12 @@ provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar, sessionI
 // the correct tab (file → view, dir → browse), so this is a no-op to avoid overriding.
 provide('chatUI', { navigateToFileViewer: () => {} })
 provide('autoSpeech', autoSpeech)
+// 回复还在输出时的朗读按钮要按「朗读时机」分流（等结束 / 立刻边输出边读），
+// 这个决定只有面板能做 —— 交给消息气泡。
+provide('chatSpeech', {
+  isPending: isSpeechPending,
+  toggleWhileStreaming: toggleStreamingSpeech,
+})
 
 // 子抽屉的视觉隐藏由 useTabDrawer.effectiveOpen 自动处理（切换 tab 时
 // effectiveOpen 变 false，openRef 保留原值），不需要在 active 变化时

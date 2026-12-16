@@ -261,11 +261,10 @@
           <BookOpen :size="14" />
         </button>
         <template v-if="msg.role === 'assistant'">
-          <!-- Hidden while the reply is still streaming: the text is still
-               growing, so reading it aloud would cut the answer off mid-way
-               (and the auto-speech path needs a settled reply anyway). The
-               button appears once the turn ends. -->
-          <button v-if="speakableText && !readOnly && !msg.streaming" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
+          <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
+               选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
+               朗读」就立刻按句读（与自动朗读同一套）。已经在念时它又是「停下」控件。 -->
+          <button v-if="speakableText && !readOnly" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
             <!-- Every phase carries NO text — the glyph alone says which one it
                  is, so the action row never changes width mid-speech (that
                  shove is what the removed `--wide` variant used to cause).
@@ -286,6 +285,10 @@
             <!-- Playing state -->
             <template v-else-if="autoSpeech.isPlayingAudio(msg.id)">
               <Pause :size="14" />
+            </template>
+            <!-- 已排上「输出完毕后朗读」，等这轮结束（再点一下取消） -->
+            <template v-else-if="speechPending">
+              <AlarmClock :size="14" />
             </template>
             <!-- Default idle state -->
             <template v-else>
@@ -544,6 +547,9 @@ const mentionTargets = computed(() => {
 })
 
 const autoSpeech = inject('autoSpeech')
+/** 面板提供的「输出中手动朗读」控制器（分享页 / 任务详情里没有，故默认 null）。 */
+const chatSpeech = inject('chatSpeech', null)
+const speechPending = computed(() => !!chatSpeech?.isPending?.(props.msg?.id))
 const wrapperRef = ref(null)
 const speakBtnRef = ref(null)
 /** True while THIS message's fork is in flight (id match against the parent's
@@ -737,16 +743,27 @@ const speakBtnLabel = computed(() => {
     const phase = autoSpeech.getPhaseLabel(id)
     return phase ? t('chat.speech.' + phase) : t('chat.message.readAloud')
   }
+  if (speechPending.value) return t('chat.speech.afterPending')
   return t('chat.message.readAloud')
 })
 
 // Handle speak button click: play or stop (no popover)
 function handleSpeak() {
-  if (autoSpeech.isActive(props.msg?.id)) {
+  const id = props.msg?.id
+  if (autoSpeech.isActive(id)) {
+    // 「输出过程中朗读」下回复还在流式输出：光停当前这段不够，后面新来的句子会
+    // 接着念。按消息 id 静音，让流式朗读跳过这条回复剩下的部分。
+    if (props.msg?.streaming) autoSpeech.muteStreamSpeech?.(id)
     autoSpeech.stopAudio()
-  } else if (speakableText.value && props.msg?.id) {
-    autoSpeech.speakText(props.msg.id, speakableText.value)
+    return
   }
+  if (!speakableText.value || !id) return
+  // 回复还在输出：交给「朗读时机」决定（等结束 / 立刻边输出边读）。
+  if (props.msg?.streaming && chatSpeech?.toggleWhileStreaming) {
+    chatSpeech.toggleWhileStreaming(id)
+    return
+  }
+  autoSpeech.speakText(id, speakableText.value)
 }
 
 const chatRender = inject('chatRender', {})

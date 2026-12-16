@@ -294,20 +294,90 @@ describe('ChatMessageItem', () => {
     expect(labels.some((l) => l.includes('详情') || l.includes('Details'))).toBe(true)
   })
 
-  it('hides the read-aloud button while the reply is streaming', () => {
-    // Reading a growing reply aloud cuts it off mid-sentence, so the button only
-    // appears once the turn has settled.
+  it('shows the read-aloud button while the reply is still streaming', () => {
+    // 回复还在输出时点朗读，怎么读由「朗读时机」决定（等结束 / 立刻边输出边读），
+    // 所以按钮必须看得见、点得到。
     const wrapper = createWrapper({
       msg: { id: 'sp-stream', role: 'assistant', content: 'partial', blocks: [{ type: 'text', text: 'partial' }], streaming: true },
     })
-    expect(wrapper.find('.chat-speak-btn').exists()).toBe(false)
+    expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
   })
 
-  it('shows the read-aloud button again once streaming ends', async () => {
+  it('hands a streaming read-aloud click to the timing controller', async () => {
+    // 点的是输出中的回复：气泡不能自己决定怎么读，要交给面板按朗读时机分流。
+    const toggleWhileStreaming = vi.fn()
+    const speakText = vi.fn()
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-click', role: 'assistant', content: 'partial', blocks: [{ type: 'text', text: 'partial' }], streaming: true } },
+      {
+        chatSpeech: { isPending: () => false, toggleWhileStreaming },
+        autoSpeech: {
+          isActive: () => false,
+          isGeneratingText: () => false,
+          isPlayingAudio: () => false,
+          playAudio: vi.fn(),
+          stopAudio: vi.fn(),
+          speakText,
+          getSummary: () => null,
+          getPhaseLabel: () => '',
+        },
+      },
+    )
+    await wrapper.find('.chat-speak-btn').trigger('click')
+    expect(toggleWhileStreaming).toHaveBeenCalledWith('sp-click')
+    expect(speakText).not.toHaveBeenCalled()
+  })
+
+  it('reads a settled reply directly, ignoring the timing controller', async () => {
+    const toggleWhileStreaming = vi.fn()
+    const speakText = vi.fn()
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-done', role: 'assistant', content: 'done', blocks: [{ type: 'text', text: 'done' }], streaming: false } },
+      {
+        chatSpeech: { isPending: () => false, toggleWhileStreaming },
+        autoSpeech: {
+          isActive: () => false,
+          isGeneratingText: () => false,
+          isPlayingAudio: () => false,
+          playAudio: vi.fn(),
+          stopAudio: vi.fn(),
+          speakText,
+          getSummary: () => null,
+          getPhaseLabel: () => '',
+        },
+      },
+    )
+    await wrapper.find('.chat-speak-btn').trigger('click')
+    expect(speakText).toHaveBeenCalledWith('sp-done', 'done')
+    expect(toggleWhileStreaming).not.toHaveBeenCalled()
+  })
+
+  it('keeps the read-aloud button on a streaming reply that is being read aloud', () => {
+    // 「输出过程中朗读」在回复还没写完时就开始念了：那段时间这个按钮是唯一的
+    // 「停下」控件，藏起来听众就只能去关掉自动朗读。
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-live', role: 'assistant', content: 'partial', blocks: [{ type: 'text', text: 'partial' }], streaming: true } },
+      {
+        autoSpeech: {
+          isActive: () => true,
+          isGeneratingText: () => false,
+          isPlayingAudio: () => true,
+          playAudio: vi.fn(),
+          stopAudio: vi.fn(),
+          speakText: vi.fn(),
+          getSummary: () => null,
+          getPhaseLabel: () => 'playing',
+        },
+      },
+    )
+    expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
+  })
+
+  it('keeps the read-aloud button after streaming ends', async () => {
     const wrapper = createWrapper({
       msg: { id: 'sp-settled', role: 'assistant', content: 'done', blocks: [{ type: 'text', text: 'done' }], streaming: true },
     })
-    expect(wrapper.find('.chat-speak-btn').exists()).toBe(false)
+    expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
     await wrapper.setProps({
       msg: { id: 'sp-settled', role: 'assistant', content: 'done', blocks: [{ type: 'text', text: 'done' }], streaming: false },
     })

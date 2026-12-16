@@ -526,6 +526,10 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   terminalTheme: 'auto',
   locale: 'zh',
   autoSpeech: false,
+  // 朗读模式：'after' = 输出完毕后朗读（老模式，整篇回复先经 AI 摘要再合成），
+  // 'during' = 输出过程中朗读（新模式，回复还在流式输出就按句切段直接读，不摘要）。
+  // 本机设置：两种模式对延迟/流量的取舍取决于用户此刻在哪个设备上听，不该跨设备同步。
+  speechMode: 'after',
   // Read replies with the phone's own speech engine instead of the server's
   // TTS. Per device on purpose: it depends on which engines that phone has
   // installed, and a tablet with a good Chinese voice should not change what a

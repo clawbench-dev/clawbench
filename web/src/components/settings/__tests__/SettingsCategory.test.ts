@@ -239,8 +239,6 @@ const i18n = createI18n({
         search: { filteredQuery: '「{query}」' },
         items: {
           defaultAgent: '默认智能体',
-          autoSpeech: '自动语音',
-          autoSpeechDesc: 'AI 回复完成后自动朗读',
           preventScreenLock: '输出期间不锁屏',
           preventScreenLockDesc: 'AI 输出期间抑制屏幕休眠',
           swipeSession: '滑动切换会话',
@@ -601,24 +599,27 @@ describe('SettingsCategory', () => {
 
   // ─── Chat category ──────────────────────────────
   describe('chat category', () => {
-    it('renders autoSpeech as switch item', () => {
+    // 自动朗读是输入栏上的临时状态（本轮想不想听），不是配置 —— 面板里不该有
+    // 这个开关。它的位置在聊天输入栏那个喇叭按钮上。
+    it('does not render the transient auto-speech toggle in the panel', () => {
       const wrapper = mountCategory('chat')
       const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const autoSpeechItem = allItems.find(i => i.props().label === '自动语音')
-      expect(autoSpeechItem).toBeTruthy()
-      expect(autoSpeechItem!.props().type).toBe('switch')
+      const autoSpeechItem = allItems.find(i => i.props().settingKey === 'autoSpeech')
+      expect(autoSpeechItem).toBeFalsy()
     })
 
-    it('saves autoSpeech locally when toggled', async () => {
+    it('renders the read-aloud timing select and saves it locally', async () => {
       const wrapper = mountCategory('chat')
       const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const autoSpeechItem = allItems.find(i => i.props().label === '自动语音')
-      expect(autoSpeechItem).toBeTruthy()
+      const modeItem = allItems.find(i => i.props().settingKey === 'speechMode')
+      expect(modeItem, '朗读时机 row must be present').toBeTruthy()
+      expect(modeItem!.props().type).toBe('select')
+      expect(modeItem!.props().disabled, '面板里没有可依赖的开关，这一行不能被灰掉').toBe(false)
 
-      await autoSpeechItem!.vm.$emit('update:modelValue', true)
+      await modeItem!.vm.$emit('update:modelValue', 'during')
       await wrapper.vm.$nextTick()
 
-      expect(mockSetLocalConfig).toHaveBeenCalledWith('autoSpeech', true)
+      expect(mockSetLocalConfig).toHaveBeenCalledWith('speechMode', 'during')
     })
 
     it('PATCHes chat.initial_messages when number changed', async () => {
@@ -1332,24 +1333,24 @@ describe('SettingsCategory', () => {
     it('handleEditToggle sets activeKey on open', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.handleEditToggle('autoSpeech', true)
-      expect(vm.$.setupState.activeKey).toBe('autoSpeech')
+      vm.$.setupState.handleEditToggle('speechMode', true)
+      expect(vm.$.setupState.activeKey).toBe('speechMode')
     })
 
     it('handleEditToggle clears activeKey on close when key matches', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.activeKey = 'autoSpeech'
-      vm.$.setupState.handleEditToggle('autoSpeech', false)
+      vm.$.setupState.activeKey = 'speechMode'
+      vm.$.setupState.handleEditToggle('speechMode', false)
       expect(vm.$.setupState.activeKey).toBeNull()
     })
 
     it('handleEditToggle does not clear activeKey when key does not match', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.activeKey = 'autoSpeech'
+      vm.$.setupState.activeKey = 'speechMode'
       vm.$.setupState.handleEditToggle('other', false)
-      expect(vm.$.setupState.activeKey).toBe('autoSpeech')
+      expect(vm.$.setupState.activeKey).toBe('speechMode')
     })
 
     it('handleDiscard shows info toast', async () => {

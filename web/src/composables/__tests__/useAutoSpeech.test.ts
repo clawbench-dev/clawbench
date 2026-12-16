@@ -1610,3 +1610,160 @@ describe('useAutoSpeech — switching sessions stops the read-aloud', () => {
     vi.unstubAllGlobals()
   })
 })
+
+// ── 「输出过程中朗读」：分段朗读必须跳过摘要 ─────────────────────────────
+//
+// 新模式读的是流式切出来的小段原文，不做摘要。两件事必须同时成立：
+//   1. 请求带 skipSummary（服务端因此只做非 AI 清理，不调摘要模型）；
+//   2. 请求**不带** messageId —— 带着它服务端会用数据库里的整篇「最终结论」
+//      覆盖掉这一小段（ttsApplyConclusion），边输出边读就变成了整篇重读，而这
+//      一轮在流式期间还没落库。
+describe('useAutoSpeech — 输出过程中朗读（skipSummary）', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy
+    useAutoSpeech().setEnabled(true, { silent: true })
+  })
+
+  afterEach(() => {
+    const { stopAudio } = useAutoSpeech()
+    stopAudio()
+    vi.restoreAllMocks()
+  })
+
+  function stubAudio() {
+    const mockAudio = { play: vi.fn().mockResolvedValue(undefined), pause: vi.fn() }
+    vi.stubGlobal('Audio', vi.fn(() => mockAudio))
+  }
+
+  it('带 skipSummary，且不带 messageId', async () => {
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/seg.mp3' }),
+    })
+    stubAudio()
+
+    const { speakMessage } = useAutoSpeech()
+    await speakMessage(42, '这是一段流式切出来的正文。', undefined, true)
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
+    expect(body.skipSummary).toBe(true)
+    expect(body.messageId, '带 messageId 会被整篇结论覆盖').toBeUndefined()
+    expect(body.text).toBe('这是一段流式切出来的正文。')
+  })
+
+  it('老模式（不带 skipSummary）仍然带 messageId', async () => {
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/full.mp3' }),
+    })
+    stubAudio()
+
+    const { speakMessage } = useAutoSpeech()
+    await speakMessage(42, '整篇回复的摘要文本')
+
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
+    expect(body.skipSummary).toBeUndefined()
+    expect(body.messageId).toBe(42)
+  })
+
+  it('手机系统朗读路径同样传 skipSummary（且不带 messageId）', async () => {
+    localConfig.systemSpeech = true
+    nativeTtsMock.ttsStatus.mockReturnValue('ready')
+    nativeTtsMock.ttsSpeak.mockReturnValue('ready')
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ summary: '原文', speakText: '原文' }),
+    })
+
+    const { speakMessage, stopAudio } = useAutoSpeech()
+    await speakMessage(7, '这一段也是流式切出来的。', undefined, true)
+    await vi.waitFor(() => expect(nativeTtsMock.ttsSpeak).toHaveBeenCalled())
+
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
+    expect(body.summarizeOnly).toBe(true)
+    expect(body.skipSummary).toBe(true)
+    expect(body.messageId).toBeUndefined()
+    stopAudio()
+    localConfig.systemSpeech = false
+  })
+})
+
+// ── 「输出过程中朗读」：用户按停之后不能再自己念 ────────────────────────
+//
+// 老模式读的是已经定稿的整篇回复，停掉就结束了。新模式的文字还在源源不断
+// 地来：只清掉当前播放，下一个句子一到又会自己开口 —— 用户按了停止却停不
+// 下来。所以按消息 id 记一笔静音，喂段落的面板据此跳过这条回复。
+describe('useAutoSpeech — 流式朗读的静音', () => {
+  it('按消息 id 记录被停掉的回复', () => {
+    const api = useAutoSpeech()
+    api.clearStreamSpeechMute()
+    expect(api.isStreamSpeechMuted('9001')).toBe(false)
+
+    api.muteStreamSpeech(9001)
+
+    expect(api.isStreamSpeechMuted('9001'), '数字与字符串 id 要指向同一份记录').toBe(true)
+    expect(api.isStreamSpeechMuted('9002')).toBe(false)
+  })
+
+  it('新一轮开始时可以解除静音', () => {
+    const api = useAutoSpeech()
+    api.muteStreamSpeech('9003')
+    api.clearStreamSpeechMute()
+    expect(api.isStreamSpeechMuted('9003')).toBe(false)
+  })
+})
+
+// ── 手动点朗读也要能开始流式朗读（自动朗读关着时）────────────────────────
+//
+// 「输出过程中朗读」有两个入口：自动朗读开着时自动开始；关着时用户在回复还没
+// 写完时点朗读按钮也能开始。后者不能被 enabled 挡掉，所以走 speakQueued。
+describe('useAutoSpeech — speakQueued 不看自动朗读开关', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy
+    const { stopAudio, setEnabled } = useAutoSpeech()
+    stopAudio()
+    setEnabled(false, { silent: true })
+  })
+
+  afterEach(() => {
+    const { stopAudio } = useAutoSpeech()
+    stopAudio()
+    vi.restoreAllMocks()
+  })
+
+  it('自动朗读关着时仍然排进队列并请求合成', async () => {
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/manual.mp3' }),
+    })
+    const mockAudio = { play: vi.fn().mockResolvedValue(undefined), pause: vi.fn() }
+    vi.stubGlobal('Audio', vi.fn(() => mockAudio))
+
+    const { speakQueued, enabled } = useAutoSpeech()
+    expect(enabled.value).toBe(false)
+    speakQueued('31', '手动点朗读也要念。', undefined, true)
+
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled())
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body)
+    expect(body.text).toBe('手动点朗读也要念。')
+    expect(body.skipSummary).toBe(true)
+  })
+
+  it('静音可以只解除一条消息（再点一次朗读要能重新念）', () => {
+    const api = useAutoSpeech()
+    api.clearStreamSpeechMute()
+    api.muteStreamSpeech('41')
+    api.muteStreamSpeech('42')
+    api.clearStreamSpeechMute('41')
+    expect(api.isStreamSpeechMuted('41')).toBe(false)
+    expect(api.isStreamSpeechMuted('42')).toBe(true)
+  })
+})

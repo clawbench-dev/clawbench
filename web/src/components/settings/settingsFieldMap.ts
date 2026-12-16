@@ -348,7 +348,15 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // about sessions as objects, not about the conversation itself, and mixing
   // the two made one page answer two unrelated questions.
   chat: [
-    { type: 'item', spec: { labelKey: 'settings.items.autoSpeech', descriptionKey: 'settings.items.autoSpeechDesc', key: 'autoSpeech', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
+    // 朗读时机二选一：等回复写完再读（先 AI 摘要），还是边输出边读（不摘要，
+    // 只跳过代码块/表格/公式）。
+    //
+    // 「自动朗读」那个开关不在配置面板里：它是输入栏上的临时状态（本轮想不想听），
+    // 不是配置。所以这一行不带 disableUnless —— 面板里已经没有可依赖的开关了。
+    { type: 'item', spec: { labelKey: 'settings.items.speechMode', descriptionKey: 'settings.items.speechModeDesc', key: 'speechMode', type: 'select', source: 'local', defaultValue: 'after', sectionHeader: 'settings.items.chatInteractionSection', options: [
+      { labelKey: 'settings.items.speechModeAfter', value: 'after' },
+      { labelKey: 'settings.items.speechModeDuring', value: 'during' },
+    ] }},
     { type: 'item', spec: { labelKey: 'settings.items.preventScreenLock', descriptionKey: 'settings.items.preventScreenLockDesc', key: 'preventScreenLock', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
     // Fold a run of tool calls into one "ran N operations" row. On by default:
     // a long turn otherwise becomes a wall of full-width pills. The per-tool

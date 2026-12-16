@@ -82,7 +82,15 @@ let mseStreamEnded = false
  * ("轮流播放"). Manual playback (the read-aloud button) and an explicit stop
  * clear the queue, since those are deliberate user actions.
  */
-let autoQueue: Array<{ id: string; text: string; speakerName?: string }> = []
+let autoQueue: Array<{ id: string; text: string; speakerName?: string; skipSummary?: boolean }> = []
+
+/**
+ * 「输出过程中朗读」下被用户按停的消息 id（模块作用域，与其它朗读状态一致）。
+ *
+ * 点停止的是消息气泡上的按钮，喂段落的是面板 —— 两处必须看同一份记录，否则
+ * 「停了又自己念」会立刻回来。
+ */
+const mutedStreamIds = new Set<string>()
 
 // --- Native (Android system speech engine) playback state ---
 
@@ -355,24 +363,24 @@ export function useAutoSpeech() {
   }
 
   /** Append an auto-speech item and play it now when nothing is in flight. */
-  function enqueueOrPlay(id: string | number, text: string, speakerName?: string) {
+  function enqueueOrPlay(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!text) return
     // Normalize here so the queue and `activeId` only ever hold strings; the
     // ids arrive as numbers from the DB snapshot and as strings from the
     // streaming paths (see `sameMessageId`).
     const key = String(id)
     if (isBusy()) {
-      autoQueue.push({ id: key, text, speakerName })
+      autoQueue.push({ id: key, text, speakerName, skipSummary })
       return
     }
-    void _speak(key, text, speakerName)
+    void _speak(key, text, speakerName, skipSummary)
   }
 
   /** Play the next queued item (if any). Called when a cycle ends. */
   function drainAutoQueue() {
     const next = autoQueue.shift()
     if (!next) return
-    void _speak(next.id, next.text, next.speakerName)
+    void _speak(next.id, next.text, next.speakerName, next.skipSummary)
   }
 
   /**
@@ -443,6 +451,40 @@ export function useAutoSpeech() {
       wakeLock.release()
       screenLockSuppressed = false
     }
+  }
+
+  /**
+   * 「输出过程中朗读」模式下用户喊停时，记住是哪些消息被停掉了。
+   *
+   * 与老模式的区别在这里：老模式读的是已经定稿的整篇回复，停掉就结束了；
+   * 新模式的文字还在源源不断地来，如果只是清掉当前播放，下一个句子一到又会自己
+   * 开口念 —— 用户按了「停止」却停不下来。所以按消息 id 记一笔，之后这条回复的
+   * 段落一律跳过，直到用户重新开启朗读或这一轮结束。
+   *
+   * 集合在模块作用域（与其它朗读状态一致）：点停止的是消息气泡上的按钮，喂段落
+   * 的是面板，两处必须看同一份记录。
+   */
+  /** 用户对某条消息按了停止：这条回复在流式朗读里不再出声。 */
+  function muteStreamSpeech(id: string | number) {
+    mutedStreamIds.add(String(id))
+  }
+
+  /** 这条消息是否已被用户停掉（流式朗读据此跳过它的段落）。 */
+  function isStreamSpeechMuted(id: string | number): boolean {
+    return mutedStreamIds.has(String(id))
+  }
+
+  /**
+   * 新的一轮开始 / 用户重新开启朗读：解除静音。
+   * 传 id 时只解除这一条 —— 用户对某条正在输出的回复再点一次朗读按钮，
+   * 就是要重新念它，不能还留着上一轮的静音。
+   */
+  function clearStreamSpeechMute(id?: string | number) {
+    if (id == null) {
+      mutedStreamIds.clear()
+      return
+    }
+    mutedStreamIds.delete(String(id))
   }
 
   /**
@@ -686,6 +728,7 @@ export function useAutoSpeech() {
     text: string,
     speakerName: string | undefined,
     signal: AbortSignal,
+    skipSummary?: boolean,
   ): Promise<void> {
     const native = getNative()
     if (!native?.ttsSpeak) {
@@ -714,8 +757,10 @@ export function useAutoSpeech() {
       summarizeOnly: true,
     }
     const msgId = parseInt(id, 10)
-    if (!isNaN(msgId)) body.messageId = msgId
+    if (!isNaN(msgId) && !skipSummary) body.messageId = msgId
     if (speakerName) body.speakerName = speakerName
+    // 输出过程中朗读：跳过摘要，只让服务端做非 AI 清理（同上，不带 messageId）。
+    if (skipSummary) body.skipSummary = true
 
     const resp = await fetch('/api/tts/generate', {
       method: 'POST',
@@ -774,7 +819,13 @@ export function useAutoSpeech() {
   }
 
   // --- Internal: generate and play TTS for text ---
-  async function _speak(id: string, text: string, speakerName?: string) {
+  //
+  // skipSummary 用于「输出过程中朗读」：每段文字都是流式切出来的小段，不做 AI
+  // 摘要（服务端只用非 AI 清理）。两处随之改变：
+  //   - 不传 messageId —— 带着它服务端会用数据库里的整篇「最终结论」覆盖掉这段
+  //     文字（ttsApplyConclusion），边输出边读就变成了整篇重读，而且这轮还没落库；
+  //   - 阶段文案不再是「摘要中」，但状态机保持原样（summarizing 只是「还没出声」）。
+  async function _speak(id: string, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!text) {
       // Nothing to speak for this item — hand off to the next queued speaker
       // rather than silently dropping the rest of the run.
@@ -792,17 +843,18 @@ export function useAutoSpeech() {
 
     try {
       if (shouldUseSystemSpeech()) {
-        await speakWithSystemSpeech(id, text, speakerName, controller.signal)
+        await speakWithSystemSpeech(id, text, speakerName, controller.signal, skipSummary)
         return
       }
 
       // Step 1: POST to create TTS job (or get cached result)
       const body: Record<string, unknown> = { text, language: i18n.global.locale.value }
       const msgId = parseInt(id, 10)
-      if (!isNaN(msgId)) body.messageId = msgId
+      if (!isNaN(msgId) && !skipSummary) body.messageId = msgId
       // Group chat: the backend prepends "<name>说：" to the SPOKEN audio only
       // (never to the summary) so concurrent speakers are distinguishable.
       if (speakerName) body.speakerName = speakerName
+      if (skipSummary) body.skipSummary = true
       const resp = await fetch('/api/tts/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -867,10 +919,24 @@ export function useAutoSpeech() {
    * Auto-speech entry point: enqueue the item so it plays AFTER any speaker
    * already being read (a group run triggers this once per member). No-op when
    * auto-speech is disabled.
+   *
+   * skipSummary: 「输出过程中朗读」用 —— 读的是流式切出来的小段原文，不摘要。
    */
-  function speakMessage(id: string | number, text: string, speakerName?: string) {
+  function speakMessage(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!enabled.value) return
-    enqueueOrPlay(id, text, speakerName)
+    enqueueOrPlay(id, text, speakerName, skipSummary)
+  }
+
+  /**
+   * 把一段文字排进朗读队列，不看自动朗读开关。
+   *
+   * 「输出过程中朗读」有两个入口：自动朗读开着时自动开始；关着时用户也可以
+   * 在输出途中点朗读按钮手动开始。后者不能再被 enabled 挡掉，所以走这个入口。
+   * 语义与自动朗读一致（排队、不抢占），因为都是同一轮回复里的小段。
+   */
+  function speakQueued(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
+    if (!text) return
+    enqueueOrPlay(id, text, speakerName, skipSummary)
   }
 
   /** Manual playback (read-aloud button): a deliberate user action, so it
@@ -945,6 +1011,7 @@ export function useAutoSpeech() {
     toggle,
     setEnabled,
     speakMessage,
+    speakQueued,
     speakText,
     isBusy,
     stopAudio,
@@ -953,6 +1020,9 @@ export function useAutoSpeech() {
     getPhaseLabel,
     isGeneratingText,
     isPlayingAudio,
+    muteStreamSpeech,
+    isStreamSpeechMuted,
+    clearStreamSpeechMute,
     onOutputStart,
     onOutputEndNoSpeech,
   }

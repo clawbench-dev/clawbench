@@ -1688,7 +1688,7 @@ describe('chat and session management are separate pages', () => {
   it('keeps the conversation behaviour in 聊天', () => {
     const keys = specs('chat').map(s => s.key)
     expect(keys).toEqual(expect.arrayContaining([
-      'autoSpeech',
+      'speechMode',
       'preventScreenLock',
       'compactToolCalls',
       'mobileEnterToSend',
@@ -1700,6 +1700,23 @@ describe('chat and session management are separate pages', () => {
       'chat.recommend_context_messages',
       'chat.group_max_speeches',
     ]))
+  })
+
+  // 「朗读时机」是面板里唯一一行朗读设置，而且必须始终可改：自动朗读那个开关
+  // 是输入栏上的临时状态，不在配置面板里，面板里也就没有可以依赖的开关。
+  it('exposes the read-aloud timing row without depending on the transient auto-speech toggle', () => {
+    const row = specs('chat').find(s => s.key === 'speechMode')
+    expect(row, '朗读时机 row must exist in 聊天会话').toBeTruthy()
+    expect(row!.type).toBe('select')
+    expect(row!.source).toBe('local')
+    expect(row!.options?.map(o => o.value)).toEqual(['after', 'during'])
+    expect(row!.dependsOn, '不能用 dependsOn 隐藏整行').toBeUndefined()
+    expect(row!.disableUnless, '面板里已没有自动朗读开关，不能据此灰掉').toBeUndefined()
+  })
+
+  // 自动朗读是输入栏上的临时状态（本轮想不想听），不是配置，不该出现在面板里。
+  it('does not offer the transient auto-speech toggle in the settings panel', () => {
+    expect(specs('chat').some(s => s.key === 'autoSpeech')).toBe(false)
   })
 
   it('moves the session list and lifecycle to 会话管理', () => {
