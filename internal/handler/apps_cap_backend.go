@@ -172,19 +172,7 @@ func appTokenAllowed(next http.HandlerFunc) http.HandlerFunc {
 // ServeAppShare 处理 POST /api/apps/_share：给应用 workspace 里的一个文件
 // 生成免登录只读链接。只允许应用自己的 workspace。
 func ServeAppShare(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityShare)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityShare)
 }
 
 // shareWorkspaceFile 是分享能力的唯一实现。
@@ -230,19 +218,7 @@ func shareWorkspaceFile(c *appCall, rel string) error {
 // ServeAppScript 处理 POST /api/apps/_script：在应用的 workspace 里跑一小段脚本。
 // 工作目录是起点，不是沙箱。
 func ServeAppScript(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityScript)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityScript)
 }
 
 // runWorkspaceScript 是脚本能力的唯一实现。
@@ -286,19 +262,7 @@ func runWorkspaceScript(c *appCall, script string, timeoutMs int) error {
 // ServeAppChatInject 处理 POST /api/apps/_chat/inject：把文字和图片放进聊天
 // 输入框（不发送）。
 func ServeAppChatInject(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityChatInject)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityChatInject)
 }
 
 // queueChatInjection 是聊天注入能力的唯一实现。
@@ -327,36 +291,12 @@ func queueChatInjection(c *appCall, text string, files []appInjectFile) error {
 
 // ServeAppFileRead 处理 POST /api/apps/_read：读当前项目里的一个文件。
 func ServeAppFileRead(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityFileRead)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityFileRead)
 }
 
 // ServeAppFileWrite 处理 POST /api/apps/_write：写当前项目里的一个文件。
 func ServeAppFileWrite(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityFileWrite)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityFileWrite)
 }
 
 // appWorkspaceDir 返回一个带后台应用的 workspace；纯前端或目录缺失时为空串。

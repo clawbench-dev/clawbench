@@ -42,19 +42,7 @@ const (
 // 身份、能力声明与项目由 newBackendCall 统一确认（浏览器登录态请求不查能力，
 // 它可能是平台自己或用户在调），然后交给能力执行器。
 func ServeAppNotify(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityNotify)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityNotify)
 }
 
 // appNotifyRequest 是通知能力的请求体。

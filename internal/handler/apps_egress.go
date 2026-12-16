@@ -499,17 +499,5 @@ func setOutboundLimiterForTest(perMinute, burst int) func() {
 // 白名单——进程自己本来就能访问任意地址，但那条路不经过清单，换了人维护就
 // 会出现"平台管着、脚本偷偷绕过"的两套。
 func ServeAppFetch(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityNetFetch)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityNetFetch)
 }
