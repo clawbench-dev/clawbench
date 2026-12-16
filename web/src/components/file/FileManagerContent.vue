@@ -9,7 +9,7 @@
         <!-- Multi-select toolbar — replaces the browse toolbar while
              multi-select is active, reusing the exact top-toolbar chrome so the
              header never changes height. -->
-        <div v-if="multiSelect.active" class="dir-toolbar-btns ms-toolbar-btns">
+        <div v-if="multiSelect.active" class="dir-toolbar-btns ms-toolbar-btns" v-tip>
           <button class="toolbar-btn" :title="t('file.multiSelect.exit')" @click="exitMultiSelect">
             <X :size="16" />
           </button>
@@ -33,7 +33,7 @@
             <Trash2 :size="16" />
           </button>
         </div>
-        <ActionBar v-else ref="browseToolbarRef" class="dir-toolbar-btns" mode="menu" size="bar">
+        <ActionBar v-else ref="browseToolbarRef" class="dir-toolbar-btns" mode="menu" size="bar" v-tip>
           <!-- No `.active` tint: the sort choice is remembered across sessions, so
                an "on" look would leave this one button in the accent colour for
                good while the rest of the row stays neutral. Direction is already

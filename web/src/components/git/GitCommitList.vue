@@ -145,7 +145,7 @@
         <span v-else-if="!isGit" class="drilldown-count count-badge">{{ t('git.commitList.notInitialized') }}</span>
         <span v-else-if="!untracked" class="drilldown-count count-badge">{{ t('git.commitList.loading') }}</span>
 
-        <ActionBar class="git-actions" mode="menu" align="end" size="header">
+        <ActionBar class="git-actions" mode="menu" align="end" size="header" v-tip>
           <button
             v-if="commits.length > 0"
             class="drilldown-refresh-btn"

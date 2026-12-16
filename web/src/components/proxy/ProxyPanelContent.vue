@@ -4,7 +4,7 @@
          its buttons exactly like every other panel header (the same rule as
          tasks / notifications / forge): labels when they fit, then icons, then
          a More menu. -->
-    <ActionBar class="proxy-header" mode="menu" size="header">
+    <ActionBar class="proxy-header" mode="menu" size="header" v-tip>
       <div class="proxy-header-leading">
         <PortForwardIcon :size="14" class="panel-header-icon" />
         <span class="proxy-header-title">{{ t('nav.portForward') }}</span>

@@ -345,7 +345,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 宽屏竖排 Dock 的图标名称
 
-竖排 Dock 只有图标（48dp 宽的条），名称靠 `v-dock-tip` 指令（`web/src/directives/dockTooltip.ts`）显示：悬停 300ms、键盘聚焦立现、触屏长按 450ms。**不用原生 `title`**——它要等约 1 秒、样式由系统决定，Android WebView 里根本不显示（平板横屏正是这个 Dock 出现的场合）。长按释放时必须 `preventDefault`，否则松手还会触发一次点击，而点击在 Dock 上是「切换页签 / 收起面板」，一个只为看名字的手势不该导航。气泡 teleport 到 `<body>`（Dock 列 `overflow-y: auto` 会两个方向都裁掉），样式在 `src/assets/dock-tooltip.css` 全局声明。原生 `title` 已去掉，可访问名改由 `aria-label` 提供。
+竖排 Dock 只有图标（48dp 宽的条），名称靠 `v-tip:right` 指令（`web/src/directives/tip.ts`，见下面「Tooltip：全站只有一个气泡」）显示：悬停 300ms、键盘聚焦立现、触屏长按 450ms。**不用原生 `title`**——它要等约 1 秒、样式由系统决定，Android WebView 里根本不显示（平板横屏正是这个 Dock 出现的场合）。长按释放时必须 `preventDefault`，否则松手还会触发一次点击，而点击在 Dock 上是「切换页签 / 收起面板」，一个只为看名字的手势不该导航。气泡 teleport 到 `<body>`（Dock 列 `overflow-y: auto` 会两个方向都裁掉），样式在 `src/assets/tooltip.css` 全局声明。原生 `title` 已去掉，可访问名改由 `aria-label` 提供。
 
 ### 安全区
 
@@ -622,6 +622,27 @@ cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直
 - 元信息栏（复制/详情）在**气泡外**。
 - **禁止**给 `.chat-message` 加 `content-visibility: auto`——见[红线 5](#红线-5content-visibility-会造成滚动跳变)。
 - **系统消息（`role='system'`，群聊成员加入/离开等）统一用 `Megaphone` 图标**，四处一致：聊天气泡的居中细条 `.chat-system-row`（图标 `.chat-system-icon` + 文本 `.chat-system-text`）、会话索引 / 分享目录的 role chip（`MessageIndexRow` 的 `.msg-role-tag.role-system` + 行修饰类 `.msg-item--system`）、分享选择弹窗的角色标签（`.session-share-dialog-role.role-system`）。中性色（`--text-muted`）以示「公告」而非「参与者」。**不得复用 User/Bot 图标**——那会让系统行在列表里被误读成用户消息。图标装饰性（`aria-hidden`），语义由 chip 的 `title`/`aria-label`（`conversationIndexRoleSystem` / `sessionShare.roleSystem`）承载。
+
+### Tooltip：全站只有一个气泡（`v-tip`）
+
+**不要再写原生 `title` 来当提示，也不要再自己拼一个气泡。** 原生 `title` 要等约 1 秒、样式由系统决定，Android WebView 里根本不显示；此前全站因此有三套互不一致的自绘气泡（`HintTooltip.vue`、`CodeLinkPreview` 的 `code-preview-tooltip`、`v-dock-tip`），样式与手势各不相同。
+
+**唯一实现**：`web/src/directives/tip.ts` + `web/src/utils/tooltipPosition.ts`（定位算术，纯函数）+ `web/src/assets/tooltip.css`（全局样式，气泡 teleport 到 `<body>`，所以不能是 scoped）。
+
+三种给文案的方式：
+
+| 写法 | 文案来源 |
+|---|---|
+| `v-tip`（挂在**容器**上） | 指针下最近的那个带 `title` 的后代 —— 一行按钮只需一个属性，按钮本身一个都不用改 |
+| `v-tip="text"` | 显式文案（元素自己的 `title` 会被寄存，避免系统气泡同时出现） |
+| `v-tip="{ text, placement, delay }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
+
+- **首选方位不是固定的**：`top`（默认）/ `bottom` / `left` / `right`，那一侧放不下就翻到对面；两边都不够选空间大的那一侧；交叉轴一律夹进视口（留 6dp 边距）。箭头始终指着锚点中心，夹取之后也跟着移，且不会滑出气泡的圆角。规则见 `utils/tooltipPosition.ts` 的头部注释。
+- **短名与长解释分开放**：`title` 保留短名（它同时是 `ActionBar` 折叠后「更多」菜单那一行的文字、也是 `aria-label` 的兜底），**长解释写 `data-tip`**。指令在显示时**寄存** `title`（搬到 `data-tip-title`、从 DOM 移除），离开时还原 —— 所以 `[title="…"]` 选择器、E2E、屏幕阅读器照旧工作，而系统气泡不会和我们的同时出现。两个字符串都要给时：`title` 短、`data-tip` 长。
+- **手势**：鼠标悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手时 `preventDefault`，否则松手还会触发一次点击 —— 发现名字的手势不得同时按下按钮）。触屏没有 hover，所以 `(hover: hover)` 之外不弹。
+- **颜色是反色，不是跳一档背景**（红线 4）：`--text-bold` 作底、`--bg-primary` 作字。跳一档的 `--bg-elevated` 在 36 套主题里 15 套与面板底色几乎一样（github-light 实测 1.00），气泡会直接融进背景；反色配方在 36 套主题下最差 4.99:1（solarized-light）。
+- 长文案**折行**（`white-space: normal`，上限 240dp），不再被截断 —— 这正是气泡能承载比按钮短名更长内容的前提。
+- 守卫：`directives/__tests__/tip.test.ts`（手势、容器委派、寄存 title、翻面）、`utils/__tests__/tooltipPosition.test.ts`（定位算术）。
 
 ### 弹层 / 菜单
 
@@ -988,7 +1009,8 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/__tests__/bottomDockLayerIsolation.css.test.ts` | 底部 Dock 包装层在 App 模式下只裁剪、不提升，且只在 `[data-webview-mode]` 下 |
 | `composables/__tests__/useAppMode.test.ts` | `[data-webview-mode]` 只给 Android WebView，**Electron 桌面壳与网页模式都拿不到**（桌面壳也报 `isNativeApp()===true`，门控漏判会把 Android 的合成层/粗体补偿套到桌面引擎上） |
 | `__tests__/forgeDockTabTitleWiring.test.ts` | forge 页签标题按绑定平台取值、三条标题路径（溢出菜单项 / 内联 tooltip / 宽屏 Dock tooltip）都接线、标签与图标永不矛盾 |
-| `directives/__tests__/dockTooltip.test.ts` | 宽屏竖排 Dock 的图标名称：悬停延迟、键盘聚焦立现、触屏长按 450ms 后**吞掉释放时的点击**（发现名称的手势不得切换面板）、短按/滑动不弹、跟随语言切换、两个按钮循环都挂了 `v-dock-tip` 且保留 `aria-label`、指令与全局样式已注册 |
+| `directives/__tests__/tip.test.ts` | 全站唯一的 tooltip 气泡：悬停延迟、键盘聚焦立现、触屏长按 450ms 后**吞掉释放时的点击**、短按/滑动不弹、容器委派（一行按钮挂一个 `v-tip`）、`data-tip` 与短 `title` 并存、气泡期间寄存原生 `title` 再还回、翻面/贴边夹取、指令与全局样式已注册 |
+| `utils/__tests__/tooltipPosition.test.ts` | 气泡定位的纯算术：四方位首选、放不下翻对面、两边都不够选空间大的、交叉轴夹进视口、箭头始终指锚点中心且不出圆角、视口比气泡还窄时贴近边 |
 | `testUtils/__tests__/designLength.test.ts` | `designPx()` / `normalizeDp()` 本身：`calc(N * var(--dp))` 与裸 `Npx` 等价、属性名边界不被 `min-width` 满足 |
 | `components/file/__tests__/flashReducedMotion.css.test.ts` | 闪烁动效遵守 `prefers-reduced-motion` |
 | `components/common/__tests__/BusyBar.test.ts` | 长动作进度条存在且动画在、**无** reduced-motion opt-out（扫过即信息）、不吞指针事件 |

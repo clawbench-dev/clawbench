@@ -16,7 +16,7 @@
       <span class="meeting-header__title">{{ t('nav.meeting') }}</span>
       <span class="meeting-header__count count-badge">{{ t('meeting.list.count', { n: sessions.length }) }}</span>
       <span class="meeting-header__spacer" />
-      <ActionBar class="meeting-actions" mode="menu" size="bar">
+      <ActionBar class="meeting-actions" mode="menu" size="bar" v-tip>
         <RefreshButton
           class="meeting-icon-btn meeting-refresh-btn"
           :loading="loading"

@@ -6,7 +6,7 @@
       class="dock-btn"
       :data-tab="tab"
       :class="buttonClass"
-      v-dock-tip="variant === 'wide' ? title : ''"
+      v-tip:right="variant === 'wide' ? title : ''"
       :aria-label="title"
       :title="variant === 'wide' ? undefined : title"
       @click.stop="emit('click', $event as MouseEvent)"

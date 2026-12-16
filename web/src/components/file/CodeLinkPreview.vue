@@ -258,30 +258,15 @@
       @focusout="preview.onCardFocusOut"
       @keydown.esc.stop.prevent="handleEscape"
     >
-      <!-- Custom Fast Tooltip -->
-      <Transition name="code-preview-tooltip-fade">
-        <div
-          v-if="tooltipState.visible && !isDraggingCard && tooltipState.text"
-          class="code-preview-tooltip"
-          :style="tooltipStyle"
-          role="tooltip"
-          aria-hidden="true"
-        >
-          {{ tooltipState.text }}
-        </div>
-      </Transition>
-
       <!-- Titlebar / Drag Handle: Row 1 (File Path + Copy Path Button).
            Rendered in every non-sheet mode, including docked: the docked pane
            reuses this row so the tool row below has the full pane width. The
            only docked difference is that Pin is suppressed (nothing floats to
            pin — see the guard on that button). -->
-      <div class="code-preview-header" @pointerdown="onDragPointerDown">
+      <div class="code-preview-header" @pointerdown="onDragPointerDown" v-tip>
         <div
           class="code-preview-title"
-          :data-tooltip="fullPathTooltipText"
-          @pointerenter="showTooltip($event, fullPathTooltipText, { isFast: true })"
-          @pointerleave="hideTooltip()"
+          :title="fullPathTooltipText"
         >
           <div class="code-preview-title-path">
             <span v-if="fileDirPath" class="code-preview-title-dir">{{ fileDirPath }}/</span>
@@ -302,9 +287,6 @@
             :aria-pressed="preview.isPinned.value"
             :title="preview.isPinned.value ? t('file.codePreview.unpin') : t('file.codePreview.pin')"
             :aria-label="preview.isPinned.value ? t('file.codePreview.unpin') : t('file.codePreview.pin')"
-            :data-tooltip="preview.isPinned.value ? t('file.codePreview.unpin') : t('file.codePreview.pin')"
-            @pointerenter="showTooltip($event, preview.isPinned.value ? t('file.codePreview.unpin') : t('file.codePreview.pin'))"
-            @pointerleave="hideTooltip()"
             @click="handleTogglePin"
           >
             <Pin :size="12" :fill="preview.isPinned.value ? 'currentColor' : 'none'" />
@@ -313,9 +295,6 @@
             class="code-preview-btn close"
             :title="t('file.codePreview.close')"
             :aria-label="t('file.codePreview.close')"
-            :data-tooltip="t('file.codePreview.close')"
-            @pointerenter="showTooltip($event, t('file.codePreview.close'))"
-            @pointerleave="hideTooltip()"
             @click="handleClose()"
           >
             <X :size="12" />
@@ -343,8 +322,6 @@
         :copied="copied"
         :is-path-copied="isPathCopied"
         :on-row-pointer-down="onDragPointerDown"
-        :show-tooltip="showTooltip"
-        :hide-tooltip="hideTooltip"
         @toggle-render-view="toggleRenderView"
         @toggle-inspect="htmlInspectActive = !htmlInspectActive"
         @toggle-search="toggleSearch"
@@ -360,7 +337,7 @@
       />
 
       <!-- Desktop In-Preview Search Bar (gated on showTextTools, see above) -->
-      <div v-if="isSearchOpen && showTextTools" class="code-preview-search-bar" @pointerdown.stop>
+      <div v-if="isSearchOpen && showTextTools" class="code-preview-search-bar" @pointerdown.stop v-tip>
         <input
           ref="searchInputRef"
           v-model="searchQuery"
@@ -377,9 +354,6 @@
           class="code-preview-btn"
           :disabled="totalMatches === 0"
           :title="t('file.codePreview.findPrev')"
-          :data-tooltip="t('file.codePreview.findPrev')"
-          @pointerenter="showTooltip($event, t('file.codePreview.findPrev'))"
-          @pointerleave="hideTooltip()"
           @click="findPrev"
         >
           <ChevronUp :size="12" />
@@ -388,9 +362,6 @@
           class="code-preview-btn"
           :disabled="totalMatches === 0"
           :title="t('file.codePreview.findNext')"
-          :data-tooltip="t('file.codePreview.findNext')"
-          @pointerenter="showTooltip($event, t('file.codePreview.findNext'))"
-          @pointerleave="hideTooltip()"
           @click="findNext"
         >
           <ChevronDown :size="12" />
@@ -398,9 +369,6 @@
         <button
           class="code-preview-btn"
           :title="t('file.codePreview.findClose')"
-          :data-tooltip="t('file.codePreview.findClose')"
-          @pointerenter="showTooltip($event, t('file.codePreview.findClose'))"
-          @pointerleave="hideTooltip()"
           @click="closeSearch"
         >
           <X :size="12" />
@@ -560,7 +528,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick, inject, defineAsyncComponent, type Ref } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject, defineAsyncComponent, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronUp, Download, Pin, X } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -1108,7 +1076,6 @@ const handleCopyPath = () => {
   copyText(pathText, () => {
     if (pathCopiedTimer) clearTimeout(pathCopiedTimer)
     isPathCopied.value = true
-    updateTooltipText(t('file.codePreview.pathCopied'))
     pathCopiedTimer = setTimeout(() => {
       isPathCopied.value = false
       pathCopiedTimer = null
@@ -1179,7 +1146,6 @@ const handleViewLightbox = () => {
 
 const toggleWordWrap = () => {
   isWordWrap.value = !isWordWrap.value
-  updateTooltipText(isWordWrap.value ? t('file.codePreview.unwrap') : t('file.codePreview.wrap'))
   try {
     localStorage.setItem(STORAGE_KEY_WRAP, String(isWordWrap.value))
   } catch {
@@ -1190,11 +1156,9 @@ const toggleWordWrap = () => {
 
 const handleTogglePin = () => {
   props.preview.togglePin()
-  updateTooltipText(props.preview.isPinned.value ? t('file.codePreview.unpin') : t('file.codePreview.pin'))
 }
 
 const onCardPointerLeave = () => {
-  hideTooltip(true)
   props.preview.onCardPointerLeave()
 }
 
@@ -1208,7 +1172,6 @@ const {
   cardH,
   isDraggingCard,
   isResizingCard,
-  cachedCardWidth,
   cardStyle,
   onDragPointerDown,
   onResizePointerDown,
@@ -1222,7 +1185,6 @@ const {
   placement: props.preview.placement,
   updatePlacement: (anchor, width, height) => props.preview.updatePlacement(anchor, width, height),
   pin: () => props.preview.pin(),
-  onDragStart: () => hideTooltip(true),
   growsToAvailableHeight: () => growsToAvailableHeight.value,
 })
 bindAnchor(() => props.preview.target.value?.anchorEl)
@@ -1290,120 +1252,6 @@ const fullPathTooltipText = computed(() => {
 })
 
 // ── Custom Fast Tooltip System ──
-interface TooltipState {
-  visible: boolean
-  text: string
-  x: number
-  y: number
-  placement: 'bottom' | 'top'
-}
-
-const tooltipState = reactive<TooltipState>({
-  visible: false,
-  text: '',
-  x: 0,
-  y: 0,
-  placement: 'bottom',
-})
-
-let tooltipShowTimer: ReturnType<typeof setTimeout> | null = null
-let tooltipWarmTimer: ReturnType<typeof setTimeout> | null = null
-let isTooltipWarm = false
-
-const tooltipStyle = computed(() => {
-  const cardW = cachedCardWidth() || (cardRef.value ? cardRef.value.offsetWidth : 600)
-  const x = tooltipState.x
-  const y = tooltipState.y
-  const isTop = tooltipState.placement === 'top'
-
-  const posStyle: Record<string, string> = {}
-  if (isTop) {
-    posStyle.bottom = `calc(100% - ${y}px)`
-  } else {
-    posStyle.top = `${y}px`
-  }
-
-  if (x < 90) {
-    posStyle.left = '8px'
-    posStyle.transform = 'none'
-  } else if (cardW > 0 && x > cardW - 90) {
-    posStyle.right = '8px'
-    posStyle.left = 'auto'
-    posStyle.transform = 'none'
-  } else {
-    posStyle.left = `${x}px`
-    posStyle.transform = 'translateX(-50%)'
-  }
-
-  return posStyle
-})
-
-const updateTooltipText = (newText: string) => {
-  if (tooltipState.visible) {
-    tooltipState.text = newText
-  }
-}
-
-const showTooltip = (e: Event, text: string, options: { delay?: number; isFast?: boolean } = {}) => {
-  if (isDraggingCard.value || !text) return
-  if (tooltipShowTimer) {
-    clearTimeout(tooltipShowTimer)
-    tooltipShowTimer = null
-  }
-  if (tooltipWarmTimer) {
-    clearTimeout(tooltipWarmTimer)
-    tooltipWarmTimer = null
-  }
-
-  const targetEl = (e.currentTarget || e.target) as HTMLElement | null
-  if (!targetEl || !cardRef.value) return
-
-  const computePos = () => {
-    if (!cardRef.value || isDraggingCard.value) return
-    const cardRect = cardRef.value.getBoundingClientRect()
-    const targetRect = targetEl.getBoundingClientRect()
-    const isTitle = targetEl.classList.contains('code-preview-title') || Boolean(targetEl.closest('.code-preview-title'))
-    const targetCenterX = targetRect.left - cardRect.left + (targetRect.width / 2)
-
-    tooltipState.x = isTitle ? 12 : targetCenterX
-    tooltipState.y = targetRect.bottom - cardRect.top + 6
-    tooltipState.placement = 'bottom'
-    tooltipState.text = text
-    tooltipState.visible = true
-    isTooltipWarm = true
-  }
-
-  if (isTooltipWarm && tooltipState.visible) {
-    computePos()
-    return
-  }
-
-  // Fast delay for filename and folder path (70ms), responsive delay for buttons (120ms)
-  const delay = options.delay ?? (options.isFast ? 70 : 120)
-  tooltipShowTimer = setTimeout(computePos, delay)
-}
-
-const hideTooltip = (immediate = false) => {
-  if (tooltipShowTimer) {
-    clearTimeout(tooltipShowTimer)
-    tooltipShowTimer = null
-  }
-  if (immediate) {
-    if (tooltipWarmTimer) {
-      clearTimeout(tooltipWarmTimer)
-      tooltipWarmTimer = null
-    }
-    isTooltipWarm = false
-    tooltipState.visible = false
-    return
-  }
-  tooltipState.visible = false
-  if (tooltipWarmTimer) clearTimeout(tooltipWarmTimer)
-  tooltipWarmTimer = setTimeout(() => {
-    isTooltipWarm = false
-    tooltipWarmTimer = null
-  }, 300)
-}
 
 const errorMessageText = computed(() => {
   const code = props.preview.errorCode.value
@@ -1633,11 +1481,6 @@ watch(
   () => props.preview.visible.value,
   (vis) => {
     if (!vis) {
-      // The card (and its pointerleave event) is removed synchronously on
-      // close, so explicitly clear any pending/visible tooltip state. Without
-      // this, a tooltip shown over the close button can reappear on the next
-      // preview instance.
-      hideTooltip(true)
       // The dragged position resets on close, so the user-chosen size does too:
       // a preview of a different file should open at its natural size, not
       // inherit a box chosen for the previous one.
@@ -1802,7 +1645,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resetCard()
-  hideTooltip(true)
   if (pathCopiedTimer) {
     clearTimeout(pathCopiedTimer)
     pathCopiedTimer = null

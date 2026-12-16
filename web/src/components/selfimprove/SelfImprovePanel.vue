@@ -1,13 +1,13 @@
 <template>
   <div class="si-panel">
-    <ActionBar class="list-header" mode="menu" size="header">
+    <ActionBar class="list-header" mode="menu" size="header" v-tip>
       <div class="si-breadcrumb">
         <Lightbulb :size="14" class="panel-header-icon" />
         <span>{{ t('nav.selfImprove') }}</span>
       </div>
       <!-- The bar takes the room the breadcrumb leaves and pushes its button to
            the trailing edge (same arrangement as TaskListPage's header). -->
-      <ActionBar class="si-header-actions" mode="menu" align="end" size="header">
+      <ActionBar class="si-header-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton
           :size="16"
           class="header-btn"

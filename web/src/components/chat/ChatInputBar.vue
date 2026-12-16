@@ -1,7 +1,7 @@
 <template>
   <div class="chat-input-wrapper" ref="rootRef">
     <!-- Top action bar (above input box) -->
-    <ActionBar class="chat-top-actions" ref="actionBarRef" mode="menu">
+    <ActionBar class="chat-top-actions" ref="actionBarRef" mode="menu" v-tip>
       <button class="chat-action-btn" data-action="session"
         :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning }"
         @click="$emit('open-session-tab', 'sessions')"
@@ -86,6 +86,7 @@
         :disabled="!currentSessionId || summarizing"
         @click="summarizeCurrentSession"
         :title="currentSessionId ? t('chat.actions.summarizeSession') : t('chat.actions.summarizeNoSession')"
+        :data-tip="currentSessionId ? t('chat.actions.summarizeSessionHint') : t('chat.actions.summarizeNoSession')"
         :aria-label="t('chat.actions.summarizeSession')">
         <LoadingIndicator v-if="summarizing" size="sm" inline />
         <Lightbulb v-else :size="14" />

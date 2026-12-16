@@ -75,7 +75,7 @@ function mountButton(props: Record<string, unknown>) {
       plugins: [i18n],
       // The real directive teleports a chip into <body>; the button's own
       // contract is only that it passes the label through.
-      directives: { 'dock-tip': { mounted: () => {}, updated: () => {} } },
+      directives: { tip: { mounted: () => {}, updated: () => {} } },
     },
   })
 }

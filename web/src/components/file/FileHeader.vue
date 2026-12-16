@@ -37,7 +37,7 @@
     </div>
 
     <!-- Region 2: Toolbar (ResizeObserver target) -->
-    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu">
+    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu" v-tip>
       <!-- Refresh button — first in the toolbar, and the last to collapse.
            Office binaries carry no `content` (they are rendered from their raw
            URL), so they are admitted by type: the reload they need re-fetches

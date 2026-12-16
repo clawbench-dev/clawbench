@@ -30,7 +30,7 @@
            than squeezing the title to nothing. -->
       <span v-if="metaLabel" class="meeting-header__meta" data-role="meeting-meta">{{ metaLabel }}</span>
       <span class="meeting-header__spacer" />
-      <ActionBar class="meeting-actions" mode="menu" size="bar">
+      <ActionBar class="meeting-actions" mode="menu" size="bar" v-tip>
         <button
           v-if="record"
           class="meeting-icon-btn"

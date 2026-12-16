@@ -5339,6 +5339,28 @@ describe('ChatInputBar', () => {
       expect(btn.attributes('disabled')).toBeDefined()
     })
 
+    it('separates the short label from the long hover explanation', async () => {
+      // The button's own wording (`title` / `aria-label`) is what the ActionBar
+      // prints when the row folds it into the "more" menu, so it has to stay
+      // short; the sentence that explains the feature rides on `data-tip`,
+      // which the shared tooltip chip shows on hover.
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      const btn = wrapper.find('[data-action="summarize-session"]')
+
+      const label = btn.attributes('title') ?? ''
+      const hint = btn.attributes('data-tip') ?? ''
+      // This spec's i18n table carries no `chat.actions.summarize*` keys, so the
+      // values are the raw key paths — assert WHICH keys were chosen, not the
+      // sentence (the real wording lives in the locale files).
+      expect(label).toBe('chat.actions.summarizeSession')
+      expect(hint).toBe('chat.actions.summarizeSessionHint')
+      // The short name is also the accessible name.
+      expect(btn.attributes('aria-label')).toBe(label)
+      expect(hint).not.toBe(label)
+    })
+
     it('summarizes the CURRENT session and reports the count without navigating', async () => {
       const apiMock = vi.mocked(apiGet)
       apiMock.mockReset()

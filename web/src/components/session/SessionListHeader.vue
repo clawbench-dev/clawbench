@@ -18,7 +18,7 @@
         <span class="session-counter-text">{{ sessionCount }}/{{ sessionMaxCount }}</span>
       </div>
     </div>
-    <ActionBar class="session-header-actions" mode="menu" align="end" size="bar">
+    <ActionBar class="session-header-actions" mode="menu" align="end" size="bar" v-tip>
       <slot name="actions" />
       <!-- Create is the row's primary action, so it leads the row: the buttons
            stay in DOM order and ActionBar folds from the tail, which means the

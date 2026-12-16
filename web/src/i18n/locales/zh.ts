@@ -1208,7 +1208,11 @@ export default {
       actionRefresh: '刷新会话',
       // 总结经验：把这一段对话交给自我提升流程（只产出待审建议，不改任何技能
       // 文件）。按钮只在功能开着且有模型时出现。
-      summarizeSession: '总结经验：把这段对话里值得长期留下的东西挑出来',
+      // 短名（按钮的 aria-label、折叠进「更多」菜单时那一行的文字、屏幕阅读器
+      // 读到的名字）与悬停解释分开：一行塞不下「把这段对话里值得长期留下的
+      // 东西挑出来」，而菜单行会跟着变宽，所以解释只放在 tooltip 里。
+      summarizeSession: '总结经验',
+      summarizeSessionHint: '把这段对话里值得长期留下的东西挑出来，先给你审阅，不会自动改任何技能文件',
       summarizeNoSession: '没有会话可总结',
       summarizeAdded: '这次挑出 {n} 条建议，在「自我提升」里审阅',
       summarizeNone: '这段对话没有值得新记的东西',

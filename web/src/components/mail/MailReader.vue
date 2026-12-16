@@ -15,8 +15,7 @@
       ref="actionsRef"
       class="mail-reader__actions"
       mode="scroll"
-      size="bar"
-    >
+      size="bar" v-tip>
       <button class="mail-icon-btn" :title="t('mail.reader.reply')" :aria-label="t('mail.reader.reply')"
         :disabled="busy" @click="emit('reply', 'reply')">
         <Reply />

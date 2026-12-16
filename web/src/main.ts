@@ -11,15 +11,16 @@ import '@/assets/self-hosted-fonts.css'
 // pickers are teleported to <body>; see the file header for the design.
 import '@/assets/theme-picker.css'
 
-// Wide-dock icon labels. Global because the chip is teleported to <body>.
-import '@/assets/dock-tooltip.css'
+// The shared tooltip chip (directives/tip.ts) is imported by App.vue with the
+// other component sheets — the share entry imports it directly, and
+// shareStylesheetParity.test.ts compares the two lists.
 
 import { createApp } from 'vue'
 import App from './App.vue'
 import i18n from './i18n'
 import { LongPressDirective } from './directives/longPress.ts'
 import { RunningSweepDirective } from './directives/runningSweep.ts'
-import { DockTipDirective } from './directives/dockTooltip.ts'
+import { TipDirective } from './directives/tip.ts'
 import { ChatDragDirective } from './directives/chatDrag.ts'
 import { configureMarkedRenderer } from './utils/markedConfig.ts'
 import { appLog } from './utils/appLog.ts'
@@ -179,7 +180,7 @@ async function bootstrap() {
   app.use(i18n)
   app.directive('long-press', LongPressDirective)
   app.directive('running-sweep', RunningSweepDirective)
-  app.directive('dock-tip', DockTipDirective)
+  app.directive('tip', TipDirective)
   app.directive('chat-drag', ChatDragDirective)
 
   // Capture Vue component errors (render, lifecycle, event handlers).

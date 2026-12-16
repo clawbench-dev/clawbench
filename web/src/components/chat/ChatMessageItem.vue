@@ -229,7 +229,7 @@
           <span v-if="relativeTime" class="chat-meta-time" :class="{ 'chat-meta-sep': showDuration }">{{ relativeTime }}</span>
         </span>
       </span>
-      <div class="chat-meta-actions">
+      <div class="chat-meta-actions" v-tip>
         <!-- Quote this message as a whole. Rendered for BOTH roles: quoting a
              user message (e.g. to re-ask about it) is as useful as quoting a
              reply. Gated like the rest of the meta bar, and skipped for queued

@@ -6,7 +6,7 @@
          the fold decision depend on how long the task name happens to be. -->
     <div class="list-header">
       <TaskBreadcrumb />
-      <ActionBar class="list-header-actions" mode="menu" align="end" size="header">
+      <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton class="header-btn refresh-btn" :loading="loading" :disabled="loading" :title="t('common.refresh')" @click="refresh">
         </RefreshButton>
         <button class="header-btn clear-unread-btn" :class="{ active: hasUnread }" :disabled="!hasUnread" @click="markAllTasksRead" :title="t('task.clearUnread')">

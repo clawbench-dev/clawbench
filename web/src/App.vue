@@ -111,7 +111,7 @@
                 ref="wideOverflowBtnRef"
                 class="dock-btn dock-overflow-btn"
                 :class="{ active: isWideOverflowTabActive }"
-                v-dock-tip="wideOverflowButtonTitle"
+                v-tip:right="wideOverflowButtonTitle"
                 :aria-label="wideOverflowButtonTitle"
                 :aria-expanded="wideOverflowMenuOpen"
                 aria-haspopup="menu"
@@ -1077,6 +1077,9 @@ import './assets/code-viewer.css'
 import './assets/mono-icon-colors.css'
 import './assets/refresh-spin.css'
 import './assets/chat-actions.css'
+// The shared tooltip chip (`v-tip`, directives/tip.ts). Global because the chip
+// is teleported to <body>: a scoped rule would never match it.
+import './assets/tooltip.css'
 // Dock button/badge primitives are global (shared between this file and the
 // DockTabButton component) — see the file header for why scoped rules cannot.
 import './assets/dock.css'

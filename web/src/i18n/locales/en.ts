@@ -1207,7 +1207,10 @@ export default {
       // Summarize: hand this conversation to the self-improvement loop (it only
       // queues suggestions for review, it never edits a skill file). The button
       // appears only when the feature is on and a model is bound.
-      summarizeSession: 'Summarize: keep what this conversation is worth remembering',
+      // Short name vs hover explanation, split for the same reason as the
+      // Chinese copy: the sentence does not fit a menu row.
+      summarizeSession: 'Summarize',
+      summarizeSessionHint: 'Pick out what this conversation is worth remembering, for your review — no skill file is ever edited automatically',
       summarizeNoSession: 'No conversation to summarize',
       summarizeAdded: '{n} suggestion(s) this time — review them in Self-improvement',
       summarizeNone: 'Nothing new worth keeping from this conversation',
