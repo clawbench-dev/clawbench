@@ -2,8 +2,13 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -130,5 +135,52 @@ func TestTokenCache_ConcurrentCallersFetchOnce(t *testing.T) {
 	wg.Wait()
 	if n := atomic.LoadInt32(&calls); n != 1 {
 		t.Fatalf("fetched %d times under concurrency, want 1", n)
+	}
+}
+
+func TestFetchAccessToken_PostsBodyAndParses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("method=%s ct=%s", r.Method, r.Header.Get("Content-Type"))
+		}
+		b, _ := io.ReadAll(r.Body)
+		if string(b) != `{"k":"v"}` {
+			t.Errorf("body = %q", b)
+		}
+		_, _ = w.Write([]byte(`{"token":"abc","expires":120}`))
+	}))
+	defer srv.Close()
+
+	got, ttl, err := FetchAccessToken(context.Background(), srv.Client(), TokenRequest{
+		Channel: "test", Method: http.MethodPost, URL: srv.URL,
+		Body:    []byte(`{"k":"v"}`),
+		Headers: map[string]string{"Content-Type": "application/json"},
+		Parse: func(body []byte) (string, int, error) {
+			var r struct {
+				Token   string `json:"token"`
+				Expires int    `json:"expires"`
+			}
+			if err := json.Unmarshal(body, &r); err != nil {
+				return "", 0, err
+			}
+			return r.Token, r.Expires, nil
+		},
+	})
+	if err != nil || got != "abc" || ttl != 120*time.Second {
+		t.Fatalf("got (%q, %v, %v)", got, ttl, err)
+	}
+}
+
+func TestFetchAccessToken_ParseErrorAndBadJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`not json`))
+	}))
+	defer srv.Close()
+	_, _, err := FetchAccessToken(context.Background(), srv.Client(), TokenRequest{
+		Channel: "test", Method: http.MethodGet, URL: srv.URL,
+		Parse: func(body []byte) (string, int, error) { return "x", 1, nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "test: token parse") {
+		t.Fatalf("err = %v, want channel-prefixed parse error", err)
 	}
 }

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"clawbench/internal/push/common"
 )
 
 // dingtalkTokenURL is the DingTalk API for getting an access token.
@@ -33,33 +34,26 @@ func (m *Manager) getAccessToken(ctx context.Context) (string, error) {
 // fetchAccessToken calls the gettoken API once.
 func (m *Manager) fetchAccessToken(ctx context.Context) (string, time.Duration, error) {
 	url := fmt.Sprintf("%s?appkey=%s&appsecret=%s", dingtalkTokenURL, m.cfg.AppKey, m.cfg.AppSecret)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	token, ttl, err := common.FetchAccessToken(ctx, m.httpClient, common.TokenRequest{
+		Channel: "dingtalk",
+		Method:  http.MethodGet,
+		URL:     url,
+		Parse: func(body []byte) (string, int, error) {
+			var tokenResp tokenResponse
+			if err := json.Unmarshal(body, &tokenResp); err != nil {
+				return "", 0, fmt.Errorf("dingtalk: token parse: %w", err)
+			}
+			if tokenResp.ErrCode != 0 {
+				return "", 0, fmt.Errorf("dingtalk: token error: %s (code %d)", tokenResp.ErrMsg, tokenResp.ErrCode)
+			}
+			return tokenResp.AccessToken, tokenResp.ExpiresIn, nil
+		},
+	})
 	if err != nil {
-		return "", 0, fmt.Errorf("dingtalk: token request: %w", err)
+		return "", 0, err
 	}
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return "", 0, fmt.Errorf("dingtalk: token fetch: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", 0, fmt.Errorf("dingtalk: token read: %w", err)
-	}
-
-	var tokenResp tokenResponse
-	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return "", 0, fmt.Errorf("dingtalk: token parse: %w", err)
-	}
-
-	if tokenResp.ErrCode != 0 {
-		return "", 0, fmt.Errorf("dingtalk: token error: %s (code %d)", tokenResp.ErrMsg, tokenResp.ErrCode)
-	}
-
-	slog.Debug("dingtalk: token refreshed", "expires_in", tokenResp.ExpiresIn)
-	return tokenResp.AccessToken, time.Duration(tokenResp.ExpiresIn) * time.Second, nil
+	slog.Debug("dingtalk: token refreshed", "expires_in", ttl/time.Second)
+	return token, ttl, nil
 }
 
 // invalidateToken clears the cached token (e.g., on 401 errors).

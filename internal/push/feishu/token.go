@@ -1,14 +1,14 @@
 package feishu
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"clawbench/internal/push/common"
 )
 
 // feishuTokenURL is the Feishu API for getting a tenant access token.
@@ -33,43 +33,36 @@ func (m *Manager) getAccessToken(ctx context.Context) (string, error) {
 
 // fetchAccessToken calls the tenant_access_token API once.
 func (m *Manager) fetchAccessToken(ctx context.Context) (string, time.Duration, error) {
-	reqBody := map[string]string{
+	bodyJSON, err := json.Marshal(map[string]string{
 		"app_id":     m.cfg.AppID,
 		"app_secret": m.cfg.AppSecret,
-	}
-	bodyJSON, err := json.Marshal(reqBody)
+	})
 	if err != nil {
 		return "", 0, fmt.Errorf("feishu: token marshal: %w", err)
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, feishuTokenURL, bytes.NewReader(bodyJSON))
+	token, ttl, err := common.FetchAccessToken(ctx, m.httpClient, common.TokenRequest{
+		Channel: "feishu",
+		Method:  http.MethodPost,
+		URL:     feishuTokenURL,
+		Body:    bodyJSON,
+		Headers: map[string]string{"Content-Type": "application/json; charset=utf-8"},
+		Parse: func(body []byte) (string, int, error) {
+			var tokenResp feishuTokenResponse
+			if err := json.Unmarshal(body, &tokenResp); err != nil {
+				return "", 0, fmt.Errorf("feishu: token parse: %w", err)
+			}
+			if tokenResp.Code != 0 {
+				return "", 0, fmt.Errorf("feishu: token error: %s (code %d)", tokenResp.Msg, tokenResp.Code)
+			}
+			return tokenResp.TenantAccessToken, tokenResp.Expire, nil
+		},
+		Result: &feishuTokenResponse{},
+	})
 	if err != nil {
-		return "", 0, fmt.Errorf("feishu: token request: %w", err)
+		return "", 0, err
 	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return "", 0, fmt.Errorf("feishu: token fetch: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", 0, fmt.Errorf("feishu: token read: %w", err)
-	}
-
-	var tokenResp feishuTokenResponse
-	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return "", 0, fmt.Errorf("feishu: token parse: %w", err)
-	}
-
-	if tokenResp.Code != 0 {
-		return "", 0, fmt.Errorf("feishu: token error: %s (code %d)", tokenResp.Msg, tokenResp.Code)
-	}
-
-	slog.Debug("feishu: token refreshed", "expire", tokenResp.Expire)
-	return tokenResp.TenantAccessToken, time.Duration(tokenResp.Expire) * time.Second, nil
+	slog.Debug("feishu: token refreshed", "expire", ttl/time.Second)
+	return token, ttl, nil
 }
 
 // invalidateToken clears the cached token (e.g., on 401 errors).

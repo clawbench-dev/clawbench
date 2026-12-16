@@ -280,12 +280,8 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 	// Only a successful send moves the sticky target (mirrors deliverToSession).
 	m.rememberSession(openID, sessionID)
 
-	paths := make([]string, 0, len(entries))
-	for _, e := range entries {
-		paths = append(paths, e.Path)
-	}
 	slog.Info("feishu: attachment sent to session",
-		"session_id", sessionID, "count", len(entries), "paths", paths, "open_id", openID)
+		"session_id", sessionID, "count", len(entries), "paths", common.FilePaths(entries), "open_id", openID)
 	reply := m.attachmentSentText(sessionID, sessionTitle, info.ProjectPath, len(entries), out)
 	_ = m.SendPostMessage(ctx, openID, reply.Title, reply.Body)
 }
@@ -308,24 +304,8 @@ func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
 
 // attachmentSentText builds the success reply, noting any partial failure or
 // truncation so the user knows the message was not delivered in full.
-//
-// The title and the "sent to" line come from common.BuildSentReply, so an
-// attachment receipt reads exactly like a plain-message receipt; only the
-// attachment notes are added here.
 func (m *Manager) attachmentSentText(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) common.SentReply {
-	var notes []string
-	if sent > 1 {
-		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
-	}
-	if out.Failed > 0 {
-		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
-	}
-	if out.Truncated {
-		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
-			"Max": common.AttachmentMaxFiles(), "Sent": sent,
-		}))
-	}
-	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	return common.AttachmentSentReply(sessionID, sessionTitle, projectPath, sent, out)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -340,42 +320,17 @@ func (m *Manager) replyUnsupported(ctx context.Context, openID, msgType string) 
 // records the target as the user's sticky session.
 func (m *Manager) deliverToSession(ctx context.Context, openID string, route common.Route) {
 	sticky := m.lastSessionID(openID)
-
-	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
-	if err != nil {
-		slog.Warn("feishu: session command resolve failed", "error", err, "session_id", route.SessionID)
-		// The stored session was deleted: report it AND hand back a fresh list,
-		// because every number past the deleted one has shifted.
-		if errors.Is(err, common.ErrSessionGone) {
-			m.commandRunner(openID).SendList(ctx, common.T("PushPickSessionGone"))
-			return
-		}
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-
-	// SendMessageToSession routes through the unified enqueue path
-	// (EnqueueAndMaybeStart): running sessions get the message queued for the
-	// drain loop, non-running sessions start execution. The B2 self-heal inside
-	// handles the drain-loop exit race, so no IsSessionRunning branching here.
-	if err := sessionMessenger.SendMessageToSession(sessionID, route.Message, nil); err != nil {
-		slog.Warn("feishu: send message to session failed", "error", err, "session_id", sessionID)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSendMessageFailed")+err.Error())
-		return
-	}
-
-	// Only a successful send moves the sticky target.
-	m.rememberSession(openID, sessionID)
-
-	slog.Info("feishu: message sent to session", "session_id", sessionID, "msg", route.Message)
-	// The receipt names the project, so read it back: the reply is how the user
-	// confirms the message went to the session they meant.
-	projectPath := ""
-	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
-		projectPath = info.ProjectPath
-	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
-	_ = m.SendPostMessage(ctx, openID, reply.Title, reply.Body)
+	common.DeliverToSession(ctx, "feishu", sessionMessenger, db, openID, sticky, route,
+		func(ctx context.Context, note string) {
+			m.commandRunner(openID).SendList(ctx, note)
+		},
+		func(ctx context.Context, d common.Delivery) {
+			title, body := d.Title, d.Body
+			if d.ErrorTitle != "" {
+				title, body = d.ErrorTitle, d.Body
+			}
+			_ = m.SendPostMessage(ctx, openID, title, body)
+		})
 }
 
 // lastSessionID reads the user's sticky target ("" = none recorded).

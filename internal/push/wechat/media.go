@@ -88,12 +88,8 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 	// Only a successful send moves the sticky target (mirrors deliverToSession).
 	m.rememberSession(userID, sessionID)
 
-	paths := make([]string, 0, len(entries))
-	for _, e := range entries {
-		paths = append(paths, e.Path)
-	}
 	slog.Info("wechat: attachment sent to session",
-		"session_id", sessionID, "count", len(entries), "paths", paths, "user_id", userID)
+		"session_id", sessionID, "count", len(entries), "paths", common.FilePaths(entries), "user_id", userID)
 	reply := m.attachmentSentText(sessionID, sessionTitle, info.ProjectPath, len(entries), out)
 	_ = m.SendText(ctx, userID, reply.Body, token)
 }
@@ -183,22 +179,6 @@ func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
 
 // attachmentSentText builds the success reply, noting any partial failure or
 // truncation so the user knows the message was not delivered in full.
-//
-// The title and the "sent to" line come from common.BuildSentReply, so an
-// attachment receipt reads exactly like a plain-message receipt; only the
-// attachment notes are added here.
 func (m *Manager) attachmentSentText(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) common.SentReply {
-	var notes []string
-	if sent > 1 {
-		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
-	}
-	if out.Failed > 0 {
-		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
-	}
-	if out.Truncated {
-		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
-			"Max": common.AttachmentMaxFiles(), "Sent": sent,
-		}))
-	}
-	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	return common.AttachmentSentReply(sessionID, sessionTitle, projectPath, sent, out)
 }

@@ -248,12 +248,8 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	// so a failed one does not silently redirect the user's next message.
 	m.rememberSession(staffID, sessionID)
 
-	paths := make([]string, 0, len(entries))
-	for _, e := range entries {
-		paths = append(paths, e.Path)
-	}
 	slog.Info("dingtalk: attachment sent to session",
-		"session_id", sessionID, "count", len(entries), "paths", paths, "staff_id", staffID)
+		"session_id", sessionID, "count", len(entries), "paths", common.FilePaths(entries), "staff_id", staffID)
 
 	// The title is the same one a plain message gets (see SentTitleKey): the
 	// user's question is "did it go through, and where", not "was it a file".
@@ -293,24 +289,8 @@ func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
 
 // attachmentSentMarkdown builds the success reply, noting any partial failure
 // or truncation so the user knows the message was not delivered in full.
-//
-// The title and the "sent to" line come from common.BuildSentReply, so an
-// attachment receipt reads exactly like a plain-message receipt; only the
-// attachment notes are added here.
 func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) string {
-	var notes []string
-	if sent > 1 {
-		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
-	}
-	if out.Failed > 0 {
-		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
-	}
-	if out.Truncated {
-		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
-			"Max": common.AttachmentMaxFiles(), "Sent": sent,
-		}))
-	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	reply := common.AttachmentSentReply(sessionID, sessionTitle, projectPath, sent, out)
 	return "### " + reply.Title + "\n" + reply.Body
 }
 
@@ -328,51 +308,18 @@ func (m *Manager) replyUnsupported(ctx context.Context, data *chatbot.BotCallbac
 func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID string, route common.Route) {
 	replier := chatbot.NewChatbotReplier()
 	sticky := m.lastSessionID(staffID)
-
-	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
-	if err != nil {
-		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
-		// The stored session was deleted: report it AND hand back a fresh list,
-		// because every number past the deleted one has shifted.
-		if errors.Is(err, common.ErrSessionGone) {
-			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
-			return
-		}
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-
-	// SendMessageToSession routes through the unified enqueue path
-	// (EnqueueAndMaybeStart): if the session is running the message is queued
-	// and the drain loop picks it up; if not, the execution is started. The B2
-	// self-heal inside handles the drain-loop exit race, so no separate
-	// IsSessionRunning branching is needed here.
-	if err := sessionMessenger.SendMessageToSession(sessionID, route.Message, nil); err != nil {
-		slog.Warn("dingtalk: send message to session failed", "error", err, "session_id", sessionID)
-		// A session deleted after it was picked fails here. Tell the user, and
-		// hand back a fresh list: the numbers they hold no longer line up.
-		if _, gone := sessionMessenger.GetSessionInfo(sessionID); gone != nil {
-			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
-			return
-		}
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSendMessageFailed")+err.Error()))
-		return
-	}
-
-	// Only a successful send moves the sticky target, so a failed one does not
-	// silently redirect the user's next message.
-	m.rememberSession(staffID, sessionID)
-
-	slog.Info("dingtalk: message sent to session", "session_id", sessionID, "msg", route.Message)
-	// The receipt names the project, so read it back: the reply is how the user
-	// confirms the message went to the session they meant.
-	projectPath := ""
-	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
-		projectPath = info.ProjectPath
-	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(reply.Title), []byte("### "+reply.Title+"\n"+reply.Body))
+	common.DeliverToSession(ctx, "dingtalk", sessionMessenger, db, staffID, sticky, route,
+		func(ctx context.Context, note string) {
+			m.commandRunner(data, staffID).SendList(ctx, note)
+		},
+		func(ctx context.Context, d common.Delivery) {
+			if d.ErrorTitle != "" {
+				_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(d.Body))
+				return
+			}
+			_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
+				[]byte(d.Title), []byte("### "+d.Title+"\n"+d.Body))
+		})
 }
 
 // lastSessionID reads the user's sticky target ("" = none recorded).
