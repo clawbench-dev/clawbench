@@ -135,10 +135,11 @@ func TestRunNow_FullPass(t *testing.T) {
 	useFakeModel(t, &fakeSummarizer{reply: `{"items":[]}`})
 	useFakeLearner(t, &fakeLearner{outcome: LearnOutcome{MemoryWritten: 1, SkillsWritten: 1}})
 	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 5
-	SetSessionSource(&fakeSource{
+	fake := &fakeSource{
 		sessions: []SourceSession{{ID: "a", ProjectID: 3}},
 		messages: map[string][]SourceMessage{"a": {msgText("user", 1, "端口多少")}},
-	})
+	}
+	SetSessionSource(fake)
 	t.Cleanup(func() { SetSessionSource(nil) })
 
 	m := &Manager{}
@@ -156,12 +157,10 @@ func TestRunNow_FullPass(t *testing.T) {
 	assert.Equal(t, "ok", st.Status)
 	assert.Equal(t, 1, st.Sessions)
 	assert.Equal(t, 1, st.Memories)
-	prog, ok, err := LoadProgress("a")
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.True(t, prog.OK)
-	assert.Equal(t, 1, prog.Memory)
-	assert.Equal(t, 2, prog.Proposed)
+	rec, ok := fake.improved("a")
+	require.True(t, ok, "the pass records a ledger row per session")
+	assert.True(t, rec.OK)
+	assert.Equal(t, 2, rec.Proposed)
 }
 
 func TestManagerPassHelpers(t *testing.T) {
@@ -205,11 +204,8 @@ func TestAnalyzeOne_ReadsOnlyTheGivenSession(t *testing.T) {
 	// conversation" is the whole contract of the button.
 	assert.Equal(t, []string{"s1"}, src.readIDs, "only the requested session may be read")
 
-	// No progress file, but the ledger records the session so the nightly pass
-	// does not hand the same conversation to the agent a second time.
-	_, ok, err := LoadProgress("s1")
-	require.NoError(t, err)
-	assert.False(t, ok, "an on-demand summary must not write a progress file")
+	// The ledger records the session so the nightly pass does not hand the
+	// same conversation to the agent a second time.
 	rec, ok := src.improved("s1")
 	require.True(t, ok, "the on-demand summary must record the ledger row")
 	assert.True(t, rec.OK)

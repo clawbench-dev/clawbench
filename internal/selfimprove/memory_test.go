@@ -187,21 +187,6 @@ func TestArchiveRestoreAndEdit(t *testing.T) {
 	assert.Equal(t, "30000", edited.Content)
 }
 
-func TestMergeMemory(t *testing.T) {
-	useTempDataDir(t)
-	now := nowFixture()
-	a, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "产物目录", "输出到 dist/", now), now)
-	require.NoError(t, err)
-	b, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "构建输出位置", "输出到 dist/", now), now)
-	require.NoError(t, err)
-
-	require.NoError(t, MergeMemory(ScopeProject, 2, a.ID, []string{b.ID}, now))
-	_, p := ListLiveMemory(2)
-	require.Len(t, p, 1)
-	assert.Equal(t, a.ID, p[0].ID)
-	assert.Error(t, MergeMemory(ScopeProject, 2, "missing", []string{b.ID}, now))
-}
-
 func TestWeakestMemory(t *testing.T) {
 	base := nowFixture()
 	old := base.AddDate(0, 0, -200)
@@ -226,17 +211,6 @@ func TestWeakestMemory(t *testing.T) {
 	assert.Equal(t, "弱", got.Subject, "oldest confirmation, fewest confirmations, non-preference first")
 	_, ok = WeakestMemory(nil)
 	assert.False(t, ok)
-}
-
-func TestStaleMarking(t *testing.T) {
-	base := nowFixture()
-	e := memEntry(ScopeProject, 2, MemoryFact, "x", "y", base.AddDate(0, 0, -91))
-	assert.True(t, e.StaleBefore(base.AddDate(0, 0, -staleDays)))
-	e.ConfirmedCount = 1
-	at := base
-	e.LastConfirmedAt = &at
-	assert.False(t, e.StaleBefore(base.AddDate(0, 0, -staleDays)))
-
 }
 
 func TestConfirmMemory_MetadataOnly(t *testing.T) {
@@ -300,45 +274,6 @@ func TestMemoryIDShape(t *testing.T) {
 	assert.NotEqual(t, id, NewMemoryID(nowFixture().Add(time.Nanosecond)))
 }
 
-func TestProgressRoundtrip(t *testing.T) {
-	useTempDataDir(t)
-	now := nowFixture()
-	p := SessionProgress{SessionID: "sess-1", ProjectID: 3, LastMessageID: 88, Messages: 10, Proposed: 2, Memory: 1, Skills: 1, OK: true, Processed: now}
-	require.NoError(t, SaveProgress(p))
-	got, ok, err := LoadProgress("sess-1")
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, p.LastMessageID, got.LastMessageID)
-	assert.Equal(t, 2, got.Proposed)
-
-	_, ok, err = LoadProgress("nope")
-	require.NoError(t, err)
-	assert.False(t, ok)
-
-	all := ListProgress()
-	require.Len(t, all, 1)
-}
-
-func TestPruneOrphanProgress(t *testing.T) {
-	useTempDataDir(t)
-	now := nowFixture()
-	require.NoError(t, SaveProgress(SessionProgress{SessionID: "gone", OK: true, Processed: now}))
-	require.NoError(t, SaveProgress(SessionProgress{SessionID: "live", OK: true, Processed: now}))
-	// Age both files past the cutoff.
-	dir := processedDir()
-	for _, id := range []string{"gone", "live"} {
-		path := filepath.Join(dir, id+".json")
-		old := time.Now().AddDate(0, 0, -100)
-		require.NoError(t, os.Chtimes(path, old, old))
-	}
-	removed := PruneOrphanProgress(map[string]bool{"live": true}, time.Now().AddDate(0, 0, -90))
-	assert.Equal(t, 1, removed)
-	_, ok, _ := LoadProgress("gone")
-	assert.False(t, ok)
-	_, ok, _ = LoadProgress("live")
-	assert.True(t, ok)
-}
-
 // TestMemoryStore_ReviseAddMergePromote covers design 9.3 for the store's own
 // operations. It used to go through the suggestion applier; that path is gone
 // (the loop writes as it goes), so the four outcomes are asserted against the
@@ -346,9 +281,9 @@ func TestPruneOrphanProgress(t *testing.T) {
 func TestMemoryStore_ReviseAddMergePromote(t *testing.T) {
 	useTempDataDir(t)
 	now := nowFixture()
-	existing, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "产物目录", "输出到 dist/", now), now)
+	_, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "产物目录", "输出到 dist/", now), now)
 	require.NoError(t, err)
-	second, _, err := UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "构建输出", "输出到 dist/", now), now)
+	_, _, err = UpsertMemory(memEntry(ScopeProject, 2, MemoryFact, "构建输出", "输出到 dist/", now), now)
 	require.NoError(t, err)
 
 	// revise: same subject, new content replaces in place.
@@ -366,18 +301,6 @@ func TestMemoryStore_ReviseAddMergePromote(t *testing.T) {
 	}
 	assert.Equal(t, "输出到 .clawbench-web/", bySubject["产物目录"].Content, "revise replaced the content")
 	assert.Equal(t, "用 npx vitest", bySubject["测试运行"].Content, "add appended")
-
-	// merge: fold the loser into the winner.
-	require.NoError(t, MergeMemory(ScopeProject, 2, existing.ID, []string{second.ID}, now))
-	_, p := ListLiveMemory(2)
-	assert.Len(t, p, 2, "merged entry is out of injection")
-	list, err = ListMemory(ScopeProject, 2)
-	require.NoError(t, err)
-	for _, e := range list {
-		if e.ID == second.ID {
-			assert.Equal(t, existing.ID, e.MergedInto, "merge folded the loser in")
-		}
-	}
 
 	// promote: write the same thing into the global scope.
 	_, _, err = UpsertMemory(memEntry(ScopeGlobal, 0, MemoryFact, "沟通", "先给结论", now), now)
@@ -420,7 +343,6 @@ func TestMemoryFiles_ErrorPaths(t *testing.T) {
 	assert.Error(t, RestoreMemory(ScopeGlobal, 0, "x", now))
 	_, err = EditMemory(ScopeGlobal, 0, "x", "a", "b", now)
 	assert.Error(t, err)
-	assert.Error(t, MergeMemory(ScopeGlobal, 0, "a", []string{"b"}, now))
 }
 
 func TestArchiveRestoreEdit_MissingEntry(t *testing.T) {
@@ -437,35 +359,4 @@ func TestArchiveRestoreEdit_MissingEntry(t *testing.T) {
 	require.NoError(t, err)
 	_, err = EditMemory(ScopeProject, 2, e.ID, "", "", now)
 	assert.Error(t, err)
-}
-
-func TestProgressListOrderAndInvalidID(t *testing.T) {
-	useTempDataDir(t)
-	now := nowFixture()
-	require.NoError(t, SaveProgress(SessionProgress{SessionID: "old", OK: true, Processed: now.Add(-time.Hour)}))
-	require.NoError(t, SaveProgress(SessionProgress{SessionID: "new", OK: true, Processed: now}))
-	all := ListProgress()
-	require.Len(t, all, 2)
-	assert.Equal(t, "new", all[0].SessionID)
-	assert.Error(t, SaveProgress(SessionProgress{SessionID: "../x"}))
-	_, _, err := LoadProgress("../x")
-	assert.Error(t, err)
-}
-
-func TestDecideMemory_Pure(t *testing.T) {
-	existing := []MemoryEntry{{
-		ID: "m1", Scope: ScopeProject, Kind: MemoryFact, Subject: "端口", Content: "20000",
-		Status: MemoryApplied,
-	}}
-	// Same subject, same content -> confirm.
-	d := DecideMemory(candidateMemory{Scope: "project", Kind: "fact", Subject: "端口", Content: "20000。"}, existing)
-	assert.Equal(t, memConfirm, d.outcome)
-	assert.Equal(t, "m1", d.entry.ID)
-	// Same subject, different content -> revise.
-	d = DecideMemory(candidateMemory{Scope: "project", Kind: "fact", Subject: "端口", Content: "8080"}, existing)
-	assert.Equal(t, memRevise, d.outcome)
-	// New subject -> add, with the kind defaulted when unknown.
-	d = DecideMemory(candidateMemory{Scope: "project", Kind: "bogus", Subject: "测试", Content: "用 go test"}, existing)
-	assert.Equal(t, memAdd, d.outcome)
-	assert.Equal(t, MemoryFact, d.entry.Kind)
 }

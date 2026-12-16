@@ -138,13 +138,11 @@ func TestRunPass_OneSessionFailsOthersProceed(t *testing.T) {
 	assert.Equal(t, 2, st.Sessions)
 	assert.Equal(t, 1, st.FailedSessions)
 
-	bad, ok, err := LoadProgress("bad")
-	require.NoError(t, err)
-	require.True(t, ok)
+	bad, ok := src.improved("bad")
+	require.True(t, ok, "the failed session still gets a ledger row")
 	assert.False(t, bad.OK)
 	assert.NotEmpty(t, bad.Error)
-	good, ok, err := LoadProgress("good")
-	require.NoError(t, err)
+	good, ok := src.improved("good")
 	require.True(t, ok)
 	assert.True(t, good.OK)
 }
@@ -155,17 +153,14 @@ func TestRunPass_SkipsProcessedAndAppliesCap(t *testing.T) {
 	useFakeModel(t, f)
 	useFakeLearner(t, &fakeLearner{})
 	t.Cleanup(func() { SetSessionSource(nil) })
-	require.NoError(t, SaveProgress(SessionProgress{SessionID: "done", ProjectID: 1, LastMessageID: 5, OK: true}))
 	src := &fakeSource{
 		sessions: []SourceSession{
-			{ID: "done", ProjectID: 1},
 			{ID: "newer", ProjectID: 1}, // has messages past the cursor
 			{ID: "a", ProjectID: 1},
 			{ID: "b", ProjectID: 1},
 			{ID: "c", ProjectID: 1},
 		},
 		messages: map[string][]SourceMessage{
-			"done":  {msgText("user", 5, "old")},
 			"newer": {msgText("user", 5, "old"), msgText("user", 6, "new")},
 			"a":     {msgText("user", 1, "a")},
 			"b":     {msgText("user", 1, "b")},

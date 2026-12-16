@@ -16,10 +16,6 @@ import (
 // serial apply lock, and the scheduler's stop channel. The durable state
 // (progress, memories, managed skills) lives in the store.
 type Manager struct {
-	// applyMu serializes writes. Never hold it while waiting on a model call
-	// from another path; only ApplyAgreed takes it.
-	applyMu sync.Mutex
-
 	stateMu sync.Mutex
 	running bool
 	stopCh  chan struct{}
@@ -211,10 +207,8 @@ func (m *Manager) run(projectID int64, scheduled bool) error {
 
 // runStatus values saved in state.json and shown in the panel.
 const (
-	runStatusOK      = "ok"
-	runStatusFailed  = "failed"
-	runStatusRunning = "running"
-	runStatusNever   = "never"
+	runStatusOK     = "ok"
+	runStatusFailed = "failed"
 )
 
 // runPass walks the pending sessions one by one. One session failing is
@@ -249,10 +243,6 @@ func (m *Manager) runPass(ctx context.Context, projectID int64, started time.Tim
 		}
 		state.Sessions++
 		prog := processSession(ctx, src, s, &state)
-		if saveErr := SaveProgress(prog); saveErr != nil {
-			slog.Warn("self-improve: save progress failed",
-				slog.String("session", s.ID), slog.String("err", saveErr.Error()))
-		}
 		// The ledger row is what makes the next pass skip this session: it
 		// records "improved, and produced N items". Losing it means the agent
 		// walks the same conversation again tomorrow, so a failure is retried
@@ -321,15 +311,10 @@ func processSession(ctx context.Context, src SessionSource, s SourceSession, sta
 	if len(msgs) > 0 {
 		prog.LastMessageID = msgs[len(msgs)-1].ID
 	}
-	prog.Messages = len(msgs)
 	if err == nil {
 		var out LearnOutcome
 		out, err = learnOne(ctx, src, s, model.ConfigInstance.SelfImprove)
 		prog.Proposed = out.SkillsWritten + out.MemoryWritten
-		prog.Memory = out.MemoryWritten
-		prog.Skills = out.SkillsWritten
-		prog.Confirmed = 0
-		prog.Dropped = 0
 		// The pass totals: what the agent actually wrote (the one-line summary
 		// the panel shows).
 		state.Suggestions += out.SkillsWritten + out.MemoryWritten
@@ -518,19 +503,4 @@ func parseClock(s string) (int, int, bool) {
 		return 0, 0, false
 	}
 	return h, m, true
-}
-
-// locateManagedSkill finds which scope owns a skill name. A project-scoped
-// skill wins over a global one with the same name (the project one is the more
-// specific record, and the injected table dedupes the same way).
-func locateManagedSkill(projectID int64, name string) (Scope, int64, error) {
-	if projectID > 0 {
-		if _, _, err := ReadManagedSkill(ScopeProject, projectID, name); err == nil {
-			return ScopeProject, projectID, nil
-		}
-	}
-	if _, _, err := ReadManagedSkill(ScopeGlobal, 0, name); err == nil {
-		return ScopeGlobal, 0, nil
-	}
-	return "", 0, errors.New("找不到这个技能")
 }

@@ -1,8 +1,6 @@
 package selfimprove
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"clawbench/internal/model"
 )
@@ -20,11 +17,6 @@ import (
 // 写"仍会在"读目录 + 逐个读文件"这种组合操作里看到半截状态（比如裁剪时刚
 // 删掉一个文件、列表还在读它），因此这里用一把包级锁换简单和正确。
 var storeMu sync.Mutex
-
-// defaultRejectKeep 是未指定 keep 时保留的拒绝记录条数。拒绝列表的用途只是
-// "最近做了什么决定、能不能反悔"，用户不会回翻几百条，留多了只会让目录越塞
-// 越大、列表接口越慢；200 条足够覆盖最近几次会话。
-const defaultRejectKeep = 200
 
 // Root 返回自我提升数据的根目录；DataDir 未解析（启动早期）时返回空串，
 // 调用方据此跳过所有文件操作而不是把文件写到当前目录。
@@ -38,46 +30,12 @@ func Root() string {
 func suggestionsDir() string { return filepath.Join(Root(), "suggestions") }
 func stateFile() string      { return filepath.Join(Root(), "state.json") }
 
-// EnsureDirs 创建根、建议、进度、记忆、技能四个目录。它们由不同入口写入
-// （建议与记忆来自夜间整理，技能来自应用器），任何一个缺失都会让对应的写入
-// 在启动后第一次落空。
-func EnsureDirs() error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	root := Root()
-	if root == "" {
-		return errors.New("selfimprove: data dir not resolved")
-	}
-	for _, d := range []string{root, suggestionsDir(), processedDir(), memoryDir(), ManagedSkillsRoot()} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return fmt.Errorf("selfimprove: create %s: %w", d, err)
-		}
-	}
-	return nil
-}
-
-// NewID 生成建议 id：UTC 时间到秒 + 6 位随机 hex。时间前缀让按文件名排序
-// 就近似按创建时间排序，随机后缀保证同一秒内并发的多条建议不撞名。
-func NewID(now time.Time) string {
-	b := make([]byte, 3)
-	if _, err := rand.Read(b); err != nil {
-		// 随机源不可用时就退化为纳秒低位；ID 只需在一个数据目录内唯一。
-		n := uint32(now.UnixNano() & 0xFFFFFFFF) // 只取低位做后缀，溢出无意义
-		b = []byte{byte((n >> 16) & 0xFF), byte((n >> 8) & 0xFF), byte(n & 0xFF)}
-	}
-	return now.UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b)
-}
-
 // validID keeps an id from escaping the suggestions directory. The id reaches
 // this package from an HTTP path segment, so "../" is the one thing it must
 // never contain. The character set is otherwise permissive because ids are also
 // hand-seeded in tests and E2E fixtures.
 func validID(id string) bool {
 	return id != "" && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
-}
-
-func suggestionPath(id string) string {
-	return filepath.Join(suggestionsDir(), id+".json")
 }
 
 // writeFileAtomic 先写临时文件再 rename。JSON 和建议列表都是"读整个文件"，

@@ -114,12 +114,6 @@ func validateSkillRename(scope Scope, projectID int64, newName string) error {
 	return nil
 }
 
-// ReadManagedSkillEntry reads one managed skill's listed row (name, description,
-// version count, last change). Used to return the edited skill to the client.
-func ReadManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSkill, error) {
-	return readManagedSkillEntry(scope, projectID, name)
-}
-
 func readManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSkill, error) {
 	path, err := ManagedSkillPath(scope, projectID, name)
 	if err != nil {

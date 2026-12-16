@@ -122,16 +122,6 @@ func (e MemoryEntry) Live() bool {
 	return e.Status == MemoryApplied && e.MergedInto == "" && e.ArchivedAt == nil
 }
 
-// StaleBefore reports whether the entry has not been confirmed since cutoff
-// (design 8.5: 90 days without confirmation = "久未确认", shown, not touched).
-func (e MemoryEntry) StaleBefore(cutoff time.Time) bool {
-	at := e.CreatedAt
-	if e.LastConfirmedAt != nil {
-		at = *e.LastConfirmedAt
-	}
-	return at.Before(cutoff)
-}
-
 // ErrMemoryNotFound is returned by the entry-level operations when no entry
 // with that id exists in the scope. The route layer maps it to 404; a bare
 // string comparison would break the day the message changes.
@@ -140,15 +130,6 @@ var ErrMemoryNotFound = errors.New("selfimprove: memory not found")
 var memoryMu sync.RWMutex
 
 func memoryDir() string { return filepath.Join(Root(), "memory") }
-
-// scopeOf turns a suggestion's (scope, projectId) pair into the project id the
-// memory store keys on: global entries always live under 0.
-func scopeOf(scope Scope, projectID int64) int64 {
-	if scope == ScopeGlobal {
-		return 0
-	}
-	return projectID
-}
 
 func memoryFile(scope Scope, projectID int64) (string, error) {
 	if Root() == "" {
@@ -373,15 +354,6 @@ func RedactMemoryText(s string) (reason string, hit bool) {
 	return "", false
 }
 
-// MergeMemory marks the loser entries as merged into winner. Used only after a
-// user-approved merge suggestion.
-func MergeMemory(scope Scope, projectID int64, winnerID string, loserIDs []string, now time.Time) error {
-	memoryMu.Lock()
-	defer memoryMu.Unlock()
-	return mergeMemoryLocked(scope, projectID, winnerID, loserIDs, now)
-}
-
-// mergeMemoryLocked is MergeMemory for callers already holding memoryMu.
 func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs []string, now time.Time) error {
 	list, err := loadMemoryLocked(scope, projectID)
 	if err != nil {

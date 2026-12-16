@@ -13,9 +13,6 @@ func useTempDataDir(t *testing.T) string {
 	dir := t.TempDir()
 	model.DataDir = dir
 	t.Cleanup(func() { model.DataDir = orig })
-	if err := EnsureDirs(); err != nil {
-		t.Fatalf("EnsureDirs: %v", err)
-	}
 	return dir
 }
 

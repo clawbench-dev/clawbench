@@ -129,12 +129,8 @@ func ReadManagedSkill(scope Scope, projectID int64, name string) (string, string
 	return path, string(data), nil
 }
 
-// CreateManagedSkill creates a new SKILL.md under the managed root. It is only
-// called when allow_create_skill is on; the caller owns that policy check.
-//
-// The frontmatter is generated here rather than trusted from the model: a
-// missing or malformed name/description would make the skill invisible to the
-// scanner, i.e. "created" but never injected.
+// CreateManagedSkill writes a new SKILL.md under the managed root, generating
+// its frontmatter (name + description) so the scanner always sees it.
 func CreateManagedSkill(scope Scope, projectID int64, name, description, body string) (string, error) {
 	if !managedSkillNameRE.MatchString(name) {
 		return "", fmt.Errorf("invalid skill name %q", name)
@@ -158,66 +154,6 @@ func CreateManagedSkill(scope Scope, projectID int64, name, description, body st
 		return "", err
 	}
 	return path, nil
-}
-
-// EditOp is the structured instruction the writer model returns. It is an
-// OPERATION on the current file, not a diff: the anchor is matched against the
-// file that was just re-read, so an old suggestion cannot land in the wrong
-// place after someone else edited the file.
-type EditOp struct {
-	// Action is "replace" (replace the anchor), "insert_after" (insert content
-	// after the anchor), or "append" (add at the end).
-	Action string `json:"action"`
-	// Anchor is one or more exact, contiguous lines from the current file.
-	Anchor string `json:"anchor"`
-	// Content is the text to insert / the replacement text.
-	Content string `json:"content"`
-}
-
-// ApplyEditOp applies one operation to content. It refuses anything it cannot
-// place unambiguously: an anchor that appears zero times or several times is an
-// error, never a best guess.
-//
-// The edit is line-based and leaves every other byte untouched — the whole
-// point of the design's "never rewrite the file" rule (AutoWonder's
-// whole-object update wiped fields nobody passed).
-func ApplyEditOp(content string, op EditOp) (string, error) {
-	action := strings.TrimSpace(op.Action)
-	if strings.TrimSpace(op.Content) == "" {
-		return "", errors.New("edit content is empty")
-	}
-	body := strings.TrimRight(op.Content, "\n")
-	if len([]rune(body)) > 8000 {
-		return "", errors.New("edit content is too large")
-	}
-	switch action {
-	case "append":
-		out := strings.TrimRight(content, "\n") + "\n\n" + body + "\n"
-		if out == content {
-			return "", errors.New("edit produced no change")
-		}
-		return out, nil
-	case "replace", "insert_after":
-		anchor := strings.TrimRight(op.Anchor, "\n")
-		if strings.TrimSpace(anchor) == "" {
-			return "", errors.New("edit anchor is empty")
-		}
-		count := strings.Count(content, anchor)
-		if count != 1 {
-			return "", fmt.Errorf("anchor matched %d times (must be exactly 1)", count)
-		}
-		if action == "replace" {
-			out := strings.Replace(content, anchor, body, 1)
-			if out == content {
-				return "", errors.New("edit produced no change")
-			}
-			return out, nil
-		}
-		out := strings.Replace(content, anchor, anchor+"\n"+body, 1)
-		return out, nil
-	default:
-		return "", fmt.Errorf("unknown edit action %q", action)
-	}
 }
 
 // truncateRunes caps s at limit runes, with an ellipsis when cut.
