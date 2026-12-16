@@ -587,10 +587,10 @@ export function useSessionManager(options: UseSessionManagerOptions) {
   }
 
   /** Rewind/回溯 the current session in place — truncate history after the
-   *  anchor assistant message and reset the AI-side session. Returns the plain
-   *  text of the first removed user message ('' when none) for input prefill.
-   *  No input clearing / pending removal: the panel keeps its state and the
-   *  caller replaces the input text with the restored message afterwards. */
+   *  anchor assistant message and reset the AI-side session. The server still
+   *  reports the first removed user message (RewindResult.RestoredText), but
+   *  nothing puts it back into the input box any more. No input clearing /
+   *  pending removal: the panel keeps its state. */
   async function rewindSession(sessionId: string, beforeMessageId: number): Promise<string> {
     cleanupActiveStream()
     return await rewindSessionCore(sessionId, beforeMessageId)

@@ -297,3 +297,38 @@ describe('ChatPanelContent — switching sessions tears down the previous one', 
     expect(region).not.toMatch(/autoSpeech\.stopAudio\(\)/)
   })
 })
+
+// ── Rewind does not put the removed question back into the input box ──
+// The rewind truncates history and restarts the AI session; the question it
+// deleted must NOT be pre-filled into the composer. A prefill would overwrite
+// whatever the user had typed, and the removed text is already gone from the
+// transcript — re-reading it in the input box is not something the user asked
+// for. Guarded as source wiring because the panel is too heavy to mount.
+describe('ChatPanelContent — rewind does not prefill the input', () => {
+  async function rewindBody() {
+    const mod = await import('@/components/chat/ChatPanelContent.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    const start = source.indexOf('async function handleRewindFromMessage')
+    expect(start, 'handleRewindFromMessage must exist').toBeGreaterThanOrEqual(0)
+    const end = source.indexOf('\n}\n', start)
+    expect(end).toBeGreaterThan(start)
+    return source.slice(start, end)
+  }
+
+  it('calls rewindSession and nothing else on the input bar', async () => {
+    const body = await rewindBody()
+    expect(body).toMatch(/manager\.rewindSession\(sid, msg\.id\)/)
+    // No prefill / restore of the removed text into the composer.
+    expect(body, 'rewind must not touch the input bar').not.toMatch(/inputBarRef/)
+    expect(body, 'rewind must not prefill the removed question').not.toMatch(/prefillInput|restoredText|restoreInput/)
+  })
+
+  it('keeps the input bar free of a prefill entry point', async () => {
+    // The helper existed only for the rewind prefill; leaving it exported would
+    // invite the behaviour back without a test noticing.
+    const mod = await import('@/components/chat/ChatInputBar.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    expect(source).not.toMatch(/function prefillInput/)
+    expect(source).not.toMatch(/^\s*prefillInput,$/m)
+  })
+})

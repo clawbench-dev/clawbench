@@ -2067,9 +2067,10 @@ export function useChatSession(options: UseChatSessionOptions) {
    *  anchor assistant message, reset the AI-side session (so the next send
    *  starts a fresh ACP session whose first prompt receives the retained
    *  history as injected context), and return the plain text of the first
-   *  removed user message for input prefill ('' when none). Nothing is sent.
-   *  Unlike forkSession the same session row is kept and no session switch
-   *  happens — the message list is reloaded in place. */
+   *  removed user message ('' when none). The caller no longer pre-fills the
+   *  input box with it — the returned text is informational only. Nothing is
+   *  sent. Unlike forkSession the same session row is kept and no session
+   *  switch happens — the message list is reloaded in place. */
   async function rewindSession(sessionId: string, beforeMessageId: number): Promise<string> {
     try {
       const resp = await fetch('/api/ai/session/rewind', {

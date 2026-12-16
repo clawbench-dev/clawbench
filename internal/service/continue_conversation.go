@@ -929,7 +929,8 @@ type RewindResult struct {
 	QueuedCount int64
 	// RestoredText is the plain text of the first user message removed by the
 	// truncation (the user message immediately following the anchor assistant
-	// reply). Empty when no user message was removed.
+	// reply). Empty when no user message was removed. Still reported over the
+	// API, but the client no longer pre-fills the input box with it.
 	RestoredText string
 }
 

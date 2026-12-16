@@ -1601,7 +1601,7 @@ export default {
       selectAgentForFork: 'Select Agent for Fork',
       forkFailed: 'Failed to fork session',
       forked: 'Session forked ({count}/{max})',
-      rewindFromMessageConfirm: 'Rewind to this message? All messages after this assistant reply will be removed from the current session and the AI conversation will restart from here. The removed question is pre-filled below for re-editing.',
+      rewindFromMessageConfirm: 'Rewind to this message? All messages after this assistant reply will be removed from the current session and the AI conversation will restart from here.',
       rewindFailed: 'Failed to rewind session',
       rewinded: 'Session rewound',
       nothingToRewind: 'This is the last message — nothing to rewind',

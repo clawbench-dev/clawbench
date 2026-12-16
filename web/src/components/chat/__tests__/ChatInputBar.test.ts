@@ -957,25 +957,6 @@ describe('ChatInputBar', () => {
     expect(typeof wrapper.vm.injectToInput).toBe('function')
   })
 
-  it('prefillInput replaces existing content with the restored text', async () => {
-    const wrapper = mountBar()
-    wrapper.vm.injectToInput('stale draft')
-    await wrapper.vm.$nextTick()
-    wrapper.vm.prefillInput('editable question')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('editable question')
-  })
-
-  it('prefillInput fills an empty input and clears it when the text is empty', async () => {
-    const wrapper = mountBar()
-    wrapper.vm.prefillInput('editable question')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('editable question')
-    wrapper.vm.prefillInput('')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('')
-  })
-
   it('renders multiple staged quote chips in order', async () => {
     const wrapper = mountBar({
       quotes: [

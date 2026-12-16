@@ -2703,19 +2703,17 @@ async function runFork(sessionId, beforeMessageId, target) {
   }
 }
 
-// Rewind/回溯: truncate the current session at this assistant message, reset the
-// AI-side session so the conversation restarts here, and pre-fill the input box
-// with the first removed user message for re-editing. Nothing is auto-sent.
+// Rewind/回溯: truncate the current session at this assistant message and reset
+// the AI-side session so the conversation restarts here. The removed question is
+// NOT put back into the input box (the user edits/sends their own next message),
+// and nothing is auto-sent.
 async function handleRewindFromMessage(msg) {
   const sid = identity.currentSessionId.value
   if (!sid) return
   const ok = await dialog.confirm(t('chat.session.rewindFromMessageConfirm'), { dangerous: true })
   if (!ok) return
   messageListRef.value?.closeUserMsgIndex()
-  const restoredText = await manager.rewindSession(sid, msg.id)
-  if (restoredText) {
-    inputBarRef.value?.prefillInput(restoredText)
-  }
+  await manager.rewindSession(sid, msg.id)
 }
 
 /** Persist session-scoped settings (mode, thinkingEffort, model, transport)

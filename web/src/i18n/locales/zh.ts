@@ -1611,7 +1611,7 @@ export default {
       selectAgentForFork: '选择分叉会话的智能体',
       forkFailed: '分叉会话失败',
       forked: '已分叉会话 ({count}/{max})',
-      rewindFromMessageConfirm: '回溯到此消息？该助手回复之后的所有消息将从当前会话中移除，AI 对话将从此处重新开始，被移除的问题已填入输入框供重新编辑。',
+      rewindFromMessageConfirm: '回溯到此消息？该助手回复之后的所有消息将从当前会话中移除，AI 对话将从此处重新开始。',
       rewindFailed: '回溯会话失败',
       rewinded: '已回溯会话',
       nothingToRewind: '这是最后一条消息，没有可回溯的内容',

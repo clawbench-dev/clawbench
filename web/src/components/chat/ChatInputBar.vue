@@ -2643,21 +2643,6 @@ function injectToInput(text) {
   })
 }
 
-/** Replace the input content with the given text and focus the textarea.
- *  Used by the rewind/回溯 prefill: after truncating a session at an earlier
- *  assistant message, the first removed user message is restored here for
- *  re-editing (replace + focus, unlike injectToInput which appends). */
-function prefillInput(text) {
-  inputText.value = text ?? ''
-  if (props.currentSessionId) {
-    setChatDraft(props.currentSessionId, text ?? '')
-  }
-  resetInputHistory()
-  nextTick(() => {
-    textareaRef.value?.focus()
-  })
-}
-
 function toggleQuickMenu() {
   showQuickMenu.value = !showQuickMenu.value
 }
@@ -2760,7 +2745,6 @@ defineExpose({
   hasDraft: (sessionId) => hasChatDraft(sessionId),
   getDraft: (sessionId) => (hasChatDraft(sessionId) ? getChatDraft(sessionId) : null),
   injectToInput,
-  prefillInput,
   handleQuickSendClick,
   handleQuickSendInject,
   handleArchive,
