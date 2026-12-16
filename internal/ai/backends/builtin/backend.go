@@ -32,6 +32,9 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
+	"clawbench/internal/secretredact"
+	"clawbench/internal/secretstore"
+	"clawbench/internal/secrettools"
 	"clawbench/internal/skill"
 )
 
@@ -314,7 +317,12 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 		if release != nil {
 			defer release()
 		}
-		spec.ExtraTools = toolList
+		// Credentials travel the same tool-calling path as MCP tools: no prompt
+		// section lists them; secret_list is how the model discovers names.
+		secretTools, redact := attachSecrets(spec.Policy)
+		spec.ExtraTools = append(spec.ExtraTools, toolList...)
+		spec.ExtraTools = append(spec.ExtraTools, secretTools...)
+		spec.Redact = redact
 		spec.ToolNotes = append(spec.ToolNotes, notes...)
 
 		runEvents := agentcore.Run(ctx, spec)
@@ -323,6 +331,33 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 		}
 	}()
 	return ch, nil
+}
+
+// attachSecrets wires the saved credentials into a built-in agent turn as
+// ordinary tools (the same tools.Tool interface MCP tools use) and returns a
+// scrubber the runner applies to every tool result.
+//
+// Nothing is added to the system prompt: the model discovers credential names
+// by calling secret_list. The tools are gated on the exec capability because
+// secret_run can run shell commands and secret_http can reach the network — the
+// same reach bash already grants. A turn with no saved credentials gets neither
+// tools nor a scrubber, so the tool list stays unchanged for users who do not
+// use the vault.
+func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string) {
+	if !policy.Has(model.CapExec) {
+		return nil, nil
+	}
+	values, err := secretstore.ResolveAll()
+	if err != nil {
+		slog.Warn("builtin: failed to load credentials for turn", "err", err)
+		return nil, nil
+	}
+	if len(values) == 0 {
+		return nil, nil
+	}
+	reg := secretredact.NewRegistry()
+	reg.RegisterAll(values)
+	return secrettools.Tools(values, reg), reg.Redact
 }
 
 // attachMCP resolves this agent's MCP policy and returns the tools it may use.

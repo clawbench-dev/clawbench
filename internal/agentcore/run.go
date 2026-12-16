@@ -67,6 +67,11 @@ type Spec struct {
 	AllowedPaths []string
 	// Policy decides which tools exist at all.
 	Policy model.ToolPolicy
+	// Redact, when set, scrubs credential values from every tool result and
+	// progress update before it reaches the UI, the stored transcript, or the
+	// model. The built-in backend wires it to the process-local credential
+	// registry for the turn; nil leaves tool output untouched.
+	Redact func(string) string
 	// ExtraTools are tools supplied by the caller — MCP servers today, whose
 	// names all start with tools.MCPNamePrefix. They are appended to the
 	// capability-derived list, so they travel the same declaration, event and
@@ -1741,10 +1746,11 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 				ToolCallID: c.ID,
 				ToolName:   c.Name,
 				ToolInput:  c.Arguments,
-				ToolOutput: partial,
+				ToolOutput: r.redactText(partial),
 			})
 		}
 		res = tool.Run(callEnv, []byte(c.Arguments))
+		res.Text = r.redactText(res.Text)
 	}
 	elapsed := time.Since(start)
 
@@ -1767,6 +1773,15 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
 	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
+}
+
+// redactText applies the turn's credential scrubber to tool output. A nil
+// scrubber (the common case: no credentials configured) is a no-op.
+func (r *runner) redactText(s string) string {
+	if r.spec.Redact == nil {
+		return s
+	}
+	return r.spec.Redact(s)
 }
 
 func (r *runner) availableToolNames() string {

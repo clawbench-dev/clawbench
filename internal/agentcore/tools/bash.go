@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +20,13 @@ import (
 // redirects, find -exec, and any interpreter all write files). Callers must
 // therefore treat "exec granted" as "full access granted" — see
 // model.ToolPolicy.Normalized, which closes fs.write in when exec is granted.
-type BashTool struct{}
+type BashTool struct {
+	// Secrets, when set, are injected into the child process environment as
+	// NAME=value entries. Only the secret_run wrapper populates this; the
+	// ordinary bash tool leaves it nil so plain shell calls never see saved
+	// credentials.
+	Secrets map[string]string
+}
 
 func (BashTool) Name() string { return toolBashName }
 
@@ -79,7 +87,25 @@ func resolveTimeout(argTimeout, envTimeout int) int {
 	return 120
 }
 
-func (BashTool) Run(env Env, raw json.RawMessage) Result {
+// secretEnv renders Secrets as sorted NAME=value entries. Sorted for a
+// deterministic child environment across runs and tests.
+func (bt BashTool) secretEnv() []string {
+	if len(bt.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(bt.Secrets))
+	for name := range bt.Secrets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, name+"="+bt.Secrets[name])
+	}
+	return out
+}
+
+func (bt BashTool) Run(env Env, raw json.RawMessage) Result {
 	var args bashArgs
 	if err := decodeArgs(raw, &args); err != nil {
 		return Result{Text: err.Error(), IsError: true}
@@ -109,6 +135,9 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	shell, flag := shellCommand()
 	cmd := exec.CommandContext(ctx, shell, flag, args.Command)
 	cmd.Dir = env.Root
+	if envVars := bt.secretEnv(); len(envVars) > 0 {
+		cmd.Env = append(os.Environ(), envVars...)
+	}
 	killGroup := setProcessGroup(cmd)
 	killOnCancel := cmd.Cancel
 
