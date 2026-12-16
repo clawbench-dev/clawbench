@@ -723,8 +723,8 @@ async function attachHtmlQuoteBridge() {
         // bar on Android where the system selection menu is the affordance.
         // Hand-written copies drifted — one of them silently dropped `anchor`,
         // which is exactly the "menu pops up at the top" defect.
-        show: makeIframeQuoteShowHandler(quoteQuestion.showBar),
-        hide: () => quoteQuestion.hideBar(),
+        show: makeIframeQuoteShowHandler(quoteQuestion.showBar, 'html'),
+        hide: () => quoteQuestion.hideBar('html'),
     })
 }
 
@@ -755,7 +755,7 @@ function detachHtmlQuoteBridge() {
     disposeHtmlQuoteBridge()
     const staged = quoteQuestion.quoteData.value
     if (htmlQuoteBridgePath && staged?.filePath === htmlQuoteBridgePath) {
-        quoteQuestion.hideBar()
+        quoteQuestion.hideBar('html')
     }
     htmlQuoteBridgePath = ''
 }

@@ -166,8 +166,9 @@ describe('TerminalPanel xterm selection defaults', () => {
     )
     expect(updateFn).toContain('quoteQuestion.showBar(')
     expect(updateFn).toContain("sourceKind: 'terminal'")
+    expect(updateFn).toContain("source: 'terminal'")
     // An empty selection closes the bar rather than leaving a stale snippet.
-    expect(updateFn).toContain('quoteQuestion.hideBar()')
+    expect(updateFn).toContain("quoteQuestion.hideBar('terminal')")
     // PIN IS REQUIRED, not cosmetic: showBar does not pin, and the global
     // handler re-evaluates on pointerup (and on a 700ms safety timer) where it
     // sees the collapsed DOM selection and would hide the bar right after it
@@ -199,13 +200,13 @@ describe('TerminalPanel xterm selection defaults', () => {
       source.indexOf('watch(() => gestures.mode.value'),
       source.indexOf('// Re-bind gesture listeners'),
     )
-    expect(modeWatcher).toContain('quoteQuestion.hideBar()')
+    expect(modeWatcher).toContain("quoteQuestion.hideBar('terminal')")
 
     const tabWatcher = source.slice(
       source.indexOf('watch(activeTabId'),
       source.indexOf('const { isAndroidApp, isTouchPrimary } = usePlatformDetect()'),
     )
-    expect(tabWatcher).toContain('quoteQuestion.hideBar()')
+    expect(tabWatcher).toContain("quoteQuestion.hideBar('terminal')")
   })
 
   it('copies the selection automatically when copy-on-select is on', () => {

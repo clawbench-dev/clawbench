@@ -413,8 +413,8 @@ async function attachQuoteBridge(): Promise<void> {
     // Shared with every other framed preview: maps the frame's anchor into host
     // coordinates, shows immediately, and suppresses the in-page bar on Android
     // (the system menu is the affordance there).
-    show: makeIframeQuoteShowHandler(quoteQuestion.showBar),
-    hide: () => quoteQuestion.hideBar(),
+    show: makeIframeQuoteShowHandler(quoteQuestion.showBar, 'mail'),
+    hide: () => quoteQuestion.hideBar('mail'),
   })
 }
 

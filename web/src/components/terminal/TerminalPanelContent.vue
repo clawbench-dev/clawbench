@@ -825,7 +825,7 @@ const autoCopy = useTerminalCopyOnSelect({
 function updateSelectionFromTerm(term: TerminalType) {
   const text = term.getSelection() ?? ''
   if (!text) {
-    quoteQuestion.hideBar()
+    quoteQuestion.hideBar('terminal')
   } else {
     quoteQuestion.pinBar()
     const cwd = activeTab.value?.cwd || ''
@@ -839,7 +839,7 @@ function updateSelectionFromTerm(term: TerminalType) {
       // the kind is what lets the card and drawer show a terminal icon/label
       // instead of a generic "selected text".
       sourceKind: 'terminal',
-    }, { delay: 0, anchor: terminalAnchor(term) })
+    }, { delay: 0, anchor: terminalAnchor(term), source: 'terminal' })
   }
   autoCopy.onSelectionChanged(text)
 }
@@ -1262,7 +1262,7 @@ watch(() => gestures.mode.value, (m) => {
     activeTab.value?.xterm?.clearSelection()
     // Close the quote bar too: leaving selection mode drops the terminal's
     // selection, so a bar still showing that snippet would be orphaned.
-    quoteQuestion.hideBar()
+    quoteQuestion.hideBar('terminal')
   }
 })
 
@@ -1274,7 +1274,7 @@ watch(activeTabId, () => {
   activeTab.value?.xterm?.clearSelection()
   // The bar belongs to the previous tab's selection; without this it would
   // linger over the new tab showing text that is no longer selected anywhere.
-  quoteQuestion.hideBar()
+  quoteQuestion.hideBar('terminal')
   nextTick(() => nextTick(() => gestures.attach()))
 })
 

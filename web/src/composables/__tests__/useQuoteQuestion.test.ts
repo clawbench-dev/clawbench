@@ -255,6 +255,26 @@ describe('useQuoteQuestion', () => {
       // No parent handler installed: the action is a no-op, not a crash.
       expect(() => qq.selectInspectParent()).not.toThrow()
     })
+
+    it('does not dismiss a chat selection bar when inspect mode ends', () => {
+      const TestComponent = defineComponent({
+        setup() { useQuoteQuestion(); return () => h('div') },
+      })
+      const wrapper = mount(TestComponent)
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message' },
+        { delay: 0, source: 'chat' },
+      )
+      vi.advanceTimersByTime(0)
+      expect(qq.visible.value).toBe(true)
+
+      qq.clearInspect()
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('chat selection')
+      wrapper.unmount()
+    })
   })
 
   describe('showBar', () => {
@@ -298,6 +318,40 @@ describe('useQuoteQuestion', () => {
       qq.hideBar()
       expect(qq.visible.value).toBe(false)
       expect(ctx.quoteData.value).toBeNull()
+    })
+
+    it('a source-tagged hideBar ignores a bar owned by another surface', () => {
+      const qq = useQuoteQuestion()
+      const data: QuoteData = {
+        text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message',
+      }
+      qq.showBar(data, { delay: 0, source: 'chat' })
+      vi.advanceTimersByTime(0)
+      expect(qq.visible.value).toBe(true)
+
+      // A file viewer whose own CodeMirror selection is empty must not clear a
+      // quote the user made in chat.
+      qq.hideBar('code')
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value).toEqual(data)
+
+      // Its own surface can still dismiss it.
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
+      expect(qq.quoteData.value).toBeNull()
+    })
+
+    it('a source-tagged hideBar does not cancel a pending show from another surface', () => {
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message' },
+        { delay: 400, source: 'chat' },
+      )
+      qq.hideBar('code')
+      vi.advanceTimersByTime(400)
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('chat selection')
     })
   })
 
@@ -1267,6 +1321,61 @@ describe('useQuoteQuestion', () => {
       expect(ctx.quoteData.value?.filePath).toBe('/main.go')
       expect(ctx.quoteData.value?.language).toBe('go')
 
+      wrapper.unmount()
+    })
+
+    it('tags a chat selection as chat so another viewer cannot dismiss it', () => {
+      const wrapper = mountWithComposable()
+      const msg = document.createElement('div')
+      msg.className = 'chat-message'
+      msg.setAttribute('data-msg-key', 'db-7')
+      const body = document.createElement('div')
+      body.className = 'msg-content-wrapper'
+      const text = document.createElement('span')
+      text.textContent = 'chat quote text'
+      body.appendChild(text)
+      msg.appendChild(body)
+      document.body.appendChild(msg)
+
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.sourceKind).toBe('message')
+
+      // A file viewer whose own selection is empty asks to hide its own bar.
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('tags a file-preview DOM selection as file and scopes hideBar to it', () => {
+      const wrapper = mountWithComposable()
+      createSelectionInContainer('markdown-body', { 'data-file-path': '/readme.md' })
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.filePath).toBe('/readme.md')
+
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+
+      qq.hideBar('file')
+      expect(qq.visible.value).toBe(false)
       wrapper.unmount()
     })
 

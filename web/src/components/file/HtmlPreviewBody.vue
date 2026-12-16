@@ -397,8 +397,8 @@ async function attachQuoteBridge() {
     // Shared with the full-screen HTML preview and the OpenAPI docs: maps the
     // frame's anchor into host coordinates, shows immediately, and suppresses
     // the in-page bar on Android (the system menu is the affordance there).
-    show: makeShowHandler(bar.showBar),
-    hide: () => bar.hideBar(),
+    show: makeShowHandler(bar.showBar, 'html'),
+    hide: () => bar.hideBar('html'),
   })
 }
 

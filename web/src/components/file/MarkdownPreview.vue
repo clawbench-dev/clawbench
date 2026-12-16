@@ -178,7 +178,7 @@ function onBlockDoubleClick(target: EventTarget | null, text: string): void {
             language,
             startLine: lineNum,
             endLine: lineNum,
-        })
+        }, { source: 'file' })
         return
     }
     const block = el?.closest('.markdown-body') ?? null
@@ -193,7 +193,7 @@ function onBlockDoubleClick(target: EventTarget | null, text: string): void {
         language: '',
         startLine: lineNum || 0,
         endLine: lineNum || 0,
-    })
+    }, { source: 'file' })
 }
 
 const interactions = useMarkdownDocumentInteractions({
