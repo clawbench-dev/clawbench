@@ -1065,19 +1065,19 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 				if len(merged.AvailableModes) == 0 {
 					if prev, ok := st.Mode.(*ai.ModeState); ok && prev != nil {
 						for _, m := range prev.AvailableModes {
-							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name, Tier: m.Tier})
+							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name, Level: m.Level})
 						}
 					}
 				}
-				// A stored list written before the tier table existed carries no
-				// tier, so the drawer would name those modes by the agent's own
-				// English label. Re-derive it in place: the tier is a property of
-				// the code, not of the stored row, and this is the list the client
-				// actually receives. The persisted SHAPE is kept (the fallback's
-				// contract), only the entries gain their tier.
+				// A stored list written before the level tables existed carries
+				// no level, so the drawer would name those modes by the agent's
+				// own label. Re-derive it in place: the level is a property of
+				// the code, not of the stored row, and this is the list the
+				// client actually receives. The persisted SHAPE is kept (the
+				// fallback's contract), only the entries gain their level.
 				if tb := model.GetAgent(sessionAgentID); tb != nil {
 					for i := range merged.AvailableModes {
-						merged.AvailableModes[i].Tier = model.ModeTier(tb.Backend, merged.AvailableModes[i].ID)
+						merged.AvailableModes[i].Level = model.ModeLevel(tb.Backend, merged.AvailableModes[i].ID, merged.AvailableModes[i].Name)
 					}
 				}
 				st.Mode = &merged
@@ -1093,7 +1093,17 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 			// turn will run, so showing it is accurate.
 			if ctxState.ThinkingEffort != nil &&
 				(ctxState.ThinkingEffort.UserPicked || service.IsGroupMemberSession(sessionID)) {
-				st.Effort = ctxState.ThinkingEffort
+				// Same re-derivation as the mode list above, for the same
+				// reason: a list persisted before the effort table existed
+				// carries no level, and the drawer would then show the agent's
+				// raw ids ("xhigh") for a session restored from disk.
+				restored := *ctxState.ThinkingEffort
+				if tb := model.GetAgent(sessionAgentID); tb != nil {
+					for i := range restored.AvailableLevels {
+						restored.AvailableLevels[i].Level = model.EffortLevel(tb.Backend, restored.AvailableLevels[i].ID)
+					}
+				}
+				st.Effort = &restored
 			}
 			if st.Usage == nil && ctxState.Usage != nil {
 				st.Usage = ctxState.Usage

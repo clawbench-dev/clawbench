@@ -1273,13 +1273,14 @@ export default {
     modeSwitcher: {
       title: 'Mode',
       saveFailed: "Couldn't save the mode — reverted to the previous one",
-      tiers: {
+      levels: {
         readOnly: 'Read only',
         askFirst: 'Ask first',
         autoEdit: 'Read & write',
         fullAccess: 'Full access',
+        unrestricted: 'Unrestricted',
       },
-      special: {
+      offScale: {
         auto: 'Auto',
         autoReview: 'Auto review',
         guarded: 'Guarded',
@@ -1287,7 +1288,6 @@ export default {
         ask: 'Ask',
         dontAsk: "Don't ask",
         bypass: 'Bypass approval',
-        fullAccess: 'Full access',
       },
     },
     autoApprove: {
@@ -1357,7 +1357,18 @@ export default {
     },
     thinkingEffortSwitcher: {
       title: 'Thinking',
-      auto: 'Auto',
+      levels: {
+        off: 'Off',
+        on: 'On',
+        auto: 'Auto',
+        adaptive: 'Adaptive',
+        minimal: 'Minimal',
+        low: 'Low',
+        medium: 'Medium',
+        high: 'High',
+        xhigh: 'Extra high',
+        max: 'Max',
+      },
       rejected: 'This model does not support {effort} thinking effort — reverted',
       notRemembered: '{effort} applies now, but could not be saved — it will reset after a restart',
       saveFailed: "Couldn't save the thinking effort — it will reset on refresh",

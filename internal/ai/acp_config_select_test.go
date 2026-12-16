@@ -225,7 +225,7 @@ func TestBuildStreamEventFromSelectState_Mode(t *testing.T) {
 // client cannot translate tier-only modes ("default" → 改前确认) and shows the
 // agent's English names instead — while special-named modes ("dontAsk") still
 // translate, which is exactly the mixed picture seen in the drawer.
-func TestBuildStreamEventFromSelectState_ModeCarriesTier(t *testing.T) {
+func TestBuildStreamEventFromSelectState_ModeCarriesLevel(t *testing.T) {
 	sel := SelectState{
 		CurrentID: "default",
 		Available: []SelectOptionDef{
@@ -239,17 +239,40 @@ func TestBuildStreamEventFromSelectState_ModeCarriesTier(t *testing.T) {
 	evt := buildStreamEventFromSelectState(sel, "codebuddy")
 	require.NotNil(t, evt.Mode)
 	require.Len(t, evt.Mode.AvailableModes, 4)
-	assert.Equal(t, model.TierAskFirst, evt.Mode.AvailableModes[0].Tier)
-	assert.Equal(t, model.TierAutoEdit, evt.Mode.AvailableModes[1].Tier)
-	assert.Equal(t, model.TierReadOnly, evt.Mode.AvailableModes[2].Tier)
-	assert.Equal(t, model.TierFullAccess, evt.Mode.AvailableModes[3].Tier)
+	assert.Equal(t, model.ModeLevelAskFirst, evt.Mode.AvailableModes[0].Level)
+	assert.Equal(t, model.ModeLevelAutoEdit, evt.Mode.AvailableModes[1].Level)
+	assert.Equal(t, model.ModeLevelReadOnly, evt.Mode.AvailableModes[2].Level)
+	assert.Equal(t, model.ModeLevelDontAsk, evt.Mode.AvailableModes[3].Level)
 
-	// Unknown backend → every mode stays untiered, never a guessed level.
+	// Unknown backend → the definition side cannot answer, but the FALLBACK
+	// table still names what it can match on the reported label. A mode neither
+	// table knows stays LevelUnknown and the UI shows its own name.
 	evt = buildStreamEventFromSelectState(sel, "")
 	require.Len(t, evt.Mode.AvailableModes, 4)
-	for _, m := range evt.Mode.AvailableModes {
-		assert.Equal(t, model.TierUnknown, m.Tier)
+	assert.Equal(t, model.ModeLevelDontAsk, evt.Mode.AvailableModes[3].Level)
+	assert.Equal(t, model.LevelUnknown, evt.Mode.AvailableModes[0].Level)
+}
+
+// The thinking-effort list must carry its shared level the same way the mode
+// list does: without it the drawer shows the agent's raw ids ("xhigh"), which
+// is exactly the defect this table exists to remove.
+func TestBuildStreamEventFromSelectState_ThoughtLevelCarriesLevel(t *testing.T) {
+	sel := SelectState{
+		CurrentID: "high",
+		Available: []SelectOptionDef{
+			{ID: "low", Name: "Low"},
+			{ID: "xhigh", Name: "Extra high"},
+			{ID: "brand-new", Name: "Brand new"},
+		},
+		Category: "thought_level",
 	}
+	evt := buildStreamEventFromSelectState(sel, "claude")
+	require.NotNil(t, evt.ThinkingEffort)
+	require.Len(t, evt.ThinkingEffort.AvailableLevels, 3)
+	assert.Equal(t, model.EffortLevelLow, evt.ThinkingEffort.AvailableLevels[0].Level)
+	assert.Equal(t, model.EffortLevelXHigh, evt.ThinkingEffort.AvailableLevels[1].Level,
+		"the level follows the id, not the agent's label")
+	assert.Equal(t, model.LevelUnknown, evt.ThinkingEffort.AvailableLevels[2].Level)
 }
 
 func TestBuildStreamEventFromSelectState_ThoughtLevel(t *testing.T) {

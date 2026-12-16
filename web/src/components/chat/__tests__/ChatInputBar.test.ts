@@ -424,10 +424,14 @@ const mockContextCacheHitTokens = ref(0)
 const mockContextCacheMissTokens = ref(0)
 const mockContextCredit = ref(0)
 const mockContextUsageByCategory = ref<Record<string, number> | undefined>(undefined)
+const mockAvailableThinkingEfforts = ref<Array<{ id: string; name: string; level?: string }>>([])
+const mockCurrentThinkingEffort = ref('')
 vi.mock('@/composables/useSessionIdentity', () => ({
   useSessionIdentity: () => ({
     availableCommands: mockAvailableCommands,
     availableModes: mockAvailableModes,
+    availableThinkingEfforts: mockAvailableThinkingEfforts,
+    currentThinkingEffort: mockCurrentThinkingEffort,
     autoApprove: mockAutoApprove,
     toggleAutoApprove: mockToggleAutoApprove,
     cruise: mockCruise,
@@ -3505,6 +3509,64 @@ describe('ChatInputBar', () => {
       expect(btn.exists()).toBe(true)
       // During sync the button shows a spinner instead of the sync icon.
       expect(btn.find('.li-spinner').exists()).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
+  // 思考强度的小标签：放在模式后面、自动巡航前面，点它开抽屉的「思考」页签。
+  describe('thinking effort chip', () => {
+    afterEach(() => {
+      mockCurrentThinkingEffort.value = ''
+      mockAvailableThinkingEfforts.value = []
+      mockDrawerOpen.mockClear()
+    })
+
+    it('sits between the mode chip and the cruise chip', () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      const bar = wrapper.find('.chat-session-info')
+      const order = Array.from(bar.element.children).map(el => el.className)
+      const modeAt = order.findIndex(c => c.includes('session-info-mode'))
+      const effortAt = order.findIndex(c => c.includes('session-info-effort'))
+      const cruiseAt = order.findIndex(c => c.includes('session-info-cruise'))
+      expect(effortAt).toBeGreaterThan(modeAt)
+      expect(effortAt).toBeLessThan(cruiseAt)
+      wrapper.unmount()
+    })
+
+    it('names the level in the UI language, not by the agent id', () => {
+      mockCurrentThinkingEffort.value = 'xhigh'
+      mockAvailableThinkingEfforts.value = [{ id: 'xhigh', name: 'XHigh', level: 'xhigh' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      const chip = wrapper.find('.session-info-effort')
+      expect(chip.exists()).toBe(true)
+      expect(chip.text()).not.toContain('XHigh')
+      wrapper.unmount()
+    })
+
+    it('opens the thinking tab of the session settings drawer', async () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      await wrapper.find('.session-info-effort').trigger('click')
+      expect(mockDrawerOpen).toHaveBeenCalled()
+      expect(wrapper.findComponent({ name: 'SessionDrawer' }).props('initialTab')).toBe('thinking')
+      wrapper.unmount()
+    })
+
+    it('stays hidden when the agent offers no levels and nothing is selected', () => {
+      // 一个只有模型、没有强度选择的智能体：这个标签不该凭空出现。
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'kimi' })
+      expect(wrapper.find('.session-info-effort').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('is hidden for a group session, like the other per-agent chips', () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude', isGroupSession: true })
+      expect(wrapper.find('.session-info-effort').exists()).toBe(false)
       wrapper.unmount()
     })
   })

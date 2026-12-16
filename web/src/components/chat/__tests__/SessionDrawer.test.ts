@@ -567,10 +567,10 @@ describe('SessionDrawer', () => {
     // list, no group headers — the shared name is what shows two modes are the
     // same, so a header would only repeat the row below it.
     mockIdentity.availableModes.value = [
-      { id: 'bypassPermissions', name: 'Bypass permissions', tier: 4 },
-      { id: 'plan', name: 'Plan', tier: 1 },
-      { id: 'auto', name: 'Auto' },
-      { id: 'acceptEdits', name: 'Accept edits', tier: 3 },
+      { id: 'bypassPermissions', name: 'Bypass permissions', level: 'bypass' },
+      { id: 'plan', name: 'Plan', level: 'readOnly' },
+      { id: 'auto', name: 'Auto', level: 'auto' },
+      { id: 'acceptEdits', name: 'Accept edits', level: 'autoEdit' },
     ] as any
     try {
       const wrapper = mountDrawer()
@@ -585,14 +585,15 @@ describe('SessionDrawer', () => {
       ])
 
       // `t()` is mocked to return the key verbatim in this file.
-      // bypassPermissions has its own name rather than the level's: within one
-      // agent the "no approval" modes differ in tightness, and naming them all
-      // "全部放行" produced two identical rows in the same dropdown.
+      // bypassPermissions has its own level rather than the shared "full
+      // access" one: within one agent the "no approval" modes differ in
+      // tightness, and naming them all "完全放开" produced two identical rows
+      // in the same dropdown.
       expect(wrapper.findAll('.model-row__name').map(n => n.text())).toEqual([
-        'chat.modeSwitcher.special.bypass',
-        'chat.modeSwitcher.tiers.readOnly',
-        'chat.modeSwitcher.special.auto',
-        'chat.modeSwitcher.tiers.autoEdit',
+        'chat.modeSwitcher.offScale.bypass',
+        'chat.modeSwitcher.levels.readOnly',
+        'chat.modeSwitcher.offScale.auto',
+        'chat.modeSwitcher.levels.autoEdit',
       ])
 
       // The raw id still rides along on every row.
@@ -615,8 +616,8 @@ describe('SessionDrawer', () => {
       await nextTick()
       expect(wrapper.findAll('.model-group-name')).toHaveLength(0)
       expect(wrapper.findAll('.model-row__name').map(n => n.text())).toEqual([
-        'chat.modeSwitcher.special.guarded',
-        'chat.modeSwitcher.special.compose',
+        'chat.modeSwitcher.offScale.guarded',
+        'chat.modeSwitcher.offScale.compose',
       ])
     } finally {
       mockIdentity.availableModes.value = [{ id: 'code', name: 'Code' }, { id: 'ask', name: 'Ask' }]
@@ -1621,8 +1622,8 @@ describe('SessionDrawer', () => {
       transport: 'acp-stdio',
       autoApprove: false,
       cruise: false,
-      modeState: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'default', name: 'Ask' }] },
-      thinkingEffortState: { currentId: 'xhigh', availableLevels: [{ id: 'low', name: 'Low' }, { id: 'xhigh', name: 'XHigh' }] },
+      modeState: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan', level: 'readOnly' }, { id: 'default', name: 'Ask', level: 'askFirst' }] },
+      thinkingEffortState: { currentId: 'xhigh', availableLevels: [{ id: 'low', name: 'Low', level: 'low' }, { id: 'xhigh', name: 'XHigh', level: 'xhigh' }] },
       usageState: { used: 64269, size: 1000000 },
       isGroupMember: true,
     }
@@ -1641,7 +1642,7 @@ describe('SessionDrawer', () => {
       expect(wrapper.find('.tab-empty-hint').exists()).toBe(false)
       const modes = wrapper.findAll('.thinking-item')
       expect(modes.length).toBe(2)
-      expect(modes[0].text()).toContain('Plan')
+      expect(modes[0].text()).toContain('chat.modeSwitcher.levels.readOnly')
       // The current mode is marked from the member's own payload.
       expect(modes[0].classes()).toContain('current')
     })
@@ -1655,7 +1656,7 @@ describe('SessionDrawer', () => {
       expect(wrapper.find('.tab-empty-hint').exists()).toBe(false)
       const levels = wrapper.findAll('.thinking-item')
       expect(levels.length).toBe(2)
-      expect(levels[1].text()).toContain('XHigh')
+      expect(levels[1].text()).toContain('chat.thinkingEffortSwitcher.levels.xhigh')
       expect(levels[1].classes()).toContain('current')
     })
 

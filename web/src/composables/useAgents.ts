@@ -287,8 +287,8 @@ let acpStatesCache: Record<string, Record<string, unknown>> = {}
 
 // Type for nested ACP state access (used by loadAgents and populateACPStateFromCache)
 export interface AcpState {
-  modeState?: { availableModes?: Array<{ id: string; name: string }>; currentModeId?: string }
-  thinkingEffortState?: { availableLevels?: Array<{ id: string; name: string }>; currentId?: string }
+  modeState?: { availableModes?: Array<{ id: string; name: string; level?: string }>; currentModeId?: string }
+  thinkingEffortState?: { availableLevels?: Array<{ id: string; name: string; level?: string }>; currentId?: string }
   commands?: Array<{ name: string; description: string; inputHint?: string }>
   modelListState?: {
     models?: Array<{ id: string; name: string; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }>
@@ -686,7 +686,7 @@ function getEffectiveModeId(agentId: string): string {
  * (whose modes are fixed by the build) and an ACP agent (which advertises them
  * at session/new) reach the settings picker the same way.
  */
-function getAgentAvailableModes(agentId: string): Array<{ id: string; name: string }> {
+function getAgentAvailableModes(agentId: string): Array<{ id: string; name: string; level?: string }> {
     const state = acpStatesCache[agentId] as AcpState | undefined
     return state?.modeState?.availableModes || []
 }

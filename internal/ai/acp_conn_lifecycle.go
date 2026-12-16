@@ -1961,10 +1961,14 @@ func (c *ACPConn) modelIDFromConfigOptions(opts []acp.SessionConfigOption) strin
 }
 
 // levelsFromSelect converts a SelectState's options into thinking-effort defs.
+//
+// The level is deliberately not copied: SelectState carries only {id, name},
+// and levels are re-applied where a list is READ (see WithEffortLevels), so a
+// stale or missing level here can never reach the client.
 func levelsFromSelect(sel SelectState) []ThinkingEffortDef {
 	levels := make([]ThinkingEffortDef, 0, len(sel.Available))
 	for _, opt := range sel.Available {
-		levels = append(levels, ThinkingEffortDef(opt))
+		levels = append(levels, ThinkingEffortDef{ID: opt.ID, Name: opt.Name})
 	}
 	return levels
 }

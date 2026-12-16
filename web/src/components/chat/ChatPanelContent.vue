@@ -483,6 +483,7 @@ import { queuedMessages, setActiveQueueSession, addQueued, clearQueue, getQueue,
 
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { isModelUnlisted } from '@/utils/modelSelection'
+import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { useToast } from '@/composables/useToast.ts'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbUploadText } from '@/composables/useKnowledgeBase'
@@ -2379,10 +2380,11 @@ function applyEffortAfterModelSwitch(res, effortBefore) {
     return
   }
   const levelObj = identity.thinkingEffortState.available.value.find(l => l.id === next)
+  const nextName = effortDisplayName(levelObj || { id: next })
   identity.thinkingEffortState.currentId.value = next
-  identity.thinkingEffortState.currentName.value = levelObj?.name || next
+  identity.thinkingEffortState.currentName.value = nextName
   toast.show(
-    t('chat.modelSwitcher.effortChanged', { effort: levelObj?.name || next }),
+    t('chat.modelSwitcher.effortChanged', { effort: nextName }),
     { icon: 'info', type: 'info', duration: 3000 },
   )
 }
@@ -2441,7 +2443,8 @@ function handleSwitchThinkingEffort(level) {
   identity.thinkingEffortState.currentId.value = level
   // Resolve and set the friendly name for display
   const levelObj = identity.thinkingEffortState.available.value.find(l => l.id === level)
-  identity.thinkingEffortState.currentName.value = levelObj?.name || level
+  const levelName = effortDisplayName(levelObj || { id: level })
+  identity.thinkingEffortState.currentName.value = levelName
   // Persist thinking effort selection immediately so it survives page reload.
   // The server also remembers it per model, but that write is invisible to the
   // cached agent list — without the local mirror the next new chat would read
@@ -2453,7 +2456,7 @@ function handleSwitchThinkingEffort(level) {
   )
   persistSessionUpdate({ thinkingEffort: level }).then((res) => {
     if (res?.saveFailed) {
-      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelObj?.name || level }), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { icon: 'warning', type: 'error' })
       return
     }
     if (res?.thinkingEffortNotRemembered) {
@@ -2461,7 +2464,7 @@ function handleSwitchThinkingEffort(level) {
       // pick will vanish on restart / in a new session. Say so now — otherwise
       // the user only finds out later, with nothing to explain it.
       toast.show(
-        t('chat.thinkingEffortSwitcher.notRemembered', { effort: levelObj?.name || level }),
+        t('chat.thinkingEffortSwitcher.notRemembered', { effort: levelName }),
         { icon: 'warning', type: 'info' },
       )
     }
@@ -2479,7 +2482,7 @@ function handleSwitchThinkingEffort(level) {
       previous,
     )
     toast.show(
-      t('chat.thinkingEffortSwitcher.rejected', { effort: levelObj?.name || level }),
+      t('chat.thinkingEffortSwitcher.rejected', { effort: levelName }),
       { icon: 'warning', type: 'error' },
     )
   })
@@ -2490,7 +2493,7 @@ function handleSwitchMode(mode) {
   const previous = identity.modeState.currentId.value
   const previousName = identity.modeState.currentName.value
   identity.modeState.currentId.value = mode.id
-  identity.modeState.currentName.value = mode.name || mode.id
+  identity.modeState.currentName.value = modeDisplayName(mode)
   // Persist mode selection immediately so it survives page reload.
   //
   // Mode has no column of its own (it lives in context_state), so this PATCH is
@@ -2502,7 +2505,7 @@ function handleSwitchMode(mode) {
     if (identity.modeState.currentId.value !== mode.id) return // user already moved on
     identity.modeState.currentId.value = previous
     identity.modeState.currentName.value = previousName
-    toast.show(t('chat.modeSwitcher.saveFailed', { mode: mode.name || mode.id }), { icon: 'warning', type: 'error' })
+    toast.show(t('chat.modeSwitcher.saveFailed', { mode: modeDisplayName(mode) }), { icon: 'warning', type: 'error' })
   })
 }
 

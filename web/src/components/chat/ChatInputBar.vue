@@ -394,6 +394,10 @@
           <span class="session-info-divider"></span>
           <span class="session-info-mode" :class="{ 'session-info-mode-auto': autoApprove }" @click.stop="onModeClick" v-long-press="onModeLongPress" @mousedown.stop="onModeMouseDown" @mouseup.stop="onModeMouseUp"><ShieldAlert :size="11" />{{ currentModeName }}</span>
         </template>
+        <template v-if="showEffortInfo">
+          <span class="session-info-divider"></span>
+          <span class="session-info-effort" @click.stop="openSettingsDrawer('thinking')"><Brain :size="11" />{{ currentEffortName }}</span>
+        </template>
         <!-- Auto-cruise chip (single chat). Click toggles the session's cruise
              switch: the turn no longer hands the floor back when the reply
              finishes — the AI keeps confirming until it declares the goal met.
@@ -442,7 +446,7 @@ import { scrollElementIntoView } from '@/composables/useListNav'
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Brain, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion, Lightbulb } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -464,6 +468,7 @@ import ChatStopMenu from '@/components/chat/ChatStopMenu.vue'
 import MentionCard from '@/components/chat/MentionCard.vue'
 import { fromStagedQuote } from '@/utils/quoteItem'
 import { onHorizontalWheel } from '@/utils/horizontalWheelScroll'
+import { effortDisplayName } from '@/utils/optionDisplay'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 const QuickSendDrawer = defineAsyncComponent(
@@ -502,7 +507,7 @@ import { apiGet } from '@/utils/api'
 import ActionBar from '@/components/common/ActionBar.vue'
 
 const { t } = useI18n()
-const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise, contextUsed, contextSize, contextInputTokens, contextOutputTokens, contextTotalTokens, contextCachedReadTokens, contextCachedWriteTokens, contextThoughtTokens, contextCost, contextCurrency, contextCacheCreationTokens, contextCacheHitTokens, contextCacheMissTokens, contextCredit, contextUsageByCategory } = useSessionIdentity()
+const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise, availableThinkingEfforts, currentThinkingEffort, contextUsed, contextSize, contextInputTokens, contextOutputTokens, contextTotalTokens, contextCachedReadTokens, contextCachedWriteTokens, contextThoughtTokens, contextCost, contextCurrency, contextCacheCreationTokens, contextCacheHitTokens, contextCacheMissTokens, contextCredit, contextUsageByCategory } = useSessionIdentity()
 const { supportsACP, hasPreferredMode, getAgentAvatar, isBuiltinAgent } = useAgents()
 const toast = useToast()
 
@@ -658,6 +663,15 @@ const freeDialogTitle = computed(() => {
 })
 
 const showModeInfo = computed(() => (isACP.value || isBuiltin.value) && (availableModes.value.length > 0 || hasPreferredMode(props.currentAgentId || '')))
+
+// 思考强度的小标签：有选中的强度才出现。没有强度可选的智能体（例如只报模型、
+// 从不报 thought_level 的）currentThinkingEffort 恒为空，这一项就不渲染——不会
+// 出现一个空标签。名字走与抽屉同一份翻译（有档位用档位名，认不出显示原文）。
+const currentEffortName = computed(() => effortDisplayName(
+  availableThinkingEfforts.value.find(l => l.id === currentThinkingEffort.value)
+  || { id: currentThinkingEffort.value },
+))
+const showEffortInfo = computed(() => !!currentThinkingEffort.value)
 
 function onModeClick() {
   if (modeMouseLongFired) {
@@ -2835,6 +2849,7 @@ defineExpose({
 
 .session-info-model,
 .session-info-mode,
+.session-info-effort,
 .session-info-cruise,
 .session-info-approve,
 .session-info-parallel,
@@ -2869,6 +2884,12 @@ defineExpose({
 }
 
 .session-info-mode:active {
+  color: var(--accent-color, #0066cc);
+}
+
+/* Thinking-effort chip. A plain chip like the model one: it opens the thinking
+   tab of the session settings drawer, and it carries no on/off state. */
+.session-info-effort:active {
   color: var(--accent-color, #0066cc);
 }
 
@@ -2926,6 +2947,7 @@ defineExpose({
 
 .session-info-model svg,
 .session-info-mode svg,
+.session-info-effort svg,
 .session-info-cruise svg,
 .session-info-approve svg,
 .session-info-parallel svg,

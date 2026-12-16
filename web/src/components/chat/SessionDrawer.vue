@@ -165,7 +165,10 @@
             @touchmove.passive="onTouchMove"
           >
             <span class="model-item-indicator" :class="{ active: level.id === effectiveThinkingEffort }"></span>
-            <span class="model-item-name">{{ level.name }}</span>
+            <!-- 档位名而不是 agent 自己的英文名（xhigh / Extra high），
+                 与模式页签、底部信息条用同一套规则；认不出档位的照旧显示原名。
+                 id 用灰字附在下面，排查时不用翻库就能看到各家自己叫它什么。 -->
+            <ModelRow :name="effortDisplayName(level)" :model-id="level.id" :active="level.id === effectiveThinkingEffort" />
             <span v-if="level.id === defaultThinkingEffort" class="default-label">
               <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
               <span class="default-star"><Star :size="12" fill="currentColor" /></span>
@@ -330,7 +333,7 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
-import { modeDisplayName } from '@/utils/modeDisplay'
+import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ContextUsageDetail from '@/components/chat/ContextUsageDetail.vue'
 import { apiGet, apiPatch } from '@/utils/api'
@@ -950,7 +953,7 @@ async function setDefaultThinkingEffort(level) {
     await patchAgentPref(props.agentId, 'preferred_thinking_effort', level)
     updateAgentField(props.agentId, 'preferredThinkingEffort', level)
     emit('switch-thinking-effort', level)
-    const levelName = thinkingLevels.value.find(l => l.id === level)?.name || level
+    const levelName = effortDisplayName(thinkingLevels.value.find(l => l.id === level) || { id: level })
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: levelName }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
     toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
@@ -962,7 +965,7 @@ async function setDefaultMode(mode) {
     await patchAgentPref(props.agentId, 'preferred_mode', mode.id)
     updateAgentField(props.agentId, 'preferredMode', mode.id)
     emit('switch-mode', mode)
-    toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: mode.name || mode.id }), { icon: 'star', type: 'success', duration: 2000 })
+    toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: modeDisplayName(mode) }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
     toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   }
@@ -1062,14 +1065,14 @@ async function setAsDefault() {
       await patchAgentPref(props.agentId, 'preferred_thinking_effort', pendingDefaultThinking.value)
       updateAgentField(props.agentId, 'preferredThinkingEffort', pendingDefaultThinking.value)
       emit('switch-thinking-effort', pendingDefaultThinking.value)
-      const levelName = thinkingLevels.value.find(l => l.id === pendingDefaultThinking.value)?.name || pendingDefaultThinking.value
+      const levelName = effortDisplayName(thinkingLevels.value.find(l => l.id === pendingDefaultThinking.value) || { id: pendingDefaultThinking.value })
       toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: levelName }), { icon: 'star', type: 'success', duration: 2000 })
     } else if (pendingDefaultMode.value !== null) {
       await patchAgentPref(props.agentId, 'preferred_mode', pendingDefaultMode.value)
       updateAgentField(props.agentId, 'preferredMode', pendingDefaultMode.value)
       const mode = effectiveModes.value.find(m => m.id === pendingDefaultMode.value)
       if (mode) emit('switch-mode', mode)
-      toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: mode?.name || mode?.id || pendingDefaultMode.value }), { icon: 'star', type: 'success', duration: 2000 })
+      toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: mode ? modeDisplayName(mode) : pendingDefaultMode.value }), { icon: 'star', type: 'success', duration: 2000 })
     }
   } catch {
     toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })

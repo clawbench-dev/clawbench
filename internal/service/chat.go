@@ -2712,11 +2712,11 @@ type ModeStatePersist struct {
 type ModeDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
-	// Tier is the permission level (model.TierReadOnly … model.TierFullAccess)
-	// or 0 for modes off the scale. Copied verbatim on the way IN and out of
+	// Level is the shared permission level (model.ModeLevelReadOnly …) or empty
+	// for a mode off the scale. Copied verbatim on the way IN and out of
 	// context_state: dropping it here is what made a session with a persisted
-	// mode list lose the tier grouping and fall back to the agent's own names.
-	Tier int `json:"tier,omitempty"`
+	// mode list lose the shared name and fall back to the agent's own label.
+	Level string `json:"level,omitempty"`
 }
 
 // ThinkingEffortPersist is the DB-persisted form of ai.ThinkingEffortState.
@@ -2743,6 +2743,11 @@ type ThinkingEffortPersist struct {
 type ThinkingEffortDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
+	// Level is the shared effort level (model.EffortLevelLow …) or empty for an
+	// id neither table knows. Carried through context_state for the same reason
+	// as ModeDef.Level: the persisted list is what the drawer renders after a
+	// restart, before any agent has re-reported its options.
+	Level string `json:"level,omitempty"`
 }
 
 // UsageStatePersist is the DB-persisted form of ai.UsageState.
@@ -2827,7 +2832,7 @@ func convertModeDefsFromAI(modes []ai.ModeDef) []ModeDef {
 	}
 	result := make([]ModeDef, len(modes))
 	for i, m := range modes {
-		result[i] = ModeDef{ID: m.ID, Name: m.Name, Tier: m.Tier}
+		result[i] = ModeDef{ID: m.ID, Name: m.Name, Level: m.Level}
 	}
 	return result
 }
@@ -2839,7 +2844,7 @@ func convertThinkingEffortDefsFromAI(levels []ai.ThinkingEffortDef) []ThinkingEf
 	}
 	result := make([]ThinkingEffortDef, len(levels))
 	for i, l := range levels {
-		result[i] = ThinkingEffortDef{ID: l.ID, Name: l.Name}
+		result[i] = ThinkingEffortDef{ID: l.ID, Name: l.Name, Level: l.Level}
 	}
 	return result
 }

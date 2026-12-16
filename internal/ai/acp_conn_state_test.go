@@ -964,13 +964,13 @@ func TestEmitSessionStateEvents_WithModeAndThinking(t *testing.T) {
 	assert.True(t, eventTypes["thinking_effort_update"], "expected thinking_effort_update event")
 }
 
-// The stream-start mode_update must carry the permission tier. GetSelectState
-// derives its list from GetModeState (which fills the tier) and then flattens
-// it into {id, name} — without re-applying the tier here the drawer shows the
-// agent's English mode names for every mode the special-name table misses.
-func TestEmitSessionStateEvents_ModeCarriesTier(t *testing.T) {
-	agent := &model.Agent{ID: "test-emit-state-tier", Backend: "codebuddy", AcpCommand: "echo"}
-	conn := newACPConn(agent, "test-emit-state-tier-sid")
+// The stream-start mode_update must carry the shared level. GetSelectState
+// derives its list from GetModeState (which fills the level) and then flattens
+// it into {id, name} — without re-applying the level here the drawer shows the
+// agent's own mode names for every mode the fallback name table misses.
+func TestEmitSessionStateEvents_ModeCarriesLevel(t *testing.T) {
+	agent := &model.Agent{ID: "test-emit-state-level", Backend: "codebuddy", AcpCommand: "echo"}
+	conn := newACPConn(agent, "test-emit-state-level-sid")
 
 	reg := GetAgentCapabilityRegistry()
 	reg.UpdateModes(agent.ID, []ModeDef{
@@ -987,8 +987,8 @@ func TestEmitSessionStateEvents_ModeCarriesTier(t *testing.T) {
 			continue
 		}
 		require.Len(t, e.Mode.AvailableModes, 2)
-		assert.Equal(t, model.TierAskFirst, e.Mode.AvailableModes[0].Tier)
-		assert.Equal(t, model.TierReadOnly, e.Mode.AvailableModes[1].Tier)
+		assert.Equal(t, model.ModeLevelAskFirst, e.Mode.AvailableModes[0].Level)
+		assert.Equal(t, model.ModeLevelReadOnly, e.Mode.AvailableModes[1].Level)
 		return
 	}
 	t.Fatal("no mode_update event emitted")

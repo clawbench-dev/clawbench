@@ -4255,6 +4255,12 @@ paths:
                               type: string
                             name:
                               type: string
+                            level:
+                              type: string
+                              description: |
+                                共享档位键（`off` / `on` / `auto` / `adaptive` / `minimal` /
+                                `low` / `medium` / `high` / `xhigh` / `max`），措辞在客户端语言
+                                文件里；认不出档位时省略，界面显示 `name` 原文。
         "409":
           description: |
             请求带 `projectPath` 但此刻不能移动，响应 `msgKey` 区分两种情况：

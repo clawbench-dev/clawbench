@@ -1230,7 +1230,7 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (sessionChanged()) return
         const modeData = payload as Record<string, unknown>
         if (modeData.currentModeId || (modeData.availableModes as unknown[])?.length > 0) {
-          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string; tier?: number }[])
+          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string; level?: string }[])
         }
         break
       }
@@ -1268,7 +1268,10 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (sessionChanged()) return
         const effortData = payload as Record<string, unknown>
         if (effortData.currentId || (effortData.availableLevels as unknown[])?.length > 0) {
-          const levels = ((effortData.availableLevels as Record<string, string>[]) || []).map((l) => ({ id: l.id, name: l.name || l.id }))
+          // `level` must ride along: it is what the drawer names each row by,
+          // and dropping it here made every list arriving over WS fall back to
+          // the agent's raw ids ("xhigh").
+          const levels = ((effortData.availableLevels as Record<string, string>[]) || []).map((l) => ({ id: l.id, name: l.name || l.id, level: l.level }))
           const currentId = (effortData.currentId as string) || ''
           // A WS event always carries the AGENT's own value (its per-model
           // default included). Adopting it verbatim would overwrite the user's

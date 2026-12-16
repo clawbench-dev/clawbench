@@ -469,7 +469,10 @@ func (r *AgentCapabilityRegistry) GetThinkingEffortStateForModel(agentID, modelI
 	if !ok {
 		return nil
 	}
-	state := &ThinkingEffortState{CurrentID: currentID, AvailableLevels: levels}
+	state := &ThinkingEffortState{
+		CurrentID:       currentID,
+		AvailableLevels: WithEffortLevels(backendIDOfAgent(agentID), levels),
+	}
 	if base := r.GetThinkingEffortState(agentID, currentID); base != nil {
 		state.ConfigID = base.ConfigID
 	}
@@ -652,7 +655,7 @@ func (r *AgentCapabilityRegistry) GetModeState(agentID, currentModeID string) *M
 		}
 		return &ModeState{
 			CurrentModeID:  current,
-			AvailableModes: WithModeTiers(backendIDOfAgent(agentID), agentCap.AvailableModes),
+			AvailableModes: WithModeLevels(backendIDOfAgent(agentID), agentCap.AvailableModes),
 		}
 	}
 	// ACP v2 agents (like OpenCode) report modes via ConfigOptionState
@@ -661,15 +664,15 @@ func (r *AgentCapabilityRegistry) GetModeState(agentID, currentModeID string) *M
 		if currentModeID != "" {
 			ms.CurrentModeID = currentModeID
 		}
-		ms.AvailableModes = WithModeTiers(backendIDOfAgent(agentID), ms.AvailableModes)
+		ms.AvailableModes = WithModeLevels(backendIDOfAgent(agentID), ms.AvailableModes)
 		return ms
 	}
 	return nil
 }
 
-// backendIDOfAgent resolves the backend an agent runs on, for the tier table.
-// An unknown agent answers "" — ModeTier then answers TierUnknown for every
-// mode, which is the honest result.
+// backendIDOfAgent resolves the backend an agent runs on, for the level tables.
+// An unknown agent answers "" — ModeLevel/EffortLevel then answer LevelUnknown
+// for everything, which is the honest result.
 func backendIDOfAgent(agentID string) string {
 	if a := model.GetAgent(agentID); a != nil {
 		return a.Backend
@@ -687,7 +690,7 @@ func (r *AgentCapabilityRegistry) GetThinkingEffortState(agentID, currentID stri
 	if len(agentCap.AvailableThinkingEfforts) > 0 {
 		return &ThinkingEffortState{
 			CurrentID:       currentID,
-			AvailableLevels: agentCap.AvailableThinkingEfforts,
+			AvailableLevels: WithEffortLevels(backendIDOfAgent(agentID), agentCap.AvailableThinkingEfforts),
 		}
 	}
 	// Fallback: ACP v2 agents may expose thinking effort via ConfigOptionState
@@ -699,6 +702,7 @@ func (r *AgentCapabilityRegistry) GetThinkingEffortState(agentID, currentID stri
 		if currentID != "" {
 			es.CurrentID = currentID
 		}
+		es.AvailableLevels = WithEffortLevels(backendIDOfAgent(agentID), es.AvailableLevels)
 		return es
 	}
 	return nil
@@ -1212,7 +1216,7 @@ func (r *AgentCapabilityRegistry) GetAvailableOptions(agentID, category string) 
 		}
 		opts := make([]SelectOptionDef, len(agentCap.AvailableThinkingEfforts))
 		for i, l := range agentCap.AvailableThinkingEfforts {
-			opts[i] = SelectOptionDef(l)
+			opts[i] = SelectOptionDef{ID: l.ID, Name: l.Name}
 		}
 		return opts
 	case "model":
@@ -1243,7 +1247,7 @@ func (r *AgentCapabilityRegistry) UpdateAvailableOptions(agentID, category strin
 	case "thought_level":
 		levels := make([]ThinkingEffortDef, len(opts))
 		for i, o := range opts {
-			levels[i] = ThinkingEffortDef(o)
+			levels[i] = ThinkingEffortDef{ID: o.ID, Name: o.Name}
 		}
 		r.UpdateThinkingEfforts(agentID, levels)
 	case "model":
@@ -1272,7 +1276,7 @@ func (r *AgentCapabilityRegistry) HasNewAvailableOptions(agentID, category strin
 	case "thought_level":
 		levels := make([]ThinkingEffortDef, len(newOpts))
 		for i, o := range newOpts {
-			levels[i] = ThinkingEffortDef(o)
+			levels[i] = ThinkingEffortDef{ID: o.ID, Name: o.Name}
 		}
 		return r.HasNewAvailableThinkingEfforts(agentID, levels)
 	case "model":
