@@ -129,6 +129,10 @@ function resume(): void {
     arm(remaining)
 }
 
+const success = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'success' })
+const error = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'error' })
+const info = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'info' })
+
 export function useToast() {
     return {
         visible,
@@ -137,6 +141,9 @@ export function useToast() {
         type,
         onClick,
         show,
+        success,
+        error,
+        info,
         dismiss,
         pause,
         resume,

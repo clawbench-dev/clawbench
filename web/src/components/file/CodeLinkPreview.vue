@@ -586,7 +586,7 @@ import FileIcon from '@/components/common/FileIcon.vue'
 import HeaderMarquee from '@/components/common/HeaderMarquee.vue'
 import { highlightCode } from '@/utils/globals'
 import { languageVersion } from '@/utils/highlight'
-import { getFileType } from '@/utils/fileType'
+import { formatFileSize, getFileType } from '@/utils/fileType'
 import { copyText } from '@/utils/clipboard'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download'
 import { buildHtmlPreviewSrc } from '@/utils/htmlPreview'
@@ -1062,12 +1062,6 @@ watch(matchingLineIndices, (indices) => {
     scrollToMatch(activeMatchIndex.value)
   }
 })
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 const contextMeta = computed(() => {
   const filePath = props.preview.target.value?.filePath

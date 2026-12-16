@@ -36,7 +36,7 @@
       </div>
       <div class="kb-stat">
         <span class="kb-stat__label">{{ t('settings.items.kbStoredBytes') }}</span>
-        <strong class="kb-stat__value">{{ formatBytes(status.stats.stored_bytes) }}</strong>
+        <strong class="kb-stat__value">{{ formatFileSize(status.stats.stored_bytes) }}</strong>
       </div>
     </div>
     <div v-else class="kb-loading">
@@ -75,6 +75,7 @@ import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import KbIndexProgress from '@/components/kb/KbIndexProgress.vue'
 import '@/assets/modal-footer-btn.css'
+import { formatFileSize } from '@/utils/fileType'
 
 interface KbStats {
   collections: number
@@ -101,18 +102,6 @@ const status = ref<KbStatus | null>(null)
 const statusError = ref('')
 const loading = ref(false)
 const reindexing = ref(false)
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
-}
 
 async function load(silent = false): Promise<void> {
   if (!silent) loading.value = true

@@ -18,6 +18,19 @@ describe('useToast', () => {
     expect(typeof toast.resume).toBe('function')
   })
 
+  it('success()/error()/info() set the matching type and keep options', () => {
+    const toast = useToast()
+    toast.error('boom', { icon: 'error', duration: 0 })
+    expect(toast.type.value).toBe('error')
+    expect(toast.message.value).toBe('boom')
+    expect(toast.icon.value).toBe('error')
+    toast.info('fyi', { duration: 0 })
+    expect(toast.type.value).toBe('info')
+    toast.success('done', { duration: 0 })
+    expect(toast.type.value).toBe('success')
+    expect(toast.visible.value).toBe(true)
+  })
+
   it('show() sets message, icon, type and makes visible', () => {
     const toast = useToast()
     toast.show('Hello world', { icon: 'hand', type: 'info', duration: 0 })
