@@ -213,3 +213,60 @@ describe('FileManagerContent — view mode button state', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('FileManagerContent — archive row in tree view', () => {
+  // The tree renders from its own node list, not from displayEntries, so the
+  // context menu's `entryByPath` lookup finds nothing there. The archive flags
+  // have to come from the tree node too, or 解压 never appears in tree mode.
+  const TREE_WITH_ARCHIVE = [
+    { name: 'bundle.zip', type: 'dir', archive: true, modified: MODIFIED },
+    { name: 'README.md', type: 'file', size: 10, modified: MODIFIED },
+  ]
+
+  it('offers 解压 when right-clicking an archive row in tree mode', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir/tree?')) {
+        return { ok: true, json: async () => ({ items: TREE_WITH_ARCHIVE, count: 2, truncated: false }) }
+      }
+      if (u.startsWith('/api/dir?')) {
+        return { ok: true, json: async () => ({ items: TREE_WITH_ARCHIVE }) }
+      }
+      return { ok: true, json: async () => ({ files: [] }) }
+    }))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+
+    // Right-click on the row's NAME: only the icon and the name are the
+    // entry's hit zone (the rest of the row is background, like Explorer).
+    const rowName = wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip"] .ftdr-dir-name')
+    expect(rowName.exists()).toBe(true)
+    await rowName.trigger('contextmenu')
+    await flushPromises()
+
+    expect(wrapper.vm.ctxMenu.entry.archive).toBe(true)
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(true)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('FileManagerContent — tree dir row right-click', () => {
+  it('opens the entry menu when right-clicking a tree directory row', async () => {
+    stubTreeFetch()
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+
+    const dirName = wrapper.find('.file-tree .ftdr-dir-name')
+    expect(dirName.exists()).toBe(true)
+    await dirName.trigger('contextmenu')
+    await flushPromises()
+
+    expect(wrapper.vm.ctxMenu.entry).not.toBeNull()
+    expect(wrapper.vm.ctxMenu.entry.path).toBe('web')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+})

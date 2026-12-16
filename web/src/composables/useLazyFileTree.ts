@@ -25,8 +25,15 @@ export interface LazyTreeNode {
   /** Last-modified timestamp, same shape the flat listing shows. Directories
    *  carry it too so a tree row can state when the folder changed. */
   modified?: string
+  /** A zip/tar/rar/7z listed as a browsable directory. Carried on the NODE,
+   *  not on `file`, because an archive is listed as a directory (so `file` is
+   *  unset) — and the context menu needs it to offer 解压. */
+  archive?: boolean
+  /** An entry inside an archive, not a file on disk. On the node for the same
+   *  reason: it hides the mutating menu actions. */
+  virtual?: boolean
   /** Present on file nodes. */
-  file?: { path: string; size?: number; type?: string; modified?: string }
+  file?: { path: string; size?: number; type?: string; modified?: string; archive?: boolean; virtual?: boolean }
 }
 
 /** Noise directories that never help browsing and can make a tree huge. */
@@ -43,6 +50,10 @@ interface DirItem {
   type?: string
   size?: number
   modified?: string
+  /** A zip/tar/rar/7z listed as a browsable directory. */
+  archive?: boolean
+  /** An entry inside an archive, not a file on disk. */
+  virtual?: boolean
 }
 
 /** One node of the bulk `/api/dir/tree` response (children inlined). */
@@ -123,7 +134,9 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
         loaded: !isDir,
         loading: false,
         modified: it.modified,
-        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified },
+        archive: it.archive,
+        virtual: it.virtual,
+        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified, archive: it.archive, virtual: it.virtual },
       })
     }
     return out
@@ -199,7 +212,9 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
         loaded: true,
         loading: false,
         modified: it.modified,
-        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified },
+        archive: it.archive,
+        virtual: it.virtual,
+        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified, archive: it.archive, virtual: it.virtual },
       })
     }
     return out

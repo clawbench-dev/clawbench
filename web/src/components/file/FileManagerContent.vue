@@ -2414,6 +2414,12 @@ function browseToDisplay(entry) {
         broken: entry.broken,
         target: entry.target,
         ignored: entry.ignored,
+        // Both flags the backend already sends must survive this projection:
+        // `archive` is what makes the row offer "解压" and the archive icon,
+        // `virtual` is what hides the mutating actions for an entry inside an
+        // archive. Dropping them here is silent — the menu simply never shows.
+        archive: entry.archive,
+        virtual: entry.virtual,
     }
 }
 
@@ -2515,6 +2521,26 @@ function entryTitle(entry) {
 
 function entryByPath(path) {
     return displayEntries.value.find(en => pathOf(en) === path) || null
+}
+
+/**
+ * The archive flags for a path, from whichever view is on screen.
+ *
+ * The list/grid views resolve through `displayEntries`; the tree view renders
+ * from its own node list, so `entryByPath` finds nothing there. Reading the
+ * flags from the tree node as well is what keeps 解压 available (and the
+ * mutating actions hidden) for an archive row in tree mode.
+ */
+function archiveFlagsFor(path) {
+    const entry = entryByPath(path)
+    if (entry?.archive || entry?.virtual) {
+        return { archive: entry.archive, virtual: entry.virtual }
+    }
+    const root = (props.currentDir || '').replace(/\/+$/, '')
+    let rel = path
+    if (root && rel.startsWith(root + '/')) rel = rel.slice(root.length + 1)
+    const node = findTreeNode(activeTreeRoots.value, rel)
+    return { archive: node?.archive ?? node?.file?.archive, virtual: node?.virtual ?? node?.file?.virtual }
 }
 
 /**
@@ -2792,7 +2818,11 @@ function onContainerLongPress(e) {
 // entry; only the strip of the info column outside the label (and everything
 // else in the row) is background. Search results opt out of this split — see
 // `resolveCtxEntry`.
-const CTX_ENTRY_ZONE_SELECTOR = '.file-icon-wrap, .grid-thumb, .file-name, .grid-name'
+// The tree view's directory row has its own class names (`ftdr-dir-icon`,
+// `ftdr-dir-name`) — without them here, right-clicking a folder in tree mode
+// fell through to the empty-area menu and no entry action (解压 included) was
+// reachable there at all.
+const CTX_ENTRY_ZONE_SELECTOR = '.file-icon-wrap, .grid-thumb, .file-name, .grid-name, .ftdr-dir-icon, .ftdr-dir-name'
 
 /** The row/tile under `el`, or null when `el` is not in the entry's hit zone. */
 function resolveCtxEntry(el) {
@@ -2845,9 +2875,10 @@ function handleCtxMenu(e) {
     // (archive, download-tree, open-terminal, paste/move destination) operate on
     // the resolved directory rather than the link's own unenterable path.
     const hit = entryByPath(path)
+    const flags = archiveFlagsFor(path)
     ctxMenu.entry = { type: action === 'dir' ? 'dir' : 'file', name, path, target: hit?.target }
-    if (hit?.archive) ctxMenu.entry.archive = true
-    if (hit?.virtual) ctxMenu.entry.virtual = true
+    if (flags.archive) ctxMenu.entry.archive = true
+    if (flags.virtual) ctxMenu.entry.virtual = true
     ctxMenu.visible = true
     nextTick(() => clampCtxMenu())
 }

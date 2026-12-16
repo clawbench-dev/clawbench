@@ -3208,3 +3208,49 @@ describe('multi-select excludes archive entries', () => {
     expect(wrapper.vm.clipboard.entries[0].path).toBe('test.ts')
   })
 })
+
+describe('FileManagerContent — archive row right-click', () => {
+  // The extract entry is gated on `ctxMenu.entry.archive`, which the menu
+  // reads from the display row. `browseToDisplay` used to drop that flag (the
+  // backend sends it, the projection did not carry it), so the menu item was
+  // never rendered for a real right-click even though the handler existed.
+  it('offers 解压 when right-clicking an archive row', async () => {
+    const wrapper = mountContent({
+      entries: [
+        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
+      ],
+    })
+    const archiveRow = wrapper.find('.file-item.dir-item .file-name')
+    await archiveRow.trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.vm.ctxMenu.visible).toBe(true)
+    expect(wrapper.vm.ctxMenu.entry.archive).toBe(true)
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(true)
+  })
+
+  it('does not offer 解压 for a plain directory row', async () => {
+    const wrapper = mountContent({
+      entries: [{ name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0 }],
+    })
+    await wrapper.find('.file-item.dir-item .file-name').trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(false)
+  })
+
+  it('keeps the virtual flag so archive entries hide mutating actions', async () => {
+    const wrapper = mountContent({
+      currentDir: 'bundle.zip',
+      entries: [{ name: 'readme.md', type: 'file', virtual: true, modified: '2025-01-01T00:00:00Z', size: 10 }],
+    })
+    await wrapper.find('.file-item:not(.dir-item) .file-name').trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.vm.ctxMenu.entry.virtual).toBe(true)
+    const labels = wrapper.findAll('.context-menu-item').map(i => i.text()).join('|')
+    expect(labels).not.toContain('重命名')
+    expect(labels).not.toContain('删除')
+  })
+})
