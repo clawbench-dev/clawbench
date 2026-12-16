@@ -1768,6 +1768,57 @@ describe('useAutoSpeech — speakQueued 不看自动朗读开关', () => {
   })
 })
 
+// ── 「输出过程中朗读」的空档里按钮不能熄灭 ────────────────────────────────
+//
+// 朗读是按句排队的：上一句念完、下一句还没合成好，中间有一段安静；模型在思考或
+// 调工具时更是整段没有文字。这些空档里播放器是闲的，但这条回复仍在被朗读 ——
+// 只按「正在出声」点亮按钮，高亮会在空档里熄灭，用户看到就以为朗读被关掉了。
+describe('useAutoSpeech — 边输出边读的空档里按钮保持高亮', () => {
+  it('段落之间的空档里 isActive 仍为真', () => {
+    const api = useAutoSpeech()
+    api.stopAudio()
+    expect(api.isActive('5001')).toBe(false)
+
+    api.markStreamingRead('5001')
+
+    expect(api.isActive('5001'), '空档里播放器是闲的，但这条回复仍在被朗读').toBe(true)
+    expect(api.isActive(5001), '数字与字符串 id 指向同一份记录').toBe(true)
+    expect(api.isActive('5002'), '别的消息不受影响').toBe(false)
+  })
+
+  it('读完 / 这一轮结束时取消高亮', () => {
+    const api = useAutoSpeech()
+    api.stopAudio()
+    api.markStreamingRead('5003')
+    api.clearStreamingRead('5003')
+    expect(api.isActive('5003')).toBe(false)
+
+    api.markStreamingRead('5004')
+    api.markStreamingRead('5005')
+    api.clearStreamingRead()
+    expect(api.isActive('5004')).toBe(false)
+    expect(api.isActive('5005')).toBe(false)
+  })
+
+  it('用户按停之后不再是「在读」', () => {
+    const api = useAutoSpeech()
+    api.stopAudio()
+    api.markStreamingRead('5006')
+    api.muteStreamSpeech('5006')
+    expect(api.isActive('5006'), '停了就不该继续亮着').toBe(false)
+
+    api.stopAudio()
+    api.clearStreamSpeechMute()
+  })
+
+  it('停止朗读会清掉所有高亮', () => {
+    const api = useAutoSpeech()
+    api.markStreamingRead('5007')
+    api.stopAudio()
+    expect(api.isActive('5007')).toBe(false)
+  })
+})
+
 // ── 「输出过程中朗读」：下一段提前合成，段与段之间不再空等一次合成 ────────────
 //
 // 段落是排队来的：上一段在念的时候下一段的文字已经到了。此前要等上一段念完

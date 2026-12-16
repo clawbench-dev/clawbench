@@ -344,6 +344,31 @@ describe('ChatMessageItem', () => {
     expect(wrapper.find('.chat-speak-btn').exists()).toBe(false)
   })
 
+  it('keeps the read-aloud button lit through the silent gap between segments', () => {
+    // 朗读按句排队：上一句念完、下一句还没来，中间有一段安静（模型在思考/调工具
+    // 时更长）。这期间播放器是闲的，但这条回复仍在被朗读 —— 按钮必须还是「在读」
+    // 的样子，否则高亮熄灭，用户会以为朗读被关掉了。
+    const wrapper = createWrapper(
+      { msg: { id: 'sp-gap', role: 'assistant', content: 'partial', blocks: [{ type: 'text', text: 'partial' }], streaming: true } },
+      {
+        autoSpeech: {
+          // 播放器闲着：既不在出声，也不在合成。
+          isActive: (id: string) => id === 'sp-gap',
+          isGeneratingText: () => false,
+          isPlayingAudio: () => false,
+          playAudio: vi.fn(),
+          stopAudio: vi.fn(),
+          speakText: vi.fn(),
+          getSummary: () => null,
+          getPhaseLabel: () => '',
+        },
+      },
+    )
+    const btn = wrapper.find('.chat-speak-btn')
+    expect(btn.classes(), '空档里也要高亮').toContain('active')
+    expect(btn.attributes('title'), '标签不能说成「朗读」—— 点它仍然是停下').toBe('正在朗读')
+  })
+
   it('hands a streaming read-aloud click to the timing controller', async () => {
     // 点的是输出中的回复：气泡不能自己决定怎么读，要交给面板按朗读时机分流。
     const toggleWhileStreaming = vi.fn()

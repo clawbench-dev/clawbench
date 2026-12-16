@@ -288,6 +288,12 @@
             <template v-else-if="autoSpeech.isPlayingAudio(msg.id)">
               <Pause :size="14" />
             </template>
+            <!-- 边输出边读的空档：这一句念完了、下一句还没来（模型在思考/调工具）。
+                 按钮仍然是「停下」控件，所以照旧是暂停符号 + 高亮，不能退回成「朗读」，
+                 否则用户会以为朗读被关掉了。 -->
+            <template v-else-if="autoSpeech.isActive(msg.id)">
+              <Pause :size="14" />
+            </template>
             <!-- 已排上「输出完毕后朗读」，等这轮结束（再点一下取消） -->
             <template v-else-if="speechPending">
               <AlarmClock :size="14" />
@@ -764,6 +770,9 @@ const speakBtnLabel = computed(() => {
     return phase ? t('chat.speech.' + phase) : t('chat.message.readAloud')
   }
   if (speechPending.value) return t('chat.speech.afterPending')
+  // 边输出边读的空档（段落之间、模型思考/调工具）：没有声音在响，但这条回复仍在
+  // 被朗读，点它仍然是「停下」—— 标签不能说成「朗读」。
+  if (autoSpeech.isActive(id)) return t('chat.message.speaking')
   return t('chat.message.readAloud')
 })
 

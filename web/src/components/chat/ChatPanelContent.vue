@@ -1513,6 +1513,9 @@ function handleStreamContent(delta, messageId) {
   // 这条回复已交给新模式处理：即使它整篇都是代码（一段都没念），`done` 时也不
   // 该回落到老模式把整篇重读一遍 —— 那会把用户明确选择跳过的内容念出来。
   streamSpokenIds.add(id)
+  // 边输出边读的状态从现在起就成立（按钮据此保持高亮）：即使这一段还在攒句子、
+  // 一个字都没送出去，用户点了朗读就该看到它是「在读」而不是「没点过」。
+  autoSpeech.markStreamingRead(id)
   for (const part of seg.feed(delta)) speakStreamSegment(id, part)
 }
 
@@ -1557,11 +1560,15 @@ function finishStreamSpeech() {
     for (const tail of seg.flush()) speakStreamSegment(id, tail)
   }
   streamSpeech.clear()
+  // 这一轮写完了：「边输出边读」到此结束（尾巴已交出去，接下来是普通的播放状态）。
+  autoSpeech.clearStreamingRead()
 }
 
 /** 回复被重置（重试）：丢掉已攒的半段，别把两次尝试接起来念。 */
 function resetStreamSpeech() {
   streamSpeech.clear()
+  // 「边输出边读」的高亮跟着分段器一起作废：没有分段器了，也就没有在读。
+  autoSpeech.clearStreamingRead()
 }
 
 /** 这条回复是否已排上「输出完毕后朗读」（按钮据此显示待读图标）。 */
@@ -1589,6 +1596,8 @@ function toggleStreamingSpeech(id) {
     autoSpeech.clearStreamSpeechMute(key)
     manualStreamIds.add(key)
     streamSpokenIds.add(key)
+    // 点了朗读就开始「边输出边读」：按钮保持高亮，直到这轮结束或用户按停。
+    autoSpeech.markStreamingRead(key)
     const seg = new StreamSpeechSegmenter()
     streamSpeech.set(key, seg)
     // 已经把输出的部分喂进去：点击那一刻之前的文字也要念。

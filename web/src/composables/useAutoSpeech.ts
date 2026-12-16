@@ -189,6 +189,16 @@ function prefetchNext() {
  */
 const mutedStreamIds = new Set<string>()
 
+/**
+ * 「输出过程中朗读」正在读的消息 id（模块作用域，与其它朗读状态一致）。
+ *
+ * 朗读是按句排队来的：上一段念完、下一段还没合成好，中间有一段安静；模型在思考
+ * 或调工具时更是整段没有文字。这些空档里播放器是闲的，但这条回复仍然在「边输出
+ * 边读」——按钮必须一直亮着。只按「正在出声」点亮按钮，用户看到高亮消失就会以为
+ * 朗读被关掉了（实际上它只是还没轮到下一句）。
+ */
+const streamingReadIds = ref<Set<string>>(new Set())
+
 // --- Native (Android system speech engine) playback state ---
 
 /**
@@ -577,6 +587,42 @@ export function useAutoSpeech() {
   }
 
   /**
+   * 标记这条回复进入「边输出边读」（按钮据此保持高亮）。
+   *
+   * 与「正在出声」是两件事：段落之间、模型思考/调工具的空档里播放器是闲的，但这条
+   * 回复仍然在边输出边读。只按播放器状态点亮按钮，那些空档里高亮会熄灭，看起来像
+   * 朗读被关掉了。
+   */
+  function markStreamingRead(id: string | number) {
+    const key = String(id)
+    if (!key || streamingReadIds.value.has(key)) return
+    const next = new Set(streamingReadIds.value)
+    next.add(key)
+    streamingReadIds.value = next
+  }
+
+  /** 这条回复是否仍处于「边输出边读」（含段落之间的安静空档）。 */
+  function isStreamingRead(id: string | number): boolean {
+    const key = String(id)
+    if (!key) return false
+    return streamingReadIds.value.has(key) && !mutedStreamIds.has(key)
+  }
+
+  /** 这条回复读完了 / 这一轮结束：取消「边输出边读」标记。 */
+  function clearStreamingRead(id?: string | number) {
+    if (id == null) {
+      if (streamingReadIds.value.size === 0) return
+      streamingReadIds.value = new Set()
+      return
+    }
+    const key = String(id)
+    if (!streamingReadIds.value.has(key)) return
+    const next = new Set(streamingReadIds.value)
+    next.delete(key)
+    streamingReadIds.value = next
+  }
+
+  /**
    * 新的一轮开始 / 用户重新开启朗读：解除静音。
    * 传 id 时只解除这一条 —— 用户对某条正在输出的回复再点一次朗读按钮，
    * 就是要重新念它，不能还留着上一轮的静音。
@@ -597,6 +643,8 @@ export function useAutoSpeech() {
   function stopAudio(releaseScreenLock = true) {
     autoQueue = []
     prefetchedAudio.clear()
+    // 停止是用户的明确动作：整条回复的「边输出边读」也就此结束。
+    streamingReadIds.value = new Set()
     stopPlayback(releaseScreenLock)
   }
 
@@ -1069,7 +1117,10 @@ export function useAutoSpeech() {
   }
 
   function isActive(id: string | number): boolean {
-    return sameMessageId(activeId.value, id) && state.value !== 'idle'
+    if (sameMessageId(activeId.value, id) && state.value !== 'idle') return true
+    // 边输出边读的「在念」不止是正在出声：段落之间的空隙、模型思考/调工具那几秒
+    // 播放器是空的，但这条回复仍在被朗读 —— 高亮不能跟着播放器一起熄灭。
+    return isStreamingRead(id)
   }
 
   function getSummary(id: string | number): string {
@@ -1142,6 +1193,9 @@ export function useAutoSpeech() {
     getPhaseLabel,
     isGeneratingText,
     isPlayingAudio,
+    markStreamingRead,
+    isStreamingRead,
+    clearStreamingRead,
     muteStreamSpeech,
     isStreamSpeechMuted,
     clearStreamSpeechMute,
