@@ -185,7 +185,7 @@ describe('call sites cannot override the width', () => {
     // The custom (non-shell) popups used to hard-code 320/380/420; they now use
     // the narrow token. This catches a new one being added.
     const shells =
-      /\.(?:modal-dialog|bs-panel|dlg-box|ug-panel|up-panel|welcome-panel|install-box|settings-restart-dialog)[\w-]*\s*\{([^}]*)\}/g
+      /\.(?:modal-dialog|bs-panel|dlg-box|ug-panel|up-panel|welcome-panel|install-box)[\w-]*\s*\{([^}]*)\}/g
     const offenders: string[] = []
     for (const file of allVueFiles) {
       for (const rule of styleBlocks(file).matchAll(shells)) {

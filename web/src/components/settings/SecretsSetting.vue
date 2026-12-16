@@ -151,18 +151,6 @@
         </button>
       </template>
     </ModalDialog>
-
-    <ModalDialog :open="deleteOpen" :title="t('settings.secrets.deleteTitle')" @close="closeDelete">
-      <div class="secrets-modal">
-        <p class="delete-copy">{{ t('settings.secrets.deleteConfirm', { name: deleteTarget }) }}</p>
-      </div>
-      <template #footer>
-        <button class="fbtn" type="button" :disabled="deleting" @click="closeDelete">{{ t('settings.secrets.cancel') }}</button>
-        <button class="fbtn fbtn-danger" type="button" :disabled="deleting" data-secrets-confirm-delete @click="confirmDelete">
-          {{ t('settings.secrets.delete') }}
-        </button>
-      </template>
-    </ModalDialog>
   </div>
 </template>
 
@@ -173,6 +161,7 @@ import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, Trash2 }
 import SettingsCard from './SettingsCard.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useToast } from '@/composables/useToast'
+import { useDialog } from '@/composables/useDialog'
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 
@@ -197,6 +186,7 @@ const RESERVED_NAMES = new Set([
 
 const { t } = useI18n()
 const toast = useToast()
+const dialog = useDialog()
 
 const secrets = ref<SecretMeta[]>([])
 const loading = ref(false)
@@ -210,8 +200,6 @@ const errors = reactive({ name: '', value: '' })
 const showValue = ref(false)
 const saving = ref(false)
 
-const deleteOpen = ref(false)
-const deleteTarget = ref('')
 const deleting = ref(false)
 
 function errText(err: unknown): string {
@@ -349,24 +337,25 @@ async function saveEditor() {
   }
 }
 
-function openDelete(name: string) {
-  deleteTarget.value = name
-  deleteOpen.value = true
-}
-
-function closeDelete() {
+/**
+ * Deleting a credential is a plain yes/no question, so it asks through the
+ * shared confirm dialog. It used to open a ModalDialog of its own — the same
+ * question in the bigger card shell, with its own footer buttons.
+ */
+async function openDelete(name: string) {
   if (deleting.value) return
-  deleteOpen.value = false
-}
-
-async function confirmDelete() {
-  if (deleting.value) return
+  const ok = await dialog.confirm(t('settings.secrets.deleteConfirm', { name }), {
+    title: t('settings.secrets.deleteTitle'),
+    confirmText: t('settings.secrets.delete'),
+    cancelText: t('settings.secrets.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
   deleting.value = true
   try {
-    await apiDelete(`/api/secrets/${encodeURIComponent(deleteTarget.value)}`)
-    deleteOpen.value = false
+    await apiDelete(`/api/secrets/${encodeURIComponent(name)}`)
     await load()
-    toast.show(t('settings.secrets.deleted', { name: deleteTarget.value }))
+    toast.show(t('settings.secrets.deleted', { name }))
   } catch (err) {
     appLog.w('secrets: delete failed', err)
     toast.show(t('settings.secrets.deleteFailed', { error: errText(err) }), { type: 'error', duration: 4000 })
@@ -605,11 +594,5 @@ onMounted(() => {
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: calc(0.5 * var(--dp));
-}
-.delete-copy {
-  margin: 0;
-  font-size: var(--font-size-md);
-  color: var(--text-secondary);
-  line-height: var(--line-height-normal);
 }
 </style>

@@ -159,6 +159,9 @@ function handleOverlayClick() {
 function handleKeyEnter() {
   // Prompt type: let the input handle Enter itself
   if (dlg.state.value.type === 'prompt') return
+  // Caller opted out (the terminal's destructive-command guard: the Enter that
+  // opened this dialog must not double as the confirmation to run it).
+  if (!dlg.state.value.confirmOnEnter) return
   // Confirm/alert: Enter triggers confirm
   handleConfirm()
 }

@@ -3654,7 +3654,6 @@ export default {
       dirty: '{count} 个未提交修改',
       stashSwitch: '暂存并切换',
       forceSwitch: '强制切换（丢弃更改）',
-      forceSwitchConfirm: '这将丢弃所有未提交的更改，确定继续？',
       worktrees: '工作树',
       noWorktrees: '无工作树',
       noWorktreesDesc: '还没有额外的工作树，可以在多个分支上同时开发。',

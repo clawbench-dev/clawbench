@@ -59,41 +59,22 @@
         />
       </div>
     </div>
-
-    <!-- Dirty worktree modal -->
-    <Teleport to="body">
-      <div v-if="showDirtyModal" class="modal-overlay" @click.self="showDirtyModal = false">
-        <div class="modal-dialog">
-          <div class="modal-title">
-            <span class="modal-title-icon"><GitBranchIcon :size="16" /></span>
-            <span>{{ t('git.manage.switchBranch') }}</span>
-          </div>
-          <p class="modal-msg">{{ t('git.manage.dirty', { count: dirtyCount }) }}</p>
-          <div class="modal-actions">
-            <button class="modal-btn fbtn fbtn-primary" @click="doDirtyCheckout('stash')">{{ t('git.manage.stashSwitch') }}</button>
-            <button class="modal-btn fbtn fbtn-danger" @click="doDirtyCheckout('force')">{{ t('git.manage.forceSwitch') }}</button>
-            <button class="modal-btn fbtn" @click="showDirtyModal = false">{{ t('common.cancel') }}</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, inject, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, inject, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { GitBranch as GitBranchIcon, FolderTree, Tag } from 'lucide-vue-next'
 import { store } from '@/stores/app.ts'
 import { apiGet, apiPost, apiDelete } from '@/utils/api'
 import { useDialog } from '@/composables/useDialog.ts'
+import { useDirtyCheckoutConfirm, type DirtyCheckoutMode } from '@/composables/useDirtyCheckoutConfirm'
 import { refreshCurrentFile } from '@/composables/useFileRefresh.ts'
-import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import GitWorktreeList from './GitWorktreeList.vue'
 import GitBranchList from './GitBranchList.vue'
 import GitTagList from './GitTagList.vue'
 import { layoutEpoch, readPanelState, writePanelState } from '@/utils/panelState'
-import '@/assets/modal-footer-btn.css'
 
 const { t } = useI18n()
 const dialog = useDialog()
@@ -144,31 +125,9 @@ const tagsError = ref(false)
 
 const checkoutInProgress = ref(false)
 
-// Dirty checkout modal state
-const showDirtyModal = ref(false)
 const pendingRef = ref('')
-const dirtyCount = ref(0)
 const pendingReload = ref<(() => Promise<void>) | null>(null)
-let unregisterDirtyBack: (() => void) | null = null
-
-// Register back handler when dirty modal opens
-watch(showDirtyModal, (v) => {
-  if (v) {
-    unregisterDirtyBack = registerBackHandler({
-      id: 'git-dirty-modal',
-      canGoBack: () => showDirtyModal.value,
-      goBack: () => { showDirtyModal.value = false },
-      priority: PRIORITY_OVERLAY,
-    })
-  } else if (unregisterDirtyBack) {
-    unregisterDirtyBack()
-    unregisterDirtyBack = null
-  }
-})
-
-onBeforeUnmount(() => {
-  if (unregisterDirtyBack) { unregisterDirtyBack(); unregisterDirtyBack = null }
-})
+const { askDirtyCheckout } = useDirtyCheckoutConfirm()
 
 const activeTab = ref<'worktrees' | 'branches' | 'tags'>('branches')
 
@@ -302,15 +261,20 @@ async function onSwitchWorktree(wt: GitWorktree) {
   }
 }
 
-function showDirtyCheckoutModal(name: string, count: number, reload: () => Promise<void>) {
+function askDirtyCheckoutThenCheckout(name: string, count: number, reload: () => Promise<void>) {
   pendingRef.value = name
-  dirtyCount.value = count
   pendingReload.value = reload
-  showDirtyModal.value = true
+  // Ask through the shared confirm dialog (see useDirtyCheckoutConfirm for the
+  // mapping: confirm = stash & switch, extra = force, cancel = do nothing).
+  void askDirtyCheckout(count).then((mode) => {
+    if (mode) return doDirtyCheckout(mode)
+    // Cancelled: drop the pending target so the next attempt starts clean.
+    pendingRef.value = ''
+    pendingReload.value = null
+  })
 }
 
-async function doDirtyCheckout(mode: 'stash' | 'force') {
-  showDirtyModal.value = false
+async function doDirtyCheckout(mode: DirtyCheckoutMode) {
   checkoutInProgress.value = true
   try {
     await apiPost(gitUrl('/api/git/checkout'), {
@@ -340,7 +304,7 @@ async function onSwitchBranch(branch: GitBranchItem) {
       await Promise.all([loadBranches(), loadWorktrees()])
     } else if (result.error === 'dirty_worktree') {
       checkoutInProgress.value = false
-      showDirtyCheckoutModal(branch.name, result.untrackedCount || 0, async () => { await Promise.all([loadBranches(), loadWorktrees()]) })
+      askDirtyCheckoutThenCheckout(branch.name, result.untrackedCount || 0, async () => { await Promise.all([loadBranches(), loadWorktrees()]) })
     } else if (result.error) {
       const errorMessages: Record<string, string> = {
         checkout_conflict: t('git.manage.checkoutConflict'),
@@ -370,7 +334,7 @@ async function onSwitchTag(tag: GitTag) {
       await Promise.all([loadBranches(), loadWorktrees(), loadTags()])
     } else if (result.error === 'dirty_worktree') {
       checkoutInProgress.value = false
-      showDirtyCheckoutModal(tag.name, result.untrackedCount || 0, async () => { await Promise.all([loadBranches(), loadWorktrees(), loadTags()]) })
+      askDirtyCheckoutThenCheckout(tag.name, result.untrackedCount || 0, async () => { await Promise.all([loadBranches(), loadWorktrees(), loadTags()]) })
     } else if (result.error) {
       const errorMessages: Record<string, string> = {
         checkout_conflict: t('git.manage.checkoutConflict'),
@@ -477,18 +441,13 @@ async function onDeleteTag(tag: GitTag) {
 
 defineExpose({
   activeTab,
-  showDirtyModal,
-  dirtyCount,
   checkoutInProgress,
   worktrees,
   branches,
   tags,
   doDirtyCheckout,
   _setActiveTab(val: 'branches' | 'worktrees' | 'tags') { activeTab.value = val },
-  _setShowDirtyModal(val: boolean) { showDirtyModal.value = val },
-  _setDirtyCount(val: number) { dirtyCount.value = val },
   _getActiveTab() { return activeTab.value },
-  _getShowDirtyModal() { return showDirtyModal.value },
 })
 </script>
 
@@ -565,67 +524,4 @@ defineExpose({
   flex-direction: column;
 }
 
-/* ─── Dirty worktree modal ────────────────────────────────────────── */
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
-}
-
-.modal-dialog {
-  background: var(--bg-primary, #fff);
-  border-radius: var(--radius-lg);
-  padding: var(--space-8);
-  width: min(calc(320 * var(--dp)), 85vw);
-  box-shadow: 0 calc(8 * var(--dp)) calc(32 * var(--dp)) rgba(0, 0, 0, 0.2);
-}
-
-.modal-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-  margin-bottom: var(--space-4);
-}
-
-.modal-title-icon {
-  flex-shrink: 0;
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border-radius: var(--radius-sm);
-  color: var(--accent-color, #0066cc);
-  background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.modal-msg {
-  font-size: var(--font-size-md);
-  color: var(--text-secondary, #666);
-  margin: 0 0 var(--space-7);
-  line-height: var(--line-height-normal);
-  white-space: pre-line;
-  overflow-wrap: break-word;
-  max-height: 40vh;
-  overflow-y: auto;
-}
-
-.modal-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-/* Layout only — visuals come from the shared .fbtn pills. */
-.modal-btn {
-  width: 100%;
-}
 </style>

@@ -3643,7 +3643,6 @@ export default {
       dirty: '{count} uncommitted',
       stashSwitch: 'Stash & Switch',
       forceSwitch: 'Force Switch (discard changes)',
-      forceSwitchConfirm: 'This will discard all uncommitted changes. Are you sure?',
       worktrees: 'Worktrees',
       noWorktrees: 'No worktrees',
       noWorktreesDesc: 'No extra worktrees yet — they let you work on several branches at once.',

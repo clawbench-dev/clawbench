@@ -59,6 +59,7 @@ function setDialogState(overrides: Partial<{
   extraText: string
   extraPrimedText: string
   onExtraAction: (() => void) | null
+  confirmOnEnter: boolean
   resolve: ((v: string | boolean | null) => void) | null
 }> = {}) {
   const { state } = useDialog()
@@ -80,6 +81,7 @@ function setDialogState(overrides: Partial<{
     singleLine: false,
     enterInsertsNewline: false,
     hint: '',
+    confirmOnEnter: true,
     resolve: vi.fn(),
     ...overrides,
   }
@@ -488,6 +490,24 @@ describe('DialogOverlay', () => {
     await nextTick()
 
     expect(resolveFn).toHaveBeenCalledWith(false)
+  })
+
+  it('confirmOnEnter: false keeps Enter from confirming (destructive-command guard)', async () => {
+    const resolveFn = vi.fn()
+    setDialogState({ type: 'confirm', message: 'rm -rf /', dangerous: true, confirmOnEnter: false, resolve: resolveFn })
+
+    wrapper = mountDialog()
+    await nextTick()
+
+    const overlay = $('.dlg-overlay')!
+    overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await nextTick()
+
+    expect(resolveFn).not.toHaveBeenCalled()
+    // The button still works — only the keystroke shortcut is off.
+    $('.dlg-ok')!.click()
+    await nextTick()
+    expect(resolveFn).toHaveBeenCalledWith(true)
   })
 
   it('Enter key on overlay triggers confirm for confirm dialog', async () => {

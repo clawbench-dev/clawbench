@@ -40,6 +40,12 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: toastShow }),
 }))
 
+// Deleting a credential asks through the shared confirm dialog.
+const dialogConfirm = vi.fn()
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: (...args: unknown[]) => dialogConfirm(...args) }),
+}))
+
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
 const ModalDialogStub = {
@@ -72,6 +78,8 @@ describe('SecretsSetting', () => {
     apiPut.mockClear()
     apiDelete.mockClear()
     toastShow.mockClear()
+    dialogConfirm.mockReset()
+    dialogConfirm.mockResolvedValue(true)
   })
 
   it('lists credential metadata without any value field', async () => {
@@ -164,16 +172,33 @@ describe('SecretsSetting', () => {
     })
   })
 
-  it('asks for confirmation before deleting and reloads afterwards', async () => {
+  it('asks for confirmation through the shared dialog before deleting', async () => {
     const wrapper = mountSetting()
     await flushPromises()
     await wrapper.findAll('[data-secret-delete]')[0].trigger('click')
-    expect(wrapper.find('.modal-title').text()).toBe('Delete credential')
-    expect(wrapper.text()).toContain('OPENAI_API_KEY')
-    expect(apiDelete).not.toHaveBeenCalled()
-    await wrapper.find('[data-secrets-confirm-delete]').trigger('click')
     await flushPromises()
+
+    expect(dialogConfirm).toHaveBeenCalledTimes(1)
+    const [message, opts] = dialogConfirm.mock.calls[0]
+    expect(message).toContain('OPENAI_API_KEY')
+    expect(opts).toEqual(expect.objectContaining({
+      title: 'Delete credential',
+      confirmText: 'Delete',
+      dangerous: true,
+    }))
     expect(apiDelete).toHaveBeenCalledWith('/api/secrets/OPENAI_API_KEY')
     expect(wrapper.findAll('.secret-row')).toHaveLength(1)
+  })
+
+  it('keeps the credential when the confirmation is declined', async () => {
+    dialogConfirm.mockResolvedValue(false)
+    const wrapper = mountSetting()
+    await flushPromises()
+    await wrapper.findAll('[data-secret-delete]')[0].trigger('click')
+    await flushPromises()
+
+    expect(dialogConfirm).toHaveBeenCalledTimes(1)
+    expect(apiDelete).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.secret-row')).toHaveLength(2)
   })
 })

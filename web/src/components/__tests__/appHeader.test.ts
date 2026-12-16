@@ -1602,8 +1602,8 @@ describe('AppHeader', () => {
     await (wrapper.vm as any).selectBranch({ name: 'nonexistent' })
 
     expect(fetchMock).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({ method: 'POST' }))
-    // Should not show dirty modal for non-dirty errors
-    expect(wrapper.vm.dirtyModalOpen).toBe(false)
+    // Non-dirty errors never raise the dirty-worktree question.
+    expect(dialogConfirmFn).toHaveBeenCalledTimes(1)
 
     vi.unstubAllGlobals()
   })
@@ -1615,36 +1615,47 @@ describe('AppHeader', () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('Network error'))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountAndTrack()
+    // Mount itself loads the branch badge; only a successful checkout reloads it.
+    const loadsBefore = loadGitBranchFn.mock.calls.length
 
     await (wrapper.vm as any).selectBranch({ name: 'feature' })
 
-    // Should not throw, should handle gracefully
-    expect(wrapper.vm.dirtyModalOpen).toBe(false)
+    // Should not throw, should handle gracefully — and the branch never changed.
+    expect(loadGitBranchFn.mock.calls.length).toBe(loadsBefore)
 
     vi.unstubAllGlobals()
   })
 
-  it('selectBranch warns about dirty worktree immediately, before the confirm step', async () => {
+  it('selectBranch asks about a dirty worktree through the shared confirm dialog', async () => {
     mockState.gitBranch = 'main'
     mockState.gitDirty = true
     mockState.gitWorkingTreeChangeCount = 5
     const wrapper = mountAndTrack()
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
+    // The user picks the extra (force) action, which is the only way the
+    // checkout proceeds without the plain confirm.
+    dialogConfirmFn.mockImplementationOnce((_msg: string, opts: any) => {
+      opts?.onExtraAction?.()
+      return Promise.resolve(null)
+    })
 
     await (wrapper.vm as any).selectBranch({ name: 'dev' })
 
-    expect(dialogConfirmFn).not.toHaveBeenCalled()
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(wrapper.vm.dirtyModalOpen).toBe(true)
-    expect(wrapper.vm.dirtyBranch).toBe('dev')
-    expect(wrapper.vm.dirtyCount).toBe(5)
+    expect(dialogConfirmFn).toHaveBeenCalledTimes(1)
+    const [message, opts] = dialogConfirmFn.mock.calls[0]
+    expect(message).toBe('git.manage.dirty')
+    expect(opts).toEqual(expect.objectContaining({ confirmText: 'git.manage.stashSwitch' }))
+    expect(opts.extraText).toBe('git.manage.forceSwitch')
+    expect(fetchMock).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({ body: expect.stringContaining('"force":true') }))
 
     vi.unstubAllGlobals()
   })
 
-  it('selectBranch shows dirty modal instead of jumping to history on dirty_worktree', async () => {
+  it('selectBranch asks instead of jumping to history when the server reports dirty_worktree', async () => {
     mockState.gitBranch = 'main'
+    dialogConfirmFn.mockResolvedValueOnce(true) // the ordinary "switch branch?" confirm
+    dialogConfirmFn.mockResolvedValueOnce(false) // the dirty-worktree question: cancel
     const wrapper = mountAndTrack()
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ success: false, error: 'dirty_worktree', untrackedCount: 2 }) })
     vi.stubGlobal('fetch', fetchMock)
@@ -1652,88 +1663,45 @@ describe('AppHeader', () => {
     await (wrapper.vm as any).selectBranch({ name: 'dev' })
 
     expect(fetchMock).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({ method: 'POST' }))
-    expect(wrapper.vm.dirtyModalOpen).toBe(true)
-    expect(wrapper.vm.dirtyCount).toBe(2)
+    // The dirty question is the second confirm, and it names the change count.
+    expect(dialogConfirmFn).toHaveBeenCalledTimes(2)
+    expect(dialogConfirmFn.mock.calls[1][0]).toBe('git.manage.dirty')
     expect(setPendingManageNavigationFn).not.toHaveBeenCalled()
 
     vi.unstubAllGlobals()
   })
 
-  it('doDirtyCheckout performs a stash checkout and refreshes', async () => {
+  it('stashing a dirty worktree switches the branch and refreshes', async () => {
     mockState.gitBranch = 'main'
     mockState.gitDirty = true
+    dialogConfirmFn.mockResolvedValueOnce(true) // confirm = stash & switch
     const wrapper = mountAndTrack()
-    wrapper.vm.dirtyBranch = 'dev'
-    wrapper.vm.dirtyModalOpen = true
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ success: true }) })
     vi.stubGlobal('fetch', fetchMock)
 
-    await (wrapper.vm as any).doDirtyCheckout('stash')
+    await (wrapper.vm as any).selectBranch({ name: 'dev' })
 
     expect(fetchMock).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({ body: expect.stringContaining('"stash":true') }))
     expect(loadGitBranchFn).toHaveBeenCalled()
-    expect(wrapper.vm.dirtyModalOpen).toBe(false)
-    expect(wrapper.vm.dirtyBranch).toBe('')
 
     vi.unstubAllGlobals()
   })
 
-  it('doDirtyCheckout performs a force checkout and refreshes', async () => {
+  it('cancelling the dirty-worktree question leaves the branch alone', async () => {
     mockState.gitBranch = 'main'
     mockState.gitDirty = true
+    dialogConfirmFn.mockResolvedValueOnce(false)
     const wrapper = mountAndTrack()
-    wrapper.vm.dirtyBranch = 'feature'
-    wrapper.vm.dirtyModalOpen = true
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ success: true }) })
+    const loadsBefore = loadGitBranchFn.mock.calls.length
+    const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
 
-    await (wrapper.vm as any).doDirtyCheckout('force')
+    await (wrapper.vm as any).selectBranch({ name: 'dev' })
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({ body: expect.stringContaining('"force":true') }))
-    expect(loadGitBranchFn).toHaveBeenCalled()
-    expect(wrapper.vm.dirtyModalOpen).toBe(false)
-    expect(wrapper.vm.dirtyBranch).toBe('')
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/git/checkout', expect.anything())
+    expect(loadGitBranchFn.mock.calls.length).toBe(loadsBefore)
 
     vi.unstubAllGlobals()
-  })
-
-  it('doDirtyCheckout handles API failure gracefully', async () => {
-    mockState.gitBranch = 'main'
-    mockState.gitDirty = true
-    const wrapper = mountAndTrack()
-    wrapper.vm.dirtyBranch = 'dev'
-    wrapper.vm.dirtyModalOpen = true
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ success: false, error: 'checkout failed' }) })
-    vi.stubGlobal('fetch', fetchMock)
-
-    await (wrapper.vm as any).doDirtyCheckout('stash')
-
-    // Modal should still close even on failure
-    expect(wrapper.vm.dirtyModalOpen).toBe(false)
-    expect(wrapper.vm.dirtyBranch).toBe('')
-
-    vi.unstubAllGlobals()
-  })
-
-  it('dirty worktree modal renders with stash and force buttons', async () => {
-    mockState.gitBranch = 'main'
-    mockState.gitDirty = true
-    mockState.gitWorkingTreeChangeCount = 3
-    const wrapper = mountAndTrack()
-    wrapper.vm.dirtyModalOpen = true
-    wrapper.vm.dirtyBranch = 'dev'
-    wrapper.vm.dirtyCount = 3
-    await wrapper.vm.$nextTick()
-
-    // The modal should be teleported to body
-    const overlay = document.body.querySelector('.ht-dirty-overlay')
-    expect(overlay).toBeTruthy()
-    const stashBtn = overlay?.querySelector('.ht-dirty-stash')
-    const forceBtn = overlay?.querySelector('.ht-dirty-force')
-    expect(stashBtn).toBeTruthy()
-    expect(forceBtn).toBeTruthy()
-
-    wrapper.vm.dirtyModalOpen = false
   })
 
   // ── Navigation dismisses header popups ──

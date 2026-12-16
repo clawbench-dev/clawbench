@@ -3,7 +3,7 @@
  *
  * Used by:
  * - SettingsCategory.vue (renders the UI)
- * - SettingsRestartDialog.vue (translates changed_cold_fields via serverFieldToLabelKey)
+ * - useSettingsNavigation.ts (translates changed_cold_fields via serverFieldToLabelKey)
  *
  * Adding a new setting? Add it here.
  * Both the category page and the restart dialog will pick it up automatically.
@@ -1179,7 +1179,7 @@ export function getServerFieldToLabelKey(): Record<string, string> {
   return map
 }
 
-/** Pre-computed singleton — used by SettingsRestartDialog to translate field paths. */
+/** Pre-computed singleton — used by useSettingsNavigation to translate field paths. */
 export const serverFieldToLabelKey: Record<string, string> = getServerFieldToLabelKey()
 
 /** Check if a category has any panel entries. */

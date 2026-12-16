@@ -50,6 +50,16 @@ interface DialogState {
    * one caller would be wrong everywhere else.
    */
   hint: string
+  /**
+   * Whether Enter confirms the dialog.
+   *
+   * On for every ordinary confirm: Enter is how people dismiss a question they
+   * already answered. Off for the terminal's destructive-command guard, where
+   * the keystroke that opens the dialog (Enter on the shell's input line) must
+   * NOT also be the one that runs `rm -rf`: two taps of the same key would
+   * execute the command the guard exists to stop.
+   */
+  confirmOnEnter: boolean
   resolve: ((v: string | boolean | null) => void) | null
 }
 
@@ -71,6 +81,7 @@ const state = ref<DialogState>({
   singleLine: false,
   enterInsertsNewline: false,
   hint: '',
+  confirmOnEnter: true,
   resolve: null,
 })
 
@@ -89,6 +100,7 @@ function open(type: DialogState['type'], message: string, opts: {
   singleLine?: boolean
   enterInsertsNewline?: boolean
   hint?: string
+  confirmOnEnter?: boolean
 } = {}): Promise<string | boolean | null> {
   return new Promise(resolve => {
     // Resolve the previous dialog as cancelled before replacing it,
@@ -121,6 +133,7 @@ function open(type: DialogState['type'], message: string, opts: {
       singleLine: opts.singleLine ?? false,
       enterInsertsNewline: opts.enterInsertsNewline ?? false,
       hint: opts.hint || '',
+      confirmOnEnter: opts.confirmOnEnter ?? true,
       resolve,
     }
   })
