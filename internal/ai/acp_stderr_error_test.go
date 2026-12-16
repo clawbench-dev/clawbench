@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,11 @@ func TestSpawnLockedStderrExitHelper(t *testing.T) {
 		return
 	}
 	_, _ = os.Stderr.WriteString("\nCodeBuddy Code requires Node.js v18.20.8 or newer.\n")
+	// Let the parent's stderr copier drain the pipe before stdout closes.
+	// Exiting immediately after the write makes the error path race with that
+	// copier on some CI runners (notably macOS), leaving the captured stderr
+	// empty when Initialize fails.
+	time.Sleep(50 * time.Millisecond)
 	os.Exit(1)
 }
 
