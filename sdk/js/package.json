@@ -32,10 +32,13 @@
     "client.js",
     "index.mjs",
     "index.d.ts",
-    "README.md"
+    "README.md",
+    "hosted-apps-dev"
   ],
   "scripts": {
-    "test": "node --test client.test.mjs"
+    "test": "node --test client.test.mjs",
+    "prepack": "node ../../scripts/sync-npm-docs.mjs",
+    "postpack": "node ../../scripts/sync-npm-docs.mjs --clean"
   },
   "keywords": [
     "clawbench",

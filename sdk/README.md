@@ -13,7 +13,7 @@
 > 已发布的 `sdk/go/*` 标签一并删除，`go get` 会直接失败。以前引用过它的代码把
 > `import` 去掉、照文档用 `net/http` 改写即可。
 
-> 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`hosted-apps-dev/docs/`](../hosted-apps-dev/docs/README.md)。这里只讲包本身。
+> 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`hosted-apps-dev/docs/`](../hosted-apps-dev/docs/README.md)，随 npm 包一起发。这里只讲包本身。
 
 SDK **不依赖 ClawBench 本体**：它是纯浏览器脚本 + 类型声明，只描述"应用怎么和平台说话"，可以独立发版。
 

@@ -8,7 +8,18 @@ ClawBench 应用页面用的浏览器 SDK：让应用页面调用平台能力（
 
 那为什么仍然要走 SDK、不直接 `fetch`：平台改一个接口的字段名，经 SDK 调的应用不受影响，
 裸 `fetch` 会静默失效（没报错、就是没数据）；清单的能力白名单判在能力入口上，绕过它就
-等于没有白名单。规矩的完整版本见 `hosted-apps-dev/AGENTS.md`。
+等于没有白名单。规矩的完整版本在包内的 `hosted-apps-dev/AGENTS.md`。
+
+## 包里带着完整的开发文档
+
+**开发一个应用需要的材料都在包里**，不用联网翻仓库：
+
+- `hosted-apps-dev/docs/` — 从建目录、写清单、写后端、写卡片，到打包安装。从 `docs/README.md` 读起
+- `hosted-apps-dev/AGENTS.md` — 写应用之前先读的规约（让 AI 写时一并交给它）
+- `hosted-apps-dev/scaffold/` — 复制走就能跑的最小应用
+- `hosted-apps-dev/todo-app/` — 带后端、页面、卡片、智能体、MCP 的完整样例
+
+路径在 `node_modules/@xulongzhe/clawbench-app-sdk/` 下。
 
 ## 用法
 

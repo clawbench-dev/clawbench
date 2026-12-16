@@ -60,6 +60,10 @@ web/sw-template.js
 # 手册静态站点（node web/docs/build.mjs 的产物，随部署构建，不入库）
 web/landing/docs/
 
+# npm 打包时临时拷进 SDK 包的开发文档与示例（scripts/sync-npm-docs.mjs 的产物，
+# 由 prepack 生成、postpack 删掉）。入库的只有仓库根下那份 hosted-apps-dev/。
+sdk/js/hosted-apps-dev/
+
 # App runtime data
 .ClawBench/
 .clawbench/
