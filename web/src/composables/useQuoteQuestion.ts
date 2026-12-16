@@ -100,6 +100,8 @@ const barPinned = ref(false)  // When pinned, selection loss won't auto-hide the
 const barSource = ref<QuoteBarSource | null>(null)
 /** Source of a showBar still waiting out its delay, so a tagged hide cannot cancel it. */
 let pendingShowSource: QuoteBarSource | null = null
+/** Bumped on every schedule/cancel so a superseded delayed show can never apply. */
+let showGeneration = 0
 const sheetOpen = ref(false)
 /**
  * Identity line the collapsed bar shows above its actions.
@@ -403,7 +405,13 @@ function evaluateSelection() {
   // item is tapped the DOM selection is already gone, so this is the only copy.
   lastSelectionQuote.value = derived
 
-  barSource.value = quoteBarSourceForContainer(container)
+  const nextSource = quoteBarSourceForContainer(container)
+  // A live DOM selection from another surface supersedes a delayed showBar
+  // still waiting out its delay (e.g. a markdown double-click). Leaving that
+  // timer alive would overwrite this newer bar 400ms later with the old quote
+  // and its old source.
+  if (pendingShowSource !== null && pendingShowSource !== nextSource) cancelPendingShow()
+  barSource.value = nextSource
   setQuoteData(derived)
   // Android shows its OWN selection menu (Copy / Select all / our 引用 · 评论),
   // so the in-page floating bar would be a duplicate — and it sits UNDER that
@@ -604,6 +612,7 @@ function armStuckTimer() {
  * exactly the mid-drag bar issue #572 is about.
  */
 function cancelPendingShow() {
+  showGeneration++
   if (showTimer) {
     clearTimeout(showTimer)
     showTimer = null
@@ -1140,10 +1149,12 @@ export function useQuoteQuestion() {
     // Held so a dismissal can cancel it (issue #572): a show queued before the
     // user started dragging would otherwise fire with the button still down.
     if (showTimer) clearTimeout(showTimer)
+    const generation = ++showGeneration
     pendingShowSource = opts.source ?? null
     showTimer = setTimeout(() => {
       showTimer = null
       pendingShowSource = null
+      if (generation !== showGeneration) return
       barSource.value = opts.source ?? null
       if (suppress) {
         // The bar is hidden because the OS draws its own menu, so NOTHING on

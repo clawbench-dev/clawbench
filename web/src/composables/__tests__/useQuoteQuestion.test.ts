@@ -1379,6 +1379,50 @@ describe('useQuoteQuestion', () => {
       wrapper.unmount()
     })
 
+    it('a DOM selection from another surface cancels a pending viewer show', () => {
+      const wrapper = mountWithComposable()
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'code quote', filePath: '/main.go', language: 'go', startLine: 1, endLine: 1 },
+        { delay: 400, source: 'code' },
+      )
+
+      const msg = document.createElement('div')
+      msg.className = 'chat-message'
+      msg.setAttribute('data-msg-key', 'db-8')
+      const body = document.createElement('div')
+      body.className = 'msg-content-wrapper'
+      const text = document.createElement('span')
+      text.textContent = 'chat quote text'
+      body.appendChild(text)
+      msg.appendChild(body)
+      document.body.appendChild(msg)
+
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      // The delayed code show must not overwrite the newer chat selection.
+      vi.advanceTimersByTime(400)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      // The code viewer's own hide cannot close the chat bar either.
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
+      wrapper.unmount()
+    })
+
     // A panel whose content is not one of the built-in preview classes opts in
     // with `data-quotable`; the identity attributes are what make the card
     // labelled and addressable, exactly as for the built-in regions.
