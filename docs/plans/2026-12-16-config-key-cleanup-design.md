@@ -56,8 +56,9 @@ func Clean(raw map[string]any) (changed bool)
 在 `cmd/server/main.go` 的配置加载段之后、`ApplyDefaults` 之前（现在 `MigrateLegacySTT` 那几行的位置），替换成：
 
 ```
-if !rawHasVersion(rawConfigMap, 1) {
-    if cfgmigrate.Clean(rawConfigMap) { 写回 config.yaml（加 config_version: 1） }
+if !cfgmigrate.IsClean(rawConfigMap) {
+    if cfgmigrate.Clean(rawConfigMap) { 写回 config.yaml（带 config_version: 当前版本） }
+    // 再 yaml.Marshal 一遍给类型化解析，读到的就是新名字
 }
 ```
 
@@ -96,7 +97,7 @@ if !rawHasVersion(rawConfigMap, 1) {
 - **已经写进历史的聊天内容**：老消息里仍是旧的 `<ask-question>` 标签、旧的工具事件文案——重写历史消息风险太大，解析端保留旧格式识别。
 - **活着的客户端**：已安装的桌面壳 / Android 壳从服务端加载前端，旧壳配新服务端是一个真实存在的窗口（`internal/version/client_protocol.txt` 那套协议号就是管这个的），旧端点的别名仍要留。
 - **外部工具与外部集成**：第三方 CLI/ACP 后端自己的字段差异（如 CodeBuddy 的 `--mcp-config`）、外部系统发进来的数据（webhook、邮件、分享链接、导出文件）。
-- **降级**：新版本写出的 `config_version: 1` 和清洗后的新键，老版本二进制不认识会静默忽略——也就是「降级会丢设置」。这是选择「只认一种名字」的代价，需默认接受（不支持降级）。
+- **降级**：新版本写出的 `config_version: <当前版本>` 和清洗后的新键，老版本二进制不认识会静默忽略——也就是「降级会丢设置」。这是选择「只认一种名字」的代价，需默认接受（不支持降级）。
 - **不是兼容的默认值兜底**：缺字段时填默认值、零值判断这类属于健壮性，不是旧名兼容，保留。
 
 ## 已拍板的三件事
@@ -139,6 +140,40 @@ if !rawHasVersion(rawConfigMap, 1) {
 ## 验证
 
 - 新包 `internal/cfgmigrate` 的单元测试：每种旧名各一条，覆盖「只有旧名」「新旧都有」「只有新名」「都没有」四种情况。
-- 写一份「升级前 / 升级后」的 config.yaml 对照测试：喂一份塞满旧键的文件，跑清洗，断言产物只有新名且 `config_version: 1`。
+- 写一份「升级前 / 升级后」的 config.yaml 对照测试：喂一份塞满旧键的文件，跑清洗，断言产物只有新名且带当前 `config_version`。
 - 删掉读路径兼容后，现有 `stt_migrate_test.go`、`helper_model_migrate_test.go`、`selfimprove_model_migrate_test.go`、`settings_persist_test.go` 的旧键用例迁到清洗包测试。
 - 变异验证：临时把清洗包某一条规则注释掉，确认对应测试变红。
+
+---
+
+## 版本号策略与硬约束（2026-12-16 追加，防遗忘）
+
+### 策略（以后每次改配置字段名都照这个顺序）
+
+1. **改字段名 / 删字段前**，先在 `internal/cfgmigrate/cfgmigrate.go` 的 `Clean` 里加一条规则：把旧名搬走，或把废弃键删掉。
+2. **把 `ConfigVersion` 加一**，并在它上面的注释里写清这一版洗了什么。
+3. **更新快照**：`GEN_CONFIG_SNAPSHOT=1 go test ./internal/cfgmigrate/ -run TestConfigKeysSnapshot_Generator`（生成器会拒绝「键变了但版本号没升」的情况，绕不过去）。
+4. **同步文档**：`docs/user-guide/configuration.md` 里 `config_version` 那一行的默认值改成新版本号。
+
+### 硬约束：`internal/cfgmigrate/config_keys_test.go` 的 `TestConfigKeysSnapshot`
+
+快照文件 `internal/cfgmigrate/testdata/config_keys.txt`：第一行 `config_version: N`，后面每行一个 `model.Config` 的 yaml 叶子路径（当前 329 个键）。测试同时钉三件事，任何一条不满足就红：
+
+| 触发条件 | 报错 | 说明 |
+|---|---|---|
+| 快照里的版本号 ≠ 代码里的 `ConfigVersion` | 「快照版本号 N 与代码里的 ConfigVersion M 不一致」 | 升了号没更新快照 |
+| 快照的键集合 ≠ 当前 `model.Config` 的键集合 | 「config.yaml 的字段集合与快照不一致」+ 新增/消失的键列表 | **改了字段名或删了字段** —— 逼你回清洗包加规则并升版本号 |
+| `configuration.md` 里写的 `config_version` ≠ `ConfigVersion` | 「文档写的是 N，代码里是 M」 | 升了号忘了改文档 |
+
+生成器 `TestConfigKeysSnapshot_Generator`（平时 skip，只在 `GEN_CONFIG_SNAPSHOT=1` 时跑）额外有一道闸：**有键消失但 `ConfigVersion` 没升时直接失败、不改写快照**，所以删/改字段不能靠重跑生成器绕过版本号（只新增字段不受拦）。
+
+这个测试随 `go test ./...` 一起跑，不需要额外步骤；推送前的 `./scripts/pre-push-checks.sh` 也会跑到它。
+
+### 只加字段时
+
+只新增字段、不动任何旧名字：不会破坏老配置（旧文件里没有这个键，`ApplyDefaults` 会补默认值）。此时直接重跑生成器更新快照即可，**不需要**升 `ConfigVersion`、也不需要加清洗规则（生成器只在「有键消失」时才拦版本号）。主测试会因为快照里缺新键而红，重生成后就绿了。
+
+### 实践口径
+
+凡是动了 `model.Config` 的 yaml 字段（含只加字段），都跑一遍生成器让快照跟上；有键改名或消失时，必须先加清洗规则 + 升版本号 + 改文档默认值，再跑生成器。
+

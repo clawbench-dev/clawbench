@@ -86,6 +86,8 @@ npm test                                # Vitest
 
 **改 HTTP 接口必须同步 `internal/api/openapi.yaml`。** 字段名、参数名、方法**必须从 handler 代码里抄**，禁止凭路由名望文生义。路由唯一来源是 `RegisterRoutes`，`openapi_drift_test.go` 双向校验路径与鉴权（不校验字段名）。
 
+**改 `config.yaml` 的字段名 / 删字段必须走 `internal/cfgmigrate`。** 配置项不再有读路径兼容分支，老用户的老键全靠启动时一次性清洗：先在 `Clean` 里加规则把旧名搬走或删掉，再把 `ConfigVersion` 加一，然后 `GEN_CONFIG_SNAPSHOT=1 go test ./internal/cfgmigrate/ -run TestConfigKeysSnapshot_Generator` 更新 `testdata/config_keys.txt`，最后同步 `docs/user-guide/configuration.md` 里 `config_version` 的值。漏一步 `TestConfigKeysSnapshot` 就会红（它钉着「快照版本 = ConfigVersion = 文档版本」和「键集合没变」三件事），生成器也会拒绝在「有键消失但没升版本号」时改写快照。只新增字段不需要升版本号，重生成快照即可。详见 [`docs/plans/2026-12-16-config-key-cleanup-design.md`](docs/plans/2026-12-16-config-key-cleanup-design.md)。
+
 **`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/智能体/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
 
 **依赖方向由 `internal/archguard` 钉住**（`go test ./internal/archguard/`，扫描生产代码的 import，测试文件不受约束）：`internal/service` 不许引 handler / plugin / plugins / api / middleware；插件之间只许引 `internal/plugin/config` 与 `internal/plugins` 接口包（`internal/plugin/all` 是注册表，天然例外）；`handler` 不许新增对 `internal/store` 的直接依赖。现有违规登记在 `layering_test.go` 的白名单里，**白名单只能删不能加**——要加必须在这一行旁边的注释里写清理由。新功能默认开新包，不要往 `internal/service` 里继续堆文件。
