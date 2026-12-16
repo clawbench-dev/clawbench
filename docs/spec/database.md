@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **62 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **63 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -1080,6 +1080,18 @@ UNIQUE：`(type, key_id)`
 | hash | TEXT | NOT NULL | `''` | 内容标记（技能记录仓库 HEAD） |
 | installed_at | INTEGER | NOT NULL | — | 安装时间（Unix 秒） |
 | checked_at | INTEGER | NOT NULL | `0` | 上次检查更新的时间 |
+
+### secrets（凭证库）
+
+用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| name | TEXT | PRIMARY KEY | — | 凭证名，同时是环境变量名（大写字母数字下划线） |
+| description | TEXT | NOT NULL | `''` | 用途，一句话，给 AI 看 |
+| value | TEXT | NOT NULL | — | 密文（AES-256-GCM） |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
 
 ### schema_migrations（数据转换迁移台账）
 
