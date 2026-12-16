@@ -653,3 +653,68 @@ func TestServeAppDelete_RejectsBadID(t *testing.T) {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 }
+
+// TestServeAppPrefix_NestedSuffixRoutesReachTheApp 钉住「平台只看一层」。
+//
+// 应用自己的接口叫 `api/status`、`api/log`、`api/invoke` 时，必须转发给应用，
+// 不能被平台按结尾抢先处理掉。症状对比：
+//   - 被平台抢：400 InvalidAppID（原因与真实情况毫不相干，极难查）
+//   - 转发给应用：应用不存在 → 404 app not found
+//
+// 真跑过一次才发现这个坑（remote-ssh 应用叫 api/status 就撞上了）。
+func TestServeAppPrefix_NestedSuffixRoutesReachTheApp(t *testing.T) {
+	setupAppHost(t)
+
+	nested := []string{
+		"/api/apps/ghost/api/status",
+		"/api/apps/ghost/api/log",
+		"/api/apps/ghost/api/invoke",
+		"/api/apps/ghost/api/start",
+		"/api/apps/ghost/api/stop",
+		"/api/apps/ghost/api/detail",
+		"/api/apps/ghost/api/restart-on-failure",
+	}
+	for _, path := range nested {
+		w := httptest.NewRecorder()
+		ServeAppPrefix(w, httptest.NewRequest(http.MethodPost, path, http.NoBody))
+		if w.Code == http.StatusBadRequest && strings.Contains(w.Body.String(), "InvalidAppID") {
+			t.Errorf("%s 被平台抢走了（%s）；嵌套路径应当转发给应用", path, w.Body.String())
+		}
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404（应用不存在 → 转发层报 app not found）: %s",
+				path, w.Code, w.Body.String())
+		}
+	}
+
+	// 应用自己的 `<id>/api/ui/x` 也不能被当成平台的页面请求。
+	w := httptest.NewRecorder()
+	ServeAppPrefix(w, httptest.NewRequest(http.MethodGet, "/api/apps/ghost/api/ui/index.html", http.NoBody))
+	if w.Code == http.StatusBadRequest && strings.Contains(w.Body.String(), "InvalidAppID") {
+		t.Errorf("嵌套的 /ui/ 路径被平台抢走了：%s", w.Body.String())
+	}
+}
+
+// TestServeAppPrefix_FirstLevelSuffixRoutesStillPlatform 确认收窄之后平台的接口没坏。
+func TestServeAppPrefix_FirstLevelSuffixRoutesStillPlatform(t *testing.T) {
+	setupAppHost(t)
+
+	cases := []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodPost, "/api/apps/ghost/start", http.StatusNotFound},
+		{http.MethodPost, "/api/apps/ghost/stop", http.StatusOK},
+		{http.MethodGet, "/api/apps/ghost/status", http.StatusNotFound},
+		{http.MethodPatch, "/api/apps/ghost/restart-on-failure", http.StatusNotFound},
+		{http.MethodPost, "/api/apps/ghost/invoke", http.StatusNotFound},
+		{http.MethodPost, "/api/apps/ghost/_upload", http.StatusNotFound},
+	}
+	for _, c := range cases {
+		w := httptest.NewRecorder()
+		ServeAppPrefix(w, httptest.NewRequest(c.method, c.path, http.NoBody))
+		if w.Code != c.want {
+			t.Errorf("%s %s: status %d, want %d (%s)", c.method, c.path, w.Code, c.want, w.Body.String())
+		}
+	}
+}

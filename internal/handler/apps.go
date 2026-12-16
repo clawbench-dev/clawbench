@@ -718,24 +718,32 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 }
 
 // serveAppSuffixRoute 按路径后缀把请求交给对应的应用操作。
+//
+// 每条后缀都带 `appIDFromPath(r, "<后缀>") != ""` 这一道：它要求路径正好是
+// `<id>/<后缀>` 这一层，再往下嵌套的一律转发给应用自己。
+//
+// 没有这道判断时只看结尾，于是应用自己的接口只要叫 `.../status`、`.../log`
+// 就会被平台抢先处理掉，返回的还是「应用 id 非法」——原因和真实情况毫不相干，
+// 极难查。`_upload` 那条一早就加了这道判断（见它自己的注释），其余几条漏了；
+// 现在补齐。
 func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 	switch {
-	case strings.HasSuffix(path, "/start"):
+	case strings.HasSuffix(path, "/start") && appIDFromPath(r, "/start") != "":
 		ServeAppStart(w, r)
-	case strings.HasSuffix(path, "/stop"):
+	case strings.HasSuffix(path, "/stop") && appIDFromPath(r, "/stop") != "":
 		ServeAppStop(w, r)
-	case strings.HasSuffix(path, "/status"):
+	case strings.HasSuffix(path, "/status") && appIDFromPath(r, "/status") != "":
 		ServeAppStatus(w, r)
 	// 详情与日志：应用中心的详情页用。它们必须在 /invoke 与默认转发之前匹配，
 	// 否则会被当成应用自己的后端路径转发过去（症状是详情页一直转圈：
 	// 应用没在跑，转发无处可去）。
-	case strings.HasSuffix(path, "/detail"):
+	case strings.HasSuffix(path, "/detail") && appIDFromPath(r, "/detail") != "":
 		ServeAppDetail(w, r)
-	case strings.HasSuffix(path, "/log"):
+	case strings.HasSuffix(path, "/log") && appIDFromPath(r, "/log") != "":
 		ServeAppLog(w, r)
-	case strings.HasSuffix(path, "/restart-on-failure"):
+	case strings.HasSuffix(path, "/restart-on-failure") && appIDFromPath(r, "/restart-on-failure") != "":
 		ServeAppRestartOnFailure(w, r)
-	case strings.HasSuffix(path, "/invoke"):
+	case strings.HasSuffix(path, "/invoke") && appIDFromPath(r, "/invoke") != "":
 		ServeAppInvoke(w, r)
 	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）
 	// 通过父页面桥把图片传上来。以 `_` 开头，与平台其它保留路径同一约定，
@@ -746,11 +754,29 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 	// 自己的嵌套路径仍走转发，否则会把别人的接口吃掉。
 	case strings.HasSuffix(path, "/_upload") && appIDFromPath(r, "/_upload") != "":
 		ServeAppUploadByID(w, r)
-	case strings.Contains(path, "/ui/"):
+	// 页面路径是 `<id>/ui/<文件>`，天然是多段的，所以这里不能照上面那样用
+	// appIDFromPath。改判「`/ui/` 之前只有一段」——`<id>/api/ui/x` 这种应用
+	// 自己的嵌套路径仍然转发过去，不会被当成平台的页面请求。
+	case appUISegment(path) != "":
 		ServeAppUI(w, r)
 	default:
 		ServeAppProxy(w, r)
 	}
+}
+
+// appUISegment 判断这条路径是不是平台的页面请求（`<id>/ui/...`）。
+//
+// 返回应用 id（非空表示是）。要求 `/ui/` 之前正好一段，且非空。
+func appUISegment(path string) string {
+	slash := strings.Index(path, "/ui/")
+	if slash <= 0 {
+		return ""
+	}
+	id := path[:slash]
+	if strings.Contains(id, "/") {
+		return ""
+	}
+	return id
 }
 
 // ServeAppDelete 删掉一个应用：先停进程，再删目录。
