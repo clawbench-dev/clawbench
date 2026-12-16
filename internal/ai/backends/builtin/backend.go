@@ -426,7 +426,12 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// stands for.
 		HistoryMessageIDs: replay.IDs,
 		SessionID:         req.SessionID,
-		WorkDir:           req.WorkDir,
+		// ClawbenchSessionID 是 ClawBench 自己的对话 id（上面的 SessionID 是
+		// 给模型供应商的 prompt-cache 键，两者不是一回事）。工具执行环境把它
+		// 传下去，MCP 工具再把「哪一次对话在调我」告诉服务端——审计靠它记到对话。
+		ClawbenchSessionID: req.ClawbenchSessionID,
+		AgentID:            agent.ID,
+		WorkDir:            req.WorkDir,
 		// The skills this agent may use, for skill_list / skill_read. Resolved
 		// from the request's project so a project-scoped skill is visible to the
 		// turn that is actually inside that project.

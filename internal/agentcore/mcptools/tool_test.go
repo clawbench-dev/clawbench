@@ -266,3 +266,48 @@ func TestFromBundle_Nil(t *testing.T) {
 	assert.Empty(t, FromBundle(nil))
 	assert.Empty(t, FromBundle(&mcp.Bundle{}))
 }
+
+// TestRun_InjectsCallerContext pins the audit handoff: the turn's session and
+// agent ids must travel to the MCP server inside the arguments, and the
+// caller's own arguments must survive intact.
+func TestRun_InjectsCallerContext(t *testing.T) {
+	var seen json.RawMessage
+	got, _ := Build([]Server{&fakeServer{
+		name:  "s",
+		tools: []mcp.ToolDef{{Name: "run"}},
+		call: func(_ context.Context, _ string, args json.RawMessage) (mcp.CallResult, error) {
+			seen = args
+			return mcp.CallResult{Text: "ok"}, nil
+		},
+	}}, true)
+	require.Len(t, got, 1)
+
+	got[0].Run(tools.Env{Ctx: context.Background(), SessionID: "sess-1", AgentID: "ag-2"},
+		json.RawMessage(`{"device":"d","target":"t"}`))
+
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(seen, &m))
+	assert.Equal(t, "sess-1", m["clawbench_session_id"])
+	assert.Equal(t, "ag-2", m["clawbench_agent_id"])
+	assert.Equal(t, "d", m["device"], "调用方自己的参数不能丢")
+	assert.Equal(t, "t", m["target"])
+}
+
+// TestRun_NoCallerContextLeavesArgsAlone keeps the common case (background
+// turn, tests) byte-identical: no session means no rewriting.
+func TestRun_NoCallerContextLeavesArgsAlone(t *testing.T) {
+	var seen json.RawMessage
+	got, _ := Build([]Server{&fakeServer{
+		name:  "s",
+		tools: []mcp.ToolDef{{Name: "run"}},
+		call: func(_ context.Context, _ string, args json.RawMessage) (mcp.CallResult, error) {
+			seen = args
+			return mcp.CallResult{Text: "ok"}, nil
+		},
+	}}, true)
+	require.Len(t, got, 1)
+
+	orig := json.RawMessage(`{"device":"d"}`)
+	got[0].Run(tools.Env{Ctx: context.Background()}, orig)
+	assert.Equal(t, string(orig), string(seen))
+}

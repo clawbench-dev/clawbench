@@ -48,6 +48,13 @@ type Spec struct {
 	// request sharing a route. Empty means "no key" (the provider may still
 	// cache by prefix automatically).
 	SessionID string
+	// ClawbenchSessionID 是 ClawBench 自己的对话 id。与上面的 SessionID 不同：
+	// 那个是给模型供应商的缓存键（自托管后端上会被清空），这个是用户界面上那次
+	// 对话的真实编号。只用于把「哪一次对话在调这个工具」传给工具（MCP 工具把
+	// 它转给应用服务端，审计要记到对话）。
+	ClawbenchSessionID string
+	// AgentID 是这次回合的智能体 id，和 ClawbenchSessionID 一起作为调用方身份。
+	AgentID string
 	// WorkDir confines every file path the tools touch.
 	WorkDir string
 	// AllowedPaths widens the confinement beyond WorkDir: a list of directories
@@ -569,6 +576,9 @@ func (r *runner) run(ctx context.Context) {
 		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
 		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
 		Ctx:               runCtx,
+		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
+		SessionID: r.spec.ClawbenchSessionID,
+		AgentID:   r.spec.AgentID,
 	}
 
 	// Compact once up front if the replayed history already overflows. Doing it

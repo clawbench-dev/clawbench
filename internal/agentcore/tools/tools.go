@@ -146,6 +146,12 @@ type Env struct {
 	// CallID is the id of the call being executed. Most tools ignore it; a
 	// tool that spawns sub-work uses it to attribute that work to this call.
 	CallID string
+	// SessionID 是这次回合所在的对话编号（ClawBench 自己的 id）。它只为一件事
+	// 存在：MCP 工具要把「哪一次对话在调我」告诉服务端（审计要记到对话）。
+	// 空表示不知道（后台回合、测试里直接构造的 Env）——工具必须容忍为空。
+	SessionID string
+	// AgentID 是这次回合的智能体 id，和 SessionID 一起作为调用方身份传下去。
+	AgentID string
 	// OnUpdate, when set, receives the output captured SO FAR while the tool is
 	// still running. Nil is the normal case: only tools with long output (bash
 	// today) call it, and the caller is free to leave it unset.
