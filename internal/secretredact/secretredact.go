@@ -105,13 +105,14 @@ func (r *Registry) Len() int {
 	return len(r.entries)
 }
 
-// Redact replaces every known credential value in s with its placeholder.
-func (r *Registry) Redact(s string) string {
+// flatSnapshot returns the sorted replacement list, rebuilding it if the
+// registry changed since the last build.
+func (r *Registry) flatSnapshot() []replacement {
 	r.mu.RLock()
 	if r.flatOnce {
 		flat := r.flat
 		r.mu.RUnlock()
-		return applyRedactions(s, flat)
+		return flat
 	}
 	r.mu.RUnlock()
 
@@ -121,7 +122,26 @@ func (r *Registry) Redact(s string) string {
 	}
 	flat := r.flat
 	r.mu.Unlock()
-	return applyRedactions(s, flat)
+	return flat
+}
+
+// Redact replaces every known credential value in s with its placeholder.
+func (r *Registry) Redact(s string) string {
+	return applyRedactions(s, r.flatSnapshot())
+}
+
+// MaxVariantLen reports the byte length of the longest registered variant
+// (including URL/JSON escaped forms). Callers that truncate output before
+// showing it to the model can read this many extra bytes and redact first, so
+// a value straddling the truncation boundary cannot leak its prefix.
+func (r *Registry) MaxVariantLen() int {
+	maxLen := 0
+	for _, rep := range r.flatSnapshot() {
+		if len(rep.variant) > maxLen {
+			maxLen = len(rep.variant)
+		}
+	}
+	return maxLen
 }
 
 func applyRedactions(s string, flat []replacement) string {

@@ -78,14 +78,22 @@ type bashArgs struct {
 // purely to keep that function's branch count down — the rule is simple but it
 // is two branches of a long function.
 func resolveTimeout(argTimeout, envTimeout int) int {
+	timeout := 120
 	if argTimeout > 0 {
-		return argTimeout
+		timeout = argTimeout
+	} else if envTimeout > 0 {
+		timeout = envTimeout
 	}
-	if envTimeout > 0 {
-		return envTimeout
+	// Cap so a huge caller-supplied value cannot overflow time.Duration
+	// multiplication (which would wrap into an immediate or unexpected deadline).
+	if timeout > maxCommandTimeoutSec {
+		timeout = maxCommandTimeoutSec
 	}
-	return 120
+	return timeout
 }
+
+// maxCommandTimeoutSec bounds one command's timeout (one hour).
+const maxCommandTimeoutSec = 3600
 
 // secretEnv renders Secrets as sorted NAME=value entries. Sorted for a
 // deterministic child environment across runs and tests.

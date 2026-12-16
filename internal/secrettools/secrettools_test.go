@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -337,4 +338,104 @@ func TestSecretRequestSavedUpdatesLiveTools(t *testing.T) {
 	require.False(t, runRes.IsError, runRes.Text)
 	assert.Contains(t, runRes.Text, "[已隐藏:NEW_KEY]")
 	assert.NotContains(t, runRes.Text, "new-secret-value-123456")
+}
+
+func TestSubstituteModifiers(t *testing.T) {
+	value := "p@ss word/with+chars&more\"quote\\slash"
+	values := map[string]string{"PASSWORD": value}
+
+	raw, err := substitute("v=$PASSWORD", values)
+	require.NoError(t, err)
+	assert.Equal(t, "v="+value, raw)
+
+	escaped, err := substitute("v=${PASSWORD|url}", values)
+	require.NoError(t, err)
+	assert.Equal(t, "v="+url.QueryEscape(value), escaped)
+
+	path, err := substitute("v=${PASSWORD|path}", values)
+	require.NoError(t, err)
+	assert.Equal(t, "v="+url.PathEscape(value), path)
+
+	jsonBody, err := substitute(`{"password":"${PASSWORD|json}"}`, values)
+	require.NoError(t, err)
+	var decoded map[string]string
+	require.NoError(t, json.Unmarshal([]byte(jsonBody), &decoded))
+	assert.Equal(t, value, decoded["password"])
+
+	_, err = substitute("${PASSWORD|base64}", values)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "base64")
+}
+
+func TestSecretHTTPFollowsSameOriginRedirectAndReturnsHeaders(t *testing.T) {
+	setup(t)
+	var finalAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/final", http.StatusFound)
+		case "/final":
+			finalAuth = r.Header.Get("Authorization")
+			w.Header().Set("X-RateLimit-Remaining", "42")
+			w.Header().Set("Link", `<https://api.example/next>; rel="next"`)
+			_, _ = w.Write([]byte("final body"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	ts := testTools(t, map[string]string{"API_KEY": testSecret})
+	raw, _ := json.Marshal(map[string]any{
+		"url":     srv.URL + "/start",
+		"headers": map[string]string{"Authorization": "Bearer $API_KEY"},
+	})
+	res := ts[ToolHTTP].Run(tools.Env{Ctx: t.Context()}, raw)
+	require.False(t, res.IsError, res.Text)
+	assert.Equal(t, "Bearer "+testSecret, finalAuth)
+	assert.Contains(t, res.Text, "HTTP 200 OK")
+	assert.Contains(t, res.Text, "X-Ratelimit-Remaining: 42")
+	assert.Contains(t, res.Text, `Link: <https://api.example/next>; rel="next"`)
+	assert.Contains(t, res.Text, "final body")
+}
+
+func TestSecretHTTPRedactsBeforeTruncating(t *testing.T) {
+	setup(t)
+	value := "UNIQUE_PREFIX_123456"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("A", maxHTTPResponseBytes-5) + value + "TAIL"))
+	}))
+	defer srv.Close()
+
+	ts := testTools(t, map[string]string{"API_KEY": value})
+	raw, _ := json.Marshal(map[string]any{"url": srv.URL})
+	res := ts[ToolHTTP].Run(tools.Env{Ctx: t.Context()}, raw)
+	require.False(t, res.IsError, res.Text)
+	assert.NotContains(t, res.Text, value[:5], "prefix of a value straddling the truncation boundary must not leak")
+	assert.NotContains(t, res.Text, value)
+	assert.Contains(t, res.Text, "response truncated")
+}
+
+func TestSecretRunSelectiveSecretsAndTimeoutClamp(t *testing.T) {
+	setup(t)
+	values := map[string]string{"FIRST_KEY": "first-secret-123456", "SECOND_KEY": "second-secret-654321"}
+	ts := testTools(t, values)
+	env := tools.Env{Ctx: t.Context(), Root: t.TempDir()}
+
+	res := ts[ToolRun].Run(env, json.RawMessage(
+		`{"command":"echo first=[$FIRST_KEY] second=[$SECOND_KEY]","description":"print","secrets":["FIRST_KEY"]}`))
+	require.False(t, res.IsError, res.Text)
+	assert.Contains(t, res.Text, "first=[[已隐藏:FIRST_KEY]]")
+	assert.Contains(t, res.Text, "second=[]")
+
+	res = ts[ToolRun].Run(env, json.RawMessage(
+		`{"command":"echo $NOPE","description":"print","secrets":["NOPE"]}`))
+	assert.True(t, res.IsError)
+	assert.Contains(t, res.Text, "unknown credential(s): NOPE")
+
+	// A huge timeout is clamped instead of overflowing time.Duration.
+	res = ts[ToolRun].Run(env, json.RawMessage(
+		`{"command":"echo ok","description":"print","timeout":1099511627776}`))
+	require.False(t, res.IsError, res.Text)
+	assert.Contains(t, res.Text, "ok")
 }

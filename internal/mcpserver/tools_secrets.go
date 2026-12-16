@@ -23,16 +23,17 @@ type secretToolText struct {
 
 type secretHTTPArgs struct {
 	Method  string            `json:"method,omitempty" jsonschema:"HTTP 方法（GET、POST、PUT、DELETE 等），默认 GET"`
-	URL     string            `json:"url" jsonschema:"请求地址，可以包含 $NAME 占位符"`
+	URL     string            `json:"url" jsonschema:"请求地址，可包含 $NAME 或 ${NAME|url} / ${NAME|path} 占位符"`
 	Headers map[string]string `json:"headers,omitempty" jsonschema:"可选请求头，值里可以包含 $NAME 占位符"`
-	Body    string            `json:"body,omitempty" jsonschema:"可选请求体，可以包含 $NAME 占位符"`
-	Timeout int               `json:"timeout,omitempty" jsonschema:"超时秒数，默认 30"`
+	Body    string            `json:"body,omitempty" jsonschema:"可选请求体，可包含 $NAME 或 ${NAME|json} 占位符"`
+	Timeout int               `json:"timeout,omitempty" jsonschema:"超时秒数，默认 30，最长 300"`
 }
 
 type secretRunArgs struct {
-	Command     string `json:"command" jsonschema:"要执行的 shell 命令；保存的凭证会作为环境变量注入，用 $NAME 引用"`
-	Description string `json:"description" jsonschema:"一句话说明这条命令做什么，显示在工具卡片上"`
-	Timeout     int    `json:"timeout,omitempty" jsonschema:"超时秒数，不填用默认值"`
+	Command     string   `json:"command" jsonschema:"要执行的 shell 命令；保存的凭证会作为环境变量注入，用 $NAME 引用"`
+	Description string   `json:"description" jsonschema:"一句话说明这条命令做什么，显示在工具卡片上"`
+	Secrets     []string `json:"secrets,omitempty" jsonschema:"可选：只注入这些凭证名；不填则注入全部已保存凭证"`
+	Timeout     int      `json:"timeout,omitempty" jsonschema:"超时秒数，不填用默认值，最长 300"`
 }
 
 type secretRequestArgs struct {
@@ -56,9 +57,11 @@ func toolsSecrets(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name: "secret_http",
-		Description: "Send an HTTP request. The url, header values and body may contain $NAME placeholders; " +
-			"they are replaced with the saved credential value before sending. The response body is scrubbed " +
-			"of credential values before it is returned to you.",
+		Description: "Send an HTTP request. The url, header values and body may contain credential placeholders: " +
+			"$NAME or ${NAME} inserts the raw value; ${NAME|url} URL-query-encodes it; ${NAME|path} encodes it for " +
+			"a URL path segment; ${NAME|json} escapes it for use inside a JSON string value. Same-origin redirects " +
+			"are followed; cross-origin redirects are returned as a 3xx with Location. Response headers and body " +
+			"are returned with credential values scrubbed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args secretHTTPArgs) (*mcp.CallToolResult, any, error) {
 		var out secretToolText
 		if err := gw.Post(ctx, "/api/secrets/tools/http", args, &out); err != nil {
@@ -69,8 +72,9 @@ func toolsSecrets(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name: "secret_run",
-		Description: "Run a shell command in the working directory with all saved credentials injected as " +
-			"environment variables (reference them as $NAME). Credential values in the output are replaced " +
+		Description: "Run a shell command in the working directory with saved credentials injected as " +
+			"environment variables (reference them as $NAME). By default all saved credentials are injected; " +
+			"pass `secrets` to inject only the listed names. Credential values in the output are replaced " +
 			"with [已隐藏:NAME] before the output is returned to you. Runs with /bin/sh -c.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args secretRunArgs) (*mcp.CallToolResult, any, error) {
 		var out secretToolText

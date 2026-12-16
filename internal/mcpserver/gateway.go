@@ -29,11 +29,12 @@ import (
 // gatewayTimeout 是单个回调请求的超时。工具的实现要在这段时间里答完；
 // 更需要「一次答完」的工具应当在主进程侧做聚合，而不是在 MCP 侧连续请求。
 //
-// 必须大于主进程的确认等待（confirm.Timeout = 2 分钟）：危险写操作在
-// Guard 里挂起等用户点按钮，客户端先超时的话请求上下文会被取消，卡片随之
-// 消失、模型收到超时——用户看到的是「刚要点就没了」，而工具描述承诺的是
-// 2 分钟后回 409。留 30 秒余量给排队与写盘。
-const gatewayTimeout = 2*time.Minute + 30*time.Second
+// 必须大于主进程的确认等待（confirm.Timeout = 2 分钟）与凭证申请等待
+// （secretrequest.Timeout = 2 分钟），否则客户端先超时会取消请求上下文，
+// 卡片随之消失、模型收到超时——用户看到的是「刚要点就没了」。
+// 凭证工具允许最长 5 分钟（secret_http / secret_run 的 300 秒上限），这里
+// 留 1 分钟余量，避免工具自身没超时、通道先把请求掐断。
+const gatewayTimeout = 6 * time.Minute
 
 // ProjectCookieName 是项目作用域 cookie 的名字。
 //

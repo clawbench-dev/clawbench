@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -40,17 +41,39 @@ type Requester interface {
 }
 
 const (
-	defaultHTTPTimeoutSec = 30
-	maxHTTPTimeoutSec     = 300
-	maxHTTPResponseBytes  = 256 * 1024
+	defaultHTTPTimeoutSec  = 30
+	maxHTTPTimeoutSec      = 300
+	maxHTTPResponseBytes   = 256 * 1024
+	maxResponseHeaderBytes = 8 * 1024
+	maxSecretRunTimeoutSec = 300
+	maxHTTPRedirects       = 10
 )
 
-// httpClient refuses redirects: a substituted secret in the original URL/header
-// would otherwise be replayed to whatever host the redirect names.
+// httpClient follows redirects only within the same origin (scheme + host +
+// port): a substituted secret in the original URL/header must never be replayed
+// to a host the model did not name. Cross-origin redirects come back as a 3xx
+// response with Location so the model can decide explicitly.
 var httpClient = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 {
+			return nil
+		}
+		orig := via[0].URL
+		if !sameOrigin(orig, req.URL) {
+			return http.ErrUseLastResponse
+		}
+		if err := validateTargetURL(req.URL.String()); err != nil {
+			return err
+		}
+		if len(via) >= maxHTTPRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxHTTPRedirects)
+		}
+		return nil
 	},
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 // JSON Schema keywords and type names shared by the tool specs below.
@@ -63,6 +86,8 @@ const (
 	schemaObject      = "object"
 	schemaString      = "string"
 	schemaInteger     = "integer"
+	schemaArray       = "array"
+	schemaItems       = "items"
 )
 
 // Tools builds the credential toolset backed by values (decrypted credentials
@@ -83,32 +108,83 @@ func Tools(values map[string]string, redactor *secretredact.Registry, requester 
 	}
 }
 
-// placeholderRe matches $NAME and ${NAME}. Name grammar mirrors secretstore's
-// environment-variable identifier rules.
-var placeholderRe = regexp.MustCompile(`\$\{?([A-Z_][A-Z0-9_]*)\}?`)
+// placeholderRe matches $NAME, ${NAME}, and ${NAME|modifier}. Name grammar
+// mirrors secretstore's environment-variable identifier rules.
+var placeholderRe = regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)(?:\|([A-Za-z0-9_-]+))?\}|\$([A-Z_][A-Z0-9_]*)`)
 
 // substitute replaces credential placeholders with their values. Unknown names
-// are reported instead of left in place, so a typo is visible to the model
-// rather than sent to the server literally.
+// and unknown modifiers are reported instead of left in place, so a typo is
+// visible to the model rather than sent to the server literally.
+//
+// Modifiers encode the value for its context:
+//
+//	${NAME}       raw value (same as $NAME)
+//	${NAME|url}   URL query encoding
+//	${NAME|path}  URL path-segment encoding
+//	${NAME|json}  JSON string content (use inside "..." in a JSON body)
 func substitute(s string, values map[string]string) (string, error) {
-	var missing []string
-	seen := make(map[string]bool)
+	var missing, badMods []string
+	seenMissing := make(map[string]bool)
+	seenMod := make(map[string]bool)
 	out := placeholderRe.ReplaceAllStringFunc(s, func(match string) string {
-		name := placeholderRe.FindStringSubmatch(match)[1]
+		sub := placeholderRe.FindStringSubmatch(match)
+		name := sub[1]
+		modifier := sub[2]
+		if name == "" {
+			name = sub[3]
+		}
 		val, ok := values[name]
 		if !ok {
-			if !seen[name] {
-				seen[name] = true
+			if !seenMissing[name] {
+				seenMissing[name] = true
 				missing = append(missing, name)
 			}
 			return match
 		}
-		return val
+		switch modifier {
+		case "":
+			return val
+		case "url":
+			return url.QueryEscape(val)
+		case "path":
+			return url.PathEscape(val)
+		case "json":
+			escaped, err := jsonStringContent(val)
+			if err != nil {
+				if !seenMod["json"] {
+					seenMod["json"] = true
+					badMods = append(badMods, "json: "+err.Error())
+				}
+				return match
+			}
+			return escaped
+		default:
+			key := modifier
+			if !seenMod[key] {
+				seenMod[key] = true
+				badMods = append(badMods, modifier)
+			}
+			return match
+		}
 	})
 	if len(missing) > 0 {
 		return "", fmt.Errorf("unknown credential(s): %s", strings.Join(missing, ", "))
 	}
+	if len(badMods) > 0 {
+		return "", fmt.Errorf("unknown placeholder modifier(s): %s (use url, path or json)", strings.Join(badMods, ", "))
+	}
 	return out, nil
+}
+
+func jsonStringContent(value string) (string, error) {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	if len(b) < 2 {
+		return string(b), nil
+	}
+	return string(b[1 : len(b)-1]), nil
 }
 
 func redact(reg *secretredact.Registry, s string) string {
@@ -189,9 +265,11 @@ func (httpTool) Guidelines() []string { return nil }
 func (httpTool) Spec() tools.Spec {
 	return tools.Spec{
 		Name: ToolHTTP,
-		Description: "Send an HTTP request. The url, header values and body may contain $NAME placeholders; " +
-			"they are replaced with the saved credential value before sending. The response body is scrubbed " +
-			"of credential values before it is returned to you.",
+		Description: "Send an HTTP request. The url, header values and body may contain credential placeholders: " +
+			"$NAME or ${NAME} inserts the raw value; ${NAME|url} URL-query-encodes it; ${NAME|path} encodes it for " +
+			"a URL path segment; ${NAME|json} escapes it for use inside a JSON string value. Same-origin redirects " +
+			"are followed; cross-origin redirects are returned as a 3xx with Location. Response headers and body " +
+			"are returned with credential values scrubbed.",
 		Parameters: map[string]any{
 			schemaType: schemaObject,
 			schemaProperties: map[string]any{
@@ -201,7 +279,7 @@ func (httpTool) Spec() tools.Spec {
 				},
 				"url": map[string]any{
 					schemaType:        schemaString,
-					schemaDescription: "Request URL. May contain $NAME placeholders.",
+					schemaDescription: "Request URL. May contain $NAME or ${NAME|url} / ${NAME|path} placeholders.",
 				},
 				"headers": map[string]any{
 					"type":            "object",
@@ -210,7 +288,7 @@ func (httpTool) Spec() tools.Spec {
 				},
 				"body": map[string]any{
 					schemaType:        schemaString,
-					schemaDescription: "Optional request body. May contain $NAME placeholders.",
+					schemaDescription: "Optional request body. May contain $NAME or ${NAME|json} placeholders.",
 				},
 				"timeout": map[string]any{
 					schemaType:        schemaInteger,
@@ -255,12 +333,12 @@ func (t httpTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	text, err := formatResponse(resp)
+	text, err := formatResponse(resp, t.redactor)
 	if err != nil {
 		return tools.Result{Text: redact(t.redactor, err.Error()), IsError: true}
 	}
 	return tools.Result{
-		Text:    redact(t.redactor, text),
+		Text:    text,
 		Display: method + " " + args.URL,
 	}
 }
@@ -337,30 +415,61 @@ func validateTargetURL(raw string) error {
 	return nil
 }
 
-// formatResponse renders the status line and a capped response body.
-func formatResponse(resp *http.Response) (string, error) {
-	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPResponseBytes+1))
+// formatResponse renders the status line, response headers and a capped body.
+// It reads a little past the cap (the longest known credential variant) and
+// redacts BEFORE truncating so a value straddling the boundary cannot leak its
+// prefix.
+func formatResponse(resp *http.Response, redactor *secretredact.Registry) (string, error) {
+	extra := 0
+	if redactor != nil {
+		extra = redactor.MaxVariantLen()
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxHTTPResponseBytes+extra+1)))
 	if err != nil {
 		return "", fmt.Errorf("could not read response: %w", err)
 	}
 	truncated := len(rawBody) > maxHTTPResponseBytes
-	if truncated {
-		rawBody = rawBody[:maxHTTPResponseBytes]
+	bodyText := redact(redactor, string(rawBody))
+	if len(bodyText) > maxHTTPResponseBytes {
+		bodyText = bodyText[:maxHTTPResponseBytes]
+		truncated = true
 	}
+
 	var out strings.Builder
 	fmt.Fprintf(&out, "HTTP %s\n", resp.Status)
-	if loc := resp.Header.Get("Location"); loc != "" {
-		fmt.Fprintf(&out, "Location: %s\n", loc)
-	}
-	if len(rawBody) == 0 {
+	writeResponseHeaders(&out, resp.Header, redactor)
+	if bodyText == "" {
 		out.WriteString("(empty response body)")
 	} else {
-		out.Write(rawBody)
+		out.WriteString(bodyText)
 	}
 	if truncated {
 		fmt.Fprintf(&out, "\n[... response truncated at %d bytes ...]", maxHTTPResponseBytes)
 	}
 	return out.String(), nil
+}
+
+// writeResponseHeaders appends headers sorted by name, capped so a server
+// cannot flood the model's context with a huge header block.
+func writeResponseHeaders(out *strings.Builder, headers http.Header, redactor *secretredact.Registry) {
+	if len(headers) == 0 {
+		return
+	}
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	used := 0
+	for _, name := range names {
+		line := name + ": " + strings.Join(headers[name], ", ") + "\n"
+		if used+len(line) > maxResponseHeaderBytes {
+			out.WriteString("[... response headers truncated ...]\n")
+			break
+		}
+		out.WriteString(redact(redactor, line))
+		used += len(line)
+	}
 }
 
 // ── secret_run ──
@@ -381,8 +490,9 @@ func (runTool) Guidelines() []string { return nil }
 func (runTool) Spec() tools.Spec {
 	return tools.Spec{
 		Name: ToolRun,
-		Description: "Run a shell command in the working directory with all saved credentials injected as " +
-			"environment variables (reference them as $NAME). Credential values in the output are replaced " +
+		Description: "Run a shell command in the working directory with saved credentials injected as " +
+			"environment variables (reference them as $NAME). By default all saved credentials are injected; " +
+			"pass `secrets` to inject only the listed names. Credential values in the output are replaced " +
 			"with [已隐藏:NAME] before the output is returned to you. Runs with /bin/sh -c.",
 		Parameters: map[string]any{
 			schemaType: schemaObject,
@@ -395,9 +505,14 @@ func (runTool) Spec() tools.Spec {
 					schemaType:        schemaString,
 					schemaDescription: "One short sentence describing what this command does, in the user's language.",
 				},
+				"secrets": map[string]any{
+					schemaType:        schemaArray,
+					schemaDescription: "Optional: only inject these credential names (omit to inject all saved credentials).",
+					schemaItems:       map[string]any{schemaType: schemaString},
+				},
 				"timeout": map[string]any{
 					schemaType:        schemaInteger,
-					schemaDescription: "Timeout in seconds. Omit for the configured default.",
+					schemaDescription: fmt.Sprintf("Timeout in seconds. Omit for the configured default; capped at %d.", maxSecretRunTimeoutSec),
 				},
 			},
 			schemaRequired: []string{"command", "description"},
@@ -405,7 +520,18 @@ func (runTool) Spec() tools.Spec {
 	}
 }
 
+type runArgs struct {
+	Command     string   `json:"command"`
+	Description string   `json:"description"`
+	Timeout     int      `json:"timeout"`
+	Secrets     []string `json:"secrets"`
+}
+
 func (t runTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
+	var args runArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return tools.Result{Text: fmt.Sprintf("invalid arguments: %v", err), IsError: true}
+	}
 	// Re-validate names right before injection: secretstore rejects reserved
 	// names on save, and this second check keeps a bad row from ever reaching a
 	// child environment.
@@ -416,7 +542,38 @@ func (t runTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		}
 		filtered[name] = val
 	}
-	res := tools.BashTool{Secrets: filtered}.Run(env, raw)
+	selected := filtered
+	if len(args.Secrets) > 0 {
+		selected = make(map[string]string, len(args.Secrets))
+		var unknown []string
+		for _, rawName := range args.Secrets {
+			name := strings.TrimSpace(rawName)
+			if name == "" {
+				continue
+			}
+			val, ok := filtered[name]
+			if !ok {
+				unknown = append(unknown, name)
+				continue
+			}
+			selected[name] = val
+		}
+		if len(unknown) > 0 {
+			return tools.Result{Text: fmt.Sprintf("unknown credential(s): %s", strings.Join(unknown, ", ")), IsError: true}
+		}
+	}
+	if args.Timeout > maxSecretRunTimeoutSec {
+		args.Timeout = maxSecretRunTimeoutSec
+	}
+	payload, err := json.Marshal(struct {
+		Command     string `json:"command"`
+		Description string `json:"description"`
+		Timeout     int    `json:"timeout"`
+	}{Command: args.Command, Description: args.Description, Timeout: args.Timeout})
+	if err != nil {
+		return tools.Result{Text: fmt.Sprintf("invalid arguments: %v", err), IsError: true}
+	}
+	res := tools.BashTool{Secrets: selected}.Run(env, payload)
 	res.Text = redact(t.redactor, res.Text)
 	return res
 }

@@ -124,3 +124,13 @@ func TestConcurrentRegisterAndRedact(t *testing.T) {
 	wg.Wait()
 	assert.NotContains(t, r.Redact("base-secret-123"), "base-secret-123")
 }
+
+func TestMaxVariantLen(t *testing.T) {
+	r := NewRegistry()
+	assert.Equal(t, 0, r.MaxVariantLen())
+	value := "a b/c-def"
+	r.Register("KEY", value)
+	maxLen := r.MaxVariantLen()
+	assert.GreaterOrEqual(t, maxLen, len(value))
+	assert.Equal(t, len(url.PathEscape(value)), maxLen)
+}
