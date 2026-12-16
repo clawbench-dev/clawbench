@@ -85,9 +85,10 @@
 </template>
 
 <script setup lang="ts">
-import { inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { inject, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useAgentSessions, type AgentSessionEntry } from '@/composables/useAgentSessions'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
@@ -111,7 +112,6 @@ const {
 } = useAgentSessions()
 
 const sentinelRef = ref<HTMLElement | null>(null)
-let sentinelObserver: IntersectionObserver | null = null
 
 /** Last path segment, for the project chip. */
 function baseName(path: string): string {
@@ -142,13 +142,6 @@ function roleLabel(item: AgentSessionEntry): string {
 }
 
 // ── Infinite scroll ───────────────────────────────────────────
-
-function disconnectSentinel() {
-  if (sentinelObserver) {
-    sentinelObserver.disconnect()
-    sentinelObserver = null
-  }
-}
 
 /**
  * Nearest ancestor that actually scrolls.
@@ -181,19 +174,14 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
  * whenever the list grows: the sentinel element is re-rendered, so an observer
  * still holding the old (detached) node would never fire again.
  */
-function observeSentinel() {
-  disconnectSentinel()
-  const el = sentinelRef.value
-  if (!el) return
-  sentinelObserver = new IntersectionObserver((entries) => {
-    if (entries[0]?.isIntersecting && hasMore.value && !loading.value && !loadingMore.value) {
-      void loadMore()
-    }
-  }, { root: scrollParent(el), rootMargin: '120px' })
-  sentinelObserver.observe(el)
-}
+const { arm: observeSentinel, disarm: disconnectSentinel } = useInfiniteScroll({
+  target: () => sentinelRef.value,
+  root: () => scrollParent(sentinelRef.value),
+  rootMargin: '120px',
+  canLoad: () => hasMore.value && !loading.value && !loadingMore.value,
+  onLoad: () => { void loadMore() },
+})
 
-onUnmounted(disconnectSentinel)
 
 watch(
   () => [sessions.value.length, hasMore.value, loading.value, loadingMore.value, loadMoreError.value] as const,

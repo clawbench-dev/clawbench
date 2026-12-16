@@ -105,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, toRef, onBeforeUnmount } from 'vue'
+import { ref, watch, computed, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Eye, EyeOff, Import as ImportIcon } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -115,6 +115,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { useAcpSession, type AcpSessionInfo } from '@/composables/useAcpSession'
 import { useAgents } from '@/composables/useAgents'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { formatRelativeTime } from '@/utils/format'
 import { storageGet, storageRemove, storageSet } from '@/utils/safeStorage'
@@ -308,32 +309,18 @@ function loadMore() {
 
 // Infinite scroll via IntersectionObserver on sentinel element
 const sentinelRef = ref<HTMLElement | null>(null)
-let observer: IntersectionObserver | null = null
-
-function setupObserver() {
-  teardownObserver()
-  if (!sentinelRef.value) return
-  observer = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting && nextCursor.value && !acpSessionsLoading.value) {
-      loadMore()
-    }
-  }, { root: sentinelRef.value.parentElement, threshold: 0 })
-  observer.observe(sentinelRef.value)
-}
-
-function teardownObserver() {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-}
+const { arm: setupObserver, disarm: teardownObserver } = useInfiniteScroll({
+  target: () => sentinelRef.value,
+  root: () => sentinelRef.value?.parentElement ?? null,
+  threshold: 0,
+  canLoad: () => !!nextCursor.value && !acpSessionsLoading.value,
+  onLoad: () => loadMore(),
+})
 
 watch(sentinelRef, (el) => {
   if (el) setupObserver()
   else teardownObserver()
 })
-
-onBeforeUnmount(teardownObserver)
 </script>
 
 <style scoped>

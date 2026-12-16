@@ -390,6 +390,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import { useListNav } from '@/composables/useListNav'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useListKeys } from '@/composables/useListKeys'
 import { refLabelText } from '@/utils/gitGraph'
 import { formatRelativeTime, formatDateTime } from '@/utils/format'
@@ -681,7 +682,6 @@ const commitSearch = ref('')
 const listRef = ref(null)
 const contentRef = ref(null)
 const bodyRef = ref(null)
-const observer = ref(null)
 const graphCollapsed = ref(false)
 
 /**
@@ -903,25 +903,14 @@ watch(commitSearch, (q) => {
   searchTimer = setTimeout(() => emit('search', q), 300)
 })
 
-function observeList() {
-  if (!listRef.value) return
-  // Disconnect any previous observer
-  if (observer.value) observer.value.disconnect()
-  // Create observer with the actual scroll container as root
-  // so that scrolling inside .drilldown-body triggers intersection.
-  observer.value = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting && props.hasMore && !props.loadingMore) {
-      emit('load-more')
-    }
-  }, { threshold: 0.1, rootMargin: '100px', root: bodyRef.value || undefined })
-  observer.value.observe(listRef.value)
-}
-
-function unobserveList() {
-  if (observer.value) {
-    observer.value.disconnect()
-  }
-}
+const { arm: observeList, disarm: unobserveList } = useInfiniteScroll({
+  target: () => listRef.value,
+  root: () => bodyRef.value || undefined,
+  threshold: 0.1,
+  rootMargin: '100px',
+  canLoad: () => props.hasMore && !props.loadingMore,
+  onLoad: () => emit('load-more'),
+})
 
 onMounted(() => {
   nextTick(() => observeList())
