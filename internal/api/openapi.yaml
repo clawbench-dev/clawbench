@@ -123,6 +123,132 @@ paths:
         "409":
           description: 名称已存在
 
+  /api/secrets/request/respond:
+    post:
+      tags: [Secrets]
+      summary: 回答「填写凭证」卡片
+      description: 浏览器登录态调用。save=true 时值直接写入凭证库，等待中的工具只收到保存成功，拿不到值；save=false 表示用户拒绝。
+      operationId: secretsRequestRespond
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, save]
+              properties:
+                id:
+                  type: string
+                save:
+                  type: boolean
+                value:
+                  type: string
+      responses:
+        "200":
+          description: 已处理
+        "400":
+          description: 值不合法
+        "404":
+          description: 请求不存在或已过期
+        "409":
+          description: 凭证名已存在
+
+  /api/secrets/tools/request:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_request 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；阻塞等待用户在界面填写凭证，只返回是否保存成功。
+      operationId: secretsToolRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description, reason]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/list:
+    get:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_list 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；只返回名称与用途。
+      operationId: secretsToolList
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/http:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_http 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；在主进程内替换 $NAME 并发送请求，响应已脱敏。
+      operationId: secretsToolHTTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                method:
+                  type: string
+                url:
+                  type: string
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                body:
+                  type: string
+                timeout:
+                  type: integer
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/run:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_run 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；在项目目录下带凭证环境变量执行命令，输出已脱敏。
+      operationId: secretsToolRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command, description]
+              properties:
+                command:
+                  type: string
+                description:
+                  type: string
+                timeout:
+                  type: integer
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
   /api/secrets/{name}:
     put:
       tags: [Secrets]

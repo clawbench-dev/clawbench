@@ -7,6 +7,7 @@ package secrettools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/secretredact"
+	"clawbench/internal/secretrequest"
 	"clawbench/internal/secretstore"
 )
 
@@ -23,10 +25,17 @@ import (
 // first-party tools, even when a future MCP server exposes the same operations
 // to third-party CLIs.
 const (
-	ToolList = "secret_list"
-	ToolHTTP = "secret_http"
-	ToolRun  = "secret_run"
+	ToolList    = "secret_list"
+	ToolHTTP    = "secret_http"
+	ToolRun     = "secret_run"
+	ToolRequest = "secret_request"
 )
+
+// Requester blocks until the user answers the credential prompt. Implemented by
+// *secretrequest.Broker; an interface so tests can drive outcomes directly.
+type Requester interface {
+	Request(ctx context.Context, name, description, reason string) (secretrequest.Outcome, error)
+}
 
 const (
 	defaultHTTPTimeoutSec = 30
@@ -48,11 +57,15 @@ const (
 // Tools builds the credential toolset backed by values (decrypted credentials
 // for this turn). The redactor scrubs values from every output; callers also
 // install the same redactor on the runner so other tools' output is scrubbed.
-func Tools(values map[string]string, redactor *secretredact.Registry) []tools.Tool {
+func Tools(values map[string]string, redactor *secretredact.Registry, requester Requester) []tools.Tool {
+	if requester == nil {
+		requester = secretrequest.Default()
+	}
 	return []tools.Tool{
 		listTool{},
 		httpTool{values: values, redactor: redactor},
 		runTool{values: values, redactor: redactor},
+		requestTool{requester: requester},
 	}
 }
 
@@ -114,12 +127,22 @@ func (listTool) Spec() tools.Spec {
 }
 
 func (listTool) Run(_ tools.Env, _ json.RawMessage) tools.Result {
+	text, err := ListText()
+	if err != nil {
+		return tools.Result{Text: err.Error(), IsError: true}
+	}
+	return tools.Result{Text: text}
+}
+
+// ListText renders the saved credential names and purposes as plain text. It
+// never reads or decrypts values.
+func ListText() (string, error) {
 	list, err := secretstore.List()
 	if err != nil {
-		return tools.Result{Text: fmt.Sprintf("could not list credentials: %v", err), IsError: true}
+		return "", fmt.Errorf("could not list credentials: %w", err)
 	}
 	if len(list) == 0 {
-		return tools.Result{Text: "No credentials are saved."}
+		return "No credentials are saved.", nil
 	}
 	var b strings.Builder
 	for _, m := range list {
@@ -131,7 +154,7 @@ func (listTool) Run(_ tools.Env, _ json.RawMessage) tools.Result {
 		}
 		b.WriteString("\n")
 	}
-	return tools.Result{Text: strings.TrimRight(b.String(), "\n")}
+	return strings.TrimRight(b.String(), "\n"), nil
 }
 
 // ── secret_http ──
@@ -167,9 +190,9 @@ func (httpTool) Spec() tools.Spec {
 					schemaDescription: "Request URL. May contain $NAME placeholders.",
 				},
 				"headers": map[string]any{
-					"type":           "object",
-					"description":    "Optional request headers. Header values may contain $NAME placeholders.",
-					schemaAdditional: map[string]any{schemaType: schemaString},
+					"type":            "object",
+					schemaDescription: "Optional request headers. Header values may contain $NAME placeholders.",
+					schemaAdditional:  map[string]any{schemaType: schemaString},
 				},
 				"body": map[string]any{
 					schemaType:        schemaString,
@@ -321,7 +344,7 @@ func (runTool) Spec() tools.Spec {
 					schemaType:        schemaString,
 					schemaDescription: "Shell command to run. Saved credentials are available as environment variables.",
 				},
-				"description": map[string]any{
+				schemaDescription: map[string]any{
 					schemaType:        schemaString,
 					schemaDescription: "One short sentence describing what this command does, in the user's language.",
 				},
@@ -349,4 +372,94 @@ func (t runTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	res := tools.BashTool{Secrets: filtered}.Run(env, raw)
 	res.Text = redact(t.redactor, res.Text)
 	return res
+}
+
+// ── secret_request ──
+
+type requestTool struct {
+	requester Requester
+}
+
+func (requestTool) Name() string { return ToolRequest }
+
+func (requestTool) Snippet() string {
+	return "Ask the user to enter a missing credential (the value is never shown to you)"
+}
+
+func (requestTool) Guidelines() []string { return nil }
+
+func (requestTool) Spec() tools.Spec {
+	return tools.Spec{
+		Name: ToolRequest,
+		Description: "Ask the user to provide a credential that is not saved yet (an API key, token or password). " +
+			"A masked input card appears in the UI; the user's value is stored directly and never returned to you. " +
+			"You only receive whether it was saved. Use this instead of asking the user to paste secrets into chat.",
+		Parameters: map[string]any{
+			schemaType: schemaObject,
+			schemaProperties: map[string]any{
+				"name": map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "Credential name (uppercase letters, digits and underscores), e.g. OPENAI_API_KEY.",
+				},
+				schemaDescription: map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "What the credential is for, shown to the AI afterwards.",
+				},
+				"reason": map[string]any{
+					schemaType:        schemaString,
+					schemaDescription: "Why you need it right now, shown to the user on the input card.",
+				},
+			},
+			schemaRequired: []string{"name", "description", "reason"},
+		},
+	}
+}
+
+type requestArgs struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Reason      string `json:"reason"`
+}
+
+func (t requestTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
+	var args requestArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return tools.Result{Text: fmt.Sprintf("invalid arguments: %v", err), IsError: true}
+	}
+	name := strings.TrimSpace(args.Name)
+	description := strings.TrimSpace(args.Description)
+	reason := strings.TrimSpace(args.Reason)
+	if name == "" || reason == "" {
+		return tools.Result{Text: "name and reason are required", IsError: true}
+	}
+	ctx := env.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	outcome, err := t.requester.Request(ctx, name, description, reason)
+	if err != nil {
+		switch {
+		case errors.Is(err, secretrequest.ErrAlreadyExists):
+			return tools.Result{Text: fmt.Sprintf("Credential %s already exists; you can use it as $%s.", name, name)}
+		case errors.Is(err, secretrequest.ErrNoClient):
+			return tools.Result{Text: fmt.Sprintf("Cannot ask the user for credential %s: %v.", name, err), IsError: true}
+		case errors.Is(err, secretrequest.ErrTimeout):
+			return tools.Result{Text: fmt.Sprintf("Timed out waiting for the user to provide credential %s.", name), IsError: true}
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return tools.Result{Text: fmt.Sprintf("The request for credential %s was cancelled.", name), IsError: true}
+		default:
+			return tools.Result{Text: err.Error(), IsError: true}
+		}
+	}
+	switch outcome {
+	case secretrequest.OutcomeSaved:
+		return tools.Result{Text: fmt.Sprintf("The user saved credential %s. You can now use it as $%s.", name, name)}
+	case secretrequest.OutcomeDeclined:
+		return tools.Result{Text: fmt.Sprintf("The user declined to provide credential %s.", name), IsError: true}
+	case secretrequest.OutcomeTimeout:
+		return tools.Result{Text: fmt.Sprintf("Timed out waiting for the user to provide credential %s.", name), IsError: true}
+	default:
+		return tools.Result{Text: fmt.Sprintf("Could not ask the user for credential %s.", name), IsError: true}
+	}
 }

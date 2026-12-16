@@ -33,6 +33,7 @@ import (
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
 	"clawbench/internal/secretredact"
+	"clawbench/internal/secretrequest"
 	"clawbench/internal/secretstore"
 	"clawbench/internal/secrettools"
 	"clawbench/internal/skill"
@@ -338,11 +339,11 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 // scrubber the runner applies to every tool result.
 //
 // Nothing is added to the system prompt: the model discovers credential names
-// by calling secret_list. The tools are gated on the exec capability because
-// secret_run can run shell commands and secret_http can reach the network — the
-// same reach bash already grants. A turn with no saved credentials gets neither
-// tools nor a scrubber, so the tool list stays unchanged for users who do not
-// use the vault.
+// by calling secret_list and asks for missing ones with secret_request. The
+// tools are gated on the exec capability because secret_run can run shell
+// commands and secret_http can reach the network — the same reach bash already
+// grants. They are attached even when the vault is empty so secret_request can
+// ask the user for the first credential.
 func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string) {
 	if !policy.Has(model.CapExec) {
 		return nil, nil
@@ -350,14 +351,11 @@ func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string) 
 	values, err := secretstore.ResolveAll()
 	if err != nil {
 		slog.Warn("builtin: failed to load credentials for turn", "err", err)
-		return nil, nil
-	}
-	if len(values) == 0 {
-		return nil, nil
+		values = nil
 	}
 	reg := secretredact.NewRegistry()
 	reg.RegisterAll(values)
-	return secrettools.Tools(values, reg), reg.Redact
+	return secrettools.Tools(values, reg, secretrequest.Default()), reg.Redact
 }
 
 // attachMCP resolves this agent's MCP policy and returns the tools it may use.

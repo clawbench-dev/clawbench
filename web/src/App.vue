@@ -647,6 +647,9 @@
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
       <McpToolConfirmDialog />
 
+      <!-- AI 索要缺失凭证：打码输入，值直接进凭证库 -->
+      <SecretRequestDialog />
+
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -907,7 +910,9 @@ import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import TranslateSheet from './components/common/TranslateSheet.vue'
 import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
+import SecretRequestDialog from './components/SecretRequestDialog.vue'
 import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
+import { parseSecretRequest, useSecretRequest } from './composables/useSecretRequest'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -2581,6 +2586,18 @@ const removeMcpConfirmHandler = onEvent((event, data) => {
     if (event !== 'mcp_tool_confirm') return
     const req = parseConfirmRequest(data)
     if (req) useMcpConfirm().enqueue(req)
+})
+
+// AI 索要缺失凭证：后端推 secret_request，界面弹打码输入卡片。
+const removeSecretRequestHandler = onEvent((event, data) => {
+    if (event !== 'secret_request') return
+    const d = (data || {}) as Record<string, unknown>
+    if (d.expired === true) {
+        useSecretRequest().close(typeof d.id === 'string' ? d.id : '')
+        return
+    }
+    const req = parseSecretRequest(data)
+    if (req) useSecretRequest().enqueue(req)
 })
 
 const removeDataChangedHandler = onEvent((event, data) => {
@@ -5635,6 +5652,7 @@ onUnmounted(() => {
     removeTaskHandler()
     removeDataChangedHandler()
     removeMcpConfirmHandler()
+    removeSecretRequestHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()

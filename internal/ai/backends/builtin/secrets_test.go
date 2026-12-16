@@ -35,25 +35,24 @@ func TestAttachSecrets_GatedByExecAndPresence(t *testing.T) {
 	setupSecretBackendTest(t)
 	execPolicy := model.ToolPolicy{Allow: []string{model.CapExec}}
 
-	// No saved credentials: no tools, no scrubber.
-	toolsOut, redact := attachSecrets(execPolicy)
+	// Without exec: no credential tools at all (secret_run/secret_http need exec reach).
+	toolsOut, redact := attachSecrets(model.ToolPolicy{Allow: []string{model.CapFSRead}})
 	assert.Empty(t, toolsOut)
 	assert.Nil(t, redact)
 
-	require.NoError(t, secretstore.Create("API_KEY", "Call API", "sk-backend-secret-123456"))
-
-	// Without exec: still nothing (secret_run/secret_http need exec reach).
-	toolsOut, redact = attachSecrets(model.ToolPolicy{Allow: []string{model.CapFSRead}})
-	assert.Empty(t, toolsOut)
-	assert.Nil(t, redact)
-
-	// With exec: the three credential tools plus a scrubber.
+	// With exec even before any credential exists: all four tools are present so
+	// secret_list can report an empty vault and secret_request can ask the user.
 	toolsOut, redact = attachSecrets(execPolicy)
 	names := make([]string, 0, len(toolsOut))
 	for _, tl := range toolsOut {
 		names = append(names, tl.Name())
 	}
-	assert.ElementsMatch(t, []string{"secret_list", "secret_http", "secret_run"}, names)
+	assert.ElementsMatch(t, []string{"secret_list", "secret_http", "secret_run", "secret_request"}, names)
+	require.NotNil(t, redact)
+
+	require.NoError(t, secretstore.Create("API_KEY", "Call API", "sk-backend-secret-123456"))
+	toolsOut, redact = attachSecrets(execPolicy)
+	assert.Len(t, toolsOut, 4)
 	require.NotNil(t, redact)
 	assert.Equal(t, "token=[已隐藏:API_KEY]", redact("token=sk-backend-secret-123456"))
 }

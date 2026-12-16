@@ -1,0 +1,153 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/middleware"
+	"clawbench/internal/model"
+	"clawbench/internal/secretredact"
+	"clawbench/internal/secretrequest"
+	"clawbench/internal/secretstore"
+	"clawbench/internal/secrettools"
+)
+
+// The endpoints in this file back the credential tools exposed by the built-in
+// MCP server (internal/mcpserver) to third-party CLIs. The secret values stay in
+// this process: the MCP subprocess sends placeholders and receives scrubbed
+// text only. They accept ONLY requests carrying a valid MCP gateway token, so a
+// browser session cannot use them as a generic "run a command with secrets" API.
+
+func requireSecretMCPToken(w http.ResponseWriter, r *http.Request) bool {
+	if !middleware.IsMCPTokenRequest(r) {
+		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return false
+	}
+	return true
+}
+
+type secretToolResponse struct {
+	Text    string `json:"text"`
+	IsError bool   `json:"isError"`
+}
+
+// ServeSecretToolList backs the secret_list MCP tool (GET /api/secrets/tools/list).
+func ServeSecretToolList(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	if !requireSecretMCPToken(w, r) {
+		return
+	}
+	text, err := secrettools.ListText()
+	if err != nil {
+		slog.Error("secret tool list failed", slog.String("error", err.Error()))
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	writeJSON(w, http.StatusOK, secretToolResponse{Text: text})
+}
+
+// ServeSecretToolHTTP backs the secret_http MCP tool (POST /api/secrets/tools/http).
+func ServeSecretToolHTTP(w http.ResponseWriter, r *http.Request) {
+	serveSecretTool(w, r, secrettools.ToolHTTP, false)
+}
+
+// ServeSecretToolRun backs the secret_run MCP tool (POST /api/secrets/tools/run).
+func ServeSecretToolRun(w http.ResponseWriter, r *http.Request) {
+	serveSecretTool(w, r, secrettools.ToolRun, true)
+}
+
+// ServeSecretToolRequest backs the secret_request MCP tool
+// (POST /api/secrets/tools/request). It blocks until the user answers the card.
+func ServeSecretToolRequest(w http.ResponseWriter, r *http.Request) {
+	serveSecretTool(w, r, secrettools.ToolRequest, false)
+}
+
+func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, needsProject bool) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	if !requireSecretMCPToken(w, r) {
+		return
+	}
+	var raw json.RawMessage
+	if !decodeJSON(w, r, &raw) {
+		return
+	}
+
+	values, err := secretstore.ResolveAll()
+	if err != nil {
+		slog.Error("secret tool: failed to load credentials", slog.String("tool", toolName), slog.String("error", err.Error()))
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	reg := secretredact.NewRegistry()
+	reg.RegisterAll(values)
+
+	var tool tools.Tool
+	for _, t := range secrettools.Tools(values, reg, secretrequest.Default()) {
+		if t.Name() == toolName {
+			tool = t
+			break
+		}
+	}
+	if tool == nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+
+	root := middleware.GetProjectFromCookie(r)
+	if needsProject && root == "" {
+		writeJSON(w, http.StatusOK, secretToolResponse{
+			Text:    "No project is selected, so a command cannot be run.",
+			IsError: true,
+		})
+		return
+	}
+	res := tool.Run(tools.Env{Ctx: r.Context(), Root: root}, raw)
+	writeJSON(w, http.StatusOK, secretToolResponse{Text: res.Text, IsError: res.IsError})
+}
+
+// ServeSecretRequestRespond handles POST /api/secrets/request/respond — the UI
+// answers the credential input card. On save the value is written straight to
+// the vault; the waiting tool only learns the outcome, never the value.
+func ServeSecretRequestRespond(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req struct {
+		ID    string `json:"id"`
+		Save  bool   `json:"save"`
+		Value string `json:"value"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.ID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	if err := secretrequest.Default().Respond(req.ID, req.Save, req.Value); err != nil {
+		switch {
+		case errors.Is(err, secretrequest.ErrUnknownID):
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		case errors.Is(err, secretstore.ErrInvalidName):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidSecretName")
+		case errors.Is(err, secretstore.ErrReservedName):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ReservedSecretName")
+		case errors.Is(err, secretstore.ErrInvalidValue):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidSecretValue")
+		case errors.Is(err, secretstore.ErrNameExists):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "SecretNameExists")
+		default:
+			slog.Error("secret request respond failed", slog.String("error", err.Error()))
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

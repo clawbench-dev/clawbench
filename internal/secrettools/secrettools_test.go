@@ -1,6 +1,7 @@
 package secrettools
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/secretredact"
+	"clawbench/internal/secretrequest"
 	"clawbench/internal/secretstore"
 	"clawbench/internal/store"
 
@@ -46,10 +48,23 @@ func testTools(t *testing.T, values map[string]string) map[string]tools.Tool {
 	reg := secretredact.NewRegistry()
 	reg.RegisterAll(values)
 	out := make(map[string]tools.Tool)
-	for _, tool := range Tools(values, reg) {
+	for _, tool := range Tools(values, reg, &fakeRequester{}) {
 		out[tool.Name()] = tool
 	}
 	return out
+}
+
+type fakeRequester struct {
+	outcome secretrequest.Outcome
+	err     error
+	gotName string
+	gotDesc string
+	gotWhy  string
+}
+
+func (f *fakeRequester) Request(_ context.Context, name, description, reason string) (secretrequest.Outcome, error) {
+	f.gotName, f.gotDesc, f.gotWhy = name, description, reason
+	return f.outcome, f.err
 }
 
 func TestToolsExposeExpectedNames(t *testing.T) {
@@ -58,6 +73,7 @@ func TestToolsExposeExpectedNames(t *testing.T) {
 	assert.Contains(t, ts, ToolList)
 	assert.Contains(t, ts, ToolHTTP)
 	assert.Contains(t, ts, ToolRun)
+	assert.Contains(t, ts, ToolRequest)
 }
 
 func TestSecretListReturnsMetadataOnly(t *testing.T) {
@@ -192,4 +208,80 @@ func TestSecretListErrorSurfaces(t *testing.T) {
 	res := ts[ToolList].Run(tools.Env{}, nil)
 	assert.True(t, res.IsError)
 	assert.Contains(t, res.Text, "could not list credentials")
+}
+
+func requestToolWith(req Requester) tools.Tool {
+	for _, tl := range Tools(nil, nil, req) {
+		if tl.Name() == ToolRequest {
+			return tl
+		}
+	}
+	return nil
+}
+
+func TestSecretRequestOutcomes(t *testing.T) {
+	args := json.RawMessage(`{"name":"API_KEY","description":"Call API","reason":"Need it"}`)
+
+	t.Run("saved", func(t *testing.T) {
+		req := &fakeRequester{outcome: secretrequest.OutcomeSaved}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.False(t, res.IsError, res.Text)
+		assert.Contains(t, res.Text, "saved credential API_KEY")
+		assert.NotContains(t, res.Text, "value")
+		assert.Equal(t, "API_KEY", req.gotName)
+		assert.Equal(t, "Call API", req.gotDesc)
+		assert.Equal(t, "Need it", req.gotWhy)
+	})
+
+	t.Run("declined", func(t *testing.T) {
+		req := &fakeRequester{outcome: secretrequest.OutcomeDeclined}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "declined")
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		req := &fakeRequester{err: secretrequest.ErrTimeout}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "Timed out")
+	})
+
+	t.Run("no client", func(t *testing.T) {
+		req := &fakeRequester{err: secretrequest.ErrNoClient}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "Cannot ask the user")
+	})
+
+	t.Run("already exists", func(t *testing.T) {
+		req := &fakeRequester{err: secretrequest.ErrAlreadyExists}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.False(t, res.IsError, res.Text)
+		assert.Contains(t, res.Text, "already exists")
+	})
+
+	t.Run("cancelled context", func(t *testing.T) {
+		req := &fakeRequester{err: context.Canceled}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "cancelled")
+	})
+
+	t.Run("validation error", func(t *testing.T) {
+		req := &fakeRequester{err: secretstore.ErrInvalidName}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "invalid secret name")
+	})
+
+	t.Run("bad arguments", func(t *testing.T) {
+		res := requestToolWith(&fakeRequester{}).Run(tools.Env{}, json.RawMessage(`{`))
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "invalid arguments")
+
+		res = requestToolWith(&fakeRequester{}).Run(tools.Env{}, json.RawMessage(`{"name":"API_KEY"}`))
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "required")
+	})
 }
