@@ -24,12 +24,45 @@ var docPaths = struct {
 	route      string
 	specHosted string // 规格：托管应用
 	specIndex  string
+	agents     string // 给写应用的人和 AI 的规约
 }{
 	manifest:   filepath.Join("..", "..", "hosted-apps-dev", "docs", "manifest.md"),
 	faq:        filepath.Join("..", "..", "hosted-apps-dev", "docs", "faq.md"),
 	route:      filepath.Join("..", "..", "hosted-apps-dev", "docs", "README.md"),
 	specHosted: filepath.Join("..", "..", "docs", "spec", "features", "hosted-apps.md"),
 	specIndex:  filepath.Join("..", "..", "docs", "spec", "README.md"),
+	agents:     filepath.Join("..", "..", "hosted-apps-dev", "AGENTS.md"),
+}
+
+// TestAgentsDocCapabilityTableMatchesTheTable 对照规约（hosted-apps-dev/AGENTS.md）
+// 第四节的能力表。
+//
+// 这份表曾经漂过，而没有任何东西变红：它写着 `file.write` "预留，目前没有任何通道
+// 能调"（其实早就能用了），还漏了 `task.write` 和 `card.read`。写应用的人和 AI 都
+// 是照它抄的，所以它必须和 manifest.md 一样被盯着。
+//
+// 只核**名单**，不核那一列的"要不要进程"：那份口径（"可以" / "要"）与能力表的
+// Invoke/Backend 不是一一对应（task.write 页面能调、但没有私有目录会被拒），
+// 硬套布尔位只会逼人把文字改成看不懂的样子。
+func TestAgentsDocCapabilityTableMatchesTheTable(t *testing.T) {
+	doc := readDoc(t, docPaths.agents)
+	rows := tableRowsAfter(t, doc, "| 能力 | 用途 | 不要进程 |")
+	got := map[string]bool{}
+	for _, cells := range rows {
+		if len(cells) < 3 {
+			t.Fatalf("AGENTS.md row %v: want 3 columns", cells)
+		}
+		for name := range backtickedCapabilities(t, cells[0]) {
+			got[name] = true
+		}
+	}
+	want := map[string]bool{}
+	for _, spec := range CapabilitySpecs() {
+		want[spec.Name] = true
+	}
+	if !sameSet(got, want) {
+		t.Fatalf("AGENTS.md lists %v, the capability table has %v", sorted(got), sorted(want))
+	}
 }
 
 // TestManifestDocCapabilityTableMatchesTheTable 对照 manifest.md 的能力表。
@@ -158,7 +191,7 @@ func TestSpecIndexSummaryListsEveryCapability(t *testing.T) {
 // 文档对照就是本文件。这里只钉住"被承诺的那几份文档真的被读过"，防止有人把上面
 // 的测试删掉后承诺还在。
 func TestSDKCoverageIsClaimedOnlyWhereTested(t *testing.T) {
-	for _, path := range []string{docPaths.manifest, docPaths.faq, docPaths.route, docPaths.specHosted, docPaths.specIndex} {
+	for _, path := range []string{docPaths.manifest, docPaths.faq, docPaths.route, docPaths.specHosted, docPaths.specIndex, docPaths.agents} {
 		if strings.TrimSpace(readDoc(t, path)) == "" {
 			t.Fatalf("%s is empty: the doc conformance tests would pass vacuously", path)
 		}
