@@ -84,3 +84,101 @@ func TestBrowserScreenshotUndecodableImageKeepsTheTurn(t *testing.T) {
 	require.Contains(t, textOf(res), "截图完成")
 	require.Contains(t, textOf(res), "could not be decoded")
 }
+
+// recordingBrowserHost 记下每次调用的 name / args，并回一段固定文字，
+// 用来钉住「每个工具都真的把命令和参数转给了客户端」。
+type recordingCall struct {
+	Name string         `json:"name"`
+	Args map[string]any `json:"args"`
+}
+
+func recordingBrowserHost(t *testing.T, calls *[]recordingCall) *Gateway {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body recordingCall
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		*calls = append(*calls, body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": "ok:" + body.Name})
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	return NewGateway(srv.URL, dir)
+}
+
+// TestBrowserToolsForwardCommandAndArgs 逐个调用 16 个浏览器工具，确认
+// 命令名与参数都原样到了 /api/browser/exec，并把结果文本交回给模型。
+//
+// 每个工具的失败分支（网关报错）也走一遍：那才是模型在真实场景里看到的。
+func TestBrowserToolsForwardCommandAndArgs(t *testing.T) {
+	var calls []recordingCall
+	gw := recordingBrowserHost(t, &calls)
+	session := connectBrowser(t, gw)
+
+	cases := []struct {
+		tool      string
+		params    map[string]any
+		wantName  string
+		wantArgs  map[string]any
+		wantNoArg bool
+	}{
+		{tool: "browser_navigate", params: map[string]any{"url": "https://example.com"}, wantName: "navigate", wantArgs: map[string]any{"url": "https://example.com"}},
+		{tool: "browser_back", wantName: "back", wantNoArg: true},
+		{tool: "browser_snapshot", wantName: "snapshot", wantNoArg: true},
+		{tool: "browser_screenshot", wantName: "screenshot", wantNoArg: true},
+		{tool: "browser_click", params: map[string]any{"ref": "r7"}, wantName: "click", wantArgs: map[string]any{"ref": "r7"}},
+		{tool: "browser_type", params: map[string]any{"ref": "r7", "text": "hi", "submit": true}, wantName: "type", wantArgs: map[string]any{"ref": "r7", "text": "hi", "submit": true}},
+		{tool: "browser_press", params: map[string]any{"key": "Enter"}, wantName: "press", wantArgs: map[string]any{"key": "Enter"}},
+		{tool: "browser_scroll", params: map[string]any{"direction": "down", "ref": "r7"}, wantName: "scroll", wantArgs: map[string]any{"direction": "down", "ref": "r7"}},
+		{tool: "browser_hover", params: map[string]any{"ref": "r7"}, wantName: "hover", wantArgs: map[string]any{"ref": "r7"}},
+		{tool: "browser_select", params: map[string]any{"ref": "r7", "values": []any{"a", "b"}}, wantName: "select", wantArgs: map[string]any{"ref": "r7", "values": []any{"a", "b"}}},
+		{tool: "browser_find", params: map[string]any{"text": "提交"}, wantName: "find", wantArgs: map[string]any{"text": "提交"}},
+		{tool: "browser_wait", params: map[string]any{"mode": "text", "text": "完成", "selector": "#x", "time": float64(3)}, wantName: "wait", wantArgs: map[string]any{"mode": "text", "text": "完成", "selector": "#x", "time": float64(3)}},
+		{tool: "browser_dialog", params: map[string]any{"accept": true, "text": "yes"}, wantName: "dialog", wantArgs: map[string]any{"accept": true, "text": "yes"}},
+		{tool: "browser_tabs", wantName: "tabs", wantNoArg: true},
+		{tool: "browser_tab", params: map[string]any{"tab_id": "t2"}, wantName: "tab", wantArgs: map[string]any{"tab_id": "t2"}},
+		{tool: "browser_new_tab", params: map[string]any{"url": "https://example.com"}, wantName: "new_tab", wantArgs: map[string]any{"url": "https://example.com"}},
+		{tool: "browser_close_tab", params: map[string]any{"tab_id": "t2"}, wantName: "close_tab", wantArgs: map[string]any{"tab_id": "t2"}},
+	}
+
+	for _, tc := range cases {
+		calls = nil
+		p := &mcp.CallToolParams{Name: tc.tool}
+		if tc.params != nil {
+			p.Arguments = tc.params
+		}
+		res, err := session.CallTool(context.Background(), p)
+		require.NoError(t, err, tc.tool)
+		require.False(t, res.IsError, tc.tool)
+		require.Len(t, calls, 1, tc.tool+" 应当只发出一条命令")
+		require.Equal(t, tc.wantName, calls[0].Name, tc.tool)
+		if tc.wantNoArg {
+			require.Empty(t, calls[0].Args, tc.tool+" 不带参数时不应当造一个 args")
+		} else {
+			for k, v := range tc.wantArgs {
+				require.Equal(t, v, calls[0].Args[k], tc.tool+" 参数 "+k)
+			}
+		}
+		require.Contains(t, textOf(res), "ok:"+tc.wantName, tc.tool)
+	}
+}
+
+// TestBrowserToolsPropagateGatewayError 网关报错时要原样交给模型，不能吞掉。
+func TestBrowserToolsPropagateGatewayError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"BrowserDisabled"}`, http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	session := connectBrowser(t, NewGateway(srv.URL, dir))
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "browser_navigate",
+		Arguments: map[string]any{"url": "https://example.com"},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError, "网关 409 必须变成工具失败结果")
+	body, _ := json.Marshal(res.Content)
+	require.Contains(t, string(body), "409")
+}

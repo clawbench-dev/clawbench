@@ -1250,3 +1250,29 @@ func TestAnthropic_ImageOnlyRequestHasNoEmptyTextBlock(t *testing.T) {
 		t.Fatalf("the only block must be the image, got %+v", blocks[0])
 	}
 }
+
+// TestUsagePromptSize 钉住「上下文占用用的是提供方真实计费的 prompt 总量」。
+//
+// PromptTotal 是权威值；缺失时按两套协议的约定兜底——OpenAI 风格 input 已含
+// 缓存部分，Anthropic 的 input 不含（要比缓存计数大才判成 OpenAI 风格）。
+func TestUsagePromptSize(t *testing.T) {
+	cases := []struct {
+		name string
+		u    Usage
+		want int
+	}{
+		{"PromptTotal 优先", Usage{InputTokens: 10, CacheReadTokens: 5, PromptTotal: 42}, 42},
+		{"OpenAI 风格：input 已含缓存", Usage{InputTokens: 100, CacheReadTokens: 60}, 100},
+		{"Anthropic 风格：input 不含缓存", Usage{InputTokens: 10, CacheReadTokens: 60, CacheWriteTokens: 30}, 100},
+		{"没有任何数据", Usage{}, 0},
+		{"只有 input", Usage{InputTokens: 7}, 7},
+		{"只有缓存", Usage{CacheReadTokens: 9}, 9},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.u.PromptSize(); got != tc.want {
+				t.Fatalf("PromptSize() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

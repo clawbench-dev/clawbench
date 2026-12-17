@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -223,4 +225,42 @@ func TestMemoryWriteRelaysServerRefusal(t *testing.T) {
 		"action": "add", "subject": "t", "content": "x", "quote": "q",
 	})
 	require.Contains(t, msg, "敏感内容")
+}
+
+// memoryGatewayErr 把主进程的 400 / 409 / 404 翻成模型能据此改写的提示：
+// 每一句都要指对「为什么被拒、下一步做什么」，而不是一句「请求失败」。
+func TestMemoryGatewayErrMessages(t *testing.T) {
+	t.Run("400：原话转达", func(t *testing.T) {
+		err := memoryGatewayErr(&GatewayError{Status: http.StatusBadRequest, Message: "内容太长"})
+		require.Contains(t, err.Error(), "内容太长")
+	})
+
+	t.Run("409 SelfImproveDisabled：指向设置页的开关", func(t *testing.T) {
+		err := memoryGatewayErr(&GatewayError{Status: http.StatusConflict, Message: "SelfImproveDisabled"})
+		require.Contains(t, err.Error(), "turned off")
+		require.Contains(t, err.Error(), "Settings")
+	})
+
+	t.Run("409 其它：容量满", func(t *testing.T) {
+		err := memoryGatewayErr(&GatewayError{Status: http.StatusConflict, Message: "limit reached"})
+		require.Contains(t, err.Error(), "memory store refused")
+		require.Contains(t, err.Error(), "limit reached")
+	})
+
+	t.Run("404：没有这条记忆", func(t *testing.T) {
+		err := memoryGatewayErr(&GatewayError{Status: http.StatusNotFound, Message: "MemoryNotFound"})
+		require.Contains(t, err.Error(), "no such memory")
+	})
+
+	t.Run("包装过的 GatewayError 也要认出来", func(t *testing.T) {
+		// errors.As 而非类型断言：否则 fmt.Errorf 包一层就退化成「原样返回」。
+		wrapped := fmt.Errorf("wrapped: %w", &GatewayError{Status: http.StatusConflict, Message: "SelfImproveDisabled"})
+		err := memoryGatewayErr(wrapped)
+		require.Contains(t, err.Error(), "turned off")
+	})
+
+	t.Run("其它错误原样返回", func(t *testing.T) {
+		base := errors.New("boom")
+		require.ErrorIs(t, memoryGatewayErr(base), base)
+	})
 }
