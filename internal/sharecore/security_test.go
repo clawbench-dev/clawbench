@@ -1,6 +1,7 @@
 package sharecore
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -78,4 +79,19 @@ func TestHashPassword_RejectsInvalid(t *testing.T) {
 	}
 	_, err = HashPassword(long)
 	require.ErrorIs(t, err, ErrPasswordInvalid)
+}
+
+// bcrypt 自己失败时把错误交出去，不能返回一个空哈希当成功
+// （调用方会把它存进库里，用户之后无论输什么都解不开）。
+func TestHashPassword_PropagatesBcryptFailure(t *testing.T) {
+	orig := bcryptGenerate
+	bcryptGenerate = func(password []byte, cost int) ([]byte, error) {
+		return nil, errors.New("bcrypt exploded")
+	}
+	t.Cleanup(func() { bcryptGenerate = orig })
+
+	hash, err := HashPassword("valid-pass")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bcrypt exploded")
+	assert.Empty(t, hash)
 }

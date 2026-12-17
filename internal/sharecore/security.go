@@ -35,12 +35,18 @@ func ValidatePassword(password string) error {
 	return nil
 }
 
+// bcryptGenerate 是 bcrypt 的哈希函数。
+//
+// 字段化只为测试能注入失败：真实 bcrypt 只在密码超过 72 字节时报错，而那种
+// 输入已经被 ValidatePassword 挡在门外，所以失败分支在正常情况下走不到。
+var bcryptGenerate = bcrypt.GenerateFromPassword
+
 // HashPassword turns a validated password into the stored bcrypt hash.
 func HashPassword(password string) (string, error) {
 	if err := ValidatePassword(password); err != nil {
 		return "", err
 	}
-	raw, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	raw, err := bcryptGenerate([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return "", err
 	}

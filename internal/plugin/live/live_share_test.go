@@ -2750,10 +2750,10 @@ func TestLiveShareCreate_SecondPostDuringMeetingDoesNotRewriteState(t *testing.T
 	var first liveShareManageResponse
 	w := httptest.NewRecorder()
 	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/live"), map[string]any{
-		"title":       "进行中的会议",
-		"allowTalk":   true,
-		"notes":       true,
-		"screen":      true,
+		"title":     "进行中的会议",
+		"allowTalk": true,
+		"notes":     true,
+		"screen":    true,
 	}))
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &first))

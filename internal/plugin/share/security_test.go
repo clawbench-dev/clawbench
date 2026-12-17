@@ -486,7 +486,7 @@ func TestNormalizeShareKind(t *testing.T) {
 // clientIP 取 RemoteAddr 的主机部分（刻意不读 X-Forwarded-For：这条链路
 // 没有可信代理，那个头谁都能伪造）。
 func TestClientIP(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	req.RemoteAddr = "192.168.1.9:41000"
 	assert.Equal(t, "192.168.1.9", clientIP(req))
 
