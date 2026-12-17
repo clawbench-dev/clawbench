@@ -90,3 +90,104 @@ describe('the browser partition rules', () => {
     expect(installAt).toBeGreaterThan(createAt)
   })
 })
+
+/**
+ * Wiring guards for the CDP driver (the "second half" of the browser tab).
+ *
+ * `browserDriver.ts` imports `electron` at module scope, so — same convention
+ * as above — what is pinned here is the wiring: three names must agree
+ * (preload channel, main handler, renderer contract) or the whole thing is a
+ * call that silently does nothing.
+ */
+const DRIVER = 'desktop/src/main/browserDriver.ts'
+const PRELOAD = 'desktop/src/preload/index.ts'
+const CONTRACT = 'web/src/utils/clawbenchNative.ts'
+
+describe('the CDP driver is wired end to end', () => {
+  it('the driver registers its IPC handler at startup', () => {
+    const index = readRepoFile(INDEX)
+    expect(index).toContain("import { registerBrowserDriverIpc } from './browserDriver'")
+    expect(index).toContain('registerBrowserDriverIpc()')
+  })
+
+  it('the preload exposes the same channel name the driver handles', () => {
+    const preload = readRepoFile(PRELOAD)
+    const driver = readRepoFile(DRIVER)
+    expect(driver).toContain("ipcMain.handle('native:browser-action'")
+    expect(preload).toContain("ipcRenderer.invoke('native:browser-action'")
+    expect(driver).toContain("ipcMain.handle('native:browser-attach'")
+    expect(preload).toContain("ipcRenderer.invoke('native:browser-attach'")
+    expect(driver).toContain("ipcMain.handle('native:browser-detach'")
+    expect(preload).toContain("ipcRenderer.invoke('native:browser-detach'")
+    expect(driver).toContain("ipcMain.handle('native:browser-dialog'")
+    expect(preload).toContain("ipcRenderer.invoke('native:browser-dialog'")
+  })
+
+  it('the renderer contract declares the optional members the preload exposes', () => {
+    // Optional on purpose: an old shell (or Android) has none of them, and the
+    // renderer falls back to running the injected scripts itself.
+    const contract = readRepoFile(CONTRACT)
+    expect(contract).toMatch(/browserAction\?\(/)
+    expect(contract).toMatch(/browserAttach\?\(/)
+    expect(contract).toMatch(/browserDetach\?\(/)
+    expect(contract).toMatch(/browserDialog\?\(/)
+  })
+
+  it('the driver only ever attaches to a webview guest, never the main window', () => {
+    const src = readRepoFile(DRIVER)
+    // The renderer passes a webContents id; without this check a bug there
+    // would let the renderer drive the app's own page with arbitrary CDP.
+    expect(src).toContain("wc.getType() !== 'webview'")
+  })
+
+  it('a click refuses when another element covers the target', () => {
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain('coveredBy')
+    expect(src).toContain('elementFromPoint')
+    // and says so in the error the model reads
+    expect(src).toContain('挡住了')
+  })
+
+  it('a page dialog blocks other actions with a message that names browser_dialog', () => {
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain('Page.javascriptDialogOpening')
+    expect(src).toContain('Page.handleJavaScriptDialog')
+    expect(src).toContain('browser_dialog')
+  })
+
+  it('Page.enable is sent on attach, or dialog events never arrive', () => {
+    // Without Page.enable the protocol sends no Page.* events at all: the page
+    // sits on a confirm() and our click hangs until the 30s timeout with no
+    // explanation. Verified on a real Electron guest.
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain("sendCommand('Page.enable')")
+  })
+
+  it('a dialog raised mid-action ends the action instead of hanging', () => {
+    // mouseReleased does not return until the dialog is answered, so the action
+    // must be raced against the dialog event.
+    const src = readRepoFile(DRIVER)
+    expect(src).toContain('Promise.race')
+    expect(src).toContain('onDialog')
+  })
+
+  it('never answers a dialog on the model behalf', () => {
+    // `confirm("确定删除吗")` answered with accept:true is deciding for the
+    // user. Only the explicit browser_dialog call may accept.
+    const src = readRepoFile(DRIVER)
+    const auto = src.match(/handleJavaScriptDialog'[^)]*accept: true[^)]*\)\s*\.then/g)
+    expect(auto, 'a dialog must not be auto-accepted').toBeNull()
+  })
+
+  it('clicks and typing are real CDP input, not synthetic DOM events', () => {
+    const src = readRepoFile(DRIVER)
+    // Real mouse/keyboard input is what the page can tell apart from a script
+    // (isTrusted). `clickPoint` and `pressKey` are the only click paths here.
+    expect(src).toContain('Input.dispatchMouseEvent')
+    expect(src).toContain('Input.insertText')
+    expect(src).toContain('Input.dispatchKeyEvent')
+    // No synthetic MouseEvent click anywhere: a script-dispatched click is
+    // exactly what was replaced (and it cannot see that it was blocked).
+    expect(src).not.toContain("new MouseEvent")
+  })
+})

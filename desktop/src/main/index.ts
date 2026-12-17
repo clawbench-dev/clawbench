@@ -8,6 +8,7 @@ import { createMainWindow, getMainWindow } from './window'
 import { registerBridge } from './bridge'
 import { registerCertificateHandler } from './certificate'
 import { installBrowserPartitionRules } from './browser'
+import { registerBrowserDriverIpc } from './browserDriver'
 import { handOffToPointedVersion } from './install'
 import { applyInstanceProfile } from './instance'
 import { flushFloatingBounds, hasAppTray, initFloating, openMainWindow } from './floating'
@@ -170,6 +171,8 @@ app.whenReady().then(async () => {
   // No OS menu bar — the app is fully UI-driven.
   Menu.setApplicationMenu(null)
   registerBridge()
+  // 内嵌浏览器的动作执行（CDP）：渲染层把动作交进来，主进程对那个 webview 的页面执行。
+  registerBrowserDriverIpc()
   // Prompt (once per connection) when a server's TLS certificate cannot be
   // verified, instead of failing the navigation outright. Mirrors Android's
   // "Trust and continue" dialog; without this a self-hosted server with a

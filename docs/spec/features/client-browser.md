@@ -50,7 +50,7 @@ flowchart TD
 - **两个客户端，同一份页签界面，两套「网页」**：桌面端用 Electron 的 `<webview>` 元素（要主窗口打开 `webviewTag` 开关）；安卓端用原生盖在页签上的一块 WebView——安卓的 WebView 里放不了另一个 WebView，位置由前端量好网页区再报给原生（`browserShow(tabId, {x,y,w,h,dpr})`）。页签界面（标签条、工具条、空状态）两边是同一份代码，`useBrowserPanel` 也只认同一组方法（`web/src/utils/androidBrowserBridge.ts` 把原生桥包成 `<webview>` 的形状）。纯浏览器里页签消失（`available()` 判桌面壳或安卓壳）。
 - **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
-- **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。`browser_navigate` 给回环地址时服务端自动建端口映射并改写地址，见下文。
+- **13 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`，加上 `browser_hover`（悬停展开的菜单）/ `browser_select`（下拉框按值或文字选）/ `browser_find`（按文字找元素，返回一个 ref）/ `browser_wait`（等文字出现、消失、元素出现，或等一段时间）/ `browser_dialog`（回答 alert / confirm / prompt 弹窗）。动作类工具把最新页面快照一起带回来（省一个来回）。**`browser_wait` 不是多余的**：每个动作只等「页面停稳」，异步渲染的页面（点完等接口回来才出表格）停稳时旧页面还在，模型会对着一张旧快照反复重试。`browser_navigate` 给回环地址时服务端自动建端口映射并改写地址，见下文。
 - **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
 - **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
@@ -76,3 +76,29 @@ flowchart TD
 - **多标签**：每个标签一个 `<webview>`（`v-show` 保留，切标签不丢页面状态），共用同一个存储分区（标签之间共享登录态，就是一个普通浏览器的行为）。**标签条恒显示、贴在最上面**（跟普通浏览器一致），「+」在标签条上——早先标签条在只有一个标签时隐藏，关掉两个里的一个会让条整条消失，看起来像「两个都关了」；空白标签的标题用「新标签页」而不是跟加号提示语同词的「新建标签」（同词时点一次加号会看到两个一模一样的条目，像开重了）。上限 8 个标签，关掉最后一个会留一个空白标签。
 - **操作可见**：`browser_click` / `browser_type` 在动作前先在目标元素上闪一个高亮框（`highlightScript`，`position: fixed` 的空心框，1.2 秒后自己摘掉，**不改元素自身样式**——改 outline 会被站点样式覆盖，动画结束后还会残留）。
 - **页面错误回传**：页面里装一个错误收集器（`error` + `unhandledrejection`，只留最近 10 条、每条 300 字），每次取快照时顺手读走并附在快照末尾（`page_errors:`）。没有它，页面报错时快照与上一张一模一样，模型只会反复重试同一个动作。收集器用 `window.__clawbenchErrors` 做幂等标记，只装一次。
+
+### 四期（已实现）：桌面端执行层换成 CDP
+
+桌面端把动作交给**主进程**执行（`desktop/src/main/browserDriver.ts`），渲染层只保留
+两件事——取快照（在页面里读 DOM）与把结果交回服务端。安卓端仍在页面里跑注入
+脚本，两条路按 `ClawBenchNative.browserAction` 在不在选。
+
+换来的：点击是**真实输入事件**（`isTrusted` 为真，网页分得出真假）；**点击前检查
+遮挡**（`elementFromPoint` 问出是谁挡着，挡住就拒绝并说出是谁）；**页面弹窗能收
+能答**（`browser_dialog`）；**等待**有真的语义（`browser_wait`）；**下拉框**按值或
+文字选（`browser_select`）；**按文字找元素**（`browser_find`）；**悬停**（`browser_hover`）。
+
+四条实测得来的、不要按直觉改回去的：
+
+1. **attach 时必须发 `Page.enable`**——不发就收不到任何 `Page.*` 事件（弹窗弹着
+   我们也不知道，动作挂到 30 秒超时）。
+2. **弹窗是模态的**：`mouseReleased` 要等到弹窗被回答才返回。所以动作必须和弹窗
+   事件**赛跑**（`Promise.race`）：弹窗一出现就把动作提前结束，把「页面弹了 X」
+   交回给模型。
+3. **绝不替模型按确认**：`confirm("确定删除吗")` 自动答 accept 就是替用户做了决定。
+   弹窗只由显式的 `browser_dialog` 回答。
+4. **只连 `<webview>`**（`wc.getType() === 'webview'`）：渲染层传的是一个 webContents
+   编号，不校验就等于让渲染层能用 CDP 驱动应用自己的页面。
+
+桌面桥新增 `browserAction` / `browserAttach` / `browserDetach` / `browserDialog`
+四个**可选**成员（老壳没有，前端按 undefined 走回老路），不改协议号。

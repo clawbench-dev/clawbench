@@ -1,7 +1,7 @@
 # 客户端内嵌浏览器 + AI 通过 MCP 操作它
 
 日期：2026-12-17
-状态：一期、二期已实现（见 docs/spec/features/client-browser.md）
+状态：一期、二期已实现；执行层已从「页面里跑注入脚本」换成桌面端主进程走 CDP（见 docs/spec/features/client-browser.md 的「四期」）
 关联：`desktop/src/main/window.ts`（`openSandboxWindow`）、`desktop/src/main/index.ts`（权限处理器）、`internal/mcpserver/`（内置 MCP 服务）、`internal/confirm/`、`internal/secretrequest/`（「WS 推卡 → HTTP 回答」通道先例）、`internal/ws/manager.go`、`web/src/plugins/`、`web/src/components/dock/HostAppFrame.vue`（应用页面同页渲染）、`docs/plugin-dev/`、`docs/spec/client/desktop-client.md`、`docs/spec/features/mcp.md`
 
 ## 一句话
@@ -235,3 +235,39 @@ elements:
 - **开了 `<webview>` 开关就等于把「造一个浏览器」的能力交给页面里任何脚本**（包括用户写的应用）。兜底是强制改写 `webPreferences` + 按分区装规则，不是堵住。这是本轮明确接受的取舍。
 - 链条长（AI → MCP 进程 → 服务端 → WS → 渲染层 → 页面），每一步都有超时。动作超时定 30 秒、导航 60 秒；超时给模型的措辞要写明「可能已经执行了」，避免它重试造成重复点击。
 - 模型看不看得到图取决于它的视觉能力：快照的文字是主路径，截图是补充。
+
+## 四期（已实现）：执行层换到 CDP
+
+**为什么换**：注入脚本对页面来说是个黑盒——点击是脚本伪造的（`isTrusted` 为假）、
+看不出页面在忙什么（没有网络视图）、页面弹窗时整页停住而我们连「弹了」都不知道。
+Electron 的 `webContents.debugger` 就是 Chrome DevTools 用的那套协议（CDP）：
+真实输入事件、网络/控制台事件、弹窗控制。
+
+**换成什么**：桌面端把动作交给**主进程**执行（`desktop/src/main/browserDriver.ts`），
+渲染层只保留两件事——取快照（在页面里读 DOM，脚本的长处）与把结果交回服务端。
+安卓端仍在页面里跑注入脚本（安卓的 WebView 拿不到这些），两条路按桥在不在选：
+`ClawBenchNative.browserAction` 有就走主进程，没有就走老路。
+
+**协议面**：新增 `browser_hover`（悬停）/ `browser_select`（下拉框）/ `browser_find`
+（按文字找元素）/ `browser_wait`（等文字出现、消失、元素出现、或等一段时间）/
+`browser_dialog`（回答 alert/confirm/prompt）。工具总数 51 → 56。
+
+**四件被实测推翻的事**（都是真机跑出来的，不要按直觉改回去）：
+
+1. **`Page.enable` 必须在 attach 时发**。不发就收不到任何 `Page.*` 事件——弹窗
+   弹着、我们这边什么都不知道，动作挂到 30 秒超时。
+2. **弹窗是模态的：`Input.dispatchMouseEvent` 的 `mouseReleased` 会一直等到弹窗被
+   回答才返回**。所以一次会弹窗的点击必须**和弹窗事件赛跑**（`Promise.race`），
+   不然要挂到超时。做法是弹窗一出现就把动作提前结束，把「页面弹了 X」交回给
+   模型。
+3. **绝不替模型按「确认」**。`confirm("确定删除吗")` 自动答 accept 就是替用户做
+   了决定。弹窗只由显式的 `browser_dialog` 回答。
+4. **主进程只连 `<webview>`**（`wc.getType() === 'webview'`）。渲染层传的是一个
+   webContents 编号，不校验就等于让渲染层能用 CDP 驱动应用自己的页面。
+
+**遮挡检查**：点击前用 `document.elementFromPoint` 问「这个位置上到底是谁」，
+被别的东西盖住就**拒绝点击并说出是被谁挡的**（`<div#cover>`）——注入脚本那会儿
+一律返回「成功」，AI 以为点到了。
+
+**桌面桥**：`browserAction` / `browserAttach` / `browserDetach` / `browserDialog`
+四个**可选**成员（老壳没有，前端按 undefined 走回老路），不改协议号。

@@ -38,6 +38,7 @@ function fakeWebview(overrides: Partial<WebviewElement> = {}): WebviewElement {
     getTitle: () => 'X',
     capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/jpeg;base64,AAAA' })),
     insertCSS: vi.fn(async () => ''),
+    getWebContentsId: () => 42,
     addEventListener: (type: string, fn: (ev: Event) => void) => {
       const arr = listeners.get(type) ?? []
       arr.push(fn)
@@ -203,5 +204,117 @@ describe('installBrowserListeners', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(apiPost).not.toHaveBeenCalled()
     uninstall()
+  })
+})
+
+
+/**
+ * 桌面端分支：有 CDP 驱动的桥时，动作交给主进程；页面那一侧只负责快照。
+ *
+ * 桥是注入的 `window.ClawBenchNative`：这里装一个假的，验证的是「发了什么
+ * 动作、拿回了什么」，不是协议本身（协议的真货在 desktop/src/main/browserDriver.ts
+ * 与它的守卫测试里）。
+ */
+describe('desktop driver branch (CDP)', () => {
+  type FakeAction = { guestId: number; action: { kind: string; [k: string]: unknown } }
+
+  function installFakeDriver(overrides: Partial<{
+    browserAction: (req: FakeAction) => Promise<{ ok: boolean; text: string; error: string; image?: string }>
+    browserDialog: (guestId: number) => Promise<{ type: string; message: string } | null>
+  }> = {}) {
+    const calls: FakeAction[] = []
+    const native = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserAction: vi.fn(async (req: FakeAction) => {
+        calls.push(req)
+        if (overrides.browserAction) return overrides.browserAction(req)
+        return { ok: true, text: '', error: '' }
+      }),
+      browserAttach: vi.fn(async () => true),
+      browserDetach: vi.fn(async () => true),
+      browserDialog: vi.fn(async (guestId: number) => {
+        if (overrides.browserDialog) return overrides.browserDialog(guestId)
+        return null
+      }),
+    }
+    ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = native
+    return { native, calls }
+  }
+
+  afterEach(() => {
+    delete (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+  })
+
+  it('sends the click to the main process instead of scripting the page', async () => {
+    const { calls } = installFakeDriver()
+    const webview = fakeWebview()
+    registerWebview(webview)
+
+    await handleCommand({ id: 'd1', name: 'click', args: { ref: 'r7' } })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].guestId).toBe(42)
+    expect(calls[0].action).toEqual({ kind: 'click', ref: 'r7' })
+    // the old path (a synthetic click script) must not be running any more
+    expect(webview.executeJavaScript).not.toHaveBeenCalledWith(expect.stringContaining('mouseup'))
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('url: https://x.test')
+  })
+
+  it('passes hover / select / wait / find through with their arguments', async () => {
+    const { calls } = installFakeDriver()
+    registerWebview(fakeWebview())
+
+    await handleCommand({ id: 'd2', name: 'hover', args: { ref: 'r1' } })
+    await handleCommand({ id: 'd3', name: 'select', args: { ref: 'r2', values: ['北京', '上海'] } })
+    await handleCommand({ id: 'd4', name: 'wait', args: { mode: 'text', text: '成功' } })
+    await handleCommand({ id: 'd5', name: 'find', args: { text: '提交' } })
+
+    expect(calls.map((c) => c.action.kind)).toEqual(['hover', 'select', 'wait', 'find'])
+    expect(calls[1].action).toMatchObject({ ref: 'r2', values: ['北京', '上海'] })
+    expect(calls[2].action).toMatchObject({ mode: 'text', text: '成功' })
+    expect(calls[3].action).toMatchObject({ text: '提交' })
+  })
+
+  it('answers a dialog with accept=false when told to cancel', async () => {
+    const { calls } = installFakeDriver()
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'd6', name: 'dialog', args: { accept: false } })
+    expect(calls[0].action).toMatchObject({ kind: 'dialog', accept: false })
+  })
+
+  it('a driver failure comes back as a failed result with its message', async () => {
+    installFakeDriver({
+      browserAction: async () => ({ ok: false, text: '', error: '元素 r9 被 <div#cover> 挡住了' }),
+    })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'd7', name: 'click', args: { ref: 'r9' } })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    expect(sent.error).toContain('挡住了')
+  })
+
+  it('a pending dialog is appended to the snapshot so the model sees it', async () => {
+    installFakeDriver({
+      browserDialog: async () => ({ type: 'confirm', message: '确定删除吗' }),
+    })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'd8', name: 'snapshot' })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { text: string }
+    expect(sent.text).toContain('page_dialog')
+    expect(sent.text).toContain('确定删除吗')
+    expect(sent.text).toContain('browser_dialog')
+  })
+
+  it('without the driver bridge (Android / old shell) the old scripted path still runs', async () => {
+    // no ClawBenchNative.browserAction: registerWebview + a snapshot command
+    const webview = fakeWebview()
+    registerWebview(webview)
+    await handleCommand({ id: 'd9', name: 'snapshot' })
+    expect(webview.executeJavaScript).toHaveBeenCalled()
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean }
+    expect(sent.ok).toBe(true)
   })
 })

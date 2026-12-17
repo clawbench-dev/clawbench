@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { apiPost } from '@/utils/api'
+import { getNative } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 import {
   appendErrorsToSnapshot,
@@ -8,10 +9,14 @@ import {
   drainErrorsScript,
   formatSnapshot,
   highlightScript,
+  findScript,
+  hoverScript,
   installErrorCollectorScript,
   pressScript,
   scrollScript,
+  selectScript,
   typeScript,
+  waitScript,
 } from '@/utils/browserScripts'
 
 const TAG = 'BrowserPanel'
@@ -62,6 +67,8 @@ export interface WebviewElement extends HTMLElement {
   capturePage(): Promise<{ toDataURL?: (opts?: { quality?: number }) => string; getSize?: () => { width: number; height: number } }>
   insertCSS(css: string): Promise<string>
   addEventListener(type: string, listener: (ev: Event) => void): void
+  /** `<webview>` 才有：这个页面对应的 webContents 编号（主进程的 CDP 驱动拿它找人）。 */
+  getWebContentsId?(): number
 }
 
 /** 当前页签是否被这台设备认领着（认领成功后置 true）。 */
@@ -74,6 +81,28 @@ const lastError = ref('')
 let currentWebview: WebviewElement | null = null
 let unregisterCommand: (() => void) | null = null
 let unregisterOwnerChanged: (() => void) | null = null
+
+/**
+ * 桌面端（有 CDP 驱动桥）还是安卓端（只有 executeJavaScript）。
+ *
+ * 桌面端把动作交给主进程执行：点击是真实的输入事件、弹窗能收能答、请求能
+ * 看到。安卓端仍是「在页面里跑注入脚本」那条路（安卓的 WebView 也能跑脚本，
+ * 但拿不到这些），所以两条路都留着，按桥在不在选。
+ */
+function driverBridge() {
+  const native = getNative()
+  if (!native?.browserAction) return null
+  return native
+}
+
+/** 这个 `<webview>` 的 webContents 编号（主进程按它找人）。 */
+function guestIdOf(webview: WebviewElement): number {
+  try {
+    return typeof webview.getWebContentsId === 'function' ? webview.getWebContentsId() : 0
+  } catch {
+    return 0
+  }
+}
 
 /** 让面板组件登记它渲染的那个 `<webview>`。 */
 export function registerWebview(el: WebviewElement | null): void {
@@ -135,7 +164,7 @@ async function postResult(id: string, ok: boolean, text: string, error = '', ima
 }
 
 /** 等页面安静下来：加载停稳后再等一小段，让 JS 渲染出内容。 */
-function settle(webview: WebviewElement): Promise<void> {
+function settle(webview: WebviewElement, grace = 300): Promise<void> {
   return new Promise((resolve) => {
     let done = false
     const finish = () => {
@@ -144,9 +173,9 @@ function settle(webview: WebviewElement): Promise<void> {
       resolve()
     }
     webview.addEventListener('did-stop-loading', () => {
-      setTimeout(finish, 300)
+      setTimeout(finish, grace)
     })
-    // 页面根本没在加载（大多数动作）：300ms 后自己收尾。
+    // 页面根本没在加载（大多数动作）：500ms 后自己收尾。
     setTimeout(finish, 500)
   })
 }
@@ -178,12 +207,59 @@ async function snapshot(webview: WebviewElement): Promise<string> {
   return text
 }
 
-/** 执行一条命令，返回给服务端的 `{ ok, text, error, image }`。 */
+/** 一条要交给主进程执行的动作（字段名与 Desktop 的 BrowserAction 对齐）。 */
+type DriverAction = { kind: string; [k: string]: unknown }
+
+/**
+ * 把一条动作交给桌面主进程执行（CDP），拿回它的话。
+ *
+ * 这条路上「点击」是真实输入、「弹窗」能收能答、「请求」能看到，都是页面里
+ * 那段注入脚本做不到的。截图不在这里（渲染层直接调 `<webview>.capturePage`）。
+ */
+async function runViaDriver(
+  webview: WebviewElement,
+  action: DriverAction,
+): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
+  const native = driverBridge()
+  if (!native?.browserAction) return { ok: false, text: '', error: '桌面驱动不可用' }
+  const guestId = guestIdOf(webview)
+  if (!guestId) return { ok: false, text: '', error: '浏览器页签还没准备好（拿不到它的编号）' }
+  try {
+    return await native.browserAction({ guestId, action })
+  } catch (err) {
+    return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** 页面上有没有正等着的弹窗（有就把它的内容写给模型看）。 */
+async function notePendingDialog(webview: WebviewElement): Promise<string> {
+  const native = driverBridge()
+  if (!native?.browserDialog) return ''
+  const guestId = guestIdOf(webview)
+  if (!guestId) return ''
+  try {
+    const dialog = await native.browserDialog(guestId)
+    if (!dialog) return ''
+    return `\npage_dialog: ${dialog.type} "${dialog.message}"（用 browser_dialog 回答它，accept=true 确认 / false 取消）`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 执行一条命令，返回给服务端的 `{ ok, text, error, image }`。
+ *
+ * 桌面端（有 CDP 驱动桥）时动作交给主进程执行，只在最后取快照；安卓端仍是
+ * 页面里跑注入脚本那条路。
+ */
 async function runCommand(
   cmd: BrowserCommand,
 ): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
   const webview = currentWebview
   if (!webview) return { ok: false, text: '', error: '浏览器页签还没准备好' }
+  if (driverBridge()?.browserAction) {
+    return runCommandDesktop(webview, cmd)
+  }
 
   try {
     switch (cmd.name) {
@@ -257,12 +333,188 @@ async function runCommand(
         await settle(webview)
         return { ok: true, text: await snapshot(webview), error: '' }
       }
+      // ── 以下是 CDP 那条路才有的动作。安卓上只能在页面里跑脚本，
+      //    做不到的就明说做不到，而不是假装成功。 ──
+      case 'hover': {
+        const raw = await webview.executeJavaScript(hoverScript(String(cmd.args?.ref ?? '')))
+        const res = raw as { ok?: boolean; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '悬浮失败' }
+        await settle(webview, 200)
+        return { ok: true, text: await snapshot(webview), error: '' }
+      }
+      case 'select': {
+        const values = Array.isArray(cmd.args?.values)
+          ? (cmd.args!.values as unknown[]).map(String)
+          : [String(cmd.args?.value ?? '')]
+        const raw = await webview.executeJavaScript(selectScript(String(cmd.args?.ref ?? ''), values))
+        const res = raw as { ok?: boolean; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '选择失败' }
+        await settle(webview)
+        return { ok: true, text: await snapshot(webview), error: '' }
+      }
+      case 'find': {
+        const raw = await webview.executeJavaScript(findScript(String(cmd.args?.text ?? '')))
+        const res = raw as { ok?: boolean; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '找不到元素' }
+        return { ok: true, text: `已定位到元素 ${String(res && (res as { ref?: string }).ref || '')}`, error: '' }
+      }
+      case 'wait': {
+        const raw = await webview.executeJavaScript(waitScript({
+          mode: String(cmd.args?.mode ?? 'text'),
+          text: String(cmd.args?.text ?? ''),
+          selector: String(cmd.args?.selector ?? ''),
+          seconds: typeof cmd.args?.time === 'number' ? (cmd.args!.time as number) : 0,
+        }))
+        const res = raw as { ok?: boolean; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '等待超时' }
+        await settle(webview, 200)
+        return { ok: true, text: await snapshot(webview), error: '' }
+      }
+      case 'dialog':
+      case 'console':
+      case 'network':
+        return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗、日志与请求）' }
       default:
         return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
     }
   } catch (err) {
     return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/**
+ * 桌面端：动作交给主进程（CDP），协议层只有快照与截图还在渲染层做。
+ *
+ * 快照是在页面里跑一段脚本读 DOM —— 读页面本来就是脚本的长处，不必搬去
+ * 协议层；而点击、输入、弹窗、等待、下拉框这些「要做一件事」的，必须走
+ * 协议层才对（真实输入、能答弹窗、能看到挡不挡得住）。
+ */
+async function runCommandDesktop(
+  webview: WebviewElement,
+  cmd: BrowserCommand,
+): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
+  const args = (cmd.args ?? {}) as Record<string, unknown>
+  const text = (key: string) => String(args[key] ?? '')
+
+  switch (cmd.name) {
+    case 'navigate': {
+      const url = text('url')
+      if (!/^https?:\/\//i.test(url)) {
+        return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
+      }
+      const r = await runViaDriver(webview, { kind: 'navigate', url })
+      if (!r.ok) return r
+      await settle(webview)
+      await ensureErrorCollector(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'back':
+    case 'reload': {
+      const r = await runViaDriver(webview, { kind: cmd.name })
+      if (!r.ok) return r
+      await settle(webview)
+      await ensureErrorCollector(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'snapshot': {
+      await ensureErrorCollector(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'screenshot': {
+      const image = await webview.capturePage()
+      const dataUrl = image.toDataURL?.({ quality: 60 }) ?? ''
+      const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
+      return { ok: true, text: '', error: '', image: base64 }
+    }
+    case 'click': {
+      await flashHighlight(webview, text('ref'))
+      const r = await runViaDriver(webview, { kind: 'click', ref: text('ref') })
+      if (!r.ok) return r
+      await settle(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'type': {
+      await flashHighlight(webview, text('ref'))
+      const r = await runViaDriver(webview, {
+        kind: 'type', ref: text('ref'), text: text('text'), submit: args.submit === true,
+      })
+      if (!r.ok) return r
+      await settle(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'press': {
+      const r = await runViaDriver(webview, { kind: 'press', key: text('key') })
+      if (!r.ok) return r
+      await settle(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'scroll': {
+      const r = await runViaDriver(webview, {
+        kind: 'scroll', direction: text('direction') || 'down', ref: text('ref') || undefined,
+      })
+      if (!r.ok) return r
+      await settle(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'hover': {
+      const r = await runViaDriver(webview, { kind: 'hover', ref: text('ref') })
+      if (!r.ok) return r
+      await settle(webview, 200)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'select': {
+      const r = await runViaDriver(webview, {
+        kind: 'select', ref: text('ref'), values: Array.isArray(args.values) ? args.values : [text('value')],
+      })
+      if (!r.ok) return r
+      await settle(webview)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'find': {
+      const r = await runViaDriver(webview, { kind: 'find', text: text('text') })
+      if (!r.ok) return r
+      return { ok: true, text: `已定位到元素 ${r.text}（下面快照里它是同编号）`, error: '' }
+    }
+    case 'wait': {
+      const r = await runViaDriver(webview, {
+        kind: 'wait',
+        mode: text('mode') || 'text',
+        text: text('text') || undefined,
+        selector: text('selector') || undefined,
+        time: typeof args.time === 'number' ? args.time : undefined,
+      })
+      if (!r.ok) return r
+      await settle(webview, 200)
+      return { ok: true, text: `${r.text}\n${await snapshotWithDialog(webview)}`, error: '' }
+    }
+    case 'dialog': {
+      const r = await runViaDriver(webview, {
+        kind: 'dialog', accept: args.accept !== false, promptText: text('text') || undefined,
+      })
+      if (!r.ok) return r
+      await settle(webview, 200)
+      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    default:
+      return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
+  }
+}
+
+/** 点之前闪一下高亮框：用户看得见 AI 点的是哪个元素（失败不影响动作）。 */
+async function flashHighlight(webview: WebviewElement, ref: string): Promise<void> {
+  if (!ref) return
+  try {
+    await webview.executeJavaScript(highlightScript(ref))
+  } catch {
+    // 高亮只是给眼睛看的。
+  }
+}
+
+/** 取一次快照，并把「页面上有没有弹窗在等回答」附在末尾。 */
+async function snapshotWithDialog(webview: WebviewElement): Promise<string> {
+  const text = await snapshot(webview)
+  const note = await notePendingDialog(webview)
+  return note ? text + note : text
 }
 
 /** 收到一条服务端命令。 */

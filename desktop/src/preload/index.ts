@@ -184,6 +184,27 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
       canRecord: state.canRecord === true,
     }),
   log: (level: string, tag: string, msg: string) => { ipcRenderer.send('native:log', level, tag, msg) },
+
+  // ── 内嵌浏览器的动作执行（走 CDP，在主进程里做） ────────────────────────
+  //
+  // 渲染层收到服务端的 browser_command 后，把动作交给主进程：点击是真实的输入
+  // 事件（页面能看出是不是人点的）、弹窗能收能答、请求能看到。渲染层只负责
+  // 取快照与把结果交回服务端，快照仍然在页面里跑（读 DOM 本来就是脚本的长处）。
+  //
+  // 三个都是可选成员：老壳没有它们，前端按 undefined 走回原来那条路。
+  browserAction: (req: { guestId: number; action: unknown }) =>
+    ipcRenderer.invoke('native:browser-action', req) as Promise<{
+      ok: boolean
+      text: string
+      error: string
+      image?: string
+    }>,
+  browserAttach: (guestId: number) =>
+    ipcRenderer.invoke('native:browser-attach', guestId) as Promise<boolean>,
+  browserDetach: (guestId: number) =>
+    ipcRenderer.invoke('native:browser-detach', guestId) as Promise<boolean>,
+  browserDialog: (guestId: number) =>
+    ipcRenderer.invoke('native:browser-dialog', guestId) as Promise<{ type: string; message: string } | null>,
   // The desktop shell DOES have a splash overlay (a native WebContentsView
   // floating above the app while it connects and boots — see main/splash.ts).
   // App.vue already calls this on every initialization exit path, so wiring it

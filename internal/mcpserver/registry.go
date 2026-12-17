@@ -256,9 +256,11 @@ var toolMetas = map[string]toolMeta{
 
 	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
 	//
-	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余六个都会动页面
-	// （导航、点击、输入、按键、滚动），不标只读——「只选只读」这个按钮的
-	// 意义就在于让用户能只开那几个不会改东西的工具。
+	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
+	// （导航、点击、输入、按键、滚动、悬浮、下拉框、等、答弹窗），不标只读
+	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的
+	// 工具。browser_find 不改页面（只是找到元素并给个编号），但它会让页面
+	// 多一个标记属性，仍按只读处理：它不导航也不点击。
 	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
 	"browser_back":       {Label: "浏览器后退一页", Group: GroupBrowser},
 	"browser_snapshot":   {Label: "查看浏览器当前页面", Group: GroupBrowser, ReadOnly: true},
@@ -267,6 +269,11 @@ var toolMetas = map[string]toolMeta{
 	"browser_type":       {Label: "在浏览器里填写文字", Group: GroupBrowser},
 	"browser_press":      {Label: "在浏览器里按键", Group: GroupBrowser},
 	"browser_scroll":     {Label: "滚动浏览器页面", Group: GroupBrowser},
+	"browser_hover":      {Label: "在浏览器里悬浮到元素上", Group: GroupBrowser},
+	"browser_select":     {Label: "在浏览器里选下拉框", Group: GroupBrowser},
+	"browser_find":       {Label: "按文字在浏览器里找元素", Group: GroupBrowser, ReadOnly: true},
+	"browser_wait":       {Label: "等浏览器页面出现变化", Group: GroupBrowser},
+	"browser_dialog":     {Label: "回答浏览器的弹窗", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

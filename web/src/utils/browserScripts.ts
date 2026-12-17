@@ -323,3 +323,134 @@ export function appendErrorsToSnapshot(snapshotText: string, errors: string[]): 
   if (!errors.length) return snapshotText
   return `${snapshotText}\npage_errors:\n${errors.map((e) => `  - ${e}`).join('\n')}`
 }
+
+/**
+ * 悬浮：把鼠标「停」在元素上（mouseover / mouseenter / mousemove）。
+ *
+ * 桌面端现在走协议层的真实鼠标移动；这几个脚本只留给安卓（以及没有 CDP
+ * 驱动的回退路径）：在页面里派发事件是唯一能做的事，但那只够让「悬停展开
+ * 菜单」这类靠 JS 监听器显形的页面动一下，做不了真正的 :hover 样式。
+ */
+export function hoverScript(ref: string): string {
+  return `(() => {
+    const el = document.querySelector('[${REF_ATTR}="' + ${JSON.stringify(ref)} + '"]')
+    if (!el) return { ok: false, error: '找不到元素 ' + ${JSON.stringify(ref)} }
+    el.scrollIntoView({ block: 'center' })
+    const r = el.getBoundingClientRect()
+    const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }
+    el.dispatchEvent(new MouseEvent('mouseover', opts))
+    el.dispatchEvent(new MouseEvent('mouseenter', opts))
+    el.dispatchEvent(new MouseEvent('mousemove', opts))
+    return { ok: true }
+  })()`
+}
+
+/**
+ * 下拉框：按值或按可见文字选中（多选时全选）。
+ *
+ * 与填输入框同理——直接改 `.value` 框架不认，所以后头要补 input/change。
+ */
+export function selectScript(ref: string, values: string[]): string {
+  return `(() => {
+    const el = document.querySelector('[${REF_ATTR}="' + ${JSON.stringify(ref)} + '"]')
+    if (!el) return { ok: false, error: '找不到元素 ${ref}' }
+    if (el.tagName.toLowerCase() !== 'select') return { ok: false, error: '这个元素不是下拉框' }
+    const want = ${JSON.stringify(values)}
+    const opts = Array.from(el.options)
+    const picked = []
+    for (const w of want) {
+      const s = String(w)
+      const hit = opts.find(o => o.value === s) ||
+        opts.find(o => (o.textContent || '').trim() === s.trim()) ||
+        opts.find(o => (o.textContent || '').toLowerCase().indexOf(s.toLowerCase()) >= 0)
+      if (!hit) {
+        return { ok: false, error: '下拉框里没有这一项：' + s + '（可选项：' + opts.map(o => (o.textContent || '').trim()).join(' / ') + '）' }
+      }
+      picked.push(hit)
+    }
+    if (!picked.length) return { ok: false, error: '没有给出要选的值' }
+    if (!el.multiple) el.value = picked[0].value
+    else for (const o of opts) o.selected = picked.indexOf(o) >= 0
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return { ok: true }
+  })()`
+}
+
+/**
+ * 按文字找元素：在快照里挑出「名字里含这段文字」的那个，给它一个新编号。
+ *
+ * 找到 0 个或 2 个以上都算失败并把候选列出来——「多个匹配就随便挑一个」
+ * 是点错地方的开始。
+ */
+export function findScript(text: string): string {
+  return `(() => {
+    const q = ${JSON.stringify(text)}
+    const want = q.toLowerCase()
+    const nodes = Array.from(document.querySelectorAll(
+      'a,button,input,select,textarea,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="combobox"],[contenteditable="true"]'
+    ))
+    const visible = (el) => {
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      return (r.width > 0 || r.height > 0) && s.visibility !== 'hidden' && s.display !== 'none'
+    }
+    const nameOf = (el) => (el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || el.value || '').trim()
+    const all = nodes.filter(visible)
+    const matches = all.filter(el => nameOf(el).toLowerCase().indexOf(want) >= 0)
+    if (!matches.length) {
+      const cands = all.map(nameOf).filter(Boolean).slice(0, 20)
+      return { ok: false, error: '没找到包含「' + q + '」的元素' + (cands.length ? '，页面上有：' + cands.slice(0, 5).join(' / ') : '') }
+    }
+    if (matches.length > 1) {
+      const names = matches.map(nameOf).filter(Boolean).slice(0, 10)
+      return { ok: false, error: '找到 ' + matches.length + ' 个包含「' + q + '」的元素，请说得更具体些：' + names.join(' / ') }
+    }
+    const el = matches[0]
+    el.setAttribute('${REF_ATTR}', 'f1')
+    return { ok: true, ref: 'f1' }
+  })()`
+}
+
+/** 等待的参数。 */
+export interface WaitOptions {
+  mode: string
+  text: string
+  selector: string
+  /** 秒；>0 表示纯等一段时间。 */
+  seconds: number
+}
+
+/**
+ * 等待：文字出现 / 文字消失 / 某元素出现 / 等一段时间。
+ *
+ * 页面里轮询（每 100ms 看一眼），最多 30 秒。桌面端走协议层的版本更准（能
+ * 等请求也停下来）；这个脚本版是安卓与回退路径用的。
+ */
+export function waitScript(opts: WaitOptions): string {
+  const condition = opts.mode === 'textGone'
+    ? `(document.body && document.body.innerText || '').indexOf(${JSON.stringify(opts.text)}) < 0`
+    : opts.mode === 'selector'
+      ? `!!document.querySelector(${JSON.stringify(opts.selector)})`
+      : `(document.body && document.body.innerText || '').indexOf(${JSON.stringify(opts.text)}) >= 0`
+  const label = opts.mode === 'textGone'
+    ? `文字「${opts.text}」消失`
+    : opts.mode === 'selector'
+      ? `元素 ${opts.selector} 出现`
+      : `文字「${opts.text}」出现`
+  if (opts.mode === 'time' || opts.seconds > 0) {
+    const ms = Math.max(0, Math.min(30000, opts.seconds * 1000))
+    return `new Promise((resolve) => setTimeout(() => resolve({ ok: true }), ${ms}))`
+  }
+  return `new Promise((resolve) => {
+    const t0 = Date.now()
+    const tick = () => {
+      let hit = false
+      try { hit = ${condition} } catch (e) { hit = false }
+      if (hit) return resolve({ ok: true })
+      if (Date.now() - t0 > 30000) return resolve({ ok: false, error: '等了 30 秒还没等到：${label}' })
+      setTimeout(tick, 100)
+    }
+    tick()
+  })`
+}

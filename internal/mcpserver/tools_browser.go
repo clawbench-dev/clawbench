@@ -13,7 +13,11 @@ import (
 //
 // 两个刻意的设计（工具描述里也要说清，否则模型会绕远路）：
 //   - 动作类工具把最新页面快照一起带回来，不必再单独调 browser_snapshot；
-//   - 不提供 browser_wait：每个动作等到页面停稳才返回。
+//   - 有时候页面是异步渲染的（点完要等接口回来），所以给了 browser_wait：
+//     等文字出现 / 消失、等某个元素出现、等一段时间。每个动作只等「页面停稳」。
+//
+// 桌面端现在把动作交给主进程经 CDP 执行（真实输入事件、能答弹窗、能看到
+// 请求）；安卓端仍在页面里跑脚本，所以那几样只有桌面端有（工具描述里写明）。
 
 func init() {
 	register(toolsBrowser)
@@ -54,6 +58,31 @@ type browserScrollParams struct {
 
 type browserEmptyArgs struct{}
 
+type browserHoverArgs struct {
+	Ref string `json:"ref" jsonschema:"要悬停的元素在快照里的编号"`
+}
+
+type browserSelectArgs struct {
+	Ref    string   `json:"ref" jsonschema:"下拉框在快照里的编号"`
+	Values []string `json:"values" jsonschema:"要选的值或可见文字（可多选，多选时全部选中）"`
+}
+
+type browserFindArgs struct {
+	Text string `json:"text" jsonschema:"要按文字找的内容（匹配元素的可见文字或 aria-label，包含即可）"`
+}
+
+type browserWaitArgs struct {
+	Mode     string  `json:"mode" jsonschema:"等什么：text（默认，等文字出现）、textGone（等文字消失）、selector（等某元素出现）、time（等一段时间）"`
+	Text     string  `json:"text,omitempty" jsonschema:"text / textGone 时要等的文字"`
+	Selector string  `json:"selector,omitempty" jsonschema:"selector 模式时的 CSS 选择器"`
+	Time     float64 `json:"time,omitempty" jsonschema:"time 模式时等几秒（最多 30）"`
+}
+
+type browserDialogArgs struct {
+	Accept bool   `json:"accept" jsonschema:"true 表示确认（确定 / OK），false 表示取消"`
+	Text   string `json:"text,omitempty" jsonschema:"prompt 弹窗里要填的文字"`
+}
+
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
 func browserExec(ctx context.Context, gw *Gateway, name string, args any) (browserExecResponse, error) {
 	var out browserExecResponse
@@ -83,7 +112,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	})
 
 	addTool(srv, &mcp.Tool{
-		Name: "browser_back",
+		Name:        "browser_back",
 		Description: "Go back one page in the browser tab and return the page snapshot.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "back", nil)
@@ -135,7 +164,8 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_click",
 		Description: "Click an element in the browser tab by its ref from the last snapshot, then return the " +
-			"updated snapshot. The click is dispatched inside the page, so it does not steal the user's keyboard focus.",
+			"updated snapshot. On desktop this is a real mouse click at the element's position: it fails " +
+			"(and says what is in the way) when another element covers it or it is disabled.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserClickArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "click", map[string]any{"ref": args.Ref})
 		if err != nil {
@@ -148,7 +178,8 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_type",
 		Description: "Type text into an input in the browser tab (by ref), then return the updated snapshot. " +
-			"Set submit to true to press Enter afterwards. Works with React/Vue controlled inputs.",
+			"It replaces what is in the field. Set submit to true to press Enter afterwards. " +
+			"Works with React/Vue controlled inputs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTypeArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "type", map[string]any{
 			"ref": args.Ref, "text": args.Text, "submit": args.Submit,
@@ -187,4 +218,148 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		res, err := textResult(map[string]any{"text": out.Text})
 		return res, nil, err
 	})
+
+	initBrowserExtraTools(srv, gw)
+}
+
+// ── 下面 5 个是「换到 CDP 执行层」时一起补上的：等待、弹窗、按文字找元素、
+//    下拉框、悬浮。它们都是「真实网站上用不了一期那 8 个工具」的原因。 ──
+
+// browserHover 悬浮到元素上：把鼠标停在它上面（「悬停才展开的菜单」靠它）。
+func browserHover(ctx context.Context, gw *Gateway, ref string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "hover",
+		"args": map[string]any{"ref": ref},
+	}, &out)
+	return out, err
+}
+
+// browserSelect 选中下拉框里的一个（或多个）选项。
+func browserSelect(ctx context.Context, gw *Gateway, ref string, values []string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "select",
+		"args": map[string]any{"ref": ref, "values": values},
+	}, &out)
+	return out, err
+}
+
+// browserFind 按文字找元素：不用看快照编号，按「按钮上的字」找。
+func browserFind(ctx context.Context, gw *Gateway, text string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "find",
+		"args": map[string]any{"text": text},
+	}, &out)
+	return out, err
+}
+
+// browserWait 等一件事发生：文字出现 / 消失、元素出现、或经过一段时间。
+func browserWait(ctx context.Context, gw *Gateway, args map[string]any) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "wait",
+		"args": args,
+	}, &out)
+	return out, err
+}
+
+// browserDialog 回答页面上正等着的弹窗（alert / confirm / prompt）。
+func browserDialog(ctx context.Context, gw *Gateway, accept bool, text string) (browserExecResponse, error) {
+	payload := map[string]any{"accept": accept}
+	if text != "" {
+		payload["text"] = text
+	}
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "dialog",
+		"args": payload,
+	}, &out)
+	return out, err
+}
+
+func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "browser_hover",
+		Description: "Move the mouse onto an element (by ref from the last snapshot) and return the updated " +
+			"snapshot. Use it for menus and tooltips that only appear on hover — a click is not the same thing. " +
+			"Desktop only: Android has no real mouse, so it dispatches the hover events in the page.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserHoverArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserHover(ctx, gw, args.Ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_select",
+		Description: "Pick an option (or several) in a <select> dropdown, by value or by the visible option text, " +
+			"then return the updated snapshot. Use this instead of clicking options one by one.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserSelectArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserSelect(ctx, gw, args.Ref, args.Values)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_find",
+		Description: "Find an element by its visible text (button label, link text, input placeholder) instead of " +
+			"reading a ref off the snapshot. Returns a ref you can pass to browser_click / browser_type. " +
+			"No match or several matches both fail and list the candidates — say something more specific.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserFindArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserFind(ctx, gw, args.Text)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_wait",
+		Description: "Wait for something on the page before looking again: mode=text waits for the text to appear, " +
+			"textGone for it to disappear, selector for a CSS selector to appear, time for a number of seconds " +
+			"(max 30). Use it after an action that renders asynchronously (a submit that loads results, a " +
+			"captcha countdown) — the snapshot returned by an action is taken right after it, so it may still " +
+			"show the old page. Returns the fresh snapshot once the condition holds.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserWaitArgs) (*mcp.CallToolResult, any, error) {
+		payload := map[string]any{"mode": args.Mode}
+		if args.Text != "" {
+			payload["text"] = args.Text
+		}
+		if args.Selector != "" {
+			payload["selector"] = args.Selector
+		}
+		if args.Time > 0 {
+			payload["time"] = args.Time
+		}
+		out, err := browserWait(ctx, gw, payload)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_dialog",
+		Description: "Answer the page dialog (alert / confirm / prompt) that is blocking the page. The browser " +
+			"cannot do anything else while a dialog is open, so an action that runs into one fails and tells you " +
+			"to call this. accept=true confirms (OK), accept=false cancels; text is the reply for a prompt. " +
+			"Desktop only: Android cannot see page dialogs.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserDialogArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserDialog(ctx, gw, args.Accept, args.Text)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
 }
