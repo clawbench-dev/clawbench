@@ -74,13 +74,17 @@ func TestMemoryListFiltersDeletedEntries(t *testing.T) {
 	host := &memoryHost{
 		global: []map[string]any{
 			liveMemoryRow("g1", "主服务端口", "20000 是主服务端口"),
-			{"id": "g2", "kind": "fact", "subject": "旧的", "content": "x", "status": "deleted",
-				"archived_at": "2026-12-17T00:00:00Z"},
+			{
+				"id": "g2", "kind": "fact", "subject": "旧的", "content": "x", "status": "deleted",
+				"archived_at": "2026-12-17T00:00:00Z",
+			},
 		},
 		project: []map[string]any{
 			liveMemoryRow("p1", "产物目录", "产物必须叫 .clawbench-web/"),
-			{"id": "p2", "kind": "fact", "subject": "被合并的", "content": "y", "status": "applied",
-				"merged_into": "p1"},
+			{
+				"id": "p2", "kind": "fact", "subject": "被合并的", "content": "y", "status": "applied",
+				"merged_into": "p1",
+			},
 		},
 	}
 	cs := newMemoryToolServer(t, host)

@@ -103,7 +103,7 @@ func TestHostOf(t *testing.T) {
 
 // 同一台机器时不该建映射：127.0.0.1 对客户端来说本来就是那台机器。
 func TestPrepareNavigate_SameMachineDoesNotRewrite(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	// broker 没有主人 → sameMachine 读不到地址 → 按「不在同一台」处理。
 	// 这里直接验「主人连在本机上」的判定给 false。
 	assert.True(t, isLoopbackHost(hostOf("127.0.0.1:40000")))
@@ -138,7 +138,7 @@ func TestPrepareNavigate_NonLoopbackIsUntouched(t *testing.T) {
 
 // 跨机器 + 本机地址：建一条 forward 映射，地址改到客户端本地端口上。
 func TestPrepareNavigate_RewritesLoopbackToLocalPort(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 
 	var gotArgs []any
 	restore := SetPortMapperForTest(func(port int, host, name, protocol, direction string) (int, error) {
@@ -163,7 +163,7 @@ func TestPrepareNavigate_RewritesLoopbackToLocalPort(t *testing.T) {
 // 一半意义是把 host 从 127.0.0.1 换成 localhost —— 那才是客户端本地监听的
 // 那一端。两者端口相同不代表它是同一个地址。
 func TestPrepareNavigate_SamePortStillRewritesHost(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
 		return 3000, nil
 	})
@@ -178,7 +178,7 @@ func TestPrepareNavigate_SamePortStillRewritesHost(t *testing.T) {
 // 端口映射被拒（不在白名单里）：给出能行动的理由，而不是让模型拿到
 // 「拒绝连接」去猜。
 func TestPrepareNavigate_PortRefusedGivesActionableError(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
 		return 0, errors.New("port 22 is not in the allowed range")
 	})
@@ -195,7 +195,7 @@ func TestPrepareNavigate_PortRefusedGivesActionableError(t *testing.T) {
 
 // 没有端口注册表（启动失败/测试里没装）：原样交出，让客户端自己去试。
 func TestPrepareNavigate_NoRegistryFallsBackToOriginal(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
 		return 0, errNoProxyRegistry
 	})
@@ -231,7 +231,7 @@ func TestSameMachine_UnknownAddressIsNotSame(t *testing.T) {
 
 // 在同机的情况下 navigate 不该改写地址。
 func TestPrepareNavigate_SameMachineSkipsMapping(t *testing.T) {
-	b, _ := withBroker(t, true)
+	b, _ := withBroker(t)
 	b.Claim("local")
 	restoreMgr := swapWSManagerForTest(t, map[string]string{"local": "127.0.0.1:40000"})
 	defer restoreMgr()
@@ -253,7 +253,7 @@ func TestPrepareNavigate_SameMachineSkipsMapping(t *testing.T) {
 // serveExec 这条路上：navigate 带本机地址时，发给客户端的命令里 url 已经被
 // 改写（或没改写），而不是原样透传。
 func TestServeExec_NavigateRewritesLoopbackURL(t *testing.T) {
-	b, sent := withBroker(t, true)
+	b, sent := withBroker(t)
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
@@ -266,7 +266,7 @@ func TestServeExec_NavigateRewritesLoopbackURL(t *testing.T) {
 	go func() {
 		defer close(done)
 		rec := httptest.NewRecorder()
-		serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+		serveExec(rec, postJSONWithMCPToken(
 			`{"name":"navigate","args":{"url":"http://127.0.0.1:3000/a"}}`))
 	}()
 
@@ -280,7 +280,7 @@ func TestServeExec_NavigateRewritesLoopbackURL(t *testing.T) {
 
 // navigate 之外的动作原样透传（不碰 args）。
 func TestServeExec_NonNavigateArgsUntouched(t *testing.T) {
-	b, sent := withBroker(t, true)
+	b, sent := withBroker(t)
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
@@ -295,7 +295,7 @@ func TestServeExec_NonNavigateArgsUntouched(t *testing.T) {
 	go func() {
 		defer close(done)
 		rec := httptest.NewRecorder()
-		serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+		serveExec(rec, postJSONWithMCPToken(
 			`{"name":"type","args":{"ref":"r1","text":"http://127.0.0.1:3000"}}`))
 	}()
 
@@ -311,7 +311,7 @@ func TestServeExec_NonNavigateArgsUntouched(t *testing.T) {
 // 端口的映射不出来时，工具拿到 409 + 一句能行动的话（不是 500，也不是
 // 「拒绝连接」）。
 func TestServeExec_NavigatePortRefusedIsConflict(t *testing.T) {
-	b, _ := withBroker(t, true)
+	b, _ := withBroker(t)
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
@@ -321,7 +321,7 @@ func TestServeExec_NavigatePortRefusedIsConflict(t *testing.T) {
 	defer restore()
 
 	rec := httptest.NewRecorder()
-	serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+	serveExec(rec, postJSONWithMCPToken(
 		`{"name":"navigate","args":{"url":"http://127.0.0.1:22/"}}`))
 	assert.Equal(t, 409, rec.Code)
 	assert.Contains(t, rec.Body.String(), "22")
@@ -333,7 +333,7 @@ func TestServeExec_NavigatePortRefusedIsConflict(t *testing.T) {
 // 用假钩子只能验「该不该建」，这一条验「建了之后地址对不对」——两者之间
 // 还有一个真实注册表，它的行为（幂等、端口分配、白名单）是地址的来源。
 func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 
 	orig := service.ProxyService
 	service.ProxyService = service.NewProxyRegistry(0)
@@ -385,7 +385,7 @@ func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 // 没有在线的主人时不建端口映射：那条映射会留在注册表里，而用户从来没要过它
 // （命令本身也会因为「没有客户端」失败）。
 func TestServeExec_NoLiveOwnerDoesNotCreateMapping(t *testing.T) {
-	b, _ := withBroker(t, true)
+	b, _ := withBroker(t)
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
@@ -400,7 +400,7 @@ func TestServeExec_NoLiveOwnerDoesNotCreateMapping(t *testing.T) {
 	defer restore()
 
 	rec := httptest.NewRecorder()
-	serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+	serveExec(rec, postJSONWithMCPToken(
 		`{"name":"navigate","args":{"url":"http://127.0.0.1:3000/"}}`))
 	assert.Equal(t, http.StatusConflict, rec.Code, "没有在线客户端时应当报 409")
 	assert.Zero(t, mapped, "没有在线客户端时不该建端口映射")
@@ -408,7 +408,7 @@ func TestServeExec_NoLiveOwnerDoesNotCreateMapping(t *testing.T) {
 
 // 有在线的主人时才建（对照上面那条）。
 func TestServeExec_LiveOwnerCreatesMapping(t *testing.T) {
-	b, sent := withBroker(t, true)
+	b, sent := withBroker(t)
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
@@ -423,7 +423,7 @@ func TestServeExec_LiveOwnerCreatesMapping(t *testing.T) {
 	go func() {
 		defer close(done)
 		rec := httptest.NewRecorder()
-		serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+		serveExec(rec, postJSONWithMCPToken(
 			`{"name":"navigate","args":{"url":"http://127.0.0.1:3000/"}}`))
 	}()
 

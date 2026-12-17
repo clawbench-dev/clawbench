@@ -24,6 +24,14 @@ func init() {
 	register(toolsBrowser)
 }
 
+// 与客户端约定的载荷键名（JSON 字段名），集中在这里免得散落的字面量各写一份。
+const (
+	keyName = "name"
+	keyArgs = "args"
+	keyText = "text"
+	keyRef  = "ref"
+)
+
 type browserExecResponse struct {
 	Text        string `json:"text"`
 	ImageBase64 string `json:"image_base64"`
@@ -50,11 +58,6 @@ type browserPressArgs struct {
 type browserScrollArgs struct {
 	Direction string `json:"direction,omitempty" jsonschema:"滚动方向：down（默认）或 up"`
 	Ref       string `json:"ref,omitempty" jsonschema:"可选：滚到这个元素所在的编号处"`
-}
-
-type browserScrollParams struct {
-	Direction string `json:"direction,omitempty"`
-	Ref       string `json:"ref,omitempty"`
 }
 
 type browserEmptyArgs struct{}
@@ -96,8 +99,8 @@ type browserNewTabArgs struct {
 func browserExec(ctx context.Context, gw *Gateway, name string, args any) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": name,
-		"args": args,
+		keyName: name,
+		keyArgs: args,
 	}, &out)
 	return out, err
 }
@@ -117,7 +120,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -129,7 +132,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -144,7 +147,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -158,8 +161,8 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, err
 		}
 		if out.ImageBase64 == "" {
-			res, err := textResult(map[string]any{"text": out.Text})
-			return res, nil, err
+			res, terr := textResult(map[string]any{keyText: out.Text})
+			return res, nil, terr
 		}
 		// ImageContent.Data 是「原始字节」：SDK 序列化时会自己做一次 base64
 		// （go-sdk content.go 的 imageAudioWire 把 []byte 直接交给 json.Marshal）。
@@ -170,7 +173,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			// 客户端交回的不是合法 base64：只把文字交回去，并说明图片丢了，
 			// 不要让一次截图把整轮对话带死。
 			text := out.Text + "\n(the screenshot could not be decoded and was not sent)"
-			res, err := textResult(map[string]any{"text": text})
+			res, err := textResult(map[string]any{keyText: text})
 			return res, nil, err
 		}
 		return &mcp.CallToolResult{
@@ -187,11 +190,11 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			"updated snapshot. On desktop this is a real mouse click at the element's position: it fails " +
 			"(and says what is in the way) when another element covers it or it is disabled.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserClickArgs) (*mcp.CallToolResult, any, error) {
-		out, err := browserExec(ctx, gw, "click", map[string]any{"ref": args.Ref})
+		out, err := browserExec(ctx, gw, "click", map[string]any{keyRef: args.Ref})
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -202,12 +205,12 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			"Works with React/Vue controlled inputs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTypeArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "type", map[string]any{
-			"ref": args.Ref, "text": args.Text, "submit": args.Submit,
+			keyRef: args.Ref, keyText: args.Text, "submit": args.Submit,
 		})
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -220,7 +223,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -230,12 +233,12 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			"the updated snapshot. Use it when the content you need is not in the current snapshot.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserScrollArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "scroll", map[string]any{
-			"direction": args.Direction, "ref": args.Ref,
+			"direction": args.Direction, keyRef: args.Ref,
 		})
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -249,8 +252,8 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 func browserHover(ctx context.Context, gw *Gateway, ref string) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "hover",
-		"args": map[string]any{"ref": ref},
+		keyName: "hover",
+		keyArgs: map[string]any{keyRef: ref},
 	}, &out)
 	return out, err
 }
@@ -259,8 +262,8 @@ func browserHover(ctx context.Context, gw *Gateway, ref string) (browserExecResp
 func browserSelect(ctx context.Context, gw *Gateway, ref string, values []string) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "select",
-		"args": map[string]any{"ref": ref, "values": values},
+		keyName: "select",
+		keyArgs: map[string]any{keyRef: ref, "values": values},
 	}, &out)
 	return out, err
 }
@@ -269,8 +272,8 @@ func browserSelect(ctx context.Context, gw *Gateway, ref string, values []string
 func browserFind(ctx context.Context, gw *Gateway, text string) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "find",
-		"args": map[string]any{"text": text},
+		keyName: "find",
+		keyArgs: map[string]any{keyText: text},
 	}, &out)
 	return out, err
 }
@@ -279,8 +282,8 @@ func browserFind(ctx context.Context, gw *Gateway, text string) (browserExecResp
 func browserWait(ctx context.Context, gw *Gateway, args map[string]any) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "wait",
-		"args": args,
+		keyName: "wait",
+		keyArgs: args,
 	}, &out)
 	return out, err
 }
@@ -289,12 +292,12 @@ func browserWait(ctx context.Context, gw *Gateway, args map[string]any) (browser
 func browserDialog(ctx context.Context, gw *Gateway, accept bool, text string) (browserExecResponse, error) {
 	payload := map[string]any{"accept": accept}
 	if text != "" {
-		payload["text"] = text
+		payload[keyText] = text
 	}
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "dialog",
-		"args": payload,
+		keyName: "dialog",
+		keyArgs: payload,
 	}, &out)
 	return out, err
 }
@@ -302,7 +305,7 @@ func browserDialog(ctx context.Context, gw *Gateway, accept bool, text string) (
 // browserTabs 列出当前所有标签（编号、标题、网址、是不是当前那个）。
 func browserTabs(ctx context.Context, gw *Gateway) (browserExecResponse, error) {
 	var out browserExecResponse
-	err := gw.Post(ctx, "/api/browser/exec", map[string]any{"name": "tabs"}, &out)
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{keyName: "tabs"}, &out)
 	return out, err
 }
 
@@ -310,8 +313,8 @@ func browserTabs(ctx context.Context, gw *Gateway) (browserExecResponse, error) 
 func browserTab(ctx context.Context, gw *Gateway, tabID string) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "tab",
-		"args": map[string]any{"tab_id": tabID},
+		keyName: "tab",
+		keyArgs: map[string]any{"tab_id": tabID},
 	}, &out)
 	return out, err
 }
@@ -324,8 +327,8 @@ func browserNewTab(ctx context.Context, gw *Gateway, url string) (browserExecRes
 	}
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "new_tab",
-		"args": payload,
+		keyName: "new_tab",
+		keyArgs: payload,
 	}, &out)
 	return out, err
 }
@@ -334,8 +337,8 @@ func browserNewTab(ctx context.Context, gw *Gateway, url string) (browserExecRes
 func browserCloseTab(ctx context.Context, gw *Gateway, tabID string) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
-		"name": "close_tab",
-		"args": map[string]any{"tab_id": tabID},
+		keyName: "close_tab",
+		keyArgs: map[string]any{"tab_id": tabID},
 	}, &out)
 	return out, err
 }
@@ -351,7 +354,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -364,7 +367,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -378,7 +381,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -392,7 +395,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserWaitArgs) (*mcp.CallToolResult, any, error) {
 		payload := map[string]any{"mode": args.Mode}
 		if args.Text != "" {
-			payload["text"] = args.Text
+			payload[keyText] = args.Text
 		}
 		if args.Selector != "" {
 			payload["selector"] = args.Selector
@@ -404,7 +407,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -419,7 +422,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -433,7 +436,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -447,7 +450,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -461,7 +464,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
 
@@ -474,8 +477,7 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(map[string]any{"text": out.Text})
+		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
 	})
-
 }

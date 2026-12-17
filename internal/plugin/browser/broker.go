@@ -159,10 +159,10 @@ func NewBroker() *Broker {
 				Data:  &OwnerChangedEvent{Reason: "taken_over"},
 			})
 		},
-		isOnline: defaultIsOnline,
-		onlineClients: defaultOnlineClients,
+		isOnline:       defaultIsOnline,
+		onlineClients:  defaultOnlineClients,
 		requestOpenTab: defaultRequestOpenTab,
-		claimWait: ClaimWait,
+		claimWait:      ClaimWait,
 	}
 }
 
@@ -395,11 +395,7 @@ func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Re
 		return Result{}, ErrNoOwner
 	}
 
-	timeout := b.actionTimeout
-	switch name {
-	case "navigate", "back", "reload":
-		timeout = b.navigateTimeout
-	}
+	timeout := b.commandTimeout(name)
 
 	b.mu.Lock()
 	if b.closing {
@@ -433,6 +429,21 @@ func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Re
 	}
 	slog.Info("browser: 等待客户端执行", "id", id, "name", name, "client_id", ownerNow)
 
+	return b.awaitResult(ctx, id, p, timeout)
+}
+
+// commandTimeout 按命令类别取等待上限：导航要等整页加载完，动作很快。
+func (b *Broker) commandTimeout(name string) time.Duration {
+	switch name {
+	case "navigate", "back", "reload":
+		return b.navigateTimeout
+	default:
+		return b.actionTimeout
+	}
+}
+
+// awaitResult 等客户端交回结果，超时或服务退出时把这条命令从等待表里摘掉。
+func (b *Broker) awaitResult(ctx context.Context, id string, p *pending, timeout time.Duration) (Result, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 

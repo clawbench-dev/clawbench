@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -251,7 +252,8 @@ func archiveMemory(ctx context.Context, gw *Gateway, args MemoryWriteArgs) (Memo
 // 400 是内容不合规（太长、含敏感内容、缺来源），409 是容量满了，都要让模型
 // 看到服务端的原话，而不是一句「请求失败」。
 func memoryGatewayErr(err error) error {
-	if ge, ok := err.(*GatewayError); ok {
+	var ge *GatewayError
+	if errors.As(err, &ge) {
 		switch ge.Status {
 		case http.StatusBadRequest:
 			return fmt.Errorf("ClawBench refused the memory: %s", ge.Message)

@@ -20,9 +20,9 @@ vi.mock('@/components/common/BottomSheet.vue', () => ({
     setup(props, { slots, emit }) {
       return () =>
         h('div', { class: 'modal-stub', 'data-open': String(!!props.open) }, [
-          h('div', { class: 'stub-header' }, typeof slots.header === 'function' ? slots.header() : null),
-          typeof slots.default === 'function' ? slots.default() : null,
-          typeof slots.footer === 'function' ? slots.footer() : null,
+          h('div', { class: 'stub-header' }, typeof slots.header === 'function' ? slots.header() : []),
+          typeof slots.default === 'function' ? slots.default() : [],
+          typeof slots.footer === 'function' ? slots.footer() : [],
           h('button', { class: 'stub-close', onClick: () => emit('close') }),
         ])
     },

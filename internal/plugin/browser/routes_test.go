@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withBroker 把进程级通道换成测试专用的一份，结束后恢复。
-func withBroker(t *testing.T, online bool) (*Broker, *sentCommands) {
+// withBroker 把进程级通道换成测试专用的一份（在线），结束后恢复。
+func withBroker(t *testing.T) (*Broker, *sentCommands) {
 	t.Helper()
-	b, sent := newTestBroker(t, online)
+	b, sent := newTestBroker(t, true)
 	t.Cleanup(SetDefaultForTest(b))
 	return b, sent
 }
@@ -37,14 +37,14 @@ func postJSON(path, body string) *http.Request {
 }
 
 // postJSONWithMCPToken 是带 MCP 令牌的 POST（AI 子进程发来的那条路）。
-func postJSONWithMCPToken(path, body string) *http.Request {
-	req := postJSON(path, body)
+func postJSONWithMCPToken(body string) *http.Request {
+	req := postJSON("/api/browser/exec", body)
 	req.Header.Set(middleware.MCPTokenHeader, "test-token")
 	return req
 }
 
 func TestServeClaimAndRelease(t *testing.T) {
-	b, _ := withBroker(t, true)
+	b, _ := withBroker(t)
 
 	rec := httptest.NewRecorder()
 	serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"dev-1"}`))
@@ -60,14 +60,14 @@ func TestServeClaimAndRelease(t *testing.T) {
 }
 
 func TestServeClaim_RejectsMissingClientID(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	rec := httptest.NewRecorder()
 	serveClaim(rec, postJSON("/api/browser/claim", `{}`))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestServeState(t *testing.T) {
-	b, _ := withBroker(t, true)
+	b, _ := withBroker(t)
 	b.Claim("dev-2")
 
 	rec := httptest.NewRecorder()
@@ -83,14 +83,14 @@ func TestServeState(t *testing.T) {
 // /api/browser/exec 只接受带 MCP 令牌的调用方：浏览器自己没有理由调它，
 // 而它是给 AI 用的入口，被网页调到就等于任意页面都能驱动那个浏览器。
 func TestServeExec_RequiresMCPToken(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	rec := httptest.NewRecorder()
 	serveExec(rec, postJSON("/api/browser/exec", `{"name":"click"}`))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
 func TestServeExec_ExecutesThroughBroker(t *testing.T) {
-	b, sent := withBroker(t, true)
+	b, sent := withBroker(t)
 	b.Claim("dev-1")
 
 	// 测试里绕过令牌校验那一层（它属于 middleware 的职责，已有自己的测试），
@@ -101,7 +101,7 @@ func TestServeExec_ExecutesThroughBroker(t *testing.T) {
 	done := make(chan *httptest.ResponseRecorder)
 	go func() {
 		rec := httptest.NewRecorder()
-		serveExec(rec, postJSONWithMCPToken("/api/browser/exec", `{"name":"snapshot"}`))
+		serveExec(rec, postJSONWithMCPToken(`{"name":"snapshot"}`))
 		done <- rec
 	}()
 
@@ -120,16 +120,16 @@ func TestServeExec_ExecutesThroughBroker(t *testing.T) {
 // 没有客户端开着页签时，接口给 409（「这次没做成」）而不是 403（「你没权限」）：
 // 模型会据此决定要不要让用户开页签，而不是以为自己没权限就放弃。
 func TestServeExec_NoOwnerIsConflict(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	defer tokenForTest(t)()
 
 	rec := httptest.NewRecorder()
-	serveExec(rec, postJSONWithMCPToken("/api/browser/exec", `{"name":"click"}`))
+	serveExec(rec, postJSONWithMCPToken(`{"name":"click"}`))
 	assert.Equal(t, http.StatusConflict, rec.Code)
 }
 
 func TestServeResult_AnswersWaitingCommand(t *testing.T) {
-	b, sent := withBroker(t, true)
+	b, sent := withBroker(t)
 	b.Claim("dev-1")
 
 	done := make(chan Result)
@@ -154,21 +154,21 @@ func TestServeResult_AnswersWaitingCommand(t *testing.T) {
 }
 
 func TestServeResult_UnknownIDIs404(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	rec := httptest.NewRecorder()
 	serveResult(rec, postJSON("/api/browser/result", `{"id":"nope","ok":true}`))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestServeResult_MissingIDIsBadRequest(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	rec := httptest.NewRecorder()
 	serveResult(rec, postJSON("/api/browser/result", `{"ok":true}`))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestServeExec_RejectsGet(t *testing.T) {
-	withBroker(t, true)
+	withBroker(t)
 	rec := httptest.NewRecorder()
 	serveExec(rec, httptest.NewRequest(http.MethodGet, "/api/browser/exec", http.NoBody))
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
