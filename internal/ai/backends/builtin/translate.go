@@ -183,36 +183,7 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		return out
 
 	case agentcore.EventCompacted:
-		// Two things ride this event: the summary (persisted by the executor so
-		// the next turn starts compacted) and a user-visible notice.
-		//
-		// The notice is deliberately NOT the summary itself. A summary is
-		// written for the model — dense, factual, and often long — so showing it
-		// in the transcript would read as an unprompted essay. The user needs to
-		// know THAT it happened and at what scale.
-		//
-		// The notice travels as CONTENT (the assistant bubble's text), not as a
-		// timeline system row. A /compact turn runs no model round, so the
-		// bubble had nothing in it at all: the executor classified the turn as
-		// empty and stamped a "AI returned no content" warning on it, and
-		// auto-continue then treated that as an abnormally ended turn and
-		// resumed the agent — which read the literal "/compact" text as its
-		// task and started working. Putting the notice in the bubble fixes both:
-		// the turn has content, and the user sees what happened where the reply
-		// would have been.
-		notice := t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens)
-		out = append(out, ai.StreamEvent{
-			Type:    "compacted",
-			Summary: ev.Summary,
-			// The boundary the executor records. Without it the executor had to
-			// write its own newest message id, which marked the turns the engine
-			// kept verbatim as "already summarized".
-			CompactedThroughHistory:   ev.CompactedThroughHistory,
-			CompactedThroughMessageID: ev.CompactedThroughMessageID,
-		})
-		if notice != "" {
-			out = append(out, ai.StreamEvent{Type: "content", Content: notice})
-		}
+		out = append(out, t.compactedEvents(ev)...)
 
 	case agentcore.EventDone:
 		out = append(out, t.doneEvents(ev)...)
@@ -223,6 +194,42 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 			Error:  errorText(ev.Err),
 			Reason: reasonFor(ev.Err),
 		})
+	}
+	return out
+}
+
+// compactedEvents is the EventCompacted branch of translate, split out for the
+// same reason toolStatus was: the switch there was one branch over the gocyclo
+// limit with it inline.
+//
+// Two things ride this event: the summary (persisted by the executor so the
+// next turn starts compacted) and a user-visible notice.
+//
+// The notice is deliberately NOT the summary itself. A summary is written for
+// the model — dense, factual, and often long — so showing it in the transcript
+// would read as an unprompted essay. The user needs to know THAT it happened
+// and at what scale.
+//
+// The notice travels as CONTENT (the assistant bubble's text), not as a
+// timeline system row. A /compact turn runs no model round, so the bubble had
+// nothing in it at all: the executor classified the turn as empty and stamped
+// a "AI returned no content" warning on it, and auto-continue then treated
+// that as an abnormally ended turn and resumed the agent — which read the
+// literal "/compact" text as its task and started working. Putting the notice
+// in the bubble fixes both: the turn has content, and the user sees what
+// happened where the reply would have been.
+func (t *translator) compactedEvents(ev agentcore.Event) []ai.StreamEvent {
+	out := []ai.StreamEvent{{
+		Type:    "compacted",
+		Summary: ev.Summary,
+		// The boundary the executor records. Without it the executor had to
+		// write its own newest message id, which marked the turns the engine
+		// kept verbatim as "already summarized".
+		CompactedThroughHistory:   ev.CompactedThroughHistory,
+		CompactedThroughMessageID: ev.CompactedThroughMessageID,
+	}}
+	if notice := t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens); notice != "" {
+		out = append(out, ai.StreamEvent{Type: "content", Content: notice})
 	}
 	return out
 }

@@ -624,42 +624,8 @@ func (r *runner) run(ctx context.Context) {
 	}
 
 	r.buildTools()
-
-	// The conversation starts from the stored history plus this turn's prompt.
-	// The history is NOT copied on purpose: compaction identifies the replayed
-	// messages by their position at the front of the conversation (see
-	// historyBoundary). Every step below REPLACES r.messages instead of writing
-	// into it, so the caller's slice is never mutated; the defensive copy at the
-	// top of foldToolResults covers the one helper that does slice its input.
-	r.messages = r.spec.History
-	// A summary from an earlier compaction replaces the turns it stood for.
-	// It goes FIRST: everything after it is either recent (kept verbatim) or
-	// this turn.
-	if r.spec.PriorSummary != "" {
-		r.messages = append([]llm.Message{compaction.SummaryMessage(r.spec.PriorSummary)}, r.messages...)
-	}
-	promptMsg := llm.TextMessage(llm.RoleUser, r.spec.Prompt)
-	if len(r.spec.PromptParts) > 0 {
-		promptMsg.Parts = append(promptMsg.Parts, r.spec.PromptParts...)
-	}
-	r.messages = append(r.messages, promptMsg)
-	// The size the previous turn was measured at, kept as a floor for the gate
-	// that runs before this turn's first request (see contextTokens).
-	r.prior = r.spec.PriorContextTokens
-
-	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes)
-	r.system = system
-
-	env := tools.Env{
-		Root:              r.spec.WorkDir,
-		AllowedPaths:      r.spec.AllowedPaths,
-		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
-		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
-		Ctx:               runCtx,
-		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
-		SessionID: r.spec.ClawbenchSessionID,
-		AgentID:   r.spec.AgentID,
-	}
+	system := r.prepareConversation()
+	env := r.toolEnv(runCtx)
 
 	// Compact once up front if the replayed history already overflows. Doing it
 	// here (rather than only inside the loop) means the FIRST model call of the
@@ -750,6 +716,51 @@ func (r *runner) run(ctx context.Context) {
 			}
 			continue
 		}
+	}
+}
+
+// prepareConversation seeds r.messages with the stored history, an earlier
+// compaction's summary (first), and this turn's prompt; returns the system
+// prompt for the round. Split out of run() so its branch count stays readable.
+func (r *runner) prepareConversation() string {
+	// The conversation starts from the stored history plus this turn's prompt.
+	// The history is NOT copied on purpose: compaction identifies the replayed
+	// messages by their position at the front of the conversation (see
+	// historyBoundary). Every step below REPLACES r.messages instead of writing
+	// into it, so the caller's slice is never mutated; the defensive copy at the
+	// top of foldToolResults covers the one helper that does slice its input.
+	r.messages = r.spec.History
+	// A summary from an earlier compaction replaces the turns it stood for.
+	// It goes FIRST: everything after it is either recent (kept verbatim) or
+	// this turn.
+	if r.spec.PriorSummary != "" {
+		r.messages = append([]llm.Message{compaction.SummaryMessage(r.spec.PriorSummary)}, r.messages...)
+	}
+	promptMsg := llm.TextMessage(llm.RoleUser, r.spec.Prompt)
+	if len(r.spec.PromptParts) > 0 {
+		promptMsg.Parts = append(promptMsg.Parts, r.spec.PromptParts...)
+	}
+	r.messages = append(r.messages, promptMsg)
+	// The size the previous turn was measured at, kept as a floor for the gate
+	// that runs before this turn's first request (see contextTokens).
+	r.prior = r.spec.PriorContextTokens
+
+	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes)
+	r.system = system
+	return system
+}
+
+// toolEnv is the tool-execution environment for one run.
+func (r *runner) toolEnv(ctx context.Context) tools.Env {
+	return tools.Env{
+		Root:              r.spec.WorkDir,
+		AllowedPaths:      r.spec.AllowedPaths,
+		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
+		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
+		Ctx:               ctx,
+		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
+		SessionID: r.spec.ClawbenchSessionID,
+		AgentID:   r.spec.AgentID,
 	}
 }
 

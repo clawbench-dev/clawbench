@@ -339,9 +339,9 @@ func ListSessionShares(projectPath string) ([]SessionShare, error) {
 		if scanErr := rows.Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword, &s.Title, &s.Backend, &archived); scanErr != nil {
 			return nil, fmt.Errorf("scan session share: %w", scanErr)
 		}
-		ids, err := decodeSessionShareMessageIDs(rawIDs)
-		if err != nil {
-			return nil, fmt.Errorf("session share %s: %w", s.Token, err)
+		ids, decodeErr := decodeSessionShareMessageIDs(rawIDs)
+		if decodeErr != nil {
+			return nil, fmt.Errorf("session share %s: %w", s.Token, decodeErr)
 		}
 		s.MessageIDs = ids
 		s.MessageCount = len(ids)

@@ -1175,6 +1175,40 @@ type MeetingRecord struct {
 	DiarizeEnabled bool `json:"diarizeEnabled"`
 }
 
+// meetingRecordAggregates loads the five per-record counters/views the list
+// needs in one place: chat / speaker / segment counts, artifact states and
+// share-view summaries. Split out of ListMeetingRecords so that function's
+// branch count stays readable (each loader is an error check).
+type meetingRecordAggregates struct {
+	chat     map[string]int
+	speakers map[string]int
+	segments map[string]int
+	states   map[string]map[ArtifactKind]ArtifactState
+	views    map[string]ShareViewSummary
+}
+
+// loadMeetingRecordAggregates fills every field or returns the first error.
+func loadMeetingRecordAggregates(projectID int64, tokens []string) (meetingRecordAggregates, error) {
+	var a meetingRecordAggregates
+	var err error
+	if a.chat, err = liveNoteChatCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.speakers, err = liveNoteSpeakerCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.segments, err = liveNoteSegmentCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.states, err = ArtifactStatesForTokens(tokens); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.views, err = ShareViewSummaries(ShareKindMeeting, tokens); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	return a, nil
+}
+
 // ListMeetingRecords returns a project's meetings, newest first.
 //
 // hidden rows are skipped: they are pre-record meetings the upgrade could not
@@ -1231,30 +1265,15 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		return nil, fmt.Errorf("live notes: iterate meetings: %w", rowsErr)
 	}
 
-	counts, err := liveNoteChatCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
-	speakers, err := liveNoteSpeakerCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
-	segments, err := liveNoteSegmentCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
 	tokens := make([]string, len(out))
 	for i := range out {
 		tokens[i] = out[i].Token
 	}
-	states, err := ArtifactStatesForTokens(tokens)
+	agg, err := loadMeetingRecordAggregates(projectID, tokens)
 	if err != nil {
 		return nil, err
 	}
-	views, err := ShareViewSummaries(ShareKindMeeting, tokens)
-	if err != nil {
-		return nil, err
-	}
+	counts, speakers, segments, states, views := agg.chat, agg.speakers, agg.segments, agg.states, agg.views
 	now := time.Now().UnixMilli()
 	for i := range out {
 		m := &out[i]

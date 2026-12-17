@@ -25,6 +25,7 @@ import (
 
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
+	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/service"
@@ -540,27 +541,7 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 	// resolve to "live" even if an old file/session row happens to share the
 	// value. Live also wins on freshness — the room is the current truth.
 	if room := live.LiveRegistry.Get(token); room != nil {
-		hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
-		if hashErr != nil {
-			slog.Error("share: meta live password lookup failed", "err", hashErr)
-			model.WriteError(w, model.Internal(hashErr))
-			return
-		}
-		if metaLocked(w, r, token, hash) {
-			return
-		}
-		recordShareView(r, service.ShareKindMeeting, token)
-		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
-			Kind:         shareKindLive,
-			Title:        room.Title(),
-			NotesEnabled: room.NotesEnabled(),
-			Video:        room.VideoEnabled(),
-			// Filtered through the same policy as every other share kind: the
-			// live path took ProjectKey() raw, so switching
-			// share.show_project_name off still left the project directory name
-			// in this response (and, via the discovery block, in og:site_name).
-			ProjectName: shareProjectNameForLiveRoom(room),
-		})
+		writeLiveShareMeta(w, r, token, room)
 		return
 	}
 
@@ -582,90 +563,139 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 		model.WriteError(w, model.Internal(err))
 		return
 	} else if ok {
-		hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
-		if hashErr != nil {
-			slog.Error("share: meta meeting password lookup failed", "err", hashErr)
-			model.WriteError(w, model.Internal(hashErr))
-			return
-		}
-		if metaLocked(w, r, token, hash) {
-			return
-		}
-		recordShareView(r, service.ShareKindMeeting, token)
-		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
-			Kind:        shareKindLive,
-			Title:       note.Title,
-			Ended:       true,
-			StartedAt:   note.StartedAt,
-			EndedAt:     note.EndedAt,
-			ProjectName: shareProjectNameForMeeting(token),
-		})
+		writeArchivedMeetingMeta(w, r, token, note)
 		return
 	}
 
+	if writeSessionShareMeta(w, r, token) {
+		return
+	}
+	if writeFileShareMeta(w, r, token) {
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// writeLiveShareMeta answers a RUNNING meeting's link. Split out of
+// serveShareMeta so that function's branch count stays readable.
+func writeLiveShareMeta(w http.ResponseWriter, r *http.Request, token string, room *liveshare.Room) {
+	hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+	if hashErr != nil {
+		slog.Error("share: meta live password lookup failed", "err", hashErr)
+		model.WriteError(w, model.Internal(hashErr))
+		return
+	}
+	if metaLocked(w, r, token, hash) {
+		return
+	}
+	recordShareView(r, service.ShareKindMeeting, token)
+	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
+		Kind:         shareKindLive,
+		Title:        room.Title(),
+		NotesEnabled: room.NotesEnabled(),
+		Video:        room.VideoEnabled(),
+		// Filtered through the same policy as every other share kind: the
+		// live path took ProjectKey() raw, so switching
+		// share.show_project_name off still left the project directory name
+		// in this response (and, via the discovery block, in og:site_name).
+		ProjectName: shareProjectNameForLiveRoom(room),
+	})
+}
+
+// writeArchivedMeetingMeta answers a PUBLISHED meeting record (the room is
+// gone). Same reasoning as writeLiveShareMeta.
+func writeArchivedMeetingMeta(w http.ResponseWriter, r *http.Request, token string, note service.LiveNote) {
+	hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+	if hashErr != nil {
+		slog.Error("share: meta meeting password lookup failed", "err", hashErr)
+		model.WriteError(w, model.Internal(hashErr))
+		return
+	}
+	if metaLocked(w, r, token, hash) {
+		return
+	}
+	recordShareView(r, service.ShareKindMeeting, token)
+	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
+		Kind:        shareKindLive,
+		Title:       note.Title,
+		Ended:       true,
+		StartedAt:   note.StartedAt,
+		EndedAt:     note.EndedAt,
+		ProjectName: shareProjectNameForMeeting(token),
+	})
+}
+
+// writeSessionShareMeta answers a conversation share's meta. Reports whether it
+// handled the token (false means "not a session share", the caller moves on).
+func writeSessionShareMeta(w http.ResponseWriter, r *http.Request, token string) bool {
 	share, ok, err := service.GetSessionShareByToken(token)
 	if err != nil {
 		slog.Error("share: meta session lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return
+		return true
 	}
-	if ok {
-		if metaLocked(w, r, token, share.PasswordHash) {
-			return
-		}
-		recordShareView(r, service.ShareKindSession, token)
-		projectName := ""
-		if info := service.GetSessionFullInfo(share.SessionID); info != nil {
-			projectName = shareProjectName(info.ProjectPath)
-		}
-		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
-			Kind:         shareKindSession,
-			Title:        share.Title,
-			MessageCount: share.MessageCount,
-			ProjectName:  projectName,
-		})
-		return
+	if !ok {
+		return false
 	}
+	if metaLocked(w, r, token, share.PasswordHash) {
+		return true
+	}
+	recordShareView(r, service.ShareKindSession, token)
+	projectName := ""
+	if info := service.GetSessionFullInfo(share.SessionID); info != nil {
+		projectName = shareProjectName(info.ProjectPath)
+	}
+	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
+		Kind:         shareKindSession,
+		Title:        share.Title,
+		MessageCount: share.MessageCount,
+		ProjectName:  projectName,
+	})
+	return true
+}
 
+// writeFileShareMeta answers a file/folder share's meta. Reports whether it
+// handled the token.
+func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bool {
 	path, name, root, fileOK, err := service.GetFileShareByToken(token)
 	if err != nil {
 		slog.Error("share: meta file lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return
+		return true
 	}
-	if fileOK {
-		hash, _, hashErr := service.GetFileSharePasswordHash(token)
-		if hashErr != nil {
-			slog.Error("share: meta file password lookup failed", "err", hashErr)
-			model.WriteError(w, model.Internal(hashErr))
-			return
-		}
-		if metaLocked(w, r, token, hash) {
-			return
-		}
-		recordShareView(r, service.ShareKindFile, token)
-		// A share of a directory opens the folder listing; a share of a file
-		// opens its preview. The kind is decided from disk, not stored, so a
-		// path that changed type after the link was created still resolves to
-		// what is actually there — but only a share whose ROOT is the target
-		// counts as a folder share (see shareIsFolderShare).
-		kind := shareKindFile
-		if shareIsFolderShare(path, root) {
-			kind = shareKindDir
-		}
-		projectName := ""
-		if p, found, perr := service.GetFileShareProjectByToken(token); perr == nil && found {
-			projectName = shareProjectName(p)
-		}
-		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
-			Kind:            kind,
-			Title:           name,
-			ProjectName:     projectName,
-			DownloadAllowed: model.FeaturePolicy.ShareAllowDownload,
-		})
-		return
+	if !fileOK {
+		return false
 	}
-	http.NotFound(w, r)
+	hash, _, hashErr := service.GetFileSharePasswordHash(token)
+	if hashErr != nil {
+		slog.Error("share: meta file password lookup failed", "err", hashErr)
+		model.WriteError(w, model.Internal(hashErr))
+		return true
+	}
+	if metaLocked(w, r, token, hash) {
+		return true
+	}
+	recordShareView(r, service.ShareKindFile, token)
+	// A share of a directory opens the folder listing; a share of a file
+	// opens its preview. The kind is decided from disk, not stored, so a
+	// path that changed type after the link was created still resolves to
+	// what is actually there — but only a share whose ROOT is the target
+	// counts as a folder share (see shareIsFolderShare).
+	kind := shareKindFile
+	if shareIsFolderShare(path, root) {
+		kind = shareKindDir
+	}
+	projectName := ""
+	if p, found, perr := service.GetFileShareProjectByToken(token); perr == nil && found {
+		projectName = shareProjectName(p)
+	}
+	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
+		Kind:            kind,
+		Title:           name,
+		ProjectName:     projectName,
+		DownloadAllowed: model.FeaturePolicy.ShareAllowDownload,
+	})
+	return true
 }
 
 // serveShareSessionPayload assembles and writes the conversation JSON.
