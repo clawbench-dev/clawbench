@@ -2861,3 +2861,33 @@ func TestStartLiveMeetingRecord_NoPendingSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hash, "没设密码时哈希为空")
 }
+
+// 建会要中继且中继已配好：房间进 SFU 模式，响应里带 relay 信息。
+// 这条覆盖 liveShareRelayConfig 的成功路径与 applyLiveShareStartingState 的
+// useRelay 分支。
+func TestLiveShareCreate_WithConfiguredRelayUsesSFU(t *testing.T) {
+	withLiveSFUTestDB(t)
+	resetLiveRegistry(t)
+
+	key, secret := "lk-key", "lk-secret"
+	_, err := service.SaveLiveSFUConfig(service.LiveSFUPatch{
+		URL: "ws://127.0.0.1:7880", APIKey: &key, APISecret: &secret,
+	})
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sfu"), map[string]any{
+		"useRelay": true,
+		"title":    "中继会议",
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, liveshare.ModeSFU, resp.Mode, "配好中继就要真的走 SFU")
+	require.NotNil(t, resp.Relay, "SFU 响应必须带 relay 信息")
+	assert.NotEmpty(t, resp.Relay.Token, "要给发布者签一个 host token")
+	room := LiveRegistry.Get(resp.Token)
+	require.NotNil(t, room)
+	assert.True(t, room.UseRelay())
+}

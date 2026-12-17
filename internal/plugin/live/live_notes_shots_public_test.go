@@ -406,3 +406,32 @@ func TestServeLiveShareSignal_OrphanRoomIsNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, rec.Code, "没有发布者的房间不该让观众接入")
 }
+
+// 观众接入（/api/live-share/signal）也要过访问密码：设了密码没解锁就是 401。
+// 发布者在线（房间是活的）也要拦——密码是给观众的，不是给发布者的。
+func TestLiveShareSignal_ViewerBlockedByPassword(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+	room, err := LiveRegistry.Create(projPath(project), "有密码的会议")
+	require.NoError(t, err)
+	token := room.Token()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, service.StartLiveNote(token, projectID, "有密码的会议", 1_700_000_000_000))
+	// 发布者在线，房间是活的（否则会先在 404 那一步返回）。
+	room.SetPublisher(&recordingSink{})
+
+	hash, err := sharecore.HashPassword("meet-pass")
+	require.NoError(t, err)
+	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	require.NoError(t, err)
+
+	// 没带解锁 cookie：观众被拦在 401。
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/share/"+token+"/signal?name=观众", http.NoBody)
+	LiveShareSignalWS(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "设了密码就必须先解锁才能接入")
+}
