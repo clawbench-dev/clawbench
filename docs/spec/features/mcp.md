@@ -11,7 +11,7 @@ MCP（Model Context Protocol）让 AI 智能体连上外部工具服务——搜
 ```mermaid
 flowchart LR
     A["设置 → MCP 服务<br/>全局服务列表"] --> B["config.yaml<br/>mcp.servers"]
-    C["智能体详情页<br/>MCP 服务一节"] --> D["agents.mcp_servers<br/>mode = all / none / selected"]
+    C["智能体详情页<br/>MCP 服务一节"] --> D["agents.mcp_servers<br/>picked / unpicked 勾选清单"]
     B --> E["解析本轮该发哪些"]
     D --> E
     E --> F{"后端支持 MCP?"}
@@ -52,18 +52,18 @@ sequenceDiagram
 
 - **全局服务列表**：设置里新增「MCP 服务」分类，一条服务 = 名称 + 传输方式（stdio / http / sse）+ 对应字段（stdio 用命令/参数/环境变量，http 与 sse 用地址/请求头）。配置一次，所有 ACP 智能体默认可用。它解决的是「同一个搜索服务要在五个智能体里配五遍、密钥散落五处」的问题。
 - **真实握手测试**：每条服务带一个「测试」按钮，实际完成 MCP 握手并列出工具。**能保存不代表能用**——命令能启动但说错协议、URL 返回 200 却是一张 HTML、服务接了 socket 却永不回复，这些都要连上去才暴露；只测「端口通不通」会把大多数坏配置判成成功。**探针必须能自己收场**：launcher（`uvx` / `npx` / `pipx`）会把真正的服务作为**子进程**启动，子进程继承探针的 stdout/stderr 管道；只杀 launcher 时子进程仍在、管道不关，`cmd.Wait` 会永久阻塞——实测 `uvx mcp-server-time` 握手与 `tools/list` 都成功，探针却永不返回、界面 15 秒后超时。因此 stdio 探针让服务独立成进程组、收场时整组 SIGKILL，并给 `cmd.Wait` 加 `WaitDelay` 兜底（残留的孙进程最多拖延固定时长，探针结论早已确定，`exec.ErrWaitDelay` 不算失败）
-- **按智能体启用策略**：智能体详情页多一节，三选一——全部启用（默认）/ 全部禁用 / 只选这几个。默认给「全部启用」是安全的：全局列表为空时它什么也不做，而用户加完服务不必再逐个智能体去打勾。
-- **内置服务（`clawbench`）默认给每个智能体都挂上**：它不是用户配置的服务，而是本进程自带的那条虚拟服务。默认开启，用户想关就在智能体详情页的 MCP 列表里取消（策略里的 `builtinDisabled` 记这个选择）；`mode=none` 会把 MCP 整个关掉，自然也不含它。**应用自带的智能体（`sourceApp` 非空）一律不挂**——它的 MCP 由应用清单决定，清单没点名就不能给（见 [hosted-apps](hosted-apps.md)）。
-- **不支持的组合被明确挡住**：`dsh` / `deepseek` / `pi` 三个后端实测「接受字段、然后完全忽略」——工具永远不出现；`openclaw` 则相反，它的 `acp` 是到 Gateway 的桥，**直接拒绝** per-session `mcpServers`（`session/new` 失败，每轮都会报错），MCP 必须配在 Gateway 或 agent 上。**拒绝还是载荷相关的**：`{name,command}` 被接受、`{name,command,args:[],env:[]}` 被拒，而后者正是我们实际发出的形状——所以不能靠「精简一下再发」绕过，只能整条拦掉。它们在执行层被拦掉（不只是界面置灰），因为默认策略是「全部启用」，只靠 UI 提示的话每个用户都会先撞上一次静默无效。同理 `codex` / `commandcode` 不支持 sse，发过去会让整个 `session/new` 失败，因此按能力位过滤而不是「发过去试试」。**能力位反方向也有例外**：`antigravity`（`agy acp`）支持 HTTP 却不广告，靠 `BackendSpec.ACPMCPHTTPUnadvertised` 补上（有效值 = 广告 || 该位）。它是**补充而非覆盖**，只给点名的后端置位——反过来把 http 发给真不支持的后端同样会让 `session/new` 整体失败，所以不能退化成「一律放行」。
-- **对话内配置**：内置 MCP 服务把配置拆成互不相通的窄工具——`list/update_mcp_servers` 与 `get/update_agent_mcp_policy` 管 MCP 本身；`get/update_user_profile` 管身份与偏好；`get/update_agent`、`set_default_agent`、`refresh_agent_models` 管智能体（含技能白名单与工具授权）；`update_skill_dirs`、`update_skill_repos`、`refresh_skills` 管技能来源；`list/update_mcp_tools` 管内置工具开关；`secret_list` / `secret_http` / `secret_run` / `secret_request` 把用户存的凭证交给第三方 CLI 使用（见[凭证管理](credential-vault.md)，值只在主进程出现、CLI 自己的命令行里拿到空值）。**刻意没有 `list_skills`**：它把每个已发现技能的 name/description/**绝对路径**原样发给每一个智能体，等于让「智能体 → 技能」白名单失效——智能体看得到全部技能，就能按路径读到没给它勾的那些。技能的自动清单与读取改由内置智能体的 `skill_list` / `skill_read` 提供（遵守白名单），人看的列表仍是设置页的技能页与 `GET /api/skills`。`tools_skills_test.go` 的 `TestListSkillsToolIsGone` 用反向断言钉住它不许回来。每个写工具只发自己那一段（其余字段原样保留），危险写入由主进程统一弹确认。没有 `get_config` / `update_config` 这类通用工具：`PATCH /api/config` 同时能改密码、TLS、端口与各类密钥，通用入口等于把这些钥匙一起交给模型。
+- **按智能体勾选清单**：智能体详情页的 MCP 服务是一张勾选列表，没有「全部启用 / 全部禁用 / 只选这几个」三种模式。每个智能体只记两份名单（`picked` 显式勾上、`unpicked` 显式取消）；两边都没写的服务按默认表：ClawBench 内置服务、应用自带的服务、用户自己配的全局服务默认勾上。所以新加一个全局服务自动给所有智能体，不用逐个去勾；不想要的在对应智能体取消。老数据的旧策略（`mode` / `names` / `builtinDisabled`）不迁移，只在读取时换算，下次保存写成新格式。
+- **内置服务（`clawbench`）默认给每个智能体都挂上**：它不是用户配置的服务，而是本进程自带的那条虚拟服务。默认勾上，用户想关就在智能体详情页的 MCP 列表里取消（记进 `unpicked`）。**应用自带的智能体与普通智能体同一套规则**（不再一律不挂）：应用清单里的 `mcp[]` 只是初始勾选，应用升级时按清单覆盖用户的改动；用户可以在它的清单里取消内置服务或勾上别的服务。
+- **不支持的组合被明确挡住**：`dsh` / `deepseek` / `pi` 三个后端实测「接受字段、然后完全忽略」——工具永远不出现；`openclaw` 则相反，它的 `acp` 是到 Gateway 的桥，**直接拒绝** per-session `mcpServers`（`session/new` 失败，每轮都会报错），MCP 必须配在 Gateway 或 agent 上。**拒绝还是载荷相关的**：`{name,command}` 被接受、`{name,command,args:[],env:[]}` 被拒，而后者正是我们实际发出的形状——所以不能靠「精简一下再发」绕过，只能整条拦掉。它们在执行层被拦掉（不只是界面置灰），因为默认勾选表把服务都算「开着」，只靠 UI 提示的话每个用户都会先撞上一次静默无效。同理 `codex` / `commandcode` 不支持 sse，发过去会让整个 `session/new` 失败，因此按能力位过滤而不是「发过去试试」。**能力位反方向也有例外**：`antigravity`（`agy acp`）支持 HTTP 却不广告，靠 `BackendSpec.ACPMCPHTTPUnadvertised` 补上（有效值 = 广告 || 该位）。它是**补充而非覆盖**，只给点名的后端置位——反过来把 http 发给真不支持的后端同样会让 `session/new` 整体失败，所以不能退化成「一律放行」。
+- **对话内配置**：内置 MCP 服务把配置拆成互不相通的窄工具——`list/update_mcp_servers` 与 `get/update_agent_mcp_policy` 管 MCP 本身；`get/update_user_profile` 管身份与偏好；`get/update_agent`、`set_default_agent`、`refresh_agent_models` 管智能体（含技能清单 `skill_allow` / `skill_unpicked` 与工具授权）；`update_skill_dirs`、`update_skill_repos`、`refresh_skills` 管技能来源；`list/update_mcp_tools` 管内置工具开关；`secret_list` / `secret_http` / `secret_run` / `secret_request` 把用户存的凭证交给第三方 CLI 使用（见[凭证管理](credential-vault.md)，值只在主进程出现、CLI 自己的命令行里拿到空值）。**刻意没有 `list_skills`**：它把每个已发现技能的 name/description/**绝对路径**原样发给每一个智能体，等于让「智能体 → 技能」白名单失效——智能体看得到全部技能，就能按路径读到没给它勾的那些。技能的自动清单与读取改由内置智能体的 `skill_list` / `skill_read` 提供（遵守白名单），人看的列表仍是设置页的技能页与 `GET /api/skills`。`tools_skills_test.go` 的 `TestListSkillsToolIsGone` 用反向断言钉住它不许回来。每个写工具只发自己那一段（其余字段原样保留），危险写入由主进程统一弹确认。没有 `get_config` / `update_config` 这类通用工具：`PATCH /api/config` 同时能改密码、TLS、端口与各类密钥，通用入口等于把这些钥匙一起交给模型。
 - **生效时机可预期**：改完不需要重启，也不打断正在跑的回合——连接在每轮开始前重新读取策略，变了就带新列表重连。界面文案统一说「下一条消息生效」。
 
 ### 设计要点
 
 - **定义与策略必须分离**：定义里有密钥，策略只是「允许哪些」。合并存（每个智能体各存一份完整定义）会让改一个 key 变成改 N 处，且密钥在库里散落 N 份；只存策略则一处更新、全局同步。这也是业界一致做法（Claude 的 `enabledMcpjsonServers`、CodeBuddy 的 `AgentScopedMcp`）。
 - **只对走 ACP 的智能体生效，且必须写在界面上**：内置智能体是进程内实现，没有 MCP 客户端，它的工具由 ClawBench 自己提供。把这条藏起来会让用户配完发现毫无变化却找不到原因。
-- **策略的零值必须是「全部启用」而不是「全部禁用」**：一行旧数据（该列还不存在时写入的）、一次反序列化失败，若落到「禁用」，表现是「所有智能体的 MCP 突然全没了」，与「功能坏了」无法区分。宁可默认放行——全局列表为空时放行本来也无副作用。
-- **不支持的智能体在执行层拦，而不是只在界面标灰**：默认策略是「全部启用」，纯 UI 层的提示会被默认值绕过。反过来，界面仍要标灰——否则用户会以为勾上了就生效。
+- **策略的零值必须是「全部勾上」而不是「全部取消」**：一行旧数据（该列还不存在时写入的）、一次反序列化失败，若落到「全取消」，表现是「所有智能体的 MCP 突然全没了」，与「功能坏了」无法区分。宁可默认放行——全局列表为空时放行本来也无副作用。
+- **不支持的智能体在执行层拦，而不是只在界面标灰**：默认清单里服务是勾上的，纯 UI 层的提示会被默认值绕过。反过来，界面仍要标灰——否则用户会以为勾上了就生效。
 - **变更检测的哈希要刻意排除能力位**：见上方流程图后的说明。代价是「给不支持 sse 的智能体加一条 sse 服务」会触发一次无谓重连，这远比「每个进程都多断一次」便宜。
 - **建会话的超时按「是否挂了 MCP」分两档**：stdio 服务的启动是同步的，一个「接上但永不回应」的服务会吃掉 agent 自己的 MCP 超时（实测 30–80 秒，正常情况 0.1–3 秒）。因此 `newSessionTimeout` 在列表非空时给 120 秒、为空时给 30 秒——不是按条数递增（条数无法预测哪个服务会卡住），也比统一调大或统一调小都更合适。
 - **hermes 的首轮不可用只提示、不自动重试**：它异步挂载 MCP，首轮可能拿不到工具。自动重试会增加延迟与不确定性；让用户再发一次，行为可预期。

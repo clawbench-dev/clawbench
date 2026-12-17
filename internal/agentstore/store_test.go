@@ -340,6 +340,32 @@ func TestPatchProjectAndProviderScope(t *testing.T) {
 	assert.Nil(t, loaded[0].ProviderID)
 }
 
+// TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics 钉住「老格式经一次整行保存后语义
+// 不变」：mode=none 的老行不能因为一次与 MCP 无关的保存变成「全勾」。
+func TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics(t *testing.T) {
+	setupDB(t)
+
+	// 一条老格式的行：全部禁用。
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "old", Name: "Old", Backend: "claude",
+		MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyNone},
+	}))
+	loaded, err := LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	before := model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName)
+	require.False(t, before, "老行是「全部禁用」")
+
+	// 整行再保存一次（例如刷新模型）：换算成新格式后语义必须一致。
+	require.NoError(t, SaveAgent(store.WriteDB(), loaded[0]))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.False(t, model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName),
+		"保存后仍是「全部禁用」，不能变成全勾")
+	require.NotEmpty(t, loaded[0].MCPServers.Unpicked, "老字段应被换算成显式名单")
+	require.Empty(t, loaded[0].MCPServers.Mode, "新格式不再带 mode")
+}
+
 // TestSkillAllowRoundTrip pins the per-agent skill whitelist storage: it
 // survives save/load, is canonicalized and sorted on write, and a row written
 // without it reads back as an empty list (inject nothing), never as null.

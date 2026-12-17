@@ -30,8 +30,8 @@ const (
 // skillsListResponse is the payload of GET /api/skills.
 type skillsListResponse struct {
 	Dirs []string `json:"dirs"`
-	// Automatic injection is configured per agent (Agent.SkillAllow), including
-	// project skills; there is no global switch.
+	// Automatic injection is configured per agent (Agent.SkillAllow /
+	// SkillUnpicked), including project skills; there is no global switch.
 	RefreshHours int    `json:"refresh_hours"`
 	LastError    string `json:"last_error"`
 	LastSyncAt   int64  `json:"last_sync_at"`

@@ -35,6 +35,7 @@ import (
 	"clawbench/internal/avatar"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/skill"
 	"clawbench/internal/store"
 )
 
@@ -152,18 +153,18 @@ func syncOne(reg *apphost.Registry, m *apphost.Manifest, a *apphost.AppAgent, ap
 		return err
 	}
 	av := readAvatar(reg, m.ID, a.Avatar, appDir)
-	skills := canonicalSkills(a.Skills)
-	mcp := mcpPolicy(a.MCP)
+	skills, skillsOff := skillChecklist(a, appDir)
+	mcp := mcpPolicy(m, a)
 	manifestTools := toolPolicy(a.Tools)
 
 	existing := findBySource(m.ID, a.ID)
 	if existing == nil {
-		return createAgent(m, a, prompt, av, skills, mcp, manifestTools)
+		return createAgent(m, a, prompt, av, skills, skillsOff, mcp, manifestTools)
 	}
-	return updateAgent(existing, a, prompt, av, skills, mcp, manifestTools)
+	return updateAgent(existing, a, prompt, av, skills, skillsOff, mcp, manifestTools)
 }
 
-func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, skills []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
+func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, skills, skillsOff []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
 	def := model.GetAgent(model.GetDefaultAgentID())
 	if def == nil {
 		return ErrNoDefaultAgent
@@ -201,6 +202,7 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 		MCPServers:              mcp,
 		ToolPolicy:              policy,
 		SkillAllow:              skills,
+		SkillUnpicked:           skillsOff,
 		SourceApp:               m.ID,
 		SourceKey:               a.ID,
 		BuiltinBackend:          def.BuiltinBackend,
@@ -215,13 +217,14 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 	return nil
 }
 
-func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, skills []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
+func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, skills, skillsOff []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
 	fields := agentstore.AppAgentFields{
 		Name:             a.Name,
 		Specialty:        a.Description,
 		CustomPrompt:     prompt,
 		Avatar:           av,
 		SkillAllow:       skills,
+		SkillUnpicked:    skillsOff,
 		MCPServers:       mcp,
 		ToolPolicy:       existing.ToolPolicy,
 		ToolPolicyCustom: existing.ToolPolicyCustom,
@@ -243,7 +246,7 @@ func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, 
 		return nil
 	}
 
-	if err := agentstore.UpdateAppAgentFields(existing.ID, a.Name, a.Description, prompt, av, skills, mcp); err != nil {
+	if err := agentstore.UpdateAppAgentFields(existing.ID, a.Name, a.Description, prompt, av, skills, skillsOff, mcp); err != nil {
 		return err
 	}
 	if mergedTools != nil {
@@ -258,12 +261,16 @@ func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, 
 		x.CustomSystemPrompt = prompt
 		x.Avatar = av
 		x.SkillAllow = skills
+		x.SkillUnpicked = skillsOff
 		x.MCPServers = mcp
 		if mergedTools != nil {
 			x.ToolPolicy = *mergedTools
 		}
 		x.RuntimeSystemPrompt = model.ComposeSystemPrompt(prompt, x.BuiltinBackend)
 	})
+	// 勾选清单真的变了：注入缓存只按 agentID+projectPath 存，不自动感知清单变化，
+	// 必须显式清一次，否则已缓存的会话继续按旧勾选跑。
+	skill.Global().Invalidate()
 	slog.Info("app agent updated", "agent", existing.ID, "app", existing.SourceApp)
 	return nil
 }
@@ -388,11 +395,67 @@ func canonicalSkills(names []string) []string {
 	return model.NormalizeSkillNames(out)
 }
 
-func mcpPolicy(names []string) model.MCPServerPolicy {
-	if len(names) == 0 {
-		return model.MCPServerPolicy{Mode: model.MCPPolicyNone}
+// mcpPolicy builds the MCP checklist the manifest implies for one agent.
+//
+// 清单里的 mcp[] 只是这个智能体的初始勾选：点名的勾上，同一个应用里没点名的
+// 取消（应用自带的资源默认勾上，不取消就会全给）。应用之外的资源（ClawBench
+// 内置、用户自己配的全局服务）不写进名单，走默认表——跟普通智能体一样。
+//
+// 每次应用同步（安装 / 升级 / 列表刷新）都按清单重写，用户改过的选择会被覆盖，
+// 这是既定规则（界面有提示）。
+func mcpPolicy(m *apphost.Manifest, a *apphost.AppAgent) model.MCPServerPolicy {
+	declared := make(map[string]bool, len(a.MCP))
+	for _, n := range a.MCP {
+		declared[n] = true
 	}
-	return model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: append([]string(nil), names...)}
+	policy := model.MCPServerPolicy{}
+	for _, s := range m.MCP {
+		if declared[s.Name] {
+			policy.Picked = append(policy.Picked, s.Name)
+			continue
+		}
+		policy.Unpicked = append(policy.Unpicked, s.Name)
+	}
+	return policy.Normalized()
+}
+
+// skillChecklist builds the skill checklist the manifest implies for one agent.
+//
+// 清单里的 skills 只是初始勾选：点名的勾上，应用目录里没点名的技能取消（应用
+// 自带的技能默认勾上）。应用之外的技能（ClawBench 自带、你主动加的、扫描发现的）
+// 不写进名单，走默认表——跟普通智能体一样。
+func skillChecklist(a *apphost.AppAgent, appDir string) (picked, unpicked []string) {
+	declared := make(map[string]bool, len(a.Skills))
+	for _, n := range canonicalSkills(a.Skills) {
+		declared[n] = true
+		picked = append(picked, n)
+	}
+	for _, name := range appSkillDirNames(appDir) {
+		key := model.CanonicalSkillName(name)
+		if !declared[key] {
+			unpicked = append(unpicked, key)
+		}
+	}
+	return model.NormalizeSkillNames(picked), model.NormalizeSkillNames(unpicked)
+}
+
+// appSkillDirNames lists the skill directories under <appDir>/skills.
+func appSkillDirNames(appDir string) []string {
+	entries, err := os.ReadDir(filepath.Join(appDir, "skills"))
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, statErr := os.Stat(filepath.Join(appDir, "skills", e.Name(), "SKILL.md")); statErr != nil {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out
 }
 
 // toolPolicy converts the three manifest switches into the platform's policy

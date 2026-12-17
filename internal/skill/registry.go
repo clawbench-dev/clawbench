@@ -84,10 +84,18 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 
 	// 5. Skills managed by the self-improvement loop (global scope). They rank
 	// as user dirs: the user curated them through the review flow, so they must
-	// outrank a working-tree copy. Managed is also what lets them bypass the
-	// per-agent whitelist (see filterByAllow).
+	// outrank a working-tree copy.
 	if dir := managedScopeDir(0); dir != "" {
 		recordScan(next, skipped, Source{Kind: SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
+	}
+
+	// 6. Skills that ship with ClawBench itself (factory content, extracted
+	// from the binary on startup). They rank last: anything the user installed
+	// or wrote themselves wins a name clash.
+	if dir := ShippedSkillsDir(); dir != "" {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			recordScan(next, skipped, Source{Kind: SourceShipped, Label: "shipped", Dir: dir})
+		}
 	}
 
 	stamps := make(map[string]dirStamp)
@@ -176,6 +184,11 @@ func (r *Registry) sourceRoots() []string {
 	// up without a manual rescan.
 	if root := managedSkillsRoot(); root != "" {
 		dirs = append(dirs, root)
+	}
+	// The shipped-skills tree is versioned (extract replaces it on upgrade), so
+	// its stamp is what makes a new build's skills show up.
+	if dir := ShippedSkillsDir(); dir != "" {
+		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
 	return dirs
@@ -474,8 +487,8 @@ func (r *Registry) scanProject(projectPath string) projectScan {
 			out.userSkills = append(out.userSkills, skills...)
 			out.skipped = append(out.skipped, sk...)
 		}
-		// The self-improvement loop's project-scoped skills. Same rank as a
-		// user dir and exempt from the per-agent whitelist (Source.Managed).
+		// The self-improvement loop's project-scoped skills. Same rank as a user
+		// dir; they go through the same checklist as every other skill.
 		if managedDir := managedScopeDir(id); managedDir != "" {
 			msrc := Source{Kind: SourceUserDir, Label: "self-improve", Dir: managedDir, Managed: true}
 			skills, sk := ScanDirReport(managedDir, msrc)
@@ -542,7 +555,7 @@ func stampsEqual(a, b map[string]dirStamp) bool {
 //   - when several entries share a name, the highest-priority one wins
 //   - the agent's OWN native skills are never injected (the agent already has
 //     them); they still shadow same-named entries from lower-priority sources
-//   - only names in the agent's skill whitelist (Agent.SkillAllow) are injected;
+//   - a skill is injected when the agent's checklist has it on (SkillPicked);
 //     this applies to EVERY source, project-scoped entries included
 //
 // Returns nil when nothing applies.
@@ -557,20 +570,14 @@ func (r *Registry) InjectedFor(agentID string) []Skill {
 // priority.
 //
 // Project entries — the working tree, project repos and project user dirs — are
-// injected only when the agent's whitelist contains their name, exactly like
-// global skills. There is no separate project switch: the working directory may
-// be a repository the user never read, and a skill's description is copied
-// verbatim into the system prompt on every turn, so the per-agent tick is the
-// one deliberate opt-in. The listing and "#name" resolution are unaffected.
+// candidates like global skills; whether each is injected follows the same
+// checklist rule (SkillPicked). The listing and "#name" resolution are
+// unaffected.
 //
 // A project skill is injected even for a backend that loads the directory
 // itself: unlike the shared ~/.agents/skills (whose ownership is declared per
 // backend via NativeSkillsDirs), the project directory is not a declared native
 // dir, so dedupe never treats it as own.
-//
-// The per-agent whitelist does NOT apply to project-scoped entries: the project
-// directory and the project's repos/dirs are explicit configuration, and the
-// working tree keeps its own opt-in switch.
 //
 // An empty projectPath is exactly InjectedFor.
 func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
@@ -610,9 +617,9 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	// directory is injected unless the backend loads it itself — that is what
 	// AutoLoadsNativeSkills decides (see dedupe).
 	//
-	// The per-agent whitelist then applies to EVERYTHING, project sources
+	// The per-agent checklist then applies to EVERYTHING, project sources
 	// included. There is no global "inject project skills" switch: a project
-	// skill is injected only when the agent has ticked its name, which keeps the
+	// skill is injected only when the checklist has it on, which keeps the
 	// whole automatic table under one per-agent decision. The listing and
 	// "#name" resolution are unaffected (see AllForProject and
 	// ResolveForProject).
@@ -632,49 +639,98 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	return injected
 }
 
-// filterByAllow keeps only the skills whose canonical name is in the agent's
-// whitelist. An empty set allows nothing (the safe default for a value that
-// copies text into every system prompt).
+// filterByAllow keeps only the skills this agent's checklist has on.
 //
-// 应用带来的技能分两种：
-//   - 应用没声明 agents（老应用）：对所有智能体放行，装应用就是"这个应用提供
-//     的技能对所有智能体可用"，用户不需要逐个勾。
-//   - 应用声明了 agents：技能只属于这些智能体，必须出现在该智能体的白名单里。
-//     别的智能体拿不到，否则"每个智能体绑定自己的 Skill"就不成立。
+// 勾没勾只有一条规则（SkillPicked）：显式勾上 → 勾；显式取消 → 不勾；两边都没
+// 写 → 按默认表。应用带来的技能不再「强制生效」：它们默认勾上（应用自带 = 你
+// 主动加的），用户取消就真的不注入。
 func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []Skill {
-	appAgent := agent != nil && agent.SourceApp != ""
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
-		if s.Source.Managed {
-			// Managed skills are the user's standing rules, curated through the
-			// review flow. Requiring them to be ticked per agent would mean a
-			// rule the user just approved silently does not apply.
-			out = append(out, s)
+		if !skillVisibleToAgent(s, agent) {
 			continue
 		}
-		if s.Source.Kind == SourceApp {
-			if appAgent {
-				// An app agent only gets its OWN app's built-in skills. Legacy
-				// apps' skills (global for ordinary agents) and another app's
-				// scoped skills are not "its built-in" and must not leak in.
-				if s.Source.AppID != agent.SourceApp {
-					continue
-				}
-				if allow[canonicalName(s.Name)] {
-					out = append(out, s)
-				}
-				continue
-			}
-			if !AppAgentScoped(s.Source.AppID) || allow[canonicalName(s.Name)] {
-				out = append(out, s)
-			}
+		if !skillPicked(s, allow, agent) {
 			continue
 		}
-		if allow[canonicalName(s.Name)] {
-			out = append(out, s)
-		}
+		out = append(out, s)
 	}
 	return out
+}
+
+// skillVisibleToAgent 是应用归属规则（与设置页列表、MCP 的 AppScoped 同一套）：
+//   - 应用自带的技能只属于它自己的智能体；别的智能体看不到、拿不到；
+//   - 声明了 agents 的应用，它的技能不给普通智能体（老应用没声明 agents，
+//     照旧对所有智能体可用）。
+func skillVisibleToAgent(s Skill, agent *model.Agent) bool {
+	if s.Source.Kind != SourceApp {
+		return true
+	}
+	if agent != nil && agent.SourceApp != "" {
+		return s.Source.AppID == agent.SourceApp
+	}
+	return !AppAgentScoped(s.Source.AppID)
+}
+
+// SkillPicked reports whether this agent's checklist has the skill on.
+//
+// 规则（与 docs/plans/2026-12-17-agent-capability-checklist-design.md 的默认表
+// 一致）：
+//  1. 显式勾上（SkillAllow 里有它）→ 勾；
+//  2. 显式取消（SkillUnpicked 里有它）→ 不勾；
+//  3. 两边都没写 → 按来源：
+//     · ClawBench 自带（自我提升托管、出厂自带）、应用自带、你主动加的
+//     （用户目录 / Git 仓库 / 市场安装）→ 勾；
+//     · 扫描发现的（别的智能体目录、项目工作树）→ 不勾。
+//
+// 这是技能勾选状态的唯一判据：注入（filterByAllow）与设置页的勾选框都调它，
+// 两处不可能说法不一致。
+func SkillPicked(s Skill, agent *model.Agent) bool {
+	if agent == nil {
+		return skillDefaultPicked(s)
+	}
+	key := canonicalName(s.Name)
+	if agent.SkillAllowSet()[key] {
+		return true
+	}
+	if agent.SkillUnpickedSet()[key] {
+		return false
+	}
+	return skillDefaultPicked(s)
+}
+
+// skillPicked is the injection-side call: it already holds the ticked set, so
+// it avoids rebuilding it per skill.
+func skillPicked(s Skill, allow map[string]bool, agent *model.Agent) bool {
+	if allow[canonicalName(s.Name)] {
+		return true
+	}
+	if agent != nil && agent.SkillUnpickedSet()[canonicalName(s.Name)] {
+		return false
+	}
+	return skillDefaultPicked(s)
+}
+
+// skillDefaultPicked is the "两边都没写" branch of the rule: the sources that
+// count as "主动加的" are on, scanned ones are off.
+func skillDefaultPicked(s Skill) bool {
+	switch {
+	case s.Source.Managed:
+		// 自我提升托管的技能：用户走审批流程留下的长期规则，默认勾上。
+		return true
+	case s.Source.Kind == SourceShipped:
+		// 出厂自带（ClawBench 自己带的内容）。
+		return true
+	case s.Source.Kind == SourceApp:
+		// 应用自带：装应用就是「主动加」。
+		return true
+	case s.Source.Kind == SourceUserDir, s.Source.Kind == SourceGit, s.Source.Kind == SourceMarket:
+		// 你主动加的：自己的目录、Git 仓库、市场安装。
+		return true
+	default:
+		// 扫描发现：别的智能体目录、项目工作树。
+		return false
+	}
 }
 
 // appAgentScopeFn reports whether an installed app declares its own agents.

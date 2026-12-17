@@ -1043,8 +1043,9 @@ type configFonts struct {
 // credential tokens. The UI shows whether a token is set by other means.
 type configSkills struct {
 	Dirs []string `json:"dirs"` // Resolved user skill directories
-	// Automatic injection is configured per agent (Agent.SkillAllow); there is
-	// no global on/off switch, including for project skills.
+	// Automatic injection is configured per agent (Agent.SkillAllow /
+	// SkillUnpicked); there is no global on/off switch, including for project
+	// skills.
 	RefreshHours int               `json:"refresh_hours"` // 0 = startup only
 	Repos        []configSkillRepo `json:"repos"`
 	LastError    string            `json:"last_error"`

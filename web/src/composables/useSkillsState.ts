@@ -9,7 +9,7 @@ export interface SkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'project' | 'user' | 'git' | 'market' | 'other' | 'app'
+  source_kind: 'own' | 'project' | 'user' | 'git' | 'market' | 'other' | 'app' | 'shipped'
   source_label: string
   agent_id?: string
   /**
@@ -164,6 +164,8 @@ export function skillSourceLabel(
       // The server already resolved the app id to its display name; without
       // one (app removed or broken) the label is the bare id.
       return t('settings.items.skillsSourceApp', { name: s.source_label })
+    case 'shipped':
+      return t('settings.items.skillsSourceShipped')
     case 'other':
       // No agent id (a shared source, or a directory no agent declared) — fall
       // back to the server's label rather than rendering an empty "Agent ".

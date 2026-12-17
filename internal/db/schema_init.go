@@ -2697,6 +2697,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: the "unticked" half of the per-agent skill checklist. Default
+	// '[]' means "nothing explicitly unticked", so every row written before the
+	// column existed reads exactly as it did before (the whitelist in
+	// skill_allow still decides).
+	var hasAgentSkillUnpicked int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='skill_unpicked'").Scan(&hasAgentSkillUnpicked)
+	if hasAgentSkillUnpicked == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN skill_unpicked TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add skill_unpicked column to agents: %w", err)
+		}
+	}
+
 	// Migrate: agents materialized from an installed app's manifest. The pair
 	// is the ownership key used by app upgrade/uninstall, so it must survive a
 	// backend switch (the id does too, but the pair is what the sync looks up).

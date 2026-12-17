@@ -345,31 +345,37 @@ type Agent struct {
 	// load time so the client never has to reconstruct a path it does not own.
 	ProviderConfigPath string `json:"providerConfigPath,omitempty"`
 
-	// MCPServers is this agent's MCP enablement policy — which of the global
-	// servers (config.yaml `mcp.servers`) it may use.
+	// MCPServers is this agent's MCP checklist — which servers it gets.
 	//
-	// Only the POLICY lives here, never the definitions: a definition carries
+	// Only the CHECKLIST lives here, never the definitions: a definition carries
 	// API keys, and storing a copy per agent would scatter them and require the
 	// user to edit N records to rotate one key.
 	//
-	// Zero value means MCPPolicyAll (see MCPServerPolicy.Normalized): an empty
-	// global list makes that a no-op, so the default is safe and adding a
-	// server does not require ticking every agent.
+	// Zero value = nothing explicitly picked or unpicked, which by the default
+	// table means every server is on (see ServerPicked): adding a server does
+	// not require ticking every agent.
 	MCPServers MCPServerPolicy `json:"mcpServers"`
 
-	// SkillAllow is this agent's whitelist of skill names it may have injected
-	// into its system prompt automatically.
+	// SkillAllow is the set of skills this agent explicitly TICKED (canonical
+	// names). It is the "勾上" half of the per-agent skill checklist; the other
+	// half is SkillUnpicked.
 	//
-	// Only names the user explicitly ticked are here; the zero value (nil) means
-	// NO cross-agent skill is injected, which is the safe default: a skill's
-	// description is copied verbatim into the prompt on every turn. The agent's
-	// own native skills are never injected and never need an entry — see
-	// internal/skill.InjectedForProject.
+	// 勾没勾的判定（见 skill 包的 picked）：在 SkillAllow 里 → 勾；在
+	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（ClawBench 自带、应用自带、
+	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何智能体
+	// 记录就自动勾上，扫描发现的那一类要手动勾。
+	//
+	// The agent's own native skills are never injected and never need an entry —
+	// see internal/skill.InjectedForProject.
 	//
 	// Stored as canonical names (model.CanonicalSkillName). An entry whose skill
 	// disappears is harmless and is kept, so a skill that comes back (a repo
 	// re-cloned, a directory restored) resumes without being re-ticked.
 	SkillAllow []string `json:"skillAllow"`
+
+	// SkillUnpicked is the set of skills this agent explicitly UNTICKED. See
+	// SkillAllow for the decision rule.
+	SkillUnpicked []string `json:"skillUnpicked,omitempty"`
 
 	// ToolPolicy is the tool grant for backends whose tools ClawBench itself
 	// implements (the built-in agent). It is ignored by every external backend:
@@ -411,14 +417,26 @@ type Agent struct {
 	ToolPolicyCustom bool `json:"-"`
 }
 
-// SkillAllowSet returns the canonical names in this agent's skill whitelist as
-// a set, for the injection filter. Nil means nothing is allowed.
+// SkillAllowSet returns the canonical names this agent explicitly ticked, as a
+// set for the injection filter. Nil means nothing was ticked.
 func (a *Agent) SkillAllowSet() map[string]bool {
-	if a == nil || len(a.SkillAllow) == 0 {
+	return canonicalSkillSet(a.SkillAllow)
+}
+
+// SkillUnpickedSet returns the canonical names this agent explicitly unticked.
+func (a *Agent) SkillUnpickedSet() map[string]bool {
+	if a == nil {
 		return nil
 	}
-	out := make(map[string]bool, len(a.SkillAllow))
-	for _, name := range a.SkillAllow {
+	return canonicalSkillSet(a.SkillUnpicked)
+}
+
+func canonicalSkillSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
 		if key := CanonicalSkillName(name); key != "" {
 			out[key] = true
 		}

@@ -2632,7 +2632,7 @@ paths:
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
         `tts` 的 `api_key` 一致。
 
-        每个智能体能用到哪些由它自己的 `mcpServers` 策略决定（见
+        每个智能体能用到哪些由它自己的 `mcpServers` 勾选清单决定（见
         `PATCH /api/agents`），并按该智能体在 ACP `initialize` 中广告的
         `mcpCapabilities` 过滤：stdio 是协议强制项，http / sse 未广告则不发。
       # 同 agentsList 的理由：斜杠命令（/cb-mcp）读这个端点是为了先拿到 `mcp.servers`
@@ -8675,17 +8675,18 @@ paths:
         克隆的 git 仓库、当前项目的 `.agents/skills`）扫描到的 Skill 清单，以及 git 同步状态。
 
         同一名字的 Skill 可能来自多个来源；清单按来源如实列出（`source_kind` 为
-        `own` / `user` / `project` / `git` / `other`），注入系统提示词时再按优先级去重。
-        优先级顺序：`own` > `user` > `project` > `git` > `other`。同名条目里只有一个会生效，
+        `own` / `user` / `project` / `git` / `market` / `other` / `app` / `shipped`），
+        注入系统提示词时再按优先级去重。
+        优先级顺序：`own` > `user` > `project` > `git` > `market` > `other` > `app` > `shipped`。同名条目里只有一个会生效，
         其余行带 `shadowed_by` 指向生效那一条的路径。
 
         **自动注入按智能体单独控制**：每个智能体在 `GET /api/agents/{id}/skills` 里配置
-        自己的白名单（`skill_allow`），没有全局总开关。智能体自己目录里的技能不会被注入，
-        显式 `#技能名` 引用始终有效。
+        自己的勾选清单（`skill_allow` / `skill_unpicked`），没有全局总开关。智能体自己
+        目录里的技能不会被注入，显式 `#技能名` 引用始终有效。
 
         项目级来源（`project`）按请求项目的 Cookie 限定：只列出**当前项目**的
         `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能也按各智能体的
-        白名单注入，清单照常列出。
+        清单注入，清单照常列出。
 
         `skipped` 列出「有 SKILL.md 但加载失败」的目录，用来回答「装了为什么看不到」。
 
@@ -8770,7 +8771,7 @@ paths:
                           description: SKILL.md 的绝对路径
                         source_kind:
                           type: string
-                          enum: [own, project, user, git, other]
+                          enum: [own, project, user, git, market, other, app, shipped]
                         source_label:
                           type: string
                         agent_id:
@@ -9650,15 +9651,17 @@ paths:
         body 含 `id`。可更新字段：`name`/`specialty`/`custom_system_prompt`/`preferred_model`/
         `preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/`acp_command`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/
-        `project_scope`/`provider_id`/`mcp_servers`（`{"mode":"all"|"none"|"selected","names":[...]}`）/
-        `tool_policy`/`skip_project_context`/`skill_allow`（技能白名单，空数组＝不注入）。
+        `project_scope`/`provider_id`/`mcp_servers`（勾选清单 `{"picked":["a"],"unpicked":["b"]}`，
+        两处都没写的服务按默认表勾上）/
+        `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
+        `skill_unpicked`（显式取消的技能名）。
         名称全局唯一，冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
         `acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
-        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`。
+        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`。
         `avatar` 为原始 SVG 字符串或上传图片的 `data:image/...` URI；空串恢复内置图标，
         非空时校验大小、格式与安全性。`avatar_style`/`avatar_seed` 记录生成头像所用的
         DiceBear 风格与种子（上传图片与旧头像为空）；更换 `avatar` 时未同时提供的来源字段
@@ -9674,12 +9677,15 @@ paths:
         `NoProjectSelected`，**默认智能体不能限定项目**（`CannotScopeDefaultAgent`）。
         已创建会话不受作用域变化影响。
 
-        `mcp_servers` 是 MCP 启用策略
-        `{"mode":"all"|"none"|"selected","names":["a"],"builtinDisabled":false}`：只存策略
-        （定义在 `mcp.servers`），省略 `mode` 即 `all`，下一轮生效。
-        `builtinDisabled` 是「用户把这个智能体的内置 clawbench 服务取消了」的标记：
-        内置服务默认给每个非应用智能体都挂上，只有它为 `true` 才不挂；应用自带的
-        智能体（`sourceApp` 非空）一律不挂。
+        `mcp_servers` 是 MCP 勾选清单 `{"picked":["a"],"unpicked":["b"]}`（字符串数组，
+        写入时去重）：只存清单（定义在 `mcp.servers`），下一轮生效。一个服务勾没勾：
+        在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → 按默认表勾上
+        （ClawBench 内置服务、应用自带的服务、用户自己配的全局服务都默认勾上，
+        所以新加服务自动给所有智能体）。旧的三种模式字段（`mode` / `names` /
+        `builtinDisabled`）已删除，带上它们返回 `400`；老数据的旧策略只在读取时换算
+        （`all` = 全勾、`none` = 全不勾、`selected` = 只有 `names` 勾，内置服务看
+        `builtinDisabled`），下次保存写成新格式。应用自带智能体与普通智能体同一套
+        规则，清单里的 `mcp` 只是初始勾选，应用升级时按清单覆盖。
 
         `tool_policy` 是工具授权
         `{"allow":["fs.read"|"fs.write"|"exec"],"maxRounds":N,"maxToolCalls":N,"maxSubagents":N,"bashTimeoutSec":N}`，
@@ -9697,9 +9703,12 @@ paths:
         这些文件。其余后端上也接受该字段（同 `tool_policy`），以便先配置再切换后端。
         改动下一轮生效，无需重启。
 
-        `skill_allow` 是技能白名单（字符串数组，写入时规范化）。只有名单里的技能会被
-        自动注入系统提示，空数组＝不注入。智能体自己目录里的技能不注入、也不用写进名单；
-        `#技能名` 引用不受影响。项目级技能同样按这份白名单注入。
+        `skill_allow` 是显式勾上的技能名（字符串数组，写入时规范化），`skill_unpicked`
+        是显式取消的技能名。勾没勾的判据：在 `skill_allow` 里 → 勾；在 `skill_unpicked`
+        里 → 取消；两边都没写 → 按来源默认表（ClawBench 自带、应用自带、你主动加的
+        目录 / Git 仓库 / 市场安装默认勾上；从别的智能体目录与项目工作树扫到的默认
+        不勾）。应用自带智能体与普通智能体同一套规则，清单里的 `skills` 只是初始勾选。
+        智能体自己目录里的技能不注入、也不用写进名单；`#技能名` 引用不受影响。
 
         `name` 全局唯一（决策 #50）：改名撞上其它 agent 返回 `409` +
         `AgentNameTaken`；改成群聊用户称谓返回 `409` + `AgentNameReserved`。
@@ -10098,10 +10107,11 @@ paths:
         `builtin` 是该智能体自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
         智能体本来就有，ClawBench 再写一遍只会重复占用上下文。
 
-        `others` 是其他来源（用户目录、Git 仓库、共享 `.agents/skills`、其他智能体目录，
-        以及**当前项目**的工作树 / 项目仓库 / 项目目录——项目按请求 Cookie 限定）。
-        `selected` 表示该名字已在智能体的 `skill_allow` 白名单里；`locked` 表示它位于该
-        智能体自己会加载的目录（共享目录），勾选不会生效。
+        `others` 是其他来源（ClawBench 自带、应用、用户目录、Git 仓库、市场安装、
+        共享 `.agents/skills`、其他智能体目录，以及**当前项目**的工作树 / 项目仓库 /
+        项目目录——项目按请求 Cookie 限定）。`selected` 是服务端按统一判据
+        （`skill_allow` / `skill_unpicked` / 来源默认表）算出的勾选状态；`locked`
+        表示它位于该智能体自己会加载的目录（共享目录），勾选不会生效。
 
         同名技能只返回优先级最高的那一个。
       operationId: agentSkillsList
@@ -15275,8 +15285,8 @@ components:
       type: object
       description: |
         智能体配置页「技能」卡片的一行。`builtin` 组里没有勾选框（只读、不注入）；
-        `others` 组里 `selected` 表示已在白名单，`locked` 表示该智能体自己会加载它、
-        勾选无效。
+        `others` 组里 `selected` 是服务端按统一判据（`skill_allow` / `skill_unpicked` /
+        来源默认表）算出的勾选状态，`locked` 表示该智能体自己会加载它、勾选无效。
       properties:
         name:
           type: string
@@ -15287,7 +15297,7 @@ components:
           description: SKILL.md 的绝对路径
         source_kind:
           type: string
-          enum: [own, user, project, git, other]
+          enum: [own, user, project, git, market, other, app, shipped]
         source_label:
           type: string
         backends:
@@ -15303,7 +15313,7 @@ components:
           description: frontmatter 的 name 与目录名不一致（不会作为斜杠命令提供）
         selected:
           type: boolean
-          description: 该名字已在智能体的 `skill_allow` 白名单里
+          description: 该技能在这个智能体的勾选清单里是勾上的（服务端按统一判据算好）
         locked:
           type: boolean
           description: 该技能位于智能体自己会加载的目录，勾选不会生效

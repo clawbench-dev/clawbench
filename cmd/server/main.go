@@ -1199,6 +1199,14 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		slog.Info("user guide extracted", "dir", dir)
 	}
 
+	// 出厂自带技能：跟用户手册同一套做法，嵌在二进制里，启动时解到
+	// {数据目录}/shipped-skills/<版本>/。目前内容为空（只搭机制）。
+	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
+		slog.Warn("failed to extract shipped skills", "error", ssErr)
+	} else {
+		slog.Info("shipped skills extracted", "dir", dir)
+	}
+
 	// Ensure $SHELL reflects the user's login shell (from /etc/passwd).
 	// On Debian/Ubuntu, $SHELL may be /bin/sh (dash) when started from
 	// non-login contexts (systemd, cron, nohup), but AI CLI tools read

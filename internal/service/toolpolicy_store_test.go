@@ -71,18 +71,19 @@ func TestSaveAgent_PersistsMCPPolicyOnConflict(t *testing.T) {
 
 	agent := &model.Agent{
 		ID: "a1", Name: "A1", Backend: "claude",
-		MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"x"}},
+		MCPServers: model.MCPServerPolicy{Picked: []string{"x"}, Unpicked: []string{"y"}},
 	}
 	require.NoError(t, service.SaveAgent(db, agent))
 
-	agent.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyNone}
+	agent.MCPServers = model.MCPServerPolicy{Unpicked: []string{"x", "y"}}
 	require.NoError(t, service.SaveAgent(db, agent))
 
 	var raw string
 	require.NoError(t, db.QueryRow("SELECT mcp_servers FROM agents WHERE id = ?", "a1").Scan(&raw))
 	var policy model.MCPServerPolicy
 	require.NoError(t, json.Unmarshal([]byte(raw), &policy))
-	assert.Equal(t, model.MCPPolicyNone, policy.Normalized().Mode)
+	assert.Equal(t, []string{"x", "y"}, policy.Unpicked, "a re-save must replace the checklist")
+	assert.Empty(t, policy.Picked)
 }
 
 // TestLoadAgentsFromDB_ReadsToolPolicy pins the read path.

@@ -487,14 +487,10 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 	if agent.Disabled {
 		disabled = 1
 	}
-	// Normalize the policy before persisting so a row never stores an empty
-	// mode (which Normalized() would have to guess at). An empty list is the
-	// correct value for a brand-new agent: there is no user choice yet.
-	mcpPolicy := agent.MCPServers.Normalized()
-	if mcpPolicy.Names == nil {
-		mcpPolicy.Names = []string{}
-	}
-	mcpServersJSON, err := json.Marshal(mcpPolicy)
+	// Store the checklist (picked / unpicked) only: a brand-new agent has no
+	// explicit choices, which means "按默认表全部勾上". ToChecklist (not
+	// Normalized) so a legacy row's mode fields are expanded, never dropped.
+	mcpServersJSON, err := json.Marshal(agent.MCPServers.ToChecklist())
 	if err != nil {
 		return err
 	}
@@ -747,7 +743,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
 		acp_command, auto_approve, disabled, project_id,
 		provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-		skill_allow, skip_project_context, acp_initialized,
+		skill_allow, skill_unpicked, skip_project_context, acp_initialized,
 		source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id`)
 	if err != nil {
@@ -770,7 +766,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
 	var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
-	var skillAllowJSON string
+	var skillAllowJSON, skillUnpickedJSON string
 	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
 
@@ -780,7 +776,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed, &modelsJSON, &autoDetected,
 		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
 		&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-		&skillAllowJSON, &skipProjectContext, &acpInitialized,
+		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
 		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom); err != nil {
 		return nil, err
 	}
@@ -811,6 +807,12 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 			agent.SkillAllow = NormalizeSkillNames(names)
 		}
 	}
+	if skillUnpickedJSON != "" && skillUnpickedJSON != "null" {
+		var names []string
+		if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
+			agent.SkillUnpicked = NormalizeSkillNames(names)
+		}
+	}
 	return agent, nil
 }
 
@@ -824,10 +826,9 @@ func decodeAgentColumns(agent *Agent, modelsJSON, levelsJSON, effortByModelJSON,
 	if err := json.Unmarshal([]byte(levelsJSON), &agent.ThinkingEffortLevels); err != nil {
 		agent.ThinkingEffortLevels = nil
 	}
-	// Unreadable MCP policy degrades to the zero value, which Normalized()
-	// reads as "all". Leaving it empty would be read as "none" and strip
-	// MCP from the agent — the exact silent failure this column exists to
-	// avoid.
+	// Unreadable MCP policy degrades to the zero value: an empty checklist means
+	// "按默认表全部勾上". Leaving it as "none" would strip MCP from the agent —
+	// the exact silent failure this column exists to avoid.
 	if mcpServersJSON != "" && mcpServersJSON != "null" {
 		if err := json.Unmarshal([]byte(mcpServersJSON), &agent.MCPServers); err != nil {
 			agent.MCPServers = MCPServerPolicy{}

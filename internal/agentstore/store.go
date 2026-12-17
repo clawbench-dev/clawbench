@@ -87,7 +87,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context, acp_initialized,
+			skill_allow, skill_unpicked, skip_project_context, acp_initialized,
 			source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id
 	`)
@@ -99,7 +99,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON string
+		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON string
 		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
@@ -111,7 +111,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.SortOrder,
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
 			&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-			&skillAllowJSON, &skipProjectContext, &acpInitialized,
+			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
 			&a.SourceApp, &a.SourceKey, &toolPolicyCustom,
 		)
 		if err != nil {
@@ -135,8 +135,8 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 		}
 
 		parseAgentJSONColumns(a, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON)
-		// Unreadable policy keeps the zero value, which Normalized() reads as
-		// "all" — the same default a fresh row gets.
+		// Unreadable policy keeps the zero value (empty checklist), which by the
+		// default table means "everything on" — the same default a fresh row gets.
 		if mcpServersJSON != "" && mcpServersJSON != jsonNull {
 			var policy model.MCPServerPolicy
 			if err := json.Unmarshal([]byte(mcpServersJSON), &policy); err == nil {
@@ -151,6 +151,12 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			var names []string
 			if err := json.Unmarshal([]byte(skillAllowJSON), &names); err == nil {
 				a.SkillAllow = model.NormalizeSkillNames(names)
+			}
+		}
+		if skillUnpickedJSON != "" && skillUnpickedJSON != jsonNull {
+			var names []string
+			if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
+				a.SkillUnpicked = model.NormalizeSkillNames(names)
 			}
 		}
 
@@ -225,8 +231,8 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context, source_app, source_key, tool_policy_custom)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
@@ -253,6 +259,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			mcp_servers = excluded.mcp_servers,
 			tool_policy = excluded.tool_policy,
 			skill_allow = excluded.skill_allow,
+			skill_unpicked = excluded.skill_unpicked,
 			skip_project_context = excluded.skip_project_context,
 			source_app = excluded.source_app,
 			source_key = excluded.source_key,
@@ -271,7 +278,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 // user changed them while an app was being synced. This narrow UPDATE is the
 // sync's only write path for an existing row: persona, skills, MCP and (when
 // the user has not touched them) the three tool grants.
-func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow []string, mcp model.MCPServerPolicy) error {
+func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow, skillUnpicked []string, mcp model.MCPServerPolicy) error {
 	if err := ensureAgentNameFree(id, name); err != nil {
 		return err
 	}
@@ -283,12 +290,16 @@ func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow
 	if err != nil {
 		return fmt.Errorf("marshal skill_allow: %w", err)
 	}
+	skillOffJSON, err := json.Marshal(model.NormalizeSkillNames(skillUnpicked))
+	if err != nil {
+		return fmt.Errorf("marshal skill_unpicked: %w", err)
+	}
 
 	sets := []string{
 		"name = ?", "specialty = ?", "custom_system_prompt = ?", "avatar = ?",
-		"skill_allow = ?", "mcp_servers = ?", "updated_at = CURRENT_TIMESTAMP",
+		"skill_allow = ?", "skill_unpicked = ?", "mcp_servers = ?", "updated_at = CURRENT_TIMESTAMP",
 	}
-	args := []any{name, specialty, prompt, avatar, string(skillJSON), mcpJSON, id}
+	args := []any{name, specialty, prompt, avatar, string(skillJSON), string(skillOffJSON), mcpJSON, id}
 
 	if _, err := store.WriteExec("UPDATE agents SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 		return fmt.Errorf("update app agent %s: %w", id, err)
@@ -335,6 +346,7 @@ type AppAgentFields struct {
 	CustomPrompt     string
 	Avatar           string
 	SkillAllow       []string
+	SkillUnpicked    []string
 	MCPServers       model.MCPServerPolicy
 	ToolPolicy       model.ToolPolicy
 	ToolPolicyCustom bool
@@ -353,8 +365,14 @@ func (f AppAgentFields) Matches(a *model.Agent) bool {
 	if !sameStrings(a.SkillAllow, f.SkillAllow) {
 		return false
 	}
-	if a.MCPServers.Normalized().Mode != f.MCPServers.Normalized().Mode ||
-		!sameStrings(a.MCPServers.Normalized().Names, f.MCPServers.Normalized().Names) {
+	if !sameStrings(a.SkillUnpicked, f.SkillUnpicked) {
+		return false
+	}
+	// ToChecklist on BOTH sides: a legacy row (mode=selected …) must not compare
+	// equal to an empty checklist, or the sync would skip the write and leave the
+	// old policy in place forever.
+	if !sameStrings(a.MCPServers.ToChecklist().Picked, f.MCPServers.ToChecklist().Picked) ||
+		!sameStrings(a.MCPServers.ToChecklist().Unpicked, f.MCPServers.ToChecklist().Unpicked) {
 		return false
 	}
 	// Only the three allow bits are app-owned. Budgets and the work-dir
@@ -386,6 +404,7 @@ type agentJSONColumns struct {
 	mcpServers    string
 	toolPolicy    string
 	skillAllow    string
+	skillUnpicked string
 }
 
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
@@ -440,6 +459,10 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	if err != nil {
 		return agentJSONColumns{}, fmt.Errorf("marshal skill_allow: %w", err)
 	}
+	skillUnpicked, err := json.Marshal(model.NormalizeSkillNames(agent.SkillUnpicked))
+	if err != nil {
+		return agentJSONColumns{}, fmt.Errorf("marshal skill_unpicked: %w", err)
+	}
 
 	return agentJSONColumns{
 		models:        string(modelsJSON),
@@ -449,6 +472,7 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 		mcpServers:    mcpServers,
 		toolPolicy:    toolPolicy,
 		skillAllow:    string(skillAllow),
+		skillUnpicked: string(skillUnpicked),
 	}, nil
 }
 
@@ -462,7 +486,7 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		agent.SortOrder,
 		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.effortByModel, cols.configOptions,
-		cols.mcpServers, cols.toolPolicy, cols.skillAllow, boolToInt(agent.SkipProjectContext),
+		cols.mcpServers, cols.toolPolicy, cols.skillAllow, cols.skillUnpicked, boolToInt(agent.SkipProjectContext),
 		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom),
 	}
 }
@@ -693,9 +717,12 @@ type AgentPatch struct {
 	// The handler sets it only when the fs.read/fs.write/exec set changes;
 	// work-dir restrictions and budgets are user-owned and never affect it.
 	ToolPolicyCustom *bool
-	// SkillAllow replaces the agent's skill whitelist (canonical names). Nil
-	// leaves it untouched; an empty slice clears it (inject nothing).
+	// SkillAllow replaces the agent's skill checklist: the names explicitly
+	// TICKED (canonical names). Nil leaves it untouched; an empty slice clears
+	// it (nothing explicitly ticked).
 	SkillAllow *[]string
+	// SkillUnpicked replaces the names explicitly UNTICKED. See SkillAllow.
+	SkillUnpicked *[]string
 	// SkipProjectContext turns AGENTS.md / CLAUDE.md injection off (or back on)
 	// for this agent. Built-in backend only — external backends read those
 	// files themselves.
@@ -836,6 +863,13 @@ func agentPolicySetClauses(patch AgentPatch) ([]string, []any, error) {
 		}
 		addSet("skill_allow", string(encoded))
 	}
+	if patch.SkillUnpicked != nil {
+		encoded, err := json.Marshal(model.NormalizeSkillNames(*patch.SkillUnpicked))
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal skill_unpicked: %w", err)
+		}
+		addSet("skill_unpicked", string(encoded))
+	}
 	if patch.ToolPolicy != nil {
 		if err := model.ValidateToolPolicy(*patch.ToolPolicy); err != nil {
 			return nil, nil, err
@@ -875,17 +909,13 @@ func plainStringAgentFields(patch AgentPatch) []agentStringField {
 	}
 }
 
-// encodeMCPPolicy renders a per-agent MCP policy for storage.
+// encodeMCPPolicy renders a per-agent MCP checklist for storage.
 //
-// Normalized so a row never stores an empty mode (which would read back as
-// "none" through a future code path that forgets Normalized()), and Names is
-// forced non-nil so the stored JSON always carries the field.
+// ToChecklist (not Normalized): a legacy row's mode fields are EXPANDED into
+// the checklist before they are dropped, otherwise one unrelated save would
+// turn a mode=none agent into "everything on".
 func encodeMCPPolicy(policy model.MCPServerPolicy) (string, error) {
-	policy = policy.Normalized()
-	if policy.Names == nil {
-		policy.Names = []string{}
-	}
-	encoded, err := json.Marshal(policy)
+	encoded, err := json.Marshal(policy.ToChecklist())
 	if err != nil {
 		return "", fmt.Errorf("encode mcp policy: %w", err)
 	}
@@ -1247,10 +1277,11 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		// The skill whitelist IS copied: it describes which skills this
 		// backend+agent may use, and a duplicate is meant to behave like the
 		// original (same reasoning as the per-model effort picks below).
-		SkillAllow: append([]string(nil), source.SkillAllow...),
-		// The MCP policy and tool grant describe the same backend+persona, so
-		// the copy keeps them. SourceApp/SourceKey are deliberately NOT copied:
-		// a duplicate is an ordinary agent the user owns outright.
+		SkillAllow:    append([]string(nil), source.SkillAllow...),
+		SkillUnpicked: append([]string(nil), source.SkillUnpicked...),
+		// The MCP checklist and tool grant describe the same backend+persona,
+		// so the copy keeps them. SourceApp/SourceKey are deliberately NOT
+		// copied: a duplicate is an ordinary agent the user owns outright.
 		MCPServers:         source.MCPServers,
 		ToolPolicy:         source.ToolPolicy,
 		SkipProjectContext: source.SkipProjectContext,

@@ -30,15 +30,29 @@ func TestToolPolicyFromManifest(t *testing.T) {
 }
 
 func TestMCPPolicyFromManifest(t *testing.T) {
-	if got := mcpPolicy(nil); got.Mode != model.MCPPolicyNone {
-		t.Fatalf("empty mcp should be none, got %q", got.Mode)
+	m := &apphost.Manifest{
+		MCP: []apphost.AppMCP{
+			{Name: "search", Transport: "http", URL: "https://mcp.example.com"},
+			{Name: "todo", Transport: "stdio", Command: "todo-mcp"},
+			{Name: "other", Transport: "stdio", Command: "other-mcp"},
+		},
 	}
-	got := mcpPolicy([]string{"search", "todo"})
-	if got.Mode != model.MCPPolicySelected {
-		t.Fatalf("mode = %q, want selected", got.Mode)
+	// 点名的勾上，同一个应用里没点名的取消。
+	got := mcpPolicy(m, &apphost.AppAgent{ID: "helper", MCP: []string{"search", "todo"}})
+	if strings.Join(got.Picked, ",") != "search,todo" {
+		t.Fatalf("picked = %v", got.Picked)
 	}
-	if strings.Join(got.Names, ",") != "search,todo" {
-		t.Fatalf("names = %v", got.Names)
+	if strings.Join(got.Unpicked, ",") != "other" {
+		t.Fatalf("unpicked = %v", got.Unpicked)
+	}
+
+	// 一个都没点名：应用自带的全部取消（默认勾上的那批）。
+	none := mcpPolicy(m, &apphost.AppAgent{ID: "helper"})
+	if len(none.Picked) != 0 {
+		t.Fatalf("picked = %v, want empty", none.Picked)
+	}
+	if len(none.Unpicked) != 3 {
+		t.Fatalf("unpicked = %v, want all three", none.Unpicked)
 	}
 }
 

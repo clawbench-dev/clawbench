@@ -244,6 +244,7 @@ func TestServeAgentSkills_AppSkillIsSelectedAndLocked(t *testing.T) {
 	row := byName["todo-guide"]
 	assert.Equal(t, "app", row.SourceKind)
 	assert.Equal(t, "待办", row.SourceLabel)
-	assert.True(t, row.Selected, "app skills are injected regardless of the whitelist")
-	assert.True(t, row.Locked, "there is no per-agent switch for an app skill")
+	// 应用自带的技能默认勾上，但不再是「强制锁定」：用户可以取消，跟别的技能一样。
+	assert.True(t, row.Selected, "app skills are on by default")
+	assert.False(t, row.Locked, "an app skill can be unticked per agent")
 }

@@ -1,7 +1,6 @@
 <template>
-  <!-- Per-agent MCP enable policy: which of the GLOBAL servers (configured in
-       Settings → MCP) this agent may use. Only the policy lives here; the
-       definitions are global so a key is edited in one place.
+  <!-- Per-agent MCP checklist: which servers this agent gets. One list, ticked
+       or not — no all/none/selected modes any more.
 
        Transport support is per backend and was measured, not assumed:
          - dsh / pi accept the field and ignore it entirely
@@ -17,24 +16,17 @@
     @close="emit('close')"
   >
     <template #toolbar>
-      <template v-if="!isAppAgent && !unsupported">
-        <div class="seg" role="group" :aria-label="t('settings.items.mcpAgentSection')">
-          <button
-            v-for="opt in modeOptions"
-            :key="opt.value"
-            type="button"
-            class="seg-btn"
-            :class="{ active: mode === opt.value }"
-            :aria-pressed="mode === opt.value"
-            :data-mode="opt.value"
-            :disabled="saving"
-            @click="setMode(opt.value)"
-          >{{ opt.label }}</button>
-        </div>
-        <div class="cap-drawer__search">
+      <CapabilityFilterBar
+        v-if="!unsupported"
+        v-model="filter"
+        :chips="chips"
+        :visible-count="selectableServers.length"
+        @select="setVisible"
+      >
+        <template #search>
           <SearchInput v-model="query" :placeholder="t('settings.items.mcpAgentSearchPlaceholder')" />
-        </div>
-      </template>
+        </template>
+      </CapabilityFilterBar>
     </template>
 
     <template #banner>
@@ -45,10 +37,12 @@
       <div v-else-if="isAppAgent" class="mcp-drawer__banner">
         {{ t('settings.items.agentAppManaged', { app: appName }) }}
       </div>
-      <div v-else-if="modeBanner" class="mcp-drawer__banner">{{ modeBanner }}</div>
+      <div v-else-if="isLegacy" class="mcp-drawer__banner">
+        {{ t('settings.items.mcpAgentLegacyModeHint') }}
+      </div>
 
-      <div v-if="!unsupported && !isAppAgent" class="mcp-drawer__hint">
-        {{ t('settings.items.mcpAgentBuiltInHint') }}
+      <div v-if="isAppAgent" class="mcp-drawer__hint">
+        {{ t('settings.items.mcpAgentAppOverwriteHint') }}
       </div>
       <div v-if="showsSlowStartHint" class="mcp-drawer__hint mcp-drawer__hint--warn">
         {{ t('settings.items.mcpAgentSlowStart') }}
@@ -59,28 +53,7 @@
       </div>
     </template>
 
-    <!-- App-provided agent: the MCP servers come from the app's manifest and
-         are fixed by it. Showing the global checklist would imply the user can
-         change them; the sync would overwrite the change on the next scan. -->
-    <template v-if="isAppAgent">
-      <div v-if="appMcp.length === 0" class="mcp-drawer__empty">
-        {{ t('settings.items.agentAppNoMcp') }}
-      </div>
-      <div v-for="s in appMcp" :key="s.name" class="mcp-drawer__row mcp-drawer__row--static">
-        <span class="mcp-drawer__mark">
-          <Lock :size="13" />
-        </span>
-        <span class="mcp-drawer__body">
-          <span class="mcp-drawer__name-line">
-            <span class="mcp-drawer__name">{{ s.name }}</span>
-            <span class="mcp-drawer__badge">{{ t('settings.items.agentCapabilityFromApp') }}</span>
-          </span>
-        </span>
-        <span class="mcp-drawer__transport">{{ s.transport }}</span>
-      </div>
-    </template>
-
-    <template v-else-if="!unsupported">
+    <template v-if="!unsupported">
       <label
         v-for="srv in filteredServers"
         :key="srv.name"
@@ -92,15 +65,17 @@
             type="checkbox"
             class="settings-item__choice"
             :checked="isMcpServerEnabled(agent, srv.name)"
-            :disabled="rowDisabled(srv) || saving"
+            :disabled="!transportSupported(srv.transport) || saving"
             @change="toggle(srv, ($event.target as HTMLInputElement).checked)"
           />
         </span>
         <span class="mcp-drawer__body">
           <span class="mcp-drawer__name-line">
             <span class="mcp-drawer__name">{{ srv.name }}</span>
-            <!-- 内置服务不落库、只在本组件里补出来，不能编辑/删除。 -->
             <span v-if="srv.builtin" class="mcp-drawer__badge">{{ t('settings.items.mcpBuiltIn') }}</span>
+            <span v-else-if="srv.appId" class="mcp-drawer__badge mcp-drawer__badge--app">
+              {{ t('settings.items.agentCapabilityFromApp') }}
+            </span>
             <span
               v-if="!transportSupported(srv.transport)"
               class="mcp-drawer__note"
@@ -120,19 +95,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, Lock, Plug } from 'lucide-vue-next'
+import { AlertCircle, Plug } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
+import CapabilityFilterBar, { type CapFilterChip } from './CapabilityFilterBar.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useHostApps } from '@/composables/useHostApps'
 import {
   enabledMcpCount,
+  isLegacyChecklist,
   isMcpServerEnabled,
   isMcpTransportSupported,
-  mcpServerRows,
-  normalizeMcpMode,
+  mcpServersWithApps,
+  BUILTIN_MCP_NAME,
   type McpPolicyAgent,
-  type McpPolicyMode,
   type McpServerRow,
 } from '@/utils/agentCapabilities'
 import { appLog } from '@/utils/appLog'
@@ -150,14 +126,14 @@ const hostApps = useHostApps()
 const query = ref('')
 const error = ref('')
 const saving = ref(false)
+/** Filter chip id: 'all' | 'builtin' | 'app' | 'mine'. */
+const filter = ref('all')
 
-/** PATCH 出去的策略形状（与后端 mcp_servers 一致）。 */
-type McpPolicyPayload = { mode: string; names: string[]; builtinDisabled?: boolean }
+/** PATCH 出去的清单形状（与后端 mcp_servers 一致）。 */
+type McpChecklistPayload = { picked: string[]; unpicked: string[] }
 
 const isAppAgent = computed(() => !!props.agent?.sourceApp)
-
-/** 内置 clawbench 服务是否被用户取消（默认没取消）。 */
-const builtinDisabled = computed(() => props.agent?.mcpServers?.builtinDisabled === true)
+const isLegacy = computed(() => isLegacyChecklist(props.agent?.mcpServers))
 
 const appName = computed(() => {
   const id = props.agent?.sourceApp
@@ -165,29 +141,33 @@ const appName = computed(() => {
   return hostApps.apps.value.find((a) => a.id === id)?.name || id
 })
 
-/** The MCP servers the app's manifest gives this agent (read-only here). */
-const appMcp = computed(() => {
-  const id = props.agent?.sourceApp
-  if (!id) return []
-  return hostApps.apps.value.find((a) => a.id === id)?.mcp ?? []
-})
-
-const servers = computed<McpServerRow[]>(() => mcpServerRows(getServerValue('mcp.servers')))
+/** 全部候选：内置 + 全局 + 该智能体能看到的应用服务。 */
+const servers = computed<McpServerRow[]>(() =>
+  mcpServersWithApps(
+    getServerValue('mcp.servers'),
+    hostApps.apps.value ?? [],
+    props.agent?.sourceApp,
+  ),
+)
 
 const unsupported = computed(() => props.agent?.mcpUnsupportedBackend === true)
 
-const mode = computed<McpPolicyMode>(() => normalizeMcpMode(props.agent?.mcpServers?.mode))
+/** 来源分类（过滤用）。内置优先，其次是应用带来的，其余是用户自己配的。 */
+function kindOf(srv: McpServerRow): 'builtin' | 'app' | 'mine' {
+  if (srv.builtin || srv.name === BUILTIN_MCP_NAME) return 'builtin'
+  if (srv.appId) return 'app'
+  return 'mine'
+}
 
-const modeOptions = computed<{ value: McpPolicyMode; label: string }[]>(() => [
-  { value: 'all', label: t('settings.items.mcpAgentAll') },
-  { value: 'none', label: t('settings.items.mcpAgentNone') },
-  { value: 'selected', label: t('settings.items.mcpAgentSelected') },
-])
-
-const modeBanner = computed(() => {
-  if (mode.value === 'all') return t('settings.items.mcpAgentModeAllBanner')
-  if (mode.value === 'none') return t('settings.items.mcpAgentModeNoneBanner')
-  return ''
+const chips = computed<CapFilterChip[]>(() => {
+  const list = servers.value
+  const count = (id: string) => (id === 'all' ? list.length : list.filter((s) => kindOf(s) === id).length)
+  return [
+    { id: 'all', label: t('settings.items.capFilterAll'), count: count('all') },
+    { id: 'builtin', label: t('settings.items.capFilterBuiltin'), count: count('builtin') },
+    { id: 'app', label: t('settings.items.capFilterApp'), count: count('app') },
+    { id: 'mine', label: t('settings.items.capFilterMineMcp'), count: count('mine') },
+  ]
 })
 
 const subtitle = computed(() =>
@@ -198,7 +178,6 @@ const subtitle = computed(() =>
 
 const countText = computed(() => {
   if (unsupported.value) return ''
-  if (isAppAgent.value) return t('settings.items.mcpAgentAppCount', { count: appMcp.value.length })
   return t('settings.items.mcpAgentCount', {
     enabled: enabledMcpCount(props.agent, servers.value),
     total: servers.value.length,
@@ -206,35 +185,33 @@ const countText = computed(() => {
 })
 
 const showsSlowStartHint = computed(
-  () => props.agent?.mcpAttachesAsync === true && mode.value !== 'none' && !unsupported.value,
+  () => props.agent?.mcpAttachesAsync === true && !unsupported.value,
 )
 
 const filteredServers = computed(() => {
   const needle = query.value.trim().toLowerCase()
-  if (!needle) return servers.value
-  return servers.value.filter((s) => s.name.toLowerCase().includes(needle))
+  return servers.value.filter((s) => {
+    if (filter.value !== 'all' && kindOf(s) !== filter.value) return false
+    if (needle && !s.name.toLowerCase().includes(needle)) return false
+    return true
+  })
 })
 
 function transportSupported(transport: string): boolean {
   return isMcpTransportSupported(props.agent, transport)
 }
 
-/**
- * 内置 clawbench 那一行的勾选框：默认开着，由 builtinDisabled 单独控制，
- * 所以在「全部启用」模式下也能直接取消（其余服务的勾选只在 selected 模式
- * 可用）。策略为「全部禁用」时整行都关，先切回别的模式才能勾。
- */
-function rowDisabled(srv: McpServerRow): boolean {
-  if (srv.builtin) return mode.value === 'none'
-  return mode.value !== 'selected' || !transportSupported(srv.transport)
-}
+/** 全选按钮实际能动的行数：不支持的传输方式会被跳过，不能算进「N 项」。 */
+const selectableServers = computed(() =>
+  filteredServers.value.filter((s) => transportSupported(s.transport)),
+)
 
-async function save(policy: McpPolicyPayload) {
+async function save(payload: McpChecklistPayload) {
   if (!props.agent || saving.value) return
   saving.value = true
   error.value = ''
   try {
-    await patchAgentField(props.agent.id, 'mcp_servers', policy)
+    await patchAgentField(props.agent.id, 'mcp_servers', payload)
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     appLog.w('AgentMCPDrawer', 'save failed', error.value)
@@ -243,49 +220,60 @@ async function save(policy: McpPolicyPayload) {
   }
 }
 
-function setMode(next: McpPolicyMode) {
-  // 从「全部启用」切到「只选这几个」时，把当前全部服务预勾上：否则一按就变成
-  // 「一个都不选」，等于把所有 MCP 一起关掉。从「关闭」切过来则保持空选——
-  // 本来就是全关。
-  // 预勾只收这个后端真能用的：SSE 服务在勾选框上是灰的，写进 names 等于留下
-  // 一条看不见却生效的配置，只能先切回「关闭」才删得掉。
-  // 内置服务不在 names 里（它由 builtinDisabled 单独控制），所以不算进预勾。
-  const names = next === 'selected' && mode.value === 'all'
-    ? servers.value
-      .filter((s) => !s.builtin && transportSupported(s.transport))
-      .map((s) => s.name)
-    : (props.agent?.mcpServers?.names ?? [])
-  void save({ mode: next, names, builtinDisabled: builtinDisabled.value })
+/**
+ * 把「我要改哪个服务」换算成新的两份名单。
+ *
+ * 规则跟后端 ServerPicked 一致：显式勾上 → picked；显式取消 → unpicked；
+ * 两边都没写 → 按默认表（全部勾上）。所以取消一个服务 = 放进 unpicked；
+ * 勾回来 = 从 unpicked 拿掉（不用进 picked）。
+ */
+function buildChecklist(mutate: (on: (name: string) => boolean, set: (name: string, on: boolean) => void) => void) {
+  const picked = new Set(props.agent?.mcpServers?.picked ?? [])
+  const unpicked = new Set(props.agent?.mcpServers?.unpicked ?? [])
+  // 老格式（mode / names）没有 picked/unpicked：先把「现在开着的」换算成两份
+  // 名单再改，否则一保存就把「只选这几个」里其余服务全按默认勾上了。
+  if (isLegacy.value) {
+    for (const s of servers.value) {
+      if (isMcpServerEnabled(props.agent, s.name)) picked.add(s.name)
+      else unpicked.add(s.name)
+    }
+  }
+  const on = (name: string) => isMcpServerEnabled(props.agent, name)
+  const set = (name: string, value: boolean) => {
+    if (value) {
+      picked.add(name)
+      unpicked.delete(name)
+    } else {
+      unpicked.add(name)
+      picked.delete(name)
+    }
+  }
+  mutate(on, set)
+  return { picked: [...picked].sort(), unpicked: [...unpicked].sort() }
 }
 
 function toggle(srv: McpServerRow, checked: boolean) {
-  if (srv.builtin) {
-    void save({ mode: mode.value, names: props.agent?.mcpServers?.names ?? [], builtinDisabled: !checked })
-    return
-  }
-  const current = props.agent?.mcpServers?.names ?? []
-  const next = checked ? [...current, srv.name] : current.filter((n) => n !== srv.name)
-  void save({ mode: 'selected', names: next, builtinDisabled: builtinDisabled.value })
+  void save(buildChecklist((_on, set) => set(srv.name, checked)))
 }
 
-// A policy change re-fetches the agent list (patchAgentField does that for
-// mcp_servers), so props.agent is replaced and the computeds above follow. No
-// local mirror is kept on purpose: mirroring would let the UI show a mode the
-// server normalized differently.
+/** 全选 / 取消全选：只对当前过滤出来的那批生效。 */
+function setVisible(on: boolean) {
+  void save(buildChecklist((_o, set) => {
+    for (const s of selectableServers.value) {
+      set(s.name, on)
+    }
+  }))
+}
+
 watch(() => props.open, (open) => {
   if (!open) return
   error.value = ''
   query.value = ''
+  filter.value = 'all'
 })
 </script>
 
 <style scoped>
-/* Takes the remaining width next to the mode control. Declared here, not in
-   the shell: the wrapper is this component's own element. */
-.cap-drawer__search {
-  flex: 1;
-  min-width: calc(140 * var(--dp));
-}
 .mcp-drawer__banner {
   display: flex;
   align-items: flex-start;
@@ -340,9 +328,6 @@ watch(() => props.open, (open) => {
   height: 0.5px;
   background: var(--border-color);
 }
-.mcp-drawer__row--static {
-  cursor: default;
-}
 /* Grayed AND disabled: a tick that cannot work is worse than no tick. */
 .mcp-drawer__row--off {
   opacity: 0.55;
@@ -377,6 +362,10 @@ watch(() => props.open, (open) => {
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
   border-radius: var(--radius-full);
   padding: 0 var(--space-3);
+}
+.mcp-drawer__badge--app {
+  color: var(--color-green);
+  background: color-mix(in srgb, var(--color-green) 14%, transparent);
 }
 .mcp-drawer__transport {
   flex: none;

@@ -170,17 +170,24 @@ export interface AgentRecord {
   /** Tool grant (built-in backend only). Zero value grants nothing. */
   toolPolicy?: ToolPolicy
   /**
-   * Canonical names of the cross-agent skills this agent may have injected into
-   * its system prompt automatically. Empty / absent means "inject none" — the
-   * settings default, because a skill's description is copied verbatim into
-   * every prompt. The agent's own built-in skills never need an entry.
+   * Per-agent skill checklist: names explicitly ticked (skillAllow) and
+   * explicitly unticked (skillUnpicked). Names in neither follow the default
+   * table (ClawBench built-in, app-provided and user-added skills on; scanned
+   * ones off). The agent's own native skills never need an entry.
    */
   skillAllow?: string[]
+  skillUnpicked?: string[]
   /**
-   * Which of the global MCP servers this agent may use. Absent mode means
-   * "all" (the server's zero value), never "none".
+   * Per-agent MCP checklist: picked / unpicked names. Legacy rows may still
+   * carry mode / names / builtinDisabled; the server converts them on read.
    */
-  mcpServers?: { mode?: string; names?: string[] }
+  mcpServers?: {
+    picked?: string[]
+    unpicked?: string[]
+    mode?: string
+    names?: string[]
+    builtinDisabled?: boolean
+  }
   /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system
    * prompt (built-in backend only). Absent / false means "inject".

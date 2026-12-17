@@ -46,7 +46,8 @@ type agentSkillJSON struct {
 	// NameMismatch is true when the frontmatter name disagrees with the
 	// directory name (the spec requires them to match).
 	NameMismatch bool `json:"name_mismatch,omitempty"`
-	// Selected reports whether this name is in the agent's whitelist.
+	// Selected reports whether this agent's checklist has the skill on
+	// (skill.SkillPicked: explicit tick / explicit untick / source default).
 	Selected bool `json:"selected"`
 	// Locked marks a row ClawBench cannot toggle: it lives in one of the
 	// agent's own native directories (the shared .agents/skills that several
@@ -80,7 +81,6 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 	// it may inject; include the project the user is currently in (cookie).
 	projectPath := middleware.GetProjectFromCookie(r)
 	catalog := skill.Global().CatalogFor(agentID, projectPath)
-	allow := agent.SkillAllowSet()
 
 	resp := agentSkillsResponse{
 		Builtin:     make([]agentSkillJSON, 0, len(catalog.Builtin)),
@@ -95,27 +95,22 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		// backend declares AutoLoadsNativeSkills; otherwise ClawBench injects it
 		// and the checkbox works.
 		locked := s.Source.Kind == skill.SourceOwnNative && catalog.AutoLoads
-		row := agentSkillRow(s, false, locked)
-		row.Selected = allow[model.CanonicalSkillName(s.Name)]
 		if s.Source.Kind == skill.SourceApp {
+			// 应用归属规则不变：声明了 agents 的应用，技能只属于它自己的
+			// 智能体；别的智能体看不到（列出来只会让人以为勾上就能用）。
 			if agent.SourceApp != "" {
-				// An app agent sees only its own app's built-in skills. Legacy
-				// apps' global skills and another app's scoped skills are not
-				// its built-in and are excluded from injection too.
 				if s.Source.AppID != agent.SourceApp {
 					continue
 				}
 			} else if skill.AppAgentScoped(s.Source.AppID) {
-				// 这个应用的技能只属于它自己的智能体；别的智能体用不上，
-				// 列出来只会让人以为勾上就能用。
 				continue
 			}
-			// App skills are injected regardless of the whitelist for a legacy
-			// app, and are fixed for the app's own agents. Showing an unchecked
-			// box would claim the skill is off while it is on.
-			row.Selected = true
-			row.Locked = true
 		}
+		row := agentSkillRow(s, false, locked)
+		// 勾没勾只有一条规则（skill.SkillPicked）：显式勾 / 显式取消 / 按来源的
+		// 默认表。应用自带的技能不再「强制选中并锁定」——它只是默认勾上，用户
+		// 可以取消，跟别的技能一样。
+		row.Selected = skill.SkillPicked(s, agent)
 		resp.Others = append(resp.Others, row)
 	}
 

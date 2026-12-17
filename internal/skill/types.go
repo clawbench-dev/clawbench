@@ -54,6 +54,11 @@ const (
 	// ({DataDir}/apps/<id>/skills). It ranks last: a skill the user wrote or
 	// configured themselves must win over one that arrived with an app.
 	SourceApp SourceKind = 6
+	// SourceShipped is a skill that ships WITH ClawBench itself
+	// ({DataDir}/shipped-skills/<version>/, extracted from the binary on
+	// startup). It is the factory default content: it ranks last of all so any
+	// skill the user installed or wrote themselves wins on a name clash.
+	SourceShipped SourceKind = 7
 )
 
 // String returns a stable identifier used by the HTTP API and tests.
@@ -73,6 +78,8 @@ func (k SourceKind) String() string {
 		return "other"
 	case SourceApp:
 		return "app"
+	case SourceShipped:
+		return "shipped"
 	default:
 		return "unknown"
 	}
@@ -102,10 +109,11 @@ type Source struct {
 	// decides which app's agents may receive it once the app declares agents.
 	AppID string
 	// Managed marks a skill owned by the self-improvement loop
-	// ({DataDir}/self-improve/skills/...). Managed skills are injected
-	// regardless of the agent's per-skill whitelist: they are the user's
+	// ({DataDir}/self-improve/skills/...). Managed skills are the user's
 	// standing rules, curated by the loop, not an optional install. They are
 	// also the ONLY skills the loop may ever write.
+	//
+	// 勾选状态上它们与其它技能一视同仁（默认勾上，能取消）：见 SkillPicked。
 	Managed bool
 }
 
