@@ -51,6 +51,8 @@ public class EmbeddedBrowser {
         boolean loading = false;
         /** 这个标签最近一次失败的原因码（空串 = 没失败）。 */
         String error = "";
+        /** 页内查找的结果（"3/12" 或 "0"；空 = 没在查找）。 */
+        String findCount = "";
 
         Tab(String id) {
             this.id = id;
@@ -200,6 +202,39 @@ public class EmbeddedBrowser {
         if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
     }
 
+    /** 停止加载（前端刷新按钮在加载中变成「停止」）。 */
+    public void stopLoading(String tabId) {
+        Tab t = tabs.get(tabId);
+        if (t != null && t.view != null) {
+            t.view.stopLoading();
+            t.loading = false;
+            pushState(t);
+        }
+    }
+
+    /**
+     * 页内查找：在网页里找一段文字，把「第几个 / 共几个」写回状态。
+     *
+     * 安卓的 WebView 有 findAllAsync（结果走 findListener），跟桌面端的
+     * findInPage 是同一件事。找不到就 count=0。
+     */
+    public void findInPage(String tabId, String query) {
+        Tab t = tabs.get(tabId);
+        if (t == null || t.view == null) return;
+        if (query == null || query.isEmpty()) {
+            t.view.clearMatches();
+            t.findCount = "";
+            pushState(t);
+            return;
+        }
+        t.view.setFindListener((active, total, done) -> {
+            if (!done) return;
+            t.findCount = total > 0 ? active + "/" + total : "0";
+            pushState(t);
+        });
+        t.view.findAllAsync(query);
+    }
+
     /**
      * 在网页里跑一段脚本，结果用 {@link MainActivity#dispatchBrowserResult} 交回去。
      *
@@ -277,6 +312,7 @@ public class EmbeddedBrowser {
             o.put("canGoForward", t.view != null && t.view.canGoForward());
             o.put("loading", t.loading);
             o.put("error", t.error == null ? "" : t.error);
+            o.put("findCount", t.findCount == null ? "" : t.findCount);
         } catch (Exception e) {
             // 不该发生：字段都是基本类型。
         }

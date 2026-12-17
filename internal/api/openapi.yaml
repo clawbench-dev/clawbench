@@ -10560,49 +10560,13 @@ paths:
         "200":
           description: 已放弃
 
-  /api/browser/control:
-    post:
-      tags: [Browser]
-      summary: 暂停 / 恢复 AI 操作浏览器
-      description: |
-        用户在浏览器页签里点「暂停 AI 操作」时发 `paused: true`。暂停之后
-        AI 的工具会收到「用户已暂停」的 409，不会再点；恢复后照常。
-
-        `paused` 字段**必须显式传**：缺字段是 400，不是「恢复」——一次写错
-        字段的请求不该悄悄解除暂停。
-      operationId: browserControl
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [paused]
-              properties:
-                paused:
-                  type: boolean
-      responses:
-        "200":
-          description: 新的状态
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  owner:
-                    type: string
-                  paused:
-                    type: boolean
-        "400":
-          description: 缺少 paused 字段
-
   /api/browser/state:
     get:
       tags: [Browser]
-      summary: 浏览器认领与暂停状态
+      summary: 浏览器认领状态
       description: |
-        返回 `owner`（认领了浏览器的 client_id，空表示没人认领）与 `paused`
-        （AI 是否被暂停）。前端用它做首屏状态与测试断言。
+        返回 `owner`（认领了浏览器的 client_id，空表示没人认领）。前端用它做
+        首屏状态与测试断言。
       operationId: browserState
       responses:
         "200":
@@ -10614,8 +10578,6 @@ paths:
                 properties:
                   owner:
                     type: string
-                  paused:
-                    type: boolean
 
   /api/browser/exec:
     post:

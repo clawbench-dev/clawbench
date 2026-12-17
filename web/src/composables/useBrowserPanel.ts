@@ -66,8 +66,6 @@ export interface WebviewElement extends HTMLElement {
 
 /** 当前页签是否被这台设备认领着（认领成功后置 true）。 */
 const claimed = ref(false)
-/** 服务端说 AI 被暂停了（界面上按钮变成「恢复」）。 */
-const paused = ref(false)
 /** 有 AI 命令正在执行（界面上那盏灯亮）。 */
 const busy = ref(false)
 /** 上一次认领/执行失败的原因（面板顶部的一条提示）。 */
@@ -113,24 +111,13 @@ export async function releaseBrowser(): Promise<void> {
   }
 }
 
-/** 暂停 / 恢复 AI 操作。 */
-export async function setPaused(next: boolean): Promise<void> {
-  try {
-    const res = await apiPost<{ owner: string; paused: boolean }>('/api/browser/control', { paused: next })
-    paused.value = res.paused === true
-  } catch (err) {
-    lastError.value = err instanceof Error ? err.message : String(err)
-    appLog.w(TAG, 'control failed', err)
-  }
-}
-
-/** 读一次服务端状态（面板挂载时对齐一次）。 */
+/** 读一次服务端状态（面板挂载时对齐一次：谁在认领）。 */
 export async function refreshState(): Promise<void> {
   try {
-    const res = await (await fetch('/api/browser/state')).json() as { owner?: string; paused?: boolean }
-    paused.value = res.paused === true
+    const res = await (await fetch('/api/browser/state')).json() as { owner?: string }
+    claimed.value = !!res.owner && res.owner === clientId()
   } catch {
-    // 状态读不到不影响使用：按钮还是能点，认领会自己再发一次。
+    // 状态读不到不影响使用：认领会自己再发一次。
   }
 }
 
@@ -323,12 +310,11 @@ export function installBrowserListeners(
 /** 测试用：重置模块级状态。 */
 export function _resetBrowserPanelForTesting(): void {
   claimed.value = false
-  paused.value = false
   busy.value = false
   lastError.value = ''
   currentWebview = null
 }
 
 export function useBrowserPanel() {
-  return { claimed, paused, busy, lastError }
+  return { claimed, busy, lastError }
 }

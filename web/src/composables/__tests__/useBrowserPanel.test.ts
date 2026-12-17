@@ -19,7 +19,6 @@ import {
   installBrowserListeners,
   registerWebview,
   releaseBrowser,
-  setPaused,
   useBrowserPanel,
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
@@ -85,21 +84,6 @@ describe('claim / release', () => {
     localStorage.removeItem('clawbench_client_id')
     await claimBrowser()
     expect(apiPost).not.toHaveBeenCalled()
-  })
-})
-
-describe('pause / resume', () => {
-  it('sends paused=true and adopts the server answer', async () => {
-    apiPost.mockResolvedValueOnce({ owner: 'dev-1', paused: true })
-    await setPaused(true)
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/control', { paused: true })
-    expect(useBrowserPanel().paused.value).toBe(true)
-  })
-
-  it('adopts paused=false when resuming', async () => {
-    apiPost.mockResolvedValueOnce({ owner: 'dev-1', paused: false })
-    await setPaused(false)
-    expect(useBrowserPanel().paused.value).toBe(false)
   })
 })
 

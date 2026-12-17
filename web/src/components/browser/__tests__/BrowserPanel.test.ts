@@ -45,13 +45,18 @@ const i18n = createI18n({
         forward: 'Forward',
         reload: 'Reload',
         addressPlaceholder: 'Enter a URL and press Enter',
-        pause: 'Pause AI control',
-        resume: 'Resume AI control',
+        stop: 'Stop loading',
         aiWorking: 'AI is working',
-        aiPaused: 'AI paused',
         newTab: 'New tab',
         closeTab: 'Close tab',
         blankTabTitle: 'New Tab',
+        findPlaceholder: 'Find in page',
+        findPrev: 'Previous',
+        findNext: 'Next',
+        findClose: 'Close find',
+        findCount: '{active} of {total}',
+        findNoResult: 'No results',
+        findUnsupported: 'Find in page is not available on Android yet',
         empty: { title: 'No page open yet', desc: 'Type a URL above.' },
         loadError: {
           nameNotResolved: 'the site was not found',
@@ -102,14 +107,20 @@ afterEach(() => {
 })
 
 describe('BrowserPanel', () => {
-  it('renders the toolbar buttons, address bar and pause control', async () => {
+  it('renders the toolbar buttons and the address bar', async () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.find('[data-action="back"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="forward"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="browser-address"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="toggle-ai"]').exists()).toBe(true)
+  })
+
+  it('has no pause-AI button any more', async () => {
+    // 要中止就在对话里停：命令是一条一条来的，停了就不会有下一条。
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('[data-action="toggle-ai"]').exists()).toBe(false)
   })
 
   it('renders a webview carrying the browser partition', async () => {
@@ -137,25 +148,72 @@ describe('BrowserPanel', () => {
     expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(false)
   })
 
-  it('pauses and resumes AI control from the toolbar button', async () => {
+})
+
+describe('loading state', () => {
+  it('shows a spinner on the tab that is loading and swaps reload for stop', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    apiPost.mockClear()
-    await wrapper.find('[data-action="toggle-ai"]').trigger('click')
+    // Enter a URL → the tab starts loading.
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
     await nextTick()
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/control', { paused: true })
+    expect(wrapper.find('.browser-tab-loading').exists()).toBe(true)
+    expect(wrapper.find('[data-action="stop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="reload"]').exists()).toBe(false)
   })
 
-  it('shows the paused state once paused (the resume button needs a caption)', async () => {
-    // Both sources of truth say paused: the mount-time state read and the
-    // control call. Otherwise the slower one wins and the test races.
-    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ owner: 'dev-1', paused: true }) })))
-    apiPost.mockResolvedValue({ owner: 'dev-1', paused: true })
+  it('goes back to reload once the page stops loading', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await wrapper.find('[data-action="toggle-ai"]').trigger('click')
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-ai-state"]').text()).toContain('AI paused')
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    view.dispatchEvent(new Event('did-stop-loading'))
+    await nextTick()
+    expect(wrapper.find('.browser-tab-loading').exists()).toBe(false)
+    expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
+  })
+})
+
+describe('find in page', () => {
+  it('opens on Ctrl+F and closes on Escape', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-find"]').exists()).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-find"]').exists()).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-find"]').exists()).toBe(false)
+  })
+
+  it('leaves Ctrl+F alone when the browser tab is not the active one', async () => {
+    const wrapper = mount(BrowserPanel, {
+      props: { active: false },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    await nextTick()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-find"]').exists()).toBe(false)
+  })
+
+  it('says find is unsupported when the view has no findInPage (jsdom / android)', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-find-input"]')
+    await input.setValue('hello')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('.browser-find-count').text()).toBe('Find in page is not available on Android yet')
   })
 })
 

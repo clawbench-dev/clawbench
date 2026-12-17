@@ -18,7 +18,7 @@
  * enforces the same rules on its own tag: the renderer's checks are the first
  * line, not the only one.
  */
-import { app, session, shell, type Session, type WebContents } from 'electron'
+import { app, clipboard, Menu, MenuItem, session, shell, type Session, type WebContents } from 'electron'
 import {
   BROWSER_PARTITION,
   applyForcedGuestPreferences,
@@ -26,6 +26,8 @@ import {
   isAllowedBrowserUrl,
   isGuestPermissionAllowed,
 } from './browserPolicy'
+import { contextMenuLabels } from './contextMenu'
+import { resolveNativeLanguage } from './labels'
 import { record } from './clientLog'
 
 const TAG = 'Browser'
@@ -76,6 +78,46 @@ export function installBrowserPartitionRules(): void {
   // browser, which is what every link did before.
   app.on('web-contents-created', (_event, contents: WebContents) => {
     if (contents.session !== ses) return
+    // A web page's right-click menu: without this, right-clicking inside the
+    // browser tab did nothing at all (the main window's handler is attached to
+    // the app's own webContents, not to a guest page). Same items the app's
+    // own pages get — copy / paste in inputs, copy text, copy link, copy image
+    // — which is the minimum a page needs to be usable.
+    contents.on('context-menu', (_e, params) => {
+      const labels = contextMenuLabels(resolveNativeLanguage())
+      const menu = new Menu()
+      if (params.isEditable) {
+        if (params.selectionText.trim().length > 0) {
+          menu.append(new MenuItem({ role: 'cut', enabled: params.editFlags.canCut }))
+          menu.append(new MenuItem({ role: 'copy', enabled: params.editFlags.canCopy }))
+        }
+        menu.append(new MenuItem({ role: 'paste', enabled: params.editFlags.canPaste }))
+        menu.append(new MenuItem({ role: 'selectAll' }))
+        if (params.linkURL && isAllowedBrowserUrl(params.linkURL)) {
+          menu.append(new MenuItem({
+            label: labels.copyLink,
+            click: () => { clipboard.writeText(params.linkURL) },
+          }))
+        }
+      } else {
+        if (params.selectionText.trim().length > 0) {
+          menu.append(new MenuItem({ role: 'copy', enabled: params.editFlags.canCopy }))
+        }
+        if (params.linkURL && isAllowedBrowserUrl(params.linkURL)) {
+          menu.append(new MenuItem({
+            label: labels.copyLink,
+            click: () => { clipboard.writeText(params.linkURL) },
+          }))
+        }
+        if ((params.mediaType === 'image' || params.hasImageContents) && !params.selectionText.trim()) {
+          menu.append(new MenuItem({
+            label: labels.copyImage,
+            click: () => { contents.copyImageAt(params.x, params.y) },
+          }))
+        }
+      }
+      if (menu.items.length > 0) menu.popup()
+    })
     contents.setWindowOpenHandler(({ url }) => {
       if (isAllowedBrowserUrl(url)) {
         const host = contents.hostWebContents

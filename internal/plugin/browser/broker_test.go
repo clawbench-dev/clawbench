@@ -73,15 +73,6 @@ func TestExec_OwnerOffline(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoOwner)
 }
 
-func TestExec_Paused(t *testing.T) {
-	b, _ := newTestBroker(t, true)
-	b.Claim("dev-1")
-	b.SetPaused(true)
-	_, err := b.Exec(context.Background(), "click", nil)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrPaused)
-}
-
 func TestExec_Success(t *testing.T) {
 	b, sent := newTestBroker(t, true)
 	b.Claim("dev-1")
@@ -193,7 +184,7 @@ func TestClaim_TakeOverNotifiesPreviousOwner(t *testing.T) {
 
 	b.Claim("dev-1")
 	b.Claim("dev-2")
-	owner, _ := b.State()
+	owner := b.State()
 	assert.Equal(t, "dev-2", owner)
 	require.Len(t, notified, 1)
 	assert.Equal(t, "dev-1", notified[0], "被接管的前任要收到通知")
@@ -209,11 +200,11 @@ func TestRelease_DoesNotClearAnotherOwner(t *testing.T) {
 	b.Claim("dev-2")
 	// 前任关掉页签时发 release，不能把新主人的认领一起清掉。
 	b.Release("dev-1")
-	owner, _ := b.State()
+	owner := b.State()
 	assert.Equal(t, "dev-2", owner)
 
 	b.Release("dev-2")
-	owner, _ = b.State()
+	owner = b.State()
 	assert.Empty(t, owner)
 }
 

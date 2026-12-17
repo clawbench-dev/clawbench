@@ -5,7 +5,7 @@
       <!-- 标签条恒显示：关掉只剩一个标签时条一消失，看起来就像「两个标签都
            没了」。空白标签的标题用「新标签页」，不能跟加号按钮的提示语同词，
            否则点一次加号会看到两个一模一样的「新建标签」。 -->
-      <div class="browser-tabs" role="tablist">
+      <div class="browser-tabs browser-header" role="tablist">
         <button
           v-for="tab in tabs"
           :key="tab.id"
@@ -19,6 +19,11 @@
           @click="selectTab(tab.id)"
         >
           <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
+          <!-- 正在加载的小圈：标签多了以后只有当前标签能看见网页，转圈让
+               别的标签也在说「我在加载」。 -->
+          <Loader2 v-if="tab.loading" :size="12" class="browser-tab-loading" aria-hidden="true" />
+          <!-- 关闭按钮在触屏上必须一直看得见：手机上没法悬停，靠 :hover 显出来
+               的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。 -->
           <span
             v-if="tabs.length > 1"
             class="browser-tab-close"
@@ -60,7 +65,17 @@
         >
           <ArrowRight :size="14" />
         </button>
-        <button class="browser-tool-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
+        <!-- 正在加载时刷新变「停止」，跟普通浏览器一样：点一下就不等了。 -->
+        <button
+          v-if="loading"
+          class="browser-tool-btn"
+          :title="t('browser.stop')"
+          data-action="stop"
+          @click="stopLoading"
+        >
+          <X :size="14" />
+        </button>
+        <button v-else class="browser-tool-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
           <RotateCw :size="14" />
         </button>
         <input
@@ -73,27 +88,41 @@
           @keydown.enter="navigateFromAddress"
         />
         <!-- AI 只在真的在操作时才露面；平时不显示，更不常驻「AI 待命」。
-             暂停是用户自己按的，那时必须有个地方说明「已暂停」，不然恢复
-             按钮就没有对应的状态。 -->
+             没有「暂停 AI」按钮：要中止就在对话里停（命令是一条一条来的，
+             停了就不会有下一条）。 -->
         <span
-          v-if="busy || paused"
-          class="browser-ai-state"
-          :class="{ 'browser-ai-state--busy': busy, 'browser-ai-state--paused': paused }"
-          :title="aiStateTitle"
+          v-if="busy"
+          class="browser-ai-state browser-ai-state--busy"
+          :title="aiStateLabel"
           data-role="browser-ai-state"
         >
-          <Loader2 v-if="busy" :size="12" class="browser-ai-spinner" />
+          <Loader2 :size="12" class="browser-ai-spinner" />
           <span>{{ aiStateLabel }}</span>
         </span>
-        <button
-          class="browser-tool-btn"
-          :class="{ 'is-on': paused }"
-          :title="paused ? t('browser.resume') : t('browser.pause')"
-          data-action="toggle-ai"
-          @click="togglePaused"
-        >
-          <Play v-if="paused" :size="14" />
-          <Pause v-else :size="14" />
+      </div>
+      <!-- 页内查找（Ctrl+F）。条子放在工具条下面，不抢网页的键盘焦点：
+           输入框由本组件拿着，回车/上下一路找下去。 -->
+      <div v-if="findOpen" class="browser-find" data-role="browser-find">
+        <Search :size="14" class="browser-find-icon" aria-hidden="true" />
+        <input
+          v-model="findQuery"
+          class="browser-find-input"
+          type="text"
+          spellcheck="false"
+          :placeholder="t('browser.findPlaceholder')"
+          data-role="browser-find-input"
+          @keydown.enter.prevent="findNext(($event as KeyboardEvent).shiftKey)"
+          @keydown.escape="closeFind"
+        />
+        <span v-if="findCount" class="browser-find-count">{{ findCount }}</span>
+        <button class="browser-tool-btn" :title="t('browser.findPrev')" data-action="find-prev" @click="findNext(true)">
+          <ArrowLeft :size="14" />
+        </button>
+        <button class="browser-tool-btn" :title="t('browser.findNext')" data-action="find-next" @click="findNext(false)">
+          <ArrowRight :size="14" />
+        </button>
+        <button class="browser-tool-btn" :title="t('browser.findClose')" data-action="find-close" @click="closeFind">
+          <X :size="14" />
         </button>
       </div>
     </div>
@@ -159,9 +188,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Globe, Loader2, Pause, Play, Plus, RotateCw } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, Globe, Loader2, Plus, RotateCw, Search, X } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import {
@@ -170,7 +199,6 @@ import {
   refreshState,
   registerWebview,
   releaseBrowser,
-  setPaused,
   useBrowserPanel,
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
@@ -200,12 +228,20 @@ import { appLog } from '@/utils/appLog'
  */
 const props = defineProps<{ active?: boolean }>()
 const { t } = useI18n()
-const { paused, busy, lastError } = useBrowserPanel()
+const { busy, lastError } = useBrowserPanel()
 const { onEvent } = useGlobalEvents()
 
 const address = ref('')
 const canGoBack = ref(false)
 const canGoForward = ref(false)
+
+/** 当前标签是不是正在加载（决定刷新按钮显示成「停止」还是「刷新」）。 */
+const loading = computed(() => activeTab()?.loading === true)
+
+/** 页内查找（Ctrl+F）：条子开在工具条下面，不抢网页的键盘焦点。 */
+const findOpen = ref(false)
+const findQuery = ref('')
+const findCount = ref('')
 
 const TAG = 'BrowserPanel'
 
@@ -235,6 +271,8 @@ interface BrowserTab {
   title: string
   /** 加载失败的原因（空串 = 没失败）。失败时页面上给一块提示而不是空白。 */
   error: string
+  /** 这一页正在加载（标签上转圈、刷新按钮变停止）。 */
+  loading: boolean
 }
 
 const MAX_TABS = 8
@@ -294,7 +332,7 @@ function newTab(url = ''): void {
     appLog.w(TAG, `tab limit reached (${MAX_TABS}), ignoring newTab`)
     return
   }
-  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '' }
+  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false }
   tabs.value.push(tab)
   if (nativeBrowser) ensureAndroidView(tab.id)
   selectTab(tab.id)
@@ -316,6 +354,15 @@ function ensureAndroidView(tabId: string): AndroidBrowserTabView {
     if (!current) return
     if (state.url && state.url !== 'about:blank') current.url = state.url
     if (state.title) current.title = state.title
+    current.loading = state.loading
+    if (state.findCount !== undefined) {
+      if (state.findCount === '') findCount.value = ''
+      else if (state.findCount === '0') findCount.value = t('browser.findNoResult')
+      else {
+        const parts = state.findCount.split('/')
+        findCount.value = t('browser.findCount', { active: parts[0], total: parts[1] })
+      }
+    }
     if (state.error) current.error = t(`browser.loadError.${browserErrorReasonByCode(state.error)}`)
     else if (!state.loading) current.error = ''
     if (tabId === activeTabId.value) {
@@ -435,7 +482,13 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
   const onTitle = () => update()
   const onStart = () => {
     const current = tabs.value.find((t) => t.id === tabId)
-    if (current) current.error = ''
+    if (!current) return
+    current.error = ''
+    current.loading = true
+  }
+  const onStop = () => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (current) current.loading = false
   }
   const onFail = (ev: Event) => {
     const e = ev as unknown as { errorCode?: number; isMainFrame?: boolean }
@@ -443,6 +496,7 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     if (e.isMainFrame === false) return
     const current = tabs.value.find((t) => t.id === tabId)
     if (!current) return
+    current.loading = false
     current.error = t(`browser.loadError.${browserErrorReason(e.errorCode ?? 0)}`)
   }
   const events: Array<[string, (ev: Event) => void]> = [
@@ -450,7 +504,9 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     ['did-navigate-in-page', onNavigate],
     ['page-title-updated', onTitle],
     ['did-start-loading', onStart],
+    ['did-stop-loading', onStop],
     ['did-fail-load', onFail],
+    ['found-in-page', onFoundInPage],
   ]
   for (const [type, fn] of events) {
     el.addEventListener(type, fn)
@@ -472,14 +528,8 @@ function detachTabWebview(tabId: string): void {
 /** tabId:event → listener，卸载时按这个表逐个摘掉。 */
 const tabListeners = new Map<string, (ev: Event) => void>()
 
-/** 状态灯上的一句话：只在「正在操作」或「已暂停」时才有内容。 */
-const aiStateLabel = computed(() => {
-  if (busy.value) return t('browser.aiWorking')
-  if (paused.value) return t('browser.aiPaused')
-  return ''
-})
-
-const aiStateTitle = computed(() => aiStateLabel.value)
+/** 状态灯上的一句话：只在 AI 真的在操作时才有内容。 */
+const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
 
 /**
  * 地址栏回车。
@@ -498,6 +548,7 @@ function navigateFromAddress(): void {
     tab.url = url
     tab.title = ''
     tab.error = ''
+    tab.loading = true
   }
   const view = activeWebview()
   if (view && typeof view.loadURL === 'function') {
@@ -524,8 +575,89 @@ function reload(): void {
   activeWebview()?.reload()
 }
 
-async function togglePaused(): Promise<void> {
-  await setPaused(!paused.value)
+/**
+ * 页内查找：Ctrl+F 打开条子，回车/Shift+回车在匹配之间跳。
+ *
+ * 桌面端的 `<webview>` 自带 `findInPage` / `stopFindInPage`（返回请求号，
+ * 结果经 `found-in-page` 事件回来）；安卓的原生视图没有查找接口，所以安卓上
+ * 这个条子会给出「搜不到」的提示而不是假装成功。
+ */
+function openFind(): void {
+  findOpen.value = true
+  findCount.value = ''
+  // 打开后焦点落在输入框（nextTick 让 v-if 先渲染出来）。
+  void nextTick(() => {
+    const el = viewHostRef.value?.parentElement?.querySelector<HTMLInputElement>('[data-role="browser-find-input"]')
+    el?.focus()
+    el?.select()
+  })
+}
+
+function closeFind(): void {
+  findOpen.value = false
+  findCount.value = ''
+  if (nativeBrowser) {
+    androidViews.get(activeTabId.value)?.findInPage('')
+    return
+  }
+  const view = activeWebview() as (WebviewElement & { stopFindInPage?: (action: string) => void }) | null
+  if (typeof view?.stopFindInPage === 'function') view.stopFindInPage('clearSelection')
+}
+
+function findNext(backwards = false): void {
+  const query = findQuery.value
+  if (!query) return
+  if (nativeBrowser) {
+    const av = androidViews.get(activeTabId.value)
+    if (!av) return
+    av.findInPage(query)
+    return
+  }
+  const view = activeWebview() as (WebviewElement & {
+    findInPage?: (text: string, options?: { forward?: boolean; findNext?: boolean }) => number
+  }) | null
+  if (!view || typeof view.findInPage !== 'function') {
+    findCount.value = t('browser.findUnsupported')
+    return
+  }
+  view.findInPage(query, { forward: !backwards, findNext: true })
+}
+
+/** `<webview>` 的 `found-in-page` 事件：把「第几个 / 共几个」写进条子。 */
+function onFoundInPage(ev: Event): void {
+  const e = ev as unknown as { result?: { activeMatchOrdinal?: number; matches?: number } }
+  const active = e.result?.activeMatchOrdinal ?? 0
+  const total = e.result?.matches ?? 0
+  findCount.value = total > 0
+    ? t('browser.findCount', { active, total })
+    : t('browser.findNoResult')
+}
+
+/** 键盘：Ctrl+F 开查找、Esc 关掉（只在浏览器页签激活时接管）。 */
+function onPanelKeydown(e: KeyboardEvent): void {
+  if (!props.active) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    openFind()
+    return
+  }
+  if (e.key === 'Escape' && findOpen.value) {
+    e.preventDefault()
+    closeFind()
+  }
+}
+
+/** 停止加载：点一下就不等了（加载慢的站、点错了链接时用）。 */
+function stopLoading(): void {
+  const view = activeWebview() as (WebviewElement & { stop?: () => void }) | null
+  if (typeof view?.stop === 'function') {
+    view.stop()
+  } else {
+    // 安卓的原生视图没有 stop：用 about:blank 之外的办法没有，先记一条日志。
+    appLog.d(TAG, 'stopLoading: view has no stop()')
+  }
+  const tab = activeTab()
+  if (tab) tab.loading = false
 }
 
 let uninstallListeners: (() => void) | null = null
@@ -533,6 +665,7 @@ let uninstallListeners: (() => void) | null = null
 let uninstallAndroidResultHook: (() => void) | null = null
 
 onMounted(() => {
+  document.addEventListener('keydown', onPanelKeydown)
   if (nativeBrowser) uninstallAndroidResultHook = installAndroidBrowserResultHook()
   // 至少一个标签：页面一打开就有一块能用的网页。
   newTab()
@@ -572,6 +705,7 @@ function openParkedUrl(): void {
     tab.url = url
     tab.title = ''
     tab.error = ''
+    tab.loading = true
     address.value = url
   }
   const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
@@ -585,6 +719,7 @@ function openParkedUrl(): void {
 }
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onPanelKeydown)
   for (const [key, fn] of tabListeners) {
     const [tabId, type] = key.split(':')
     webviews.get(tabId)?.removeEventListener(type, fn)
@@ -640,20 +775,28 @@ watch(pendingBrowserUrl, (req) => {
 
 .browser-chrome {
   flex-shrink: 0;
+  /* 底色与分隔线由标签条那一行（`.browser-header`，共享页头规则）给；
+     工具条那一行跟它同底色，自己补一条下边线。 */
   background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
 }
 
-/* ── 标签条 ─────────────────────────────────────────────────────────────
-   恒显示，贴在最上面（跟普通浏览器一致）。标签是扁平的，选中项用底色 +
-   下方一条强调线标记；关闭按钮平时淡、悬停/选中时显现。 */
+/* ── 标签条（页头那一行） ───────────────────────────────────────────────
+   这一行就是面板的页头：共享规则（css/components.css 的 .col-left .tab-panel
+   规则）给它统一的高度、底色与左右内边距，宽屏下还会在右侧给窗口控制按钮
+   留出位置。以前它不在那份名单里，标签一多就铺到最右边、被最小化/最大化
+   按钮压住。
+
+   标签是**固定宽度**、不按内容伸缩的：一行放不下就横向滚动。早先写的是
+   `flex: 0 1 auto` + `min-width: 0`，一行挤不下时所有标签一起被压缩，而
+   压缩按内容长度来——标题长的被挤成一条缝，刚打开的「新标签页」反而几乎
+   不缩，看起来就是「中间几个特别窄、最右边还挺宽」。 */
 .browser-tabs {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) 0;
+  gap: var(--space-2);
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .browser-tabs::-webkit-scrollbar {
@@ -664,10 +807,10 @@ watch(pendingBrowserUrl, (req) => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: calc(160 * var(--dp));
-  height: calc(28 * var(--dp));
+  /* 固定宽度：所有标签一样宽，放不下就滚。 */
+  flex: 0 0 calc(132 * var(--dp));
+  width: calc(132 * var(--dp));
+  height: calc(26 * var(--dp));
   padding: 0 var(--space-2) 0 var(--space-5);
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
@@ -676,6 +819,8 @@ watch(pendingBrowserUrl, (req) => {
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 @media (hover: hover) {
@@ -693,9 +838,19 @@ watch(pendingBrowserUrl, (req) => {
 }
 
 .browser-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 加载中的小圈：标签多了以后只有当前标签能看见网页，转圈让别的标签也在说
+   「我在加载」。 */
+.browser-tab-loading {
+  flex: 0 0 auto;
+  color: var(--accent-color);
+  animation: browser-ai-spin 1s linear infinite;
 }
 
 .browser-tab-close {
@@ -704,18 +859,27 @@ watch(pendingBrowserUrl, (req) => {
   justify-content: center;
   width: calc(16 * var(--dp));
   height: calc(16 * var(--dp));
-  flex-shrink: 0;
+  flex: 0 0 auto;
   border-radius: var(--radius-xs);
   font-size: calc(14 * var(--dp));
   line-height: 1;
   color: var(--text-muted);
-  opacity: 0;
+  /* 桌面上悬停/选中才显现（省地方）；触屏上没有悬停，必须一直看得见——
+     否则手机上根本关不掉标签（写 `opacity: 0` + `:hover` 显出来，触屏
+     设备永远等不到那个 hover）。 */
+  opacity: 1;
   transition: opacity var(--duration-fast) ease, background var(--duration-fast) ease;
 }
 
-.browser-tab--active .browser-tab-close,
-.browser-tab:hover .browser-tab-close {
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .browser-tab-close {
+    opacity: 0;
+  }
+
+  .browser-tab--active .browser-tab-close,
+  .browser-tab:hover .browser-tab-close {
+    opacity: 1;
+  }
 }
 
 @media (hover: hover) {
@@ -730,9 +894,9 @@ watch(pendingBrowserUrl, (req) => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  flex-shrink: 0;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  flex: 0 0 auto;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -757,6 +921,7 @@ watch(pendingBrowserUrl, (req) => {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .browser-tool-btn {
@@ -834,10 +999,6 @@ watch(pendingBrowserUrl, (req) => {
   color: var(--accent-color);
 }
 
-.browser-ai-state--paused {
-  color: var(--color-yellow);
-}
-
 .browser-ai-spinner {
   animation: browser-ai-spin 1s linear infinite;
 }
@@ -849,6 +1010,44 @@ watch(pendingBrowserUrl, (req) => {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ── 页内查找条 ──────────────────────────────────────────────────────── */
+.browser-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.browser-find-icon {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.browser-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(26 * var(--dp));
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.browser-find-input:focus {
+  background: var(--bg-primary);
+  border-color: var(--accent-color);
+}
+
+.browser-find-count {
+  flex: 0 0 auto;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .browser-error {

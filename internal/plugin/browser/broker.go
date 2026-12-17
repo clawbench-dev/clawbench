@@ -45,8 +45,6 @@ const (
 var (
 	// ErrNoOwner 没有客户端认领浏览器（页签没开，或认领的客户端已离线）。
 	ErrNoOwner = errors.New("没有客户端打开浏览器页签。请让用户在桌面客户端里打开左侧的「浏览器」页签后再试")
-	// ErrPaused 用户在页签里点了「暂停 AI 操作」。
-	ErrPaused = errors.New("用户已暂停 AI 操作浏览器。请等用户恢复后再试")
 	// ErrTimeout 等客户端交回结果超时。
 	//
 	// 措辞必须写明「可能已经执行了」：一次点击超时多半是页面没停下来，
@@ -100,7 +98,6 @@ type pending struct {
 type Broker struct {
 	mu      sync.Mutex
 	owner   string // 认领了浏览器的 client_id；空 = 没人认领
-	paused  bool   // 用户点了「暂停 AI 操作」
 	pending map[string]*pending
 	// inFlight 是正在飞的那条命令 id；空 = 没有。命令串行：同一时刻只放
 	// 一条在飞，后来的等 turn 被关闭再重看一次。
@@ -243,28 +240,18 @@ func (b *Broker) Release(clientID string) {
 	b.mu.Unlock()
 }
 
-// SetPaused 设置「AI 能否操作」。false = 用户点了暂停。
-func (b *Broker) SetPaused(paused bool) {
-	b.mu.Lock()
-	b.paused = paused
-	b.mu.Unlock()
-}
-
 // State 返回当前状态（给 GET /api/browser/state 与测试用）。
-func (b *Broker) State() (owner string, paused bool) {
+func (b *Broker) State() (owner string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.owner, b.paused
+	return b.owner
 }
 
 // Exec 执行一条浏览器命令，阻塞到有结果、超时或服务退出。
 //
 // 返回的 Result 里 OK=false 时 Error 就是给模型看的原因。
 func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Result, error) {
-	owner, paused := b.State()
-	if paused {
-		return Result{}, ErrPaused
-	}
+	owner := b.State()
 	if owner == "" {
 		return Result{}, ErrNoOwner
 	}
@@ -301,11 +288,8 @@ func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Re
 	}
 	defer b.finish(id)
 
-	// 排队期间状态可能变了：主人换了、用户按了暂停、设备下线。
-	ownerNow, pausedNow := b.State()
-	if pausedNow {
-		return Result{}, ErrPaused
-	}
+	// 排队期间状态可能变了：主人换了、设备下线。
+	ownerNow := b.State()
 	if ownerNow == "" || ownerNow != owner || !b.isOnline(ownerNow) {
 		return Result{}, ErrNoOwner
 	}

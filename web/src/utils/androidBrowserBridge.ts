@@ -24,6 +24,8 @@ interface AndroidBrowserBridge {
   browserCloseTab?(tabId: string): void
   browserLoad?(tabId: string, url: string): void
   browserReload?(tabId: string): void
+  browserStop?(tabId: string): void
+  browserFind?(tabId: string, query: string): void
   browserGoBack?(tabId: string): void
   browserGoForward?(tabId: string): void
   browserState?(tabId: string): string
@@ -40,6 +42,8 @@ export interface AndroidBrowserState {
   canGoForward: boolean
   loading: boolean
   error: string
+  /** 页内查找结果（"3/12" / "0"；空 = 没在查找）。 */
+  findCount?: string
 }
 
 /** 原生交回的一次异步结果。 */
@@ -129,6 +133,8 @@ export interface AndroidBrowserTabView {
   goBack(): void
   goForward(): void
   reload(): void
+  /** 停止加载（与 `<webview>` 的 stop() 同名）。 */
+  stop(): void
   canGoBack(): boolean
   canGoForward(): boolean
   getURL(): string
@@ -141,6 +147,8 @@ export interface AndroidBrowserTabView {
   show(rect: { x: number; y: number; w: number; h: number; dpr: number }): void
   /** 关掉（释放原生 WebView）。 */
   close(): void
+  /** 页内查找（结果从 state 的 findCount 回来）。 */
+  findInPage(query: string): void
   /** 读一次当前状态（原生可能还没来得及推事件）。 */
   readState(): AndroidBrowserState | null
 }
@@ -205,6 +213,9 @@ export function createAndroidBrowserView(tabId: string): AndroidBrowserTabView {
     reload() {
       bridge?.browserReload?.(tabId)
     },
+    stop() {
+      bridge?.browserStop?.(tabId)
+    },
     canGoBack() {
       return lastState?.canGoBack === true
     },
@@ -235,6 +246,9 @@ export function createAndroidBrowserView(tabId: string): AndroidBrowserTabView {
     },
     show(rect) {
       bridge?.browserShow?.(tabId, JSON.stringify(rect))
+    },
+    findInPage(query) {
+      bridge?.browserFind?.(tabId, query)
     },
     close() {
       window.removeEventListener('browser_state', onEvent)

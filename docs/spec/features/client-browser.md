@@ -36,9 +36,7 @@ flowchart TD
     B -->|否| C[409 BrowserNoClient<br/>不排队干等]
     B -->|是| D{认领的设备在线?}
     D -->|否| C
-    D -->|是| E{用户按了暂停?}
-    E -->|是| F[409 BrowserPaused]
-    E -->|否| G[推 browser_command<br/>等结果或超时]
+    D -->|是| G[推 browser_command<br/>等结果或超时]
     G --> H{交回结果?}
     H -->|是| I[200 交还给模型]
     H -->|超时| J[409 BrowserTimeout<br/>文案写明「可能已经执行了」]
@@ -48,14 +46,13 @@ flowchart TD
 
 ### 功能清单
 
-- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏 / 暂停），下面是网页区。AI 状态只在真的在操作（或用户按了暂停）时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。
+- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏），下面是网页区。AI 状态只在真的在操作时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。**没有「暂停 AI」按钮**：要中止就在对话里停（AI 的命令是一条一条来的，停了就不会有下一条）。
 - **两个客户端，同一份页签界面，两套「网页」**：桌面端用 Electron 的 `<webview>` 元素（要主窗口打开 `webviewTag` 开关）；安卓端用原生盖在页签上的一块 WebView——安卓的 WebView 里放不了另一个 WebView，位置由前端量好网页区再报给原生（`browserShow(tabId, {x,y,w,h,dpr})`）。页签界面（标签条、工具条、空状态）两边是同一份代码，`useBrowserPanel` 也只认同一组方法（`web/src/utils/androidBrowserBridge.ts` 把原生桥包成 `<webview>` 的形状）。纯浏览器里页签消失（`available()` 判桌面壳或安卓壳）。
 - **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
 - **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。
 - **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
-- **暂停 AI 操作**：页签工具条上的按钮；暂停后工具立刻收到 409。
 - **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
 
 ### 设计要点

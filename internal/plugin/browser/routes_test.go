@@ -49,13 +49,13 @@ func TestServeClaimAndRelease(t *testing.T) {
 	rec := httptest.NewRecorder()
 	serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"dev-1"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
-	owner, _ := b.State()
+	owner := b.State()
 	assert.Equal(t, "dev-1", owner)
 
 	rec = httptest.NewRecorder()
 	serveRelease(rec, postJSON("/api/browser/release", `{"client_id":"dev-1"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
-	owner, _ = b.State()
+	owner = b.State()
 	assert.Empty(t, owner)
 }
 
@@ -64,34 +64,6 @@ func TestServeClaim_RejectsMissingClientID(t *testing.T) {
 	rec := httptest.NewRecorder()
 	serveClaim(rec, postJSON("/api/browser/claim", `{}`))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-}
-
-func TestServeControl_PauseAndResume(t *testing.T) {
-	b, _ := withBroker(t, true)
-	b.Claim("dev-1")
-
-	rec := httptest.NewRecorder()
-	serveControl(rec, postJSON("/api/browser/control", `{"paused":true}`))
-	require.Equal(t, http.StatusOK, rec.Code)
-	_, paused := b.State()
-	assert.True(t, paused)
-
-	rec = httptest.NewRecorder()
-	serveControl(rec, postJSON("/api/browser/control", `{"paused":false}`))
-	require.Equal(t, http.StatusOK, rec.Code)
-	_, paused = b.State()
-	assert.False(t, paused)
-}
-
-// 「没传 paused」不能当成「恢复」：那会让一次写错字段的请求悄悄解除了暂停。
-func TestServeControl_MissingFieldIsBadRequest(t *testing.T) {
-	b, _ := withBroker(t, true)
-	b.SetPaused(true)
-	rec := httptest.NewRecorder()
-	serveControl(rec, postJSON("/api/browser/control", `{}`))
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	_, paused := b.State()
-	assert.True(t, paused, "缺字段的请求不该改状态")
 }
 
 func TestServeState(t *testing.T) {
@@ -104,7 +76,8 @@ func TestServeState(t *testing.T) {
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Equal(t, "dev-2", got["owner"])
-	assert.Equal(t, false, got["paused"])
+	_, hasPaused := got["paused"]
+	assert.False(t, hasPaused, "暂停按钮已删掉，状态里不该再有 paused")
 }
 
 // /api/browser/exec 只接受带 MCP 令牌的调用方：浏览器自己没有理由调它，
@@ -210,7 +183,6 @@ func TestMountRoutes_DeclaresEveryEndpoint(t *testing.T) {
 	assert.Equal(t, []string{
 		"/api/browser/claim",
 		"/api/browser/release",
-		"/api/browser/control",
 		"/api/browser/state",
 		"/api/browser/exec",
 		"/api/browser/result",

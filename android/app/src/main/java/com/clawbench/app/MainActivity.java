@@ -4629,6 +4629,22 @@ public class MainActivity extends AppCompatActivity {
             activity.runOnUiThread(() -> activity.browser().load(tabId, url));
         }
 
+        /** 停止加载（刷新按钮在加载中变成「停止」）。 */
+        @JavascriptInterface
+        public void browserStop(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
+            });
+        }
+
+        /** 页内查找（结果写回状态，前端从 browser_state 里读 findCount）。 */
+        @JavascriptInterface
+        public void browserFind(String tabId, String query) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
+            });
+        }
+
         /** 刷新。 */
         @JavascriptInterface
         public void browserReload(String tabId) {

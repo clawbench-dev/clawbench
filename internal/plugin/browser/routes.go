@@ -24,10 +24,9 @@ const maxResultBody = 8 << 20
 // 由 plugins 注册表驱动：handler.RegisterRoutes 构造好 Mount 之后遍历
 // plugins.All()，调到本函数（见 handler/mount_builtin.go）。
 func MountRoutes(m plugins.Mount) {
-	// 认领 / 放弃 / 暂停 / 状态：浏览器里的人在界面上点的（登录态）。
+	// 认领 / 放弃 / 状态：浏览器里的人在界面上点的（登录态）。
 	m.Auth("/api/browser/claim", serveClaim)
 	m.Auth("/api/browser/release", serveRelease)
-	m.Auth("/api/browser/control", serveControl)
 	m.Auth("/api/browser/state", serveState)
 	// 执行一条命令：MCP 子进程（带 MCP 令牌）调，阻塞到有结果或超时。
 	m.Auth("/api/browser/exec", serveExec)
@@ -69,36 +68,12 @@ func serveRelease(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type controlRequest struct {
-	// Paused：true = 用户点了「暂停 AI 操作」。
-	Paused *bool `json:"paused"`
-}
-
-// serveControl 处理 POST /api/browser/control：暂停 / 恢复 AI 操作。
-func serveControl(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
-		return
-	}
-	var req controlRequest
-	if !httpx.DecodeJSON(w, r, &req) {
-		return
-	}
-	if req.Paused == nil {
-		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
-		return
-	}
-	Default().SetPaused(*req.Paused)
-	owner, paused := Default().State()
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"owner": owner, "paused": paused})
-}
-
-// serveState 处理 GET /api/browser/state：谁在认领、AI 是否被暂停。
+// serveState 处理 GET /api/browser/state：谁在认领浏览器。
 func serveState(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	owner, paused := Default().State()
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"owner": owner, "paused": paused})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"owner": Default().State()})
 }
 
 type execRequest struct {
@@ -139,13 +114,11 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 
 // writeExecError 把执行失败映射成给模型看的状态码与文本。
 //
-// 离线 / 暂停 / 超时都是 409（「这次没做成，可以再试或换个做法」），不是
-// 403：403 会被模型读成「我没权限」，于是它不再尝试，用户也看不到该做的
-// 那一步（去开页签）。与 internal/confirm 的分派同一条理由。
+// 离线 / 超时都是 409（「这次没做成，可以再试或换个做法」），不是 403：
+// 403 会被模型读成「我没权限」，于是它不再尝试，用户也看不到该做的那一步
+// （去开页签）。与 internal/confirm 的分派同一条理由。
 func writeExecError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, ErrPaused):
-		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserPaused")
 	case errors.Is(err, ErrNoOwner):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserNoClient")
 	case errors.Is(err, ErrTimeout):

@@ -1994,7 +1994,8 @@
     .mail-compose__head,
     .stats-tab-bar,
     .terminal-tab-bar,
-    .terminal-empty-header
+    .terminal-empty-header,
+    .browser-header
 ) {
     /* ONE row height for every panel header, in BOTH layouts. This used to be
        declared by the wide-screen chrome rule only, so narrow screens fell back
@@ -2054,7 +2055,8 @@
     .mail-compose__head,
     .stats-tab-bar,
     .terminal-tab-bar,
-    .terminal-empty-header
+    .terminal-empty-header,
+    .browser-header
 ) {
     /* Two 26px control cells (flush with the edge) + the gap before them. */
     padding-right: calc(52 * var(--dp) + var(--space-2));
