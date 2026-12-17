@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -151,12 +152,22 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			res, err := textResult(map[string]any{"text": out.Text})
 			return res, nil, err
 		}
-		// ImageContent.Data is base64-encoded bytes on the wire (the SDK writes
-		// it straight into the JSON string), so the base64 text goes in as-is.
+		// ImageContent.Data 是「原始字节」：SDK 序列化时会自己做一次 base64
+		// （go-sdk content.go 的 imageAudioWire 把 []byte 直接交给 json.Marshal）。
+		// 把已经编码好的字符串塞进去会得到 base64(base64(图片))，网关解出来
+		// 不是图片，整轮请求 400（code 11133），提示语还谎称「对话内容模型不接受」。
+		raw, err := base64.StdEncoding.DecodeString(out.ImageBase64)
+		if err != nil {
+			// 客户端交回的不是合法 base64：只把文字交回去，并说明图片丢了，
+			// 不要让一次截图把整轮对话带死。
+			text := out.Text + "\n(the screenshot could not be decoded and was not sent)"
+			res, err := textResult(map[string]any{"text": text})
+			return res, nil, err
+		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
 				&mcp.TextContent{Text: out.Text},
-				&mcp.ImageContent{MIMEType: "image/jpeg", Data: []byte(out.ImageBase64)},
+				&mcp.ImageContent{MIMEType: "image/jpeg", Data: raw},
 			},
 		}, nil, nil
 	})
