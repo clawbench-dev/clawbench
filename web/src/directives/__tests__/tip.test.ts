@@ -402,3 +402,230 @@ describe('the chip is wired into the app', () => {
     expect(shareMain).toContain("import '../assets/tooltip.css'")
   })
 })
+
+describe('TipDirective — uncovered paths', () => {
+  let els: HTMLElement[] = []
+
+  function mountTip(value?: unknown, opts: { arg?: string; title?: string } = {}): HTMLElement {
+    const el = document.createElement('button')
+    if (opts.title) el.setAttribute('title', opts.title)
+    document.body.appendChild(el)
+    TipDirective.mounted(el, { value, arg: opts.arg } as never)
+    els.push(el)
+    return el
+  }
+
+  function stubRect(el: HTMLElement, rect: { left: number; top: number; width: number; height: number }) {
+    el.getBoundingClientRect = () => ({
+      x: rect.left, y: rect.top, left: rect.left, top: rect.top,
+      right: rect.left + rect.width, bottom: rect.top + rect.height,
+      width: rect.width, height: rect.height, toJSON: () => ({}),
+    }) as DOMRect
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('matchMedia', hoverMatchMedia(true))
+  })
+
+  afterEach(() => {
+    for (const el of els) TipDirective.unmounted(el)
+    els = []
+    vi.clearAllTimers()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
+
+  // 指针移到一个既没有 title 也没有 data-tip 的地方：待显示的那一次要取消，
+  // 已经在屏幕上的气泡要收起来 —— 否则离开按钮后气泡会一直挂着。
+  it('cancels a pending reveal and drops the chip when the pointer leaves every anchor', () => {
+    const bar = mountTip(undefined)
+    const btn = document.createElement('button')
+    btn.setAttribute('title', 'Label')
+    const blank = document.createElement('span')
+    bar.append(btn, blank)
+
+    btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(150)
+    blank.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(500)
+    expect(chipVisible(), 'a cancelled hover must not reveal later').toBe(false)
+
+    btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(300)
+    expect(chipVisible()).toBe(true)
+    blank.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(chipVisible(), 'moving off the anchor must hide the chip').toBe(false)
+  })
+
+  // 一个既没有 title 也没有 data-tip 的容器：什么都不显示，而不是显示一个空气泡。
+  it('shows nothing when the anchor carries no text at all', () => {
+    const bar = mountTip(undefined)
+    const blank = document.createElement('span')
+    bar.appendChild(blank)
+    blank.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(500)
+    expect(chipEl()).toBeNull()
+  })
+
+  // 指针移出到锚点之外的节点时收起；移到锚点的子节点时保持（上面的用例已钉）。
+  it('hides on mouseout when the pointer leaves the anchor entirely', () => {
+    const el = mountTip('Label')
+    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(300)
+    expect(chipVisible()).toBe(true)
+    el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }))
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 焦点移入一个没有可显示文字的节点：不弹气泡（键盘用户也不该看到空气泡）。
+  it('does not reveal on focus when the focused node carries no text', () => {
+    const bar = mountTip(undefined)
+    const blank = document.createElement('span')
+    bar.appendChild(blank)
+    blank.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 焦点移出：收起（focusout 与 mouseout 各走一遍，两条路径都要清干净）。
+  it('hides on focusout even when nothing was showing yet', () => {
+    const el = mountTip('Label')
+    expect(() => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))).not.toThrow()
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 长按途中手指没动够阈值：仍然要弹气泡。
+  it('keeps the hold when the finger moves less than the threshold', () => {
+    const el = mountTip('Label')
+    el.dispatchEvent(makeTouch('touchstart', 10, 10))
+    el.dispatchEvent(makeTouch('touchmove', 12, 12))
+    vi.advanceTimersByTime(450)
+    expect(chipVisible()).toBe(true)
+  })
+
+  // 没有触摸点时 touchmove 直接返回，不会清掉已经起手的计时器。
+  it('ignores a touchmove with no touch point', () => {
+    const el = mountTip('Label')
+    el.dispatchEvent(makeTouch('touchstart', 10, 10))
+    const noPoint = new Event('touchmove', { bubbles: true, cancelable: true })
+    Object.defineProperty(noPoint, 'touches', { value: [] })
+    el.dispatchEvent(noPoint)
+    vi.advanceTimersByTime(450)
+    expect(chipVisible()).toBe(true)
+  })
+
+  // touchmove 在没有起手计时器时直接返回（没有 hold 可取消）。
+  it('ignores a touchmove that never had a hold started', () => {
+    const el = mountTip('Label')
+    expect(() => el.dispatchEvent(makeTouch('touchmove', 10, 40))).not.toThrow()
+    expect(chipVisible()).toBe(false)
+  })
+
+  // touchstart 落在一个没有可显示文字的节点上：不起计时器，也就不会弹气泡。
+  it('does not start a hold on a node with no text', () => {
+    const bar = mountTip(undefined)
+    const blank = document.createElement('span')
+    bar.appendChild(blank)
+    blank.dispatchEvent(makeTouch('touchstart', 10, 10))
+    vi.advanceTimersByTime(500)
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 显式绑定时，指针落在根元素之外的节点上不弹（子树外的目标不属于这个指令）。
+  it('ignores a pointer outside the element when the binding is explicit', () => {
+    const el = mountTip('Label')
+    const outside = document.createElement('span')
+    document.body.appendChild(outside)
+    outside.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(500)
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 焦点在显式绑定的元素上但目标在子树外：同样不弹。
+  it('ignores focus outside the element when the binding is explicit', () => {
+    const el = mountTip('Label')
+    const outside = document.createElement('span')
+    document.body.appendChild(outside)
+    outside.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 对象形式的绑定：placement 与 delay 都从值里读，delay 决定多快出现。
+  it('reads placement and delay from the object binding', () => {
+    const el = mountTip({ text: 'Slow one', placement: 'left', delay: 800 })
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(799)
+    expect(chipVisible(), 'the object delay must be honoured').toBe(false)
+    vi.advanceTimersByTime(1)
+    expect(chipVisible()).toBe(true)
+    expect(chipEl()!.dataset.place).toBe('left')
+  })
+
+  // 对象绑定里 text 不是字符串（例如只有 placement）：退回到读元素自己的 title。
+  it('falls back to the element title when the object binding has no text', () => {
+    const el = mountTip({ placement: 'bottom' }, { title: 'From title' })
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipText()).toBe('From title')
+    expect(chipEl()!.dataset.place).toBe('bottom')
+  })
+
+  // 未知的 :arg 值退回 top，而不是把垃圾值当 placement 用。
+  it('falls back to the top placement for an unknown arg', () => {
+    const el = mountTip('Label', { arg: 'diagonal' })
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipEl()!.dataset.place).toBe('top')
+  })
+
+  // 锚点已经从 DOM 上移除时，滚动事件把气泡收起来（不再跟一个不存在的节点）。
+  it('drops the chip on scroll when the anchor was removed from the DOM', () => {
+    const el = mountTip('Label')
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipVisible()).toBe(true)
+    el.remove()
+    window.dispatchEvent(new Event('scroll'))
+    expect(chipVisible()).toBe(false)
+  })
+
+  // 没有正在显示的锚点时，滚动事件什么都不做（不能因为滚动就 panic）。
+  it('ignores scroll and resize when nothing is showing', () => {
+    expect(() => window.dispatchEvent(new Event('scroll'))).not.toThrow()
+    expect(() => window.dispatchEvent(new Event('resize'))).not.toThrow()
+  })
+
+  // resize 也要重新定位（滚动与 resize 都走同一条 reposition）。
+  it('re-places on resize', () => {
+    const el = mountTip('Label')
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(chipVisible()).toBe(true)
+    stubRect(el, { left: 100, top: 200, width: 30, height: 30 })
+    window.dispatchEvent(new Event('resize'))
+    expect(chipVisible()).toBe(true)
+    expect(chipEl()!.style.left).not.toBe('')
+  })
+
+  // 显式文本的 updated 在气泡显示期间也要立刻换字并重新定位。
+  it('re-places when the text changes while the chip is showing', () => {
+    const el = mountTip('Before')
+    stubRect(el, { left: 400, top: 300, width: 30, height: 30 })
+    el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    TipDirective.updated!(el, { value: { text: 'After', placement: 'bottom' } } as never)
+    expect(chipText()).toBe('After')
+    expect(chipEl()!.dataset.place).toBe('bottom')
+  })
+
+  // 没有显式文本的 updated 只改状态，不动屏幕上那块（它描述的是别的锚点）。
+  it('does not touch the on-screen chip when the updated element is not its anchor', () => {
+    const first = mountTip('First')
+    stubRect(first, { left: 400, top: 300, width: 30, height: 30 })
+    first.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    const second = mountTip(undefined, { title: 'Second' })
+    TipDirective.updated!(second, { value: undefined } as never)
+    expect(chipText()).toBe('First')
+  })
+})
