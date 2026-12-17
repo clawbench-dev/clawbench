@@ -128,6 +128,10 @@
                   <span class="share-row-sep">·</span>
                   <span>{{ t('shareCenter.viewCount', { count: item.viewCount }) }}</span>
                 </template>
+                <template v-if="item.lastViewedAt">
+                  <span class="share-row-sep">·</span>
+                  <span>{{ t('shareCenter.lastViewed', { time: formatDateTime(item.lastViewedAt) }) }}</span>
+                </template>
               </span>
             </span>
             <ChevronDown :size="15" class="share-row-chevron" />
@@ -236,7 +240,7 @@
                    would hand out a link that cannot work. The share PAGE stays
                    openable — the switch governs the bytes, not the preview. -->
               <button
-                v-if="item.kind === 'file' && !item.sourceGone && allowDownload"
+                v-if="item.kind === 'file' && !item.sourceGone && allowDownload && !item.hasPassword"
                 class="fbtn"
                 type="button"
                 data-action="copy-direct"

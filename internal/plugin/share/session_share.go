@@ -540,7 +540,12 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 	// resolve to "live" even if an old file/session row happens to share the
 	// value. Live also wins on freshness — the room is the current truth.
 	if room := live.LiveRegistry.Get(token); room != nil {
-		hash, _, _ := service.GetLiveNoteSharePasswordHash(token)
+		hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+		if hashErr != nil {
+			slog.Error("share: meta live password lookup failed", "err", hashErr)
+			model.WriteError(w, model.Internal(hashErr))
+			return
+		}
 		if metaLocked(w, r, token, hash) {
 			return
 		}
@@ -577,7 +582,12 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 		model.WriteError(w, model.Internal(err))
 		return
 	} else if ok {
-		hash, _, _ := service.GetLiveNoteSharePasswordHash(token)
+		hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+		if hashErr != nil {
+			slog.Error("share: meta meeting password lookup failed", "err", hashErr)
+			model.WriteError(w, model.Internal(hashErr))
+			return
+		}
 		if metaLocked(w, r, token, hash) {
 			return
 		}

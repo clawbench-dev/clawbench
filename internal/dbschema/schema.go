@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	-- NULL means "no expiry" (the default, and every row created before the
 	-- setting existed).
 	share_expires_at DATETIME,
+	-- share_expiry_explicit marks an expiry the owner chose explicitly (per-link
+	-- ttlDays) so publishing later does not overwrite it with the global default.
+	share_expiry_explicit INTEGER NOT NULL DEFAULT 0,
 	-- share_password_hash is the optional access password (bcrypt) for the
 	-- meeting link. Empty means the link needs no password.
 	share_password_hash TEXT NOT NULL DEFAULT '',

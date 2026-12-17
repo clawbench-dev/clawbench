@@ -195,6 +195,14 @@
           </label>
         </div>
 
+        <div class="meeting-section">{{ t('meeting.create.shareSecurity') }}</div>
+        <ShareSecurityFields
+          v-model:password="sharePassword"
+          v-model:ttl-days="shareTtlDays"
+          mode="create"
+          :default-ttl-days="defaultTtlDays"
+        />
+
         <!-- 中继服务: the only option here that needs a second deployment.
              Only the per-meeting switch lives on this form — the endpoint and
              credential are installation-wide and edited in 设置 → 视频会议
@@ -333,6 +341,7 @@ import { ArrowLeft, AudioLines, ImageIcon, Mic, NotebookPen, Radio } from 'lucid
 import CaptureSourceGrid from '@/components/live/CaptureSourceGrid.vue'
 import DeviceChoiceGrid from '@/components/live/DeviceChoiceGrid.vue'
 import HttpsNotice from '@/components/live/HttpsNotice.vue'
+import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import { useToast } from '@/composables/useToast'
 import { DEFAULT_DEVICE, applyMeetingDefaults, useMeetingOptions } from '@/composables/useMeetingOptions'
 import { useMeetingNickname } from '@/composables/useMeetingNickname'
@@ -447,6 +456,14 @@ const cameraAvailable = ref(true)
  */
 const allowTalk = ref(localConfig.meetingDefaultAllowTalk !== false)
 const allowMemberScreen = ref(localConfig.meetingDefaultAllowMemberScreen !== false)
+
+// Optional access password and expiry for this meeting's share link.
+const sharePassword = ref('')
+const shareTtlDays = ref('')
+const defaultTtlDays = computed(() => {
+  const share = serverConfig.value.share as { link_ttl_days?: number } | undefined
+  return Number(share?.link_ttl_days ?? 0) || 0
+})
 
 /**
  * Whether the client should ask for minutes when the meeting ends.
@@ -671,6 +688,15 @@ function notesLabel(channel: string): string {
 
 async function start(): Promise<void> {
   if (!canStart.value) return
+  if (sharePassword.value && (sharePassword.value.length < 4 || sharePassword.value.length > 64)) {
+    toast.show(t('shareSecurity.passwordInvalid'), { type: 'error', icon: 'warning' })
+    return
+  }
+  const ttlRaw = shareTtlDays.value.trim()
+  if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
+    toast.show(t('shareSecurity.ttlInvalid'), { type: 'error', icon: 'warning' })
+    return
+  }
   starting.value = true
   try {
     // 参会称呼 (meeting.attendee_name), persisted before the room exists so the
@@ -706,6 +732,8 @@ async function start(): Promise<void> {
       transport: transportMode.value,
       priority: priorityMode.value,
       shareTitle: title.value.trim(),
+      password: sharePassword.value || undefined,
+      ttlDays: ttlRaw !== '' ? Number(ttlRaw) : undefined,
       // The audience's member list names the host with this; without it the
       // host row can only say "主持人".
       hostName: hostLabel,

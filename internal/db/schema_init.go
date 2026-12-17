@@ -1370,6 +1370,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		"share_expires_at": "ALTER TABLE live_notes ADD COLUMN share_expires_at DATETIME",
 		// Optional access password (bcrypt) for the meeting link.
 		"share_password_hash": "ALTER TABLE live_notes ADD COLUMN share_password_hash TEXT NOT NULL DEFAULT ''",
+		// Whether share_expires_at was set explicitly by the owner; publishing
+		// must not overwrite an explicit expiry with the global default.
+		"share_expiry_explicit": "ALTER TABLE live_notes ADD COLUMN share_expiry_explicit INTEGER NOT NULL DEFAULT 0",
 		// Per-meeting switch for splitting a channel that carries several
 		// people. Existing meetings default to off: their transcripts already
 		// carry the participant label and re-running diarization is a choice.

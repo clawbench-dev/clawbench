@@ -160,6 +160,10 @@ type liveShareCreateOptions struct {
 	transport string
 	// priority is the quality/latency trade-off ("latency" or "quality").
 	priority string
+	// password is the optional access password for the meeting link.
+	password string
+	// ttlDays is the optional explicit expiry (0 = never expires; nil = default).
+	ttlDays *int
 }
 
 // liveShareCreateBody derives the share title, the capture flags and the
@@ -195,6 +199,9 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// take the defaults (TCP first, latency first).
 		Transport string `json:"transport"`
 		Priority  string `json:"priority"`
+		// Optional link security chosen on the create form.
+		Password string `json:"password"`
+		TTLDays  *int   `json:"ttlDays"`
 	}
 	opts := liveShareCreateOptions{video: true}
 	if r.Body != nil {
@@ -219,6 +226,8 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.diarize = body.Diarize
 	opts.transport = liveshare.NormalizeTransport(body.Transport)
 	opts.priority = liveshare.NormalizePriority(body.Priority)
+	opts.password = body.Password
+	opts.ttlDays = body.TTLDays
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
 		opts.title = textutil.TruncateRunes(opts.title, 80, "…")
@@ -239,6 +248,19 @@ var liveShareReuseGrace = 10 * time.Second
 
 func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath string) {
 	opts := liveShareCreateBody(r)
+	var sharePasswordHash string
+	if opts.password != "" {
+		hash, hashErr := sharecore.HashPassword(opts.password)
+		if hashErr != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
+			return
+		}
+		sharePasswordHash = hash
+	}
+	if opts.ttlDays != nil && !service.ValidShareTTLDays(*opts.ttlDays) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
+		return
+	}
 	// Resolve the relay BEFORE the room exists. A meeting that asked for the
 	// relay and cannot have it must not start as a p2p room that silently caps
 	// at eight people: the ninth joiner would be told "room full" while the host
@@ -321,6 +343,14 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		// meeting must not re-arm a switch the user has since turned off.
 		if opts.diarize {
 			pendingDiarize.Store(room.Token(), true)
+		}
+		if sharePasswordHash != "" || opts.ttlDays != nil {
+			sec := pendingShareSecurityValue{passwordHash: sharePasswordHash}
+			if opts.ttlDays != nil {
+				sec.expiresSet = true
+				sec.expiresAt = service.ShareExpiryForDays(*opts.ttlDays)
+			}
+			pendingShareSecurity.Store(room.Token(), sec)
 		}
 	}
 
@@ -438,6 +468,7 @@ func serveLiveShareEnd(w http.ResponseWriter, r *http.Request, projectPath strin
 	// the share" rather than a bare socket close.
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	LiveRegistry.Delete(token)
+	pendingShareSecurity.Delete(token)
 	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 	if projectID, err := store.ProjectIDForPath(projectPath); err == nil {
@@ -547,6 +578,17 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 			slog.Warn("liveshare: set diarize failed", "err", err)
 		}
 	}
+	if v, ok := pendingShareSecurity.LoadAndDelete(token); ok {
+		sec := v.(pendingShareSecurityValue)
+		var hashPtr *string
+		if sec.passwordHash != "" {
+			h := sec.passwordHash
+			hashPtr = &h
+		}
+		if _, err := service.UpdateShareSecurity(service.ShareKindMeeting, token, hashPtr, sec.expiresSet, sec.expiresAt); err != nil {
+			slog.Warn("liveshare: apply link security failed", "err", err)
+		}
+	}
 	return projectID
 }
 
@@ -653,6 +695,7 @@ func endPublisherSession(room *liveshare.Room, token string, projectID int64, pr
 	// Nothing attached to consume it, so it would otherwise sit until the token
 	// is reused.
 	pendingDiarize.Delete(token)
+	pendingShareSecurity.Delete(token)
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	// Close the record and archive the chat while the project path is still
 	// known. Best effort: losing the archive must not keep the meeting open.

@@ -169,7 +169,7 @@ func UpdateShareSecurity(kind, token string, passwordHash *string, expiresSet bo
 			args = append(args, *passwordHash)
 		}
 		if expiresSet {
-			sets = append(sets, "share_expires_at = ?")
+			sets = append(sets, "share_expires_at = ?", "share_expiry_explicit = 1")
 			args = append(args, expiresAt)
 		}
 	default:

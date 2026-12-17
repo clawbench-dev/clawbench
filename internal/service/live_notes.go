@@ -822,8 +822,12 @@ func SetMeetingShareEnabled(projectID int64, token string, enabled bool) error {
 		flag = 1
 		expires = shareLinkExpiry()
 	}
+	// An expiry the owner set explicitly (per-link ttlDays) survives publishing
+	// and unpublishing; otherwise publishing mints the global default window.
 	res, err := store.WriteExec(
-		`UPDATE live_notes SET share_enabled = ?, share_expires_at = ?, updated_at = CURRENT_TIMESTAMP
+		`UPDATE live_notes SET share_enabled = ?,
+		        share_expires_at = CASE WHEN share_expiry_explicit = 1 THEN share_expires_at ELSE ? END,
+		        updated_at = CURRENT_TIMESTAMP
 		  WHERE token = ? AND project_id = ? AND hidden = 0`,
 		flag, expires, token, projectID,
 	)

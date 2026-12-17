@@ -77,6 +77,12 @@
             mode="edit"
             :has-password="shareHasPassword === true"
           />
+          <div v-if="shareHasPassword || shareExpiresAt" class="res-share-security-status">
+            <span v-if="shareHasPassword">{{ t('shareSecurity.statusPasswordSet') }}</span>
+            <span v-if="shareExpiresAt">
+              {{ t('shareSecurity.statusExpires', { time: formatExpiry(shareExpiresAt) }) }}
+            </span>
+          </div>
           <div class="res-share-security-foot">
             <button
               class="fbtn"
@@ -331,6 +337,12 @@ const editPassword = ref('')
 const editTtlDays = ref('')
 const editClearPassword = ref(false)
 const savingSecurity = ref(false)
+
+function formatExpiry(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString()
+}
 
 async function saveShareSecurity(): Promise<void> {
   if (!props.shareToken) return
@@ -811,6 +823,14 @@ function metaFor(item: MeetingResourceItem): string {
   border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
+}
+
+.res-share-security-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 4px);
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-secondary);
 }
 
 .res-share-security-foot {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/sharecore"
@@ -149,4 +150,30 @@ func TestUpdateShareSecurity_FileSessionMeeting(t *testing.T) {
 	// Sanity: the views table exists in the same fixture.
 	var count int
 	require.NoError(t, store.ReadDB().QueryRow(`SELECT COUNT(*) FROM share_views`).Scan(&count))
+}
+
+func TestMeetingShare_ExplicitExpirySurvivesPublishToggle(t *testing.T) {
+	db := setupShareTTLDB(t)
+	defer func() { _ = db.Close() }()
+	orig := model.ConfigInstance
+	t.Cleanup(func() { model.ConfigInstance = orig })
+	model.ConfigInstance.Share.LinkTTLDays = 30
+
+	require.NoError(t, StartLiveNote("tok-explicit", 1, "M", 1_700_000_000_000))
+	// Owner explicitly sets 5 days while unpublished.
+	found, err := UpdateShareSecurity(ShareKindMeeting, "tok-explicit", nil, true, ShareExpiryForDays(5))
+	require.NoError(t, err)
+	assert.True(t, found)
+
+	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", true))
+	var expires string
+	require.NoError(t, db.QueryRow(`SELECT share_expires_at FROM live_notes WHERE token = 'tok-explicit'`).Scan(&expires))
+	explicit := time.Now().UTC().AddDate(0, 0, 5).Format("2006-01-02")
+	assert.Equal(t, explicit, expires[:10], "publishing must not overwrite an explicit expiry with the 30-day default")
+
+	// Unpublish + republish still keeps the explicit expiry.
+	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", false))
+	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", true))
+	require.NoError(t, db.QueryRow(`SELECT share_expires_at FROM live_notes WHERE token = 'tok-explicit'`).Scan(&expires))
+	assert.Equal(t, explicit, expires[:10])
 }

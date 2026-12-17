@@ -2688,3 +2688,33 @@ func TestLiveWS_KickingTheScreenSharerBroadcastsTheScreenState(t *testing.T) {
 	assert.Equal(t, liveshare.MsgScreenState, after.Type)
 	assert.False(t, after.Sharing, "the kicked sharer's slot must be reported empty")
 }
+
+func TestLiveShareCreate_StoresLinkSecurityForTheMeetingRow(t *testing.T) {
+	resetLiveRegistry(t)
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sec"), map[string]any{
+		"title":    "安全会议",
+		"password": "pass-1234",
+		"ttlDays":  7,
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	t.Cleanup(func() { pendingShareSecurity.Delete(resp.Token) })
+
+	v, ok := pendingShareSecurity.Load(resp.Token)
+	require.True(t, ok, "create must hand the security choice to the meeting row")
+	sec := v.(pendingShareSecurityValue)
+	assert.NotEmpty(t, sec.passwordHash)
+	assert.True(t, sec.expiresSet)
+	assert.NotNil(t, sec.expiresAt)
+
+	// A too-short password is rejected before any room is created.
+	resetLiveRegistry(t)
+	w = httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/bad"), map[string]any{
+		"password": "abc",
+	}))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, 0, liveShareRoomCountForTest())
+}

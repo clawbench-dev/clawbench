@@ -6932,6 +6932,16 @@ paths:
                   description: |
                     画质 / 延迟优先：`latency` = 延迟优先（网络差时保帧率、降清晰度）；
                     `quality` = 画质优先（保清晰度、允许降帧率）。创建时快照进房间，会中不可改。
+                password:
+                  type: string
+                  description: |
+                    会议链接的可选访问密码（4–64 个字符）。在会议记录创建时落库，
+                    之后也可通过 `PATCH /api/share/settings` 修改。
+                ttlDays:
+                  type: integer
+                  description: |
+                    会议链接的可选过期天数（0 = 永不过期）。设置后为显式过期，
+                    之后在会议资源页发布/重新发布会保留这个值，不被全局默认覆盖。
       responses:
         "200":
           description: 房间 token、分享路径，以及两个权限开关的当前状态

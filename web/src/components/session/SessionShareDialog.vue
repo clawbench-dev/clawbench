@@ -413,6 +413,8 @@ async function revokeLink() {
     const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}`, { method: 'DELETE' })
     if (!resp.ok) throw new Error(resp.statusText)
     linkUrl.value = ''
+    password.value = ''
+    ttlDays.value = ''
     hasPassword.value = false
     expiresAt.value = ''
     // Back to the editable list: start from "everything selectable is checked",

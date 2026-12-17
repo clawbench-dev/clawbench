@@ -257,6 +257,10 @@ async function revokeLink() {
     const resp = await fetch(`/api/share?path=${encodeURIComponent(props.file.path)}`, { method: 'DELETE' })
     if (!resp.ok) throw new Error(resp.statusText)
     linkUrl.value = ''
+    password.value = ''
+    ttlDays.value = ''
+    hasPassword.value = false
+    expiresAt.value = ''
     markUnshared(props.file.path)
     emitShareChanged('file')
     toast.show(t('shareDialog.revoked'), { icon: 'link', type: 'success', duration: 2000 })

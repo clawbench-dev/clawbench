@@ -1573,6 +1573,10 @@ export function useLiveShare() {
     autoMinutes?: boolean
     /** Split a shared microphone into separate speakers after the meeting. */
     diarize?: boolean
+    /** Optional access password for the meeting share link. */
+    password?: string
+    /** Optional explicit expiry in days for the meeting share link. */
+    ttlDays?: number
     /**
      * The two audience permissions the room STARTS with. They are room-level
      * switches (not local capture choices), so they travel with the create
@@ -1700,6 +1704,9 @@ export function useLiveShare() {
           // Meeting parameters, fixed at creation like the topology.
           transport: normalizeTransportPref(opts.transport),
           priority: normalizePriority(opts.priority),
+          // Optional link security; omitted fields keep the server default.
+          password: opts.password || undefined,
+          ttlDays: opts.ttlDays,
         }),
       })
       if (!resp.ok) {
