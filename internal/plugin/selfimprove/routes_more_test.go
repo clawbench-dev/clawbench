@@ -739,8 +739,9 @@ func TestServeRun_ProjectScoping(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{"projectPath":"/no/such"}`, ""))
 	// No project anywhere (no body, no cookie) is refused.
 	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{}`, ""))
-	// The cookie's project scopes the pass.
-	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":""}`, testProjectPath()))
+	// The cookie's project scopes the pass. 值要 URL 编码：Windows 的项目路径
+	// 含反斜杠，net/http 会静默丢掉带非法字节的 cookie，请求就变成「没选项目」。
+	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":""}`, url.QueryEscape(testProjectPath())))
 	waitIdle()
 	// An explicit valid path works too.
 	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", fmt.Sprintf(`{"projectPath":%q}`, testProjectPath()), ""))

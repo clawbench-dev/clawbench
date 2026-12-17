@@ -194,7 +194,11 @@ func TestGetFileVirtualArchive(t *testing.T) {
 	assertOK(t, w)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &file))
 	assert.Equal(t, "# readme", file.Content)
-	assert.Equal(t, filepath.ToSlash(filepath.Join(archivePath, "docs", "readme.md")), file.Path)
+	// target= 走的是「外部路径」形态：ResponsePath 对外部文件返回它拿到的
+	// 那个绝对路径，不做分隔符转换（Windows 上就是反斜杠）——项目内文件才转
+	// 成相对 + 正斜杠。同文件的另一个用例 TestGetFile_ExternalPath_UnderRoot
+	// 也钉着这条。
+	assert.Equal(t, filepath.Join(archivePath, "docs", "readme.md"), file.Path)
 
 	// Binary entry reports isBinary without content.
 	req = archiveTestReq(t, http.MethodGet, "/api/fs/file/test/archives/sample.zip/data.bin", env.ProjectDir)

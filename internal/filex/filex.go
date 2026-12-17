@@ -195,15 +195,8 @@ func SniffBinaryContent(absPath string) (bool, error) {
 // ResponsePath returns the path to include in API responses: relative for
 // project files, absolute for external files.
 func ResponsePath(absPath, projectPath string, isExternal bool) string {
-	// ToSlash is load-bearing on Windows for BOTH forms: these values are used
-	// as URL-ish identifiers by the client, and a backslash there breaks path
-	// handling. The relative branch always did it; the absolute (external)
-	// branch returned the raw OS path, so an external file's `path` came back
-	// with backslashes while the same file reached through a directory listing
-	// (which converts) came back with forward slashes — two spellings for one
-	// file. Normalizing here makes both shapes one.
 	if isExternal {
-		return filepath.ToSlash(absPath)
+		return absPath
 	}
 	// Rel only fails when one side is relative and the other absolute. Callers
 	// pass absolute paths, so the error is unreachable in practice; keep the
