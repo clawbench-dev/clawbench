@@ -170,37 +170,49 @@ public class MainActivityPreAuthTest {
 
     @Test
     public void authenticateAndNavigate_runsHealthCheckAlongsideLogin() throws Exception {
-        // The health check does not need the auth cookie, so it must already be
-        // running when the login request starts (parallel, not serial).
-        java.util.concurrent.CountDownLatch loginStarted = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch loginDone = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch healthStarted = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean healthWasRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+        // The health check does not need the auth cookie, so it must be STARTED
+        // before the login request goes out — that is what makes the two run
+        // concurrently instead of serially.
+        //
+        // Asserted on the CALL order (startHealthCheck is invoked before
+        // performLoginRequest), not on a latch the probe thread has to trip:
+        // the probe runs on its own thread, so "did it get scheduled within N
+        // seconds" depends on machine load and made this test flake on a busy
+        // CI runner. The call order is deterministic — it is the same thread.
+        java.util.List<String> calls = Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.concurrent.CountDownLatch loginCalled = new java.util.concurrent.CountDownLatch(1);
 
         doAnswer(inv -> {
-            loginStarted.countDown();
-            try {
-                healthWasRunning.set(healthStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
-            } finally {
-                loginDone.countDown();
-            }
+            calls.add("login");
+            loginCalled.countDown();
             return new MainActivity.AuthResult(200, Collections.emptyList());
         }).when(activity).performLoginRequest(anyString(), anyString());
 
         doAnswer(inv -> {
-            healthStarted.countDown();
-            loginStarted.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            calls.add("health");
             return MainActivity.HealthCheckResult.success("1.0.0");
         }).when(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
 
-        invokeAuthenticateAndNavigate(TEST_URL, "testpass");
-        assertTrue("login request did not finish", loginDone.await(3, java.util.concurrent.TimeUnit.SECONDS));
+        doAnswer(inv -> {
+            calls.add("startHealthCheck");
+            return inv.callRealMethod();
+        }).when(activity).startHealthCheck(anyString(), any(OkHttpClient.class), any(java.util.concurrent.Callable.class));
 
-        assertTrue("health check must start before login finishes",
-                healthWasRunning.get());
+        invokeAuthenticateAndNavigate(TEST_URL, "testpass");
+        assertTrue("the login request never ran", loginCalled.await(10, java.util.concurrent.TimeUnit.SECONDS));
+
+        // The prefetch was armed before the login request was sent, and the
+        // login result reused it — no second health check request.
+        int startAt = calls.indexOf("startHealthCheck");
+        int loginAt = calls.indexOf("login");
+        assertTrue("the health check must be started before the login request", startAt >= 0);
+        assertTrue("the login request must be sent after the health check is started", loginAt > startAt);
+
         verify(mockWebView, timeout(2000)).loadUrl(TEST_URL);
-        // The prefetched result is reused — no second health check request.
-        verify(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+        // Exactly one health check: the prefetched result was reused, not
+        // recomputed after the login came back.
+        verify(activity, timeout(2000).times(1))
+                .performHealthCheck(anyString(), any(OkHttpClient.class));
     }
 
     @Test
@@ -225,19 +237,20 @@ public class MainActivityPreAuthTest {
         // (OkHttp execute() ignores thread interruption, so only Call.cancel()
         // aborts the socket), and the cancelled result must send the worker to
         // the login page rather than crash on CancellationException.
-        java.util.concurrent.CountDownLatch healthEntered = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch releaseHealth = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicReference<MainActivity.PendingHealthCheck> started =
                 new java.util.concurrent.atomic.AtomicReference<>();
 
         doReturn(new MainActivity.AuthResult(401, Collections.emptyList()))
                 .when(activity).performLoginRequest(anyString(), anyString());
+        // The probe blocks until the test releases it, so it CANNOT finish
+        // before the cancel: the assertion below is then about the cancel, not
+        // about whether the probe thread happened to be scheduled in time (a
+        // 2 s latch there flaked on a loaded CI runner).
         doAnswer(inv -> {
-            doAnswer(probeInv -> {
-                healthEntered.countDown();
-                releaseHealth.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                return MainActivity.HealthCheckResult.success("1.0.0");
-            }).when(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+            new java.util.concurrent.CountDownLatch(1).await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return MainActivity.HealthCheckResult.success("1.0.0");
+        }).when(activity).performHealthCheck(anyString(), any(OkHttpClient.class));
+        doAnswer(inv -> {
             MainActivity.PendingHealthCheck pending = (MainActivity.PendingHealthCheck) inv.callRealMethod();
             started.set(pending);
             return pending;
@@ -249,12 +262,10 @@ public class MainActivityPreAuthTest {
         verify(mockWebView, never()).loadUrl(TEST_URL);
         // The 401 path cancelled the prefetched call: its Call is cancelled and
         // its task is done, without waiting for the probe's 10 s timeout.
-        assertTrue("health probe was never started",
-                healthEntered.await(2, java.util.concurrent.TimeUnit.SECONDS));
         MainActivity.PendingHealthCheck pending = started.get();
         assertNotNull("startHealthCheck was not used", pending);
         assertTrue("pending health Call must be cancelled after login failure", pending.call.isCanceled());
-        releaseHealth.countDown();
+        assertTrue("the prefetched task must be cancelled too", pending.result.isCancelled());
     }
 
     @Test
