@@ -102,6 +102,9 @@ export function useAgentSkills(agent: Ref<AgentSkillOwner | null | undefined>) {
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
       appLog.w('useAgentSkills', 'save failed', error.value)
+      // The checkbox already flipped in the DOM. Re-read so the row shows what
+      // the server actually stores instead of a tick that was never saved.
+      await load()
     } finally {
       saving.value = false
     }

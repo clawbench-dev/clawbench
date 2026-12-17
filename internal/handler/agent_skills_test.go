@@ -248,3 +248,73 @@ func TestServeAgentSkills_AppSkillIsSelectedAndLocked(t *testing.T) {
 	assert.True(t, row.Selected, "app skills are on by default")
 	assert.False(t, row.Locked, "an app skill can be unticked per agent")
 }
+
+// patchAgentUnpicked sends the settings page's skill_unpicked PATCH.
+func patchAgentUnpicked(t *testing.T, id string, names ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(names)
+	require.NoError(t, err)
+	body := []byte(`{"id":"` + id + `","skill_unpicked":` + string(raw) + `}`)
+	req := newRequest(t, http.MethodPatch, "/api/agents", json.RawMessage(body))
+	req = withAuthCookie(req, model.SessionToken)
+	rec := httptest.NewRecorder()
+	ServeAgents(rec, req)
+	return rec
+}
+
+// TestServeAgentSkills_PatchUnpickedPersistsAndStopsInjection pins the write
+// path of the "unticked" half of the checklist: the name has to reach the DB
+// (not just the in-memory copy) and the next injection lookup must honor it.
+//
+// A user-directory skill is picked by default, so without the unpicked entry it
+// WOULD be injected — that is what makes this a real assertion and not a
+// restatement of the empty default.
+func TestServeAgentSkills_PatchUnpickedPersistsAndStopsInjection(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	injectedNames := func() map[string]bool {
+		out := map[string]bool{}
+		for _, s := range skill.Global().InjectedFor("me") {
+			out[s.Name] = true
+		}
+		return out
+	}
+	require.True(t, injectedNames()["user-skill"], "a user-dir skill is ticked by default")
+
+	require.Equal(t, http.StatusOK, patchAgentUnpicked(t, "me", "User-Skill").Code)
+
+	agent := model.GetAgent("me")
+	require.NotNil(t, agent)
+	assert.Equal(t, []string{"user-skill"}, agent.SkillUnpicked, "names are canonicalized")
+
+	// The value must survive a DB round-trip: agentstore and model.refresh are
+	// two separate loaders, and missing either one is silent.
+	require.NoError(t, service.LoadAgentsIntoMemory())
+	stored := model.GetAgent("me")
+	require.NotNil(t, stored)
+	assert.Equal(t, []string{"user-skill"}, stored.SkillUnpicked)
+
+	assert.False(t, injectedNames()["user-skill"],
+		"an explicitly unticked skill must not be injected")
+}
+
+// TestServeAgentSkills_PatchRejectsLegacyMCPShape pins the 400 on the deleted
+// MCP modes. Accepting them silently would read "no checklist" as "everything
+// ticked" and reopen whatever the user had just turned off.
+func TestServeAgentSkills_PatchRejectsLegacyMCPShape(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	for _, body := range []string{
+		`{"id":"me","mcp_servers":{"mode":"none"}}`,
+		`{"id":"me","mcp_servers":{"picked":["a"],"names":["a"]}}`,
+		`{"id":"me","mcp_servers":{"builtinDisabled":true}}`,
+	} {
+		req := newRequest(t, http.MethodPatch, "/api/agents", json.RawMessage(body))
+		req = withAuthCookie(req, model.SessionToken)
+		rec := httptest.NewRecorder()
+		ServeAgents(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+	}
+}

@@ -403,6 +403,10 @@ export const SOURCE_KIND_PRIORITY: SkillRow['source_kind'][] = [
   'market',
   'other',
   'app',
+  // Mirrors the backend's SourceShipped = 7 (lowest of all): factory content
+  // loses to anything the user installed or wrote. Listed explicitly so a new
+  // kind added later cannot silently shift it.
+  'shipped',
 ]
 
 function sourceRank(kind: SkillRow['source_kind']): number {

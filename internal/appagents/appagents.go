@@ -430,7 +430,7 @@ func skillChecklist(a *apphost.AppAgent, appDir string) (picked, unpicked []stri
 		declared[n] = true
 		picked = append(picked, n)
 	}
-	for _, name := range appSkillDirNames(appDir) {
+	for _, name := range appSkillNames(appDir) {
 		key := model.CanonicalSkillName(name)
 		if !declared[key] {
 			unpicked = append(unpicked, key)
@@ -439,21 +439,25 @@ func skillChecklist(a *apphost.AppAgent, appDir string) (picked, unpicked []stri
 	return model.NormalizeSkillNames(picked), model.NormalizeSkillNames(unpicked)
 }
 
-// appSkillDirNames lists the skill directories under <appDir>/skills.
-func appSkillDirNames(appDir string) []string {
-	entries, err := os.ReadDir(filepath.Join(appDir, "skills"))
-	if err != nil {
+// appSkillNames lists the skill names under <appDir>/skills.
+//
+// Uses the skill registry's own scan rather than reading the directory here:
+// the scanner recurses into subdirectories and identifies a skill by the
+// frontmatter `name`, so a hand-rolled ReadDir (direct children only, and
+// keyed by directory name) missed both a nested skill and one whose directory
+// name differs from its `name` — those came back unlisted in `unpicked` and
+// were therefore injected by default.
+func appSkillNames(appDir string) []string {
+	dir := filepath.Join(appDir, "skills")
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return nil
 	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
+	found, _ := skill.ScanDirReport(dir, skill.Source{Kind: skill.SourceApp, Dir: dir})
+	out := make([]string, 0, len(found))
+	for _, s := range found {
+		if s.Name != "" {
+			out = append(out, s.Name)
 		}
-		if _, statErr := os.Stat(filepath.Join(appDir, "skills", e.Name(), "SKILL.md")); statErr != nil {
-			continue
-		}
-		out = append(out, e.Name())
 	}
 	return out
 }

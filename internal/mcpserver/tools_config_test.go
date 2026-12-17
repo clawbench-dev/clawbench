@@ -20,9 +20,11 @@ import (
 type configToolEnv struct {
 	gw *Gateway
 
-	mu       sync.Mutex
-	config   map[string]any // 当前「已保存」的完整配置
-	agents   []map[string]any
+	mu     sync.Mutex
+	config map[string]any // 当前「已保存」的完整配置
+	agents []map[string]any
+	// apps 是 GET /api/apps 的响应体；nil 时该路径 404（既有用例不关心它）。
+	apps     []map[string]any
 	patched  []map[string]any // 每次 PATCH /api/config 的请求体原文
 	agentPat []map[string]any // 每次 PATCH /api/agents 的请求体原文
 }
@@ -60,6 +62,8 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 			_ = json.NewEncoder(w).Encode(map[string]any{"needs_restart": false})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"agents": env.agents})
+		case r.URL.Path == "/api/apps" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"apps": env.apps})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodPatch:
 			// 修改智能体只有这一个端点，id 在 body 里；路径必须是精确的
 			// /api/agents，写错成 /api/agents/{id} 时下面的 default 分支会 404。
@@ -611,4 +615,37 @@ func keysOf(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestGetAgentMCPPolicyCountsAppServers pins that an app-provided server shows
+// up in allowed_servers for the agent that can actually reach it.
+//
+// Without it the tool told the model "this agent has no todo server" while the
+// agent was in fact attached to one — and the model then answered the user from
+// that wrong list.
+func TestGetAgentMCPPolicyCountsAppServers(t *testing.T) {
+	agents := sampleAgents()
+	agents[0]["sourceApp"] = "todo-app"
+	env := newConfigToolEnv(t, sampleConfig(), agents)
+	// The fake host serves the app list the tool reads.
+	env.apps = []map[string]any{{
+		"id":     "todo-app",
+		"name":   "Todo",
+		"mcp":    []map[string]any{{"name": "todo", "transport": "stdio"}},
+		"agents": []map[string]any{{"id": "helper"}},
+	}}
+
+	out, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
+	require.False(t, res.IsError)
+	require.ElementsMatch(t, []any{"fs", "remote", "clawbench", "todo"}, out["allowed_servers"])
+
+	// Another agent (no sourceApp) does not get a scoped app's servers: they
+	// belong to that app's agents only.
+	agents[1]["sourceApp"] = ""
+	env2 := newConfigToolEnv(t, sampleConfig(), sampleAgents())
+	env2.apps = env.apps
+	out2, res2 := callConfigTool(t, env2.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
+	require.False(t, res2.IsError)
+	require.ElementsMatch(t, []any{"fs", "remote", "clawbench"}, out2["allowed_servers"],
+		"a plain agent must not see an app-scoped server")
 }

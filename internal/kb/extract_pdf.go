@@ -3,6 +3,7 @@ package kb
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/ledongthuc/pdf"
@@ -67,6 +68,12 @@ func extractPDF(path string) (blocks []Block, err error) {
 func pdfOpenReason(err error) string {
 	if errors.Is(err, pdf.ErrInvalidPassword) {
 		return ReasonPDFEncrypted
+	}
+	// A file that is not there, or cannot be opened at all, is not an
+	// encryption problem — and its error text carries the PATH, which may well
+	// contain the word "encrypt". Check it before the message match.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		return ReasonPDFMalformed
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "encrypt") {
 		return ReasonPDFEncrypted

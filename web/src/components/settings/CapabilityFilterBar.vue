@@ -18,10 +18,22 @@
       </button>
     </div>
     <div class="cap-filter__bulk">
-      <button type="button" class="fbtn" data-action="select-visible" :disabled="visibleCount === 0" @click="emit('select', true)">
+      <button
+        type="button"
+        class="fbtn"
+        data-action="select-visible"
+        :disabled="visibleCount === 0 || saving"
+        @click="emit('select', true)"
+      >
         {{ t('settings.items.capFilterSelectAll', { count: visibleCount }) }}
       </button>
-      <button type="button" class="fbtn" data-action="clear-visible" :disabled="visibleCount === 0" @click="emit('select', false)">
+      <button
+        type="button"
+        class="fbtn"
+        data-action="clear-visible"
+        :disabled="visibleCount === 0 || saving"
+        @click="emit('select', false)"
+      >
         {{ t('settings.items.capFilterSelectNone', { count: visibleCount }) }}
       </button>
       <div class="cap-filter__search">
@@ -34,6 +46,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+// The bulk buttons wear the shared .fbtn pill; a component that uses it must
+// load the sheet itself rather than rely on an ancestor having done so.
+import '@/assets/modal-footer-btn.css'
 
 /** One filter chip: id, label, and how many rows carry it. */
 export interface CapFilterChip {
@@ -48,6 +63,8 @@ const props = defineProps<{
   modelValue: string
   /** How many rows the current filter leaves visible (the bulk buttons act on them). */
   visibleCount: number
+  /** A save is in flight: the bulk buttons must not accept a click that would be dropped. */
+  saving?: boolean
 }>()
 
 const emit = defineEmits<{

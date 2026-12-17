@@ -457,8 +457,8 @@ func TestGroupIntoLines_TwoColumnsStayApart(t *testing.T) {
 // one-column paper.
 func TestDetectColumnLayout_OneColumnPageHasNoGutter(t *testing.T) {
 	// Twelve full-width lines: one column, no gutter.
-	var chars []pdf.Text
-	for row := 0; row < 12; row++ {
+	chars := make([]pdf.Text, 0, 12*22)
+	for row := range 12 {
 		chars = append(chars, textRun("full width line of text", 72, 720-float64(row)*12, 10)...)
 	}
 	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
@@ -471,12 +471,12 @@ func TestDetectColumnLayout_OneColumnPageHasNoGutter(t *testing.T) {
 // call such a page two-column and cut its real prose at a gutter that was
 // never there.
 func TestDetectColumnLayout_IgnoresScraps(t *testing.T) {
-	var chars []pdf.Text
-	for row := 0; row < 12; row++ {
+	chars := make([]pdf.Text, 0, 12*30+6*2)
+	for row := range 12 {
 		chars = append(chars, textRun("a full width line of body text", 72, 720-float64(row)*12, 10)...)
 	}
 	// Small fragments on both sides of the middle (an equation's sub/superscripts).
-	for row := 0; row < 6; row++ {
+	for row := range 6 {
 		y := 700 - float64(row)*24
 		chars = append(chars, textRun("i", 200, y, 7)...)
 		chars = append(chars, textRun("j", 400, y, 7)...)
@@ -541,15 +541,14 @@ func TestLineGaps_IgnoresTheColumnSeam(t *testing.T) {
 //
 // The column width is deliberately 30% of the page width: 148.5 < 495*0.35 is
 // TRUE, so the old page-wide threshold would call every one of these body lines
-// a fragment and fold it into its neighbour. Per column the widest line is 148.5
+// a fragment and fold it into its neighbor. Per column the widest line is 148.5
 // itself, and a line that fills its column is never a fragment.
 func TestFoldFragments_DoesNotEatBodyLines(t *testing.T) {
 	const colX, colX2 = 58.0, 206.5 // 148.5pt wide: 30% of the page
 	const col2X, col2X2 = 314.0, 462.5
-	lines := []line{
-		{text: "A full width title that spans both columns of the page", y: 700, x: 58, x2: 553, size: 14, isBody: true, col: 0},
-	}
-	for i := 0; i < 4; i++ {
+	lines := make([]line, 0, 9)
+	lines = append(lines, line{text: "A full width title that spans both columns of the page", y: 700, x: 58, x2: 553, size: 14, isBody: true, col: 0})
+	for i := range 4 {
 		y := 680 - float64(i)*12
 		lines = append(lines,
 			line{text: "left column body line", y: y, x: colX, x2: colX2, size: 10, isBody: true, col: -1},
@@ -616,7 +615,7 @@ func TestGlyphWidth_KeepsZeroWidthText(t *testing.T) {
 // TestGroupPageBlocks_ZeroWidthGlyphsStillProduceText is the same fix one level
 // up: a page whose glyphs all report zero width still yields blocks.
 func TestGroupPageBlocks_ZeroWidthGlyphsStillProduceText(t *testing.T) {
-	var chars []pdf.Text
+	chars := make([]pdf.Text, 0, 21)
 	for i, r := range "Opening paragraph ten" {
 		chars = append(chars, pdf.Text{S: string(r), X: 10 + float64(i)*5, Y: 100, W: 0, FontSize: 10})
 	}
@@ -640,10 +639,10 @@ func TestDetectColumnLayout_ScalesWithTypeSize(t *testing.T) {
 		gutter := 1.6 * size
 		left := 60.0
 		right := left + colW + gutter
-		var chars []pdf.Text
-		for row := 0; row < 24; row++ {
+		chars := make([]pdf.Text, 0, 24*24*2)
+		for row := range 24 {
 			y := 700 - float64(row)*size*1.2
-			for i := 0; i < 24; i++ {
+			for i := range 24 {
 				chars = append(chars,
 					pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
 					pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
@@ -712,12 +711,12 @@ func TestSplitChainAtGutter_RightColumnStartsPastTheBand(t *testing.T) {
 		"the right column starting past the band is still a gutter, not a word space")
 }
 
-// TestReorderByColumn_AssignsByBandNotCentre pins how a line is tagged: by the
-// band, not by its centre. A line that starts inside the band (a reference
+// TestReorderByColumn_AssignsByBandNotCenter pins how a line is tagged: by the
+// band, not by its center. A line that starts inside the band (a reference
 // list's "[15]", a two-column table row) used to be tagged full-width, which
 // cut the reading order in two — BetterSubgraphs_2023 p9 came out with its left
 // column in 13-line fragments and its right column interleaved.
-func TestReorderByColumn_AssignsByBandNotCentre(t *testing.T) {
+func TestReorderByColumn_AssignsByBandNotCenter(t *testing.T) {
 	lay := columnLayout{
 		twoColumn: true,
 		gutterLo:  296, gutterHi: 314, bodySize: 10,
@@ -754,9 +753,9 @@ func TestDetectColumnLayout_ShortPageIsStillTwoColumns(t *testing.T) {
 	right := left + colW + gutter
 	for _, rows := range []int{6, 8, 9, 10} {
 		var chars []pdf.Text
-		for row := 0; row < rows; row++ {
+		for row := range rows {
 			y := 700 - float64(row)*size*1.2
-			for i := 0; i < 24; i++ {
+			for i := range 24 {
 				chars = append(chars,
 					pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
 					pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
@@ -770,12 +769,15 @@ func TestDetectColumnLayout_ShortPageIsStillTwoColumns(t *testing.T) {
 	}
 }
 
-// TestDetectColumnLayout_GutterBandStaysInsideTheClusters pins the clamping: the
-// band the projection measures must sit inside the gap the line clusters proved.
-// An unclamped band can start inside the left column's text
+// TestDetectColumnLayout_GutterBandStaysInsideTheClusters pins where the band
+// the projection measures has to sit: inside the gap the line clusters left,
+// not inside either column's text. A band that starts inside the left column
 // (ResilientClassIncremental p7 measured a band starting at 272.4 when the
-// clusters left the gap at 301.0), which then tags the left column's own lines
-// as full-width and breaks the reading order.
+// clusters left the gap at 301.0) tags the left column's own lines as
+// full-width and breaks the reading order.
+//
+// The fixture includes one wide table row crossing the gutter, which is what
+// makes the projection's band narrower than the cluster gap in the first place.
 func TestDetectColumnLayout_GutterBandStaysInsideTheClusters(t *testing.T) {
 	const size = 10.0
 	// Two columns with a 1.6em gutter, and one wide table row crossing it.
@@ -783,22 +785,79 @@ func TestDetectColumnLayout_GutterBandStaysInsideTheClusters(t *testing.T) {
 	const gutter = 1.6 * size
 	const left = 60.0
 	right := left + colW + gutter
-	var chars []pdf.Text
-	for row := 0; row < 20; row++ {
+	chars := make([]pdf.Text, 0, 20*24*2+45)
+	for row := range 20 {
 		y := 700 - float64(row)*size*1.2
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			chars = append(chars,
 				pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
 				pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
 			)
 		}
 	}
+	// One full-width caption row crossing the gutter (what makes the
+	// projection's band narrower than the cluster gap).
+	chars = append(chars, textRun("a figure caption running across the whole page width here", left, 500, size)...)
 	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
 	require.True(t, lay.twoColumn)
 	require.GreaterOrEqual(t, lay.gutterLo, left+colW-size,
 		"the band must not start inside the left column's text")
 	require.LessOrEqual(t, lay.gutterHi, right+size,
 		"the band must not end inside the right column's text")
+}
+
+// TestDetectColumnLayout_TablePageIsNotTwoColumns pins the false positive the
+// "band stays near the middle" guard exists for.
+//
+// A single-column page with a two-column table has two clusters of lines (the
+// cells), so the cluster path says "two columns" — but the band it measures is
+// the gap between the table's columns, which sits off to one side of the text
+// block. Treating it as a gutter splits every wrapped cell in two and reorders
+// the page: the table is read as "all left cells, then all right cells", with
+// the rows' y jumping back up between the two halves.
+func TestDetectColumnLayout_TablePageIsNotTwoColumns(t *testing.T) {
+	const size = 10.0
+	chars := make([]pdf.Text, 0, 3*50+5*3*2*9)
+	y := 700.0
+	// Three full-width body lines.
+	for range 3 {
+		chars = append(chars, textRun("a full width body line of text spanning the whole page", 60, y, size)...)
+		y -= size * 1.2
+	}
+	// A five-row, two-column table whose cells wrap onto three lines each. The
+	// table sits in the left two thirds of the page, so its column gap is not
+	// the page's middle.
+	for range 5 {
+		for range 3 {
+			chars = append(chars, textRun("cell text", 100, y, size)...)
+			chars = append(chars, textRun("other cell", 190, y, size)...)
+			y -= size * 1.2
+		}
+		y -= 4
+	}
+	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+	require.False(t, lay.twoColumn,
+		"a table's column gap is not the page's gutter: the page must stay one column")
+}
+
+// TestSplitChainAtGutter_KeepsStretchedHeadingSpace pins the other half of the
+// width rule: a full-width heading whose word space happens to land inside the
+// band must stay one line. The space is a word space however wide it is set,
+// so it covers only part of the band; cutting there turned one heading into two
+// half sentences and pushed its right half after the left column.
+func TestSplitChainAtGutter_KeepsStretchedHeadingSpace(t *testing.T) {
+	lay := columnLayout{twoColumn: true, gutterLo: 290, gutterHi: 313, bodySize: 10}
+	// A heading at 10pt whose stretched space lands inside the band: the first
+	// half ends at 296 (inside the band's left edge) and the second starts at
+	// 310 — a 14pt gap, two thirds of the 23pt band. A column break leaves the
+	// whole band blank, so this is not one.
+	// textRun lays glyphs 5pt apart, so a 10-glyph run starting at 246 ends at 296.
+	left := textRun("A Study of", 246, 740, 10)
+	right := textRun("Gutter Splits", 310, 740, 10)
+	chain := append(append([]pdf.Text{}, left...), right...)
+	parts := splitChainAtGutter(chain, lay)
+	require.Len(t, parts, 1,
+		"a stretched word space inside a heading is not a column break")
 }
 
 // TestAppendToLine_KeepsSpaceGlyphs pins the space fix. A file whose glyphs all
@@ -826,7 +885,7 @@ func TestAppendToLine_KeepsSpaceGlyphs(t *testing.T) {
 // up: a page whose glyphs all report zero width must still have spaces between
 // its words.
 func TestGroupPageBlocks_ZeroWidthGlyphsKeepWordBreaks(t *testing.T) {
-	var chars []pdf.Text
+	chars := make([]pdf.Text, 0, 18)
 	for i, r := range "one two three four" {
 		chars = append(chars, pdf.Text{
 			S: string(r), X: 10 + float64(i)*5, Y: 100, W: 0, FontSize: 10,
@@ -841,9 +900,9 @@ func TestGroupPageBlocks_ZeroWidthGlyphsKeepWordBreaks(t *testing.T) {
 // twoColumnPageChars builds a two-column page as a character stream, with the
 // proportions of a real paper: two 239pt columns and a 17pt gutter.
 func twoColumnPageChars(rows int) []pdf.Text {
-	var chars []pdf.Text
 	body := " a full column of body text that fills it"
-	for row := 0; row < rows; row++ {
+	chars := make([]pdf.Text, 0, rows*2*(len(body)+7))
+	for row := range rows {
 		y := 700 - float64(row)*12
 		chars = append(chars, textRun("left"+colTag(row)+body, 58, y, 10)...)
 		chars = append(chars, textRun("right"+colTag(row)+body, 314, y, 10)...)
@@ -853,7 +912,7 @@ func twoColumnPageChars(rows int) []pdf.Text {
 
 // textRun lays one string out as a run of glyphs, 5pt per glyph.
 func textRun(s string, x, y, size float64) []pdf.Text {
-	var out []pdf.Text
+	out := make([]pdf.Text, 0, len(s))
 	for i, r := range s {
 		out = append(out, pdf.Text{
 			S: string(r), X: x + float64(i)*5, Y: y, W: 5, FontSize: size,

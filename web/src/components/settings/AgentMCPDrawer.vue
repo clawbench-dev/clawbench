@@ -21,6 +21,7 @@
         v-model="filter"
         :chips="chips"
         :visible-count="selectableServers.length"
+        :saving="saving"
         @select="setVisible"
       >
         <template #search>
@@ -99,6 +100,7 @@ import { AlertCircle, Plug } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
 import CapabilityFilterBar, { type CapFilterChip } from './CapabilityFilterBar.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
+import { useAgents } from '@/composables/useAgents'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useHostApps } from '@/composables/useHostApps'
 import {
@@ -215,6 +217,11 @@ async function save(payload: McpChecklistPayload) {
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     appLog.w('AgentMCPDrawer', 'save failed', error.value)
+    // The checkbox has already flipped in the DOM (the browser owns its
+    // checked state once clicked). Re-read the agent so the row goes back to
+    // what the server actually stores instead of showing a tick that did not
+    // save.
+    await useAgents().loadAgents(true)
   } finally {
     saving.value = false
   }
@@ -224,8 +231,9 @@ async function save(payload: McpChecklistPayload) {
  * 把「我要改哪个服务」换算成新的两份名单。
  *
  * 规则跟后端 ServerPicked 一致：显式勾上 → picked；显式取消 → unpicked；
- * 两边都没写 → 按默认表（全部勾上）。所以取消一个服务 = 放进 unpicked；
- * 勾回来 = 从 unpicked 拿掉（不用进 picked）。
+ * 两边都没写 → 按默认表。所以取消一个服务 = 放进 unpicked 并移出 picked；
+ * 勾回来 = 放进 picked 并移出 unpicked（显式勾上要留在 picked 里，否则以后
+ * 按默认表判定的扫描来源服务会被重新判成不勾）。
  */
 function buildChecklist(mutate: (on: (name: string) => boolean, set: (name: string, on: boolean) => void) => void) {
   const picked = new Set(props.agent?.mcpServers?.picked ?? [])
@@ -236,6 +244,13 @@ function buildChecklist(mutate: (on: (name: string) => boolean, set: (name: stri
     for (const s of servers.value) {
       if (isMcpServerEnabled(props.agent, s.name)) picked.add(s.name)
       else unpicked.add(s.name)
+    }
+    // names 里可能留着已经不在候选列表里的服务（被删过、或属于看不到的应用）。
+    // 它们不在上面那一轮里，保存时不能静默丢掉——后端的换算会保留它们。
+    for (const n of props.agent?.mcpServers?.names ?? []) {
+      if (picked.has(n) || unpicked.has(n)) continue
+      if (isMcpServerEnabled(props.agent, n)) picked.add(n)
+      else unpicked.add(n)
     }
   }
   const on = (name: string) => isMcpServerEnabled(props.agent, name)

@@ -25,6 +25,7 @@
         v-model="filter"
         :chips="chips"
         :visible-count="selectableOthers.length"
+        :saving="saving"
         @select="setVisible"
       >
         <template #search>

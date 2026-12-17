@@ -420,6 +420,9 @@ type Agent struct {
 // SkillAllowSet returns the canonical names this agent explicitly ticked, as a
 // set for the injection filter. Nil means nothing was ticked.
 func (a *Agent) SkillAllowSet() map[string]bool {
+	if a == nil {
+		return nil
+	}
 	return canonicalSkillSet(a.SkillAllow)
 }
 

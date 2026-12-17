@@ -94,6 +94,9 @@
                 <span v-if="item.running" class="share-badge share-badge--live">
                   {{ t('shareCenter.meetingRunning') }}
                 </span>
+                <span v-if="isExpired(item)" class="share-badge share-badge--danger" data-badge="expired">
+                  {{ t('shareCenter.expired') }}
+                </span>
                 <span v-if="item.hasPassword" class="share-badge share-badge--muted" data-badge="password">
                   <Lock :size="10" />
                   {{ t('shareCenter.hasPassword') }}
@@ -110,6 +113,7 @@
                   {{ t('shareCenter.meetingPrivate') }}
                 </span>
               </span>
+              <!-- 第二层：类型 · 路径/消息数 · 分享于 -->
               <span class="share-row-meta">
                 <span class="share-row-kind">{{ t(kindLabelKey(item)) }}</span>
                 <template v-if="item.detail">
@@ -120,18 +124,21 @@
                   <span class="share-row-sep">·</span>
                   <span>{{ t('shareCenter.sharedAt', { time: relative(item.createdAt) }) }}</span>
                 </template>
-                <template v-if="item.expiresAt">
-                  <span class="share-row-sep">·</span>
-                  <span>{{ t('shareCenter.expiresAt', { time: formatDateTime(item.expiresAt) }) }}</span>
-                </template>
-                <template v-if="item.viewCount > 0">
-                  <span class="share-row-sep">·</span>
-                  <span>{{ t('shareCenter.viewCount', { count: item.viewCount }) }}</span>
-                </template>
-                <template v-if="item.lastViewedAt">
-                  <span class="share-row-sep">·</span>
-                  <span>{{ t('shareCenter.lastViewed', { time: formatDateTime(item.lastViewedAt) }) }}</span>
-                </template>
+              </span>
+              <!-- 第三层：有效期 / 访问次数 / 最近访问。窄屏自动折行，不再挤成一条。 -->
+              <span class="share-row-facts" data-role="share-facts">
+                <span class="share-fact" :class="expiryClass(item)">
+                  <span class="share-fact__label">{{ t('shareCenter.factExpiry') }}</span>
+                  <span class="share-fact__value">{{ expiryText(item) }}</span>
+                </span>
+                <span class="share-fact">
+                  <span class="share-fact__label">{{ t('shareCenter.factViews') }}</span>
+                  <span class="share-fact__value">{{ t('shareCenter.viewCount', { count: item.viewCount }) }}</span>
+                </span>
+                <span v-if="item.lastViewedAt" class="share-fact">
+                  <span class="share-fact__label">{{ t('shareCenter.factLastViewed') }}</span>
+                  <span class="share-fact__value">{{ formatDateTime(item.lastViewedAt) }}</span>
+                </span>
               </span>
             </span>
             <ChevronDown :size="15" class="share-row-chevron" />
@@ -148,39 +155,19 @@
               {{ item.shareEnabled ? t('shareCenter.meetingSharedHint') : t('shareCenter.meetingPrivateHint') }}
             </p>
 
-            <div class="share-row-security" data-role="share-security">
-              <div class="share-row-section-title">{{ t('shareCenter.securityTitle') }}</div>
-              <ShareSecurityFields
-                v-model:password="editPassword"
-                v-model:ttl-days="editTtlDays"
-                v-model:clear-password="editClearPassword"
-                mode="edit"
-                :has-password="item.hasPassword"
-              />
-              <div class="share-row-security-foot">
-                <button
-                  class="fbtn"
-                  type="button"
-                  data-action="save-settings"
-                  :disabled="savingSettings"
-                  @click="saveSettings(item)"
-                >
-                  {{ savingSettings ? t('common.loading') : t('shareCenter.saveSettings') }}
-                </button>
-              </div>
-            </div>
-
             <div class="share-row-views" data-role="share-views">
               <div class="share-row-views-head">
                 <span class="share-row-section-title">{{ t('shareCenter.viewsTitle') }}</span>
                 <button
-                  class="fbtn"
+                  class="icon-btn"
                   type="button"
                   data-action="refresh-views"
                   :disabled="viewsLoading"
+                  :title="t('shareCenter.refreshViews')"
+                  :aria-label="t('shareCenter.refreshViews')"
                   @click="loadViews(item)"
                 >
-                  {{ viewsLoading ? t('common.loading') : t('shareCenter.refreshViews') }}
+                  <RefreshCw :size="13" />
                 </button>
               </div>
               <div v-if="viewsError" class="share-row-views-error">{{ viewsError }}</div>
@@ -199,8 +186,10 @@
             <!-- No standalone "copy" button: the address field above already
                  carries one, and a second one two lines below it was the same
                  action twice. The share button degrades to copying on hosts
-                 without a sheet, which is where the remaining copy lives. -->
-            <ActionBar class="share-actions" mode="menu" size="bar" v-tip>
+                 without a sheet, which is where the remaining copy lives.
+                 普通行而不是 ActionBar：ActionBar 的 bar 模式把每个按钮钉成
+                 24px 方块（.ab--bar 规则），带文字的按钮会被压扁重叠。 -->
+            <div class="share-actions" role="toolbar">
               <!-- Open the THING, not the link: the file/folder in the viewer,
                    the conversation in chat, the meeting record in its panel.
                    Hidden for a row whose source is gone — the link still works
@@ -208,7 +197,7 @@
                    nothing left to land on. -->
               <button
                 v-if="canOpenSource(item)"
-                class="fbtn"
+                class="icon-btn"
                 type="button"
                 data-action="open-source"
                 :title="t(sourceLabelKey(item))"
@@ -229,6 +218,18 @@
                 @click="openLink"
               >
                 <ExternalLink :size="14" />
+                {{ t('shareCenter.openPageShort') }}
+              </button>
+              <button
+                class="fbtn"
+                type="button"
+                data-action="share-settings"
+                :title="t('shareCenter.securityTitle')"
+                :aria-label="t('shareCenter.securityTitle')"
+                @click="openSecurity(item)"
+              >
+                <Lock :size="14" />
+                {{ t('shareCenter.securityTitle') }}
               </button>
               <!-- The page link and the file itself are two different URLs, and
                    "I want to download it directly" is a different intent from
@@ -241,18 +242,24 @@
                    openable — the switch governs the bytes, not the preview. -->
               <button
                 v-if="item.kind === 'file' && !item.sourceGone && allowDownload && !item.hasPassword"
-                class="fbtn"
+                class="icon-btn"
                 type="button"
                 data-action="copy-direct"
                 :title="t('shareCenter.copyDirectLink')"
+                :aria-label="t('shareCenter.copyDirectLink')"
                 @click="copyDirectLink(item)"
               >
                 <Download :size="14" />
               </button>
+              <!-- 只有真有系统分享面板的宿主（安卓/鸿蒙/手机浏览器）才给这个按钮。
+                   桌面和普通浏览器没有面板，点它等于复制链接 —— 地址栏右边已经有一个
+                   复制按钮，再来一个就是同一个动作两遍。 -->
               <button
-                class="fbtn"
+                v-if="canShare"
+                class="icon-btn"
                 type="button"
-                :title="canShare ? t('shareCenter.shareTo') : t('shareCenter.copyInstead')"
+                :title="t('shareCenter.shareTo')"
+                :aria-label="t('shareCenter.shareTo')"
                 data-action="share-to"
                 @click="shareTo(item)"
               >
@@ -267,6 +274,7 @@
                 @click="sendByMail(item)"
               >
                 <Mail :size="14" />
+                {{ t('shareCenter.mail') }}
               </button>
               <!-- Meetings have no "revoke": the link IS the record. Unpublishing
                    is the closest thing, and it only affects the post-meeting
@@ -280,12 +288,57 @@
                 @click="revokeOne(item)"
               >
                 <Trash2 :size="14" />
+                {{ t('shareCenter.revoke') }}
               </button>
-            </ActionBar>
+            </div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- 访问设置弹框：密码与过期天数不再常驻展开面板，点「访问设置」才弹出来。
+         打开时把当前状态放在顶部一行，改完保存即可。 -->
+    <ModalDialog
+      :open="securityOpen"
+      :title="t('shareCenter.securityTitle')"
+      :z-index="2500"
+      @close="closeSecurity"
+    >
+      <div class="share-security-dialog">
+        <div class="share-security-dialog__sub">{{ securityItem?.name || '' }}</div>
+        <div class="share-security-dialog__state" data-role="security-state">
+          <span>
+            <span class="share-state-dot" :class="{ 'is-off': !securityItem?.hasPassword }">●</span>
+            {{ securityItem?.hasPassword ? t('shareSecurity.statusPasswordSet') : t('shareSecurity.passwordUnset') }}
+          </span>
+          <span>
+            <span class="share-state-dot" :class="{ 'is-off': !securityItem?.expiresAt }">●</span>
+            {{ securityItem?.expiresAt ? t('shareSecurity.statusExpires', { time: formatDateTime(securityItem.expiresAt) }) : t('shareSecurity.statusNever') }}
+          </span>
+        </div>
+        <ShareSecurityFields
+          v-model:password="editPassword"
+          v-model:ttl-days="editTtlDays"
+          v-model:clear-password="editClearPassword"
+          mode="edit"
+          :has-password="securityItem?.hasPassword"
+        />
+      </div>
+      <template #footer>
+        <button class="fbtn" type="button" data-action="cancel-settings" @click="closeSecurity">
+          {{ t('common.cancel') }}
+        </button>
+        <button
+          class="fbtn fbtn-primary"
+          type="button"
+          data-action="save-settings"
+          :disabled="savingSettings"
+          @click="saveSettings"
+        >
+          {{ savingSettings ? t('common.loading') : t('common.confirm') }}
+        </button>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
@@ -303,15 +356,19 @@ import {
   Lock,
   Mail,
   MessageSquareShare,
+  RefreshCw,
   Share2,
   Trash2,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
 import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
+// 动作条用的是共享的 .fbtn 药丸按钮：样式表要自己导入，不能指望祖先组件恰好导入过。
+import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { useShareCenter, type ShareItem } from '@/composables/useShareCenter'
@@ -397,7 +454,9 @@ const openKey = ref('')
 const links = ref<ShareLink[]>([])
 let linksGen = 0
 
-// Per-open-row security editor + visit log state.
+// 访问设置弹框：密码/过期天数不再常驻展开面板，点「访问设置」才打开。
+const securityOpen = ref(false)
+const securityItem = ref<ShareItem | null>(null)
 const editPassword = ref('')
 const editTtlDays = ref('')
 const editClearPassword = ref(false)
@@ -416,6 +475,48 @@ function formatDateTime(iso: string): string {
 
 function apiKind(item: ShareItem): string {
   return item.kind === 'dir' ? 'file' : item.kind
+}
+
+/** 链接是否已过期（会议未发布时 expiresAt 为空，不算过期）。 */
+function isExpired(item: ShareItem): boolean {
+  if (!item.expiresAt) return false
+  const at = Date.parse(item.expiresAt)
+  return !Number.isNaN(at) && at <= Date.now()
+}
+
+/** 有效期的展示文案：永久 / 已过期 / 到期时间（剩 N 天）。 */
+function expiryText(item: ShareItem): string {
+  if (!item.expiresAt) return t('shareCenter.neverExpires')
+  const at = Date.parse(item.expiresAt)
+  if (Number.isNaN(at)) return formatDateTime(item.expiresAt)
+  if (at <= Date.now()) {
+    return t('shareCenter.expiredAt', { time: formatDateTime(item.expiresAt) })
+  }
+  const days = Math.max(1, Math.ceil((at - Date.now()) / 86400000))
+  return t('shareCenter.expiresIn', { time: formatDateTime(item.expiresAt), days })
+}
+
+function expiryClass(item: ShareItem): Record<string, boolean> {
+  if (!item.expiresAt) return {}
+  return isExpired(item) ? { 'share-fact--danger': true } : {}
+}
+
+/** 打开某一行的访问设置弹框（先清掉上一次的输入）。 */
+function openSecurity(item: ShareItem): void {
+  securityItem.value = item
+  editPassword.value = ''
+  editTtlDays.value = ''
+  editClearPassword.value = false
+  securityOpen.value = true
+}
+
+function closeSecurity(): void {
+  if (savingSettings.value) return
+  securityOpen.value = false
+  securityItem.value = null
+  editPassword.value = ''
+  editTtlDays.value = ''
+  editClearPassword.value = false
 }
 
 function resetRowEditor(): void {
@@ -563,7 +664,9 @@ async function loadViews(item: ShareItem): Promise<void> {
   }
 }
 
-async function saveSettings(item: ShareItem): Promise<void> {
+async function saveSettings(): Promise<void> {
+  const item = securityItem.value
+  if (!item) return
   const ttlRaw = editTtlDays.value.trim()
   if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
     toast.show(t('shareSecurity.ttlInvalid'), { icon: 'warning', type: 'error', duration: 2500 })
@@ -592,7 +695,9 @@ async function saveSettings(item: ShareItem): Promise<void> {
       const err = await resp.json().catch(() => ({}))
       throw new Error(err.error || resp.statusText)
     }
-    resetRowEditor()
+    // 先解锁再关弹框：closeSecurity 在保存中会拒绝关闭（防误触丢输入）。
+    savingSettings.value = false
+    closeSecurity()
     toast.show(t('shareCenter.settingsSaved'), { icon: 'link', type: 'success', duration: 2000 })
     await reload()
   } catch (e) {
@@ -1006,6 +1111,11 @@ watch(
   color: var(--text-muted);
 }
 
+.share-badge--danger {
+  background: color-mix(in srgb, var(--color-red) 14%, transparent);
+  color: var(--color-red);
+}
+
 .share-row-meta {
   display: flex;
   align-items: center;
@@ -1013,6 +1123,37 @@ watch(
   min-width: 0;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+
+/* 第三层：有效期 / 访问次数 / 最近访问。
+   桌面一行放得下，窄屏自动折行 —— 它们之前和「分享于…」挤在同一条里，
+   手机上要么被截断要么挤成一团。 */
+.share-row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.share-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.share-fact__label {
+  color: var(--text-muted);
+}
+
+.share-fact__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.share-fact--danger .share-fact__value {
+  color: var(--color-red);
 }
 
 .share-row-kind {
@@ -1062,13 +1203,16 @@ watch(
 }
 
 .share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   width: 100%;
 }
 
 /* The shared .fbtn pill, sized for an inline action row rather than a footer.
    Height is NOT restated: it is the shared control height (24dp), and a local
    copy would silently keep the old size after the next density change. */
-.share-actions :deep(.fbtn) {
+.share-actions .fbtn {
   font-size: var(--font-size-sm);
 }
 
@@ -1078,15 +1222,41 @@ watch(
   gap: 2px;
 }
 
-.share-row-security,
+/* 图标式小按钮：只有一个动作、不需要文字（复制、刷新、打开来源、直链、分享到其他应用）。
+   与文字按钮区分：文字按钮是 .fbtn，两者高度一致，混排在同一行不会跳。 */
+.icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.icon-btn:hover:not(:disabled) {
+  border-color: var(--accent-color);
+  color: var(--text-primary);
+}
+
+.icon-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
 .share-row-views {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
   border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   border-radius: var(--radius-md);
-  background: var(--bg-secondary);
+  background: var(--bg-tertiary);
 }
 
 .share-row-section-title {
@@ -1095,9 +1265,39 @@ watch(
   color: var(--text-secondary);
 }
 
-.share-row-security-foot {
+/* ── 访问设置弹框（密码与过期天数不再常驻展开面板） ── */
+.share-security-dialog {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
+}
+
+.share-security-dialog__sub {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-security-dialog__state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.share-state-dot {
+  color: var(--color-green);
+}
+
+.share-state-dot.is-off {
+  color: var(--text-hint);
 }
 
 .share-row-views-head {

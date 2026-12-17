@@ -51,8 +51,9 @@ const (
 	// SourceOtherNative is another agent's native skill directory.
 	SourceOtherNative SourceKind = 5
 	// SourceApp is a skill shipped inside an installed app
-	// ({DataDir}/apps/<id>/skills). It ranks last: a skill the user wrote or
-	// configured themselves must win over one that arrived with an app.
+	// ({DataDir}/apps/<id>/skills). It ranks below everything the user added
+	// (a skill the user wrote or configured themselves must win over one that
+	// arrived with an app); only SourceShipped sits below it.
 	SourceApp SourceKind = 6
 	// SourceShipped is a skill that ships WITH ClawBench itself
 	// ({DataDir}/shipped-skills/<version>/, extracted from the binary on

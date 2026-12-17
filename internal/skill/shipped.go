@@ -151,8 +151,3 @@ func pruneShippedVersions(parent, keep string) {
 		}
 	}
 }
-
-// ShippedSkillsRootForTest exposes the parent directory name for tests.
-func ShippedSkillsRootForTest(dataDir string) string {
-	return filepath.Join(dataDir, shippedBaseDir)
-}

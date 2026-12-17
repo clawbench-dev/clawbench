@@ -555,7 +555,9 @@ func stampsEqual(a, b map[string]dirStamp) bool {
 //   - when several entries share a name, the highest-priority one wins
 //   - the agent's OWN native skills are never injected (the agent already has
 //     them); they still shadow same-named entries from lower-priority sources
-//   - a skill is injected when the agent's checklist has it on (SkillPicked);
+//   - a skill is injected when the agent's checklist has it on (SkillPicked,
+//     which reads the agent's two explicit lists and falls back to the source
+//     default table);
 //     this applies to EVERY source, project-scoped entries included
 //
 // Returns nil when nothing applies.

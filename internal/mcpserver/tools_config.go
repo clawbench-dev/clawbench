@@ -369,7 +369,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(buildAgentMCPPolicyResult(agent, serverNames(all), appProvidedServerNames(ctx, gw)))
+		res, err := textResult(buildAgentMCPPolicyResult(agent, serverNames(all), appServerNamesForAgent(ctx, gw, agent.SourceApp)))
 		return res, nil, err
 	})
 
@@ -431,7 +431,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		if patchErr := gw.Patch(ctx, "/api/agents", body, &resp); patchErr != nil {
 			return nil, nil, patchErr
 		}
-		res, err := textResult(buildAgentMCPPolicyResult(resp, names, appProvidedServerNames(ctx, gw)))
+		res, err := textResult(buildAgentMCPPolicyResult(resp, names, appServerNamesForAgent(ctx, gw, resp.SourceApp)))
 		return res, nil, err
 	})
 }
@@ -453,6 +453,47 @@ func appProvidedServerNames(ctx context.Context, gw *Gateway) []string {
 	}
 	var out []string
 	for _, a := range resp.Apps {
+		for _, m := range a.MCP {
+			if m.Name != "" {
+				out = append(out, m.Name)
+			}
+		}
+	}
+	return out
+}
+
+// appServerNamesForAgent 取一个智能体能拿到的应用自带 MCP 服务名。
+//
+// 归属规则与主进程一致（appagents 的 appAgentServers）：
+//   - 应用自带的智能体只拿自己应用的服务；
+//   - 声明了 agents 的应用，它的服务不给普通智能体；
+//   - 没声明 agents 的老应用，服务对所有智能体可用。
+//
+// sourceApp 为空表示普通智能体。
+func appServerNamesForAgent(ctx context.Context, gw *Gateway, sourceApp string) []string {
+	var resp struct {
+		Apps []struct {
+			ID  string `json:"id"`
+			MCP []struct {
+				Name string `json:"name"`
+			} `json:"mcp"`
+			Agents []struct {
+				ID string `json:"id"`
+			} `json:"agents"`
+		} `json:"apps"`
+	}
+	if err := gw.Get(ctx, "/api/apps", &resp); err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range resp.Apps {
+		if sourceApp != "" {
+			if a.ID != sourceApp {
+				continue
+			}
+		} else if len(a.Agents) > 0 {
+			continue
+		}
 		for _, m := range a.MCP {
 			if m.Name != "" {
 				out = append(out, m.Name)
@@ -506,6 +547,10 @@ func cleanNameList(in []string) []string {
 }
 
 // buildAgentMCPPolicyResult 组装返回值，顺带把清单展开成实际可用的服务名。
+//
+// appNames 是该智能体能拿到的应用自带服务名（只算它自己的应用或没声明
+// agents 的老应用，与主进程的归属规则一致）。它们跟全局服务一样是「主动加
+// 的」，默认勾上，只有出现在 unpicked 里才排除。
 func buildAgentMCPPolicyResult(agent agentRecord, globalNames, appNames []string) agentMCPPolicyResult {
 	// agent.MCPServers 是主进程的原样 JSON：老格式（mode / names /
 	// builtinDisabled）要先按同一套规则换算成清单，否则老行的 allowed_servers
@@ -520,6 +565,7 @@ func buildAgentMCPPolicyResult(agent agentRecord, globalNames, appNames []string
 		support = "unsupported"
 	}
 	allowed := resolveAllowedServers(policy, globalNames)
+	allowed = append(allowed, resolveAllowedServers(policy, appNames)...)
 	// 内置服务：按勾选状态（没被取消就在可用列表里）。
 	if support == "supported" && !containsName(policy.Unpicked, BuiltinServerName) {
 		allowed = append(allowed, BuiltinServerName)
