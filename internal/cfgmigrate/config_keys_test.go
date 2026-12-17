@@ -84,7 +84,10 @@ func readConfigKeysSnapshot(t *testing.T) (version int, keys []string, ok bool) 
 	if err != nil {
 		t.Fatalf("read %s: %v", configKeysSnapshotPath, err)
 	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	// 去掉每行末尾的 \r：Windows 的 git 检出把 LF 换成 CRLF，按 \n 切完每行还
+	// 挂着 \r，键名比对就会全部不匹配（报「新增的键」是整份 config 的字段）。
+	body := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
 	if len(lines) == 0 || !strings.HasPrefix(lines[0], "config_version:") {
 		t.Fatalf("%s must start with `config_version: N`, got %q", configKeysSnapshotPath, lines[0])
 	}
