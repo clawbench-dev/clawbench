@@ -1371,12 +1371,17 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		// "this machine cannot run the CLI" from a transient disconnect. Without
 		// it the operator sees "peer disconnected before response" and has to
 		// reproduce the spawn by hand to learn why.
-		// Close the read end so the drain goroutine cannot stay parked on a
-		// writer a descendant inherited, then wait briefly for it to copy the
-		// bytes the child wrote just before exiting. The ring is mutex-guarded,
-		// so this never races with the drain goroutine.
-		_ = stderrCapture.Close()
-		stderrCapture.WaitDrained(200 * time.Millisecond)
+		//
+		// Wait for the drain FIRST, and only close the read end if it is still
+		// parked: the bytes the child wrote just before exiting are still in the
+		// pipe, and closing it first throws them away (the drain then reads EOF
+		// with an empty ring, so the quoted tail is empty — measured on a loaded
+		// macOS runner). A descendant that inherited the write end keeps the
+		// drain parked, which is what the close below is for.
+		if !stderrCapture.WaitDrained(stderrDrainGrace) {
+			_ = stderrCapture.Close()
+			stderrCapture.WaitDrained(stderrDrainAfterClose)
+		}
 		stderrTail := stderrTailOf(cmd)
 		if stderrTail != "" {
 			err = fmt.Errorf("%w (agent stderr: %s)", err, stderrTail)

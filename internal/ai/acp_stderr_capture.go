@@ -129,6 +129,19 @@ func (b *stderrTailBuffer) Drain(r io.Reader) {
 // byte more makes that distinction exact.
 const stderrBufferLimit = stderrTailLimit + 1
 
+// How long a failed spawn waits for the stderr drain to reach EOF before it
+// gives up and closes the read end.
+//
+// The wait has to come first: the child's last line is still in the pipe right
+// after Process.Kill, and closing the read end throws those bytes away (the
+// drain then sees EOF with an empty ring and the quoted tail is empty — measured
+// on a loaded macOS runner). stderrDrainAfterClose bounds the follow-up wait for
+// the case a descendant inherited the write end and kept the drain parked.
+const (
+	stderrDrainGrace      = 200 * time.Millisecond
+	stderrDrainAfterClose = 100 * time.Millisecond
+)
+
 // tail returns the trimmed newest stderrTailLimit bytes, prefixed with "..."
 // when content older than that was dropped.
 func (b *stderrTailBuffer) tail() string {
