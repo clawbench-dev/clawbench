@@ -18,6 +18,7 @@ vi.mock('@/components/common/BottomSheet.vue', () => ({
     setup(props, { slots, emit }) {
       return () =>
         h('div', { class: 'modal-stub', 'data-open': String(!!props.open) }, [
+          h('div', { class: 'stub-header' }, typeof slots.header === 'function' ? slots.header() : null),
           typeof slots.default === 'function' ? slots.default() : null,
           typeof slots.footer === 'function' ? slots.footer() : null,
           h('button', { class: 'stub-close', onClick: () => emit('close') }),
@@ -218,6 +219,20 @@ describe('McpToolsDialog', () => {
 
     // 只有 search_sessions 是 readOnly && 非危险
     expect(wrapper.text()).toContain('1 tools selected')
+  })
+
+  it('标题走共享 header 插槽：图标 + .bs-header-title，而不是裸 title prop', async () => {
+    // 只传 :title 时 BottomSheet 渲染的是 .bs-title —— 那个类的字号/字重只在
+    // 宽屏居中卡片里有规则，窄屏底部抽屉里它就是一段裸文本，跟别的抽屉头不一样。
+    // 全站统一的抽屉头是「图标方块 + .bs-header-title」，这里钉住。
+    const wrapper = mountDialog()
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const header = wrapper.find('.stub-header')
+    expect(header.find('.bs-header-title').text()).toBe('ClawBench tools')
+    expect(header.find('.bs-header-icon').exists()).toBe(true)
   })
 
   it('useMcpTools：字段缺失按安全默认，缺 group 落「其他」', async () => {

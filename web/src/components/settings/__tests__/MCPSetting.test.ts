@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
@@ -40,6 +40,21 @@ const mockApps = {
 const mockReloadApps = vi.fn(async () => {})
 vi.mock('@/composables/useHostApps', () => ({
   useHostApps: () => ({ apps: mockApps, reload: mockReloadApps }),
+}))
+
+// 内置工具那一行只在后端报出工具数之后才出现；这里直接给一份统计，测试关注的是
+// 抽屉跟页签的绑定，不是这次 GET。
+const mockMcpTools = {
+  tools: { value: [] as Array<Record<string, unknown>> },
+  enabledCount: { value: 1 },
+  totalCount: { value: 0 },
+  loading: { value: false },
+  loadError: { value: '' },
+  load: vi.fn(async () => true),
+  save: vi.fn(async () => {}),
+}
+vi.mock('@/composables/useMcpTools', () => ({
+  useMcpTools: () => mockMcpTools,
 }))
 
 import MCPSetting from '@/components/settings/MCPSetting.vue'
@@ -85,6 +100,9 @@ const i18n = createI18n({
           mcpFromAppSummary: '由「{app}」提供',
           mcpSearchPlaceholder: '搜索服务名称…',
           mcpNoneMatch: '没有匹配「{query}」的服务。',
+          mcpBuiltIn: '内置',
+          mcpBuiltInSummary: '已启用 {enabled}/{total} 个工具',
+          mcpToolsConfigure: '配置工具',
         },
       },
     },
@@ -497,5 +515,64 @@ describe('MCPSetting test button', () => {
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       { name: 'beta', transport: 'stdio', command: 'node' },
     ])
+  })
+})
+
+// ── 工具抽屉跟随设置页签 ──────────────────────────────────────────────────
+//
+// BottomSheet 是 teleport 到 body 的，所以它不受页签 v-show 的隐藏影响：不绑
+// 页签的话，从设置里点开工具抽屉再切到聊天，抽屉还浮在聊天页上。设置里其它
+// 抽屉（选择器、主题选择）都走 useTabDrawer('settings')，这里钉住同一个行为。
+describe('MCPSetting tools drawer tab binding', () => {
+  /** 模拟用户切到某个页签：窄屏只动 currentTab，宽屏还要动左栏页签。 */
+  async function goToTab(tab: string) {
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    const { switchLeftTab } = await import('@/composables/useWideScreenLayout')
+    onTabSwitch(tab)
+    if (tab !== 'chat') switchLeftTab(tab)
+    await flushPromises()
+  }
+
+  function openToolsDrawer(wrapper: ReturnType<typeof mountSetting>) {
+    const btn = wrapper.find('.mcp-row--builtin').findAll('button')[0]
+    expect(btn, '内置行必须有配置工具按钮').toBeTruthy()
+    return btn.trigger('click')
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mockApps.value = []
+    // 内置行只在后端报出工具数之后才出现（其它用例不关心它，保持 0）。
+    mockMcpTools.totalCount.value = 3
+    // 这条行为是窄屏（单列）的：宽屏下切到聊天并不隐藏左栏，设置面板还在屏上，
+    // 抽屉本来就该留着。jsdom 的 innerWidth 会让 isWideScreen 为 true，所以显式压到窄屏。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    await goToTab('settings')
+  })
+
+  afterEach(async () => {
+    mockMcpTools.totalCount.value = 0
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(true)
+  })
+
+  it('切到聊天页签时抽屉关掉，不会浮在聊天页上', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+    await openToolsDrawer(wrapper)
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(true)
+
+    await goToTab('chat')
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(false)
+  })
+
+  it('切回设置页签时不自动弹回来（autoRestore: false）', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+    await openToolsDrawer(wrapper)
+    await goToTab('chat')
+    await goToTab('settings')
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(false)
   })
 })

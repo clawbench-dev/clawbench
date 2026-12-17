@@ -34,7 +34,7 @@
           <span class="mcp-name">ClawBench</span>
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
           <span class="mcp-transport">stdio</span>
-          <button class="fbtn" @click="toolsOpen = true">
+          <button class="fbtn" @click="toolsDrawer.open()">
             <ListChecks :size="14" />
             {{ t('settings.items.mcpToolsConfigure') }}
           </button>
@@ -170,8 +170,8 @@
     />
 
     <McpToolsDialog
-      :open="toolsOpen"
-      @close="toolsOpen = false"
+      :open="toolsDrawer.effectiveOpen.value"
+      @close="toolsDrawer.close()"
       @saved="onToolsSaved"
     />
   </div>
@@ -183,6 +183,7 @@ import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
@@ -395,8 +396,12 @@ const importError = ref('')
 /*
  * ClawBench 内置 MCP 服务：一行是否展示取决于后端是否就绪。拉失败（接口还没上）
  * 时整行不出现，也不打扰用户——这是内置能力，不是用户配置错误。
+ *
+ * 工具抽屉跟设置页签绑定（useTabDrawer）：BottomSheet 是 teleport 到 body 的，
+ * 不绑的话切到聊天页签它还浮在上面。autoRestore: false —— 切走就关掉，切回来
+ * 不自动弹出来，与设置页里其它选择器抽屉一致。
  */
-const toolsOpen = ref(false)
+const toolsDrawer = useTabDrawer('settings', { autoRestore: false })
 const { enabledCount, totalCount, load: loadTools } = useMcpTools()
 const builtinReady = ref(false)
 const builtinRatio = computed(() => {

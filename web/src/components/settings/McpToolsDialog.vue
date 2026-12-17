@@ -1,12 +1,19 @@
 <template>
   <BottomSheet
     :open="open"
-    :title="t('settings.items.mcpToolsTitle')"
     size="narrow"
     maximized
     auto
     @close="emit('close')"
   >
+    <!-- Header 走共享插槽：只传 :title 时外壳渲染的是 .bs-title，那一档样式
+         只在宽屏居中卡片里存在，窄屏底部抽屉会退化成没有字号/字重的裸文本，
+         跟其它抽屉的头不一样。图标 + .bs-header-title 才是全站统一的抽屉头。 -->
+    <template #header>
+      <ListChecks :size="16" class="bs-header-icon" />
+      <span class="bs-header-title">{{ t('settings.items.mcpToolsTitle') }}</span>
+    </template>
+
     <div class="mcp-tools">
       <p class="mcp-tools__intro">{{ t('settings.items.mcpToolsIntro') }}</p>
 
@@ -95,7 +102,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight } from 'lucide-vue-next'
+import { ChevronRight, ListChecks } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import { useMcpTools, type McpTool, type McpToolGroup } from '@/composables/useMcpTools'
 import '@/assets/modal-footer-btn.css'
