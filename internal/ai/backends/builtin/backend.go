@@ -496,7 +496,10 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// its own until its first round returns, and the local estimate read
 		// less than half the real prompt.
 		PriorContextTokens: req.PriorContextTokens,
-		Summarize:          summarizer(client, window),
+		// A user-issued "/compact": compact before the first model call, even
+		// when the size gate would say the conversation still fits.
+		ForceCompact: req.ForceCompact,
+		Summarize:    summarizer(client, window),
 	}, nil
 }
 

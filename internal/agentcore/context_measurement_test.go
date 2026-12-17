@@ -149,6 +149,150 @@ func TestRun_UsageEventReportsWindow(t *testing.T) {
 	}
 }
 
+// TestRun_ForceCompactCompactsBelowTheThreshold pins the manual "/compact"
+// path: the user asked for it, so it must run even when the size gate would
+// say the conversation still fits.
+//
+// Without this there was no way to compact a built-in session that sits under
+// the 75% threshold while the endpoint is already refusing its prompt
+// (measured: 662,619 estimated against a 1,000,000 window, provider rejecting
+// at 1,049,382). The command only existed for ACP agents.
+//
+// The window is set so the conversation sits UNDER the trigger (75%) but OVER
+// the keep budget (40%): that is the band the forced path exists for. Above the
+// trigger the automatic gate would already have compacted.
+func TestRun_ForceCompactCompactsBelowTheThreshold(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("done")},
+		summaryReplies: []string{"SUMMARY OF EVERYTHING"},
+	}
+
+	// manyTurns(20, 400) is ~4.3k estimated tokens.
+	//   trigger    = 0.75 * 8000 = 6000  (above the conversation: gate is quiet)
+	//   keepBudget = 0.40 * 8000 = 3200  (below it: folding can make progress)
+	const window = 8000
+
+	var compacted []Event
+	_, _ = RunSync(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "/compact",
+		History:       manyTurns(20, 400),
+		WorkDir:       t.TempDir(),
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: window,
+		ForceCompact:  true,
+		Summarize:     withSummary(client),
+	}, func(ev Event) {
+		if ev.Kind == EventCompacted {
+			compacted = append(compacted, ev)
+		}
+	})
+
+	if len(compacted) == 0 {
+		t.Fatal("a forced compaction must run even below the size threshold")
+	}
+	if client.summaryCount() == 0 {
+		t.Fatal("the forced compaction must reach the summarizer")
+	}
+}
+
+// TestRun_ForceCompactIsOffByDefault pins the other direction: an ordinary turn
+// must not compact a conversation that fits. Without this, every turn would pay
+// for a summary call.
+func TestRun_ForceCompactIsOffByDefault(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("ok")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	_, _ = RunSync(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "hi",
+		History:       manyTurns(2, 100),
+		WorkDir:       t.TempDir(),
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 10_000_000,
+	}, nil)
+
+	if client.summaryCount() != 0 {
+		t.Fatal("an ordinary turn must not compact a conversation that fits")
+	}
+}
+
+// TestRun_ForceCompactStillAnswers pins that the command does not swallow the
+// turn: after compacting, the model still gets called and the reply still
+// reaches the caller (an ACP agent answers "/compact" the same way).
+func TestRun_ForceCompactStillAnswers(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("compacted, ready to continue")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	var done Event
+	_, _ = RunSync(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "/compact",
+		History:       manyTurns(20, 400),
+		WorkDir:       t.TempDir(),
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 8000,
+		ForceCompact:  true,
+		Summarize:     withSummary(client),
+	}, func(ev Event) {
+		if ev.Kind == EventDone {
+			done = ev
+		}
+	})
+
+	if done.Kind != EventDone {
+		t.Fatalf("the run must finish normally, got %v (%v)", done.Kind, done.Err)
+	}
+	if client.summaryCount() == 0 {
+		t.Fatal("the forced compaction must reach the summarizer")
+	}
+	if len(client.roundRequests) == 0 {
+		t.Fatal("the model must still be called after the compaction")
+	}
+	// The model must see the SUMMARY, not the folded turns.
+	req := client.roundRequests[0]
+	found := false
+	for _, m := range req.Messages {
+		for _, p := range m.Parts {
+			if strings.Contains(p.Text, "SUMMARY") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the model must be sent the summary that replaced the folded turns")
+	}
+}
+
+// TestRun_ForceCompactNeedsAWindow pins the fail-safe direction: an unknown
+// window means no compaction at all (the same rule the automatic gate follows),
+// so a forced command on an unknown-window model is a no-op rather than a
+// conversation silently summarized away.
+func TestRun_ForceCompactNeedsAWindow(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("ok")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	_, _ = RunSync(context.Background(), Spec{
+		Client:       client,
+		Prompt:       "/compact",
+		History:      manyTurns(6, 200),
+		WorkDir:      t.TempDir(),
+		Policy:       model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ForceCompact: true,
+		// ContextWindow deliberately 0 (unknown).
+	}, nil)
+
+	if client.summaryCount() != 0 {
+		t.Fatal("an unknown window must not compact, even when forced")
+	}
+}
+
 // TestRun_ContextTokensCountsOnlyTheDeltaAfterMeasurement pins the anchor
 // arithmetic: what the provider counted stays exact, and only the messages
 // appended since are estimated.

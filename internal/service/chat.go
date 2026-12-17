@@ -3252,7 +3252,14 @@ func mergeUsagePatchIntoDB(sessionID string, patches map[string]string, rawUsage
 	// safe only because each session's usage writes flow through a single
 	// SessionExecutor flush loop (single writer per session); concurrent usage
 	// writers on the same session would need a lock here.
-	if err := store.ReadDB().QueryRow("SELECT json_extract(context_state, '$.usage') FROM chat_sessions WHERE id = ?", sessionID).Scan(&storedRaw); err != nil {
+	// COALESCE on both reads below: json_extract returns SQL NULL when the key
+	// is absent, and scanning NULL into a string FAILS. The failure path returns
+	// the patch untouched, so the write still lands — but the merge protection
+	// is skipped, and the log fills with a warning on every write for a session
+	// that has no usage key yet (a fresh session, or one whose turns all ended
+	// abnormally). Treating "no key" as the empty string is the state the code
+	// below already handles.
+	if err := store.ReadDB().QueryRow("SELECT COALESCE(json_extract(context_state, '$.usage'), '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&storedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Session row does not exist (deleted/never created) — nothing to
 			// merge or protect; the subsequent UPDATE is a harmless no-op.
@@ -3304,7 +3311,7 @@ func mergeModePatchIntoDB(sessionID string, patches map[string]string, rawMode s
 	}
 	var stored ModeStatePersist
 	storedRaw := ""
-	if err := store.ReadDB().QueryRow("SELECT json_extract(context_state, '$.mode') FROM chat_sessions WHERE id = ?", sessionID).Scan(&storedRaw); err != nil {
+	if err := store.ReadDB().QueryRow("SELECT COALESCE(json_extract(context_state, '$.mode'), '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&storedRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return patches
 		}

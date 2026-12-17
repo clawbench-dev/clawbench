@@ -170,6 +170,22 @@ type Spec struct {
 	// overflow. The stored size is a FLOOR for that gate only; the first round
 	// replaces it with a fresh measurement.
 	PriorContextTokens int
+	// ForceCompact asks the run to compact the conversation BEFORE its first
+	// model call, whatever the size gate says.
+	//
+	// It exists for the user-issued "/compact" command. The gate above is a
+	// THRESHOLD (75% of the window), and a session can sit under it forever
+	// while still being too big for the endpoint — measured: a tool-heavy
+	// session estimated at 662,619 against a 1,000,000 window, where the
+	// provider was already rejecting the prompt at 1,049,382 tokens. There was
+	// no way for the user to say "compact anyway": the command only existed for
+	// ACP agents, and for the built-in one the text reached the model as prose.
+	//
+	// With this set, the turn performs one compaction pass (or more, while the
+	// conversation still shrinks) and then answers the user's prompt as usual.
+	// The gate is bypassed, not weakened: a session that really fits is still
+	// left alone by every other turn.
+	ForceCompact bool
 	// PriorSummary is a summary from an earlier compaction, carried in from the
 	// stored session so it survives a turn boundary. When non-empty it replaces
 	// the oldest history rather than being appended to it.
@@ -639,7 +655,16 @@ func (r *runner) run(ctx context.Context) {
 	// Compact once up front if the replayed history already overflows. Doing it
 	// here (rather than only inside the loop) means the FIRST model call of the
 	// turn is already sized correctly, instead of failing and being retried.
-	r.compactIfNeeded(runCtx, system)
+	//
+	// A user-issued "/compact" (Spec.ForceCompact) takes the forced path
+	// instead: it runs even when the size gate would say "it fits", because the
+	// gate is a threshold and a session can sit below it while the endpoint is
+	// already refusing the prompt.
+	if r.spec.ForceCompact {
+		r.compactForced(runCtx, system)
+	} else {
+		r.compactIfNeeded(runCtx, system)
+	}
 
 	for {
 		if !r.beginRound(runCtx, system) {
@@ -1434,6 +1459,26 @@ func (r *runner) compactIfNeeded(ctx context.Context, system string) {
 			return
 		}
 		before = after
+	}
+}
+
+// compactForced runs compaction even when the size gate would not.
+//
+// Called once before the turn's first model call when the user asked for it
+// (Spec.ForceCompact). Unlike compactIfNeeded it always makes at least one
+// attempt: the whole point is that the gate's judgement is what the user is
+// overriding.
+//
+// A conversation that fits is NOT summarized away: SplitPointWithWindow keeps
+// the recent exchanges verbatim within the keep budget, so an early /compact
+// costs one summary call and folds only what would have gone anyway.
+func (r *runner) compactForced(ctx context.Context, system string) {
+	if r.spec.ContextWindow <= 0 {
+		return
+	}
+	if !r.compactOnce(ctx, system) {
+		slog.Info("agentcore: forced compaction folded nothing",
+			"messages", len(r.messages), "window", r.spec.ContextWindow)
 	}
 }
 

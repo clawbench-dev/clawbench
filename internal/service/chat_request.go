@@ -346,6 +346,11 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// under-counts a tool-heavy transcript by more than half and let a
 		// 1,049,910-token prompt through at "45%").
 		req.PriorContextTokens = GetBuiltinContextTokens(sessionID)
+		// A user-issued "/compact": the in-process agent has no slash-command
+		// channel, so the text would otherwise reach the model as prose and
+		// nothing would be compacted. Flagging it here is what gives the
+		// built-in agent the same manual compaction the ACP agents have.
+		req.ForceCompact = ai.IsCompactCommand(prompt)
 		// With a known window the engine compacts, so replay everything and let
 		// the summary decide what leaves the context. Only an unknown window
 		// needs the local token budget as a last-resort guard.

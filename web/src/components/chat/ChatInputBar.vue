@@ -360,10 +360,10 @@
           </div>
           <!-- Shared with the settings drawer's usage tab so both surfaces
                render identical rows, colours and thresholds.
-               No compaction for the built-in agent: its "compact" is an
-               in-process operation triggered by the engine, not the ACP slash
-               command, so sending "/compact" would reach the model as prose. -->
-          <ContextUsageDetail :usage="usageSnapshot" :token-rate="latestRate" :show-compact="!isBuiltin" @compact="handleCompact(); usageDrawer.close()" />
+               The built-in agent offers it too: "/compact" is handled by its
+               engine (ai.ChatRequest.ForceCompact), which compacts the
+               conversation before the turn's first model call. -->
+          <ContextUsageDetail :usage="usageSnapshot" :token-rate="latestRate" :show-compact="true" @compact="handleCompact(); usageDrawer.close()" />
         </div>
       </PopupMenu>
     </div>

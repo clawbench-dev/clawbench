@@ -4367,16 +4367,18 @@ describe('ChatInputBar', () => {
       expect(wrapper.emitted('send')![0]).toEqual(['/compact'])
     })
 
-    // The built-in agent compacts inside the engine; "/compact" is an ACP slash
-    // command, so offering it here would send that text to the model as prose.
-    it('hides the compact action for the built-in agent', async () => {
+    // The built-in agent handles "/compact" in its own engine now
+    // (ai.ChatRequest.ForceCompact), so the action is offered for it too.
+    it('offers the compact action for the built-in agent', async () => {
       mockContextUsed.value = 80000
       mockContextSize.value = 100000
       mockIsBuiltin.mockReturnValue(true)
       const wrapper = mountBar({ currentModelName: 'gpt-4' })
       await wrapper.find('.session-info-usage').trigger('click')
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('.usage-popup-compact-btn').exists()).toBe(false)
+      const btn = wrapper.find('.usage-popup-compact-btn')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('disabled')).toBeUndefined()
     })
   })
 
