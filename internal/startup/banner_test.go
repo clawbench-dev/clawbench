@@ -331,7 +331,6 @@ func TestBannerBorderAlignmentWithCJK(t *testing.T) {
 			t.Errorf("CJK border: line %d padded runeWidth=%d, want %d: %q", i, rw, maxW, padded)
 		}
 	}
-
 }
 
 // ---------- charWidth tests ----------

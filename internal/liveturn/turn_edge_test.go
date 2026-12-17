@@ -154,7 +154,7 @@ func TestRelayIPResolutionOrder(t *testing.T) {
 
 	t.Run("localhost resolves to a usable address", func(t *testing.T) {
 		// The hostname path: resolution must answer something, and a loopback
-		// answer is skipped in favour of a real local address when one exists.
+		// answer is skipped in favor of a real local address when one exists.
 		s := NewServer(Config{PublicHost: "localhost"})
 		ip := s.relayIP()
 		require.NotNil(t, ip)

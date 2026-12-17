@@ -21,7 +21,7 @@ import (
 // The four credential tools are declared to the model, so their SPECS are part
 // of the contract: a missing parameter description or a wrong schema type makes
 // the model fill a field nothing reads. These tests pin the spec shape and the
-// pieces of behaviour that are not covered by the end-to-end cases.
+// pieces of behavior that are not covered by the end-to-end cases.
 
 func TestSecretToolSpecsAreWellFormed(t *testing.T) {
 	for _, tool := range Tools(map[string]string{"API_KEY": "value"}, nil, &fakeRequester{}) {
