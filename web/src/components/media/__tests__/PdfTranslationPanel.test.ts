@@ -79,7 +79,37 @@ describe('PdfTranslationPanel', () => {
 
   it('shows a placeholder while a block is being translated', () => {
     const wrapper = mountPanel({ pending: { 'p1-0': true } })
-    expect(wrapper.findAll('.pdf-trans-block')[0].text()).toContain('翻译中')
+    const block = wrapper.findAll('.pdf-trans-block')[0]
+    expect(block.text()).toContain('翻译中')
+    // 正在翻的那一段：有占位灰条（扫光由 .skeleton-block 承载）+ 小转圈，
+    // 原文文字让位给占位条。
+    expect(block.classes()).toContain('is-pending')
+    expect(block.findAll('.pdf-trans-placeholder-line').length).toBeGreaterThanOrEqual(2)
+    expect(block.find('.pdf-trans-busy .li-spinner').exists()).toBe(true)
+    expect(block.find('.pdf-trans-zh').exists()).toBe(false)
+  })
+
+  it('turns the page label spinner on only for the page with a block in flight', () => {
+    const wrapper = mountPanel({ pending: { 'p2-0': true } })
+    const pages = wrapper.findAll('.pdf-trans-page')
+    expect(pages[0].find('.pdf-trans-page-label .li-spinner').exists()).toBe(false)
+    expect(pages[1].find('.pdf-trans-page-label .li-spinner').exists()).toBe(true)
+  })
+
+  it('shows a top status that says whether translation is still running or has stopped', () => {
+    const running = mountPanel({ pending: { 'p1-0': true } })
+    expect(running.find('.pdf-trans-status.is-translating').text()).toContain('翻译中')
+    expect(running.find('.pdf-trans-status .li-spinner').exists()).toBe(true)
+    // 顶部进度条只在「在翻」时出现
+    expect(running.find('.busy-bar').exists()).toBe(true)
+
+    const stopped = mountPanel({ translations: { 'p1-0': '译好了' } })
+    expect(stopped.find('.pdf-trans-status.is-done').text()).toContain('已结束')
+    expect(stopped.find('.pdf-trans-status .li-spinner').exists()).toBe(false)
+    expect(stopped.find('.busy-bar').exists()).toBe(false)
+
+    const failed = mountPanel({ failed: 1 })
+    expect(failed.find('.pdf-trans-status.is-failed').text()).toContain('翻译失败')
   })
 
   /**
@@ -132,12 +162,12 @@ describe('PdfTranslationPanel', () => {
 
 
   /**
-   * 懒翻译：块进入可视区才向父组件要译文（emit need）。修之前打开 PDF 就把
-   * 整篇所有块串行逐块发给模型（100 段 = 100 次调用）。
+   * 懒翻译：只把眼前看得见的块报给父组件（emit visible），父组件据此决定翻谁。
+   * 修之前打开 PDF 就把整篇所有块串行逐块发给模型（100 段 = 100 次调用）。
    */
-  describe('lazy translation by visibility', () => {
+  describe('visible blocks reporting', () => {
     const origIO = globalThis.IntersectionObserver
-    let callbacks: Array<(entries: Array<{ target: Element; isIntersecting: boolean }>) => void>
+    let callbacks: Array<(entries: Array<Record<string, unknown>>) => void>
     let observed: Element[]
     let unobserved: Element[]
 
@@ -150,7 +180,7 @@ describe('PdfTranslationPanel', () => {
       observed = []
       unobserved = []
       globalThis.IntersectionObserver = class {
-        constructor(cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+        constructor(cb: (entries: Array<Record<string, unknown>>) => void) {
           callbacks.push(cb)
         }
         observe(el: Element) { observed.push(el) }
@@ -159,8 +189,10 @@ describe('PdfTranslationPanel', () => {
       } as unknown as typeof IntersectionObserver
     }
 
-    function fireVisible(els: Element[]) {
-      for (const cb of callbacks) cb(els.map((target) => ({ target, isIntersecting: true })))
+    function fireVisible(els: Element[], visible = true) {
+      for (const cb of callbacks) {
+        cb(els.map((target) => ({ target, isIntersecting: visible })))
+      }
     }
 
     async function mountLazy(props = {}) {
@@ -171,12 +203,12 @@ describe('PdfTranslationPanel', () => {
       return wrapper
     }
 
-    it('observes blocks but requests none until they enter the viewport', async () => {
+    it('observes blocks but reports none until they enter the viewport', async () => {
       const wrapper = await mountLazy()
-      // 3 块都被观察，但还没进视口 → 一条请求都不发。
+      // 3 块都被观察，但还没进视口 → 一条「眼前有什么」都不报。
       expect(observed.length).toBeGreaterThanOrEqual(3)
       expect(callbacks.length).toBeGreaterThan(0)
-      expect(wrapper.emitted('need')).toBeUndefined()
+      expect(wrapper.emitted('visible')).toBeUndefined()
     })
 
     it('ignores a tall block that only barely intersects the viewport', async () => {
@@ -191,62 +223,69 @@ describe('PdfTranslationPanel', () => {
           boundingClientRect: { height: 2000 },
           rootBounds: { height: 800 },
           intersectionRect: { height: 10 },
-        }] as unknown as IntersectionObserverEntry[])
+        }])
       }
       await nextTick()
-      expect(wrapper.emitted('need')).toBeUndefined()
+      expect(wrapper.emitted('visible')).toBeUndefined()
     })
 
-    it('requests a block exactly once when it becomes visible, and not again while pending', async () => {
+    it('reports the blocks in view, nearest to the viewport centre first', async () => {
+      const wrapper = await mountLazy()
+      const blocks = wrapper.findAll('.pdf-trans-block')
+      // jsdom 不做布局：给每块一个盒子，第 2 块更靠近视口中心。
+      const box = (el: Element, top: number) => {
+        (el as HTMLElement).getBoundingClientRect = () => ({ top, height: 20, bottom: top + 20, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+      }
+      box(blocks[0].element, 10)
+      box(blocks[1].element, 90)
+      box(blocks[2].element, 400)
+      const body = wrapper.find('.pdf-trans-body').element as HTMLElement
+      body.getBoundingClientRect = () => ({ top: 0, height: 200, bottom: 200, left: 0, right: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+
+      fireVisible(blocks.map((b) => b.element))
+      await nextTick()
+      const emitted = wrapper.emitted('visible')
+      expect(emitted).toBeTruthy()
+      expect(emitted![emitted!.length - 1][0]).toEqual(['p1-1', 'p1-0', 'p2-0'])
+    })
+
+    it('drops a block from the report once it scrolls out of view', async () => {
       const wrapper = await mountLazy()
       const first = wrapper.findAll('.pdf-trans-block')[0].element
       const second = wrapper.findAll('.pdf-trans-block')[1].element
+      fireVisible([first, second])
+      await nextTick()
+      expect(wrapper.emitted('visible')!.at(-1)![0]).toEqual(['p1-0', 'p1-1'])
 
-      fireVisible([first])
+      // 第一块滚出视口：只剩第二块。
+      fireVisible([first], false)
       await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0']])
-
-      // 同一块再报一次可见（观察器重发/重渲染）：不重复请求。
-      fireVisible([first])
-      await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0']])
-
-      // 正在翻（pending）：即使被重新观察也不发第二次。
-      await wrapper.setProps({ pending: { 'p1-0': true } })
-      await nextTick()
-      fireVisible([first])
-      await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0']])
-
-      // 另一块进入视口：单独发一次。
-      fireVisible([second])
-      await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0'], ['p1-1']])
+      expect(wrapper.emitted('visible')!.at(-1)![0]).toEqual(['p1-1'])
     })
 
-    it('does not request blocks that already have a translation', async () => {
+    it('keeps watching blocks that already have a translation (scrolling back must re-report them)', async () => {
       const wrapper = await mountLazy({ translations: { 'p1-0': '已译' } })
+      // 已译好的块也要被观察：用户滚回来时父组件要能从名单里看到它。
+      expect(observed.length).toBeGreaterThanOrEqual(3)
       const first = wrapper.findAll('.pdf-trans-block')[0].element
       fireVisible([first])
       await nextTick()
-      expect(wrapper.emitted('need')).toBeUndefined()
+      expect(wrapper.emitted('visible')!.at(-1)![0]).toEqual(['p1-0'])
     })
 
-    it('forgets old requests when the document is replaced', async () => {
+    it('clears the visible report when the document is replaced', async () => {
       const wrapper = await mountLazy()
       fireVisible([wrapper.findAll('.pdf-trans-block')[0].element])
       await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0']])
+      expect(wrapper.emitted('visible')!.at(-1)![0]).toEqual(['p1-0'])
 
-      // 换了一篇文档，恰好也有 p1-0：这是新文档的块，要重新请求。
+      // 换了一篇文档：旧的可见名单必须作废，否则会把上一份的块 id 报上去。
       await wrapper.setProps({
         pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'New doc', page: 1 }] }],
       })
       await nextTick()
       await nextTick()
-      fireVisible([wrapper.findAll('.pdf-trans-block')[0].element])
-      await nextTick()
-      expect(wrapper.emitted('need')).toEqual([['p1-0'], ['p1-0']])
+      expect(wrapper.emitted('visible')!.at(-1)![0]).toEqual([])
     })
   })
 

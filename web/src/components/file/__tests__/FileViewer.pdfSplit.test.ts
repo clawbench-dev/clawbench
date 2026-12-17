@@ -64,8 +64,8 @@ const stubs = {
   // 用真组件：要验证内侧的宽度样式确实落在这个元素上。
   PdfTranslationPanel: {
     name: 'PdfTranslationPanel',
-    props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath'],
-    emits: ['pick', 'close', 'need', 'need-page'],
+    props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath', 'failed'],
+    emits: ['pick', 'close', 'visible', 'need-page'],
     template: '<aside class="pdf-trans-panel-stub"><button class="panel-close" @click="$emit(\'close\')" /></aside>',
   },
   SplitDivider: {
@@ -202,8 +202,8 @@ describe('FileViewer — PDF 译文栏', () => {
     // 图片页懒认字：译文栏滚到那一页时才 emit need-page。
     wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need-page', 1)
     await flushPromises()
-    // 认字完成后这一页有了第 0 块：译文栏看到它进入视口后 emit need 要译文。
-    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    // 认字完成后这一页有了第 0 块：译文栏看到它进入视口后 emit visible 要译文。
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('visible', ['p1-0'])
     await flushPromises()
     await flushPromises()
 
@@ -295,8 +295,8 @@ describe('FileViewer — PDF 译文栏', () => {
     await flushPromises()
     expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
 
-    // Ask for a block translation while on A (lazy request from the panel).
-    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    // Ask for a block translation while on A (visible block report from the panel).
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('visible', ['p1-0'])
     await flushPromises()
 
     // Switch to B before A's block reply lands.
@@ -316,7 +316,7 @@ describe('FileViewer — PDF 译文栏', () => {
     expect(blockCalls).toHaveLength(1)
   })
 
-  it('drops queued blocks of the previous file when switching (queue must not leak into B)', async () => {
+  it('drops in-flight blocks of the previous file when switching (nothing leaks into B)', async () => {
     apiPost.mockReset()
     const pending: Array<(v: unknown) => void> = []
     apiPost.mockImplementation((url: string) => {
@@ -337,18 +337,15 @@ describe('FileViewer — PDF 译文栏', () => {
     const wrapper = mountViewer({ file: aFile })
     await wrapper.find('.translate-btn').trigger('click')
     await flushPromises()
-    // Three blocks requested at once: two run, one sits in the queue.
-    for (const id of ['p1-0', 'p1-1', 'p1-2']) {
-      wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', id)
-    }
+    // 三块都在眼前：并发上限 2，第三块不排队，等前两块翻完再问一次「现在该翻谁」。
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('visible', ['p1-0', 'p1-1', 'p1-2'])
     await flushPromises()
     const before = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate').length
-    expect(before).toBeLessThan(3)
+    expect(before).toBe(2)
 
     await wrapper.setProps({ file: bFile })
     await flushPromises()
-    // Drain the two in-flight requests: the queued third must be gone, not sent
-    // against the new file.
+    // Drain the two in-flight requests: nothing must be sent against the new file.
     for (const r of pending.splice(0)) r({ translation: { text: 'x' } })
     await flushPromises()
     await flushPromises()
@@ -394,22 +391,104 @@ describe('FileViewer — PDF 译文栏', () => {
     await flushPromises()
     await flushPromises()
 
-    // Lazy: the panel decides which blocks are visible and asks for them via
-    // `need`; nothing is translated on open.
+    // Lazy: the panel reports which blocks are in view via `visible`; nothing is
+    // translated on open.
     const blockCalls = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')
     expect(blockCalls).toHaveLength(0)
 
-    // A visible block asks for its own translation once.
+    // A visible block gets translated once.
     const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
-    panel.vm.$emit('need', 'p1-0')
+    panel.vm.$emit('visible', ['p1-0'])
     await flushPromises()
-    expect(apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')).toHaveLength(1)
+    const afterFirst = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')
+    expect(afterFirst.filter((c) => (c[1] as { text: string }).text.startsWith('First'))).toHaveLength(1)
     expect(panel.props('translations')).toMatchObject({ 'p1-0': '译文' })
 
-    // Asking again for the same block does not re-send.
-    panel.vm.$emit('need', 'p1-0')
+    // Reporting the same block again does not re-send it.
+    panel.vm.$emit('visible', ['p1-0'])
+    await flushPromises()
+    const afterSecond = apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')
+    expect(afterSecond.filter((c) => (c[1] as { text: string }).text.startsWith('First'))).toHaveLength(1)
+  })
+
+  /**
+   * 没有队列之后的新规矩：眼前这一屏翻完了，就顺着当前页往下/往上各 3 页续翻，
+   * 翻完这 6 页就停 —— 不再往后找，也不记住扫过的段。
+   */
+  it('continues 3 pages down and up from the page in view, then stops', async () => {
+    apiPost.mockReset()
+    const pages = Array.from({ length: 12 }, (_, i) => ({
+      page: i + 1,
+      kind: 'text',
+      blocks: [{ id: `p${i + 1}-0`, text: `Paragraph on page ${i + 1}`, page: i + 1 }],
+    }))
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') return Promise.resolve({ pages })
+      return Promise.resolve({ translation: { text: '译文' } })
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // 用户停在第 6 页：可见块报上来。
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    panel.vm.$emit('visible', ['p6-0'])
+    await flushPromises()
+    await flushPromises()
+    await flushPromises()
+
+    const translated = apiPost.mock.calls
+      .filter((c) => c[0] === '/api/ai/translate')
+      .map((c) => (c[1] as { text: string }).text)
+    // 第 6 页往下/往上各 3 页：3..9 页全翻。
+    for (const n of [3, 4, 5, 6, 7, 8, 9]) {
+      expect(translated).toContain(`Paragraph on page ${n}`)
+    }
+    // 第 2 页和第 10 页在范围外：不翻。
+    expect(translated).not.toContain('Paragraph on page 2')
+    expect(translated).not.toContain('Paragraph on page 10')
+  })
+
+  /**
+   * 用户滚动时，翻完手上的先翻「眼睛现在正看着的那段」，而不是继续按顺序往下：
+   * 这是「扫过去的段不该排在用户正看的段前面」那条要求。
+   */
+  it('prefers the block the reader is looking at over one further down the page range', async () => {
+    apiPost.mockReset()
+    const resolvers: Array<() => void> = []
+    const pages = [
+      { page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'One', page: 1 }] },
+      { page: 2, kind: 'text', blocks: [{ id: 'p2-0', text: 'Two', page: 2 }] },
+      { page: 3, kind: 'text', blocks: [{ id: 'p3-0', text: 'Three', page: 3 }] },
+    ]
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/fs/pdf-text') return Promise.resolve({ pages })
+      return new Promise((resolve) => {
+        resolvers.push(() => resolve({ translation: { text: '译文' } }))
+      })
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    // 眼前只有第 1 页那段：开始翻它（并发 2，但只有一块可翻）。
+    panel.vm.$emit('visible', ['p1-0'])
     await flushPromises()
     expect(apiPost.mock.calls.filter((c) => c[0] === '/api/ai/translate')).toHaveLength(1)
+
+    // 翻完这段的同一时刻，用户滚到了第 3 页：下一段必须是第 3 页的，不是第 2 页的。
+    panel.vm.$emit('visible', ['p3-0'])
+    await flushPromises()
+    for (const r of resolvers.splice(0)) r()
+    await flushPromises()
+    await flushPromises()
+    const texts = apiPost.mock.calls
+      .filter((c) => c[0] === '/api/ai/translate')
+      .map((c) => (c[1] as { text: string }).text)
+    expect(texts[0]).toBe('One')
+    expect(texts[1]).toBe('Three')
   })
 
   it('folds the rail when the pdftrans feature is switched off while it is open', async () => {
@@ -442,7 +521,7 @@ describe('FileViewer — PDF 译文栏', () => {
     const wrapper = mountViewer()
     await wrapper.find('.translate-btn').trigger('click')
     await flushPromises()
-    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+    wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('visible', ['p1-0'])
     await flushPromises()
     const blockCall = apiPost.mock.calls.find((c) => c[0] === '/api/ai/translate')
     expect(blockCall).toBeTruthy()
@@ -465,7 +544,7 @@ describe('FileViewer — PDF 译文栏', () => {
       const wrapper = mountViewer()
       await wrapper.find('.translate-btn').trigger('click')
       await flushPromises()
-      wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('need', 'p1-0')
+      wrapper.findComponent({ name: 'PdfTranslationPanel' }).vm.$emit('visible', ['p1-0'])
       await flushPromises()
       const blockCall = apiPost.mock.calls.find((c) => c[0] === '/api/ai/translate')
       expect(blockCall).toBeTruthy()
