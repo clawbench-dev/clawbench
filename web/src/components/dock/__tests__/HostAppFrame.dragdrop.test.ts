@@ -244,12 +244,17 @@ describe('HostAppFrame 应用条目', () => {
   /** 等页面注入完成——宿主接口就是在那一 @ 步装上的。 */
   async function settled(_wrapper: ReturnType<typeof mountFrame>) {
     await new Promise((r) => setTimeout(r, 0))
+    // 宿主接口装在应用自己那份 window 替身上（见 utils/appScope.ts）。
     return (window as unknown as {
-      __clawbenchHostApp: {
-        dragItem: (p: { item?: unknown }) => void
-        dragItemEnd: () => void
-      }
-    }).__clawbenchHostApp
+      __clawbenchScopes: Record<string, {
+        window: {
+          __clawbenchHostApp: {
+            dragItem: (p: { item?: unknown }) => void
+            dragItemEnd: () => void
+          }
+        }
+      }>
+    }).__clawbenchScopes.demo.window.__clawbenchHostApp
   }
 
   async function postDragItem(wrapper: ReturnType<typeof mountFrame>, item: unknown = ITEM) {
