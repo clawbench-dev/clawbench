@@ -341,6 +341,11 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// replaced, so those turns are not replayed (and not re-summarized).
 		prior := GetBuiltinSummary(sessionID)
 		req.PriorSummary = prior.Text
+		// The context size the previous turn was MEASURED at, so the engine's
+		// turn-start compaction gate does not read the local estimate (which
+		// under-counts a tool-heavy transcript by more than half and let a
+		// 1,049,910-token prompt through at "45%").
+		req.PriorContextTokens = GetBuiltinContextTokens(sessionID)
 		// With a known window the engine compacts, so replay everything and let
 		// the summary decide what leaves the context. Only an unknown window
 		// needs the local token budget as a last-resort guard.

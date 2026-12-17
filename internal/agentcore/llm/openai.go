@@ -558,6 +558,9 @@ func (c *openAIClient) consumeStreamChunk(ctx context.Context, ch chan<- Event, 
 			InputTokens:     chunk.Usage.PromptTokens,
 			OutputTokens:    chunk.Usage.CompletionTokens,
 			CacheReadTokens: cachedPromptTokens(chunk.Usage),
+			// prompt_tokens already includes the cached tokens, so it IS the
+			// prompt size.
+			PromptTotal: chunk.Usage.PromptTokens,
 		}
 	}
 	return st.consumeDelta(ctx, ch, chunk)

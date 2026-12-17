@@ -81,6 +81,21 @@ type ChatRequest struct {
 	// backend reads it: an external CLI manages its own compaction.
 	PriorSummary string
 
+	// PriorContextTokens is the context size the previous turn ended with, as
+	// the provider measured it (0 = no measurement on record).
+	//
+	// The built-in backend has no external transcript to resume, so at the start
+	// of a turn it rebuilds the conversation from our own history and has no
+	// number of its own until a round returns. The local estimate is the only
+	// alternative, and it under-counts a tool-heavy transcript by more than half
+	// (452,035 estimated for a prompt the provider measured at 1,049,910) — so
+	// the compaction gate read 45% and let the first request overflow. Passing
+	// the last measurement forward gives that gate a floor that matches what the
+	// endpoint will enforce.
+	//
+	// Only the built-in backend reads it; an external CLI measures its own.
+	PriorContextTokens int
+
 	// ClawbenchSessionID is this conversation's id in OUR database. Unlike
 	// SessionID it is always set, including on a resumed turn of a self-hosted
 	// backend (which replays our history instead of resuming an external one).

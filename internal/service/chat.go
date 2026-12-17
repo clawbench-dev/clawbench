@@ -3098,6 +3098,28 @@ func invalidateBuiltinSummaryAfterCut(sessionID string, anchorID int64) {
 		slog.Int("summary_covers_turns", s.CoversThroughTurn))
 }
 
+// GetBuiltinContextTokens returns the context size the last turn ended with, as
+// the provider measured it, or 0 when there is none.
+//
+// It reads context_state.usage.used rather than keeping a second copy: the
+// built-in backend's usage_update already carries the measured size there, so
+// one source means the engine's gate and the panel can never disagree.
+//
+// It is the FLOOR the engine's turn-start compaction gate uses. Without it that
+// gate has only the character-based estimate, which read 452,035 (45% of a
+// 1,000,000 window) for a session the provider was already rejecting at
+// 1,049,910 tokens — so compaction never fired and the request overflowed.
+func GetBuiltinContextTokens(sessionID string) int {
+	if sessionID == "" || !store.ReadDBReady() {
+		return 0
+	}
+	state := GetContextState(sessionID)
+	if state == nil || state.Usage == nil || state.Usage.Used <= 0 {
+		return 0
+	}
+	return state.Usage.Used
+}
+
 // SetForkContext stores the rendered background a fork injects into a session.
 //
 // It lives in chat_sessions.context_state rather than a dedicated column for the

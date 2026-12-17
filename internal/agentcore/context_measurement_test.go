@@ -1,0 +1,269 @@
+package agentcore
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"clawbench/internal/agentcore/llm"
+	"clawbench/internal/model"
+)
+
+// usageRound answers with text and a provider-measured prompt size.
+//
+// The numbers matter more than the reply: they are what the engine anchors its
+// context size on.
+func usageRound(text string, promptTokens int) func(llm.Request) []llm.Event {
+	return func(llm.Request) []llm.Event {
+		return []llm.Event{
+			{Kind: llm.KindText, Text: text},
+			{Kind: llm.KindUsage, Usage: &llm.Usage{
+				InputTokens: promptTokens, OutputTokens: 5, PromptTotal: promptTokens,
+			}},
+			{Kind: llm.KindDone},
+		}
+	}
+}
+
+// TestRun_ContextTokensUsesMeasuredPrompt pins the fix for the reported defect:
+// the panel showed 45% of a 1,000,000-token window for a session the provider
+// was already rejecting at 1,049,910 tokens, because the number was a
+// character-based estimate of the whole conversation.
+//
+// The provider's own count must win, and it must still be usable as a
+// percentage.
+func TestRun_ContextTokensUsesMeasuredPrompt(t *testing.T) {
+	const measured = 1_049_910
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		usageRound("ok", measured),
+	}}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "hi",
+		WorkDir:       t.TempDir(),
+		ContextWindow: 1_000_000,
+	}))
+
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected done, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	// The provider counted the prompt; the reply appended after it is the only
+	// thing the engine adds on its own, so the reported size is at least the
+	// measurement.
+	if terminal.ContextTokens < measured {
+		t.Fatalf("the measured prompt must be reported, got %d (want >= %d)",
+			terminal.ContextTokens, measured)
+	}
+	// It must be close to the measurement, not the estimate: the estimate for
+	// this tiny conversation is a few hundred tokens.
+	if terminal.ContextTokens > measured+2000 {
+		t.Fatalf("the delta must stay small, got %d for a measured %d",
+			terminal.ContextTokens, measured)
+	}
+}
+
+// TestRun_ContextTokensCountsOnlyTheDeltaAfterMeasurement pins the anchor
+// arithmetic: what the provider counted stays exact, and only the messages
+// appended since are estimated.
+//
+// Without the anchor the whole conversation is re-estimated every time, which
+// is the direction that under-counts a tool-heavy transcript.
+func TestRun_ContextTokensCountsOnlyTheDeltaAfterMeasurement(t *testing.T) {
+	big := strings.Repeat("x", 4000) // ~1000 estimated tokens as a tool result
+	root := t.TempDir()
+	writeFile(t, root, big)
+
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		// Round 1: measured at a fixed number, then asks for a big file.
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "reading"},
+				{Kind: llm.KindUsage, Usage: &llm.Usage{InputTokens: 500_000, PromptTotal: 500_000}},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}},
+				{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"a.txt"}`}},
+				{Kind: llm.KindDone},
+			}
+		},
+		usageRound("done", 0), // no usage reported: the anchor must still work
+	}}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "read it",
+		WorkDir:       root,
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 2_000_000,
+	}))
+
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected done, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	// The measurement plus the ~1000-token tool result and the replies. The
+	// estimate of this conversation is far smaller than the measurement, so a
+	// value below it means the anchor was dropped.
+	if terminal.ContextTokens < 500_000 {
+		t.Fatalf("the anchor must survive the tool round, got %d", terminal.ContextTokens)
+	}
+	if terminal.ContextTokens > 520_000 {
+		t.Fatalf("only the delta may be estimated, got %d", terminal.ContextTokens)
+	}
+}
+
+// TestRun_TurnStartGateUsesPriorMeasurement pins the turn-boundary half of the
+// fix: the engine has no measurement of its own until a round returns, so the
+// gate that runs BEFORE the first request must use the size the previous turn
+// ended at — otherwise a conversation already over the window is replayed once
+// more and the request fails with the provider's own error.
+func TestRun_TurnStartGateUsesPriorMeasurement(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("ok")},
+		summaryReplies: []string{"SUMMARY OF EVERYTHING"},
+	}
+
+	var compacted []Event
+	_, _ = RunSync(context.Background(), Spec{
+		Client:  client,
+		Prompt:  "next",
+		History: manyTurns(4, 200),
+		WorkDir: t.TempDir(),
+		Policy:  model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		// The estimate of this history is a few thousand tokens — nowhere near
+		// the trigger. The prior measurement is what makes it overflow.
+		ContextWindow:      10_000,
+		PriorContextTokens: 900_000,
+		Summarize:          withSummary(client),
+	}, func(ev Event) {
+		if ev.Kind == EventCompacted {
+			compacted = append(compacted, ev)
+		}
+	})
+
+	if len(compacted) == 0 {
+		t.Fatal("a prior measurement over the window must trigger compaction before the first request")
+	}
+	if client.summaryCount() == 0 {
+		t.Fatal("the compaction must reach the summarizer")
+	}
+}
+
+// TestRun_PriorMeasurementDoesNotOverrideTheEstimateDown pins the direction:
+// the prior number is a FLOOR, not a replacement. A conversation that already
+// fits must not be compacted because a stale measurement says it does not.
+func TestRun_PriorMeasurementDoesNotOverrideTheEstimateDown(t *testing.T) {
+	client := &summaryClient{rounds: []func(llm.Request) []llm.Event{textRound("ok")}}
+
+	_, _ = RunSync(context.Background(), Spec{
+		Client:             client,
+		Prompt:             "hi",
+		History:            manyTurns(2, 100),
+		WorkDir:            t.TempDir(),
+		Policy:             model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow:      1_000_000,
+		PriorContextTokens: 10,
+	}, nil)
+
+	if client.summaryCount() != 0 {
+		t.Fatal("a tiny prior measurement must not trigger compaction")
+	}
+}
+
+// TestRun_CompactionKeepsTheMeasurementUsable pins that a compaction pass
+// re-bases the anchor instead of throwing it away: after folding, the reported
+// size must still be on the measured scale and must have shrunk, so the panel
+// and the next gate agree.
+//
+// The failure it forbids: dropping the anchor on a rewrite makes the panel fall
+// back to the character-based estimate — the very number that read 45% for a
+// prompt the provider was rejecting.
+func TestRun_CompactionKeepsTheMeasurementUsable(t *testing.T) {
+	big := strings.Repeat("x", 40000) // ~10k estimated tokens per read
+	root := t.TempDir()
+	writeFile(t, root, big)
+
+	rounds := []func(llm.Request) []llm.Event{
+		// Round 1: the provider measures the prompt far over the window and the
+		// model asks for a large read.
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "reading"},
+				{Kind: llm.KindUsage, Usage: &llm.Usage{InputTokens: 900_000, PromptTotal: 900_000}},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}},
+				{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"a.txt"}`}},
+				{Kind: llm.KindDone},
+			}
+		},
+		textRound("done"),
+	}
+	client := &summaryClient{rounds: rounds, summaryReplies: []string{"SUMMARY"}}
+
+	var done Event
+	var compacted int
+	_, _ = RunSync(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "go",
+		History:       manyTurns(20, 2000),
+		WorkDir:       root,
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 100_000,
+		Summarize:     withSummary(client),
+	}, func(ev Event) {
+		switch ev.Kind {
+		case EventCompacted:
+			compacted++
+		case EventDone:
+			done = ev
+		}
+	})
+
+	if compacted == 0 {
+		t.Fatal("a measured 900k prompt over a 100k window must compact")
+	}
+	// The provider's measurement is the scale; compaction folded most of the
+	// conversation away, so the reported size must be far below it. A dropped
+	// anchor would report the tiny estimate instead, which is the bug this
+	// change is about.
+	if done.ContextTokens <= 0 {
+		t.Fatalf("a known window must report a size, got %d", done.ContextTokens)
+	}
+	if done.ContextTokens >= 900_000 {
+		t.Fatalf("compaction must shrink the reported size, got %d", done.ContextTokens)
+	}
+}
+
+// TestUsage_PromptSize pins the per-protocol arithmetic behind the anchor.
+func TestUsage_PromptSize(t *testing.T) {
+	tests := []struct {
+		name string
+		u    llm.Usage
+		want int
+	}{
+		{
+			"explicit total wins",
+			llm.Usage{InputTokens: 1, PromptTotal: 1234},
+			1234,
+		},
+		{
+			"openai input already includes the cache",
+			llm.Usage{InputTokens: 1000, CacheReadTokens: 800},
+			1000,
+		},
+		{
+			"anthropic input excludes the cache",
+			llm.Usage{InputTokens: 200, CacheReadTokens: 800, CacheWriteTokens: 50},
+			1050,
+		},
+		{
+			"nothing reported",
+			llm.Usage{},
+			0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.u.PromptSize(); got != tc.want {
+				t.Fatalf("PromptSize() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
