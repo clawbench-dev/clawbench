@@ -40,6 +40,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 | [自我提升](features/self-improve.md) | 每晚把已归档 / 已软删除的**单聊**会话从最近往回挑，交给**内置智能体**读全文后**直接写**技能与**记忆**（写入即生效，不留待审队列）：工具里做硬规则（只认 `{data-dir}/self-improve/skills/` 下的托管技能、先读后写、唯一匹配、不整份重写）、技能与记忆两个对等页签（可改可删，删除进回收站、保留期内可恢复或清空）、整理进度记表 `self_improve_sessions`（最近优先）、记忆拼进每轮系统提示词（全局 + 本项目两级，有硬上限、敏感内容丢弃）、Chat 输入框「总结经验」单会话即时整理、用「自我提升模型」场景 `helper_model.tasks.self_improve` |
 | [语音输入](features/stt.md) | 双模式语音识别（流式 WS + 非流式 POST）、vLLM Whisper / 豆包 Seed-ASR / 阿里云百炼 / 腾讯云语音识别、增量识别 + 最终全量、安全上下文检测、快捷键触发、**语音对话**（一直开麦、句尾触发词或停顿即发送、答完自动再听、可开口打断、回声当回声丢弃）、统一收音与静音处理（麦克风约束/灵敏度/频段过滤/触发词与打断词解析三处共用） |
 | [推荐回复](features/chat-recommendation.md) | AI 回复完成后自动生成下一步建议、stable/rolling 分离支持 prompt caching、快捷指令感知、离线恢复、会话隔离 |
+| [内嵌浏览器](features/client-browser.md) | 桌面客户端左栏的「浏览器」页签（Electron `<webview>`，分区独立 `persist:clawbench-browser`）+ 内置 MCP 的 8 个 `browser_*` 工具（navigate/back/snapshot/screenshot/click/type/press/scroll，动作类带最新快照回来）；服务端只做中转（认领 / 串行队列 / 超时 / 暂停，`internal/plugin/browser`），结果经 HTTP 回传；快照带 ref 标记、点击与输入走 DOM 事件不抢焦点；`<webview>` 开关的连带风险由强制改写 webPreferences + 按分区装规则兜底；总开关 `browser.enabled` |
 | [Web 终端](features/terminal.md) | PTY 多标签会话（独立进程组防 /dev/tty 阻塞）、三模式手势系统（浏览/手势/选择）、拖拽选择+浮动复制栏、选中即复制（默认开启，150ms 沉降收敛手势，移动端复制栏降级保留）、虚拟修饰键、键位/符号配置、终端主题切换、终端输入抽屉、终端帮助抽屉、TUI 应用支持 |
 | [Git 管理](features/git-management.md) | 历史浏览（含工作区变更页按需重拉）、文件 Diff 抽屉（prev/next 顺序导航）、提交详情面板文件/路径行标注跳转（经宿主 emit 记录跳转来源）、Worktree 隔离、分支/标签 CRUD、内联操作按钮、代码量统计（存量 cloc 快照，两层排除=内置规则 ∩ 项目 `.gitignore` + 增量 git stats 时间窗，双子页）、停靠页与抽屉共享同一套历史视图逻辑 |
 | [文件管理](features/file-management.md) | 目录浏览（browse）+ 文件查看（view）独立 Tab、项目根目录也保留面包屑与复制路径、按 `.gitignore` 灰显 git 不跟踪的条目（仅淡化、仍可操作）、右键菜单命中范围与资源管理器一致、停靠预览窗格（工具栏开关 → 列表下方可拖拽高度的预览区，目录列出内容、文件复用代码切片/媒体渲染）、预览按行窗口取数（`lineStart`/`lineEnd` + `totalLines`，大文件不整体传输，行窗口不受整文件大小上限约束）、CodeMirror 代码编辑（浏览/编辑双模式）、**语法高亮覆盖 170+ 种语言且按需懒加载**（编辑器与 highlight.js 预览两条路径合计，首屏只带约 56 种高频语言，长尾每种一个动态 chunk；未加载时回落纯文本、语法包到达后由版本号触发重渲染）、VS Code 风格 sticky scroll、Markdown 标题锚定滚动同步、Markdown HTML 导出（共享渲染管线重建自包含单文件）、内联缩放（桌面端点图就地放大，滚轮围绕光标、拖拽平移）、代码链接预览（点击验证过的代码文件路径/path:line 链接弹出代码切片浮层卡片，图片目标可开灯箱，详见文件管理规格）、文件分享链接（capability token 公开只读，边界=创建时快照的根；分享页目录跟随阅读位置高亮、Excalidraw 画布只读预览）、Excalidraw 画布编辑（iframe 内嵌独立构建 + 保存写回原文件）、内联音频/视频播放器、二进制文件处理（64KB/512KB 截断 + forceText）、目录导航栈、双候选路径解析、文件刷新与差异高亮（useFileRefresh 统一三种触发 + Markdown 块级差异 + 代码行级差异 + 两阶段闪烁）、刷新跳过加载遮罩、编辑、上传/下载产品内进度条（累计字节，三端统一）、上传（含文件夹上传/目录树下载/粘贴上传）、目录跳转（文件管理器接受绝对或项目相对路径、项目选择对话框仅绝对路径，提示文案分别如实描述）、**Windows UNC 共享（Samba）作为独立根**（无需映射盘符；拒绝裸服务器名与设备命名空间，POSIX 不启用）、拖放移动、面包屑拖拽到聊天（含多选一次性拖拽）、低频动作收进常驻「更多」菜单、预览滚动懒加载（无行数上限）、空文件不误报越界、Office 预览随容器尺寸自适应（ResizeObserver 覆盖分隔条拖拽与 dock 切换）、面包屑返回上一级、预览跟随键盘选择、排序、网格视图、键盘快捷键、代码符号提取、归档打包 |
@@ -84,7 +85,7 @@ ClawBench 是移动端交互适配优先、桌面端完整支持的多端 AI 工
 
 | 模块 | 说明 |
 |------|------|
-| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（365 路径 / 462 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
+| [OpenAPI 规格](../../internal/api/openapi.yaml) | 完整 OpenAPI 3.0 单文件（373 路径 / 470 操作）：所有 HTTP 端点、鉴权标注、统一错误体、请求/响应 schema；WebSocket 与 SSE 端点以说明形式收录。源文件已迁至 `internal/api/openapi.yaml` 以支持 `go:embed`（详见 [API 文档说明](api/README.md)） |
 
 ### client/ — 客户端
 

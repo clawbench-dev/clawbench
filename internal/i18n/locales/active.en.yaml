@@ -526,6 +526,11 @@ ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
 PdfTransDisabled: PDF translation is disabled
+BrowserDisabled: the browser feature is disabled
+BrowserNoClient: no client has the browser tab open. Ask the user to open the Browser tab in the desktop client and try again
+BrowserPaused: the user paused AI control of the browser. Wait until they resume it
+BrowserTimeout: timed out waiting for the browser. The step may already have run — call browser_snapshot first to see the current page before retrying
+BrowserShuttingDown: the server is shutting down; the action was cancelled
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name

@@ -7,6 +7,7 @@ import { stopRemoteControlHelper } from './remoteControl'
 import { createMainWindow, getMainWindow } from './window'
 import { registerBridge } from './bridge'
 import { registerCertificateHandler } from './certificate'
+import { installBrowserPartitionRules } from './browser'
 import { handOffToPointedVersion } from './install'
 import { applyInstanceProfile } from './instance'
 import { flushFloatingBounds, hasAppTray, initFloating, openMainWindow } from './floating'
@@ -211,6 +212,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
     return allowedPermissions.has(permission)
   })
+  // The in-app browser tab (left dock's 「浏览器」) runs in its own storage
+  // partition. Its rules are installed on that partition, not on one <webview>
+  // tag: a webview a user-written app created with a different `partition`
+  // attribute would otherwise bypass them. Everything is denied there — the
+  // whitelist above belongs to the app, not to a web page.
+  installBrowserPartitionRules()
   // Answer getDisplayMedia from the source the renderer declared. Installed
   // here (after ready) because the default session does not exist earlier.
   installDisplayMediaHandler()

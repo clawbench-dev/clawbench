@@ -511,6 +511,11 @@ ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
 PdfTransDisabled: PDF 译文功能已关闭
+BrowserDisabled: 浏览器功能已关闭
+BrowserNoClient: 没有客户端打开浏览器页签。请让用户在桌面客户端里打开左侧的「浏览器」页签后再试
+BrowserPaused: 用户已暂停 AI 操作浏览器。请等用户恢复后再试
+BrowserTimeout: 等待浏览器执行超时。这一步可能已经执行了，请先用 browser_snapshot 看一眼当前页面再决定要不要重试
+BrowserShuttingDown: 服务端正在退出，操作已取消
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称

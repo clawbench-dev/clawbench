@@ -295,6 +295,7 @@ export default {
     portForward: '端口映射',
     webdav: 'WebDAV 共享',
     pdfTranslate: 'PDF 译文',
+    browser: '浏览器',
 
     refresh: '刷新',
     refreshed: '已刷新',
@@ -3355,6 +3356,17 @@ export default {
     portRebound: '本地端口 {requested} 已被占用，已改用 {port}',
     bridgeUnsupported: '当前客户端版本不支持端口映射，请更新 App',
   },
+  browser: {
+    back: '后退',
+    forward: '前进',
+    reload: '刷新',
+    addressPlaceholder: '输入网址后回车',
+    pause: '暂停 AI 操作',
+    resume: '恢复 AI 操作',
+    aiIdle: 'AI 待命',
+    aiWorking: 'AI 正在操作',
+    aiPaused: 'AI 已暂停',
+  },
   pwa: {
     installDescription: '添加到主屏幕，享受更好的体验',
     install: '安装',
@@ -4166,6 +4178,7 @@ export default {
       switchConfirmTitle: '关闭这个功能？',
       switchConfirmOk: '关闭',
       consequences: {
+        browser: '浏览器：AI 不能再操作浏览器页签；已打开的页签保留，但工具会报「功能已关闭」。',
         forge: '代码托管集成：停止轮询并清空所有项目的仓库绑定，重新开启后需要重新绑定。',
         terminal: '终端：断开所有已打开的终端会话。',
         tasks: '自动化任务：取消正在运行和排队中的任务，恢复后不会补跑。',

@@ -168,15 +168,16 @@ type toolMeta struct {
 // 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
 // 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
-	GroupSearch = "search"
-	GroupTask   = "task"
-	GroupAgent  = "agent"
-	GroupConfig = "config"
+	GroupSearch  = "search"
+	GroupTask    = "task"
+	GroupAgent   = "agent"
+	GroupConfig  = "config"
+	GroupBrowser = "browser"
 )
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -248,6 +249,20 @@ var toolMetas = map[string]toolMeta{
 	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},
 	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, Dangerous: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
+
+	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
+	//
+	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余六个都会动页面
+	// （导航、点击、输入、按键、滚动），不标只读——「只选只读」这个按钮的
+	// 意义就在于让用户能只开那几个不会改东西的工具。
+	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
+	"browser_back":       {Label: "浏览器后退一页", Group: GroupBrowser},
+	"browser_snapshot":   {Label: "查看浏览器当前页面", Group: GroupBrowser, ReadOnly: true},
+	"browser_screenshot": {Label: "截取浏览器画面", Group: GroupBrowser, ReadOnly: true},
+	"browser_click":      {Label: "点击浏览器里的元素", Group: GroupBrowser},
+	"browser_type":       {Label: "在浏览器里填写文字", Group: GroupBrowser},
+	"browser_press":      {Label: "在浏览器里按键", Group: GroupBrowser},
+	"browser_scroll":     {Label: "滚动浏览器页面", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

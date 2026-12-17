@@ -2,6 +2,10 @@
   "comment": "由 internal/plugin/all/registry_snapshot_test.go 生成，供前端 web/src/composables/__tests__/dockPluginManifest.test.ts 校验 feature 键。不要手改。",
   "plugins": [
     {
+      "id": "browser",
+      "section": "browser"
+    },
+    {
       "id": "forge",
       "section": "forge"
     },

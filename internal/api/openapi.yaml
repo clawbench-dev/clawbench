@@ -82,6 +82,8 @@ tags:
     description: 市场（MCP / 技能 / 应用的源管理、浏览、详情与安装）
   - name: Secrets
     description: 凭证管理（值只写不读）
+  - name: Browser
+    description: 客户端内嵌浏览器（AI 通过内置 MCP 的 browser_* 工具驱动它）
 
 security:
   - cookieAuth: []
@@ -10502,6 +10504,203 @@ paths:
       responses:
         "101":
           description: Switching Protocols
+
+  # ── Browser ───────────────────────────────────────────────────────────────
+  /api/browser/claim:
+    post:
+      tags: [Browser]
+      summary: 认领浏览器页签
+      description: |
+        前端在「浏览器」页签打开时调一次，声明「这台设备开着浏览器」。
+
+        后来者认领即接管：前任会收到一条 `browser_owner_changed` 的 WS 事件，
+        界面提示「已被另一台设备接管」——本地的 `<webview>` 保留，但 AI 不再
+        往它发命令。同一台设备重复认领（页签重开、页面刷新）是幂等的，不会
+        把前任通知一遍。
+
+        没有主人时 AI 的工具立刻报「没有客户端打开浏览器页签」，不排队干等
+        （与 `internal/confirm` 的「人不在线就直接拒绝」同一条规则）。
+      operationId: browserClaim
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id:
+                  type: string
+                  description: 认领的客户端 id（WS 连接上的 client_id）
+      responses:
+        "200":
+          description: 已认领
+        "400":
+          description: 缺少 client_id
+
+  /api/browser/release:
+    post:
+      tags: [Browser]
+      summary: 放弃认领浏览器页签
+      description: |
+        页签关闭或页面卸载时调一次。**只清掉自己的认领**：另一台设备已经
+        接管时，前任的 release 不能把新主人的认领一起清掉。
+      operationId: browserRelease
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id:
+                  type: string
+      responses:
+        "200":
+          description: 已放弃
+
+  /api/browser/control:
+    post:
+      tags: [Browser]
+      summary: 暂停 / 恢复 AI 操作浏览器
+      description: |
+        用户在浏览器页签里点「暂停 AI 操作」时发 `paused: true`。暂停之后
+        AI 的工具会收到「用户已暂停」的 409，不会再点；恢复后照常。
+
+        `paused` 字段**必须显式传**：缺字段是 400，不是「恢复」——一次写错
+        字段的请求不该悄悄解除暂停。
+      operationId: browserControl
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paused]
+              properties:
+                paused:
+                  type: boolean
+      responses:
+        "200":
+          description: 新的状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  owner:
+                    type: string
+                  paused:
+                    type: boolean
+        "400":
+          description: 缺少 paused 字段
+
+  /api/browser/state:
+    get:
+      tags: [Browser]
+      summary: 浏览器认领与暂停状态
+      description: |
+        返回 `owner`（认领了浏览器的 client_id，空表示没人认领）与 `paused`
+        （AI 是否被暂停）。前端用它做首屏状态与测试断言。
+      operationId: browserState
+      responses:
+        "200":
+          description: 状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  owner:
+                    type: string
+                  paused:
+                    type: boolean
+
+  /api/browser/exec:
+    post:
+      tags: [Browser]
+      summary: 执行一条浏览器命令（内置 MCP 工具调用）
+      description: |
+        给内置 MCP 服务里的 `browser_*` 工具用，**只接受带 MCP 令牌的调用方**
+        （与 `/api/secrets/tools/*` 同一套 `middleware.IsMCPTokenRequest`）。
+
+        阻塞到客户端交回结果或超时：动作类 30 秒、导航类 60 秒。失败一律是
+        **409**（「这次没做成，可以再试或换个做法」）而不是 403（会被模型读成
+        「我没权限」于是不再尝试，用户也看不到该做的那一步）：
+
+        - 没有客户端开着页签 / 认领的设备已离线；
+        - 用户暂停了 AI 操作；
+        - 等待超时——措辞会写明「这一步可能已经执行了」，避免模型重试造成
+          重复点击；
+        - 客户端自己报告执行失败（`error` 原样转达）。
+      operationId: browserExec
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: 动作名（navigate / back / snapshot / screenshot / click / type / press / scroll）
+                args:
+                  type: object
+                  description: 动作参数，形状由 name 决定
+      responses:
+        "200":
+          description: 执行结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                    description: 给模型看的文字（动作类工具带最新页面快照）
+                  image_base64:
+                    type: string
+                    description: "仅截图类命令有值（JPEG 的 base64，不带 data: 前缀）"
+        "409":
+          description: 没有客户端、已暂停、超时，或客户端报告执行失败
+        "403":
+          description: 没有 MCP 令牌
+
+  /api/browser/result:
+    post:
+      tags: [Browser]
+      summary: 交回一条浏览器命令的结果
+      description: |
+        浏览器页签执行完自己 POST 回来（登录态）。`id` 不存在、已过期或已被
+        回答过都是 **404**：重复提交不会执行两次。
+      operationId: browserResult
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, ok]
+              properties:
+                id:
+                  type: string
+                ok:
+                  type: boolean
+                text:
+                  type: string
+                image_base64:
+                  type: string
+                error:
+                  type: string
+      responses:
+        "200":
+          description: 已交回
+        "400":
+          description: 请求体不合法
+        "404":
+          description: 这条命令不存在或已过期
 
   # ── Terminal ──────────────────────────────────────────────────────────────
   /api/terminal/ws:

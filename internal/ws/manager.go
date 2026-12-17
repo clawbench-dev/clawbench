@@ -318,6 +318,36 @@ func (m *Manager) SendToClient(clientID string, msg ServerMessage) bool {
 	return m.broadcastToSubscription(clientID, msg)
 }
 
+// SendToClientEphemeral sends a ServerMessage to ONE connected client without
+// entering the reconnect replay buffer.
+//
+// It exists for commands that must NOT be replayed: a browser click is the
+// motivating case (replaying it after a reconnect clicks the button a second
+// time). It also never closes the connection on a full queue — the caller
+// already treats "not delivered" as a failure and reports it.
+//
+// Returns false when the client is unknown or not connected.
+func (m *Manager) SendToClientEphemeral(clientID string, msg ServerMessage) bool {
+	return m.deliverToSubscription(clientID, msg, ephemeralDelivery)
+}
+
+// IsClientConnected reports whether the given client has a live WebSocket.
+//
+// Used by the browser broker before queueing a command: an owner that is not
+// connected cannot execute anything, and waiting for it would just burn the
+// model's time before reporting the same error.
+func (m *Manager) IsClientConnected(clientID string) bool {
+	m.mu.Lock()
+	sub, ok := m.subscriptions[clientID]
+	m.mu.Unlock()
+	if !ok {
+		return false
+	}
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	return sub.conn != nil && sub.writeMu != nil
+}
+
 // BroadcastEvent sends an event to all connected clients, or buffers for replay.
 // Events are fanned out to every subscription independently:
 // - WS connected → send via WS (and buffer for replay)

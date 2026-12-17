@@ -9,6 +9,7 @@
 package all
 
 import (
+	"clawbench/internal/plugin/browser"
 	"clawbench/internal/plugin/forge"
 	"clawbench/internal/plugin/kb"
 	"clawbench/internal/plugin/live"
@@ -39,4 +40,5 @@ func RegisterAll(port int) {
 	webdav.Register()
 	selfimprove.Register()
 	pdftrans.Register()
+	browser.Register()
 }

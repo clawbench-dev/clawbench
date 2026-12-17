@@ -51,7 +51,18 @@ function staticAssetResolver(): import('vite').Plugin {
 }
 
 export default defineConfig({
-  plugins: [vue(), staticAssetResolver()],
+  plugins: [
+    // `webview` is Electron's page element, not a Vue component — see
+    // vite.config.ts for the same setting.
+    vue({
+      template: {
+        compilerOptions: {
+          isCustomElement: (tag) => tag === 'webview',
+        },
+      },
+    }),
+    staticAssetResolver(),
+  ],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'web/src'),

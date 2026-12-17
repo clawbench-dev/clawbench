@@ -319,6 +319,9 @@ type Config struct {
 	// Defaults to ON (see plugin/config/pdftrans.go) — unlike most features,
 	// its absence from an old config.yaml must mean "on", not "off".
 	PdfTrans PdfTransConfig `yaml:"pdftrans"`
+	// Browser 是客户端内嵌浏览器页签的总开关（AI 通过内置 MCP 的
+	// browser_* 工具驱动它）。默认开，见 internal/plugin/config/browser.go。
+	Browser BrowserConfig `yaml:"browser"`
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -344,6 +347,19 @@ type Config struct {
 type PdfTransConfig struct {
 	// Enabled is the master switch. Defaults to TRUE (via the config
 	// defaults, not the zero value).
+	Enabled bool `yaml:"enabled"`
+}
+
+// BrowserConfig is the client-embedded browser tab (AI drives it through the
+// built-in MCP server's browser_* tools).
+//
+// It has one field on purpose: the browser itself runs in the desktop client,
+// so the server has nothing to tune — the only question is whether the feature
+// exists at all. Zero value is "off"; a config that never wrote this block
+// reads as ON via internal/plugin/config/browser.go.
+type BrowserConfig struct {
+	// Enabled is the master switch. Defaults to TRUE (via the config defaults,
+	// not the zero value).
 	Enabled bool `yaml:"enabled"`
 }
 

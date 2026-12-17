@@ -1,0 +1,67 @@
+# 内嵌浏览器（客户端页签 + AI 通过 MCP 驱动）
+
+桌面客户端左栏的「浏览器」页签：网页在客户端里渲染（Electron 的 `<webview>`），AI 通过内置 MCP 的 `browser_*` 工具驱动它，用户能在页签里看着每一步。**浏览器只在客户端跑，服务端只做中转**——认领、转发、把结果交回去。完整设计见 [`docs/plans/2026-12-17-client-browser-design.md`](../../plans/2026-12-17-client-browser-design.md)。
+
+## 流程图
+
+### 一次工具调用的完整链路
+
+```mermaid
+sequenceDiagram
+    participant AI as 智能体
+    participant MCP as clawbench --mcp-server
+    participant S as 服务端（internal/plugin/browser）
+    participant W as 渲染层（页签里的 <webview>）
+    participant P as 浏览器页面
+
+    AI->>MCP: browser_click {ref: "r7"}
+    MCP->>S: POST /api/browser/exec（MCP 令牌）
+    S->>S: 找主人 → 排进串行队列 → 推 WS 事件
+    S->>W: browser_command {id, name, args}
+    W->>P: executeJavaScript（注入的点击脚本）
+    P-->>W: 结果
+    W->>P: 再取一次快照
+    W-->>S: POST /api/browser/result {id, ok, text}
+    S-->>MCP: 200 {text}
+    MCP-->>AI: 工具结果
+```
+
+结果走 HTTP 回、不走 WS 回：与危险动作确认（`internal/confirm`）、缺凭证申请（`internal/secretrequest`）同一个形状。命令走 WS 且**不缓冲**（`ws.Manager.SendToClientEphemeral`）——命令被重放等于再点一次。
+
+### 谁算「浏览器主人」
+
+```mermaid
+flowchart TD
+    A[AI 调 browser_* 工具] --> B{有客户端认领?}
+    B -->|否| C[409 BrowserNoClient<br/>不排队干等]
+    B -->|是| D{认领的设备在线?}
+    D -->|否| C
+    D -->|是| E{用户按了暂停?}
+    E -->|是| F[409 BrowserPaused]
+    E -->|否| G[推 browser_command<br/>等结果或超时]
+    G --> H{交回结果?}
+    H -->|是| I[200 交还给模型]
+    H -->|超时| J[409 BrowserTimeout<br/>文案写明「可能已经执行了」]
+```
+
+## 功能与设计要点
+
+### 功能清单
+
+- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：工具条（后退 / 前进 / 刷新 / 地址栏）+ AI 状态灯 + 暂停按钮 + 一个 `<webview>`。`<webview>` 是 Electron 提供的页面元素，要主窗口打开 `webviewTag` 开关才能用，所以页签**只在桌面客户端出现**（`available()` 判 `isDesktopApp()`）。
+- **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。
+- **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
+- **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
+- **暂停 AI 操作**：页签工具条上的按钮；暂停后工具立刻收到 409。
+- **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
+
+### 设计要点
+
+- **点击/输入走 DOM 事件，不走 `sendInputEvent`**：后者要求 webContents 拿到焦点，AI 一操作就把用户正在打字的输入框焦点抢走。填输入框用**原生 value setter + input/change 事件**——React/Vue 的受控输入只认这个，直接改 `.value` 会被框架改回去。
+- **命令串行**：同一时刻只有一条在飞，后来的排队（两个会话同时点同一个页面，结果谁也说不清是哪一步造成的）。
+- **没有主人不排队等**：认领还在但设备离线，按「没有客户端」处理——与确认通道「人不在线就直接拒绝」同一条规则。
+- **超时文案必须写「可能已经执行了」**：一次点击超时多半是页面没停下来而不是没点出去；写成「超时，没执行」会让模型放心重试，同一处被点两遍。
+- **失败一律 409 而不是 403**：403 会被模型读成「我没权限」于是不再尝试，用户也看不到该做的那一步（去开页签）。
+- **`<webview>` 开关的连带风险**：开关一开，页面里任何脚本都能造 `<webview>`——托管应用页面与主界面同页执行，写几行代码就能拿到它。主进程拦不住（`will-attach-webview` 分不出是谁创建的）。兜底是**强制改写每个 webview 的 webPreferences**（关 node、开隔离与沙箱、剥 preload）+ **按分区装规则**（权限全拒、只允许 http/https、下载拦截），不是堵住。见 `desktop/src/main/browser.ts`。
+- **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 Cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
+- **不需要新增桌面桥成员**：`<webview>` 的接口全在渲染层，主进程只改配置——不碰协议号那条发布守卫。

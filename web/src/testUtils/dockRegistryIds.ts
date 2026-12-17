@@ -20,6 +20,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
   'view',
   'history',
   'forge',
+  'browser',
   'tasks',
   'terminal',
   'stats',
@@ -42,6 +43,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
  */
 export const TEST_DOCK_FEATURES: readonly string[] = [
   'forge.enabled',
+  'browser.enabled',
   'tasks.enabled',
   'terminal.enabled',
   'mail.enabled',

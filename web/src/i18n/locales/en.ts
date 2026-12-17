@@ -298,6 +298,7 @@ export default {
     portForward: 'Port Mapping',
     webdav: 'WebDAV Share',
     pdfTranslate: 'PDF translation',
+    browser: 'Browser',
 
     refresh: 'Refresh',
     refreshed: 'Refreshed',
@@ -3345,6 +3346,17 @@ export default {
     portRebound: 'Local port {requested} was in use; using {port} instead',
     bridgeUnsupported: 'This client version cannot forward ports — please update the app',
   },
+  browser: {
+    back: 'Back',
+    forward: 'Forward',
+    reload: 'Reload',
+    addressPlaceholder: 'Enter a URL and press Enter',
+    pause: 'Pause AI control',
+    resume: 'Resume AI control',
+    aiIdle: 'AI idle',
+    aiWorking: 'AI is working',
+    aiPaused: 'AI paused',
+  },
   pwa: {
     installDescription: 'Add to home screen for a better experience',
     install: 'Install',
@@ -4155,6 +4167,7 @@ export default {
       switchConfirmTitle: 'Turn this feature off?',
       switchConfirmOk: 'Turn off',
       consequences: {
+        browser: 'Browser: AI can no longer drive the browser tab; the tab stays open but the tools report the feature is off.',
         forge: 'Software Forge: stops polling and clears every project’s repository binding. Turning it back on requires binding again.',
         terminal: 'Terminal: disconnects every open terminal session.',
         tasks: 'Automation Tasks: cancels running and queued tasks. They are not re-run when you turn it back on.',
