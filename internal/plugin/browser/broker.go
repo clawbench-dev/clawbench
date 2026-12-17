@@ -28,6 +28,11 @@ const (
 	ActionTimeout = 30 * time.Second
 	// NavigateTimeout 是导航类命令（navigate / back / reload）的等待上限。
 	NavigateTimeout = 60 * time.Second
+	// ClaimWait 是「请客户端开页签」之后等它认领的时长。
+	//
+	// 页签本身是秒开的（面板是按需加载的组件），所以这个等待很短：等不到
+	// 就当它没开成（用户可能在别的页签、或者客户端关着窗口），直接报错。
+	ClaimWait = 8 * time.Second
 )
 
 // 推给前端的 WS 事件名。前端已按这个名字实现，不要改。
@@ -36,6 +41,12 @@ const (
 	EventCommand = "browser_command"
 	// EventOwnerChanged 是「浏览器主人换了」——前任收到它就该停手。
 	EventOwnerChanged = "browser_owner_changed"
+	// EventOpenTab 让一个连着 WS 的客户端把浏览器页签打开（并认领它）。
+	//
+	// AI 调浏览器工具时页签没开，不再直接报「没有客户端打开浏览器页签」：
+	// 只要有一台设备连着，就请它把页签打开——用户能看着 AI 动手，命令也
+	// 才有人执行。
+	EventOpenTab = "browser_open_tab"
 )
 
 // 交给模型的错误文本。
@@ -43,8 +54,11 @@ const (
 // 每一句都要说清「现在是什么状态、人该做什么」：模型拿不到原因就只能瞎猜
 // 或者反复重试，那比直接告诉它「去让用户开页签」糟糕得多。
 var (
-	// ErrNoOwner 没有客户端认领浏览器（页签没开，或认领的客户端已离线）。
-	ErrNoOwner = errors.New("没有客户端打开浏览器页签。请让用户在桌面客户端里打开左侧的「浏览器」页签后再试")
+	// ErrNoOwner 没有任何设备能跑浏览器（没有客户端在线）。
+	//
+	// 以前这句在「页签没开」时也报，但页签是服务端请客户端打开的——只有
+	// 连一台设备都没有时才是真的没辙，要让用户先把客户端打开。
+	ErrNoOwner = errors.New("没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试")
 	// ErrTimeout 等客户端交回结果超时。
 	//
 	// 措辞必须写明「可能已经执行了」：一次点击超时多半是页面没停下来，
@@ -116,6 +130,13 @@ type Broker struct {
 	notifyOwnerChanged func(clientID string)
 	// isOnline 问某个 client 是否还连着 WS。
 	isOnline func(clientID string) bool
+	// onlineClients 列出此刻连着 WS 的客户端 id。
+	onlineClients func() []string
+	// requestOpenTab 请一台客户端把浏览器页签打开（并认领它）。
+	requestOpenTab func(clientID string)
+	// claimWait 是「请客户端开页签」之后等它认领的时长。字段化是为了让
+	// 测试把它压到毫秒级。
+	claimWait time.Duration
 }
 
 // NewBroker 创建通道。
@@ -139,6 +160,9 @@ func NewBroker() *Broker {
 			})
 		},
 		isOnline: defaultIsOnline,
+		onlineClients: defaultOnlineClients,
+		requestOpenTab: defaultRequestOpenTab,
+		claimWait: ClaimWait,
 	}
 }
 
@@ -162,6 +186,29 @@ func defaultIsOnline(clientID string) bool {
 		return false
 	}
 	return mgr.IsClientConnected(clientID)
+}
+
+func defaultOnlineClients() []string {
+	mgr := ws.GetManager()
+	if mgr == nil {
+		return nil
+	}
+	return mgr.ConnectedClientIDs()
+}
+
+// defaultRequestOpenTab 请一台客户端把浏览器页签打开。
+//
+// 走「定向、不缓冲」那条路：页签开不开是此刻的事，断线重连后重放一遍
+// 「请打开页签」会让用户莫名其妙多一个页签。
+func defaultRequestOpenTab(clientID string) {
+	mgr := ws.GetManager()
+	if mgr == nil || clientID == "" {
+		return
+	}
+	mgr.SendToClientEphemeral(clientID, ws.ServerMessage{
+		Type:  ws.MessageTypeEvent,
+		Event: EventOpenTab,
+	})
 }
 
 var defaultBroker = NewBroker()
@@ -260,17 +307,91 @@ func (b *Broker) HasLiveOwner() bool {
 	return b.isOnline(owner)
 }
 
+// EnsureOwner 是 ensureOwner 的导出形式：需要「先确认有人能执行」的调用方
+// （serveExec 要先改写本机地址、建端口映射）可以提前调它。已经有人认领时
+// 立刻返回 nil。
+func (b *Broker) EnsureOwner(ctx context.Context) error {
+	return b.ensureOwner(ctx)
+}
+
+// ensureOwner 在没有认领者时请一台在线的客户端打开浏览器页签，并等它认领。
+//
+// 三件事按顺序做，缺一条都不行：
+//   - 先看有没有设备连着：一台都没有就只能报「没有在线的客户端」；
+//   - 请一台（挑一台在线的）把页签打开——客户端收到 browser_open_tab 就
+//     切到浏览器页签，面板挂载后自己发 claim；
+//   - 等它认领，最多 ClaimWait。等到了就当没事发生，等不到就报错。
+func (b *Broker) ensureOwner(ctx context.Context) error {
+	if b.HasLiveOwner() {
+		return nil
+	}
+	clients := b.onlineClients()
+	if len(clients) == 0 {
+		return ErrNoOwner
+	}
+	// 一台一台请：第一台（通常就是用户正看着的那台）开了就够。多请几台会
+	// 让所有设备的页签都弹出来，还会互相接管。
+	b.requestOpenTab(clients[0])
+	slog.Info("browser: 请客户端打开浏览器页签", "client_id", clients[0], "clients", len(clients))
+
+	deadline := time.NewTimer(b.claimWait)
+	defer deadline.Stop()
+	// 轮询比「认领时发通知」简单，也不会漏掉：认领是 HTTP 请求，跟这里不
+	// 共享锁。间隔取 claimWait 的 1/8，最多几十次查询。
+	interval := b.claimWait / 8
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if b.HasLiveOwner() {
+				return nil
+			}
+		case <-deadline.C:
+			if b.HasLiveOwner() {
+				return nil
+			}
+			return ErrNoOwner
+		case <-ctx.Done():
+			return ErrShuttingDown
+		}
+	}
+}
+
+// SetOpenTabForTest 替换「列出在线客户端 / 请它开页签」两个钩子，并可选地把
+// 等待时长压短。返回恢复函数。只给测试用。
+func (b *Broker) SetOpenTabForTest(clients func() []string, open func(string), wait time.Duration) func() {
+	origClients, origOpen, origWait := b.onlineClients, b.requestOpenTab, b.claimWait
+	if clients != nil {
+		b.onlineClients = clients
+	}
+	if open != nil {
+		b.requestOpenTab = open
+	}
+	if wait > 0 {
+		b.claimWait = wait
+	}
+	return func() { b.onlineClients, b.requestOpenTab, b.claimWait = origClients, origOpen, origWait }
+}
+
 // Exec 执行一条浏览器命令，阻塞到有结果、超时或服务退出。
 //
 // 返回的 Result 里 OK=false 时 Error 就是给模型看的原因。
+//
+// 没人认领浏览器时**不直接报错**：只要有一台设备连着，就请它把页签打开并
+// 等它认领（ensureOwner）。用户不用先去点一下那个页签——AI 一调工具，页签
+// 自己就开了。连一台设备都没有才是真的没辙，那时才报 ErrNoOwner。
 func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Result, error) {
-	owner := b.State()
-	if owner == "" {
-		return Result{}, ErrNoOwner
+	if !b.HasLiveOwner() {
+		if err := b.ensureOwner(ctx); err != nil {
+			return Result{}, err
+		}
 	}
-	if !b.isOnline(owner) {
-		// 认领还在，但设备已经离线（断网、进程被杀）。这不是「等一等就
-		// 好了」——用户不在跟前，排队干等只是把模型卡住几十秒再报同一个错。
+	owner := b.State()
+	if owner == "" || !b.isOnline(owner) {
 		return Result{}, ErrNoOwner
 	}
 

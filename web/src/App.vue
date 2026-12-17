@@ -2600,6 +2600,15 @@ const removeSecretRequestHandler = onEvent((event, data) => {
     if (req) useSecretRequest().enqueue(req)
 })
 
+// AI 要动浏览器而当时没人开着浏览器页签：服务端会请一台在线的客户端把页签
+// 打开（browser_open_tab）。切到浏览器页签，面板挂载后自己会认领——用户不用
+// 先去点那个页签。
+const removeBrowserOpenTabHandler = onEvent((event) => {
+    if (event !== 'browser_open_tab') return
+    if (tabBlocked('browser')) return
+    switchTab('browser')
+})
+
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
     const payload = (data || {}) as Record<string, unknown>
@@ -5650,6 +5659,7 @@ onUnmounted(() => {
     stopDockResize()
     stopWideDockResize()
     removeTaskHandler()
+    removeBrowserOpenTabHandler()
     removeDataChangedHandler()
     removeMcpConfirmHandler()
     removeSecretRequestHandler()

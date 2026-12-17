@@ -547,11 +547,34 @@ async function snapshotWithDialog(webview: WebviewElement): Promise<string> {
   return note ? text + note : text
 }
 
+/**
+ * 等当前 `<webview>` 就绪。
+ *
+ * 面板刚被叫起来（AI 调浏览器工具 → 服务端请客户端开页签）时，命令可能比
+ * 网页视图挂上来得早：认领是面板 onMounted 里发的，而 `<webview>` 的 ref
+ * 要等这一轮渲染完才回调。没等这一下，第一条命令就会报「浏览器页签还没
+ * 准备好」。
+ */
+function waitForWebview(timeoutMs = 2000): Promise<WebviewElement | null> {
+  if (currentWebview) return Promise.resolve(currentWebview)
+  return new Promise((resolve) => {
+    const started = Date.now()
+    const tick = () => {
+      if (currentWebview) return resolve(currentWebview)
+      if (Date.now() - started >= timeoutMs) return resolve(null)
+      setTimeout(tick, 25)
+    }
+    tick()
+  })
+}
+
 /** 收到一条服务端命令。 */
 export async function handleCommand(cmd: BrowserCommand): Promise<void> {
   if (!cmd?.id) return
   busy.value = true
   try {
+    // 刚被叫起来的页签：等网页视图挂上再跑，别把「还没准备好」当成执行失败。
+    if (!currentWebview) await waitForWebview()
     const result = await runCommand(cmd)
     await postResult(cmd.id, result.ok, result.text, result.error, result.image)
   } finally {

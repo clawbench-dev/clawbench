@@ -375,6 +375,26 @@ func (m *Manager) IsClientConnected(clientID string) bool {
 	return sub.conn != nil && sub.writeMu != nil
 }
 
+// ConnectedClientIDs lists the client ids that currently have a live WebSocket.
+//
+// Used by the browser broker when nobody has claimed the browser yet: it needs
+// someone to wake up (open the tab) instead of just reporting "no client".
+// Order is unspecified — callers that need one pick however they like.
+func (m *Manager) ConnectedClientIDs() []string {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.subscriptions))
+	for id, sub := range m.subscriptions {
+		sub.mu.Lock()
+		live := sub.conn != nil && sub.writeMu != nil
+		sub.mu.Unlock()
+		if live {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	return ids
+}
+
 // SetClientRemoteAddr records where this client's WebSocket connected from.
 //
 // Called once by EventsHandler right after Subscribe. Kept off the Subscribe

@@ -318,3 +318,23 @@ describe('desktop driver branch (CDP)', () => {
     expect(sent.ok).toBe(true)
   })
 })
+
+describe('a command arriving right after the tab is woken up', () => {
+  it('waits for the webview to register instead of failing as "not ready"', async () => {
+    // 面板刚被叫起来（AI 调工具 → 服务端请客户端开页签）时，命令可能比
+    // <webview> 的 ref 回调来得早。这条钉的是「等一下再跑」。
+    const handlers: Array<(event: string, data: unknown) => void> = []
+    const uninstall = installBrowserListeners((h) => {
+      handlers.push(h)
+      return () => {}
+    })
+    handlers[0]('browser_command', { id: 'w2', name: 'snapshot' })
+    // 网页视图在命令到达之后才挂上来（下一轮渲染）。
+    setTimeout(() => registerWebview(fakeWebview()), 20)
+    await new Promise((r) => setTimeout(r, 120))
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')
+    expect(sent).toBeDefined()
+    expect((sent![1] as { ok: boolean }).ok).toBe(true)
+    uninstall()
+  })
+})

@@ -695,6 +695,7 @@ function stopLoading(): void {
 let uninstallListeners: (() => void) | null = null
 
 let uninstallAndroidResultHook: (() => void) | null = null
+let unregisterOpenTabClaim: (() => void) | null = null
 
 onMounted(() => {
   document.addEventListener('keydown', onPanelKeydown)
@@ -704,6 +705,12 @@ onMounted(() => {
   uninstallListeners = installBrowserListeners(onEvent)
   void refreshState()
   void claimBrowser()
+  // 服务端请这台客户端开页签时（AI 调浏览器工具而页签没开着）重新认领一次：
+  // 面板可能早就挂载着（切页签只是 v-show），但当时的认领可能被另一台设备
+  // 接管过，光切过来不够——要再 claim 一次才算数。
+  unregisterOpenTabClaim = onEvent((event) => {
+    if (event === 'browser_open_tab') void claimBrowser()
+  })
   openParkedUrl()
   // 网页区一动（转屏、软键盘弹出、侧栏折叠）就重新量一次位置给原生。
   if (nativeBrowser && typeof ResizeObserver !== 'undefined' && viewHostRef.value) {
@@ -768,6 +775,8 @@ onBeforeUnmount(() => {
   if (nativeBrowser) hideAndroidBrowser()
   uninstallAndroidResultHook?.()
   uninstallAndroidResultHook = null
+  unregisterOpenTabClaim?.()
+  unregisterOpenTabClaim = null
   uninstallListeners?.()
   uninstallListeners = null
   registerWebview(null)

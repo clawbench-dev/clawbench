@@ -249,3 +249,118 @@ func TestExec_OwnerChangedWhileQueued(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoOwner, "主人换了之后，排队的命令不该发给新主人")
 	assert.Equal(t, 1, sent.len())
 }
+
+// ── 没人认领时自动请客户端开页签 ──────────────────────────────────────────
+
+func TestExec_NoOwnerButClientOnline_AsksItToOpenTab(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	var asked []string
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"dev-1"} },
+		func(id string) {
+			asked = append(asked, id)
+			// 客户端收到 browser_open_tab 之后做的事：把页签打开并认领。
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				b.Claim(id)
+			}()
+		},
+		300*time.Millisecond,
+	)
+	defer restore()
+
+	done := make(chan error)
+	go func() {
+		_, err := b.Exec(context.Background(), "click", map[string]any{"ref": "r1"})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, []string{"dev-1"}, asked, "该请一台在线的客户端开页签")
+	require.NoError(t, b.Resolve(Result{ID: sent.at(0).ID, OK: true, Text: "ok"}))
+	require.NoError(t, <-done)
+}
+
+func TestExec_NoOwnerAndNoClientOnline_ReportsNoClient(t *testing.T) {
+	b, _ := newTestBroker(t, true)
+	var asked []string
+	restore := b.SetOpenTabForTest(
+		func() []string { return nil },
+		func(id string) { asked = append(asked, id) },
+		100*time.Millisecond,
+	)
+	defer restore()
+
+	_, err := b.Exec(context.Background(), "click", nil)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNoOwner)
+	assert.Empty(t, asked, "一台设备都没有时不该去请谁开页签")
+}
+
+func TestExec_AsksOnlyOneClientToOpenTab(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	var asked []string
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"dev-1", "dev-2", "dev-3"} },
+		func(id string) { asked = append(asked, id) },
+		200*time.Millisecond,
+	)
+	defer restore()
+
+	done := make(chan error)
+	go func() {
+		_, err := b.Exec(context.Background(), "click", nil)
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return len(asked) == 1 }, time.Second, 5*time.Millisecond)
+	// 等一会儿：不该再去请第二台（会让所有设备的页签都弹出来、互相接管）。
+	time.Sleep(60 * time.Millisecond)
+	assert.Len(t, asked, 1, "只该请一台客户端开页签")
+	assert.Zero(t, sent.len(), "还没人认领，命令不该被推出去")
+	// 认领之后命令才推出去。
+	b.Claim(asked[0])
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+	require.NoError(t, b.Resolve(Result{ID: sent.at(0).ID, OK: true, Text: "ok"}))
+	require.NoError(t, <-done)
+}
+
+func TestExec_OpenTabNotClaimedInTime_ReportsNoClient(t *testing.T) {
+	b, _ := newTestBroker(t, true)
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"dev-1"} },
+		func(string) {},
+		80*time.Millisecond,
+	)
+	defer restore()
+
+	_, err := b.Exec(context.Background(), "click", nil)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNoOwner)
+}
+
+func TestExec_HasOwnerDoesNotAskToOpenTab(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	b.Claim("dev-1")
+	asked := 0
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"dev-1"} },
+		func(string) { asked++ },
+		100*time.Millisecond,
+	)
+	defer restore()
+
+	done := make(chan error)
+	go func() {
+		_, err := b.Exec(context.Background(), "click", nil)
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+	assert.Zero(t, asked, "已经有人认领时不该再去请谁开页签")
+	require.NoError(t, b.Resolve(Result{ID: sent.at(0).ID, OK: true, Text: "ok"}))
+	require.NoError(t, <-done)
+}
+
+func TestEnsureOwner_IsANoOpWithLiveOwner(t *testing.T) {
+	b, _ := newTestBroker(t, true)
+	b.Claim("dev-1")
+	assert.NoError(t, b.EnsureOwner(context.Background()))
+}

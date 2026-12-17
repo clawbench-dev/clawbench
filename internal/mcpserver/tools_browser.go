@@ -98,8 +98,9 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
-			"The browser runs in the user's desktop client; if no client has the Browser tab open the call fails " +
-			"and tells the user to open it. Only http and https are allowed. " +
+			"The browser runs in the user's client; if no client has the Browser tab open the server asks a " +
+			"connected client to open it automatically (so the user sees the page). It only fails when no " +
+			"client is connected at all. Only http and https are allowed. " +
 			"A 127.0.0.1 / localhost URL is treated as a service on the SERVER: when the browser tab runs on " +
 			"another machine the server registers a port mapping and opens the client's local port instead " +
 			"(a port that cannot be mapped is refused with the reason).",
