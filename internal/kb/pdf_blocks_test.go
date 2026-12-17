@@ -83,9 +83,9 @@ func TestIsFragmentLine(t *testing.T) {
 
 // TestFragmentHost_NearestLine pins the host choice: the nearest normal line
 // wins, above or below — an exponent can sit just past its line's right edge,
-// so the rule must not demand horizontal overlap.
+// so the rule must not demand overlap; but the other column's line is never a
+// candidate, however close it sits.
 func TestFragmentHost_NearestLine(t *testing.T) {
-	const maxWidth = 396.0
 	const fragmentGap = 6.6
 	above := line{text: "line above", y: 300, x: 108, x2: 504, size: 10, isBody: true}
 	below := line{text: "line below", y: 289, x: 108, x2: 504, size: 10, isBody: true}
@@ -94,8 +94,19 @@ func TestFragmentHost_NearestLine(t *testing.T) {
 	frag := line{text: "T", y: 293, x: 280, x2: 288, size: 7, isBody: false}
 	lines := []line{above, frag, below}
 
-	require.Equal(t, 2, fragmentHost(lines, 1, maxWidth, fragmentGap),
+	require.Equal(t, 2, fragmentHost(lines, 1, fragmentGap),
 		"the nearest normal line within the gap must win")
+
+	// A two-column page: the same geometry, but the fragment belongs to the
+	// left column and the near line is the right column's. Folding across the
+	// gutter is what glued the left column's last line onto the right column's
+	// prose.
+	left := line{text: "left col", y: 289, x: 58, x2: 297, size: 10, isBody: true, col: -1}
+	right := line{text: "right col", y: 293, x: 314, x2: 553, size: 10, isBody: true, col: 1}
+	fragLeft := line{text: "T", y: 293, x: 280, x2: 288, size: 7, isBody: false, col: -1}
+	twoCol := []line{right, fragLeft, left}
+	require.Equal(t, 2, fragmentHost(twoCol, 1, fragmentGap),
+		"a fragment must never fold into the other column's line")
 }
 
 // TestFoldFragments_LeavesStandaloneFragmentAlone pins what happens when a
@@ -411,6 +422,245 @@ func TestDominantSize(t *testing.T) {
 		{size: 12},
 	}
 	require.Equal(t, 10.0, dominantSize(lines))
+}
+
+// TestGroupIntoLines_TwoColumnsStayApart pins the fix for the two-column
+// failure: two lines at the same height in different columns are two lines.
+// Before, the grouper only looked at the baseline, so it produced one line
+// holding the left column's sentence followed by the right column's.
+func TestGroupIntoLines_TwoColumnsStayApart(t *testing.T) {
+	chars := twoColumnPageChars(12)
+
+	lines := groupIntoLines(chars)
+	require.Len(t, lines, 24, "each column's lines must be a line of its own")
+
+	// The reading order is the left column from top to bottom, then the right.
+	for i, l := range lines {
+		if i < 12 {
+			require.Equal(t, -1, l.col, "line %d is left column", i)
+		} else {
+			require.Equal(t, 1, l.col, "line %d is right column", i)
+		}
+	}
+	require.Equal(t, "left0 a full column of body text that fills it", lines[0].text)
+	require.Equal(t, "left9 a full column of body text that fills it", lines[9].text)
+	require.Equal(t, "right0 a full column of body text that fills it", lines[12].text,
+		"the right column starts after the whole left column, not interleaved")
+	require.NotContains(t, lines[0].text, "right",
+		"the columns must never be glued into one line")
+}
+
+// TestDetectColumnLayout_OneColumnPageHasNoGutter pins the negative case: a
+// single column of text must not be cut in two. The detector is what decides
+// whether the split runs at all, so a false positive here would shred every
+// one-column paper.
+func TestDetectColumnLayout_OneColumnPageHasNoGutter(t *testing.T) {
+	// Twelve full-width lines: one column, no gutter.
+	var chars []pdf.Text
+	for row := 0; row < 12; row++ {
+		chars = append(chars, textRun("full width line of text", 72, 720-float64(row)*12, 10)...)
+	}
+	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+	require.False(t, lay.twoColumn, "a one-column page must not be split")
+}
+
+// TestDetectColumnLayout_IgnoresScraps pins the other false positive: a page
+// whose equations leave small fragments on both sides of the middle is still
+// one column. Counting those scraps as "lines" of a column made the detector
+// call such a page two-column and cut its real prose at a gutter that was
+// never there.
+func TestDetectColumnLayout_IgnoresScraps(t *testing.T) {
+	var chars []pdf.Text
+	for row := 0; row < 12; row++ {
+		chars = append(chars, textRun("a full width line of body text", 72, 720-float64(row)*12, 10)...)
+	}
+	// Small fragments on both sides of the middle (an equation's sub/superscripts).
+	for row := 0; row < 6; row++ {
+		y := 700 - float64(row)*24
+		chars = append(chars, textRun("i", 200, y, 7)...)
+		chars = append(chars, textRun("j", 400, y, 7)...)
+	}
+	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+	require.False(t, lay.twoColumn,
+		"fragments are not lines of a column and must not make a page two-column")
+}
+
+// TestSplitChainAtGutter_KeepsFullWidthLine pins what must NOT be split: a
+// title or caption running across the page has word spaces only, so it stays
+// one line. Cutting it would turn every heading into two half sentences.
+func TestSplitChainAtGutter_KeepsFullWidthLine(t *testing.T) {
+	lay := columnLayout{twoColumn: true, gutterX: 305, gutterLo: 296, gutterHi: 314}
+	// One run of text at 10pt crossing the gutter with ordinary word spacing.
+	chain := textRun("FewFaceNet A Lightweight Few Shot Learning based Incremental Face", 58, 700, 10)
+	parts := splitChainAtGutter(chain, lay)
+	require.Len(t, parts, 1, "a full-width line has no gutter to split at")
+}
+
+// TestSplitChainAtGutter_SplitsOnRealGap pins the positive case: a chain with
+// glyphs on both sides of a real blank band is two columns' lines.
+func TestSplitChainAtGutter_SplitsOnRealGap(t *testing.T) {
+	lay := columnLayout{twoColumn: true, gutterX: 305, gutterLo: 296, gutterHi: 314}
+	left := textRun("left column line ends here", 58, 700, 10)
+	right := textRun("right column line starts here", 334, 700, 10)
+	chain := append(append([]pdf.Text{}, left...), right...)
+	parts := splitChainAtGutter(chain, lay)
+	require.Len(t, parts, 2, "the gutter must cut the chain in two")
+}
+
+// TestLineGaps_IgnoresTheColumnSeam pins the second symptom: the paragraph
+// threshold is the modal gap between consecutive body lines, and the seam
+// between the left column's last line and the right column's first is not a
+// line gap. Counting it dragged the modal gap to half a leading, so every line
+// became its own paragraph.
+func TestLineGaps_IgnoresTheColumnSeam(t *testing.T) {
+	// Two columns of 3 lines each, 12pt apart, read column by column.
+	lines := []line{
+		{text: "l1", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		{text: "l2", y: 288, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		{text: "l3", y: 276, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		// The seam: 276 -> 300 is 24pt (the right column's top), not a gap.
+		{text: "r1", y: 300, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+		{text: "r2", y: 288, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+		{text: "r3", y: 276, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+	}
+	gaps := lineGaps(lines)
+	require.Equal(t, []float64{12, 12, 12, 12}, gaps,
+		"the seam between the columns must not be counted as a line gap")
+	require.Equal(t, 12.0, mostCommonFloat(gaps),
+		"the leading stays the real line spacing, not half of it")
+}
+
+// TestFoldFragments_DoesNotEatBodyLines pins the third symptom: on a
+// two-column page the widest line is a full-width title, twice a column's
+// width, so measuring against it made every ordinary body line look like a
+// formula fragment.
+func TestFoldFragments_DoesNotEatBodyLines(t *testing.T) {
+	// A full-width title plus two columns of body lines. Column width is 239;
+	// the page's widest line is 495 — so 239 < 495*0.35 is false only when the
+	// threshold is per column, which is what this test pins.
+	lines := []line{
+		{text: "A full width title that spans both columns of the page", y: 700, x: 58, x2: 553, size: 14, isBody: true, col: 0},
+	}
+	for i := 0; i < 4; i++ {
+		y := 680 - float64(i)*12
+		lines = append(lines,
+			line{text: "left column body line", y: y, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+			line{text: "right column body line", y: y, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+		)
+	}
+	before := len(lines)
+	got := foldFragments(lines, 6.6)
+	require.Len(t, got, before, "no body line is a fragment")
+	for _, l := range got {
+		require.NotContains(t, l.text, "left column body line right",
+			"lines must never be merged across the gutter")
+	}
+}
+
+// TestGroupIntoParas_NeverSpansTwoColumns pins the paragraph rule: the left
+// column's last line and the right column's first line are adjacent in reading
+// order but belong to different paragraphs.
+func TestGroupIntoParas_NeverSpansTwoColumns(t *testing.T) {
+	lines := []line{
+		{text: "the left column ends here", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		{text: "and the right column begins", y: 288, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+	}
+	paras := groupIntoParas(lines, 15, 12, 10)
+	require.Len(t, paras, 2, "a paragraph must not span two columns")
+	require.Equal(t, "the left column ends here", paras[0].text)
+	require.Equal(t, "and the right column begins", paras[1].text)
+}
+
+// TestGlyphWidth_KeepsZeroWidthText pins the fourth fix: LTC_CVPR2020 reports
+// W = 0 for all 26145 glyphs, and dropping zero-width glyphs threw the whole
+// 23-page document away — every page came back as "no text" and the reading
+// rail offered to send it to a vision model.
+func TestGlyphWidth_KeepsZeroWidthText(t *testing.T) {
+	require.InDelta(t, 5.0, glyphWidth(pdf.Text{S: "a", W: 0, FontSize: 10}), 1e-9,
+		"a zero-width glyph gets half an em, not nothing")
+	require.Equal(t, 0.0, glyphWidth(pdf.Text{S: " ", W: 0, FontSize: 10}),
+		"whitespace stays zero-width: it must not move a box's right edge")
+	require.Equal(t, 6.0, glyphWidth(pdf.Text{S: "a", W: 6, FontSize: 10}),
+		"a measured glyph keeps its own width")
+}
+
+// TestGroupPageBlocks_ZeroWidthGlyphsStillProduceText is the same fix one level
+// up: a page whose glyphs all report zero width still yields blocks.
+func TestGroupPageBlocks_ZeroWidthGlyphsStillProduceText(t *testing.T) {
+	var chars []pdf.Text
+	for i, r := range "Opening paragraph ten" {
+		chars = append(chars, pdf.Text{S: string(r), X: 10 + float64(i)*5, Y: 100, W: 0, FontSize: 10})
+	}
+	blocks := groupPageBlocks(1, chars)
+	require.NotEmpty(t, blocks, "a page with zero-width glyphs still has text")
+	require.Contains(t, blocks[0].Text, "Opening paragraph")
+}
+
+// TestDetectColumnLayout_ScalesWithTypeSize pins the rule that the gutter
+// thresholds follow the type size rather than a fixed number of points.
+//
+// The same two-column layout set in 8pt and in 28pt type is the same layout;
+// its gutter is 1.6em in both cases, which is 12.8pt in the small one and
+// 44.8pt in the large one. A threshold written in points would accept one and
+// reject the other.
+func TestDetectColumnLayout_ScalesWithTypeSize(t *testing.T) {
+	for _, size := range []float64{8, 10, 12, 16, 20, 28} {
+		// Two columns of 24 glyphs, a 1.6em gutter between them: a real paper's
+		// proportions, scaled with the type.
+		colW := 24 * size
+		gutter := 1.6 * size
+		left := 60.0
+		right := left + colW + gutter
+		var chars []pdf.Text
+		for row := 0; row < 24; row++ {
+			y := 700 - float64(row)*size*1.2
+			for i := 0; i < 24; i++ {
+				chars = append(chars,
+					pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+					pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+				)
+			}
+		}
+		lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+		require.True(t, lay.twoColumn, "%.0fpt type: the two columns must still be found", size)
+		// The gutter is 1.6em: the measured band has to sit inside it, not at
+		// a fixed distance.
+		require.GreaterOrEqual(t, lay.gutterLo, left+colW-size,
+			"%.0fpt type: the gutter must start at the left column's edge", size)
+		require.LessOrEqual(t, lay.gutterHi, right+size,
+			"%.0fpt type: the gutter must end at the right column's edge", size)
+		require.Len(t, groupIntoLines(chars), 48,
+			"%.0fpt type: 24 rows x 2 columns must be 48 lines", size)
+	}
+}
+
+// twoColumnPageChars builds a two-column page as a character stream, with the
+// proportions of a real paper: two 239pt columns and a 17pt gutter.
+func twoColumnPageChars(rows int) []pdf.Text {
+	var chars []pdf.Text
+	body := " a full column of body text that fills it"
+	for row := 0; row < rows; row++ {
+		y := 700 - float64(row)*12
+		chars = append(chars, textRun("left"+colTag(row)+body, 58, y, 10)...)
+		chars = append(chars, textRun("right"+colTag(row)+body, 314, y, 10)...)
+	}
+	return chars
+}
+
+// textRun lays one string out as a run of glyphs, 5pt per glyph.
+func textRun(s string, x, y, size float64) []pdf.Text {
+	var out []pdf.Text
+	for i, r := range s {
+		out = append(out, pdf.Text{
+			S: string(r), X: x + float64(i)*5, Y: y, W: 5, FontSize: size,
+		})
+	}
+	return out
+}
+
+// colTag names a row for the two-column fixture ("left0", "right3", …).
+func colTag(n int) string {
+	return string(rune('0' + n))
 }
 
 var _ = fmt.Sprintf

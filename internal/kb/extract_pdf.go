@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -25,7 +26,7 @@ func extractPDF(path string) (blocks []Block, err error) {
 
 	f, r, err := pdf.Open(path)
 	if err != nil {
-		return nil, &FileError{Reason: ReasonPDFEncrypted, Err: err}
+		return nil, &FileError{Reason: pdfOpenReason(err), Err: err}
 	}
 	defer func() { _ = f.Close() }()
 
@@ -48,6 +49,21 @@ func extractPDF(path string) (blocks []Block, err error) {
 		return nil, &FileError{Reason: ReasonPDFNoText, Err: ErrNoText}
 	}
 	return blocks, nil
+}
+
+// pdfOpenReason classifies a failure from pdf.Open.
+//
+// It used to be a flat "encrypted" for every failure, which is what the panel
+// then showed the user: a truncated download ("not a PDF file: missing %%EOF")
+// or a missing file came back as "this PDF is encrypted", and the advice that
+// goes with that code — remove the password — cannot fix either of them. Only
+// the library's own password error is really about encryption; everything else
+// is a file we cannot read.
+func pdfOpenReason(err error) string {
+	if errors.Is(err, pdf.ErrInvalidPassword) {
+		return ReasonPDFEncrypted
+	}
+	return ReasonPDFMalformed
 }
 
 func pdfPageText(r *pdf.Reader, pageNum int) (text string, err error) {
