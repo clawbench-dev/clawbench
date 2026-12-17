@@ -93,9 +93,13 @@ describe('destructive command confirmation wiring', () => {
   })
 
   it('resumes from the right place when confirmed', () => {
-    const fn = panel.slice(panel.indexOf('function confirmDanger'), panel.indexOf('function cancelDanger'))
-    // Parked on the shell's input line: only the newline is owed, and the
-    // tracker must be cleared or the next Enter would run it a second time.
+    // 危险命令确认现在走通用确认框（askDangerConfirmation），确认后的续跑分支
+    // 仍在这一个函数里：在 shell 输入行上的那一行只欠一个换行，跟踪器必须清掉，
+    // 否则下一次回车会把它再执行一遍；从抽屉来的文本从未发出，整条命令补发。
+    const fn = panel.slice(
+      panel.indexOf('async function askDangerConfirmation'),
+      panel.indexOf('const copyOnSelect'),
+    )
     expect(fn).toContain('tab.commandLine.reset()')
     expect(fn).toContain("sendInput('\\r')")
     // Never sent: the whole command plus the newline.

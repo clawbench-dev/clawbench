@@ -175,3 +175,32 @@ func TestServeMailAttachments_MissingArchiveEntryIs404(t *testing.T) {
 	w := callHandler(ServeMailAttachments, req)
 	assertStatus(t, w, http.StatusNotFound)
 }
+
+// An archive entry that cannot be copied out must be reported with the reason
+// the user can act on: encrypted (needs a password), unreadable (bad archive),
+// or too large for an attachment. These used to collapse into one generic
+// read failure.
+func TestServeMailAttachments_ArchiveEntryFailureReasons(t *testing.T) {
+	t.Run("encrypted archive is 400", func(t *testing.T) {
+		env := setupMailAttachEnv(t)
+		src, err := os.ReadFile(filepath.Join("..", "..", "filex", "testdata", "enc.7z"))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "enc.7z"), src, 0o600))
+
+		req := withProjectCookie(newRequest(t, http.MethodPost, "/api/mail/attachments",
+			map[string]any{"paths": []string{"enc.7z/secret.txt"}}), env.ProjectDir)
+		w := callHandler(ServeMailAttachments, req)
+		assertStatus(t, w, http.StatusBadRequest)
+	})
+
+	t.Run("invalid archive is 400", func(t *testing.T) {
+		env := setupMailAttachEnv(t)
+		// A file with an archive extension but no archive content.
+		require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "broken.zip"), []byte("not a zip"), 0o600))
+
+		req := withProjectCookie(newRequest(t, http.MethodPost, "/api/mail/attachments",
+			map[string]any{"paths": []string{"broken.zip/docs/a.txt"}}), env.ProjectDir)
+		w := callHandler(ServeMailAttachments, req)
+		assertStatus(t, w, http.StatusBadRequest)
+	})
+}

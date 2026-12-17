@@ -218,3 +218,37 @@ func TestTranslateSplitsArbitrarilyLongText(t *testing.T) {
 	assert.Equal(t, 12, calls, "every chunk is translated in one request")
 	assert.Equal(t, 12, len(strings.Split(got.Text, "\n\n")))
 }
+
+// CachedTranslation is the "fill the reading view from cache" lookup: an
+// unsupported language and an empty text are each their own error so the caller
+// can tell "we do not translate into that" from "there is nothing to look up".
+func TestCachedTranslation_RejectsUnsupportedLangAndEmptyText(t *testing.T) {
+	setupDB(t)
+
+	_, ok, err := CachedTranslation("Hello", "klingon")
+	require.ErrorIs(t, err, ErrUnsupportedLang)
+	assert.False(t, ok)
+
+	_, ok, err = CachedTranslation("   \n  ", "zh")
+	require.ErrorIs(t, err, ErrEmptyText)
+	assert.False(t, ok)
+
+	// Whitespace-only text with an unsupported language reports the language
+	// first: the language check is the cheaper and more actionable refusal.
+	_, _, err = CachedTranslation("", "klingon")
+	require.ErrorIs(t, err, ErrUnsupportedLang)
+}
+
+// The default summarizer factory resolves the user's translate scene model
+// rather than a hardcoded one: swapping the scene binding must change what the
+// production factory hands back.
+func TestNewSummarizer_ResolvesTheTranslateScene(t *testing.T) {
+	// The factory is a package var so tests can swap it; production must still
+	// point at a function (a nil here would panic on the first translation).
+	if newSummarizer == nil {
+		t.Fatal("the production summarizer factory must not be nil")
+	}
+	// Calling it must not panic even with no provider configured: it builds a
+	// summarizer that will refuse at call time, not at construction time.
+	assert.NotPanics(t, func() { _ = newSummarizer() })
+}

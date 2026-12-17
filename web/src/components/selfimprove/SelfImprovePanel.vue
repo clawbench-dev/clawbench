@@ -1,6 +1,10 @@
 <template>
   <div class="si-panel">
-    <ActionBar class="list-header" mode="menu" size="header" v-tip>
+    <!-- The header row is NOT the ActionBar: the breadcrumb is inert text and the
+         bar only manages its own direct children (folding into "more" sees
+         nothing through a wrapper). Same split as ForgePanelContent's header —
+         title on the left, an end-aligned ActionBar on the right. -->
+    <div class="list-header">
       <div class="si-breadcrumb">
         <Lightbulb :size="14" class="panel-header-icon" />
         <span>{{ t('nav.selfImprove') }}</span>
@@ -17,7 +21,7 @@
           @click="refreshAll"
         />
       </ActionBar>
-    </ActionBar>
+    </div>
 
     <div class="si-body">
       <!-- Disabled: the panel still has an entry, so it must say why it is empty
@@ -1065,7 +1069,7 @@ async function toggleMemoryScope(m: MemoryEntry): Promise<void> {
     // 自己的 i18n 当主句（语言跟着界面走），服务端那句作为细节带上。
     const base = t(target === 'global' ? 'selfImprove.memory.promoteFailed' : 'selfImprove.memory.demoteFailed')
     const detail = e instanceof Error ? e.message.trim() : ''
-    toast.show(detail ? `${base}（${detail}）` : base, { type: 'error' })
+    toast.show(detail ? t('selfImprove.memory.withDetail', { base, detail }) : base, { type: 'error' })
   } finally {
     savingMemory.value = false
   }
@@ -1386,6 +1390,18 @@ onBeforeUnmount(stopTicker)
   flex-direction: column;
   height: 100%;
   min-height: 0;
+}
+
+/* Header row — unified with the task / notifications panel headers. */
+.list-header {
+  display: flex;
+  align-items: center;
+  height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  flex-shrink: 0;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-color);
+  gap: var(--space-3);
 }
 
 .si-breadcrumb {

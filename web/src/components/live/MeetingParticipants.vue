@@ -368,7 +368,7 @@ function subline(v: LiveViewerInfo): string {
   background: var(--bg-tertiary, var(--bg-secondary));
 }
 .mp-chip--transport-fallback {
-  color: var(--color-warning, var(--color-red));
+  color: var(--color-orange, var(--color-red));
 }
 
 .mp-actions {

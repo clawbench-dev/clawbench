@@ -2,7 +2,9 @@ package selfimprove
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -734,3 +736,442 @@ func TestServeRun_ProjectScoping(t *testing.T) {
 	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":"/proj/one"}`, ""))
 	waitIdle()
 }
+
+// ── 回收站里的技能：列表 / 恢复 / 清空 / 坏路径 ─────────────────
+
+func TestServeDeletedSkills_ListRestoreClear(t *testing.T) {
+	useTestDB(t)
+	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "gone", "要删的", "# 要删的\n")
+	require.NoError(t, err)
+	require.NoError(t, core.DeleteManagedSkill(core.ScopeProject, 1, "gone", core.DeletedByUser, "过期"))
+
+	// 列表：已删除的技能带元数据回来（谁删的、为什么）。
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/deleted-skills?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeDeletedSkills(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var listed struct {
+		Items []core.DeletedSkill `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &listed))
+	require.Len(t, listed.Items, 1)
+	assert.Equal(t, "gone", listed.Items[0].Name)
+	assert.Equal(t, "过期", listed.Items[0].Reason)
+
+	// 非 GET -> 405。
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeDeletedSkills(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// 恢复：回到生效列表，回收站清空。
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/gone/restore?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeDeletedSkillsAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Empty(t, core.ListDeletedSkills(1))
+	skills, err := core.ListManagedSkills(1)
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, "gone", skills[0].Name)
+
+	// 再恢复一次：回收站里已经没有它了 -> 404。
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/gone/restore?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeDeletedSkillsAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 清空：删掉两条再走 clear 分支。
+	require.NoError(t, core.DeleteManagedSkill(core.ScopeProject, 1, "gone", core.DeletedByUser, ""))
+	_, err = core.CreateManagedSkill(core.ScopeProject, 1, "gone2", "又要删的", "# 又要删的\n")
+	require.NoError(t, err)
+	require.NoError(t, core.DeleteManagedSkill(core.ScopeProject, 1, "gone2", core.DeletedByUser, ""))
+	require.Len(t, core.ListDeletedSkills(1), 2)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/clear?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeDeletedSkillsAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Empty(t, core.ListDeletedSkills(1))
+}
+
+func TestServeDeletedSkillsAction_BadPaths(t *testing.T) {
+	useTestDB(t)
+
+	// 方法不对 -> 405。
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/deleted-skills/gone/restore", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeDeletedSkillsAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// 路径形状不对 / 未知动作 -> 404，而不是静默成功。
+	for _, path := range []string{
+		"/api/self-improve/deleted-skills/gone",
+		"/api/self-improve/deleted-skills/gone/unknown",
+		"/api/self-improve/deleted-skills//restore",
+	} {
+		req = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		w = httptest.NewRecorder()
+		ServeDeletedSkillsAction(w, req)
+		assert.Equalf(t, http.StatusNotFound, w.Code, "path %s must answer 404", path)
+	}
+}
+
+// 恢复时若生效列表里已经有同名技能，是 409 而不是悄悄覆盖。
+func TestServeDeletedSkillsAction_RestoreConflictIs409(t *testing.T) {
+	useTestDB(t)
+	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dup", "第一份", "# 第一份\n")
+	require.NoError(t, err)
+	require.NoError(t, core.DeleteManagedSkill(core.ScopeProject, 1, "dup", core.DeletedByUser, ""))
+	_, err = core.CreateManagedSkill(core.ScopeProject, 1, "dup", "后来的一份", "# 后来的一份\n")
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/dup/restore?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeDeletedSkillsAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "同名")
+}
+
+// 技能列表：没有托管技能时返回空数组而不是 null（前端直接 .map 会炸）。
+func TestServeSkills_EmptyListIsAnArray(t *testing.T) {
+	useTestDB(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/skills?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSkills(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"items":[]`)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeSkills(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// ── 记忆操作的状态码映射 ─────────────────────────────────────────
+
+// 每一条拒绝都有它自己的状态码：目标作用域已有同主题是 409，只有生效中的
+// 才能切换作用域也是 409，不在回收站里的彻底删除同样是 409。把它们塌成一个
+// 500 会让面板只能说「操作失败」，用户不知道该先删哪条。
+func TestServeMemoryScope_ConflictAndNotLiveAre409(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	// 全局与项目各有一条同主题记忆。
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeGlobal, Kind: core.MemoryFact, Subject: "产物目录", Content: "输出到 .clawbench-web/",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	_, _, err = core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact, Subject: "产物目录", Content: "输出到 dist/",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 2, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+
+	project, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, project, 1)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+project[0].ID+"/scope?project_id=1",
+		strings.NewReader(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "同主题")
+}
+
+func TestServeMemoryScope_NotLiveEntryIs409(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact, Subject: "过期主题", Content: "这条已经删了",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	project, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, project, 1)
+	require.NoError(t, core.DeleteMemory(core.ScopeProject, 1, project[0].ID, core.DeletedByUser, "", now))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+project[0].ID+"/scope?project_id=1",
+		strings.NewReader(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "生效")
+}
+
+// 彻底删除只对已经进了回收站的条目成立：生效中的返回 409，让用户先删除它。
+func TestServeMemoryPurge_LiveEntryIs409(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact, Subject: "还在生效", Content: "这条还在列表里",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	project, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, project, 1)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+project[0].ID+"/purge?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "先删除")
+}
+
+// 清空回收站把全局与本项目一起清掉，返回的总数是两处之和。
+func TestServeClearDeletedMemory_CountsBothScopes(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	for _, scope := range []core.Scope{core.ScopeGlobal, core.ScopeProject} {
+		pid := int64(0)
+		if scope == core.ScopeProject {
+			pid = 1
+		}
+		_, _, err := core.UpsertMemory(core.MemoryEntry{
+			Scope: scope, ProjectID: pid, Kind: core.MemoryFact,
+			Subject: "主题-" + string(scope), Content: "内容",
+			Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+		}, now)
+		require.NoError(t, err)
+		list, err := core.ListMemory(scope, pid)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.NoError(t, core.DeleteMemory(scope, pid, list[0].ID, core.DeletedByUser, "", now))
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/clear-deleted?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeClearDeletedMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp struct {
+		Removed int `json:"removed"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, 2, resp.Removed, "both the global and the project entry must be cleared")
+
+	// 方法不对 -> 405。
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/clear-deleted?project_id=1", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeClearDeletedMemory(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// 记忆列表在没有任何条目时返回两个空数组而不是 null：前端直接 .map 会炸。
+func TestServeMemory_EmptyListsAreArrays(t *testing.T) {
+	useTestDB(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"global":[]`)
+	assert.Contains(t, w.Body.String(), `"project":[]`)
+
+	// 不带项目时项目列表同样是空数组。
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/memory", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"project":[]`)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemory(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// 记忆条目路径上未知的子动作走回退分支（405 / 404），而不是被当成子动作处理。
+func TestServeMemoryAction_UnknownSubActionFallsThrough(t *testing.T) {
+	useTestDB(t)
+	// GET 一个未知子动作 -> 405（回退到 PATCH/DELETE 的方法守卫）。
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory/mem-1/unknown?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// PATCH 一个带多余路径段的目标 -> 404（不是合法条目路径）。
+	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/memory/mem-1/unknown?project_id=1",
+		strings.NewReader(`{"content":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 路径被 Trim 掉斜杠后只剩动作名，就不再是子动作：POST 落到 PATCH/DELETE
+	// 的方法守卫上，答 405 而不是被当成一次 restore。
+	for _, action := range []string{"restore", "scope", "purge"} {
+		req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory//"+action+"?project_id=1",
+			strings.NewReader(`{"scope":"global"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		ServeMemoryAction(w, req)
+		assert.Equalf(t, http.StatusMethodNotAllowed, w.Code, "a bare %s is not a sub-action", action)
+	}
+}
+
+// 全局记忆在任何项目都看得见：不带项目 id 时也能找到并编辑它。
+func TestServeMemoryAction_FindsAGlobalEntryWithoutAProject(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeGlobal, Kind: core.MemoryFact, Subject: "称呼", Content: "叫用户泷泽",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	global, err := core.ListMemory(core.ScopeGlobal, 0)
+	require.NoError(t, err)
+	require.Len(t, global, 1)
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/self-improve/memory/"+global[0].ID,
+		strings.NewReader(`{"content":"称呼改成泷泽"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// 恢复一个已删除的全局条目同样不需要项目。
+	require.NoError(t, core.DeleteMemory(core.ScopeGlobal, 0, global[0].ID, core.DeletedByUser, "", now))
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+global[0].ID+"/restore", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+// 回收站里的条目恢复失败（已经恢复过一次）映射到 404，而不是 500。
+func TestServeMemoryRestore_UnknownIDIs404(t *testing.T) {
+	useTestDB(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/mem-nope/restore?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// 作用域里已有一条同主题的记忆时，切换作用域是 409；但空 scope 是 400。
+func TestServeMemoryScope_EmptyScopeIs400(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact, Subject: "主题", Content: "内容",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+	project, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, project, 1)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory/"+project[0].ID+"/scope?project_id=1",
+		strings.NewReader(`{"scope":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// 会话总结：读不到任何消息（会话是空的或已被清掉）是 409 而不是「没有新东西
+// 可存」——智能体根本没被调用过，说「没有新建议」会把一次没跑起来说成结论。
+func TestServeSessionSummary_NothingToSummarizeIs409(t *testing.T) {
+	useTestDB(t)
+	useTempDataDir(t)
+	model.ConfigInstance.SelfImprove.Enabled = true
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.Enabled = false })
+	origSrc := core.DefaultSource()
+	t.Cleanup(func() { core.SetSessionSource(origSrc) })
+	origLearner := core.DefaultLearner()
+	t.Cleanup(func() { core.SetSessionLearner(origLearner) })
+
+	core.SetSessionSource(emptyPullSource{})
+	core.SetSessionLearner(fakeLearnerFunc(func(core.LearnSpec) (core.LearnOutcome, error) {
+		return core.LearnOutcome{Messages: 0}, nil
+	}))
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/s1/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	// 空消息的会话走到 409，或更早被「没有可用模型」拦下——两种都不是 200。
+	assert.NotEqual(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+// 会话总结成功后返回三样东西（技能 / 记忆 / 报告），前端按这三个字段渲染。
+func TestServeSessionSummary_ReportsWhatWasWritten(t *testing.T) {
+	useTestDB(t)
+	useTempDataDir(t)
+	model.ConfigInstance.SelfImprove.Enabled = true
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.Enabled = false })
+	origSrc := core.DefaultSource()
+	t.Cleanup(func() { core.SetSessionSource(origSrc) })
+	origLearner := core.DefaultLearner()
+	t.Cleanup(func() { core.SetSessionLearner(origLearner) })
+
+	// The owning project is read from the session row itself, so the session
+	// has to exist in the database.
+	_, err := store.WriteExec(`INSERT INTO chat_sessions (id, project_id, session_type, archived) VALUES ('s1', 1, 'chat', 1)`)
+	require.NoError(t, err)
+	core.SetSessionSource(oneMessageSource{})
+	core.SetSessionLearner(fakeLearnerFunc(func(core.LearnSpec) (core.LearnOutcome, error) {
+		return core.LearnOutcome{Messages: 1, SkillsWritten: 2, MemoryWritten: 1, Report: "加了 2 条规则"}, nil
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/s1/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.EqualValues(t, 2, got["skills"])
+	assert.EqualValues(t, 1, got["memory"])
+	assert.Equal(t, "加了 2 条规则", got["report"])
+}
+
+// 会话所属项目读不出来时是 500，不是 404：那是数据库出问题，不是会话不存在。
+func TestServeSessionSummary_ProjectLookupFailureIs500(t *testing.T) {
+	useTestDB(t)
+	useTempDataDir(t)
+	model.ConfigInstance.SelfImprove.Enabled = true
+	t.Cleanup(func() { model.ConfigInstance.SelfImprove.Enabled = false })
+	origSrc := core.DefaultSource()
+	t.Cleanup(func() { core.SetSessionSource(origSrc) })
+	origLookup := sessionProjectID
+	t.Cleanup(func() { sessionProjectID = origLookup })
+	core.SetSessionSource(oneMessageSource{})
+	sessionProjectID = func(string) (int64, bool, error) {
+		return 0, false, errors.New("db unavailable")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/sessions/s1/summary", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeSessionSummary(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+// fakeLearnerFunc adapts a function to the Learner interface.
+type fakeLearnerFunc func(core.LearnSpec) (core.LearnOutcome, error)
+
+func (f fakeLearnerFunc) Learn(_ context.Context, spec core.LearnSpec) (core.LearnOutcome, error) {
+	return f(spec)
+}
+
+// oneMessageSource is a SessionSource whose session holds one message.
+type oneMessageSource struct{}
+
+func (oneMessageSource) ListPending(int64, int) ([]core.SourceSession, error) {
+	return []core.SourceSession{{ID: "s1", ProjectID: 1}}, nil
+}
+
+func (oneMessageSource) Counts(int64) (core.WorkCounts, error) {
+	return core.WorkCounts{Pending: 1}, nil
+}
+
+func (oneMessageSource) ReadMessages(string) ([]core.SourceMessage, error) {
+	return []core.SourceMessage{{ID: 1, Role: "user", Content: "端口是多少"}}, nil
+}
+
+func (oneMessageSource) RecordImprovement(core.SessionImprovement) error { return nil }

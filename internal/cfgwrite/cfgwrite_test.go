@@ -229,3 +229,87 @@ func TestPatch_DropsTransientHelperModelKey(t *testing.T) {
 	assert.NotContains(t, hm, "tasks_cleared", "tasks_cleared must never be persisted")
 	assert.Equal(t, "new", hm["model"])
 }
+
+// WriteRaw replaces the whole document instead of merging: it is what the
+// startup migration uses to write back the cleaned config. The file must land
+// 0600 (it holds secrets) and the previous one must be kept as .bak.
+func TestWriteRaw_ReplacesWholeDocument(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, Patch(map[string]any{
+		"mail": map[string]any{"enabled": true},
+		"rag":  map[string]any{"enabled": true},
+	}))
+
+	require.NoError(t, WriteRaw(map[string]any{
+		"config_version": 2,
+		"user":           map[string]any{"nickname": "泷泽"},
+	}))
+
+	raw := readYAML(t, dir)
+	assert.Equal(t, 2, raw["config_version"])
+	assert.Equal(t, map[string]any{"nickname": "泷泽"}, raw["user"])
+	if _, ok := raw["mail"]; ok {
+		t.Error("WriteRaw must replace the document, not merge into it")
+	}
+
+	info, err := os.Stat(filepath.Join(dir, "config", "config.yaml"))
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "config.yaml holds secrets and must stay 0600")
+	}
+
+	// The previous file is kept so a bad migration can be reverted by hand.
+	_, err = os.Stat(filepath.Join(dir, "config", "config.yaml.bak"))
+	assert.NoError(t, err, "WriteRaw must leave a backup of the previous config")
+}
+
+// WriteRaw on a fresh data dir creates the directory and writes no backup (there
+// is nothing to back up).
+func TestWriteRaw_CreatesDirectoryOnFreshInstall(t *testing.T) {
+	dir := withDataDir(t)
+
+	require.NoError(t, WriteRaw(map[string]any{"config_version": 2}))
+
+	raw := readYAML(t, dir)
+	assert.Equal(t, 2, raw["config_version"])
+	_, err := os.Stat(filepath.Join(dir, "config", "config.yaml.bak"))
+	assert.True(t, os.IsNotExist(err), "no previous file means no backup")
+	// The temp file must not be left behind.
+	_, err = os.Stat(filepath.Join(dir, "config", "config.yaml.tmp"))
+	assert.True(t, os.IsNotExist(err), "the temp file must be renamed away")
+}
+
+// WriteRaw reports the failure instead of silently succeeding when the config
+// directory cannot be created (a file sits where the directory should be).
+func TestWriteRaw_FailsWhenConfigDirIsAFile(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte("x"), 0o600))
+
+	err := WriteRaw(map[string]any{"config_version": 2})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config directory")
+}
+
+// A directory sitting at the temp path makes the write fail loudly rather than
+// renaming something that is not our file.
+func TestWriteRaw_FailsWhenTempPathIsADirectory(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "config", "config.yaml.tmp"), 0o755))
+
+	err := WriteRaw(map[string]any{"config_version": 2})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "temp config")
+}
+
+// A directory at the final path makes the rename fail; the temp file must be
+// cleaned up so a retry does not trip over it.
+func TestWriteRaw_FailsWhenConfigPathIsADirectory(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "config", "config.yaml"), 0o755))
+
+	err := WriteRaw(map[string]any{"config_version": 2})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rename config file")
+	_, statErr := os.Stat(filepath.Join(dir, "config", "config.yaml.tmp"))
+	assert.True(t, os.IsNotExist(statErr), "the temp file must be removed when the rename fails")
+}

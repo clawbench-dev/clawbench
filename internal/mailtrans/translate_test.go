@@ -271,3 +271,15 @@ func TestTranslateRejectsOverlongMail(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTooLong)
 	assert.Equal(t, 0, calls, "an overlong mail must fail before spending model calls")
 }
+
+// The production summarizer factory resolves the user's translate scene model
+// instead of a hardcoded one, and must be non-nil so the first translation does
+// not panic.
+func TestNewSummarizer_IsAProductionFactory(t *testing.T) {
+	if newSummarizer == nil {
+		t.Fatal("the production summarizer factory must not be nil")
+	}
+	// Constructing it with no provider configured must not panic: the refusal
+	// happens when the model is actually called.
+	assert.NotPanics(t, func() { _ = newSummarizer() })
+}

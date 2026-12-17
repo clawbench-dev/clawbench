@@ -2238,6 +2238,7 @@ export default {
       promoted: '已升级为全局记忆',
       demoted: '已降为当前项目的记忆',
       promoteFailed: '升级失败：目标里已有一条同主题的记忆，或全局记忆已满。',
+      withDetail: '{base}（{detail}）',
       demoteFailed: '降级失败：当前项目里已有一条同主题的记忆，或本项目记忆已满。',
       demoteNoProject: '当前目录还没登记成项目，无法降为项目记忆。',
       deletedSection: {

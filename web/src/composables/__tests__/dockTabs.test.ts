@@ -162,7 +162,7 @@ describe('dockTabs gates', () => {
 
   it('declares every server-switch plugin, tabs and backend-only alike', () => {
     expect(new Set(DOCK_FEATURE_PLUGINS)).toEqual(
-      new Set(['forge', 'mail', 'terminal', 'kb', 'selfimprove', 'tasks', 'share', 'webdav']),
+      new Set(['forge', 'mail', 'terminal', 'kb', 'selfimprove', 'tasks', 'share', 'webdav', 'pdftrans']),
     )
   })
 

@@ -258,3 +258,92 @@ func TestServeKBDocuments_AddsArchiveEntry(t *testing.T) {
 	resp = callHandler(ServeKBDocuments, req)
 	assert.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
 }
+
+// An archive entry that cannot be opened must be reported with the reason the
+// user can act on: encrypted (needs a password), invalid, or missing. The three
+// used to collapse into one generic read failure.
+func TestServeKBDocuments_ArchiveEntryFailureReasons(t *testing.T) {
+	env := setupKBHandlerTest(t)
+	col, err := kb.CreateCollection("库", "", kb.ScopeGlobal, 0)
+	require.NoError(t, err)
+
+	t.Run("missing entry is 404", func(t *testing.T) {
+		zipPath := filepath.Join(env.ProjectDir, "plain.zip")
+		f, err := os.Create(zipPath)
+		require.NoError(t, err)
+		zw := zip.NewWriter(f)
+		w, err := zw.Create("docs/only.txt")
+		require.NoError(t, err)
+		_, err = w.Write([]byte("内容"))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		require.NoError(t, f.Close())
+
+		req := newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+			"collection_id": col.ID,
+			"path":          "plain.zip/docs/missing.txt",
+		})
+		withProjectCookie(req, env.ProjectDir)
+		resp := callHandler(ServeKBDocuments, req)
+		assert.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
+	})
+
+	t.Run("invalid archive is 400", func(t *testing.T) {
+		// A file with an archive extension but no archive content: opening the
+		// entry fails with a format error, not "not found".
+		broken := filepath.Join(env.ProjectDir, "broken.zip")
+		require.NoError(t, os.WriteFile(broken, []byte("not a zip at all"), 0o600))
+
+		req := newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+			"collection_id": col.ID,
+			"path":          "broken.zip/docs/policy.txt",
+		})
+		withProjectCookie(req, env.ProjectDir)
+		resp := callHandler(ServeKBDocuments, req)
+		assert.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+	})
+
+	t.Run("encrypted archive is 400", func(t *testing.T) {
+		// The fixture is a real 7z with an encrypted header; the handler must
+		// answer "encrypted" rather than a generic read failure.
+		src, err := os.ReadFile(filepath.Join("..", "..", "filex", "testdata", "enc.7z"))
+		require.NoError(t, err)
+		dst := filepath.Join(env.ProjectDir, "enc.7z")
+		require.NoError(t, os.WriteFile(dst, src, 0o600))
+
+		req := newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+			"collection_id": col.ID,
+			"path":          "enc.7z/secret.txt",
+		})
+		withProjectCookie(req, env.ProjectDir)
+		resp := callHandler(ServeKBDocuments, req)
+		assert.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+	})
+}
+
+// An entry the collection's reader refuses (an unsupported extension) must come
+// back through the same error mapping an on-disk upload uses, not as a 201.
+func TestServeKBDocuments_ArchiveEntryRejectedByReader(t *testing.T) {
+	env := setupKBHandlerTest(t)
+	col, err := kb.CreateCollection("库", "", kb.ScopeGlobal, 0)
+	require.NoError(t, err)
+
+	zipPath := filepath.Join(env.ProjectDir, "media.zip")
+	f, err := os.Create(zipPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("clip.bin")
+	require.NoError(t, err)
+	_, err = w.Write([]byte{0x00, 0x01, 0x02})
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	req := newRequest(t, http.MethodPost, "/api/kb/documents", map[string]any{
+		"collection_id": col.ID,
+		"path":          "media.zip/clip.bin",
+	})
+	withProjectCookie(req, env.ProjectDir)
+	resp := callHandler(ServeKBDocuments, req)
+	assert.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+}

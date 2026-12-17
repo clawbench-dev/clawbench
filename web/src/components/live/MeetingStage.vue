@@ -2064,8 +2064,8 @@ watch(
   flex-shrink: 0;
 }
 .live-transport--degraded {
-  color: var(--color-warning, var(--color-red));
-  background: color-mix(in srgb, var(--color-warning, var(--color-red)) 14%, transparent);
+  color: var(--color-orange, var(--color-red));
+  background: color-mix(in srgb, var(--color-orange, var(--color-red)) 14%, transparent);
 }
 
 .live-panel__dot {

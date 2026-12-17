@@ -168,6 +168,16 @@ var allowedCJKFiles = map[string]string{
 	// self-improve plugin route, which serves localized messages.
 	"internal/agentcore/tools/memorywrite.go": "built-in agent tool result text (shown to the model, not a human)",
 	"internal/agentcore/tools/skillwrite.go":  "built-in agent tool result text (shown to the model, not a human)",
+	// Credential redaction placeholder `[已隐藏:NAME]` — KNOWN GAP, not
+	// "not user-visible": the marker is substituted into tool output and the
+	// user sees it in the chat. It lives in the redaction layer, which runs
+	// with no HTTP request and therefore no Localizer, and it is the SAME
+	// string the model is told to expect in the tool description
+	// (internal/secrettools), so localizing it per request would need a
+	// locale threaded through every redaction call site. Listed rather than
+	// silently passed; localizing the marker is a separate change.
+	"internal/secretredact/secretredact.go": "credential redaction placeholder (fixed wire marker, no locale context — see note)",
+	"internal/secrettools/secrettools.go":   "the same placeholder quoted in the secret_run tool description sent to the model",
 }
 
 // repoRoot walks up until it finds go.mod.

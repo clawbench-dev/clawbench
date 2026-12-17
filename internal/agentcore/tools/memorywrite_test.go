@@ -19,6 +19,7 @@ type fakeMemoryStore struct {
 	confirmed      []string
 	confirmQuotes  []string
 	listLines      []string
+	listErr        error
 	checkErr       error
 	addErr         error
 	archiveErr     error
@@ -52,6 +53,9 @@ func (f *fakeMemoryStore) Confirm(scope string, projectID int64, id, sessionID, 
 }
 
 func (f *fakeMemoryStore) List(scope string, projectID int64) ([]string, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return f.listLines, nil
 }
 

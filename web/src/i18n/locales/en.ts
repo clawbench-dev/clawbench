@@ -2215,6 +2215,7 @@ export default {
       promoted: 'Promoted to a global memory',
       demoted: 'Demoted to this project',
       promoteFailed: 'Could not promote: a memory with the same subject already exists globally, or global memory is full.',
+      withDetail: '{base} ({detail})',
       demoteFailed: 'Could not demote: a memory with the same subject already exists in this project, or the project memory is full.',
       demoteNoProject: 'This folder is not a registered project, so there is nowhere to demote it to.',
       deletedSection: {

@@ -155,6 +155,7 @@
 </template>
 
 <script setup lang="ts">
+import '@/assets/modal-footer-btn.css'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-vue-next'

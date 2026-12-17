@@ -129,3 +129,17 @@ func TestAttachmentSentReply_Notes(t *testing.T) {
 		t.Errorf("missing truncation note: %q", got.Body)
 	}
 }
+
+// FilePaths feeds the "attachment sent to session" log line: one path per
+// successfully downloaded entry, in order. An empty batch must answer an empty
+// slice (never nil) so the caller can range over it and the log line stays
+// consistent.
+func TestFilePaths(t *testing.T) {
+	got := FilePaths([]model.FileEntry{{Path: "/p/a.png"}, {Path: "/p/b.png"}})
+	if len(got) != 2 || got[0] != "/p/a.png" || got[1] != "/p/b.png" {
+		t.Fatalf("FilePaths = %v, want the entry paths in order", got)
+	}
+	if empty := FilePaths(nil); empty == nil || len(empty) != 0 {
+		t.Errorf("FilePaths(nil) = %v, want an empty non-nil slice", empty)
+	}
+}
