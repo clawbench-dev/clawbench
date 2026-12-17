@@ -459,6 +459,20 @@ describe('release workflow wiring', () => {
     )
   })
 
+  it('registers the screenshot / pin preloads as growing bridges', () => {
+    // v0.156.0 failed the release on these two: the screenshot tool added
+    // desktop/src/preload/screenshot.ts and pin.ts, each exposing its own
+    // window's bridge, but neither was registered here — so the pair fell back
+    // to the all-or-nothing rule with a "protocol stayed 1" error.
+    const paths = AUX_PRELOAD_BRIDGES.map((b) => b.path)
+    expect(paths).toContain('desktop/src/preload/screenshot.ts')
+    expect(paths).toContain('desktop/src/preload/pin.ts')
+    for (const { path, global } of AUX_PRELOAD_BRIDGES) {
+      expect(CONTRACT_PATHS.some((p) => path.startsWith(p))).toBe(true)
+      expect([...preloadBridgeMembers(repoFile(path), global).keys()].length).toBeGreaterThan(0)
+    }
+  })
+
   it('keys the bridge set off the registration, not the reasons', () => {
     // The bug behind v0.149.0 failing twice: `auxPaths` was keyed off the
     // REASONS instead of the registration, so a registered bridge whose change
