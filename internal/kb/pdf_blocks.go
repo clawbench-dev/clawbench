@@ -221,7 +221,6 @@ type line struct {
 // for formula fragments and merged them across the gutter.
 type columnLayout struct {
 	twoColumn bool
-	gutterX   float64 // centre of the vertical blank band between the columns
 	// gutterLo and gutterHi bound the blank band the two columns leave free.
 	// A run of glyphs only splits across it when the white space it leaves
 	// really does reach into that band — a reference list's "[15]" printed at
@@ -229,6 +228,9 @@ type columnLayout struct {
 	// caption's "(a) (b)" gap is nowhere near it.
 	gutterLo float64
 	gutterHi float64
+	// bodySize is the page's dominant font size. Every gutter threshold is a
+	// multiple of it, so the split pass needs it too.
+	bodySize float64
 }
 
 // groupIntoLines turns the character stream into lines by baseline.
@@ -340,7 +342,14 @@ func detectColumnLayout(chains [][]pdf.Text, bodySize float64) columnLayout {
 			boxes = append(boxes, box{x, x2})
 		}
 	}
-	if len(boxes) < 10 {
+	// A guard, not a threshold: a page with one or two lines carries no
+	// evidence either way. It used to be 10 — but a chain is a baseline, and on
+	// a page whose columns line up row for row the two columns SHARE one chain
+	// per row, so 10 chains means 10 rows. A short section or a page of 28pt
+	// type with 8 rows was therefore never detected as two-column at all (its
+	// columns stayed glued). The real "is there enough text" test lives in
+	// gutterFromProjection, which counts glyphs on each side.
+	if len(boxes) < 3 {
 		return columnLayout{}
 	}
 
@@ -378,6 +387,10 @@ func detectColumnLayout(chains [][]pdf.Text, bodySize float64) columnLayout {
 		if w < span*0.2 {
 			continue
 		}
+		// The two cases overlap inside ±tol (a box narrower than 2*tol passes
+		// both); the first match wins, so a narrow box just left of centre
+		// counts as a left-column line. That is harmless: it only affects boxes
+		// in the ±3% band around the middle, which are neither column's edge.
 		switch {
 		case b.x2 <= mid+tol:
 			leftN++
@@ -395,29 +408,70 @@ func detectColumnLayout(chains [][]pdf.Text, bodySize float64) columnLayout {
 	if leftN >= 5 && rightN >= 5 && rightMin > leftMax {
 		// The clusters prove the page has two columns; the projection measures
 		// where the gutter really is, since a single wide line (a table row, a
-		// long URL) can sit inside the gap the clusters leave.
+		// long URL, a reference entry) can sit inside the gap the clusters
+		// leave and shrink it to a couple of points.
+		//
+		// The projection band is used as measured, not clamped to the cluster
+		// gap: MagFace_CVPR2021 p5 has its clusters leave 313.5..317.0 (a
+		// reference line crosses the gutter) while the projection measures
+		// 317.2..335.2, which is the real gutter — intersecting the two gives
+		// an empty band and loses the page.
+		//
+		// The one guard the band needs is that it stays near the middle: a band
+		// that starts inside the left column's text (ResilientClassIncremental
+		// p7 measured 272.4 when the clusters left the gap at 301.0) would tag
+		// the left column's own lines as full-width.
 		lo, hi := gutterFromProjection(chains, minX, span, bodySize)
 		if lo == 0 && hi == 0 {
-			// No sparse band inside the gap: fall back to the gap the clusters
-			// leave. It is still measured against the type size — the clusters
-			// are only evidence that the page has columns, not a licence to
-			// accept a gap that is really a word space (ConsensusDriven p26
-			// and DenStream p3 leave a 0.44em and a 0.49em "gap" between the
+			// No sparse band at all: fall back to the gap the clusters leave.
+			// It is still measured against the type size — the clusters are
+			// only evidence that the page has columns, not a licence to accept
+			// a gap that is really a word space (ConsensusDriven p26 and
+			// DenStream p3 leave a 0.44em and a 0.49em "gap" between the
 			// clusters, which is not a gutter).
-			if rightMin-leftMax < 0.9*bodySize {
+			//
+			// And it gets the same upper bound as the projection path: without
+			// it a table page can hand back a 10.7em "gutter" and shred its own
+			// text (VideoClusterNet_ECCV2024 p14).
+			if rightMin-leftMax < gutterEm*bodySize || rightMin-leftMax > span*0.10 {
 				return columnLayout{}
 			}
 			lo, hi = leftMax, rightMin
 		}
-		return columnLayout{twoColumn: true, gutterX: (lo + hi) / 2, gutterLo: lo, gutterHi: hi}
+		return columnLayout{
+			twoColumn: true,
+			gutterLo:  lo,
+			gutterHi:  hi,
+			bodySize:  bodySize,
+		}
 	}
 
 	// Path 2: the columns line up row for row, so look for the gutter itself.
 	if lo, hi := gutterFromProjection(chains, minX, span, bodySize); lo != 0 || hi != 0 {
-		return columnLayout{twoColumn: true, gutterX: (lo + hi) / 2, gutterLo: lo, gutterHi: hi}
+		return columnLayout{
+			twoColumn: true,
+			gutterLo:  lo,
+			gutterHi:  hi,
+			bodySize:  bodySize,
+		}
 	}
 	return columnLayout{}
 }
+
+// gutterEm is the narrowest gap that counts as a gutter, in ems of the body
+// type. It is the one threshold both places that look for a gutter share:
+// gutterFromProjection measures the band with it, and splitChainAtGutter cuts
+// a line on it. When the two disagreed (0.9em there, 1.5em here) every page
+// with a 1.0-1.5em gutter was detected as two-column and then never split:
+// ConfidenceEdges_ICCV2023 p1 has a 1.00em gutter and 44 of its 63 lines still
+// came out with both columns glued together.
+//
+// The number itself: a word space measures 0.33em at the median and 0.61em at
+// the 95th percentile across the papers this was tuned on, so 0.9em — three
+// word spaces — is clearly a layout gap and not a space between words. The
+// narrowest real gutters in the corpus are 0.95em (DenStream_SDM2006) and
+// 0.99em (ResilientClassIncremental).
+const gutterEm = 0.9
 
 // gutterFromProjection measures the gutter between two text columns from the
 // x-projection of the page: the widest run of x-buckets in the middle of the
@@ -425,10 +479,10 @@ func detectColumnLayout(chains [][]pdf.Text, bodySize float64) columnLayout {
 //
 // A "sparse" band, not an empty one: a figure caption or a table spanning the
 // page crosses the gutter, so demanding a completely empty column would miss
-// real two-column pages (CAGCN_ICASSP2023 has 8 chains crossing a gutter 45
-// chains avoid). It is also measured from the glyphs, not from the lines' boxes
-// — one line reaching into the gutter collapses a box-based measurement
-// (MagFace_CVPR2021 p4: a 17pt gutter that the line boxes report as 3.5pt).
+// real two-column pages (CAGCN_ICASSP2023 has 11 lines crossing a gutter the
+// rest of the page avoids). It is also measured from the glyphs, not from the
+// lines' boxes — one line reaching into the gutter collapses a box-based
+// measurement.
 //
 // Every bound is in ems of bodySize. A fixed number of points cannot work: the
 // same layout set in 20pt type has a gutter twice as wide as in 10pt, and the
@@ -438,6 +492,12 @@ func detectColumnLayout(chains [][]pdf.Text, bodySize float64) columnLayout {
 func gutterFromProjection(chains [][]pdf.Text, minX, span, bodySize float64) (lo, hi float64) {
 	if bodySize <= 0 {
 		bodySize = 10
+	}
+	// A tiny body size (a page of 0.05pt decoration glyphs) would make the
+	// bucket fine enough to blow the n guard below and silently return "no
+	// gutter" for every page. Clamp it: nothing is set in type smaller than 4pt.
+	if bodySize < 4 {
+		bodySize = 4
 	}
 	// One bucket per em/8: fine enough to see a narrow gutter, coarse enough
 	// that a wide glyph does not smear the projection.
@@ -487,7 +547,7 @@ func gutterFromProjection(chains [][]pdf.Text, minX, span, bodySize float64) (lo
 	bestLo, bestHi, bestW := 0, 0, 0
 	start := -1
 	for i := midFrom; i < midTo; i++ {
-		sparse := counts[i] <= denseNeighbour(counts, i)
+		sparse := counts[i] <= denseNeighbour(counts, i, bodySize, bucket)
 		if sparse {
 			if start < 0 {
 				start = i
@@ -504,16 +564,8 @@ func gutterFromProjection(chains [][]pdf.Text, minX, span, bodySize float64) (lo
 	}
 	lo, hi = minX+float64(bestLo)*bucket, minX+float64(bestHi)*bucket
 	width := hi - lo
-	// Lower bound, in ems of the body type. A word space measures 0.33em at
-	// the median and 0.61em at the 95th percentile across the papers this was
-	// tuned on, so 0.9em — three word spaces — is clearly a layout gap and not
-	// a space between words. The narrowest real gutters seen are 0.95em
-	// (DenStream_SDM2006) and 0.99em (ResilientClassIncremental).
-	//
-	// It is a fraction of the type size and not a number of points: the same
-	// layout set in 20pt type has a gutter twice as wide, and a fixed threshold
-	// in points would accept one page and reject the other.
-	if width < 0.9*bodySize {
+	// Lower bound in ems of the body type — see gutterEm for the measurement.
+	if width < gutterEm*bodySize {
 		return 0, 0
 	}
 	// Upper bound: a gutter is a narrow band, a tenth of the text width at
@@ -523,7 +575,16 @@ func gutterFromProjection(chains [][]pdf.Text, minX, span, bodySize float64) (lo
 	if width > span*0.10 {
 		return 0, 0
 	}
-	// Both sides must carry real text, or this is a margin, not a gutter.
+	// Both sides must carry a comparable share of the page's text. A "gutter"
+	// with 10% of the glyphs on one side and 90% on the other is not a gutter:
+	// it is a paragraph's first-line indent (OGMC_2021 p13 is a one-column page
+	// of author biographies, each paragraph starting at x=136 with its
+	// continuation lines at x=54 — the projection saw the 2em band between the
+	// two x positions and called the page two-column).
+	//
+	// The threshold is generous (a fifth) because a real page is uneven: one
+	// column can hold a figure or a table while the other is all text.
+	//
 	// Counted over glyphs, not chains: when the two columns line up row for
 	// row every chain spans the band, so a chain-based count sees nothing on
 	// either side.
@@ -542,43 +603,57 @@ func gutterFromProjection(chains [][]pdf.Text, minX, span, bodySize float64) (lo
 			}
 		}
 	}
-	// A handful of glyphs on each side — but scaled by type size: a page of
-	// 20pt type carries a quarter as many glyphs as one of 10pt.
-	need := int(20 * (10 / bodySize))
+	// A handful of glyphs on each side — "handful" in ems, not in count: a
+	// column of 20pt type holds a quarter as many glyphs as one of 10pt, so a
+	// flat 20 would ask a large-type page for text it cannot have. The figure
+	// is glyphs-per-em of type, so it falls as the type grows.
+	//
+	// (The old `int(20*(10/bodySize))` had the direction right but read like
+	// "20pt pages need 10": it is really "10pt pages need 20".)
+	need := int(200 / bodySize)
 	if need < 5 {
 		need = 5
 	}
 	if left < need || right < need {
 		return 0, 0
 	}
+	// Neither side may be a sliver: a fifth of the total is the floor.
+	total := left + right
+	if left*5 < total || right*5 < total {
+		return 0, 0
+	}
 	return lo, hi
 }
 
 // denseNeighbour is the traffic a bucket is compared against: the peaks on
-// either side of it, within a short reach. A bucket carrying less than a third
-// of that is a gutter.
+// either side of it, within one gutter's reach. A bucket carrying less than a
+// third of that is a gutter.
 //
-// The reach has to stay short. Looking a full column-width away lands in the
-// middle of the OTHER column, which is where the text is densest, and the peak
-// there then rejects every bucket of the gutter (Pair-Cls_ICCV2021 p4 has a
-// clear gutter that a quarter-width reach hides completely). A fifth of the
-// text width is just far enough to get out of the gutter and into the column's
-// edge — and it is a fraction of the width, so it scales with the page, not
-// with the type size: the reach is a geometric fact about the layout.
-func denseNeighbour(counts []int, i int) int {
-	reach := len(counts) / 5
+// The reach is measured in ems, not in buckets. Counting a fifth of the page's
+// buckets looks a whole column-width away: on a narrow page it lands in the
+// middle of the OTHER column, where the text is densest, and the peak there
+// then rejects every bucket of the gutter. Two ems is just far enough to clear
+// the gutter (which is ~1-2em) and reach the column's edge.
+//
+// The two windows are symmetric — [i-reach, i) and (i, i+reach] — because a
+// bucket's verdict must not depend on which side of it happens to be dense: a
+// table row on one side and a wide figure on the other would otherwise drag
+// the whole band over the peak.
+func denseNeighbour(counts []int, i int, bodySize, bucket float64) int {
+	reach := int(2 * bodySize / bucket)
 	if reach < 3 {
 		reach = 3
 	}
 	peak := 0
-	for _, j := range []int{i - reach, i + reach} {
-		if j < 0 || j >= len(counts) {
-			continue
+	for _, w := range [][2]int{{i - reach, i}, {i + 1, i + 1 + reach}} {
+		lo, hi := w[0], w[1]
+		if lo < 0 {
+			lo = 0
 		}
-		// The column edge, not a single bucket: take the best bucket in a
-		// small window so one empty column next to the text does not read as
-		// the column's traffic.
-		for k := j; k < j+reach && k < len(counts); k++ {
+		if hi > len(counts) {
+			hi = len(counts)
+		}
+		for k := lo; k < hi; k++ {
 			if counts[k] > peak {
 				peak = counts[k]
 			}
@@ -613,11 +688,23 @@ func chainBox(chain []pdf.Text) (x, x2 float64, ok bool) {
 // figure caption) is left alone — the absence of a gap is exactly what makes it
 // full-width.
 //
-// The split needs real white space, and it has to be in the gutter's
-// neighborhood. A reference list prints "[15]" at the band's left edge, so the
-// blank stretch ends inside the band rather than at its far side; what
-// identifies it is the width — far wider than any word space — and where it
-// sits. A full-width title or caption has nothing but word spaces in it.
+// Two conditions, both needed:
+//
+//   - the white space is at least gutterEm wide, the same threshold that let
+//     gutterFromProjection call this band a gutter at all. (It used to be
+//     1.5em here against 0.9em there, so a page with a 1.0-1.5em gutter was
+//     detected as two-column and then never split: ConfidenceEdges_ICCV2023 p1
+//     has a 1.00em gutter and 44 of its 63 lines stayed glued.)
+//   - the gap overlaps the band. Not "both ends inside it": the band is the
+//     widest sparse run, which is narrower than the real white space, so a
+//     right column's first glyph starts well past gutterHi and the old test
+//     failed on almost every line.
+//
+// What identifies a real gutter rather than a word space is the width — far
+// wider than any word space — and where it sits: a reference list prints
+// "[15]" at the band's left edge, so the blank stretch ends inside the band
+// rather than at its far side. A full-width title or caption has nothing but
+// word spaces in it.
 //
 // The width is judged against the size of the text BEFORE the gap: word
 // spacing scales with the font it is set in, and the glyph after the gap may be
@@ -627,9 +714,17 @@ func splitChainAtGutter(chain []pdf.Text, lay columnLayout) [][]pdf.Text {
 	if !lay.twoColumn {
 		return [][]pdf.Text{chain}
 	}
+	bodySize := lay.bodySize
+	if bodySize <= 0 {
+		bodySize = 10
+	}
 	var parts [][]pdf.Text
 	start := 0
 	end := math.Inf(-1)
+	// size is the size of the text that produced `end` — the text before the
+	// gap, which is what the gap is measured against. It is only advanced when
+	// a glyph actually moves the line's right edge, so a run of zero-width
+	// glyphs cannot reset it to 0.
 	size := 0.0
 	for i, ch := range chain {
 		w := glyphWidth(ch)
@@ -640,14 +735,16 @@ func splitChainAtGutter(chain []pdf.Text, lay columnLayout) [][]pdf.Text {
 		if x < end {
 			x = end
 		}
-		if i > start && size > 0 && x-end > 1.5*size &&
-			end <= lay.gutterHi && x >= lay.gutterLo {
+		if i > start && end > math.Inf(-1) && x-end > gutterEm*size &&
+			end < lay.gutterHi && x > lay.gutterLo {
 			parts = append(parts, chain[start:i])
 			start = i
 		}
 		if x+w > end {
 			end = x + w
-			size = ch.FontSize
+			if ch.FontSize > 0 {
+				size = ch.FontSize
+			}
 		}
 	}
 	return append(parts, chain[start:])
@@ -682,18 +779,47 @@ func buildLine(part []pdf.Text) (line, bool) {
 // left, right, left, right by height, so the gap between "the next line" and
 // this one is half a leading and the paragraph rule fires on every line.
 //
+// A line's column is decided by how much of it lies on each side of the band.
+// A line that ends before the band is the left column's; one that starts after
+// it is the right column's; only a line with a real share on BOTH sides spans
+// the page.
+//
+// The first attempt used the band's centre: every line starting inside the band
+// (a reference list's "[15]", a two-column table row) fell into the
+// "full-width" bucket, which also cut the reading order in two
+// (BetterSubgraphs_2023 p9 came out with its left column in 13-line fragments
+// and its right column interleaved). Comparing the two sides instead of testing
+// both edges keeps those lines with the column they belong to.
+//
 // A full-width line (title, wide caption) separates the runs: it keeps its own
 // place, and the columns above and below it are read independently.
 func reorderByColumn(lines []line, lay columnLayout) []line {
 	if !lay.twoColumn {
 		return lines
 	}
+	minX, maxX := math.Inf(1), math.Inf(-1)
+	for _, l := range lines {
+		if l.x < minX {
+			minX = l.x
+		}
+		if l.x2 > maxX {
+			maxX = l.x2
+		}
+	}
+	// "A real share on both sides": a tenth of the text width. A full-width
+	// title covers far more than that on each side; a column line that
+	// overshoots the band by a few points covers almost nothing.
+	share := (maxX - minX) * 0.1
 	for i := range lines {
+		left := lay.gutterLo - lines[i].x   // how far it reaches left of the band
+		right := lines[i].x2 - lay.gutterHi // how far it reaches right of it
 		switch {
-		case lines[i].x2 <= lay.gutterX:
-			lines[i].col = -1
-		case lines[i].x >= lay.gutterX:
+		case left >= share && right >= share:
+			lines[i].col = 0
+		case right > left:
 			lines[i].col = 1
+		case left > right:
+			lines[i].col = -1
 		default:
 			lines[i].col = 0
 		}
@@ -764,6 +890,17 @@ func typicalSize(chars []pdf.Text) float64 {
 }
 
 func appendToLine(l *line, ch pdf.Text) {
+	// A space glyph in the stream is a word break, whatever its width. It has
+	// to be handled before the width test: a file whose glyphs all report W=0
+	// (LTC_CVPR2020) carries real spaces, and dropping them glued whole
+	// paragraphs into one token — the words were all there, with no break
+	// between them, which the translator cannot read.
+	if ch.S == " " || ch.S == "\t" {
+		if l.text != "" && !strings.HasSuffix(l.text, " ") {
+			l.text += " "
+		}
+		return
+	}
 	w := glyphWidth(ch)
 	if w <= 0 {
 		return
@@ -771,7 +908,7 @@ func appendToLine(l *line, ch pdf.Text) {
 	gap := ch.X - l.x2
 	// No space character in the stream: a word gap is a horizontal gap
 	// wider than a fifth of the font size. Below that it is just kerning.
-	if l.text != "" && gap > ch.FontSize*0.2 {
+	if l.text != "" && gap > ch.FontSize*0.2 && !strings.HasSuffix(l.text, " ") {
 		l.text += " "
 	}
 	l.text += normalizeChar(ch.S)
@@ -795,7 +932,8 @@ func appendToLine(l *line, ch pdf.Text) {
 // is an estimate either way.
 //
 // Whitespace stays zero-width: a space with no advance says nothing about the
-// line's extent, and inventing one would move every box's right edge.
+// line's extent, and inventing one would move every box's right edge. A space
+// is still a word break — appendToLine takes it before asking for a width.
 func glyphWidth(ch pdf.Text) float64 {
 	if ch.W > 0 {
 		return ch.W
@@ -970,23 +1108,30 @@ func groupIntoParas(lines []line, paraGap, leading, bodySize float64) []paragrap
 // margin) makes the next real line look like a column switch, so the paragraph
 // they sat in arrives at the translator in pieces.
 //
-// A fragment only folds into a neighbor it overlaps horizontally — otherwise a
+// A fragment only folds into a neighbor in the SAME COLUMN — otherwise a
 // two-column page would have the left column's fragment swallowed by the right
-// column's line.
+// column's line. (It used to demand horizontal overlap instead; that lost a
+// superscript printed just past its line's right edge, and it is the column
+// tag, not the geometry, that says whose line this is.)
 //
 // "The text column" is measured per column, not per page. On a two-column page
 // the page's widest line is a full-width title or caption, twice a column's
 // width; measuring against it made every ordinary body line (a column's width
 // is ~48% of the page) look "much narrower than the column", so the folder took
 // real prose for formula fragments and merged it into whatever sat next to it.
+//
+// The per-column widths are measured once, up front: they depend only on the
+// column tags, and asking for them inside the loop made this O(n³) (a 1000-line
+// page took a second).
 func foldFragments(lines []line, fragmentGap float64) []line {
+	widths := columnWidths(lines)
 	for {
 		merged := false
 		for i, l := range lines {
-			if !isFragmentLine(l, columnWidth(lines, l)) {
+			if !isFragmentLine(l, widths[l.col]) {
 				continue
 			}
-			j := fragmentHost(lines, i, fragmentGap)
+			j := fragmentHost(lines, i, fragmentGap, widths)
 			if j < 0 {
 				continue
 			}
@@ -1001,20 +1146,17 @@ func foldFragments(lines []line, fragmentGap float64) []line {
 	}
 }
 
-// columnWidth is the width of the text column the given line sits in: the
-// widest line sharing its column tag. On a one-column page every line carries
-// tag 0, so this is just the page's widest line.
-func columnWidth(lines []line, l line) float64 {
-	best := 0.0
-	for _, o := range lines {
-		if o.col != l.col {
-			continue
-		}
-		if w := o.x2 - o.x; w > best {
-			best = w
+// columnWidths is the width of the text column each column tag holds: the
+// widest line sharing that tag. On a one-column page every line carries tag 0,
+// so this is just the page's widest line.
+func columnWidths(lines []line) map[int]float64 {
+	out := map[int]float64{}
+	for _, l := range lines {
+		if w := l.x2 - l.x; w > out[l.col] {
+			out[l.col] = w
 		}
 	}
-	return best
+	return out
 }
 
 // isFragmentLine reports whether a line looks like a piece of another line:
@@ -1037,7 +1179,7 @@ func isFragmentLine(l line, maxWidth float64) bool {
 // overlap would lose it, but the other column's line is never a candidate —
 // that is what glued "a key consideration." (left column's last line) onto the
 // right column's prose.
-func fragmentHost(lines []line, i int, fragmentGap float64) int {
+func fragmentHost(lines []line, i int, fragmentGap float64, widths map[int]float64) int {
 	best, bestGap := -1, fragmentGap
 	for _, j := range []int{i - 1, i + 1} {
 		if j < 0 || j >= len(lines) {
@@ -1046,7 +1188,7 @@ func fragmentHost(lines []line, i int, fragmentGap float64) int {
 		if lines[j].col != lines[i].col {
 			continue
 		}
-		if isFragmentLine(lines[j], columnWidth(lines, lines[j])) {
+		if isFragmentLine(lines[j], widths[lines[j].col]) {
 			continue
 		}
 		gap := math.Abs(lines[j].y - lines[i].y)

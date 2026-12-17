@@ -3,6 +3,7 @@ package kb
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestFragmentHost_NearestLine(t *testing.T) {
 	frag := line{text: "T", y: 293, x: 280, x2: 288, size: 7, isBody: false}
 	lines := []line{above, frag, below}
 
-	require.Equal(t, 2, fragmentHost(lines, 1, fragmentGap),
+	require.Equal(t, 2, fragmentHost(lines, 1, fragmentGap, columnWidths(lines)),
 		"the nearest normal line within the gap must win")
 
 	// A two-column page: the same geometry, but the fragment belongs to the
@@ -105,7 +106,7 @@ func TestFragmentHost_NearestLine(t *testing.T) {
 	right := line{text: "right col", y: 293, x: 314, x2: 553, size: 10, isBody: true, col: 1}
 	fragLeft := line{text: "T", y: 293, x: 280, x2: 288, size: 7, isBody: false, col: -1}
 	twoCol := []line{right, fragLeft, left}
-	require.Equal(t, 2, fragmentHost(twoCol, 1, fragmentGap),
+	require.Equal(t, 2, fragmentHost(twoCol, 1, fragmentGap, columnWidths(twoCol)),
 		"a fragment must never fold into the other column's line")
 }
 
@@ -489,7 +490,7 @@ func TestDetectColumnLayout_IgnoresScraps(t *testing.T) {
 // title or caption running across the page has word spaces only, so it stays
 // one line. Cutting it would turn every heading into two half sentences.
 func TestSplitChainAtGutter_KeepsFullWidthLine(t *testing.T) {
-	lay := columnLayout{twoColumn: true, gutterX: 305, gutterLo: 296, gutterHi: 314}
+	lay := columnLayout{twoColumn: true, gutterLo: 296, gutterHi: 314, bodySize: 10}
 	// One run of text at 10pt crossing the gutter with ordinary word spacing.
 	chain := textRun("FewFaceNet A Lightweight Few Shot Learning based Incremental Face", 58, 700, 10)
 	parts := splitChainAtGutter(chain, lay)
@@ -499,7 +500,7 @@ func TestSplitChainAtGutter_KeepsFullWidthLine(t *testing.T) {
 // TestSplitChainAtGutter_SplitsOnRealGap pins the positive case: a chain with
 // glyphs on both sides of a real blank band is two columns' lines.
 func TestSplitChainAtGutter_SplitsOnRealGap(t *testing.T) {
-	lay := columnLayout{twoColumn: true, gutterX: 305, gutterLo: 296, gutterHi: 314}
+	lay := columnLayout{twoColumn: true, gutterLo: 296, gutterHi: 314, bodySize: 10}
 	left := textRun("left column line ends here", 58, 700, 10)
 	right := textRun("right column line starts here", 334, 700, 10)
 	chain := append(append([]pdf.Text{}, left...), right...)
@@ -512,42 +513,55 @@ func TestSplitChainAtGutter_SplitsOnRealGap(t *testing.T) {
 // between the left column's last line and the right column's first is not a
 // line gap. Counting it dragged the modal gap to half a leading, so every line
 // became its own paragraph.
+//
+// The fixture is built so the seam would WIN the mode if it were counted: each
+// column has two lines, so there are 2 real gaps and 1 seam — and the seam is
+// 12pt against the real leading's 24pt. Counting the seam would make 12 the
+// mode; the real leading is 24.
 func TestLineGaps_IgnoresTheColumnSeam(t *testing.T) {
-	// Two columns of 3 lines each, 12pt apart, read column by column.
 	lines := []line{
-		{text: "l1", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: -1},
-		{text: "l2", y: 288, x: 58, x2: 297, size: 10, isBody: true, col: -1},
-		{text: "l3", y: 276, x: 58, x2: 297, size: 10, isBody: true, col: -1},
-		// The seam: 276 -> 300 is 24pt (the right column's top), not a gap.
-		{text: "r1", y: 300, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+		{text: "l1", y: 324, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		{text: "l2", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: -1},
+		// The seam: the right column's top line sits 12pt above the left
+		// column's last line — a plausible-looking "gap" that is not a gap.
+		{text: "r1", y: 312, x: 314, x2: 553, size: 10, isBody: true, col: 1},
 		{text: "r2", y: 288, x: 314, x2: 553, size: 10, isBody: true, col: 1},
-		{text: "r3", y: 276, x: 314, x2: 553, size: 10, isBody: true, col: 1},
 	}
 	gaps := lineGaps(lines)
-	require.Equal(t, []float64{12, 12, 12, 12}, gaps,
-		"the seam between the columns must not be counted as a line gap")
-	require.Equal(t, 12.0, mostCommonFloat(gaps),
-		"the leading stays the real line spacing, not half of it")
+	require.Equal(t, []float64{24, 24}, gaps,
+		"only same-column pairs are line gaps; the seam is not one")
+	require.Equal(t, 24.0, mostCommonFloat(gaps),
+		"the leading is the real line spacing, not the seam's 12pt")
 }
 
 // TestFoldFragments_DoesNotEatBodyLines pins the third symptom: on a
 // two-column page the widest line is a full-width title, twice a column's
 // width, so measuring against it made every ordinary body line look like a
 // formula fragment.
+//
+// The column width is deliberately 30% of the page width: 148.5 < 495*0.35 is
+// TRUE, so the old page-wide threshold would call every one of these body lines
+// a fragment and fold it into its neighbour. Per column the widest line is 148.5
+// itself, and a line that fills its column is never a fragment.
 func TestFoldFragments_DoesNotEatBodyLines(t *testing.T) {
-	// A full-width title plus two columns of body lines. Column width is 239;
-	// the page's widest line is 495 — so 239 < 495*0.35 is false only when the
-	// threshold is per column, which is what this test pins.
+	const colX, colX2 = 58.0, 206.5 // 148.5pt wide: 30% of the page
+	const col2X, col2X2 = 314.0, 462.5
 	lines := []line{
 		{text: "A full width title that spans both columns of the page", y: 700, x: 58, x2: 553, size: 14, isBody: true, col: 0},
 	}
 	for i := 0; i < 4; i++ {
 		y := 680 - float64(i)*12
 		lines = append(lines,
-			line{text: "left column body line", y: y, x: 58, x2: 297, size: 10, isBody: true, col: -1},
-			line{text: "right column body line", y: y, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+			line{text: "left column body line", y: y, x: colX, x2: colX2, size: 10, isBody: true, col: -1},
+			line{text: "right column body line", y: y, x: col2X, x2: col2X2, size: 10, isBody: true, col: 1},
 		)
 	}
+	// The fixture only means anything if the page-wide threshold really would
+	// have called these fragments.
+	pageWidest := 553.0 - 58.0
+	require.True(t, colX2-colX < pageWidest*0.35,
+		"fixture check: the column must be narrow enough for the old rule to bite")
+
 	before := len(lines)
 	got := foldFragments(lines, 6.6)
 	require.Len(t, got, before, "no body line is a fragment")
@@ -560,15 +574,30 @@ func TestFoldFragments_DoesNotEatBodyLines(t *testing.T) {
 // TestGroupIntoParas_NeverSpansTwoColumns pins the paragraph rule: the left
 // column's last line and the right column's first line are adjacent in reading
 // order but belong to different paragraphs.
+//
+// The fixture makes the column tag the ONLY thing that can separate them: both
+// lines share the same x (so the column-jump rule cannot fire), the gap is 12pt
+// with a 15pt threshold (so the spacing rule cannot fire), and the sizes match.
+// The old code — which had neither the col tag nor the rule — merged them into
+// one paragraph.
 func TestGroupIntoParas_NeverSpansTwoColumns(t *testing.T) {
 	lines := []line{
 		{text: "the left column ends here", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: -1},
-		{text: "and the right column begins", y: 288, x: 314, x2: 553, size: 10, isBody: true, col: 1},
+		{text: "and the right column begins", y: 288, x: 58, x2: 297, size: 10, isBody: true, col: 1},
 	}
 	paras := groupIntoParas(lines, 15, 12, 10)
 	require.Len(t, paras, 2, "a paragraph must not span two columns")
 	require.Equal(t, "the left column ends here", paras[0].text)
 	require.Equal(t, "and the right column begins", paras[1].text)
+
+	// And the control: with the same geometry but one column tag, they DO
+	// merge — the fixture is not passing for some other reason.
+	oneCol := []line{
+		{text: "the left column ends here", y: 300, x: 58, x2: 297, size: 10, isBody: true, col: 0},
+		{text: "and the right column begins", y: 288, x: 58, x2: 297, size: 10, isBody: true, col: 0},
+	}
+	require.Len(t, groupIntoParas(oneCol, 15, 12, 10), 1,
+		"same tag, same geometry: these are one paragraph")
 }
 
 // TestGlyphWidth_KeepsZeroWidthText pins the fourth fix: LTC_CVPR2020 reports
@@ -634,6 +663,181 @@ func TestDetectColumnLayout_ScalesWithTypeSize(t *testing.T) {
 	}
 }
 
+// TestSplitChainAtGutter_UsesTheSameThresholdAsDetection pins the consistency
+// between the two places that look for a gutter.
+//
+// Detection accepts a band from gutterEm (0.9em) up, so the split has to cut on
+// the same threshold. It used to demand 1.5em: every page whose gutter measured
+// 0.9-1.5em was detected as two-column and then never split, so its lines came
+// out with both columns glued together — ConfidenceEdges_ICCV2023 p1 has a
+// 1.00em gutter and 44 of its 63 lines were still merged.
+func TestSplitChainAtGutter_UsesTheSameThresholdAsDetection(t *testing.T) {
+	const size = 10.0
+	for _, em := range []float64{0.9, 1.0, 1.2, 1.5, 2.0} {
+		// The band is what gutterFromProjection would report: a window of one
+		// em around the middle of the gutter.
+		gutterW := em * size
+		const leftX2 = 296.0
+		lay := columnLayout{
+			twoColumn: true,
+			gutterLo:  leftX2,
+			gutterHi:  leftX2 + gutterW,
+
+			bodySize: size,
+		}
+		left := textRun("left column line ends", 58, 700, size)
+		right := textRun("right column line starts", leftX2+gutterW+2, 700, size)
+		chain := append(append([]pdf.Text{}, left...), right...)
+		parts := splitChainAtGutter(chain, lay)
+		require.Len(t, parts, 2,
+			"a %.1fem gutter must cut the line: detection accepts it, so the split must too", em)
+	}
+}
+
+// TestSplitChainAtGutter_RightColumnStartsPastTheBand pins the "overlaps the
+// band" condition. The band is the widest SPARSE run, which is narrower than
+// the real white space: the right column's first glyph starts past gutterHi.
+// Requiring both ends to be inside the band failed on almost every line.
+func TestSplitChainAtGutter_RightColumnStartsPastTheBand(t *testing.T) {
+	lay := columnLayout{
+		twoColumn: true,
+		gutterLo:  296, gutterHi: 306, bodySize: 10,
+	}
+	// The left column ends at 296 (inside the band's edge), the right column
+	// starts at 322 — well past gutterHi.
+	left := textRun("left column line ends", 58, 700, 10)
+	right := textRun("right column line starts", 322, 700, 10)
+	chain := append(append([]pdf.Text{}, left...), right...)
+	require.Len(t, splitChainAtGutter(chain, lay), 2,
+		"the right column starting past the band is still a gutter, not a word space")
+}
+
+// TestReorderByColumn_AssignsByBandNotCentre pins how a line is tagged: by the
+// band, not by its centre. A line that starts inside the band (a reference
+// list's "[15]", a two-column table row) used to be tagged full-width, which
+// cut the reading order in two — BetterSubgraphs_2023 p9 came out with its left
+// column in 13-line fragments and its right column interleaved.
+func TestReorderByColumn_AssignsByBandNotCentre(t *testing.T) {
+	lay := columnLayout{
+		twoColumn: true,
+		gutterLo:  296, gutterHi: 314, bodySize: 10,
+	}
+	lines := []line{
+		{text: "left 1", y: 700, x: 58, x2: 296, size: 10, isBody: true},
+		{text: "right 1", y: 700, x: 315, x2: 553, size: 10, isBody: true},
+		{text: "left 2", y: 688, x: 58, x2: 296, size: 10, isBody: true},
+		{text: "right 2", y: 688, x: 315, x2: 553, size: 10, isBody: true},
+		// Starts inside the band but ends well right of it: the right column.
+		{text: "[15] right 3", y: 676, x: 300, x2: 553, size: 10, isBody: true},
+		{text: "left 3", y: 676, x: 58, x2: 296, size: 10, isBody: true},
+	}
+	got := reorderByColumn(lines, lay)
+	require.Equal(t, []string{"left 1", "left 2", "left 3", "right 1", "right 2", "[15] right 3"},
+		lineTexts(got),
+		"a line starting inside the band is the right column's, not full-width")
+	for _, l := range got {
+		require.NotEqual(t, 0, l.col,
+			"%q must belong to a column: no line here spans the whole band", l.text)
+	}
+}
+
+// TestDetectColumnLayout_ShortPageIsStillTwoColumns pins the chain-count guard.
+// A chain is a baseline, and on a page whose columns line up row for row the
+// two columns SHARE one chain per row — so the old "at least 10 chains" guard
+// meant "at least 10 rows", and a short section or a page of 28pt type was
+// never detected. Its columns stayed glued.
+func TestDetectColumnLayout_ShortPageIsStillTwoColumns(t *testing.T) {
+	const size = 10.0
+	const colW = 24 * size
+	const gutter = 1.6 * size
+	const left = 60.0
+	right := left + colW + gutter
+	for _, rows := range []int{6, 8, 9, 10} {
+		var chars []pdf.Text
+		for row := 0; row < rows; row++ {
+			y := 700 - float64(row)*size*1.2
+			for i := 0; i < 24; i++ {
+				chars = append(chars,
+					pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+					pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+				)
+			}
+		}
+		lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+		require.True(t, lay.twoColumn, "%d rows: a short two-column page must still be detected", rows)
+		require.Len(t, groupIntoLines(chars), rows*2,
+			"%d rows: both columns must come out as separate lines", rows)
+	}
+}
+
+// TestDetectColumnLayout_GutterBandStaysInsideTheClusters pins the clamping: the
+// band the projection measures must sit inside the gap the line clusters proved.
+// An unclamped band can start inside the left column's text
+// (ResilientClassIncremental p7 measured a band starting at 272.4 when the
+// clusters left the gap at 301.0), which then tags the left column's own lines
+// as full-width and breaks the reading order.
+func TestDetectColumnLayout_GutterBandStaysInsideTheClusters(t *testing.T) {
+	const size = 10.0
+	// Two columns with a 1.6em gutter, and one wide table row crossing it.
+	const colW = 24 * size
+	const gutter = 1.6 * size
+	const left = 60.0
+	right := left + colW + gutter
+	var chars []pdf.Text
+	for row := 0; row < 20; row++ {
+		y := 700 - float64(row)*size*1.2
+		for i := 0; i < 24; i++ {
+			chars = append(chars,
+				pdf.Text{S: "a", X: left + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+				pdf.Text{S: "b", X: right + float64(i)*size, Y: y, W: size * 0.8, FontSize: size},
+			)
+		}
+	}
+	lay := detectColumnLayout(groupIntoChains(chars), typicalSize(chars))
+	require.True(t, lay.twoColumn)
+	require.GreaterOrEqual(t, lay.gutterLo, left+colW-size,
+		"the band must not start inside the left column's text")
+	require.LessOrEqual(t, lay.gutterHi, right+size,
+		"the band must not end inside the right column's text")
+}
+
+// TestAppendToLine_KeepsSpaceGlyphs pins the space fix. A file whose glyphs all
+// report W=0 (LTC_CVPR2020) still carries real space glyphs; the old code asked
+// for a width first and dropped every space, so a 580-character block came out
+// as 7 tokens with no break between the words.
+func TestAppendToLine_KeepsSpaceGlyphs(t *testing.T) {
+	l := line{text: "text", x: 10, x2: 30, size: 12, y: 700}
+	appendToLine(&l, pdf.Text{S: " ", X: 30, Y: 700, W: 0, FontSize: 12})
+	appendToLine(&l, pdf.Text{S: "P", X: 30, Y: 700, W: 0, FontSize: 12})
+	appendToLine(&l, pdf.Text{S: "r", X: 30, Y: 700, W: 0, FontSize: 12})
+	require.Equal(t, "text Pr", l.text,
+		"a space glyph is a word break even when it has no width")
+
+	// A run of spaces collapses to one break: the first closes "Pr", the rest
+	// change nothing.
+	appendToLine(&l, pdf.Text{S: " ", X: 30, Y: 700, W: 0, FontSize: 12})
+	appendToLine(&l, pdf.Text{S: " ", X: 30, Y: 700, W: 0, FontSize: 12})
+	appendToLine(&l, pdf.Text{S: "o", X: 30, Y: 700, W: 0, FontSize: 12})
+	require.Equal(t, "text Pr o", l.text, "a run of spaces is one break")
+	require.NotContains(t, l.text, "  ", "never two spaces in a row")
+}
+
+// TestGroupPageBlocks_ZeroWidthGlyphsKeepWordBreaks is the same fix one level
+// up: a page whose glyphs all report zero width must still have spaces between
+// its words.
+func TestGroupPageBlocks_ZeroWidthGlyphsKeepWordBreaks(t *testing.T) {
+	var chars []pdf.Text
+	for i, r := range "one two three four" {
+		chars = append(chars, pdf.Text{
+			S: string(r), X: 10 + float64(i)*5, Y: 100, W: 0, FontSize: 10,
+		})
+	}
+	blocks := groupPageBlocks(1, chars)
+	require.NotEmpty(t, blocks)
+	require.Equal(t, "one two three four", blocks[0].Text,
+		"every word must survive as a separate token")
+}
+
 // twoColumnPageChars builds a two-column page as a character stream, with the
 // proportions of a real paper: two 239pt columns and a 17pt gutter.
 func twoColumnPageChars(rows int) []pdf.Text {
@@ -660,7 +864,15 @@ func textRun(s string, x, y, size float64) []pdf.Text {
 
 // colTag names a row for the two-column fixture ("left0", "right3", …).
 func colTag(n int) string {
-	return string(rune('0' + n))
+	return strconv.Itoa(n)
 }
 
-var _ = fmt.Sprintf
+// lineTexts is the text of each line, in order — what a reading-order test
+// wants to assert on.
+func lineTexts(lines []line) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = l.text
+	}
+	return out
+}
