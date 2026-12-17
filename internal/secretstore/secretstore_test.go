@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -185,7 +186,10 @@ func TestKeyFileCreatedWithRestrictedPermissions(t *testing.T) {
 	keyFile := filepath.Join(model.DataDir, "secret.key")
 	info, err := os.Stat(keyFile)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		// Windows 不建模 POSIX 权限位（0600 会读回 0666），这条只在类 Unix 上有意义。
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 	data, err := os.ReadFile(keyFile)
 	require.NoError(t, err)
 	assert.Len(t, data, 32)

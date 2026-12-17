@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,7 +133,21 @@ func TestSecretHTTPUnknownPlaceholderFails(t *testing.T) {
 	assert.NotContains(t, res.Text, testSecret)
 }
 
+// skipUnlessPosixShell 跳过依赖 POSIX shell 变量展开（$NAME）的用例。
+//
+// secret_run 把凭证注入子进程环境，测试靠 `echo $API_KEY` 让 shell 把值打出来。
+// Windows 上 bash 工具走 cmd.exe，`$NAME` 不是变量语法（那里是 %NAME%），
+// 命令只会原样回显 "$API_KEY"，于是断言「输出里有 [已隐藏:API_KEY]」永远不成立。
+// 这不是缺陷，是平台语法差异 —— 断言 POSIX shell 行为的用例只在那里跑。
+func skipUnlessPosixShell(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell $NAME expansion is not available in cmd.exe")
+	}
+}
+
 func TestSecretRunInjectsEnvAndRedacts(t *testing.T) {
+	skipUnlessPosixShell(t)
 	setup(t)
 	ts := testTools(t, map[string]string{"API_KEY": testSecret})
 	res := ts[ToolRun].Run(tools.Env{Ctx: t.Context(), Root: t.TempDir()},
@@ -143,6 +158,7 @@ func TestSecretRunInjectsEnvAndRedacts(t *testing.T) {
 }
 
 func TestPlainBashDoesNotReceiveSecrets(t *testing.T) {
+	skipUnlessPosixShell(t)
 	setup(t)
 	values := map[string]string{"SECRETTEST_KEY_XYZ": testSecret}
 	ts := testTools(t, values)
@@ -319,6 +335,7 @@ func TestSecretHTTPRefusesRedirectsAndUnsafeTargets(t *testing.T) {
 }
 
 func TestSecretRequestSavedUpdatesLiveTools(t *testing.T) {
+	skipUnlessPosixShell(t)
 	setup(t)
 	require.NoError(t, secretstore.Create("NEW_KEY", "desc", "new-secret-value-123456"))
 	reg := secretredact.NewRegistry()
@@ -417,6 +434,7 @@ func TestSecretHTTPRedactsBeforeTruncating(t *testing.T) {
 }
 
 func TestSecretRunSelectiveSecretsAndTimeoutClamp(t *testing.T) {
+	skipUnlessPosixShell(t)
 	setup(t)
 	values := map[string]string{"FIRST_KEY": "first-secret-123456", "SECOND_KEY": "second-secret-654321"}
 	ts := testTools(t, values)

@@ -276,9 +276,11 @@ func TestMeetingLifecycle_EndAndCreateRaceKeepsRelay(t *testing.T) {
 	assert.True(t, liveturn.CurrentStatus().Running, "relay must be running while rooms exist")
 	assert.NotNil(t, turnInfoForRoom(room), "rooms must receive relay credentials after the race")
 
-	// Once everything is gone the relay closes again.
+	// Once everything is gone the relay closes again. 用同一个 projPath() 算
+	// 键：它走 NormalizeProjectPath，Windows 上会把 "/proj/race-b" 变成
+	// `C:\proj\race-b`，拿字面量去查就找不到房间，清理漏掉一个。
 	for _, p := range []string{"/proj/race-b", "/proj/race-final"} {
-		if r := LiveRegistry.FindByProject(p); r != nil {
+		if r := LiveRegistry.FindByProject(projPath(p)); r != nil {
 			LiveRegistry.Delete(r.Token())
 		}
 	}

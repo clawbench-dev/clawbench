@@ -3,6 +3,7 @@ package selfimprove
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -75,6 +76,11 @@ func TestExportTranscript_WritesAOwnerOnlyFile(t *testing.T) {
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat transcript: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		// Windows 没有 POSIX 权限位：Go 的 perm 只是只读位映射，0600 会读回 0666。
+		// 这条断言在那里没有意义，跳过而不是把权限写成另一个「看起来通过」的值。
+		t.Skip("POSIX permission bits are not modeled on Windows")
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("transcript mode = %o, want 0600 (it can contain secrets)", perm)

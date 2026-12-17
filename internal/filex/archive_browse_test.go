@@ -589,10 +589,12 @@ func TestResolveVirtualArchivePath(t *testing.T) {
 
 	// An absolute path is checked against the configured roots, not the project
 	// — an archive outside the project is still a legitimate archive.
+	// 根用「这个临时目录」而不是 "/"：Windows 上 "/" 不是任何盘符的根，
+	// IsPathUnderAnyRoot 对 C:\... 会答 false，这条用例就会红。
 	prevRoots := model.RootPaths
-	model.RootPaths = []string{"/"}
-	t.Cleanup(func() { model.RootPaths = prevRoots })
 	extDir := t.TempDir()
+	model.RootPaths = []string{extDir}
+	t.Cleanup(func() { model.RootPaths = prevRoots })
 	extArchive := makeZipFile(t, map[string]string{"docs/a.txt": "a"})
 	require.NoError(t, os.Rename(extArchive, filepath.Join(extDir, "bundle.zip")))
 	archiveAbs, inner, ok = ResolveVirtualArchivePath(projectDir, filepath.Join(extDir, "bundle.zip", "docs", "a.txt"))

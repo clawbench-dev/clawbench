@@ -2,6 +2,7 @@ package tools
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -387,12 +388,14 @@ func TestSkillWriteCreateDir_ValidatesTheConfiguredDirectory(t *testing.T) {
 	if dir != "" || why == "" {
 		t.Fatalf("an unset CreateDir must be refused with a reason, got %q / %q", dir, why)
 	}
+	// 期望值由 filepath.Join 算：createDir 用的是 filepath.Clean，Windows 上
+	// "/tmp/a/../b/" 会归一成 `\tmp\b`，写死正斜杠的断言在那边永远不成立。
 	got, why := (SkillWriteTool{CreateDir: "/tmp/a/../b/"}).createDir()
 	if why != "" {
 		t.Fatalf("a configured directory must be accepted, got %q", why)
 	}
-	if got != "/tmp/b" {
-		t.Errorf("createDir must clean the path, got %q", got)
+	if want := filepath.Join(string(filepath.Separator), "tmp", "b"); got != want {
+		t.Errorf("createDir must clean the path, got %q want %q", got, want)
 	}
 }
 

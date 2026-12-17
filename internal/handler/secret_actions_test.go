@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 	"time"
 
@@ -100,6 +101,11 @@ func TestSecretToolHTTPSubstitutesAndRedacts(t *testing.T) {
 }
 
 func TestSecretToolRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// 这条靠 `echo key=$API_KEY` 让 shell 展开注入的变量；Windows 上 bash 工具
+		// 走 cmd.exe，$NAME 不是变量语法（那里是 %NAME%），命令只会回显字面量。
+		t.Skip("POSIX shell $NAME expansion is not available in cmd.exe")
+	}
 	env, teardown := setupSecretActionsTest(t)
 	defer teardown()
 

@@ -1,6 +1,7 @@
 package cfgmigrate
 
 import (
+	"path/filepath"
 	"testing"
 
 	"clawbench/internal/model"
@@ -244,16 +245,19 @@ func TestCleanSelfImprove_ModelWithoutProviderIsDropped(t *testing.T) {
 }
 
 func TestCleanTLS(t *testing.T) {
+	// 路径由 filepath.Dir 推导，所以期望值也必须是它算出来的那个形式：
+	// Windows 上 "/srv/certs" 的父目录是 "\srv\certs"。
+	certDir := filepath.Join("srv", "certs")
 	raw := map[string]any{
 		"tls": map[string]any{
 			"enabled":   true,
-			"cert_file": "/srv/certs/fullchain.pem",
-			"key_file":  "/srv/certs/privkey.pem",
+			"cert_file": filepath.Join(certDir, "fullchain.pem"),
+			"key_file":  filepath.Join(certDir, "privkey.pem"),
 		},
 	}
 	Clean(raw)
 	tls := raw["tls"].(map[string]any)
-	assert.Equal(t, "/srv/certs", tls["cert_dir"])
+	assert.Equal(t, certDir, tls["cert_dir"])
 	assert.NotContains(t, tls, "enabled")
 	assert.NotContains(t, tls, "cert_file")
 	assert.NotContains(t, tls, "key_file")
@@ -475,7 +479,7 @@ func TestClean_FullUpgradeFile(t *testing.T) {
 			"model":       "gpt-4o-mini",
 		},
 		"self_improve": map[string]any{"provider_id": float64(6), "model": "cheap", "enabled": true},
-		"tls":          map[string]any{"enabled": true, "cert_file": "/srv/tls/fullchain.pem", "key_file": "/srv/tls/privkey.pem"},
+		"tls":          map[string]any{"enabled": true, "cert_file": filepath.Join("srv", "tls", "fullchain.pem"), "key_file": filepath.Join("srv", "tls", "privkey.pem")},
 		"rag":          map[string]any{"ollama_base_url": "http://o:11434", "ollama_model": "m", "retention_days": float64(1)},
 		"skills":       map[string]any{"dir": "/legacy/skills"},
 		"tts":          map[string]any{"tts_model": "x", "format": "mp3", "engine": "edge"},
@@ -511,7 +515,7 @@ func TestClean_FullUpgradeFile(t *testing.T) {
 	assert.NotContains(t, raw["rag"], "retention_days")
 	assert.NotContains(t, raw["skills"], "dir")
 	assert.NotContains(t, raw["tls"], "enabled")
-	assert.Equal(t, "/srv/tls", raw["tls"].(map[string]any)["cert_dir"])
+	assert.Equal(t, filepath.Join("srv", "tls"), raw["tls"].(map[string]any)["cert_dir"])
 	assert.NotContains(t, raw["tts"], "tts_model")
 	assert.NotContains(t, raw["webdav"], "username")
 	assert.NotContains(t, raw["dingtalk"], "enabled")

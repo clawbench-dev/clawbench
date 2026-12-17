@@ -160,8 +160,13 @@ func TestIsRunningUnderSupervisor_IsMainPIDOfUnitIsSupervised(t *testing.T) {
 // 部署也是受托管的；否则升级会走自重启助手路径，助手随 unit 重启被 cgroup
 // 清理杀掉，二进制永远换不掉。
 func TestIsRunningUnderSupervisor_LauncherMainPIDIsSupervised(t *testing.T) {
+	// 用 stub 的祖先链表达「MainPID 就是父进程」，与下面几个用例同一口径：
+	// 真读 os.Getppid() 再靠 /proc 往上查，在 Windows 上没有 /proc，这条会红。
+	self := os.Getpid()
+	parent := self + 80001
+	stubAncestorChain(t, map[int]int{self: parent, parent: 1})
 	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
-		func(string) string { return strconv.Itoa(os.Getppid()) })
+		func(string) string { return strconv.Itoa(parent) })
 	defer restore()
 	clearSupervisorEnv(t)
 	t.Setenv("INVOCATION_ID", "some-id")

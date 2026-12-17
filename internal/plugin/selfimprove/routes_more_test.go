@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +23,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// testProjectPath 是种子项目在「归一化之后」的路径。
+//
+// 数据库里存的是归一化路径，而 projectID(r) 会把请求里的路径也归一化一遍
+// 再查表。Windows 上 NormalizeProjectPath 会把 "/proj/one" 变成 `C:\proj\one`
+// （filepath.Abs），拿字面量当种子就永远查不到那个 id —— 于是所有按项目
+// 过滤的接口在 Windows 上都答 400/404。两边用同一个函数算，平台差异就没了。
+func testProjectPath() string { return model.NormalizeProjectPath("/proj/one") }
 
 // useTestDB opens a real (temp file) database under the temp data dir and
 // seeds one project, so the handlers that resolve a project from a path or a
@@ -44,7 +54,7 @@ func useTestDB(t *testing.T) {
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO projects (id, path) VALUES (1, '/proj/one')`)
+	_, err = store.WriteExec(`INSERT INTO projects (id, path) VALUES (1, ?)`, testProjectPath())
 	require.NoError(t, err)
 	_, err = store.WriteExec(dbschema.SelfImproveSessionLedgerDDL)
 	require.NoError(t, err)
@@ -64,7 +74,7 @@ func useTestDB(t *testing.T) {
 func TestProjectID_Sources(t *testing.T) {
 	useTestDB(t)
 	t.Run("project_id query wins", func(t *testing.T) {
-		r := httptest.NewRequest(http.MethodGet, "/?project_id=7&project_path=/proj/one", http.NoBody)
+		r := httptest.NewRequest(http.MethodGet, "/?project_id=7&project_path="+url.QueryEscape(testProjectPath()), http.NoBody)
 		assert.Equal(t, int64(7), projectID(r))
 	})
 	t.Run("negative or non-numeric id falls through", func(t *testing.T) {
@@ -72,12 +82,12 @@ func TestProjectID_Sources(t *testing.T) {
 		assert.Equal(t, int64(0), projectID(r))
 	})
 	t.Run("project_path query resolves the id", func(t *testing.T) {
-		r := httptest.NewRequest(http.MethodGet, "/?project_path=/proj/one", http.NoBody)
+		r := httptest.NewRequest(http.MethodGet, "/?project_path="+url.QueryEscape(testProjectPath()), http.NoBody)
 		assert.Equal(t, int64(1), projectID(r))
 	})
 	t.Run("cookie resolves the id when no query", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
-		r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: "/proj/one"})
+		r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: url.QueryEscape(testProjectPath())})
 		assert.Equal(t, int64(1), projectID(r))
 	})
 	t.Run("unknown path is project 0", func(t *testing.T) {
@@ -101,7 +111,7 @@ func TestServeRun_RefusesWhenBusy(t *testing.T) {
 	// The real pass starts; a second start while it is running is refused.
 	// (Enabled is on but there is no model here, so the pass fails fast on its
 	// own goroutine; the only thing asserted is the synchronous answer.)
-	body, _ := json.Marshal(map[string]any{"projectPath": "/proj/one"})
+	body, _ := json.Marshal(map[string]any{"projectPath": testProjectPath()})
 	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/run", bytes.NewReader(body))
 	w = httptest.NewRecorder()
 	ServeRun(w, req)
@@ -124,7 +134,7 @@ func TestServeSkills_And_MemoryCheckup_DisabledStillReadable(t *testing.T) {
 	t.Cleanup(func() { model.ConfigInstance.SelfImprove = orig })
 	model.ConfigInstance.SelfImprove.Enabled = false
 
-	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/skills?project_path=/proj/one", http.NoBody)
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/skills?project_path="+url.QueryEscape(testProjectPath()), http.NoBody)
 	w := httptest.NewRecorder()
 	ServeSkills(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -528,7 +538,7 @@ func TestServeSkillAction_BadCases(t *testing.T) {
 // withProjectCookie scopes a request to the seeded project the way the browser
 // does (the `clawbench_project` cookie), so projectID(r) resolves to a real id.
 func withProjectCookie(r *http.Request) *http.Request {
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: "/proj/one"})
+	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: url.QueryEscape(testProjectPath())})
 	return r
 }
 
@@ -638,7 +648,7 @@ func TestServeClearDeletedSkills(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/deleted-skills/clear", http.NoBody)
-	req.AddCookie(&http.Cookie{Name: "clawbench_project", Value: "/proj/one"})
+	req.AddCookie(&http.Cookie{Name: "clawbench_project", Value: url.QueryEscape(testProjectPath())})
 	ServeClearDeletedSkills(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"removed":1`)
@@ -730,10 +740,10 @@ func TestServeRun_ProjectScoping(t *testing.T) {
 	// No project anywhere (no body, no cookie) is refused.
 	assert.Equal(t, http.StatusBadRequest, post("/api/self-improve/run", `{}`, ""))
 	// The cookie's project scopes the pass.
-	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":""}`, "/proj/one"))
+	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":""}`, testProjectPath()))
 	waitIdle()
 	// An explicit valid path works too.
-	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", `{"projectPath":"/proj/one"}`, ""))
+	assert.Equal(t, http.StatusOK, post("/api/self-improve/run", fmt.Sprintf(`{"projectPath":%q}`, testProjectPath()), ""))
 	waitIdle()
 }
 

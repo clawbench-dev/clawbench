@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -423,6 +424,11 @@ func registryFor(t *testing.T, name, value string) *secretredact.Registry {
 // secret_run re-validates the names right before injection: a row whose name
 // secretstore would reject must never reach a child environment.
 func TestSecretRunSkipsANameTheStoreWouldReject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// 这条靠 `echo $NAME` 让 shell 把注入的值打出来；Windows 上 bash 工具走
+		// cmd.exe，$NAME 不是变量语法，断言永远不成立。
+		t.Skip("POSIX shell $NAME expansion is not available in cmd.exe")
+	}
 	tool := runTool{values: map[string]string{"GOOD_NAME": "good-value-123456", "bad name": "bad-value-123456"}}
 	// The command prints the environment variable names it received.
 	res := tool.Run(tools.Env{Ctx: context.Background()}, json.RawMessage(
