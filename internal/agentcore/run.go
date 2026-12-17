@@ -308,11 +308,14 @@ type Event struct {
 	// the context is. WindowTokens is also set on EventDone (see ContextTokens).
 	SummaryTokens int
 	WindowTokens  int
-	// ContextTokens is set on EventDone: the estimated size of the conversation
-	// that will be replayed on the next turn (system prompt + summary + history
-	// + this turn). It is the same estimate compaction uses, so the usage panel
-	// and the compaction threshold agree on what "used" means. Zero when the
-	// window is unknown — without a window there is no percentage to show.
+	// ContextTokens is set on EventDone: the size of the conversation that will
+	// be replayed on the next turn (system prompt + summary + history + this
+	// turn), as the provider measured it — its own count for the last request,
+	// plus a local estimate of only what was appended since (see
+	// runner.contextTokens). It is the same number the compaction threshold
+	// reads, so the usage panel and the threshold agree on what "used" means.
+	// Zero when the window is unknown — without a window there is no
+	// percentage to show.
 	ContextTokens int
 
 	// StopReason is set on EventDone: why the run ended (see the Stop*
