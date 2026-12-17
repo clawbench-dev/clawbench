@@ -609,6 +609,12 @@ func TestCompactionNotice(t *testing.T) {
 
 // TestTranslate_CompactedCarriesTheBoundary pins that both boundaries travel:
 // the executor records exactly which stored turns the summary stands for.
+//
+// It also pins the NOTICE's channel: it rides as content (the assistant
+// bubble's text), not as a timeline system row. A /compact turn runs no model
+// round, so a system-row notice left the bubble empty — the executor stamped
+// "AI returned no content" on it and auto-continue resumed the agent, which
+// then read the literal "/compact" as its task and started working.
 func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	tr := &translator{locale: "en"}
 	got := tr.translate(agentcore.Event{
@@ -620,8 +626,8 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 		SummaryTokens:             1000,
 		WindowTokens:              4000,
 	})
-	if len(got) != 1 || got[0].Type != "compacted" {
-		t.Fatalf("expected one compacted event, got %+v", got)
+	if len(got) != 2 || got[0].Type != "compacted" || got[1].Type != "content" {
+		t.Fatalf("expected the compacted signal then the notice as content, got %+v", got)
 	}
 	if got[0].Summary != "the dense summary" {
 		t.Fatalf("the summary must travel, got %q", got[0].Summary)
@@ -629,10 +635,13 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	if got[0].CompactedThroughHistory != 4 || got[0].CompactedThroughMessageID != 987 {
 		t.Fatalf("both boundaries must travel, got %+v", got[0])
 	}
-	if got[0].SystemMessage == nil || !strings.Contains(got[0].SystemMessage.Content, "4 messages folded") {
-		t.Fatalf("the notice must state the scale, got %+v", got[0].SystemMessage)
+	if got[0].SystemMessage != nil {
+		t.Fatalf("the notice must NOT be a system row: that leaves the bubble empty, got %+v", got[0].SystemMessage)
 	}
-	if strings.Contains(got[0].SystemMessage.Content, "the dense summary") {
+	if !strings.Contains(got[1].Content, "4 messages folded") {
+		t.Fatalf("the notice must state the scale, got %q", got[1].Content)
+	}
+	if strings.Contains(got[1].Content, "the dense summary") {
 		t.Fatal("the summary itself must not be shown as the notice")
 	}
 }

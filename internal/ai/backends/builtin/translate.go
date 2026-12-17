@@ -190,6 +190,17 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		// written for the model — dense, factual, and often long — so showing it
 		// in the transcript would read as an unprompted essay. The user needs to
 		// know THAT it happened and at what scale.
+		//
+		// The notice travels as CONTENT (the assistant bubble's text), not as a
+		// timeline system row. A /compact turn runs no model round, so the
+		// bubble had nothing in it at all: the executor classified the turn as
+		// empty and stamped a "AI returned no content" warning on it, and
+		// auto-continue then treated that as an abnormally ended turn and
+		// resumed the agent — which read the literal "/compact" text as its
+		// task and started working. Putting the notice in the bubble fixes both:
+		// the turn has content, and the user sees what happened where the reply
+		// would have been.
+		notice := t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens)
 		out = append(out, ai.StreamEvent{
 			Type:    "compacted",
 			Summary: ev.Summary,
@@ -198,10 +209,10 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 			// kept verbatim as "already summarized".
 			CompactedThroughHistory:   ev.CompactedThroughHistory,
 			CompactedThroughMessageID: ev.CompactedThroughMessageID,
-			SystemMessage: &ai.SystemMessageData{
-				Content: t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens),
-			},
 		})
+		if notice != "" {
+			out = append(out, ai.StreamEvent{Type: "content", Content: notice})
+		}
 
 	case agentcore.EventDone:
 		out = append(out, t.doneEvents(ev)...)
