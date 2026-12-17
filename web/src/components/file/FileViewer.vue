@@ -81,7 +81,9 @@
           ref="pdfPreviewRef"
           :file="file"
           :search-open="searchOpen"
+          :blocks="pdfTransOpen ? pdfTransBlockList : []"
           @close-search="emit('closeSearch')"
+          @pick-block="pickPdfBlockFromPage"
         />
         <template v-if="pdfTransOpen">
           <SplitDivider
@@ -95,6 +97,7 @@
             :translations="pdfTransMap"
             :pending="pdfTransPending"
             :selected-id="pdfTransSelected"
+            :pick-seq="pdfTransPickSeq"
             :loading="pdfTransLoading"
             :file-path="file.path"
             :failed="pdfTransFailed"
@@ -606,6 +609,11 @@ const pdfTransMap = ref({})
 const pdfTransPending = ref({})
 /** 当前选中的块 id（画在 PDF 上的高亮跟着它走）。 */
 const pdfTransSelected = ref('')
+/**
+ * 在 PDF 页面上点中一段原文的次数。每次 +1，译文栏据此滚到 `pdfTransSelected`。
+ * 用序号而不是靠 id 变化：同一段连点两次时 id 没变，但用户确实想再看一次。
+ */
+const pdfTransPickSeq = ref(0)
 const pdfTransLoading = ref(false)
 const pdfTransBusy = ref(false)
 /** 翻失败过的块数：顶部状态用它区分「翻完了」和「翻失败」。 */
@@ -631,6 +639,12 @@ const pdfTransBlockById = computed(() => {
     }
     return out
 })
+/**
+ * 当前文档的全部段落（摊平成一列），交给 PdfPreview：
+ * 在页面上单击某一段时，它拿这份名单和点击位置比出「点中了哪一段」。
+ */
+const pdfTransBlockList = computed(() =>
+    pdfTransPages.value.flatMap((page) => page.blocks || []))
 /**
  * 文档语言（页面原文的主要语言）：懒翻译是逐块翻的，语言不是整篇先取，
  * 而是用第一块有信号的原文猜 —— 只用于「原文已是目标语言」的提示。
@@ -724,6 +738,7 @@ function resetPdfTranslation() {
     pdfTransMap.value = {}
     pdfTransPending.value = {}
     pdfTransSelected.value = ''
+    pdfTransPickSeq.value = 0
     pdfTransLoading.value = false
     pdfTransBusy.value = false
     pdfTransDocLang.value = ''
@@ -1051,6 +1066,20 @@ async function translatePdfBlock(id, block, enqueuedSeq = pdfSeq) {
 function pickPdfBlock(block) {
     pdfTransSelected.value = block.id
     pdfPreviewRef.value?.highlightBlock?.(block)
+}
+
+/**
+ * 点左边 PDF 上的一段原文 → 右边译文栏滚到对应的那一段，同时在页面上框出
+ * 这一段（和点右边译文时的那个半透明蓝框一样）。
+ *
+ * 框只画、不滚：用户刚点的就是那儿，再滚一遍反而把页面拽走。
+ */
+function pickPdfBlockFromPage(block) {
+    if (!block?.id) return
+    pdfTransSelected.value = block.id
+    // 同一段连点两次也要能滚回去：selectedId 没变，靠序号加一通知译文栏。
+    pdfTransPickSeq.value++
+    pdfPreviewRef.value?.highlightBlock?.(block, { scroll: false })
 }
 
 /**

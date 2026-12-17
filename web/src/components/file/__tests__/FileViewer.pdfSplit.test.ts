@@ -40,6 +40,7 @@ const pdfFile = { name: 'doc.pdf', path: 'doc.pdf', isPdf: true, content: null }
 const apiPost = vi.hoisted(() => vi.fn())
 const apiPostForm = vi.hoisted(() => vi.fn())
 const pageImageBlob = vi.hoisted(() => vi.fn())
+const highlightBlock = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/api', () => ({
   apiPost: (...a: unknown[]) => apiPost(...a),
   apiPostForm: (...a: unknown[]) => apiPostForm(...a),
@@ -54,17 +55,19 @@ const stubs = {
   },
   PdfPreview: {
     name: 'PdfPreview',
+    props: ['blocks'],
+    emits: ['pick-block'],
     methods: {
       pageImageBlob: (...a: unknown[]) => pageImageBlob(...a),
       clearHighlight: vi.fn(),
-      highlightBlock: vi.fn(),
+      highlightBlock: (...a: unknown[]) => highlightBlock(...a),
     },
     template: '<div class="pdf-preview-stub" />',
   },
   // 用真组件：要验证内侧的宽度样式确实落在这个元素上。
   PdfTranslationPanel: {
     name: 'PdfTranslationPanel',
-    props: ['pages', 'translations', 'pending', 'selectedId', 'loading', 'filePath', 'failed'],
+    props: ['pages', 'translations', 'pending', 'selectedId', 'pickSeq', 'loading', 'filePath', 'failed'],
     emits: ['pick', 'close', 'visible', 'need-page'],
     template: '<aside class="pdf-trans-panel-stub"><button class="panel-close" @click="$emit(\'close\')" /></aside>',
   },
@@ -653,5 +656,74 @@ describe('FileViewer — PDF 译文栏', () => {
 
     await openTranslation(wrapper)
     expect(wrapper.find('.pdf-trans-panel-stub').exists()).toBe(true)
+  })
+
+  /**
+   * 反向联动：在左边 PDF 页面上单击一段原文 → 右边译文栏滚到对应那一段。
+   *
+   * 传给 PdfPreview 的必须是当前文档的段落（它靠这份名单和点击位置算出
+   * 「点中了哪一段」）；译文栏没开时不传，单击页面就什么都不做。
+   */
+  it('hands the paragraphs to PdfPreview only while the rail is open', async () => {
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({
+      pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'Hello', page: 1 }] }],
+    })
+    const wrapper = mountViewer()
+    // 栏没开：不传段落
+    expect(wrapper.findComponent({ name: 'PdfPreview' }).props('blocks')).toEqual([])
+
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    const blocks = wrapper.findComponent({ name: 'PdfPreview' }).props('blocks') as Array<{ id: string }>
+    expect(blocks.map((b) => b.id)).toEqual(['p1-0'])
+  })
+
+  it('frames the paragraph clicked on the PDF page (same box as the other direction) without scrolling the page away', async () => {
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({
+      pages: [{ page: 1, kind: 'text', blocks: [
+        { id: 'p1-0', text: 'First', page: 1 },
+        { id: 'p1-1', text: 'Second', page: 1 },
+      ] }],
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const preview = wrapper.findComponent({ name: 'PdfPreview' })
+    highlightBlock.mockClear()
+
+    preview.vm.$emit('pick-block', { id: 'p1-1', page: 1 })
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    expect(panel.props('selectedId')).toBe('p1-1')
+    expect(panel.props('pickSeq')).toBe(1)
+    // 页面上同样要框出这一段（和点译文那一下一致），但不许把页面滚走
+    expect(highlightBlock).toHaveBeenCalledWith({ id: 'p1-1', page: 1 }, { scroll: false })
+  })
+
+  it('counts each click on the page so the same paragraph can be picked twice', async () => {
+    apiPost.mockReset()
+    apiPost.mockResolvedValueOnce({
+      pages: [{ page: 1, kind: 'text', blocks: [{ id: 'p1-0', text: 'First', page: 1 }] }],
+    })
+    const wrapper = mountViewer()
+    await wrapper.find('.translate-btn').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const preview = wrapper.findComponent({ name: 'PdfPreview' })
+    preview.vm.$emit('pick-block', { id: 'p1-0', page: 1 })
+    await flushPromises()
+    preview.vm.$emit('pick-block', { id: 'p1-0', page: 1 })
+    await flushPromises()
+
+    const panel = wrapper.findComponent({ name: 'PdfTranslationPanel' })
+    expect(panel.props('pickSeq')).toBe(2)
+    expect(panel.props('selectedId')).toBe('p1-0')
   })
 })

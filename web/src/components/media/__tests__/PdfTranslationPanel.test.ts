@@ -345,4 +345,76 @@ describe('PdfTranslationPanel', () => {
     expect(first.find('.pdf-trans-zh strong').exists()).toBe(true)
     expect(first.find('.pdf-trans-en').text()).toBe('Attention Is All You Need')
   })
+
+  /**
+   * 在 PDF 页面上点了一段原文 → 译文栏滚到它对应的那一段。
+   *
+   * 只滚译文栏自己的滚动区（写 scrollTop），不做平滑滚动；同一段连点两次
+   * 也照样滚（靠 pickSeq 加一，而不是盯着 selectedId 变）。
+   */
+  describe('scrolling to the block picked on the page', () => {
+    /** jsdom 没有布局：给滚动区和目标块一个真值的盒子。 */
+    function stubGeometry(wrapper: ReturnType<typeof mountPanel>, blockTop: number) {
+      const body = wrapper.find('.pdf-trans-body').element as HTMLElement
+      Object.defineProperties(body, {
+        clientHeight: { configurable: true, value: 400 },
+        scrollHeight: { configurable: true, value: 2000 },
+        clientTop: { configurable: true, value: 0 },
+        scrollTop: { configurable: true, writable: true, value: 0 },
+      })
+      body.getBoundingClientRect = () => ({
+        top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400, x: 0, y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+      for (const el of wrapper.findAll('.pdf-trans-block')) {
+        const node = el.element as HTMLElement
+        const isTarget = node.dataset.blockId === 'p2-0'
+        const contentTop = isTarget ? blockTop : 0
+        // 真 DOM 里块会跟着滚动一起走：top 是「内容里的位置 - 已经滚了多少」。
+        node.getBoundingClientRect = () => {
+          const top = contentTop - (body.scrollTop || 0)
+          return {
+            top, left: 0, right: 400, bottom: top + 40, width: 400, height: 40, x: 0, y: 0,
+            toJSON: () => ({}),
+          } as DOMRect
+        }
+      }
+      return body
+    }
+
+    it('scrolls the rail to the block selected from the PDF page', async () => {
+      const wrapper = mountPanel({ selectedId: 'p2-0', pickSeq: 1 })
+      // 目标块的中心在滚动区顶部下方 1200px 处：滚到 1200 - 200 = 1000
+      const body = stubGeometry(wrapper, 1180)
+      await wrapper.setProps({ pickSeq: 2 })
+      await nextTick()
+      await nextTick()
+      expect(body.scrollTop).toBe(1000)
+    })
+
+    it('scrolls again when the same block is picked twice', async () => {
+      const wrapper = mountPanel({ selectedId: 'p2-0', pickSeq: 1 })
+      const body = stubGeometry(wrapper, 1180)
+      await wrapper.setProps({ pickSeq: 2 })
+      await nextTick()
+      await nextTick()
+      expect(body.scrollTop).toBe(1000)
+
+      // 用户把译文栏滚走了，又在页面上点了同一段：还要滚回来。
+      body.scrollTop = 0
+      await wrapper.setProps({ pickSeq: 3 })
+      await nextTick()
+      await nextTick()
+      expect(body.scrollTop).toBe(1000)
+    })
+
+    it('does nothing when no block is selected', async () => {
+      const wrapper = mountPanel({ selectedId: '', pickSeq: 1 })
+      const body = stubGeometry(wrapper, 1180)
+      await wrapper.setProps({ pickSeq: 2 })
+      await nextTick()
+      await nextTick()
+      expect(body.scrollTop).toBe(0)
+    })
+  })
 })

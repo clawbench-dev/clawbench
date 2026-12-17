@@ -120,6 +120,11 @@ const props = defineProps({
   pending: { type: Object, default: () => ({}) },
   /** 当前选中块 id（点右侧 → 左边高亮的那一段）。 */
   selectedId: { type: String, default: '' },
+  /**
+   * 父组件在 PDF 页面上点中一段原文时加一：译文栏据此滚到 `selectedId` 那一段。
+   * 用序号是因为同一段连点两次时 selectedId 没变，但用户确实想再看一次。
+   */
+  pickSeq: { type: Number, default: 0 },
   loading: Boolean,
   filePath: { type: String, default: '' },
   /** 当前文档里翻译失败的块数：顶部状态用它区分「翻完了」和「翻失败」。 */
@@ -379,6 +384,48 @@ watch(
   () => { nextTick(syncObservedBlocks) },
   { immediate: true },
 )
+
+/**
+ * 在 PDF 页面上点了一段原文 → 右边滚到它对应的译文段。
+ *
+ * 只滚译文栏自己的滚动区（不碰别的祖先），直接写 scrollTop，不做平滑滚动：
+ * 平滑滚动会和页面渲染抢时间，跳得慢半拍还落不到位置。
+ *
+ * 等一次渲染再滚：那一段可能刚从「翻译中」变成译文，高度变了，按旧位置滚会
+ * 停在半截。
+ */
+function scrollBlockIntoView(id) {
+  if (!id) return
+  const root = bodyRef.value
+  if (!root) return
+  const el = root.querySelector(`[data-block-id="${id}"]`)
+  if (!el) return
+  const rootRect = root.getBoundingClientRect()
+  const rect = el.getBoundingClientRect()
+  // 按「目标块在内容里的位置」算，不按两次测量的差值：两次测量之间页面
+  // 可能已经滚过（第一帧滚完，第二帧再测就是 0 了），差值会把第二帧的
+  // 校正变成一次跳到底。
+  const delta = rect.top - rootRect.top - root.clientTop
+    + root.scrollTop + rect.height / 2 - root.clientHeight / 2
+  const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
+  root.scrollTop = Math.min(maxScroll, Math.max(0, delta))
+}
+
+/**
+ * 父组件每在 PDF 上点中一段原文，就把 pickSeq 加一 —— 译文栏据此滚到
+ * `selectedId` 那一段。
+ *
+ * 用序号而不是盯着 selectedId 变：同一段连点两次，selectedId 没变，
+ * 但用户确实想再看一次（中间可能已经把译文栏滚走了）。
+ */
+watch(() => props.pickSeq, async () => {
+  if (!props.selectedId) return
+  await nextTick()
+  scrollBlockIntoView(props.selectedId)
+  // 译文刚出来时高度会再变一次：再等一帧，按新高度校正一次位置。
+  await nextTick()
+  scrollBlockIntoView(props.selectedId)
+})
 
 onMounted(() => {
   // A freshly mounted observer must see the existing blocks even though the
