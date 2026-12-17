@@ -19,6 +19,8 @@
       <div class="share-root-error-desc">{{ error }}</div>
     </div>
 
+    <SharePasswordGate v-else-if="locked" @unlocked="onUnlocked" />
+
     <LiveShareView v-else-if="kind === 'live'" :meta="meta" />
     <SessionShareView v-else-if="kind === 'session'" :project-name="projectName" />
     <DirShareView
@@ -75,6 +77,7 @@ import ShareView from './ShareView.vue'
 import DirShareView from './DirShareView.vue'
 import LiveShareView from './LiveShareView.vue'
 import SessionShareView from './SessionShareView.vue'
+import SharePasswordGate from './SharePasswordGate.vue'
 import { setShareToken, shareApiUrl } from './shareMode'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 
@@ -84,6 +87,7 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 
 const loading = ref(true)
 const error = ref('')
+const locked = ref(false)
 const kind = ref<'file' | 'dir' | 'session' | 'live' | ''>('')
 /**
  * The meta payload for the mounted view.
@@ -116,23 +120,18 @@ function parseTokenFromPath(): string {
   return m ? decodeURIComponent(m[1]) : ''
 }
 
-onMounted(async () => {
-  const token = parseTokenFromPath()
-  if (!token) {
-    error.value = t('share.invalidUrl')
-    loading.value = false
-    return
-  }
-  // The child views build token-scoped URLs, so the token must be installed
-  // before they mount.
-  setShareToken(token)
+async function loadMeta(): Promise<void> {
   try {
-    const resp = await fetch(shareApiUrl('meta'))
+    const resp = await fetch(shareApiUrl('meta'), { credentials: 'same-origin' })
     if (!resp.ok) {
       error.value = t('share.notFound')
       return
     }
     const data = await resp.json()
+    if (data.passwordRequired === true) {
+      locked.value = true
+      return
+    }
     meta.value = {
       ended: data.ended === true,
       title: typeof data.title === 'string' ? data.title : '',
@@ -156,6 +155,26 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+}
+
+async function onUnlocked(): Promise<void> {
+  locked.value = false
+  loading.value = true
+  error.value = ''
+  await loadMeta()
+}
+
+onMounted(async () => {
+  const token = parseTokenFromPath()
+  if (!token) {
+    error.value = t('share.invalidUrl')
+    loading.value = false
+    return
+  }
+  // The child views build token-scoped URLs, so the token must be installed
+  // before they mount.
+  setShareToken(token)
+  await loadMeta()
 })
 </script>
 

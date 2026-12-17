@@ -28,6 +28,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/service"
+	"clawbench/internal/sharecore"
 )
 
 // sessionShareMaxConcurrent bounds simultaneous payload assemblies.
@@ -86,7 +87,9 @@ type sessionShareResponse struct {
 	// MessageCount is the number of messages in the stored SELECTION. Messages
 	// deleted after the share was created still count here; the public page
 	// renders only the survivors.
-	MessageCount int `json:"messageCount,omitempty"`
+	MessageCount int    `json:"messageCount,omitempty"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	HasPassword  bool   `json:"hasPassword,omitempty"`
 }
 
 // sessionShareStatusResponse is the GET payload: share state plus the message
@@ -101,6 +104,8 @@ type sessionShareStatusResponse struct {
 	// needs these ids to show which messages the link actually carries instead
 	// of offering a selection that would do nothing.
 	SelectedIDs []int64                         `json:"selectedIds,omitempty"`
+	ExpiresAt   string                          `json:"expiresAt,omitempty"`
+	HasPassword bool                            `json:"hasPassword"`
 	Messages    []service.SessionMessagePreview `json:"messages"`
 	// SessionAgent + Speakers let the dialog render the real speaker icon per
 	// row. The dialog is self-contained (it fetches its own data for an
@@ -115,6 +120,8 @@ type sessionShareStatusResponse struct {
 type sessionShareRequest struct {
 	SessionID  string  `json:"sessionId"`
 	MessageIDs []int64 `json:"messageIds"`
+	Password   *string `json:"password"`
+	TTLDays    *int    `json:"ttlDays"`
 }
 
 // decodeSessionShareRequest reads the JSON body (POST/DELETE) and falls back to
@@ -240,6 +247,8 @@ func serveSessionShareStatus(w http.ResponseWriter, r *http.Request) {
 		if share, found, err := service.GetSessionShareByToken(token); err == nil && found {
 			resp.MessageCount = share.MessageCount
 			resp.SelectedIDs = share.MessageIDs
+			resp.HasPassword = share.HasPassword
+			resp.ExpiresAt = formatShareTime(share.ExpiresAt)
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
@@ -279,18 +288,38 @@ func serveSessionShareCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, _, err := service.UpsertSessionShare(req.SessionID, ids)
+	existingHash, existingExpires, existingFound, secErr := service.GetSessionShareSecurityBySession(req.SessionID)
+	if secErr != nil {
+		slog.Error("session share: existing security lookup failed", "session", req.SessionID, "err", secErr)
+		model.WriteError(w, model.Internal(secErr))
+		return
+	}
+	passwordHash, expiresAt, invalidPassword, secOK := buildCreateSecurity(req.Password, req.TTLDays, existingFound, existingHash, existingExpires)
+	if invalidPassword {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
+		return
+	}
+	if !secOK {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
+		return
+	}
+	token, _, err := service.UpsertSessionShareWithSecurity(req.SessionID, ids, passwordHash, expiresAt)
 	if err != nil {
 		slog.Error("session share: upsert failed", "session", req.SessionID, "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, sessionShareResponse{
+	resp := sessionShareResponse{
 		Token:        token,
 		Path:         sharePathFromToken(token),
 		MessageCount: len(ids),
-	})
+		HasPassword:  passwordHash != "",
+	}
+	if raw, ok := expiresAt.(string); ok {
+		resp.ExpiresAt = formatShareTime(raw)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func serveSessionShareRevoke(w http.ResponseWriter, r *http.Request) {
@@ -319,6 +348,10 @@ type sessionShareListItem struct {
 	Backend      string `json:"backend"`
 	MessageCount int    `json:"messageCount"`
 	CreatedAt    string `json:"createdAt"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	HasPassword  bool   `json:"hasPassword"`
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
 	Archived     bool   `json:"archived"`
 }
 
@@ -368,6 +401,10 @@ func serveSessionShareList(w http.ResponseWriter, r *http.Request) {
 			Backend:      s.Backend,
 			MessageCount: s.MessageCount,
 			CreatedAt:    formatShareTime(s.CreatedAt),
+			ExpiresAt:    s.ExpiresAt,
+			HasPassword:  s.HasPassword,
+			ViewCount:    s.ViewCount,
+			LastViewedAt: s.LastViewedAt,
 			Archived:     s.Archived,
 		})
 	}
@@ -484,6 +521,9 @@ type shareMetaResponse struct {
 	// DownloadAllowed tells the SPA whether to offer the download button for a
 	// file/folder share (share.allow_download). The server enforces it too.
 	DownloadAllowed bool `json:"allowDownload"`
+	// PasswordRequired is only sent alone (in the minimal locked response);
+	// present so tests and callers share one shape.
+	PasswordRequired bool `json:"passwordRequired,omitempty"`
 }
 
 // serveShareMeta reports whether a token is a file share or a session share.
@@ -500,6 +540,11 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 	// resolve to "live" even if an old file/session row happens to share the
 	// value. Live also wins on freshness — the room is the current truth.
 	if room := live.LiveRegistry.Get(token); room != nil {
+		hash, _, _ := service.GetLiveNoteSharePasswordHash(token)
+		if metaLocked(w, r, token, hash) {
+			return
+		}
+		recordShareView(r, service.ShareKindMeeting, token)
 		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
 			Kind:         shareKindLive,
 			Title:        room.Title(),
@@ -532,6 +577,11 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 		model.WriteError(w, model.Internal(err))
 		return
 	} else if ok {
+		hash, _, _ := service.GetLiveNoteSharePasswordHash(token)
+		if metaLocked(w, r, token, hash) {
+			return
+		}
+		recordShareView(r, service.ShareKindMeeting, token)
 		httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
 			Kind:        shareKindLive,
 			Title:       note.Title,
@@ -550,6 +600,10 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if ok {
+		if metaLocked(w, r, token, share.PasswordHash) {
+			return
+		}
+		recordShareView(r, service.ShareKindSession, token)
 		projectName := ""
 		if info := service.GetSessionFullInfo(share.SessionID); info != nil {
 			projectName = shareProjectName(info.ProjectPath)
@@ -570,6 +624,16 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if fileOK {
+		hash, _, hashErr := service.GetFileSharePasswordHash(token)
+		if hashErr != nil {
+			slog.Error("share: meta file password lookup failed", "err", hashErr)
+			model.WriteError(w, model.Internal(hashErr))
+			return
+		}
+		if metaLocked(w, r, token, hash) {
+			return
+		}
+		recordShareView(r, service.ShareKindFile, token)
 		// A share of a directory opens the folder listing; a share of a file
 		// opens its preview. The kind is decided from disk, not stored, so a
 		// path that changed type after the link was created still resolves to
@@ -615,6 +679,10 @@ func serveShareSessionPayload(w http.ResponseWriter, r *http.Request, token stri
 	}
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !sharecore.HasUnlockCookie(r, token, share.PasswordHash) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusUnauthorized, "SharePasswordRequired")
 		return
 	}
 

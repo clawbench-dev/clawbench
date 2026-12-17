@@ -50,6 +50,8 @@ func setupLiveNotesDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(service.LiveNotesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(service.ShareViewsDDL)
+	require.NoError(t, err)
 	// Deleting a meeting also removes its diarization rows; production creates
 	// this table in InitDB, so the fixture must mirror that schema.
 	_, err = db.Exec(service.LiveNoteDiarizationDDL)

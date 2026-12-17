@@ -94,6 +94,10 @@
                 <span v-if="item.running" class="share-badge share-badge--live">
                   {{ t('shareCenter.meetingRunning') }}
                 </span>
+                <span v-if="item.hasPassword" class="share-badge share-badge--muted" data-badge="password">
+                  <Lock :size="10" />
+                  {{ t('shareCenter.hasPassword') }}
+                </span>
                 <!-- A finished meeting whose record is not published has a link
                      that only works while the meeting runs. Saying so on the row
                      is the difference between "shared" and "shared until I hang
@@ -116,6 +120,14 @@
                   <span class="share-row-sep">·</span>
                   <span>{{ t('shareCenter.sharedAt', { time: relative(item.createdAt) }) }}</span>
                 </template>
+                <template v-if="item.expiresAt">
+                  <span class="share-row-sep">·</span>
+                  <span>{{ t('shareCenter.expiresAt', { time: formatDateTime(item.expiresAt) }) }}</span>
+                </template>
+                <template v-if="item.viewCount > 0">
+                  <span class="share-row-sep">·</span>
+                  <span>{{ t('shareCenter.viewCount', { count: item.viewCount }) }}</span>
+                </template>
               </span>
             </span>
             <ChevronDown :size="15" class="share-row-chevron" />
@@ -131,6 +143,54 @@
               <Info :size="12" />
               {{ item.shareEnabled ? t('shareCenter.meetingSharedHint') : t('shareCenter.meetingPrivateHint') }}
             </p>
+
+            <div class="share-row-security" data-role="share-security">
+              <div class="share-row-section-title">{{ t('shareCenter.securityTitle') }}</div>
+              <ShareSecurityFields
+                v-model:password="editPassword"
+                v-model:ttl-days="editTtlDays"
+                v-model:clear-password="editClearPassword"
+                mode="edit"
+                :has-password="item.hasPassword"
+              />
+              <div class="share-row-security-foot">
+                <button
+                  class="fbtn"
+                  type="button"
+                  data-action="save-settings"
+                  :disabled="savingSettings"
+                  @click="saveSettings(item)"
+                >
+                  {{ savingSettings ? t('common.loading') : t('shareCenter.saveSettings') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="share-row-views" data-role="share-views">
+              <div class="share-row-views-head">
+                <span class="share-row-section-title">{{ t('shareCenter.viewsTitle') }}</span>
+                <button
+                  class="fbtn"
+                  type="button"
+                  data-action="refresh-views"
+                  :disabled="viewsLoading"
+                  @click="loadViews(item)"
+                >
+                  {{ viewsLoading ? t('common.loading') : t('shareCenter.refreshViews') }}
+                </button>
+              </div>
+              <div v-if="viewsError" class="share-row-views-error">{{ viewsError }}</div>
+              <div v-else-if="views.length === 0" class="share-row-views-empty">
+                {{ t('shareCenter.noViews') }}
+              </div>
+              <ul v-else class="share-row-views-list">
+                <li v-for="(v, i) in views" :key="i" class="share-row-view-item">
+                  <span class="share-row-view-time">{{ formatDateTime(v.viewedAt) }}</span>
+                  <span class="share-row-view-ip">{{ v.ip || '—' }}</span>
+                  <span class="share-row-view-ua" :title="v.userAgent">{{ v.userAgent || '—' }}</span>
+                </li>
+              </ul>
+            </div>
 
             <!-- No standalone "copy" button: the address field above already
                  carries one, and a second one two lines below it was the same
@@ -236,6 +296,7 @@ import {
   FileText,
   Folder,
   Info,
+  Lock,
   Mail,
   MessageSquareShare,
   Share2,
@@ -246,6 +307,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { useShareCenter, type ShareItem } from '@/composables/useShareCenter'
@@ -331,6 +393,37 @@ const openKey = ref('')
 const links = ref<ShareLink[]>([])
 let linksGen = 0
 
+// Per-open-row security editor + visit log state.
+const editPassword = ref('')
+const editTtlDays = ref('')
+const editClearPassword = ref(false)
+const savingSettings = ref(false)
+const views = ref<Array<{ viewedAt: string; ip: string; userAgent: string }>>([])
+const viewsLoading = ref(false)
+const viewsError = ref('')
+let viewsGen = 0
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function apiKind(item: ShareItem): string {
+  return item.kind === 'dir' ? 'file' : item.kind
+}
+
+function resetRowEditor(): void {
+  editPassword.value = ''
+  editTtlDays.value = ''
+  editClearPassword.value = false
+  views.value = []
+  viewsError.value = ''
+  viewsLoading.value = false
+  viewsGen++
+}
+
 const canShare = computed(() => shareCapability() === 'sheet')
 
 function kindLabelKey(item: ShareItem): string {
@@ -412,9 +505,11 @@ async function reload(): Promise<void> {
   if (!stillThere) {
     openKey.value = ''
     links.value = []
+    resetRowEditor()
     return
   }
   await loadLinks(stillThere)
+  void loadViews(stillThere)
 }
 
 async function loadLinks(item: ShareItem): Promise<void> {
@@ -431,6 +526,7 @@ async function loadLinks(item: ShareItem): Promise<void> {
 }
 
 function toggle(item: ShareItem): void {
+  resetRowEditor()
   if (openKey.value === item.key) {
     openKey.value = ''
     links.value = []
@@ -439,6 +535,68 @@ function toggle(item: ShareItem): void {
   openKey.value = item.key
   links.value = []
   void loadLinks(item)
+  void loadViews(item)
+}
+
+async function loadViews(item: ShareItem): Promise<void> {
+  const gen = ++viewsGen
+  viewsLoading.value = true
+  viewsError.value = ''
+  try {
+    const url = `/api/share/views?kind=${encodeURIComponent(apiKind(item))}&token=${encodeURIComponent(item.token)}`
+    const resp = await fetch(url, { credentials: 'same-origin' })
+    if (!resp.ok) throw new Error(resp.statusText)
+    const data = await resp.json()
+    if (gen !== viewsGen) return
+    views.value = Array.isArray(data.views) ? data.views : []
+  } catch (e) {
+    if (gen !== viewsGen) return
+    appLog.w(TAG, 'load share views failed', e)
+    views.value = []
+    viewsError.value = t('shareCenter.viewsFailed')
+  } finally {
+    if (gen === viewsGen) viewsLoading.value = false
+  }
+}
+
+async function saveSettings(item: ShareItem): Promise<void> {
+  const ttlRaw = editTtlDays.value.trim()
+  if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
+    toast.show(t('shareSecurity.ttlInvalid'), { icon: 'warning', type: 'error', duration: 2500 })
+    return
+  }
+  const body: Record<string, unknown> = { kind: apiKind(item), token: item.token }
+  if (editClearPassword.value) {
+    body.password = ''
+  } else if (editPassword.value) {
+    body.password = editPassword.value
+  }
+  if (ttlRaw !== '') body.ttlDays = Number(ttlRaw)
+  if (!('password' in body) && !('ttlDays' in body)) {
+    toast.show(t('shareCenter.nothingToSave'), { icon: 'info', type: 'info', duration: 1800 })
+    return
+  }
+  savingSettings.value = true
+  try {
+    const resp = await fetch('/api/share/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    })
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}))
+      throw new Error(err.error || resp.statusText)
+    }
+    resetRowEditor()
+    toast.show(t('shareCenter.settingsSaved'), { icon: 'link', type: 'success', duration: 2000 })
+    await reload()
+  } catch (e) {
+    appLog.w(TAG, 'save share settings failed', e)
+    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    savingSettings.value = false
+  }
 }
 
 function primaryUrl(): string {
@@ -908,5 +1066,88 @@ watch(
    copy would silently keep the old size after the next density change. */
 .share-actions :deep(.fbtn) {
   font-size: var(--font-size-sm);
+}
+
+.share-badge--muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.share-row-security,
+.share-row-views {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.share-row-section-title {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+}
+
+.share-row-security-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.share-row-views-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.share-row-views-empty,
+.share-row-views-error {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.share-row-views-error {
+  color: var(--color-red);
+}
+
+.share-row-views-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: calc(180 * var(--dp));
+  overflow-y: auto;
+}
+
+.share-row-view-item {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.share-row-view-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-row-view-ip {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.share-row-view-ua {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
 }
 </style>

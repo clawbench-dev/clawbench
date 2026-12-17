@@ -24,6 +24,19 @@
           </div>
         </div>
 
+        <ShareSecurityFields
+          v-if="!linkUrl"
+          v-model:password="password"
+          v-model:ttl-days="ttlDays"
+          mode="create"
+          :default-ttl-days="defaultTtlDays"
+        />
+        <div v-else-if="hasPassword || expiresAt" class="share-dialog-security-status">
+          <Lock v-if="hasPassword" :size="12" />
+          <span v-if="hasPassword">{{ t('shareSecurity.statusPasswordSet') }}</span>
+          <span v-if="expiresAt">{{ t('shareSecurity.statusExpires', { time: formatExpiry(expiresAt) }) }}</span>
+        </div>
+
         <!-- Link bar (only once a link exists) -->
         <!-- Link bar (only once a link exists). The address list replaces the
              old single input so a colleague on another subnet can pick an
@@ -150,7 +163,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, ExternalLink, Info, Link2, Megaphone, RefreshCw, Trash2, User } from 'lucide-vue-next'
+import { Bot, ExternalLink, Info, Link2, Lock, Megaphone, RefreshCw, Trash2, User } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
@@ -168,7 +181,9 @@ import { emitShareChanged } from '@/composables/useShareEvents'
 // dialogs load it; see the file header for why it cannot be scoped.
 import '@/assets/share-dialog.css'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import { buildShareLinks } from '@/composables/useShareLinks'
+import { serverConfig } from '@/composables/useSettingsConfig'
 
 const TAG = 'SessionShareDialog'
 
@@ -194,6 +209,10 @@ const errorMsg = ref('')
 const linkUrl = ref('')
 /** Every address this share can be opened on; linkUrl is the primary. */
 const shareLinks = ref([])
+const password = ref('')
+const ttlDays = ref('')
+const hasPassword = ref(false)
+const expiresAt = ref('')
 const messages = ref([])
 const selectedIds = ref(new Set())
 // Ids frozen into the existing share link, or null when unknown (no link, or a
@@ -225,6 +244,13 @@ function roleLabel(role) {
   if (role === 'assistant') return t('sessionShare.roleAssistant')
   if (role === 'system') return t('sessionShare.roleSystem')
   return t('sessionShare.roleUser')
+}
+
+const defaultTtlDays = computed(() => Number(serverConfig.value['share.link_ttl_days'] ?? 0) || 0)
+
+function formatExpiry(iso) {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
 }
 
 const selectableCount = computed(() => messages.value.filter(isSelectable).length)
@@ -288,6 +314,10 @@ async function loadStatus() {
   errorMsg.value = ''
   linkUrl.value = ''
   sharedIds.value = null
+  password.value = ''
+  ttlDays.value = ''
+  hasPassword.value = false
+  expiresAt.value = ''
   try {
     const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}`)
     if (!resp.ok) throw new Error(resp.statusText)
@@ -302,7 +332,11 @@ async function loadStatus() {
     // A server that predates this field sends nothing; keep the list editable
     // rather than claiming the link carries zero messages.
     sharedIds.value = Array.isArray(data.selectedIds) ? new Set(data.selectedIds) : null
-    if (data.path) await setLinksForPath(data.path)
+    if (data.path) {
+      hasPassword.value = data.hasPassword === true
+      expiresAt.value = typeof data.expiresAt === 'string' ? data.expiresAt : ''
+      await setLinksForPath(data.path)
+    }
     // Reconcile this session's badge with the server, which is authoritative.
     if (data.path) markShared(props.sessionId)
     else markUnshared(props.sessionId)
@@ -315,26 +349,36 @@ async function loadStatus() {
 }
 
 async function createLink() {
-  creating.value = true
   errorMsg.value = ''
+  const ttlRaw = ttlDays.value.trim()
+  if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
+    errorMsg.value = t('shareSecurity.ttlInvalid')
+    return
+  }
   // Regenerating keeps the existing selection: the list is read-only while a
   // link exists, so sending the (unused) pending set would silently widen the
   // share to every message.
   const ids = sharedIds.value ? [...sharedIds.value] : [...selectedIds.value]
+  const body = {
+    sessionId: props.sessionId,
+    messageIds: ids,
+  }
+  if (password.value) body.password = password.value
+  if (ttlRaw !== '') body.ttlDays = Number(ttlRaw)
+  creating.value = true
   try {
     const resp = await fetch('/api/share/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: props.sessionId,
-        messageIds: ids,
-      }),
+      body: JSON.stringify(body),
     })
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}))
       throw new Error(err.error || resp.statusText)
     }
     const data = await resp.json()
+    hasPassword.value = data.hasPassword === true
+    expiresAt.value = typeof data.expiresAt === 'string' ? data.expiresAt : ''
     await setLinksForPath(data.path)
     // Freeze what was just sent: the list switches to read-only and highlights
     // exactly the ids the new link carries.
@@ -369,6 +413,8 @@ async function revokeLink() {
     const resp = await fetch(`/api/share/session?session_id=${encodeURIComponent(props.sessionId)}`, { method: 'DELETE' })
     if (!resp.ok) throw new Error(resp.statusText)
     linkUrl.value = ''
+    hasPassword.value = false
+    expiresAt.value = ''
     // Back to the editable list: start from "everything selectable is checked",
     // the same default the dialog opens with.
     sharedIds.value = null
@@ -394,6 +440,15 @@ watch(() => props.open, (isOpen) => {
   /* Same body padding as SessionTagDialog — .modal-body itself has none. */
   padding: var(--space-6) var(--space-7);
   min-height: calc(200 * var(--dp));
+}
+
+.share-dialog-security-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 4px);
+  flex-wrap: wrap;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-secondary);
 }
 
 .session-share-dialog-hint,

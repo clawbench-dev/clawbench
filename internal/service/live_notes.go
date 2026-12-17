@@ -1159,6 +1159,13 @@ type MeetingRecord struct {
 	// after it ends". Off by default: the token is minted automatically so
 	// viewers can join, which is not the same as publishing the record.
 	ShareEnabled bool `json:"shareEnabled"`
+	// ShareExpiresAt is the raw stored publication expiry ('' when permanent).
+	ShareExpiresAt string `json:"expiresAt,omitempty"`
+	// ShareHasPassword reports whether the meeting link has an access password.
+	ShareHasPassword bool `json:"hasPassword"`
+	// ViewCount / LastViewedAt summarize public visits to the link.
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
 	// DiarizeEnabled splits each channel by speaker after the meeting ends.
 	// Off by default; see the column comment.
 	DiarizeEnabled bool `json:"diarizeEnabled"`
@@ -1180,6 +1187,7 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
 		             THEN 1 ELSE 0 END,
+		        COALESCE(share_expires_at, ''), share_password_hash != '',
 		        diarize_enabled
 		   FROM live_notes
 		  WHERE project_id = ? AND hidden = 0
@@ -1199,9 +1207,10 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		var updatedMS int64
 		var shareEnabled, diarizeEnabled int
 		if scanErr := rows.Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName,
-			&updatedMS, &shareEnabled, &diarizeEnabled); scanErr != nil {
+			&updatedMS, &shareEnabled, &m.ShareExpiresAt, &m.ShareHasPassword, &diarizeEnabled); scanErr != nil {
 			return nil, fmt.Errorf("live notes: scan meeting: %w", scanErr)
 		}
+		m.ShareExpiresAt = FormatShareTime(m.ShareExpiresAt)
 		m.UpdatedAt = updatedMS
 		m.ShareEnabled = shareEnabled != 0
 		m.DiarizeEnabled = diarizeEnabled != 0
@@ -1238,9 +1247,17 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 	if err != nil {
 		return nil, err
 	}
+	views, err := ShareViewSummaries(ShareKindMeeting, tokens)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UnixMilli()
 	for i := range out {
 		m := &out[i]
+		if v, ok := views[m.Token]; ok {
+			m.ViewCount = v.Count
+			m.LastViewedAt = v.LastViewedAt
+		}
 		m.ChatCount = counts[m.Token]
 		m.SpeakerCount = speakers[m.Token]
 		m.HasSegments = segments[m.Token] > 0
@@ -1303,15 +1320,18 @@ func GetMeetingRecord(projectPath string, projectID int64, token string) (Meetin
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
 		             THEN 1 ELSE 0 END,
+		        COALESCE(share_expires_at, ''), share_password_hash != '',
 		        diarize_enabled
 		   FROM live_notes WHERE token = ? AND project_id = ? AND hidden = 0`, token, projectID,
-	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled, &diarizeEnabled)
+	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled,
+		&m.ShareExpiresAt, &m.ShareHasPassword, &diarizeEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MeetingRecord{}, false, nil
 	}
 	if err != nil {
 		return MeetingRecord{}, false, fmt.Errorf("live notes: get meeting: %w", err)
 	}
+	m.ShareExpiresAt = FormatShareTime(m.ShareExpiresAt)
 	m.UpdatedAt = updatedMS
 	m.ShareEnabled = shareEnabled != 0
 	m.DiarizeEnabled = diarizeEnabled != 0

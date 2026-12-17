@@ -938,6 +938,9 @@ func prepareViewerSocket(w http.ResponseWriter, r *http.Request) (room *liveshar
 		http.NotFound(w, r)
 		return nil, "", false
 	}
+	if !liveNoteShareUnlocked(w, r, token) {
+		return nil, "", false
+	}
 	name = sanitizeLiveViewerName(r.URL.Query().Get("name"))
 	if name == "" || len([]rune(name)) > liveViewerNameMaxRunes {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ViewerNameRequired")

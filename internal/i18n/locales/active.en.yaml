@@ -537,6 +537,10 @@ SelfImproveNoModel: No model is available — pick one in Settings → Models �
 SelfImproveNothingToSummarize: This conversation has nothing to summarize yet
 SelfImproveSummaryFailed: 'Could not summarize this conversation: {{.Error}}'
 ShareFilesDisabled: file sharing is disabled
+SharePasswordInvalid: password must be 4-64 characters
+SharePasswordWrong: incorrect access password
+SharePasswordRequired: this share requires an access password
+ShareUnlockTooMany: too many password attempts, please try again later
 ShareSessionsDisabled: conversation sharing is disabled
 ShareMeetingsDisabled: meeting sharing is disabled
 ShareDownloadDisabled: downloads are disabled for shared files

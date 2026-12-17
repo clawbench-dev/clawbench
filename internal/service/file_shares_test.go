@@ -31,6 +31,8 @@ func setupTestDBForFileShares(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(service.FileSharesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(service.ShareViewsDDL)
+	require.NoError(t, err)
 
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)

@@ -26,6 +26,13 @@ vi.mock('@/share/LiveShareView.vue', () => ({
 vi.mock('@/components/common/LoadingIndicator.vue', () => ({
   default: { name: 'LoadingIndicator', props: ['size'], template: '<div class="loading-stub" />' },
 }))
+vi.mock('@/share/SharePasswordGate.vue', () => ({
+  default: {
+    name: 'SharePasswordGate',
+    emits: ['unlocked'],
+    template: '<div class="share-password-gate-stub" />',
+  },
+}))
 
 import ShareRoot from '@/share/ShareRoot.vue'
 import { getShareToken, setShareToken } from '@/share/shareMode'
@@ -153,5 +160,43 @@ describe('ShareRoot', () => {
     globalThis.fetch = vi.fn(async () => { throw new Error('offline') }) as unknown as typeof fetch
     const wrapper = await mountRoot('/share/tokabc')
     expect(wrapper.text()).toContain('Link not found')
+  })
+})
+
+
+describe('ShareRoot password gate', () => {
+  it('shows the password gate when meta says the link is locked, then reloads after unlock', async () => {
+    let locked = true
+    globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+      fetchCalls.push(String(url))
+      if (String(url).endsWith('/meta')) {
+        return {
+          ok: true,
+          json: async () =>
+            locked ? { passwordRequired: true } : { kind: 'session', title: 'Unlocked' },
+        } as Response
+      }
+      return { ok: true, json: async () => ({}) } as Response
+    }) as unknown as typeof fetch
+
+    window.history.replaceState({}, '', '/share/toklocked')
+    const wrapper = mount(ShareRoot, { global: { plugins: [i18n] } })
+    mounted.push(wrapper)
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    const gate = wrapper.find('.share-password-gate-stub')
+    expect(gate.exists()).toBe(true)
+    expect(wrapper.find('.session-view-stub').exists()).toBe(false)
+
+    locked = false
+    wrapper.findComponent({ name: 'SharePasswordGate' }).vm.$emit('unlocked')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    expect(wrapper.find('.share-password-gate-stub').exists()).toBe(false)
+    expect(wrapper.find('.session-view-stub').exists()).toBe(true)
   })
 })

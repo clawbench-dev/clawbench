@@ -1234,6 +1234,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			root TEXT NOT NULL DEFAULT '',
 			project_id INTEGER NOT NULL DEFAULT 0,
 			expires_at DATETIME,
+			password_hash TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
@@ -1270,11 +1271,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.SessionSharesDDL); err != nil {
 		return fmt.Errorf("failed to create session_shares table: %w", err)
 	}
+	// Share access password (bcrypt hash). Empty means no password.
+	if _, err := store.WriteExec(dbschema.ShareViewsDDL); err != nil {
+		return fmt.Errorf("failed to create share_views table: %w", err)
+	}
 	// Link expiry (share.link_ttl_days). NULL means "never expires", which is
 	// the right value for every row created before the setting existed.
 	for _, m := range []struct{ table, col, stmt string }{
 		{"file_shares", "expires_at", "ALTER TABLE file_shares ADD COLUMN expires_at DATETIME"},
 		{"session_shares", "expires_at", "ALTER TABLE session_shares ADD COLUMN expires_at DATETIME"},
+		{"file_shares", "password_hash", "ALTER TABLE file_shares ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"},
+		{"session_shares", "password_hash", "ALTER TABLE session_shares ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"},
 	} {
 		var present int
 		_ = store.ReadDB().QueryRow(
@@ -1361,6 +1368,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// existing row: those links were created under "never expire" and must
 		// not be retroactively killed.
 		"share_expires_at": "ALTER TABLE live_notes ADD COLUMN share_expires_at DATETIME",
+		// Optional access password (bcrypt) for the meeting link.
+		"share_password_hash": "ALTER TABLE live_notes ADD COLUMN share_password_hash TEXT NOT NULL DEFAULT ''",
 		// Per-meeting switch for splitting a channel that carries several
 		// people. Existing meetings default to off: their transcripts already
 		// carry the participant label and re-running diarization is a choice.

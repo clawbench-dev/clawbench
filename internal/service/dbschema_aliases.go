@@ -30,6 +30,7 @@ const (
 	ProjectForgesDDL                 = dbschema.ProjectForgesDDL
 	ProvidersDDL                     = dbschema.ProvidersDDL
 	SessionSharesDDL                 = dbschema.SessionSharesDDL
+	ShareViewsDDL                    = dbschema.ShareViewsDDL
 	TerminalHistoryDDL               = dbschema.TerminalHistoryDDL
 )
 

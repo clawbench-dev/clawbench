@@ -29,6 +29,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/service"
+	"clawbench/internal/sharecore"
 )
 
 // shareDocSegment is the URL path segment that serves a shared HTML document
@@ -91,11 +92,20 @@ const (
 type shareResponse struct {
 	Token string `json:"token,omitempty"`
 	Path  string `json:"path,omitempty"` // the share URL path (/share/{token})
+	// ExpiresAt is an RFC3339 instant, or empty when the link never expires.
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	HasPassword bool   `json:"hasPassword,omitempty"`
 }
 
 // sharePathFromToken returns the share URL path for a token.
 func sharePathFromToken(token string) string {
 	return "/share/" + token
+}
+
+// liveRoomExists reports whether token is a currently running live room.
+// Kept in this file because it is the allowlisted cross-plugin import point.
+func liveRoomExists(token string) bool {
+	return live.LiveRegistry.Get(token) != nil
 }
 
 // ServeShareManage handles creating/regenerating (POST), querying (GET) and
@@ -208,31 +218,65 @@ func serveShareCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "ShareFilesDisabled")
 		return
 	}
-	pathStr, ok := shareRequestPath(w, r)
-	if !ok {
+	var req struct {
+		Path     string  `json:"path"`
+		Password *string `json:"password"`
+		TTLDays  *int    `json:"ttlDays"`
+	}
+	if r.ContentLength != 0 {
+		if !httpx.DecodeJSON(w, r, &req) {
+			return
+		}
+	}
+	if req.Path == "" {
+		req.Path = r.URL.Query().Get("path")
+	}
+	if req.Path == "" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
 		return
 	}
-	absPath, ok := resolveShareTarget(w, r, pathStr)
+	absPath, ok := resolveShareTarget(w, r, req.Path)
 	if !ok {
 		return
 	}
 	name := filepath.Base(absPath)
 
+	existingHash, existingExpires, existingFound, secErr := service.GetFileShareSecurityByPath(absPath)
+	if secErr != nil {
+		slog.Error("share: existing security lookup failed", "path", absPath, "err", secErr)
+		model.WriteError(w, model.Internal(secErr))
+		return
+	}
+	passwordHash, expiresAt, invalidPassword, secOK := buildCreateSecurity(req.Password, req.TTLDays, existingFound, existingHash, existingExpires)
+	if invalidPassword {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
+		return
+	}
+	if !secOK {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
+		return
+	}
+
 	// The project cookie scopes the management list, so capture it at creation
 	// alongside the confinement root. Empty (no cookie) parks the share on the 0
 	// sentinel, which no project's list matches — the fail-closed direction: it
 	// stays reachable by its own link but is not disclosed in any drawer.
-	token, _, err := service.UpsertFileShare(absPath, name, resolveShareRoot(r, absPath), middleware.GetProjectFromCookie(r))
+	token, _, err := service.UpsertFileShareWithSecurity(absPath, name, resolveShareRoot(r, absPath), middleware.GetProjectFromCookie(r), passwordHash, expiresAt)
 	if err != nil {
 		slog.Error("share: upsert failed", "path", absPath, "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, shareResponse{
-		Token: token,
-		Path:  sharePathFromToken(token),
-	})
+	resp := shareResponse{
+		Token:       token,
+		Path:        sharePathFromToken(token),
+		HasPassword: passwordHash != "",
+	}
+	if raw, ok := expiresAt.(string); ok {
+		resp.ExpiresAt = formatShareTime(raw)
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func serveShareStatus(w http.ResponseWriter, r *http.Request) {
@@ -255,9 +299,17 @@ func serveShareStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, shareResponse{})
 		return
 	}
+	hash, expires, _, secErr := service.GetFileShareSecurityByPath(absPath)
+	if secErr != nil {
+		slog.Error("share: status security lookup failed", "path", absPath, "err", secErr)
+		model.WriteError(w, model.Internal(secErr))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, shareResponse{
-		Token: token,
-		Path:  sharePathFromToken(token),
+		Token:       token,
+		Path:        sharePathFromToken(token),
+		ExpiresAt:   formatShareTime(expires),
+		HasPassword: hash != "",
 	})
 }
 
@@ -280,11 +332,15 @@ func serveShareRevoke(w http.ResponseWriter, r *http.Request) {
 
 // shareListItem is one entry in the shared-files drawer.
 type shareListItem struct {
-	Token     string `json:"token"`
-	Name      string `json:"name"`
-	Path      string `json:"path"` // display path (project-relative when under project, else absolute)
-	CreatedAt string `json:"createdAt"`
-	Exists    bool   `json:"exists"`
+	Token        string `json:"token"`
+	Name         string `json:"name"`
+	Path         string `json:"path"` // display path (project-relative when under project, else absolute)
+	CreatedAt    string `json:"createdAt"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	HasPassword  bool   `json:"hasPassword"`
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
+	Exists       bool   `json:"exists"`
 	// IsDir lets the drawer render a folder icon (the link opens a listing
 	// rather than a file preview).
 	IsDir bool `json:"isDir"`
@@ -334,12 +390,16 @@ func serveShareList(w http.ResponseWriter, r *http.Request) {
 		}
 
 		items = append(items, shareListItem{
-			Token:     s.Token,
-			Name:      s.Name,
-			Path:      display,
-			CreatedAt: formatShareTime(s.CreatedAt),
-			Exists:    exists,
-			IsDir:     exists && info.IsDir(),
+			Token:        s.Token,
+			Name:         s.Name,
+			Path:         display,
+			CreatedAt:    formatShareTime(s.CreatedAt),
+			ExpiresAt:    s.ExpiresAt,
+			HasPassword:  s.HasPassword,
+			ViewCount:    s.ViewCount,
+			LastViewedAt: s.LastViewedAt,
+			Exists:       exists,
+			IsDir:        exists && info.IsDir(),
 		})
 	}
 
@@ -501,16 +561,24 @@ func serveShareSessionSubpath(w http.ResponseWriter, r *http.Request, token, res
 //   - GET /api/share/{token}/local/{rel} → raw bytes resolved against the shared
 //     file's directory (or ?path= absolute)
 func ServeSharePublic(w http.ResponseWriter, r *http.Request) {
+	token, rest, ok := parseSharePublicPath(r.URL.Path)
+	if !ok || token == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	// Password unlock works for every share kind, so it is dispatched before
+	// the method check and any kind-specific branch (it is a POST).
+	if rest == shareUnlockSegment {
+		serveShareUnlock(w, r, token)
+		return
+	}
+
 	// HEAD is allowed alongside GET: it is how clients (and agents) probe a URL
 	// before transferring it, and every branch below writes its body through
 	// helpers that net/http already suppresses for HEAD. Rejecting it turned a
 	// harmless size probe into a 405 and made share URLs look broken.
 	if !httpx.RequireMethod(w, r, http.MethodGet, http.MethodHead) {
-		return
-	}
-	token, rest, ok := parseSharePublicPath(r.URL.Path)
-	if !ok || token == "" {
-		http.NotFound(w, r)
 		return
 	}
 
@@ -565,6 +633,16 @@ func ServeSharePublic(w http.ResponseWriter, r *http.Request) {
 	if !exists {
 		// Unknown/revoked token → uniform 404 (do not reveal record existence).
 		http.NotFound(w, r)
+		return
+	}
+	hash, _, hashErr := service.GetFileSharePasswordHash(token)
+	if hashErr != nil {
+		slog.Error("share: public password lookup failed", "err", hashErr)
+		model.WriteError(w, model.Internal(hashErr))
+		return
+	}
+	if !sharecore.HasUnlockCookie(r, token, hash) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusUnauthorized, "SharePasswordRequired")
 		return
 	}
 
@@ -1341,6 +1419,19 @@ func shareDiscoveryFor(token string) (shareDiscovery, bool) {
 	return shareDiscovery{}, false
 }
 
+// shareDiscoveryForRequest applies the password gate before exposing discovery
+// metadata: a locked link must not leak its title or data URLs into the HTML.
+func shareDiscoveryForRequest(r *http.Request, token string) (shareDiscovery, bool) {
+	hash, exists, err := resolveTokenPasswordHash(token)
+	if err != nil || !exists {
+		return shareDiscovery{}, false
+	}
+	if !sharecore.HasUnlockCookie(r, token, hash) {
+		return shareDiscovery{}, false
+	}
+	return shareDiscoveryFor(token)
+}
+
 // serveShareHTML serves the share SPA entry (share.html) with the discovery
 // block injected, preferring the disk build dir then falling back to embedded
 // dist (mirrors ServeIndex).
@@ -1356,7 +1447,7 @@ func serveShareHTML(w http.ResponseWriter, r *http.Request, token string) {
 		http.NotFound(w, r)
 		return
 	}
-	if d, found := shareDiscoveryFor(token); found {
+	if d, found := shareDiscoveryForRequest(r, token); found {
 		doc = replaceShareTitle(doc, d.Title)
 		doc = injectShareDiscovery(doc, d)
 	}

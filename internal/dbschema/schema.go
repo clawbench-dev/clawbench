@@ -13,10 +13,25 @@ CREATE TABLE IF NOT EXISTS file_shares (
 	root TEXT NOT NULL DEFAULT '',
 	project_id INTEGER NOT NULL DEFAULT 0,
 	expires_at DATETIME,
+	password_hash TEXT NOT NULL DEFAULT '',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
 CREATE INDEX IF NOT EXISTS idx_file_shares_project ON file_shares(project_id);
+`
+
+// ShareViewsDDL records public visits to a share link (file / session /
+// meeting). kind is one of file/session/meeting; token is the share token.
+const ShareViewsDDL = `
+CREATE TABLE IF NOT EXISTS share_views (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_share_views_token ON share_views(token, kind, viewed_at);
 `
 
 const ForgeItemsDDL = `
@@ -138,6 +153,9 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	-- NULL means "no expiry" (the default, and every row created before the
 	-- setting existed).
 	share_expires_at DATETIME,
+	-- share_password_hash is the optional access password (bcrypt) for the
+	-- meeting link. Empty means the link needs no password.
+	share_password_hash TEXT NOT NULL DEFAULT '',
 	-- diarize_enabled asks the server to split each channel by speaker once the
 	-- meeting ends. Off by default: a channel is one participant's microphone,
 	-- and most of the time that is already the correct answer.
@@ -456,6 +474,7 @@ CREATE TABLE IF NOT EXISTS session_shares (
 	session_id TEXT NOT NULL,
 	message_ids TEXT NOT NULL DEFAULT '[]',
 	expires_at DATETIME,
+	password_hash TEXT NOT NULL DEFAULT '',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);

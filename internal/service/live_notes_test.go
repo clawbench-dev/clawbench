@@ -39,6 +39,8 @@ func setupTestDBForLiveNotes(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(LiveNotesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(ShareViewsDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(LiveNoteDiarizationDDL)
 	require.NoError(t, err)
 

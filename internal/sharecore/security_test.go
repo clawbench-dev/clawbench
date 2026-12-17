@@ -1,0 +1,63 @@
+package sharecore
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestValidatePassword(t *testing.T) {
+	assert.Error(t, ValidatePassword("abc"))
+	assert.NoError(t, ValidatePassword("abcd"))
+	assert.NoError(t, ValidatePassword("12345678"))
+	assert.Error(t, ValidatePassword("a"))
+	assert.NoError(t, ValidatePassword("密码密码"))
+	assert.Error(t, ValidatePassword(string(make([]rune, 65))))
+}
+
+func TestHashAndCheckPassword(t *testing.T) {
+	hash, err := HashPassword("s3cret-pass")
+	require.NoError(t, err)
+	assert.NotEqual(t, "s3cret-pass", hash)
+	assert.True(t, CheckPassword(hash, "s3cret-pass"))
+	assert.False(t, CheckPassword(hash, "wrong-pass"))
+	assert.False(t, CheckPassword("", "s3cret-pass"))
+}
+
+func TestUnlockCookieValueChangesWithPassword(t *testing.T) {
+	h1, err := HashPassword("pass-one")
+	require.NoError(t, err)
+	h2, err := HashPassword("pass-two")
+	require.NoError(t, err)
+
+	v1 := UnlockCookieValue("tok123", h1)
+	assert.Equal(t, v1, UnlockCookieValue("tok123", h1))
+	assert.NotEqual(t, v1, UnlockCookieValue("tok123", h2))
+	assert.NotEqual(t, v1, UnlockCookieValue("tok456", h1))
+}
+
+func TestHasUnlockCookie(t *testing.T) {
+	hash, err := HashPassword("pass-one")
+	require.NoError(t, err)
+
+	// No password: always allowed.
+	assert.True(t, HasUnlockCookie(httptest.NewRequest(http.MethodGet, "/", nil), "tok", ""))
+
+	// Password set, no cookie: refused.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	assert.False(t, HasUnlockCookie(req, "tok", hash))
+
+	// Wrong cookie: refused.
+	req.AddCookie(&http.Cookie{Name: UnlockCookieName, Value: "forged"})
+	assert.False(t, HasUnlockCookie(req, "tok", hash))
+
+	// Correct cookie for the token: allowed.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: UnlockCookieName, Value: UnlockCookieValue("tok", hash)})
+	assert.True(t, HasUnlockCookie(req, "tok", hash))
+	// Same cookie does not unlock another token.
+	assert.False(t, HasUnlockCookie(req, "other", hash))
+}

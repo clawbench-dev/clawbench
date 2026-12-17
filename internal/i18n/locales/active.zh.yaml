@@ -524,6 +524,10 @@ SelfImproveNoModel: 没有可用的模型——请在设置 → 模型 → 辅�
 SelfImproveNothingToSummarize: 这段对话还没有可总结的内容
 SelfImproveSummaryFailed: 总结失败：{{.Error}}
 ShareFilesDisabled: 文件分享已关闭
+SharePasswordInvalid: 密码长度需为 4–64 个字符
+SharePasswordWrong: 访问密码不正确
+SharePasswordRequired: 该分享需要输入访问密码
+ShareUnlockTooMany: 密码尝试次数过多，请稍后再试
 ShareSessionsDisabled: 会话分享已关闭
 ShareMeetingsDisabled: 会议分享已关闭
 ShareDownloadDisabled: 文件下载已关闭

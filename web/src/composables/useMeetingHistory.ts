@@ -111,6 +111,13 @@ export interface MeetingRecord {
    * which is not the same as publishing the minutes.
    */
   shareEnabled: boolean
+  /** Link expiry (RFC3339), empty when permanent. */
+  expiresAt?: string
+  /** Whether the link has an access password. */
+  hasPassword?: boolean
+  /** Public visit count and most recent visit time. */
+  viewCount?: number
+  lastViewedAt?: string
 }
 
 /** One stored key frame. */
