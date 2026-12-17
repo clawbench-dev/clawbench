@@ -104,6 +104,12 @@ jobs:
           cp -r .clawbench-web internal/frontend/dist
         shell: bash
 
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成（手册的唯一标准是 docs/user-guide/）。
+        # 这里跑一遍既是为了让编译/测试看到真实内容，也是生成器本身的守卫：
+        # 手册目录结构变了导致生成失败时，PR 当场红。
+        run: go run ./internal/cmd/genshippedskills
+
       - name: Compile integration tests
         # The integration suites sit behind `//go:build integration`, so the
         # step below never compiles them. That is exactly how a refactor can

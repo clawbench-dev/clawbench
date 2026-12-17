@@ -3,13 +3,25 @@
 这个目录里的内容会随 ClawBench 二进制一起发布，启动时解到
 `{数据目录}/shipped-skills/<版本>/`，在「设置 → 技能」里以「出厂自带」列出。
 
-**目前是空的**（按方案先只搭机制）。要加一个出厂技能：
+## 这里有什么
+
+- `README.md`：本说明（会被一起解出来，但不是一个技能）。
+- `clawbench-user-guide/`：**生成物，不入库**（见 `.gitignore`）。它由
+  `internal/cmd/genshippedskills` 在编译前从 `docs/user-guide/` 生成，
+  `build.sh` 与 `.github/workflows/release.yml` 的每个 Go 编译点都会跑一次。
+
+用户手册的**唯一标准是 `docs/user-guide/`**（官网 `web/docs/build.mjs` 也用它
+生成在线手册）。仓库里不放第二份手册副本，只在编译时把它变成出厂技能。
+
+## 加一个出厂技能
 
 1. 在这个目录下建一个技能目录，例如 `shipped/quick-start/`；
 2. 放一个 `SKILL.md`（YAML frontmatter 里写 `name` 和 `description`，与其他技能一样）；
 3. 重新编译 —— 下次启动就会出现在设置页和每个智能体的技能清单里。
 
-规则：
+生成物（`clawbench-user-guide/`）不用手动建，也别提交。
+
+## 规则
 
 - 只读：自我提升只能改 `{数据目录}/self-improve/skills/` 下的托管技能，碰不到这里。
 - 默认勾上（属「ClawBench 自带」），用户可以在某个智能体的技能清单里取消。

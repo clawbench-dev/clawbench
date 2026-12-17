@@ -51,6 +51,9 @@ vite.log
 .clawbench-web/
 internal/frontend/dist/
 !internal/frontend/dist/.gitkeep
+# 出厂技能的生成物：由 internal/cmd/genshippedskills 在编译前从 docs/user-guide/
+# 生成，仓库里只留 docs/user-guide/ 那一份（见 build.sh 与 release.yml）。
+internal/skill/shipped/clawbench-user-guide/
 web/coverage/
 # web/package.json 与 package-lock.json 是依赖清单而非产物，必须入库：
 # ci.yml 的 setup-node 缓存钉在 web/package-lock.json 上，勿再加 ignore。

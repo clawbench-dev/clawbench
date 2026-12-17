@@ -116,7 +116,7 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got ToolsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, 42, got.TotalCount) // 42 = 39 minus the deleted list_skills
+	require.Equal(t, 41, got.TotalCount) // 41 = 42 minus the deleted read_user_guide
 	require.Greater(t, got.EnabledCount, 0)
 
 	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。

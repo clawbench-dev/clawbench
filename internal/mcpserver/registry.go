@@ -184,7 +184,7 @@ func Groups() []string {
 // 名字必须与 tools_*.go 里 AddTool 的 Name 一致；两者由测试钉住
 // （缺一条元数据或多一条不存在的工具都会红），所以新增工具的人必须在这里补一行。
 //
-// 只读：list_* / get_* / search_* / query_usage / read_user_guide。
+// 只读：list_* / get_* / search_* / query_usage。
 // 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
 // internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
 var toolMetas = map[string]toolMeta{
@@ -198,7 +198,6 @@ var toolMetas = map[string]toolMeta{
 	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupSearch, ReadOnly: true},
 	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupSearch, ReadOnly: true},
 	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
-	"read_user_guide":       {Label: "阅读用户手册", Group: GroupSearch, ReadOnly: true},
 
 	// 任务 + Forge
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},

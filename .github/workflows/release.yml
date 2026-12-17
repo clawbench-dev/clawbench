@@ -255,6 +255,11 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
+
       - name: Build Linux binary
         env:
           # Pure-Go build: SQLite comes from modernc.org/sqlite, which has
@@ -344,6 +349,11 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
+
       - name: Build Linux arm64 binary
         env:
           # Pure-Go build: SQLite comes from modernc.org/sqlite, which has
@@ -425,6 +435,11 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
+
       - name: Build Android arm64 binary (PIE for Termux)
         env:
           CGO_ENABLED: 0
@@ -485,6 +500,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
+
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
 
       - name: Build Windows binary
         env:
@@ -558,6 +578,11 @@ jobs:
         with:
           go-version: '1.25'
 
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
+
       - name: Build macOS arm64 binary
         env:
           # Pure-Go build: SQLite comes from modernc.org/sqlite, which has
@@ -626,6 +651,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
+
+      - name: Generate shipped skills
+        # 出厂自带技能在编译前生成：手册的唯一标准是 docs/user-guide/，
+        # 这里把它变成 internal/skill/shipped/clawbench-user-guide/（不入库）。
+        run: go run ./internal/cmd/genshippedskills
 
       - name: Build macOS amd64 binary (cross-compile on arm64)
         env:

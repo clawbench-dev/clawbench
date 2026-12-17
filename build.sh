@@ -185,6 +185,10 @@ if [[ -n "$RESTART_SKIP_BUILD" ]]; then
     fi
 elif command -v go >/dev/null 2>&1; then
     echo "[3/5] Building Go backend..."
+    # 出厂自带技能：把 docs/user-guide 生成为出厂技能目录（编译期产物，不入库）。
+    # 手册的唯一标准是 docs/user-guide/，仓库里不再放第二份副本。
+    go run ./internal/cmd/genshippedskills || { echo "ERROR: shipped skills generation failed" >&2; exit 1; }
+    echo "  Shipped skills: internal/skill/shipped/clawbench-user-guide/"
     if [ -n "$TARGET_OS" ] && [ -n "$TARGET_ARCH" ]; then
         # Platform-suffixed output (clawbench-linux-amd64, clawbench-darwin-arm64, …).
         # The suffix is not shared with release.yml, which builds each target in

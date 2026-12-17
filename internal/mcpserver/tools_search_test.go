@@ -5,12 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	userguide "clawbench/docs/user-guide"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -92,7 +88,7 @@ func TestToolsSearchRegisteredAll(t *testing.T) {
 	}
 	want := []string{
 		"search_conversations", "list_projects", "get_message", "get_session", "search_sessions",
-		"search_knowledge_base", "list_kb_collections", "list_kb_documents", "query_usage", "read_user_guide",
+		"search_knowledge_base", "list_kb_collections", "list_kb_documents", "query_usage",
 	}
 	require.Len(t, listed.Tools, len(want), "工具清单不能多也不能少")
 	for _, name := range want {
@@ -418,56 +414,6 @@ func TestQueryUsageValidation(t *testing.T) {
 		})
 	}
 	require.Empty(t, fg.seen, "参数不合法时不该打到主进程")
-}
-
-func TestReadUserGuideListsAndFilters(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "knowledge-base.md"),
-		[]byte("# 知识库\n\n## 添加文件\n\n正文\n\n### 引用格式\n\n正文\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "git.md"),
-		[]byte("# Git 面板\n\n```bash\n## 不是标题\n```\n\n## 提交\n"), 0o644))
-	orig := userguide.Dir()
-	t.Cleanup(func() { userguide.SetDir(orig) })
-	userguide.SetDir(dir)
-
-	cs := connectTools(t, &Gateway{})
-
-	out, err := callToolJSON(t, cs, "read_user_guide", nil)
-	require.NoError(t, err)
-	chapters := out["chapters"].([]any)
-	require.Len(t, chapters, 2)
-	// 没有 README 时按文件名排序：git.md 在前。
-	kb := chapters[1].(map[string]any)
-	require.Equal(t, "知识库", kb["title"])
-	require.Equal(t, filepath.Join(dir, "knowledge-base.md"), kb["file"], "要给绝对路径供后续读取")
-	require.Equal(t, []any{"添加文件", "引用格式"}, kb["headings"])
-
-	out, err = callToolJSON(t, cs, "read_user_guide", map[string]any{"topic": "git"})
-	require.NoError(t, err)
-	require.EqualValues(t, 1, out["count"])
-	git := out["chapters"].([]any)[0].(map[string]any)
-	require.Equal(t, "Git 面板", git["title"])
-	require.Equal(t, []any{"提交"}, git["headings"], "代码块里的 ## 不算标题")
-
-	out, err = callToolJSON(t, cs, "read_user_guide", map[string]any{"topic": "引用格式"})
-	require.NoError(t, err)
-	require.EqualValues(t, 1, out["count"], "小标题命中也要能定位到章节")
-
-	out, err = callToolJSON(t, cs, "read_user_guide", map[string]any{"topic": "邮件"})
-	require.NoError(t, err)
-	require.EqualValues(t, 0, out["count"])
-	require.Contains(t, out["note"], "no chapter matched")
-}
-
-func TestReadUserGuideUnavailable(t *testing.T) {
-	orig := userguide.Dir()
-	t.Cleanup(func() { userguide.SetDir(orig) })
-	userguide.SetDir("")
-
-	cs := connectTools(t, &Gateway{})
-	_, err := callToolJSON(t, cs, "read_user_guide", nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not available")
 }
 
 func TestErrFromGatewayMapping(t *testing.T) {

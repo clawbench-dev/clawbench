@@ -103,6 +103,9 @@ if [ -f "$ROOT_DIR/hosted-apps-dev/todo-app/go.mod" ]; then
 fi
 
 # ─── 3. Go build ───
+# 出厂技能在编译前生成（手册的唯一标准是 docs/user-guide/）。漏了这一步的
+# 本地二进制会不带用户手册，而 CI 跑过同一命令，所以这里也跑一次。
+run_check "Generate shipped skills" go run ./internal/cmd/genshippedskills
 run_check "Build (Go)" go build ./cmd/server
 
 # ─── 4. Frontend typecheck ───

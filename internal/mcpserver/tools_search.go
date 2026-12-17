@@ -4,22 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	userguide "clawbench/docs/user-guide"
-
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// 检索与用量类工具：历史对话（RAG）、项目、知识库、用量统计、用户手册。
+// 检索与用量类工具：历史对话（RAG）、项目、知识库、用量统计。
 //
 // 全部只读。工具的目标是「一个工具一次答完」：后端返回的原始 JSON 字段多、
 // 含内部 id 与时间戳，这里统一裁剪成模型真正需要的那几列再交出去，
@@ -91,12 +86,6 @@ func toolsSearch(srv *mcp.Server, gw *Gateway) {
 		Description: "Query token and cost usage over a time range. Defaults to the current project; project=\"all\" " +
 			"aggregates every project. Answers questions like \"which project cost the most last week\".",
 	}, env.queryUsage)
-
-	addTool(srv, &mcp.Tool{
-		Name: "read_user_guide",
-		Description: "Read the ClawBench user manual. Without topic it lists chapters; with topic it returns matching " +
-			"chapters and headings to read next. Use when the user asks how to use a ClawBench feature.",
-	}, readUserGuide)
 }
 
 // ── 通用小工具 ────────────────────────────────────────────────────────────────
@@ -818,158 +807,6 @@ func splitDims(raw string) ([]string, error) {
 		seen[d] = true
 	}
 	return out, nil
-}
-
-// ── 用户手册 ─────────────────────────────────────────────────────────────────
-
-type readUserGuideArgs struct {
-	Topic string `json:"topic,omitempty" jsonschema:"chapter name or feature (e.g. knowledge base, git); omit to list all"`
-}
-
-type guideChapter struct {
-	File     string   `json:"file"`
-	Title    string   `json:"title"`
-	Headings []string `json:"headings,omitempty"`
-}
-
-type readUserGuideResult struct {
-	Dir      string         `json:"dir,omitempty"`
-	Count    int            `json:"count"`
-	Chapters []guideChapter `json:"chapters"`
-	Note     string         `json:"note,omitempty"`
-}
-
-// readUserGuide 直接读本地手册，不走 Gateway。
-//
-// 目录来自 userguide.Dir()（主进程启动时解压）。不把整本手册倒给模型：
-// 无 topic 时只列章节，有 topic 时只回命中章节的文件路径与小标题，模型再
-// 自己 read 具体文件——一次读完整本会挤爆上下文。
-func readUserGuide(_ context.Context, _ *mcp.CallToolRequest, in readUserGuideArgs) (*mcp.CallToolResult, any, error) {
-	dir := userguide.Dir()
-	if dir == "" {
-		return nil, nil, errors.New("the user guide is not available: the ClawBench main process has not extracted it yet")
-	}
-
-	chapters, err := loadGuideChapters(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	topic := strings.TrimSpace(in.Topic)
-	out := readUserGuideResult{Dir: dir}
-	if topic != "" {
-		chapters = filterChapters(chapters, topic)
-		if len(chapters) == 0 {
-			out.Note = fmt.Sprintf("no chapter matched %q; call again without topic to list every chapter", topic)
-			res, resErr := textResult(out)
-			return res, nil, resErr
-		}
-	}
-	out.Chapters = chapters
-	out.Count = len(chapters)
-	if topic == "" {
-		out.Note = "call again with topic=<chapter> to see its sections, then read the file itself"
-	}
-	res, err := textResult(out)
-	return res, nil, err
-}
-
-// loadGuideChapters 读出手册目录下全部 .md 的标题与小标题。
-func loadGuideChapters(dir string) ([]guideChapter, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("user guide directory %s no longer exists", dir)
-		}
-		return nil, fmt.Errorf("cannot read the user guide directory: %w", err)
-	}
-	var chapters []guideChapter
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		full := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(full)
-		if err != nil {
-			return nil, fmt.Errorf("cannot read %s: %w", e.Name(), err)
-		}
-		chapters = append(chapters, guideChapter{
-			File:     full,
-			Title:    guideTitle(data, e.Name()),
-			Headings: guideHeadings(data),
-		})
-	}
-	// README 置顶（它是目录页），其余按文件名排序，结果稳定可复现。
-	sort.SliceStable(chapters, func(i, j int) bool {
-		ri, rj := filepath.Base(chapters[i].File), filepath.Base(chapters[j].File)
-		if (ri == "README.md") != (rj == "README.md") {
-			return ri == "README.md"
-		}
-		return chapters[i].File < chapters[j].File
-	})
-	return chapters, nil
-}
-
-// guideTitle 取第一个一级标题作章节名；没有就用文件名。
-func guideTitle(data []byte, name string) string {
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "# ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "# "))
-		}
-	}
-	return strings.TrimSuffix(name, ".md")
-}
-
-// guideHeadings 收集二、三级标题，最多 12 条。
-//
-// 只给模型看结构，不让它先把全文读进来；代码块里的 # 注释不算标题。
-func guideHeadings(data []byte) []string {
-	var out []string
-	inFence := false
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "## ") || strings.HasPrefix(trimmed, "### ") {
-			out = append(out, strings.TrimSpace(strings.TrimLeft(trimmed, "#")))
-			if len(out) >= 12 {
-				break
-			}
-		}
-	}
-	return out
-}
-
-// filterChapters 按主题筛选：文件名、标题或任一小标题含该词即命中。
-// 不区分大小写；中文没有词边界，按子串匹配。
-func filterChapters(chapters []guideChapter, topic string) []guideChapter {
-	needle := strings.ToLower(topic)
-	var out []guideChapter
-	for _, c := range chapters {
-		if chapterMatches(c, needle) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func chapterMatches(c guideChapter, needle string) bool {
-	if strings.Contains(strings.ToLower(strings.TrimSuffix(filepath.Base(c.File), ".md")), needle) ||
-		strings.Contains(strings.ToLower(c.Title), needle) {
-		return true
-	}
-	for _, h := range c.Headings {
-		if strings.Contains(strings.ToLower(h), needle) {
-			return true
-		}
-	}
-	return false
 }
 
 // clampLimit 把可选的条数参数收进 [defaultN, maxN]。
