@@ -22,6 +22,7 @@ import { app, session, shell, type Session, type WebContents } from 'electron'
 import {
   BROWSER_PARTITION,
   applyForcedGuestPreferences,
+  isAllowedBrowserSrc,
   isAllowedBrowserUrl,
   isGuestPermissionAllowed,
 } from './browserPolicy'
@@ -66,13 +67,24 @@ export function installBrowserPartitionRules(): void {
     callback({})
   })
 
-  // `window.open` inside the tab: no new window (the shell has none to give),
-  // and a link that asked for one is opened in the system browser instead —
-  // the same rule the main window applies to external links.
+  // `window.open` / a target="_blank" link inside the tab: open it as a NEW tab
+  // of the same browser panel. Handing it to the system browser took the page
+  // out of the tab the user is watching — and out of the AI's reach. The host
+  // renderer owns the tabs, so the request goes back to it over the same nav
+  // channel the port-mapping "open in browser" uses; only when there is no host
+  // to ask (a window that somehow has none) does it fall back to the system
+  // browser, which is what every link did before.
   app.on('web-contents-created', (_event, contents: WebContents) => {
     if (contents.session !== ses) return
     contents.setWindowOpenHandler(({ url }) => {
-      if (isAllowedBrowserUrl(url)) void shell.openExternal(url)
+      if (isAllowedBrowserUrl(url)) {
+        const host = contents.hostWebContents
+        if (host && !host.isDestroyed()) {
+          host.send('clawbench-open-browser-tab', { url, newTab: true })
+        } else {
+          void shell.openExternal(url)
+        }
+      }
       return { action: 'deny' }
     })
   })
@@ -90,10 +102,11 @@ export function installBrowserPartitionRules(): void {
  */
 export function attachWebviewGuard(contents: WebContents): void {
   contents.on('will-attach-webview', (event, webPreferences, params) => {
-    // A webview may only load http/https. An app that tries to point one at a
-    // file: URL is refused outright rather than silently rewritten.
+    // A webview may only load http/https (or the empty `about:blank` a fresh
+    // tab starts on). An app that tries to point one at a file: URL is refused
+    // outright rather than silently rewritten.
     const src = typeof params.src === 'string' ? params.src : ''
-    if (src && !isAllowedBrowserUrl(src)) {
+    if (src && !isAllowedBrowserSrc(src)) {
       record('W', TAG, `refused webview attach for ${src}`)
       event.preventDefault()
       return

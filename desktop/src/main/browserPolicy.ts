@@ -38,6 +38,21 @@ export function isAllowedBrowserUrl(targetUrl: string): boolean {
 }
 
 /**
+ * Whether a `<webview>` may be ATTACHED with this `src`.
+ *
+ * `about:blank` is allowed on top of http/https: a fresh tab has no page yet,
+ * so that is what its tag is created with. Refusing it left every new tab
+ * unattached, and `loadURL` on an unattached webview rejects ("the WebView
+ * must be attached to the DOM and the dom-ready event emitted") — typing an
+ * address in a brand-new tab appeared to do nothing at all. It is a local
+ * empty document, so nothing is fetched and no file is read.
+ */
+export function isAllowedBrowserSrc(src: string): boolean {
+  if (src === 'about:blank') return true
+  return isAllowedBrowserUrl(src)
+}
+
+/**
  * The `webPreferences` a guest page is forced into, whatever the `<webview>` tag
  * (or the script that created it) asked for.
  *

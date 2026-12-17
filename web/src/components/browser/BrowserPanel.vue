@@ -1,109 +1,116 @@
 <template>
-  <div class="browser-panel" :class="{ 'browser-panel--active': active }">
-    <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / AI 状态灯 / 暂停 / 菜单 -->
-    <ActionBar class="list-header browser-toolbar" mode="menu" size="header" v-tip>
-      <div class="browser-heading">
-        <Globe :size="14" class="panel-header-icon" aria-hidden="true" />
-        <span>{{ t('nav.browser') }}</span>
+  <div class="browser-panel">
+    <!-- 顶部：标签条 + 工具条，跟普通浏览器一样「标签在上面、地址栏跟着当前标签」 -->
+    <div class="browser-chrome">
+      <!-- 标签条恒显示：关掉只剩一个标签时条一消失，看起来就像「两个标签都
+           没了」。空白标签的标题用「新标签页」，不能跟加号按钮的提示语同词，
+           否则点一次加号会看到两个一模一样的「新建标签」。 -->
+      <div class="browser-tabs" role="tablist">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          class="browser-tab"
+          :class="{ 'browser-tab--active': tab.id === activeTabId }"
+          :aria-selected="tab.id === activeTabId"
+          :title="tab.url || t('browser.blankTabTitle')"
+          :data-tab-id="tab.id"
+          @click="selectTab(tab.id)"
+        >
+          <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
+          <span
+            v-if="tabs.length > 1"
+            class="browser-tab-close"
+            role="button"
+            :aria-label="t('browser.closeTab')"
+            data-action="close-tab"
+            @click.stop="closeTab(tab.id)"
+          >×</span>
+        </button>
+        <button
+          class="browser-tab-add"
+          type="button"
+          :title="t('browser.newTab')"
+          :aria-label="t('browser.newTab')"
+          data-action="new-tab"
+          @click="newTab()"
+        >
+          <Plus :size="14" />
+        </button>
       </div>
-      <button
-        class="header-btn"
-        :disabled="!canGoBack"
-        :title="t('browser.back')"
-        data-action="back"
-        @click="goBack"
-      >
-        <ArrowLeft :size="14" />
-      </button>
-      <button
-        class="header-btn"
-        :disabled="!canGoForward"
-        :title="t('browser.forward')"
-        data-action="forward"
-        @click="goForward"
-      >
-        <ArrowRight :size="14" />
-      </button>
-      <button class="header-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
-        <RotateCw :size="14" />
-      </button>
-      <!-- 「+」放在工具条上，不在标签条里：只有一个标签时标签条不显示，放那儿
-           就永远点不到第二个标签了。 -->
-      <button
-        class="header-btn"
-        :title="t('browser.newTab')"
-        :aria-label="t('browser.newTab')"
-        data-action="new-tab"
-        @click="newTab"
-      >
-        <Plus :size="14" />
-      </button>
-    </ActionBar>
 
-    <!-- 地址栏 + AI 状态灯 -->
-    <div class="browser-bar">
-      <input
-        v-model="address"
-        class="browser-address"
-        type="text"
-        spellcheck="false"
-        :placeholder="t('browser.addressPlaceholder')"
-        data-role="browser-address"
-        @keydown.enter="navigateFromAddress"
-      />
-      <span
-        class="browser-ai-state"
-        :class="{ 'browser-ai-state--busy': busy, 'browser-ai-state--paused': paused }"
-        :title="aiStateTitle"
-        data-role="browser-ai-state"
-      >
-        <Loader2 v-if="busy" :size="12" class="browser-ai-spinner" />
-        <span>{{ aiStateLabel }}</span>
-      </span>
-      <button
-        class="header-btn"
-        :title="paused ? t('browser.resume') : t('browser.pause')"
-        data-action="toggle-ai"
-        @click="togglePaused"
-      >
-        <Play v-if="paused" :size="14" />
-        <Pause v-else :size="14" />
-      </button>
+      <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / 暂停 -->
+      <div class="browser-toolbar">
+        <button
+          class="browser-tool-btn"
+          :disabled="!canGoBack"
+          :title="t('browser.back')"
+          data-action="back"
+          @click="goBack"
+        >
+          <ArrowLeft :size="14" />
+        </button>
+        <button
+          class="browser-tool-btn"
+          :disabled="!canGoForward"
+          :title="t('browser.forward')"
+          data-action="forward"
+          @click="goForward"
+        >
+          <ArrowRight :size="14" />
+        </button>
+        <button class="browser-tool-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
+          <RotateCw :size="14" />
+        </button>
+        <input
+          v-model="address"
+          class="browser-address"
+          type="text"
+          spellcheck="false"
+          :placeholder="t('browser.addressPlaceholder')"
+          data-role="browser-address"
+          @keydown.enter="navigateFromAddress"
+        />
+        <!-- AI 只在真的在操作时才露面；平时不显示，更不常驻「AI 待命」。
+             暂停是用户自己按的，那时必须有个地方说明「已暂停」，不然恢复
+             按钮就没有对应的状态。 -->
+        <span
+          v-if="busy || paused"
+          class="browser-ai-state"
+          :class="{ 'browser-ai-state--busy': busy, 'browser-ai-state--paused': paused }"
+          :title="aiStateTitle"
+          data-role="browser-ai-state"
+        >
+          <Loader2 v-if="busy" :size="12" class="browser-ai-spinner" />
+          <span>{{ aiStateLabel }}</span>
+        </span>
+        <button
+          class="browser-tool-btn"
+          :class="{ 'is-on': paused }"
+          :title="paused ? t('browser.resume') : t('browser.pause')"
+          data-action="toggle-ai"
+          @click="togglePaused"
+        >
+          <Play v-if="paused" :size="14" />
+          <Pause v-else :size="14" />
+        </button>
+      </div>
     </div>
 
-    <!-- 提示条：认领失败 / 被接管 / 只支持 http(s) -->
+    <!-- 提示条：认领失败 / 被接管 / 地址栏输入不合法 -->
     <div v-if="lastError" class="browser-error" role="status">
       {{ lastError }}
     </div>
 
-    <!-- 多标签：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面状态）。
-         共用同一个存储分区，所以标签之间共享登录态——就是一个普通浏览器的行为。 -->
-    <div v-if="tabs.length > 1" class="browser-tabs" role="tablist">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        type="button"
-        role="tab"
-        class="browser-tab"
-        :class="{ 'browser-tab--active': tab.id === activeTabId }"
-        :aria-selected="tab.id === activeTabId"
-        :title="tab.url || t('browser.newTab')"
-        :data-tab-id="tab.id"
-        @click="selectTab(tab.id)"
-      >
-        <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.newTab') }}</span>
-        <span
-          v-if="tabs.length > 1"
-          class="browser-tab-close"
-          role="button"
-          :aria-label="t('browser.closeTab')"
-          data-action="close-tab"
-          @click.stop="closeTab(tab.id)"
-        >×</span>
-      </button>
-    </div>
+    <!-- 网页本身：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面
+         状态）。共用同一个存储分区，所以标签之间共享登录态。
 
-    <!-- 网页本身：Electron 的 <webview>，跟别的插件面板一样是页签里的一块内容 -->
+         `allowpopups`：没有它，网页里 `target="_blank"` 的链接和 window.open
+         连请求都到不了主进程（实测：不开时 setWindowOpenHandler 根本不触发，
+         新窗口请求被 Electron 直接吞掉）。它不代表会弹窗——主进程的
+         setWindowOpenHandler 一律 deny，只是把网址转回这个页签新开一个标签
+         （见 desktop/src/main/browser.ts）。 -->
     <div class="browser-view-host">
       <webview
         v-for="tab in tabs"
@@ -111,11 +118,31 @@
         :ref="(el: unknown) => setWebviewRef(tab.id, el)"
         v-show="tab.id === activeTabId"
         class="browser-view"
+        :class="{ 'browser-view--hidden': !tabHasPage(tab) }"
         :partition="BROWSER_PARTITION"
         :src="tab.src"
+        allowpopups
         data-role="browser-webview"
         :data-tab-id="tab.id"
       ></webview>
+
+      <!-- 空状态：当前标签还没打开任何网页时，页面上居中放一块跟其他页签一样
+           的空状态，而不是一片没有解释的空白。盖在 <webview> 上面：它是个
+           透明叠层，页面一加载就撤掉（`tabHasPage`）。 -->
+      <EmptyState
+        v-if="showEmptyState"
+        class="browser-empty"
+        :icon="Globe"
+        :title="t('browser.empty.title')"
+        :desc="t('browser.empty.desc')"
+      />
+
+      <!-- 加载失败：页面上给一句话，而不是让用户对着空白页猜。 -->
+      <div v-if="activeTabError" class="browser-load-error" role="alert" data-role="browser-load-error">
+        <Globe :size="28" class="browser-load-error-icon" />
+        <span class="browser-load-error-title">{{ activeTabError }}</span>
+        <span class="browser-load-error-url">{{ activeTab()?.url }}</span>
+      </div>
     </div>
   </div>
 </template>
@@ -124,7 +151,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, ArrowRight, Globe, Loader2, Pause, Play, Plus, RotateCw } from 'lucide-vue-next'
-import ActionBar from '@/components/common/ActionBar.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import {
   claimBrowser,
@@ -137,11 +164,12 @@ import {
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
-import { browserOpenSignal, takeBrowserUrl } from '@/composables/useBrowserOpen'
+import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
+import { browserErrorReason, normalizeAddressInput } from '@/utils/browserAddress'
 import { appLog } from '@/utils/appLog'
 
 /**
- * 浏览器页签：工具条 + 一个 `<webview>`。
+ * 浏览器页签：标签条 + 工具条 + 每个标签一个 `<webview>`。
  *
  * `<webview>` 是 Electron 提供的页面元素（长得像 iframe，但里面是一整页
  * 独立网页、独立存储分区）。它要主窗口打开 `webviewTag` 开关才能用，所以
@@ -164,14 +192,17 @@ const TAG = 'BrowserPanel'
 /**
  * 多标签：每个标签一个 <webview>，共用同一个存储分区。
  *
- * 标签的 `src` 只写一次（创建时），之后由用户或 AI 导航改写——不给它绑
- * 一个会随每次输入变化的值，否则地址栏里敲一个字就会触发一次导航。
+ * 标签的 `src` 只写一次（创建时是 about:blank，之后由用户或 AI 导航改写）
+ * ——不给它绑一个会随每次输入变化的值，否则地址栏里敲一个字就会触发一次
+ * 导航。
  */
 interface BrowserTab {
   id: string
   src: string
   url: string
   title: string
+  /** 加载失败的原因（空串 = 没失败）。失败时页面上给一块提示而不是空白。 */
+  error: string
 }
 
 const MAX_TABS = 8
@@ -195,6 +226,20 @@ function activeWebview(): WebviewElement | null {
   return webviews.get(activeTabId.value) ?? null
 }
 
+/** 这个标签是不是已经打开过网页（有真实网址，不是空白页）。 */
+function tabHasPage(tab: BrowserTab): boolean {
+  return !!tab.url && tab.url !== 'about:blank'
+}
+
+/** 当前标签还是空白：这时盖一块空状态。 */
+const showEmptyState = computed(() => {
+  const tab = activeTab()
+  return !!tab && !tabHasPage(tab)
+})
+
+/** 当前标签的加载失败文案（空串 = 没失败）。 */
+const activeTabError = computed(() => activeTab()?.error ?? '')
+
 /** `<webview>` 的 ref 回调：按标签 id 记下来，并绑定它的事件。 */
 function setWebviewRef(tabId: string, el: unknown): void {
   const view = (el as WebviewElement | null) ?? null
@@ -209,12 +254,12 @@ function setWebviewRef(tabId: string, el: unknown): void {
 }
 
 /** 新建一个空白标签并切过去。 */
-function newTab(): void {
+function newTab(url = ''): void {
   if (tabs.value.length >= MAX_TABS) {
     appLog.w(TAG, `tab limit reached (${MAX_TABS}), ignoring newTab`)
     return
   }
-  const tab: BrowserTab = { id: nextTabId(), src: 'about:blank', url: '', title: '' }
+  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '' }
   tabs.value.push(tab)
   selectTab(tab.id)
 }
@@ -223,8 +268,8 @@ function newTab(): void {
 function closeTab(tabId: string): void {
   const idx = tabs.value.findIndex((t) => t.id === tabId)
   if (idx === -1) return
+  detachTabWebview(tabId)
   tabs.value.splice(idx, 1)
-  webviews.delete(tabId)
   if (tabs.value.length === 0) {
     newTab()
     return
@@ -239,33 +284,53 @@ function closeTab(tabId: string): void {
 function selectTab(tabId: string): void {
   activeTabId.value = tabId
   const tab = tabs.value.find((t) => t.id === tabId)
-  address.value = tab?.url || tab?.src || ''
+  address.value = tab?.url || ''
   const view = webviews.get(tabId) ?? null
   registerWebview(view)
   canGoBack.value = !!view?.canGoBack?.()
   canGoForward.value = !!view?.canGoForward?.()
 }
 
-/** 给一个标签的 <webview> 绑导航事件（地址栏 / 前进后退 / 标题）。 */
+/** 给一个标签的 <webview> 绑导航事件（地址栏 / 前进后退 / 标题 / 失败）。 */
 function bindTabWebview(tabId: string, el: WebviewElement): void {
+  const tab = tabs.value.find((t) => t.id === tabId)
+  if (!tab) return
   const update = (url?: string) => {
-    const tab = tabs.value.find((t) => t.id === tabId)
-    if (!tab) return
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
     const resolved = url || el.getURL?.() || ''
-    if (resolved && resolved !== 'about:blank') tab.url = resolved
-    tab.title = el.getTitle?.() || tab.title
+    if (resolved && resolved !== 'about:blank') current.url = resolved
+    current.title = el.getTitle?.() || current.title
     if (tabId === activeTabId.value) {
       if (resolved && resolved !== 'about:blank') address.value = resolved
       canGoBack.value = !!el.canGoBack?.()
       canGoForward.value = !!el.canGoForward?.()
     }
   }
-  const onNavigate = (ev: Event) => update((ev as unknown as { url?: string }).url)
+  const onNavigate = (ev: Event) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (current) current.error = ''
+    update((ev as unknown as { url?: string }).url)
+  }
   const onTitle = () => update()
+  const onStart = () => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (current) current.error = ''
+  }
+  const onFail = (ev: Event) => {
+    const e = ev as unknown as { errorCode?: number; isMainFrame?: boolean }
+    // 子框架（广告、嵌入的播放器）失败不算这一页打不开，忽略。
+    if (e.isMainFrame === false) return
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    current.error = t(`browser.loadError.${browserErrorReason(e.errorCode ?? 0)}`)
+  }
   const events: Array<[string, (ev: Event) => void]> = [
     ['did-navigate', onNavigate],
     ['did-navigate-in-page', onNavigate],
     ['page-title-updated', onTitle],
+    ['did-start-loading', onStart],
+    ['did-fail-load', onFail],
   ]
   for (const [type, fn] of events) {
     el.addEventListener(type, fn)
@@ -273,26 +338,55 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
   }
 }
 
+/** 摘掉一个标签的 <webview> 上挂的监听（关标签时调，否则监听留在已删元素上）。 */
+function detachTabWebview(tabId: string): void {
+  for (const [key, fn] of tabListeners) {
+    const [id, type] = key.split(':')
+    if (id !== tabId) continue
+    webviews.get(tabId)?.removeEventListener(type, fn)
+    tabListeners.delete(key)
+  }
+  webviews.delete(tabId)
+}
+
 /** tabId:event → listener，卸载时按这个表逐个摘掉。 */
 const tabListeners = new Map<string, (ev: Event) => void>()
 
-/** 状态灯上的一句话：正在操作 / 已暂停 / 待命。 */
+/** 状态灯上的一句话：只在「正在操作」或「已暂停」时才有内容。 */
 const aiStateLabel = computed(() => {
-  if (paused.value) return t('browser.aiPaused')
   if (busy.value) return t('browser.aiWorking')
-  return t('browser.aiIdle')
+  if (paused.value) return t('browser.aiPaused')
+  return ''
 })
 
 const aiStateTitle = computed(() => aiStateLabel.value)
 
+/**
+ * 地址栏回车。
+ *
+ * 这里做的三件事都不能省：把输入补成网址（`天气` → 搜索，`localhost:3000`
+ * → http://localhost:3000）；导航失败要看得见——`loadURL` 会抛错，吞掉它
+ * 就变成「回车毫无反应」；成功时地址栏写成规范化后的网址。
+ */
 function navigateFromAddress(): void {
-  const raw = address.value.trim()
-  if (!raw) return
-  const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+  const url = normalizeAddressInput(address.value)
+  if (!url) return
+  address.value = url
   const tab = activeTab()
-  if (tab) tab.src = url
+  if (tab) {
+    tab.src = url
+    tab.url = url
+    tab.title = ''
+    tab.error = ''
+  }
   const view = activeWebview()
-  if (view && typeof view.loadURL === 'function') void view.loadURL(url)
+  if (view && typeof view.loadURL === 'function') {
+    view.loadURL(url).catch((err: unknown) => {
+      const tabNow = activeTab()
+      if (tabNow) tabNow.error = t('browser.loadError.unknown')
+      appLog.w(TAG, 'loadURL failed', err)
+    })
+  }
 }
 
 function goBack(): void {
@@ -323,34 +417,39 @@ onMounted(() => {
 })
 
 /**
- * 取走端口映射停放的网址（「沙箱打开」）。
+ * 取走端口映射停放的网址（「沙箱打开」）或网页里「新窗口打开」的链接。
  *
  * 面板是按需加载的，所以那条请求可能在本组件挂载之前就到了——深链处理器
- * 把它停了起来（useBrowserOpen），这里取走并导航。
+ * 把它停了起来（useBrowserOpen），这里取走并导航。`newTab` 的请求新开一个
+ * 标签，否则复用当前的空白标签（没有空白标签时也新开一个）。
  */
 function openParkedUrl(): void {
-  const url = takeBrowserUrl()
-  if (!url) return
-  const tab = activeTab()
+  const req = takeBrowserRequest()
+  if (!req) return
+  const { url, newTab: wantsNewTab } = req
+  let tab = activeTab()
+  if (wantsNewTab || !tab || tabHasPage(tab)) {
+    const before = tab?.id
+    newTab()
+    tab = activeTab()
+    // 标签上限已满时 newTab() 什么都没做，当前标签也就没换——这时别再往它上面
+    // 硬导航，当作这条请求没被受理。
+    if (tab && tab.id === before) return
+  }
   if (tab) {
-    // 当前标签还是空白（刚打开页签时那个）：直接用它，不再多开一个。
     tab.src = url
     tab.url = url
+    tab.title = ''
+    tab.error = ''
     address.value = url
-  } else {
-    newTab()
-    const created = activeTab()
-    if (created) {
-      created.src = url
-      created.url = url
-      address.value = url
-    }
   }
+  const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
   // `loadURL` only exists on a real Electron <webview>; in a plain browser
   // (and in tests) the element is an unknown tag with no such method. Setting
   // `src` above is what actually navigates in that case.
-  const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
-  if (typeof view?.loadURL === 'function') void view.loadURL(url)
+  if (typeof view?.loadURL === 'function') {
+    view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'open parked url failed', err))
+  }
 }
 
 onBeforeUnmount(() => {
@@ -374,11 +473,12 @@ watch(
   },
 )
 
-// 端口映射的「沙箱打开」：面板可能早就挂载着（切页签只是 v-show），所以
-// 除了挂载时取一次，还要 watch 停放的网址——值一变就去导航。
+// 端口映射的「沙箱打开」与网页里的「新窗口打开」：面板可能早就挂载着（切页签
+// 只是 v-show），所以除了挂载时取一次，还要 watch 停放的请求——值一变就去
+// 导航。
 const { pending: pendingBrowserUrl } = browserOpenSignal()
-watch(pendingBrowserUrl, (url) => {
-  if (url) openParkedUrl()
+watch(pendingBrowserUrl, (req) => {
+  if (req) openParkedUrl()
 })
 </script>
 
@@ -388,64 +488,207 @@ watch(pendingBrowserUrl, (url) => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background: var(--panel-page-bg);
 }
 
-.browser-toolbar {
+.browser-chrome {
   flex-shrink: 0;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
 }
 
-.browser-heading {
+/* ── 标签条 ─────────────────────────────────────────────────────────────
+   恒显示，贴在最上面（跟普通浏览器一致）。标签是扁平的，选中项用底色 +
+   下方一条强调线标记；关闭按钮平时淡、悬停/选中时显现。 */
+.browser-tabs {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.browser-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 1 auto;
   min-width: 0;
-  font-size: var(--font-size-md);
-  font-weight: 600;
+  max-width: calc(160 * var(--dp));
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-2) 0 var(--space-5);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
-.browser-bar {
+@media (hover: hover) {
+  .browser-tab:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+.browser-tab--active,
+.browser-tab--active:hover {
+  background: var(--panel-page-bg);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.browser-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  font-size: calc(14 * var(--dp));
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.browser-tab--active .browser-tab-close,
+.browser-tab:hover .browser-tab-close {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .browser-tab-close:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+/* 「+」跟标签同一行，一直在（标签条恒显示，所以永远点得到）。 */
+.browser-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .browser-tab-add:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+/* ── 工具条（第二行） ───────────────────────────────────────────────────
+   后退 / 前进 / 刷新 与地址栏、暂停同一行。按钮尺寸与共享的 ActionBar
+   header 行一致（28dp 方形），形状/颜色也走同一套 token，只是这行里有一个
+   输入框，ActionBar 管不了它（它只认图标按钮），所以自己排。 */
+.browser-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.browser-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .browser-tool-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.browser-tool-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+
+.browser-tool-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.browser-tool-btn.is-on {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
 }
 
 .browser-address {
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  font-size: var(--font-size-sm);
-  color: var(--text-primary, #111);
-  background: var(--bg-tertiary, #f3f4f6);
-  border: 1px solid var(--border-color, #e5e7eb);
-  border-radius: 6px;
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
   outline: none;
+  transition: border-color var(--duration-slow) ease, background var(--duration-slow) ease;
 }
 
 .browser-address:focus {
-  border-color: var(--accent-color, #3b82f6);
+  background: var(--bg-primary);
+  border-color: var(--accent-color);
+}
+
+.browser-address::placeholder {
+  color: var(--text-muted);
 }
 
 .browser-ai-state {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   flex-shrink: 0;
+  padding: 0 var(--space-2);
   font-size: var(--font-size-xs);
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .browser-ai-state--busy {
-  color: var(--accent-color, #3b82f6);
+  color: var(--accent-color);
 }
 
 .browser-ai-state--paused {
-  color: var(--warning-color, #d97706);
+  color: var(--color-yellow);
 }
 
 .browser-ai-spinner {
@@ -463,98 +706,75 @@ watch(pendingBrowserUrl, (url) => {
 
 .browser-error {
   flex-shrink: 0;
-  padding: 6px 8px;
+  padding: var(--space-3) var(--space-5);
   font-size: var(--font-size-xs);
-  color: var(--danger-color, #dc2626);
-  background: var(--bg-tertiary, #fef2f2);
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 8%, transparent);
+  border-bottom: 1px solid var(--border-color);
 }
 
-.browser-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  padding: 4px 8px 0;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
-}
-
-.browser-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  max-width: 180px;
-  height: 26px;
-  padding: 0 6px 0 10px;
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary, #6b7280);
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  cursor: pointer;
-}
-
-.browser-tab--active {
-  color: var(--text-primary, #111);
-  background: var(--bg-secondary, #fff);
-  border-color: var(--border-color, #e5e7eb);
-}
-
-.browser-tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browser-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  font-size: 14px;
-  line-height: 1;
-  color: var(--text-secondary, #6b7280);
-}
-
-.browser-tab-close:hover {
-  background: var(--bg-tertiary, #f3f4f6);
-  color: var(--text-primary, #111);
-}
-
-.browser-tab-add {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary, #6b7280);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.browser-tab-add:hover {
-  background: var(--bg-tertiary, #f3f4f6);
-  color: var(--text-primary, #111);
-}
-
+/* ── 网页区 ─────────────────────────────────────────────────────────── */
 .browser-view-host {
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
+  display: flex;
 }
 
 .browser-view {
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
   border: 0;
   display: flex;
+}
+
+/* 空白标签的 <webview> 先藏起来：它里面是 about:blank 的白页，会把空状态
+   底下的背景盖成一片白。`v-show` 控制的是标签切换（标签 id），这个类控制的
+   是「这个标签还没打开网页」，两件事。 */
+.browser-view--hidden {
+  visibility: hidden;
+}
+
+/* 空状态盖在网页区上（它是透明叠层，不拦点击——空白标签也没有可点的）。
+   EmptyState 自带 `flex: 1` 与居中，这里只负责定位。 */
+.browser-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 加载失败：盖在网页区上（失败时页面是 Chromium 的错误页/上一页残影，不该
+   让用户对着它猜）。 */
+.browser-load-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-8);
+  text-align: center;
+  background: var(--panel-page-bg);
+  color: var(--text-muted);
+}
+
+.browser-load-error-icon {
+  color: var(--text-muted);
+}
+
+.browser-load-error-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.browser-load-error-url {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
 }
 </style>

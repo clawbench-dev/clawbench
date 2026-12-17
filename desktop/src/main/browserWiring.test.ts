@@ -59,7 +59,10 @@ describe('the webview guard', () => {
 
   it('refuses a webview pointed at a non-http(s) URL', () => {
     const src = readRepoFile(BROWSER)
-    expect(src).toContain('isAllowedBrowserUrl(src)')
+    // `about:blank` is the one exception: a fresh tab has no page yet, so that
+    // is what its tag is created with. The guard therefore calls the src
+    // predicate, which allows it on top of http/https.
+    expect(src).toContain('isAllowedBrowserSrc(src)')
     expect(src).toContain('event.preventDefault()')
   })
 })

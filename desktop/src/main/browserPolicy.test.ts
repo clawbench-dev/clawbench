@@ -5,6 +5,7 @@ import {
   SCREENSHOT_MAX_WIDTH,
   applyForcedGuestPreferences,
   forcedGuestPreferences,
+  isAllowedBrowserSrc,
   isAllowedBrowserUrl,
   isGuestPermissionAllowed,
   screenshotScale,
@@ -29,6 +30,27 @@ describe('isAllowedBrowserUrl', () => {
   it('refuses an unparseable URL rather than guessing', () => {
     expect(isAllowedBrowserUrl('')).toBe(false)
     expect(isAllowedBrowserUrl('not a url')).toBe(false)
+  })
+})
+
+describe('isAllowedBrowserSrc', () => {
+  // A fresh tab has no page yet, so its <webview> is created with about:blank.
+  // Refusing that left the tag UNATTACHED, and loadURL on an unattached webview
+  // rejects — typing an address in a new tab did nothing at all.
+  it('allows the empty page a fresh tab starts on', () => {
+    expect(isAllowedBrowserSrc('about:blank')).toBe(true)
+  })
+
+  it('still allows http and https', () => {
+    expect(isAllowedBrowserSrc('https://example.com/')).toBe(true)
+    expect(isAllowedBrowserSrc('http://localhost:3000/')).toBe(true)
+  })
+
+  it('refuses every other scheme, including other about: URLs', () => {
+    expect(isAllowedBrowserSrc('about:srcdoc')).toBe(false)
+    expect(isAllowedBrowserSrc('file:///etc/passwd')).toBe(false)
+    expect(isAllowedBrowserSrc('javascript:alert(1)')).toBe(false)
+    expect(isAllowedBrowserSrc('data:text/html,hi')).toBe(false)
   })
 })
 

@@ -48,7 +48,9 @@ flowchart TD
 
 ### 功能清单
 
-- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：工具条（后退 / 前进 / 刷新 / 地址栏）+ AI 状态灯 + 暂停按钮 + 一个 `<webview>`。`<webview>` 是 Electron 提供的页面元素，要主窗口打开 `webviewTag` 开关才能用，所以页签**只在桌面客户端出现**（`available()` 判 `isDesktopApp()`）。
+- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏 / 暂停），下面是网页区（每个标签一个 `<webview>`）。AI 状态只在真的在操作（或用户按了暂停）时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。`<webview>` 是 Electron 提供的页面元素，要主窗口打开 `webviewTag` 开关才能用，所以页签**只在桌面客户端出现**（`available()` 判 `isDesktopApp()`）。
+- **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
+- **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
 - **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。
 - **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
@@ -63,12 +65,14 @@ flowchart TD
 - **超时文案必须写「可能已经执行了」**：一次点击超时多半是页面没停下来而不是没点出去；写成「超时，没执行」会让模型放心重试，同一处被点两遍。
 - **失败一律 409 而不是 403**：403 会被模型读成「我没权限」于是不再尝试，用户也看不到该做的那一步（去开页签）。
 - **`<webview>` 开关的连带风险**：开关一开，页面里任何脚本都能造 `<webview>`——托管应用页面与主界面同页执行，写几行代码就能拿到它。主进程拦不住（`will-attach-webview` 分不出是谁创建的）。兜底是**强制改写每个 webview 的 webPreferences**（关 node、开隔离与沙箱、剥 preload）+ **按分区装规则**（权限全拒、只允许 http/https、下载拦截），不是堵住。见 `desktop/src/main/browser.ts`。
-- **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 Cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
+- **`about:blank` 必须放行**：新标签的 `<webview>` 创建时 src 就是 `about:blank`。白名单只认 http/https 会把这次挂载直接拒掉（`will-attach-webview` 里 `preventDefault()`），容器没挂上之后 `loadURL` 一律抛错——「地址栏回车没反应」「新标签永远是空白」都是这个原因。`isAllowedBrowserSrc` 在 http/https 之外放行 `about:blank`（它是个本地空文档，不取网络也不读文件），其余 `about:` 仍然拒。
+- **`target="_blank"` 开新标签而不是丢给系统浏览器**：主进程的 `setWindowOpenHandler` 一律 `deny` 弹窗，但把网址经 `clawbench-open-browser-tab`（带 `newTab: true`）转回渲染层，由面板新开一个标签。`<webview>` 必须带 `allowpopups`——不开时新窗口请求连主进程都到不了（实测 `setWindowOpenHandler` 根本不触发）。它不代表会弹窗：处理器永远 deny。
+- **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
 - **不需要新增桌面桥成员**：`<webview>` 的接口全在渲染层，主进程只改配置——不碰协议号那条发布守卫。
 
 ### 二期（已实现）
 
 - **端口映射接进来**：端口映射面板的「沙箱打开」不再开一个裸窗口，而是让浏览器页签打开那个地址（`clawbench-open-browser-tab` 深链 → 面板导航）。深链先「停放」网址（`useBrowserOpen`），所以页签还没挂载也能用；面板已挂载时靠 watch 接住。桌面端原来那个 `openSandboxWindow` 已删。
-- **多标签**：每个标签一个 `<webview>`（`v-show` 保留，切标签不丢页面状态），共用同一个存储分区（标签之间共享登录态，就是一个普通浏览器的行为）。「+」在工具条上而不是标签条里——只有一个标签时标签条不显示，放那儿就永远点不到第二个标签。上限 8 个标签，关掉最后一个会留一个空白标签。
+- **多标签**：每个标签一个 `<webview>`（`v-show` 保留，切标签不丢页面状态），共用同一个存储分区（标签之间共享登录态，就是一个普通浏览器的行为）。**标签条恒显示、贴在最上面**（跟普通浏览器一致），「+」在标签条上——早先标签条在只有一个标签时隐藏，关掉两个里的一个会让条整条消失，看起来像「两个都关了」；空白标签的标题用「新标签页」而不是跟加号提示语同词的「新建标签」（同词时点一次加号会看到两个一模一样的条目，像开重了）。上限 8 个标签，关掉最后一个会留一个空白标签。
 - **操作可见**：`browser_click` / `browser_type` 在动作前先在目标元素上闪一个高亮框（`highlightScript`，`position: fixed` 的空心框，1.2 秒后自己摘掉，**不改元素自身样式**——改 outline 会被站点样式覆盖，动画结束后还会残留）。
 - **页面错误回传**：页面里装一个错误收集器（`error` + `unhandledrejection`，只留最近 10 条、每条 300 字），每次取快照时顺手读走并附在快照末尾（`page_errors:`）。没有它，页面报错时快照与上一张一模一样，模型只会反复重试同一个动作。收集器用 `window.__clawbenchErrors` 做幂等标记，只装一次。

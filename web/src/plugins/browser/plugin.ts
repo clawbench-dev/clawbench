@@ -45,7 +45,7 @@ export default {
        * 页签被隐藏/关掉时不动——那说明用户自己把它关了。
        */
       handler: (raw, ctx) => {
-        const detail = raw as { url?: string } | undefined
+        const detail = raw as { url?: string; newTab?: boolean } | undefined
         if (!detail?.url) {
           appLog.w(TAG, 'clawbench-open-browser-tab: no url in detail, ignoring')
           return
@@ -54,7 +54,7 @@ export default {
           appLog.i(TAG, 'clawbench-open-browser-tab: browser tab is blocked, ignoring')
           return
         }
-        parkBrowserUrl(detail.url)
+        parkBrowserUrl(detail.url, detail.newTab === true)
         ctx.switchTab('browser')
       },
     },

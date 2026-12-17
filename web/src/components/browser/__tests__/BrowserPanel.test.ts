@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { defineComponent, h, nextTick } from 'vue'
+import { nextTick } from 'vue'
 
 /**
- * The browser panel's rendering contract: it renders the toolbar, an address
- * bar, the AI state light, and a `<webview>` with the right partition.
+ * The browser panel's rendering contract: tab strip on top, one toolbar row,
+ * one <webview> per tab carrying the right partition, and the empty state that
+ * stands in for a page that has not been opened yet.
  *
  * The `<webview>` element is not real in jsdom (it is an Electron page element),
  * so the assertions are on the attributes the tag carries — those are what the
@@ -43,22 +44,25 @@ const i18n = createI18n({
         back: 'Back',
         forward: 'Forward',
         reload: 'Reload',
-        addressPlaceholder: 'Enter a URL',
+        addressPlaceholder: 'Enter a URL and press Enter',
         pause: 'Pause AI control',
         resume: 'Resume AI control',
-        aiIdle: 'AI idle',
         aiWorking: 'AI is working',
         aiPaused: 'AI paused',
+        newTab: 'New tab',
+        closeTab: 'Close tab',
+        blankTabTitle: 'New Tab',
+        empty: { title: 'No page open yet', desc: 'Type a URL above.' },
+        loadError: {
+          nameNotResolved: 'the site was not found',
+          offline: 'network down',
+          refused: 'refused',
+          timeout: 'timed out',
+          certificate: 'bad certificate',
+          unknown: 'cannot open',
+        },
       },
     },
-  },
-})
-
-/** ActionBar is a slot wrapper; stub it so the test sees the buttons. */
-const ActionBarStub = defineComponent({
-  name: 'ActionBar',
-  setup(_, { slots }) {
-    return () => h('div', { class: 'action-bar' }, slots.default?.())
   },
 })
 
@@ -72,10 +76,7 @@ const mounted: Array<{ unmount: () => void }> = []
 function mountPanel() {
   const wrapper = mount(BrowserPanel, {
     props: { active: true },
-    global: {
-      plugins: [i18n],
-      stubs: { ActionBar: ActionBarStub },
-    },
+    global: { plugins: [i18n] },
   })
   mounted.push(wrapper)
   return wrapper
@@ -101,14 +102,13 @@ afterEach(() => {
 })
 
 describe('BrowserPanel', () => {
-  it('renders the toolbar, address bar and AI state light', async () => {
+  it('renders the toolbar buttons, address bar and pause control', async () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.find('[data-action="back"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="forward"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="browser-address"]').exists()).toBe(true)
-    expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="toggle-ai"]').exists()).toBe(true)
   })
 
@@ -129,10 +129,12 @@ describe('BrowserPanel', () => {
     expect(apiPost).toHaveBeenCalledWith('/api/browser/release', { client_id: 'dev-1' })
   })
 
-  it('shows the idle state by default', async () => {
+  it('shows no AI state at all while the AI is not doing anything', async () => {
+    // "AI 待命" sat there permanently and read as a status the user had to
+    // explain to themselves. The light only appears while something is happening.
     const wrapper = mountPanel()
     await nextTick()
-    expect(wrapper.find('[data-role="browser-ai-state"]').text()).toContain('AI idle')
+    expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(false)
   })
 
   it('pauses and resumes AI control from the toolbar button', async () => {
@@ -143,8 +145,70 @@ describe('BrowserPanel', () => {
     await nextTick()
     expect(apiPost).toHaveBeenCalledWith('/api/browser/control', { paused: true })
   })
+
+  it('shows the paused state once paused (the resume button needs a caption)', async () => {
+    // Both sources of truth say paused: the mount-time state read and the
+    // control call. Otherwise the slower one wins and the test races.
+    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ owner: 'dev-1', paused: true }) })))
+    apiPost.mockResolvedValue({ owner: 'dev-1', paused: true })
+    const wrapper = mountPanel()
+    await nextTick()
+    await wrapper.find('[data-action="toggle-ai"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-ai-state"]').text()).toContain('AI paused')
+  })
 })
 
+describe('the empty state', () => {
+  it('stands in for a tab that has not opened a page yet', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.find('.empty-state').text()).toContain('No page open yet')
+  })
+
+  it('disappears once the tab has a page', async () => {
+    parkBrowserUrl('http://localhost:3000/')
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+})
+
+describe('the address bar', () => {
+  it('opens the normalised URL on Enter and leaves the empty state', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('https://example.com')
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+  })
+
+  it('searches when the input is not a URL', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('weather tomorrow')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toContain(
+      'bing.com/search?q=weather%20tomorrow',
+    )
+  })
+
+  it('does nothing on Enter with an empty input', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('about:blank')
+  })
+})
 
 describe('a URL parked by the port-mapping panel', () => {
   it('is opened on mount', async () => {
@@ -170,32 +234,33 @@ describe('a URL parked by the port-mapping panel', () => {
   })
 })
 
-
 describe('multiple tabs', () => {
-  it('starts with one tab and no tab strip', async () => {
+  it('starts with one tab and the strip is still there (the "+" lives in it)', async () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.findAll('.browser-view')).toHaveLength(1)
-    // A single tab has nothing to switch between, so the strip stays hidden.
-    expect(wrapper.find('.browser-tabs').exists()).toBe(false)
-  })
-
-  it('the "+" button lives in the toolbar, not the strip', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    // With one tab the strip is hidden — a "+" inside it would be unreachable
-    // and the user could never open a second tab.
-    expect(wrapper.find('.browser-tabs').exists()).toBe(false)
+    // The strip used to hide while only one tab existed, which made closing one
+    // of two tabs look like "both disappeared".
+    expect(wrapper.find('.browser-tabs').exists()).toBe(true)
     expect(wrapper.find('[data-action="new-tab"]').exists()).toBe(true)
   })
 
-  it('adds a tab, shows the strip, and renders one webview per tab', async () => {
+  it('labels a blank tab "New Tab", not the "+" button caption', async () => {
+    // Both read 「新建标签」 before, so one click on "+" showed two identical
+    // "new tab" entries and looked like a double-open.
+    const wrapper = mountPanel()
+    await nextTick()
+    const title = wrapper.find('.browser-tab-title').text()
+    expect(title).toBe('New Tab')
+    expect(title).not.toBe(wrapper.find('[data-action="new-tab"]').attributes('title'))
+  })
+
+  it('adds a tab and renders one webview per tab', async () => {
     const wrapper = mountPanel()
     await nextTick()
     await wrapper.find('[data-action="new-tab"]').trigger('click')
     await nextTick()
     expect(wrapper.findAll('.browser-view')).toHaveLength(2)
-    expect(wrapper.find('.browser-tabs').exists()).toBe(true)
     expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
     for (const v of wrapper.findAll('[data-role="browser-webview"]')) {
       expect(v.attributes('partition')).toBe('persist:clawbench-browser')
@@ -224,6 +289,16 @@ describe('multiple tabs', () => {
     await closeBtn.trigger('click')
     await nextTick()
     expect(wrapper.findAll('.browser-view').length).toBeGreaterThanOrEqual(1)
+    expect(wrapper.find('.browser-tabs').exists()).toBe(true)
+  })
+
+  it('a target="_blank" link opens in a new tab instead of replacing this one', async () => {
+    parkBrowserUrl('http://localhost:3000/', true)
+    const wrapper = mountPanel()
+    await nextTick()
+    // The blank tab it started with stays, and a second one carries the URL.
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
+    expect(wrapper.find('[data-role="browser-webview"].browser-view--hidden').exists()).toBe(true)
   })
 
   it('caps the number of tabs', async () => {

@@ -9,30 +9,38 @@ import { ref } from 'vue'
  *  - 没挂载：网址先停在这里，等面板挂载时取走（和 `useMailOpen` 同一个模式）；
  *  - 已挂载：面板 watch 着这里的值，一变化就导航。
  *
- * 所以这里是个响应式的 `pendingUrl`，面板两种路径都读它，不做「谁取走谁」的
- * 竞争：面板挂载时和值变化时都调 `takeBrowserUrl()`，谁先到谁拿走。
+ * 所以这里是个响应式的 `pending`，面板两种路径都读它，不做「谁取走谁」的
+ * 竞争：面板挂载时和值变化时都调 `takeBrowserRequest()`，谁先到谁拿走。
+ *
+ * `newTab`：网页里点了「在新窗口打开」的链接（`target="_blank"`）。这时要在
+ * 新标签里开，而不是把当前标签顶掉——用户正在看的页面不该消失。
  */
-const pendingUrl = ref<string | null>(null)
-
-/** 停放一条待打开的网址。 */
-export function parkBrowserUrl(url: string): void {
-  if (!url) return
-  pendingUrl.value = url
+export interface BrowserOpenRequest {
+  url: string
+  newTab: boolean
 }
 
-/** 取走停放的网址（只取一次）。 */
-export function takeBrowserUrl(): string | null {
-  const url = pendingUrl.value
-  pendingUrl.value = null
-  return url
+const pending = ref<BrowserOpenRequest | null>(null)
+
+/** 停放一条待打开的网址。 */
+export function parkBrowserUrl(url: string, newTab = false): void {
+  if (!url) return
+  pending.value = { url, newTab }
+}
+
+/** 取走停放的请求（只取一次）。 */
+export function takeBrowserRequest(): BrowserOpenRequest | null {
+  const req = pending.value
+  pending.value = null
+  return req
 }
 
 /** 面板用它 watch：值一变（或挂载时非空）就去取。 */
-export function browserOpenSignal(): { pending: typeof pendingUrl } {
-  return { pending: pendingUrl }
+export function browserOpenSignal(): { pending: typeof pending } {
+  return { pending }
 }
 
 /** 测试用：清掉停放的网址。 */
 export function _resetBrowserOpenForTest(): void {
-  pendingUrl.value = null
+  pending.value = null
 }
