@@ -1295,6 +1295,12 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		cmd.Env = append(cmd.Env, "NODE_OPTIONS=--report-on-fatalerror --report-on-signal --report-directory=/tmp/node-reports")
 	}
 
+	// On Termux, a CLI whose shebang names an interpreter that is missing here
+	// (#!/usr/bin/env node) is run through the Termux shell instead, because
+	// Go's raw exec bypasses libtermux-exec's rewrite (issue #835). The helper
+	// reads PATH from the final env; it is a no-op on every other host.
+	cmd.Path, cmd.Args = resolveTermuxCommand(cmdName, cmdArgs, cmd.Env)
+
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("acp: stdin pipe: %w", err)
