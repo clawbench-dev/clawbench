@@ -52,13 +52,20 @@ describe('the browser tab strip reserves the window controls', () => {
   })
 })
 
-describe('tabs are fixed-width and scroll instead of squeezing', () => {
+describe('tabs fit their title and scroll instead of squeezing', () => {
   const body = ruleBody(styleBlock(panel), '.browser-tab')
 
-  it('gives every tab the same width and forbids shrinking', () => {
+  it('is never forced to a fixed width (no wasted space on a short title)', () => {
     expect(body, '.browser-tab rule must exist').not.toBeNull()
-    expect(body, 'a tab must not shrink with its content').toMatch(/flex:\s*0 0\s/)
-    expect(body, 'a tab must have a definite width').toMatch(/width:\s*calc\(132 \* var\(--dp\)\)/)
+    // 宽度跟着标题走：不许有写死的 width，否则短标题左右会空出很多。
+    expect(body, 'a tab must not have a hard-coded width').not.toMatch(
+      /(^|;)\s*width:/,
+    )
+    expect(body, 'a tab sizes to its content').toMatch(/flex:\s*0 1 auto/)
+  })
+
+  it('caps a long title so one tab cannot eat the strip', () => {
+    expect(body).toMatch(/max-width:\s*calc\(160 \* var\(--dp\)\)/)
   })
 
   it('lets the strip scroll sideways when the tabs do not fit', () => {

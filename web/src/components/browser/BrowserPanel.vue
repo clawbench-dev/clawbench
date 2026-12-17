@@ -23,9 +23,12 @@
                别的标签也在说「我在加载」。 -->
           <Loader2 v-if="tab.loading" :size="12" class="browser-tab-loading" aria-hidden="true" />
           <!-- 关闭按钮在触屏上必须一直看得见：手机上没法悬停，靠 :hover 显出来
-               的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。 -->
+               的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。
+
+               只用一个标签时也留着：关掉它就是关掉当前这一页、回到刚打开的
+               空白状态（关完会自动补一个新的空白标签），跟普通浏览器的最后一个
+               标签一样——按钮突然消失才是反直觉。 -->
           <span
-            v-if="tabs.length > 1"
             class="browser-tab-close"
             role="button"
             :aria-label="t('browser.closeTab')"
@@ -807,9 +810,12 @@ watch(pendingBrowserUrl, (req) => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  /* 固定宽度：所有标签一样宽，放不下就滚。 */
-  flex: 0 0 calc(132 * var(--dp));
-  width: calc(132 * var(--dp));
+  /* 宽度跟着标题走（不留一块固定的空档），但封顶：
+     - 短标题就短，不占多余地方；
+     - 撑到上限就不再长，放不下时整条标签栏横向滚动。 */
+  flex: 0 1 auto;
+  min-width: calc(56 * var(--dp));
+  max-width: calc(160 * var(--dp));
   height: calc(26 * var(--dp));
   padding: 0 var(--space-2) 0 var(--space-5);
   font-size: var(--font-size-sm);

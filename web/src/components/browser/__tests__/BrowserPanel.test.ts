@@ -350,6 +350,25 @@ describe('multiple tabs', () => {
     expect(wrapper.find('.browser-tabs').exists()).toBe(true)
   })
 
+  it('keeps a close button on the only tab, and it resets to a blank page', async () => {
+    // 一个标签时也要能关：关了就是回到刚打开时的空白页（关完自动补一个空白
+    // 标签）。按钮消失才是反直觉的。
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+    const closeBtn = wrapper.find('[data-action="close-tab"]')
+    expect(closeBtn.exists()).toBe(true)
+    await closeBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect((wrapper.find('[data-role="browser-address"]').element as HTMLInputElement).value).toBe('')
+  })
+
   it('a target="_blank" link opens in a new tab instead of replacing this one', async () => {
     parkBrowserUrl('http://localhost:3000/', true)
     const wrapper = mountPanel()
