@@ -20,8 +20,6 @@ export type BrowserAction =
   | { kind: 'find'; text: string }
   | { kind: 'wait'; mode: 'text' | 'textGone' | 'time' | 'selector'; text?: string; time?: number; selector?: string }
   | { kind: 'dialog'; accept?: boolean; promptText?: string }
-  | { kind: 'console' }
-  | { kind: 'network' }
 
 /** What the renderer gets back for one action. */
 export interface BrowserActionOutcome {
@@ -30,9 +28,6 @@ export interface BrowserActionOutcome {
   error: string
   image?: string
 }
-
-/** How many recent network requests to keep for `browser_network`. */
-export const NETWORK_RING = 50
 
 /**
  * Whether an action needs a live CDP attach before it can run.
@@ -50,11 +45,6 @@ export function needsAttach(kind: BrowserAction['kind']): boolean {
     default:
       return true
   }
-}
-
-/** Alias kept for the driver's call site: the plan for one action. */
-export function attachPlan(kind: BrowserAction['kind']): boolean {
-  return needsAttach(kind)
 }
 
 /** A one-line description of a page dialog for the model. */
@@ -92,14 +82,18 @@ export async function waitForTarget(
     return { ok: true, text: `等了 ${Math.round(ms / 1000)} 秒`, error: '' }
   }
   const deadline = 30000
-  const text = (action.text ?? '').replace(/"/g, '\\"')
-  const selector = (action.selector ?? '').replace(/"/g, '\\"')
+  // JSON.stringify, not a hand-rolled quote escape: a text containing a
+  // backslash or a newline (`a\b`, or a pasted multi-line string) produced an
+  // expression that threw a SyntaxError, which the page then reported as
+  // "waited 30s and never saw it" — a wait that can never succeed.
+  const text = JSON.stringify(action.text ?? '')
+  const selector = JSON.stringify(action.selector ?? '')
   const condition =
     action.mode === 'text'
-      ? `(document.body && document.body.innerText || '').indexOf("${text}") >= 0`
+      ? `(document.body && document.body.innerText || '').indexOf(${text}) >= 0`
       : action.mode === 'textGone'
-        ? `(document.body && document.body.innerText || '').indexOf("${text}") < 0`
-        : `!!document.querySelector("${selector}")`
+        ? `(document.body && document.body.innerText || '').indexOf(${text}) < 0`
+        : `!!document.querySelector(${selector})`
   const label =
     action.mode === 'text'
       ? `文字「${action.text ?? ''}」出现`

@@ -153,6 +153,11 @@ const REF_LOOKUP = `(function (ref) {
   if (!el) return { ok: false, error: '找不到元素，页面可能变了，请重新取一次快照' }
   const r = el.getBoundingClientRect()
   if (r.width === 0 && r.height === 0) return { ok: false, error: '元素不可见' }
+  // 先把元素滚进视口再算坐标。不滚的话，一个在屏幕下方 1500px 的按钮算出来
+  // 的点会被夹到屏幕底边，点击落到别的元素上——页面收到一次「点到空白」的
+  // 点击，而 AI 以为点中了那个按钮（实测过）。
+  el.scrollIntoView({ block: 'center', inline: 'center' })
+  const r2 = el.getBoundingClientRect()
   const tag = el.tagName.toLowerCase()
   const type = tag === 'input' ? (el.type || 'text') : ''
   const editable = el.isContentEditable || tag === 'textarea' ||
@@ -165,8 +170,13 @@ const REF_LOOKUP = `(function (ref) {
   else if (tag === 'input') role = (type === 'checkbox' || type === 'radio') ? type : 'textbox'
   else if (el.getAttribute('role')) role = el.getAttribute('role')
   const name = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || '').trim().slice(0, 120)
-  const cx = Math.min(Math.max(r.left + Math.min(r.width / 2, 400), 0), Math.max(window.innerWidth - 1, 0))
-  const cy = Math.min(Math.max(r.top + Math.min(r.height / 2, 200), 0), Math.max(window.innerHeight - 1, 0))
+  const cx = r2.left + r2.width / 2
+  const cy = r2.top + r2.height / 2
+  // 滚过之后仍然不在视口里（固定定位的浮层、超出容器的元素）：不猜一个夹到
+  // 边缘的坐标去点，那会点到别的元素。让模型知道它点不到。
+  if (cx < 0 || cy < 0 || cx > window.innerWidth - 1 || cy > window.innerHeight - 1) {
+    return { ok: false, error: '元素在视口外，滚不进来看不见，点不到' }
+  }
   const hit = document.elementFromPoint(cx, cy)
   const coveredBy = hit && hit !== el && !el.contains(hit) ? (hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '')) : ''
   return {
@@ -194,12 +204,75 @@ async function clickPoint(id: number, point: { x: number; y: number }): Promise<
   })
 }
 
+/**
+ * 特殊键的 CDP 键值表。
+ *
+ * 不能只传 `key`：Enter / Escape / Tab / 方向键这些没有对应的字符，CDP 认
+ * 的是 `windowsVirtualKeyCode` 与 `code`（实测：只传 `key: 'Enter'` 页面收
+ * 不到任何 keydown，表单也提交不了）。
+ */
+const SPECIAL_KEYS: Record<string, { code: string; vk: number; text?: string }> = {
+  Enter: { code: 'Enter', vk: 13, text: '\r' },
+  Escape: { code: 'Escape', vk: 27 },
+  Tab: { code: 'Tab', vk: 9 },
+  Backspace: { code: 'Backspace', vk: 8 },
+  Delete: { code: 'Delete', vk: 46 },
+  ArrowUp: { code: 'ArrowUp', vk: 38 },
+  ArrowDown: { code: 'ArrowDown', vk: 40 },
+  ArrowLeft: { code: 'ArrowLeft', vk: 37 },
+  ArrowRight: { code: 'ArrowRight', vk: 39 },
+  Home: { code: 'Home', vk: 36 },
+  End: { code: 'End', vk: 35 },
+  PageUp: { code: 'PageUp', vk: 33 },
+  PageDown: { code: 'PageDown', vk: 34 },
+  ' ': { code: 'Space', vk: 32, text: ' ' },
+}
+
+/**
+ * 让浏览器页签先拿到焦点，按键事件才会送进网页。
+ *
+ * 实测（Electron 44）：CDP 的 `Input.dispatchKeyEvent` 只发给**当前有焦点的
+ * 那个网页**。用户在主窗口别的输入框里打字时，浏览器页签不是焦点页，发出去
+ * 的按键页面一个都收不到（`document.hasFocus()` 为 false）——`browser_press`
+ * 与 `browser_type` 的 submit 都会无声失效。`Page.bringToFront` /
+ * `Emulation.setFocusEmulationEnabled` / `webview.focus()` 都试过，只有从宿主
+ * 页面调 `webview.focus()` 真的让按键到达。
+ *
+ * 代价是用户的输入焦点被挪到了浏览器页签——所以只在真的要发按键时才做。
+ */
+async function ensurePageFocus(id: number): Promise<void> {
+  const s = sessions.get(id)
+  if (!s) return
+  try {
+    if (await evaluate<boolean>(id, 'document.hasFocus()', false)) return
+  } catch {
+    return
+  }
+  const host = s.wc.hostWebContents
+  if (!host || host.isDestroyed()) return
+  try {
+    // The host page owns the <webview> element; focusing it is what the
+    // browser's own tab-switch does.
+    await host.executeJavaScript(`(function () {
+      const el = document.querySelector('webview[data-tab-id]')
+      if (el && el.focus) el.focus()
+      return 1
+    })()`, true)
+  } catch {
+    // Focus is best effort: a failed attempt still leaves the key dispatch
+    // below to try (it works whenever the tab already has focus).
+  }
+}
+
 /** Dispatch a key press (keydown + keyup). */
 async function pressKey(id: number, key: string): Promise<void> {
-  const code = key.length === 1 ? `Key${key.toUpperCase()}` : ''
-  const vk = key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined
+  await ensurePageFocus(id)
+  const special = SPECIAL_KEYS[key]
+  const code = special ? special.code : key.length === 1 ? `Key${key.toUpperCase()}` : ''
+  const vk = special ? special.vk : key.length === 1 ? key.toUpperCase().charCodeAt(0) : undefined
+  const text = special ? special.text : key.length === 1 ? key : undefined
   const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
-  await send(id, 'Input.dispatchKeyEvent', { type: 'keyDown', ...base, text: key.length === 1 ? key : undefined })
+  await send(id, 'Input.dispatchKeyEvent', { type: 'keyDown', ...base, text })
   await send(id, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
 }
 
@@ -210,15 +283,6 @@ export async function handleDialog(id: number, accept: boolean, promptText?: str
   await send(id, 'Page.handleJavaScriptDialog', { accept, promptText })
   s.dialog = undefined
   return true
-}
-
-/** Answer a dialog the page raised while an action was in flight. */
-async function answerPendingDialog(id: number): Promise<boolean> {
-  try {
-    return await handleDialog(id, true)
-  } catch {
-    return false
-  }
 }
 
 /** Refuse an element action because the page is blocked on a dialog. */
@@ -308,9 +372,11 @@ async function runActionInner(
           }
         }
         await clickPoint(id, info.point!)
-        // The click may have raised a dialog (window.confirm on a delete
-        // button). Say so now rather than letting the next call time out.
-        if (await answerPendingDialog(id)) { /* recorded above; the snapshot follows */ }
+        // 点完之后弹了窗（比如删除按钮上的 confirm）：把「弹了什么」告诉模型，
+        // **不替它回答**。窗口是模态的，它不回答别的动作也做不了；替它按
+        // 「确定」就等于替用户做了决定。
+        const after = pendingDialog(id)
+        if (after) return { ok: false, text: '', error: blockedByDialog(after).error }
         return { ok: true, text: '', error: '' }
       }
       case 'type': {
@@ -338,15 +404,23 @@ async function runActionInner(
         if (action.submit) await pressKey(id, 'Enter')
         return { ok: true, text: '', error: '' }
       }
-      case 'press':
+      case 'press': {
         await pressKey(id, action.key)
-        if (await answerPendingDialog(id)) { /* recorded above */ }
+        const after = pendingDialog(id)
+        if (after) return { ok: false, text: '', error: blockedByDialog(after).error }
         return { ok: true, text: '', error: '' }
+      }
       case 'scroll': {
         if (action.ref) {
           const info = await describeRef(id, action.ref)
           if (!info.ok) return { ok: false, text: '', error: info.error || '找不到元素' }
-          await evaluate(id, `document.querySelector('[data-clawbench-ref="${action.ref}"]').scrollIntoView({block:'center'})`, false)
+          // ref 来自模型：用 JSON.stringify 传进去，不拼进选择器字符串里
+          // （含引号/反斜杠的 ref 会让表达式语法错误，或者选到别的元素）。
+          await evaluate(id, `(function (ref) {
+            const el = document.querySelector('[data-clawbench-ref="' + ref + '"]')
+            if (el) el.scrollIntoView({ block: 'center' })
+            return 1
+          })(${JSON.stringify(action.ref)})`, false)
           return { ok: true, text: '', error: '' }
         }
         const delta = (action.direction === 'up' ? -1 : 1) * 600

@@ -371,9 +371,7 @@ async function runCommand(
         return { ok: true, text: await snapshot(webview), error: '' }
       }
       case 'dialog':
-      case 'console':
-      case 'network':
-        return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗、日志与请求）' }
+        return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗）' }
       default:
         return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
     }
