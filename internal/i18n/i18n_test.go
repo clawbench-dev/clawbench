@@ -270,6 +270,7 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		// read as a bug in a Chinese UI.
 		"BuiltinCompactedNotice",
 		"BuiltinCompactedNoticeNoWindow",
+		"BuiltinNothingToCompactNotice",
 		"GroupCruiseSatisfied",
 		"GroupMemberJoined",
 		"GroupMemberDisabled",

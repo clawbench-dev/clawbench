@@ -373,7 +373,14 @@ func (t *translator) localize(id string, data ...map[string]any) string {
 // to the transcript in the active locale, so a hardcoded English line read as a
 // bug to a Chinese UI (and did — this was the only notice in the file that
 // skipped t.localize).
+//
+// dropped == 0 is the "nothing to fold" case: a /compact whose conversation
+// already fits the keep budget. It still needs a line, or the turn ends with an
+// empty bubble (the reported defect).
 func (t *translator) compactionNotice(dropped, afterTokens, windowTokens int) string {
+	if dropped == 0 {
+		return t.localize("BuiltinNothingToCompactNotice")
+	}
 	if windowTokens <= 0 {
 		return t.localize("BuiltinCompactedNoticeNoWindow", map[string]any{"Dropped": dropped})
 	}

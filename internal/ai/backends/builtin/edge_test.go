@@ -605,6 +605,20 @@ func TestCompactionNotice(t *testing.T) {
 	if strings.Contains(zhNoWindow, "%") {
 		t.Fatalf("an unknown window must not produce a percentage, got %q", zhNoWindow)
 	}
+
+	// dropped == 0 is the "nothing to fold" case: a /compact whose conversation
+	// already fits the keep budget. It still needs a line, or the turn ends with
+	// an empty bubble (the reported defect: "压缩完毕以后，输出数据没输出").
+	zhNothing := zh.compactionNotice(0, 146_448, 1_000_000)
+	if strings.TrimSpace(zhNothing) == "" {
+		t.Fatal("a /compact with nothing to fold must still produce a notice")
+	}
+	if strings.Contains(zhNothing, "0 条") || strings.Contains(zhNothing, "折叠了 0") {
+		t.Fatalf("the notice must not say zero messages were folded, got %q", zhNothing)
+	}
+	if en.compactionNotice(0, 146_448, 1_000_000) == zhNothing {
+		t.Fatalf("the nothing-to-fold notice must be localized too, got %q", zhNothing)
+	}
 }
 
 // TestTranslate_CompactedCarriesTheBoundary pins that both boundaries travel:
@@ -643,6 +657,31 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	}
 	if strings.Contains(got[1].Content, "the dense summary") {
 		t.Fatal("the summary itself must not be shown as the notice")
+	}
+}
+
+// TestTranslate_NothingToCompactStillEmitsContent pins the other shape of the
+// same event: Dropped == 0 (the conversation already fit the keep budget).
+//
+// No summary is produced then, so the event carries neither Summary nor a
+// boundary — but the notice must still be emitted, or the /compact turn ends
+// with an empty bubble (the reported defect).
+func TestTranslate_NothingToCompactStillEmitsContent(t *testing.T) {
+	tr := &translator{locale: "zh"}
+	got := tr.translate(agentcore.Event{
+		Kind:          agentcore.EventCompacted,
+		Dropped:       0,
+		SummaryTokens: 146_448,
+		WindowTokens:  1_000_000,
+	})
+	if len(got) != 2 || got[0].Type != "compacted" || got[1].Type != "content" {
+		t.Fatalf("expected the compacted signal then the notice as content, got %+v", got)
+	}
+	if strings.TrimSpace(got[1].Content) == "" {
+		t.Fatal("a /compact with nothing to fold must still produce content")
+	}
+	if got[1].SystemMessage != nil {
+		t.Fatalf("the notice must NOT be a system row, got %+v", got[1].SystemMessage)
 	}
 }
 

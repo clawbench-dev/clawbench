@@ -445,6 +445,9 @@ BuiltinOutputLimitNotice: "This turn hit the model's output limit several times 
 # problem.
 BuiltinCompactedNotice: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded; context is now about {{.Pct}}% full)."
 BuiltinCompactedNoticeNoWindow: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded)."
+# A /compact that found nothing to fold: the conversation already fits the keep
+# budget.
+BuiltinNothingToCompactNotice: "This conversation does not need compacting yet, so nothing was folded."
 # Group-timeline system rows. These are WRITTEN (not rendered) in the active
 # locale: the text is persisted to chat_history and ALSO injected into every
 # member's context as "[系统] <text>" (group_inject.go), so it must be a

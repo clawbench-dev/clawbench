@@ -435,6 +435,8 @@ BuiltinOutputLimitNotice: '这轮回复连续多次达到模型的单次输出�
 # 「它忘了」和「它总结了」。
 BuiltinCompactedNotice: '为适应上下文窗口，早先的对话已压缩为摘要（折叠了 {{.Dropped}} 条消息；当前上下文约占 {{.Pct}}%）。'
 BuiltinCompactedNoticeNoWindow: '为适应上下文窗口，早先的对话已压缩为摘要（折叠了 {{.Dropped}} 条消息）。'
+# /compact 跑完但没有可折叠的内容（对话本来就在保留预算之内）。
+BuiltinNothingToCompactNotice: '当前对话还不需要压缩，没有内容被折叠。'
 # 群时间线的系统行。这些文案是「写入时」按当前语言本地化并持久化到 chat_history，
 # 同时还会以 "[系统] <文案>" 注入每个成员的上下文（group_inject.go），因此必须是
 # 可读句子、绝不能是键名。切换语言不会追溯翻译历史（与决策 96b 一致）。

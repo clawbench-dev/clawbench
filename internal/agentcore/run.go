@@ -1546,12 +1546,45 @@ func (r *runner) compactIfNeeded(ctx context.Context, system string) {
 // costs one summary call and folds only what would have gone anyway.
 func (r *runner) compactForced(ctx context.Context, system string) {
 	if r.spec.ContextWindow <= 0 {
+		// An unknown window means no compaction is possible at all. Report it
+		// instead of ending the turn silently: a /compact turn runs no model
+		// round, so with no event the assistant bubble stays empty and the
+		// executor classifies the turn as empty.
+		slog.Info("agentcore: forced compaction skipped, unknown window",
+			"messages", len(r.messages))
+		r.emitNothingToCompact(system)
 		return
 	}
 	if !r.compactOnce(ctx, system) {
 		slog.Info("agentcore: forced compaction folded nothing",
 			"messages", len(r.messages), "window", r.spec.ContextWindow)
+		r.emitNothingToCompact(system)
 	}
+}
+
+// emitNothingToCompact reports that a /compact found nothing to fold.
+//
+// That happens whenever the conversation fits the keep budget (40% of the
+// window): there is no older part to summarize, so no summary is produced and
+// nothing is rewritten. The turn still needs CONTENT — a /compact turn runs no
+// model round, so without a notice the bubble stays empty and the executor
+// stamps "AI returned no content" on it (the reported defect: "压缩完毕以后，
+// 输出数据没输出").
+//
+// Dropped == 0 is what marks this case; compactOnce only reports true after it
+// folded at least one message.
+func (r *runner) emitNothingToCompact(system string) {
+	used, window := 0, 0
+	if r.spec.ContextWindow > 0 {
+		used = r.contextTokens(system)
+		window = r.spec.ContextWindow
+	}
+	r.emit(Event{
+		Kind:          EventCompacted,
+		Dropped:       0,
+		SummaryTokens: used,
+		WindowTokens:  window,
+	})
 }
 
 // compactionBudget returns the two numbers SplitPointWithWindow needs, in the

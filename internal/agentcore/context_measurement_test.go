@@ -296,6 +296,84 @@ func TestRun_ForceCompactStillReportsTheSize(t *testing.T) {
 	}
 }
 
+// TestRun_ForceCompactReportsNothingToCompact pins the reported defect: a
+// /compact on a conversation that already fits the keep budget folded nothing,
+// so no event was emitted at all — and a /compact turn runs no model round, so
+// the assistant bubble stayed empty and the executor stamped "AI returned no
+// content" on it.
+//
+// Measured on the reported session: window 1,000,000 → keep budget 400,000,
+// while the whole replayed conversation estimated 146,448. Nothing to fold, so
+// nothing came back.
+func TestRun_ForceCompactReportsNothingToCompact(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("unused")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	var compacted []Event
+	_, _ = RunSync(context.Background(), Spec{
+		Client:  client,
+		Prompt:  "/compact",
+		History: manyTurns(4, 200), // tiny: far inside the keep budget
+		WorkDir: t.TempDir(),
+		Policy:  model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		// keep budget = 0.4 * 1,000,000 = 400,000, conversation ~1k.
+		ContextWindow: 1_000_000,
+		ForceCompact:  true,
+		Summarize:     withSummary(client),
+	}, func(ev Event) {
+		if ev.Kind == EventCompacted {
+			compacted = append(compacted, ev)
+		}
+	})
+
+	if len(compacted) != 1 {
+		t.Fatalf("a /compact with nothing to fold must still report it, got %d events", len(compacted))
+	}
+	if compacted[0].Dropped != 0 {
+		t.Fatalf("nothing was folded, so Dropped must be 0, got %d", compacted[0].Dropped)
+	}
+	if compacted[0].Summary != "" {
+		t.Fatalf("nothing was folded, so there is no summary, got %q", compacted[0].Summary)
+	}
+	if client.summaryCount() != 0 {
+		t.Fatalf("nothing to fold must not spend a summarizer call, got %d", client.summaryCount())
+	}
+}
+
+// TestRun_ForceCompactUnknownWindowStillReports pins the same requirement on
+// the other early return: an unknown window cannot compact, and ending the turn
+// silently leaves the bubble empty.
+func TestRun_ForceCompactUnknownWindowStillReports(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("unused")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	var compacted int
+	_, _ = RunSync(context.Background(), Spec{
+		Client:       client,
+		Prompt:       "/compact",
+		History:      manyTurns(6, 200),
+		WorkDir:      t.TempDir(),
+		Policy:       model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ForceCompact: true,
+		// ContextWindow deliberately 0 (unknown).
+	}, func(ev Event) {
+		if ev.Kind == EventCompacted {
+			compacted++
+		}
+	})
+
+	if compacted != 1 {
+		t.Fatalf("an unknown window must still report that nothing was compacted, got %d", compacted)
+	}
+	if client.summaryCount() != 0 {
+		t.Fatal("an unknown window must not compact, even when forced")
+	}
+}
+
 // TestRun_ForceCompactNeedsAWindow pins the fail-safe direction: an unknown
 // window means no compaction at all (the same rule the automatic gate follows),
 // so a forced command on an unknown-window model is a no-op rather than a
