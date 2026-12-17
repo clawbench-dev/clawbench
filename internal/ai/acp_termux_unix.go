@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -34,14 +35,17 @@ var termuxPrefix = "/data/data/com.termux/files/usr"
 // every host would mask real errors behind a shell's "not found". A script
 // whose interpreter is present keeps the direct spawn.
 //
-// Returns the path and args to exec unchanged on every other host.
-func resolveTermuxCommand(name string, args, env []string) (string, []string) {
+// Returns the path and args to exec unchanged on every other host, and
+// rewritten == false so the caller keeps the absolute path exec.Command
+// already resolved — returning the bare command name there would destroy the
+// PATH lookup and fail with "fork/exec <name>: no such file or directory".
+func resolveTermuxCommand(name string, args, env []string) (path string, outArgs []string, rewritten bool) {
 	if !isTermuxHost() {
-		return name, args
+		return name, args, false
 	}
 	script := executableScriptPath(name, env)
 	if script == "" || shebangInterpreterExists(script) {
-		return name, args
+		return name, args, false
 	}
 	shell := termuxSh()
 	words := make([]string, 0, len(args)+1)
@@ -49,7 +53,21 @@ func resolveTermuxCommand(name string, args, env []string) (string, []string) {
 	for _, a := range args {
 		words = append(words, shellQuote(a))
 	}
-	return shell, []string{shell, "-c", "exec " + strings.Join(words, " ")}
+	return shell, []string{shell, "-c", "exec " + strings.Join(words, " ")}, true
+}
+
+// applyTermuxCommand applies resolveTermuxCommand to a command that
+// exec.Command has already prepared. It only touches cmd.Path/cmd.Args when
+// the command was actually rewritten: cmd.Path already holds the absolute path
+// exec.Command resolved from PATH, and writing the bare command name back would
+// break the exec with "fork/exec <name>: no such file or directory".
+func applyTermuxCommand(cmd *exec.Cmd, name string, args, env []string) {
+	path, outArgs, rewritten := resolveTermuxCommand(name, args, env)
+	if !rewritten {
+		return
+	}
+	cmd.Path = path
+	cmd.Args = outArgs
 }
 
 // isTermuxHost reports whether this process runs under Termux: the binary or

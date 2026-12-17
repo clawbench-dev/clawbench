@@ -67,8 +67,11 @@ func TestTermux_ResolvesMissingEnvShebangToShell(t *testing.T) {
 	prefix, bin := fixturePrefix(t)
 	script := writeScript(t, bin, "codebuddy", missingEnvShebang())
 
-	path, args := resolveTermuxCommand("codebuddy", []string{"--acp", "arg with 'quote'"}, []string{"PATH=" + bin})
+	path, args, rewritten := resolveTermuxCommand("codebuddy", []string{"--acp", "arg with 'quote'"}, []string{"PATH=" + bin})
 	wantShell := filepath.Join(prefix, "bin", "sh")
+	if !rewritten {
+		t.Fatal("expected the command to be rewritten, got the direct spawn")
+	}
 	if path != wantShell {
 		t.Fatalf("path = %q, want %q", path, wantShell)
 	}
@@ -89,8 +92,8 @@ func TestTermux_WrappedCommandExecutesScriptWithArgs(t *testing.T) {
 	// shebang is missing (to get the wrapper), then point the wrapper at a
 	// /bin/sh script to verify quoting end to end.
 	script := writeScript(t, bin, "agent", missingEnvShebang())
-	path, args := resolveTermuxCommand("agent", []string{"a b", "c'd"}, []string{"PATH=" + bin})
-	if path == script {
+	path, args, rewritten := resolveTermuxCommand("agent", []string{"a b", "c'd"}, []string{"PATH=" + bin})
+	if !rewritten || path == script {
 		t.Fatal("expected the command to be rewritten, got the direct script path")
 	}
 	writeScript(t, bin, "agent", "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\"\n")
@@ -108,8 +111,8 @@ func TestTermux_WrappedCommandExecutesScriptWithArgs(t *testing.T) {
 func TestTermux_KeepsDirectSpawnWhenInterpreterExists(t *testing.T) {
 	_, bin := fixturePrefix(t)
 	writeScript(t, bin, "opencode", "#!/bin/sh\nexit 0\n")
-	path, args := resolveTermuxCommand("opencode", []string{"--acp"}, []string{"PATH=" + bin})
-	if path != "opencode" || len(args) != 1 || args[0] != "--acp" {
+	path, args, rewritten := resolveTermuxCommand("opencode", []string{"--acp"}, []string{"PATH=" + bin})
+	if rewritten || path != "opencode" || len(args) != 1 || args[0] != "--acp" {
 		t.Fatalf("got %q %v, want direct spawn", path, args)
 	}
 }
@@ -128,8 +131,8 @@ func TestTermux_NoRewriteOutsideTermux(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "agent", missingEnvShebang())
 
-	path, args := resolveTermuxCommand("agent", []string{"--acp"}, []string{"PATH=" + dir})
-	if path != "agent" || len(args) != 1 {
+	path, args, rewritten := resolveTermuxCommand("agent", []string{"--acp"}, []string{"PATH=" + dir})
+	if rewritten || path != "agent" || len(args) != 1 {
 		t.Fatalf("got %q %v, want untouched", path, args)
 	}
 }
@@ -138,8 +141,47 @@ func TestTermux_NoRewriteOutsideTermux(t *testing.T) {
 func TestTermux_BinaryIsUntouched(t *testing.T) {
 	_, bin := fixturePrefix(t)
 	writeScript(t, bin, "agent", "\x7fELF\n")
-	path, args := resolveTermuxCommand("agent", nil, []string{"PATH=" + bin})
-	if path != "agent" || len(args) != 0 {
+	path, args, rewritten := resolveTermuxCommand("agent", nil, []string{"PATH=" + bin})
+	if rewritten || path != "agent" || len(args) != 0 {
 		t.Fatalf("got %q %v, want untouched", path, args)
+	}
+}
+
+// Regression for the #835 follow-up: applyTermuxCommand must leave the path
+// exec.Command resolved alone when it does not rewrite, otherwise the bare
+// command name replaces the absolute path and every spawn fails with
+// "fork/exec <name>: no such file or directory" (the error users saw for
+// codebuddy on hosts that are not Termux at all).
+func TestTermux_UnrewrittenCommandKeepsResolvedPathAndStarts(t *testing.T) {
+	_, bin := fixturePrefix(t)
+	writeScript(t, bin, "codebuddy", "#!/bin/sh\nexit 0\n")
+
+	t.Setenv("PATH", bin)
+	cmd := exec.Command("codebuddy", "--acp")
+	resolved := cmd.Path
+	applyTermuxCommand(cmd, "codebuddy", []string{"--acp"}, cmd.Env)
+
+	if cmd.Path != resolved {
+		t.Fatalf("path = %q, want the resolved absolute path %q", cmd.Path, resolved)
+	}
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run unrewritten command: %v", err)
+	}
+}
+
+// The rewritten path must be applied, not merely computed.
+func TestTermux_RewrittenCommandIsApplied(t *testing.T) {
+	prefix, bin := fixturePrefix(t)
+	writeScript(t, bin, "codebuddy", missingEnvShebang())
+
+	cmd := exec.Command("codebuddy", "--acp")
+	applyTermuxCommand(cmd, "codebuddy", []string{"--acp"}, []string{"PATH=" + bin})
+
+	wantShell := filepath.Join(prefix, "bin", "sh")
+	if cmd.Path != wantShell {
+		t.Fatalf("path = %q, want %q", cmd.Path, wantShell)
+	}
+	if len(cmd.Args) != 3 || cmd.Args[0] != wantShell || cmd.Args[1] != "-c" {
+		t.Fatalf("args = %v, want [%s -c ...]", cmd.Args, wantShell)
 	}
 }

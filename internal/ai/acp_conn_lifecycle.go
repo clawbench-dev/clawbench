@@ -1299,7 +1299,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	// (#!/usr/bin/env node) is run through the Termux shell instead, because
 	// Go's raw exec bypasses libtermux-exec's rewrite (issue #835). The helper
 	// reads PATH from the final env; it is a no-op on every other host.
-	cmd.Path, cmd.Args = resolveTermuxCommand(cmdName, cmdArgs, cmd.Env)
+	applyTermuxCommand(cmd, cmdName, cmdArgs, cmd.Env)
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
