@@ -211,6 +211,7 @@ import {
   claimBrowser,
   installBrowserListeners,
   refreshState,
+  registerTabBridge,
   registerWebview,
   releaseBrowser,
   useBrowserPanel,
@@ -703,6 +704,48 @@ onMounted(() => {
   // 至少一个标签：页面一打开就有一块能用的网页。
   newTab()
   uninstallListeners = installBrowserListeners(onEvent)
+  registerTabBridge({
+    list: () => tabs.value.map((t) => ({
+      id: t.id,
+      title: t.title,
+      url: t.url,
+      active: t.id === activeTabId.value,
+    })),
+    switchTo: (tabId) => {
+      if (!tabs.value.some((t) => t.id === tabId)) return false
+      selectTab(tabId)
+      return true
+    },
+    open: (url) => {
+      if (tabs.value.length >= MAX_TABS) {
+        return { ok: false, error: `标签已经到上限（${MAX_TABS} 个），先关掉一个再开` }
+      }
+      const before = activeTabId.value
+      newTab(url ?? '')
+      const tab = activeTab()
+      if (!tab || tab.id === before) return { ok: false, error: '新开标签失败' }
+      if (url) {
+        tab.src = url
+        tab.url = url
+        tab.title = ''
+        tab.error = ''
+        tab.loading = true
+        tab.favicon = ''
+        address.value = url
+        const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
+        if (typeof view?.loadURL === 'function') {
+          view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'new tab loadURL failed', err))
+        }
+        if (nativeBrowser) reportViewRect()
+      }
+      return { ok: true, tabId: tab.id }
+    },
+    close: (tabId) => {
+      if (!tabs.value.some((t) => t.id === tabId)) return false
+      closeTab(tabId)
+      return true
+    },
+  })
   void refreshState()
   void claimBrowser()
   // 服务端请这台客户端开页签时（AI 调浏览器工具而页签没开着）重新认领一次：
@@ -780,6 +823,7 @@ onBeforeUnmount(() => {
   uninstallListeners?.()
   uninstallListeners = null
   registerWebview(null)
+  registerTabBridge(null)
   void releaseBrowser()
 })
 

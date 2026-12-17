@@ -426,3 +426,54 @@ describe('multiple tabs', () => {
     expect(wrapper.findAll('.browser-view').length).toBeLessThanOrEqual(8)
   })
 })
+
+describe('tab bridge for the AI tools', () => {
+  it('exposes list / switch / open / close and keeps them in step with the UI', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const { currentTabBridge } = await import('@/composables/useBrowserPanel')
+    const bridge = currentTabBridge()
+    expect(bridge).not.toBeNull()
+
+    // 一个初始的空白标签。
+    let list = bridge!.list()
+    expect(list).toHaveLength(1)
+    expect(list[0].active).toBe(true)
+
+    // 新开一个带网址的标签：列表多一个、它是当前那个。
+    const opened = bridge!.open('https://example.com/')
+    expect(opened.ok).toBe(true)
+    expect(opened.tabId).toBeTruthy()
+    list = bridge!.list()
+    expect(list).toHaveLength(2)
+    expect(list.find((t) => t.active)?.id).toBe(opened.tabId)
+    expect(list.find((t) => t.id === opened.tabId)?.url).toBe('https://example.com/')
+
+    // 切回第一个。
+    expect(bridge!.switchTo(list[0].id)).toBe(true)
+    expect(bridge!.list().find((t) => t.active)?.id).toBe(list[0].id)
+    // 不存在的编号返回 false。
+    expect(bridge!.switchTo('nope')).toBe(false)
+
+    // 关掉第二个，剩下的那个成为当前。
+    expect(bridge!.close(opened.tabId!)).toBe(true)
+    expect(bridge!.list()).toHaveLength(1)
+    expect(bridge!.close('nope')).toBe(false)
+
+    wrapper.unmount()
+    expect(currentTabBridge()).toBeNull()
+  })
+
+  it('refuses to open past the tab limit', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const { currentTabBridge } = await import('@/composables/useBrowserPanel')
+    const bridge = currentTabBridge()!
+    // 初始 1 个，加到上限 8。
+    for (let i = 0; i < 7; i++) expect(bridge.open().ok).toBe(true)
+    const res = bridge.open()
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('上限')
+    wrapper.unmount()
+  })
+})

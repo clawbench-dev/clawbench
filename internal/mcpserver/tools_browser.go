@@ -84,6 +84,14 @@ type browserDialogArgs struct {
 	Text   string `json:"text,omitempty" jsonschema:"prompt 弹窗里要填的文字"`
 }
 
+type browserTabArgs struct {
+	TabID string `json:"tab_id" jsonschema:"标签编号（browser_tabs 列出的，例如 t2）"`
+}
+
+type browserNewTabArgs struct {
+	URL string `json:"url,omitempty" jsonschema:"可选：新标签要打开的网址（http 或 https）。不填就开一个空白标签"`
+}
+
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
 func browserExec(ctx context.Context, gw *Gateway, name string, args any) (browserExecResponse, error) {
 	var out browserExecResponse
@@ -291,6 +299,47 @@ func browserDialog(ctx context.Context, gw *Gateway, accept bool, text string) (
 	return out, err
 }
 
+// browserTabs 列出当前所有标签（编号、标题、网址、是不是当前那个）。
+func browserTabs(ctx context.Context, gw *Gateway) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{"name": "tabs"}, &out)
+	return out, err
+}
+
+// browserTab 切到某个标签（按编号），之后所有动作都作用在它上面。
+func browserTab(ctx context.Context, gw *Gateway, tabID string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "tab",
+		"args": map[string]any{"tab_id": tabID},
+	}, &out)
+	return out, err
+}
+
+// browserNewTab 新开一个标签（可以带一个网址）。
+func browserNewTab(ctx context.Context, gw *Gateway, url string) (browserExecResponse, error) {
+	payload := map[string]any{}
+	if url != "" {
+		payload["url"] = url
+	}
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "new_tab",
+		"args": payload,
+	}, &out)
+	return out, err
+}
+
+// browserCloseTab 关掉一个标签。
+func browserCloseTab(ctx context.Context, gw *Gateway, tabID string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		"name": "close_tab",
+		"args": map[string]any{"tab_id": tabID},
+	}, &out)
+	return out, err
+}
+
 func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_hover",
@@ -367,6 +416,61 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 			"Desktop only: Android cannot see page dialogs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserDialogArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserDialog(ctx, gw, args.Accept, args.Text)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_tabs",
+		Description: "List the browser tabs: id, title, url, and which one is active. Every other browser tool acts on " +
+			"the ACTIVE tab, so call this first after a link opened a new tab (browser_click tells you when it did), " +
+			"then switch with browser_tab. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserTabs(ctx, gw)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_tab",
+		Description: "Switch to a tab by its id (from browser_tabs) and return that page's snapshot. Every later " +
+			"action acts on the tab you switched to. Use it to get back to a page after a link opened a new tab, " +
+			"or to move between two pages you have open.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTabArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserTab(ctx, gw, args.TabID)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_new_tab",
+		Description: "Open a new browser tab (optionally at a URL) and switch to it. Returns the new tab's snapshot. " +
+			"Use it to keep one page open while you work on another. The tab limit is 8 — at the limit the call " +
+			"fails and says so.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNewTabArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserNewTab(ctx, gw, args.URL)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{"text": out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_close_tab",
+		Description: "Close a browser tab by its id (from browser_tabs) and return the snapshot of the tab that " +
+			"becomes active. Closing the last tab leaves a blank tab instead of an empty panel.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTabArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserCloseTab(ctx, gw, args.TabID)
 		if err != nil {
 			return nil, nil, err
 		}

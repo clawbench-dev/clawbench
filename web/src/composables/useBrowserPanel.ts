@@ -139,6 +139,41 @@ export function registerWebview(el: WebviewElement | null): void {
   currentWebview = el
 }
 
+/** 面板里一个标签的样子（给 AI 的 browser_tabs 看）。 */
+export interface BrowserTabInfo {
+  /** 标签编号（`t1`、`t2`…，与 `data-tab-id` 同一个）。 */
+  id: string
+  title: string
+  url: string
+  active: boolean
+}
+
+/**
+ * 面板提供给 AI 的标签操作。
+ *
+ * 标签是面板组件的私有状态（每个标签一个 `<webview>`，`v-show` 切显示），
+ * 所以这里只登记一组回调，由面板在挂载时接上——`useBrowserPanel` 不需要
+ * 知道标签怎么存。
+ */
+export interface BrowserTabBridge {
+  list(): BrowserTabInfo[]
+  switchTo(tabId: string): boolean
+  open(url?: string): { ok: boolean; tabId?: string; error?: string }
+  close(tabId: string): boolean
+}
+
+let tabBridge: BrowserTabBridge | null = null
+
+/** 面板登记它的标签操作（挂载时调，卸载时传 null）。 */
+export function registerTabBridge(bridge: BrowserTabBridge | null): void {
+  tabBridge = bridge
+}
+
+/** 给测试用：直接看当前登记的桥。 */
+export function currentTabBridge(): BrowserTabBridge | null {
+  return tabBridge
+}
+
 /** 本设备是否认领成功。 */
 export function isClaimed(): boolean {
   return claimed.value
@@ -277,6 +312,84 @@ async function notePendingDialog(webview: WebviewElement): Promise<string> {
 }
 
 /**
+ * 把标签列表排成模型读的文字。
+ *
+ * 与快照同一个风格（`url:` / `title:` 那种一行一个字段），但标签列表要短：
+ * 一行一个标签，带编号、当前标记、标题和网址——模型照着编号去调 browser_tab。
+ */
+function formatTabList(tabs: BrowserTabInfo[]): string {
+  if (tabs.length === 0) return '（没有标签）'
+  const lines = [`tabs (${tabs.length}):`]
+  for (const tab of tabs) {
+    const mark = tab.active ? '  (active)' : ''
+    const title = tab.title || tab.url || '新标签页'
+    lines.push(`  ${tab.id}  ${JSON.stringify(title)}  ${tab.url || '(blank)'}${mark}`)
+  }
+  return lines.join('\n')
+}
+
+/** 标签相关的四个动作（tabs / tab / new_tab / close_tab）。 */
+async function runTabCommand(
+  cmd: BrowserCommand,
+): Promise<{ ok: boolean; text: string; error: string }> {
+  if (!tabBridge) {
+    return { ok: false, text: '', error: '浏览器页签还没准备好（标签管理不可用）' }
+  }
+  const text = (key: string) => String(cmd.args?.[key] ?? '')
+  switch (cmd.name) {
+    case 'tabs':
+      return { ok: true, text: formatTabList(tabBridge.list()), error: '' }
+    case 'tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!tabBridge.switchTo(tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      // 切过去之后给模型看一眼新页面的快照。
+      const webview = await waitForWebview(500)
+      if (!webview) return { ok: true, text: `已切到标签 ${tabId}（页面还在准备）`, error: '' }
+      await settle(webview)
+      const body = driverBridge()?.browserAction
+        ? await snapshotWithDialog(webview)
+        : await snapshot(webview)
+      return { ok: true, text: `已切到标签 ${tabId}\n${body}`, error: '' }
+    }
+    case 'new_tab': {
+      const url = text('url')
+      if (url && !/^https?:\/\//i.test(url)) {
+        return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
+      }
+      if (url) await ensureLocalPortFor(url)
+      const res = tabBridge.open(url || undefined)
+      if (!res.ok) return { ok: false, text: '', error: res.error || '新开标签失败' }
+      const webview = await waitForWebview(500)
+      if (!webview) return { ok: true, text: `已新开标签 ${res.tabId ?? ''}`, error: '' }
+      await settle(webview)
+      const body = driverBridge()?.browserAction
+        ? await snapshotWithDialog(webview)
+        : await snapshot(webview)
+      return { ok: true, text: `已新开标签 ${res.tabId ?? ''}\n${body}`, error: '' }
+    }
+    case 'close_tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!tabBridge.close(tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      const remaining = tabBridge.list()
+      const active = remaining.find((t) => t.active)
+      return {
+        ok: true,
+        text: `已关掉标签 ${tabId}\n${formatTabList(remaining)}${active ? '' : ''}`,
+        error: '',
+      }
+    }
+    default:
+      return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
+  }
+}
+
+/**
  * 执行一条命令，返回给服务端的 `{ ok, text, error, image }`。
  *
  * 桌面端（有 CDP 驱动桥）时动作交给主进程执行，只在最后取快照；安卓端仍是
@@ -285,6 +398,11 @@ async function notePendingDialog(webview: WebviewElement): Promise<string> {
 async function runCommand(
   cmd: BrowserCommand,
 ): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
+  // 标签动作先于「网页视图就绪」判断：tabs / new_tab 在空白标签上也要能用
+  // （那时还没有网页视图可看）。
+  if (cmd.name === 'tabs' || cmd.name === 'tab' || cmd.name === 'new_tab' || cmd.name === 'close_tab') {
+    return runTabCommand(cmd)
+  }
   const webview = currentWebview
   if (!webview) return { ok: false, text: '', error: '浏览器页签还没准备好' }
   if (driverBridge()?.browserAction) {
@@ -329,11 +447,12 @@ async function runCommand(
         } catch {
           // 忽略
         }
+        const before = tabIdsSnapshot()
         const raw = await webview.executeJavaScript(clickScript(ref))
         const res = raw as { ok?: boolean; error?: string }
         if (res?.ok === false) return { ok: false, text: '', error: res.error || '点击失败' }
         await settle(webview)
-        return { ok: true, text: await snapshot(webview), error: '' }
+        return { ok: true, text: await snapshot(webview) + newTabNote(before), error: '' }
       }
       case 'type': {
         const ref = String(cmd.args?.ref ?? '')
@@ -412,6 +531,26 @@ async function runCommand(
 }
 
 /**
+ * 点完链接之后看看是不是新开了标签（`target="_blank"` / `window.open`）。
+ *
+ * 桌面端会把新窗口请求转成「新开一个标签」——新页面在另一个标签里，而
+ * AI 手里的 webview 还是原来那个。不告诉它，它会对着旧页面反复找新内容。
+ */
+function newTabNote(beforeIds: string[]): string {
+  if (!tabBridge) return ''
+  const now = tabBridge.list()
+  const added = now.filter((t) => !beforeIds.includes(t.id))
+  if (added.length === 0) return ''
+  const ids = added.map((t) => t.id).join('、')
+  return `\n\n注意：这次点击新开了标签 ${ids}（当前标签已切过去）。如果要回到原来的页面，用 browser_tabs 看编号、browser_tab 切回去。`
+}
+
+/** 点之前记一下有哪些标签，好知道点完有没有新开。 */
+function tabIdsSnapshot(): string[] {
+  return tabBridge ? tabBridge.list().map((t) => t.id) : []
+}
+
+/**
  * 桌面端：动作交给主进程（CDP），协议层只有快照与截图还在渲染层做。
  *
  * 快照是在页面里跑一段脚本读 DOM —— 读页面本来就是脚本的长处，不必搬去
@@ -458,10 +597,11 @@ async function runCommandDesktop(
     }
     case 'click': {
       await flashHighlight(webview, text('ref'))
+      const before = tabIdsSnapshot()
       const r = await runViaDriver(webview, { kind: 'click', ref: text('ref') })
       if (!r.ok) return r
       await settle(webview)
-      return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+      return { ok: true, text: await snapshotWithDialog(webview) + newTabNote(before), error: '' }
     }
     case 'type': {
       await flashHighlight(webview, text('ref'))
@@ -618,6 +758,7 @@ export function _resetBrowserPanelForTesting(): void {
   busy.value = false
   lastError.value = ''
   currentWebview = null
+  tabBridge = null
 }
 
 export function useBrowserPanel() {

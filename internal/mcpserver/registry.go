@@ -274,6 +274,10 @@ var toolMetas = map[string]toolMeta{
 	"browser_find":       {Label: "按文字在浏览器里找元素", Group: GroupBrowser, ReadOnly: true},
 	"browser_wait":       {Label: "等浏览器页面出现变化", Group: GroupBrowser},
 	"browser_dialog":     {Label: "回答浏览器的弹窗", Group: GroupBrowser},
+	"browser_tabs":       {Label: "列出浏览器标签", Group: GroupBrowser, ReadOnly: true},
+	"browser_tab":        {Label: "切换浏览器标签", Group: GroupBrowser},
+	"browser_new_tab":    {Label: "新开浏览器标签", Group: GroupBrowser},
+	"browser_close_tab":  {Label: "关闭浏览器标签", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

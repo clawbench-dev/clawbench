@@ -338,3 +338,121 @@ describe('a command arriving right after the tab is woken up', () => {
     uninstall()
   })
 })
+
+// ── 标签动作（tabs / tab / new_tab / close_tab）───────────────────────────
+
+import { registerTabBridge, type BrowserTabInfo } from '@/composables/useBrowserPanel'
+
+describe('tab commands', () => {
+  const tabs: BrowserTabInfo[] = [
+    { id: 'tab-1', title: '首页', url: 'https://a.test/', active: true },
+    { id: 'tab-2', title: '详情', url: 'https://b.test/', active: false },
+  ]
+
+  function installBridge(overrides: Partial<{
+    list: () => BrowserTabInfo[]
+    switchTo: (id: string) => boolean
+    open: (url?: string) => { ok: boolean; tabId?: string; error?: string }
+    close: (id: string) => boolean
+  }> = {}) {
+    registerTabBridge({
+      list: () => tabs,
+      switchTo: (id) => tabs.some((t) => t.id === id),
+      open: () => ({ ok: true, tabId: 'tab-3' }),
+      close: (id) => tabs.some((t) => t.id === id),
+      ...overrides,
+    })
+  }
+
+  it('tabs lists every tab with its id, title, url and the active mark', async () => {
+    installBridge()
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 't1', name: 'tabs' })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('tab-1')
+    expect(sent.text).toContain('https://b.test/')
+    expect(sent.text).toContain('(active)')
+  })
+
+  it('tab switches to the given tab and returns its snapshot', async () => {
+    const switched: string[] = []
+    installBridge({ switchTo: (id) => { switched.push(id); return true } })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 't2', name: 'tab', args: { tab_id: 'tab-2' } })
+    expect(switched).toEqual(['tab-2'])
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('tab-2')
+    expect(sent.text).toContain('url: https://x.test')
+  })
+
+  it('tab reports an unknown tab id instead of pretending it worked', async () => {
+    installBridge()
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 't3', name: 'tab', args: { tab_id: 'nope' } })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    expect(sent.error).toContain('nope')
+  })
+
+  it('new_tab opens a tab and refuses a non-http url', async () => {
+    let opened: string | undefined = ''
+    installBridge({ open: (url) => { opened = url; return { ok: true, tabId: 'tab-3' } } })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 't4', name: 'new_tab', args: { url: 'https://c.test/' } })
+    expect(opened).toBe('https://c.test/')
+    const ok = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean }
+    expect(ok.ok).toBe(true)
+
+    apiPost.mockClear()
+    await handleCommand({ id: 't5', name: 'new_tab', args: { url: 'javascript:alert(1)' } })
+    const bad = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(bad.ok).toBe(false)
+    expect(bad.error).toContain('http')
+  })
+
+  it('close_tab closes the tab and lists what is left', async () => {
+    const closed: string[] = []
+    installBridge({ close: (id) => { closed.push(id); return true } })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 't6', name: 'close_tab', args: { tab_id: 'tab-2' } })
+    expect(closed).toEqual(['tab-2'])
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('tab-1')
+  })
+
+  it('reports tab management unavailable when no bridge is registered', async () => {
+    registerTabBridge(null)
+    await handleCommand({ id: 't7', name: 'tabs' })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    expect(sent.error).toContain('标签管理不可用')
+  })
+
+  it('tells the AI when a click opened a new tab', async () => {
+    // 桌面端点击走了驱动桥；这里用「有 browserAction」的假桥走那条路，
+    // 但 click 的真实执行不重要——只验提示。
+    const before = [{ id: 'tab-1', title: 'a', url: 'https://a.test/', active: true }]
+    const after = [...before, { id: 'tab-2', title: 'b', url: 'https://b.test/', active: true }]
+    let calls = 0
+    installBridge({ list: () => (calls++ === 0 ? before : after) })
+    const webview = fakeWebview({
+      getWebContentsId: () => 7,
+    })
+    const native = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserAction: vi.fn(async () => ({ ok: true, text: '', error: '' })),
+    }
+    ;(globalThis as unknown as { window: Window }).window.ClawBenchNative = native
+    registerWebview(webview)
+    await handleCommand({ id: 't8', name: 'click', args: { ref: 'r1' } })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('新开了标签')
+    expect(sent.text).toContain('tab-2')
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+})
