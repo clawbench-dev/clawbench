@@ -315,35 +315,38 @@ func ShareViewSummaries(kind string, tokens []string) (map[string]ShareViewSumma
 			end = len(tokens)
 		}
 		chunk := tokens[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, kind)
-		for _, t := range chunk {
-			args = append(args, t)
-		}
-		rows, err := store.ReadDB().Query(
-			`SELECT token, COUNT(*), MAX(viewed_at) FROM share_views
-			  WHERE kind = ? AND token IN (`+placeholders+`)
-			  GROUP BY token`,
-			args...,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("share view summaries: %w", err)
-		}
-		for rows.Next() {
-			var token, last string
-			var count int
-			if err := rows.Scan(&token, &count, &last); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("scan share view summary: %w", err)
-			}
-			out[token] = ShareViewSummary{Count: count, LastViewedAt: FormatShareTime(last)}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
+		if err := appendShareViewSummaries(kind, chunk, out); err != nil {
 			return nil, err
 		}
-		_ = rows.Close()
 	}
 	return out, nil
+}
+
+// appendShareViewSummaries runs one chunked query and merges the results into out.
+func appendShareViewSummaries(kind string, chunk []string, out map[string]ShareViewSummary) error {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+	args := make([]any, 0, len(chunk)+1)
+	args = append(args, kind)
+	for _, t := range chunk {
+		args = append(args, t)
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT token, COUNT(*), MAX(viewed_at) FROM share_views
+		  WHERE kind = ? AND token IN (`+placeholders+`)
+		  GROUP BY token`,
+		args...,
+	)
+	if err != nil {
+		return fmt.Errorf("share view summaries: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var token, last string
+		var count int
+		if err := rows.Scan(&token, &count, &last); err != nil {
+			return fmt.Errorf("scan share view summary: %w", err)
+		}
+		out[token] = ShareViewSummary{Count: count, LastViewedAt: FormatShareTime(last)}
+	}
+	return rows.Err()
 }

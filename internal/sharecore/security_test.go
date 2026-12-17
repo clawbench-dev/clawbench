@@ -44,10 +44,10 @@ func TestHasUnlockCookie(t *testing.T) {
 	require.NoError(t, err)
 
 	// No password: always allowed.
-	assert.True(t, HasUnlockCookie(httptest.NewRequest(http.MethodGet, "/", nil), "tok", ""))
+	assert.True(t, HasUnlockCookie(httptest.NewRequest(http.MethodGet, "/", http.NoBody), "tok", ""))
 
 	// Password set, no cookie: refused.
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	assert.False(t, HasUnlockCookie(req, "tok", hash))
 
 	// Wrong cookie: refused.
@@ -55,7 +55,7 @@ func TestHasUnlockCookie(t *testing.T) {
 	assert.False(t, HasUnlockCookie(req, "tok", hash))
 
 	// Correct cookie for the token: allowed.
-	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req = httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	req.AddCookie(&http.Cookie{Name: UnlockCookieName, Value: UnlockCookieValue("tok", hash)})
 	assert.True(t, HasUnlockCookie(req, "tok", hash))
 	// Same cookie does not unlock another token.

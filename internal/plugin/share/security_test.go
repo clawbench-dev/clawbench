@@ -317,7 +317,7 @@ func TestSharePassword_RejectsInvalidStoredHash(t *testing.T) {
 	hashB, err := sharecore.HashPassword("bbbb")
 	require.NoError(t, err)
 	cookie := &http.Cookie{Name: sharecore.UnlockCookieName, Value: sharecore.UnlockCookieValue("tok", hashA)}
-	req := httptest.NewRequest(http.MethodGet, "/api/share/tok/meta", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/share/tok/meta", http.NoBody)
 	req.AddCookie(cookie)
 	assert.True(t, sharecore.HasUnlockCookie(req, "tok", hashA))
 	assert.False(t, sharecore.HasUnlockCookie(req, "tok", hashB))

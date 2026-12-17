@@ -1,4 +1,4 @@
-// Recognising a prompt that is too long for the model's window.
+// Recognizing a prompt that is too long for the model's window.
 //
 // The engine cannot always know a prompt will not fit: a single round can add
 // hundreds of kilobytes of tool output, and the local estimate is a character

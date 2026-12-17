@@ -45,7 +45,7 @@ func TestRecordShareView_PrunesExcessRows(t *testing.T) {
 	db := setupShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
-	for i := 0; i < 205; i++ {
+	for i := range 205 {
 		_, err := db.Exec(
 			`INSERT INTO share_views (token, kind, ip, user_agent, viewed_at)
 			 VALUES ('tok-cap', 'file', ?, 'UA', datetime('now', ?))`,

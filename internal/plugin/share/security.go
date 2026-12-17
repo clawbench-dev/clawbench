@@ -243,22 +243,12 @@ func ServeShareSettings(w http.ResponseWriter, r *http.Request) {
 
 	var passwordHash *string
 	if body.Password != nil {
-		if *body.Password == "" {
-			empty := ""
-			passwordHash = &empty
-		} else {
-			hash, hashErr := sharecore.HashPassword(*body.Password)
-			if hashErr != nil {
-				if errors.Is(hashErr, sharecore.ErrPasswordInvalid) {
-					httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
-					return
-				}
-				slog.Error("share: hash password failed", "err", hashErr)
-				model.WriteError(w, model.Internal(hashErr))
-				return
-			}
-			passwordHash = &hash
+		hash, hashErr := hashSharePassword(*body.Password)
+		if hashErr != nil {
+			writeSharePasswordError(w, r, hashErr)
+			return
 		}
+		passwordHash = hash
 	}
 	expiresSet := false
 	var expiresAt any
@@ -281,6 +271,30 @@ func ServeShareSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// hashSharePassword hashes a new password, returning a pointer to an empty
+// string when the caller clears the password.
+func hashSharePassword(password string) (*string, error) {
+	if password == "" {
+		empty := ""
+		return &empty, nil
+	}
+	hash, err := sharecore.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	return &hash, nil
+}
+
+// writeSharePasswordError turns a password hashing failure into a response.
+func writeSharePasswordError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, sharecore.ErrPasswordInvalid) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
+		return
+	}
+	slog.Error("share: hash password failed", "err", err)
+	model.WriteError(w, model.Internal(err))
 }
 
 // ServeShareViews lists the recorded visits of one share link.

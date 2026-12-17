@@ -336,8 +336,8 @@ func ListSessionShares(projectPath string) ([]SessionShare, error) {
 		var s SessionShare
 		var rawIDs string
 		var archived int
-		if err := rows.Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword, &s.Title, &s.Backend, &archived); err != nil {
-			return nil, fmt.Errorf("scan session share: %w", err)
+		if scanErr := rows.Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword, &s.Title, &s.Backend, &archived); scanErr != nil {
+			return nil, fmt.Errorf("scan session share: %w", scanErr)
 		}
 		ids, err := decodeSessionShareMessageIDs(rawIDs)
 		if err != nil {
@@ -349,8 +349,8 @@ func ListSessionShares(projectPath string) ([]SessionShare, error) {
 		s.Archived = archived != 0
 		shares = append(shares, s)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
 	}
 	tokens := make([]string, len(shares))
 	for i := range shares {

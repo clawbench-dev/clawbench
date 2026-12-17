@@ -579,7 +579,11 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 		}
 	}
 	if v, ok := pendingShareSecurity.LoadAndDelete(token); ok {
-		sec := v.(pendingShareSecurityValue)
+		sec, isSec := v.(pendingShareSecurityValue)
+		if !isSec {
+			slog.Warn("liveshare: pending share security has unexpected type", "token", token)
+			return projectID
+		}
 		var hashPtr *string
 		if sec.passwordHash != "" {
 			h := sec.passwordHash

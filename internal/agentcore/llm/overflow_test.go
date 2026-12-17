@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-// TestIsContextOverflow_RecognisesEveryProviderWording pins the table's whole
+// TestIsContextOverflow_RecognizesEveryProviderWording pins the table's whole
 // point: providers do not agree on how to say "the prompt does not fit", and a
 // table written from one vendor's message stops working the moment the user
 // switches model.
 //
 // Each case is a real wording from a provider this project talks to (the list
 // is pi's, which was built by hitting them).
-func TestIsContextOverflow_RecognisesEveryProviderWording(t *testing.T) {
+func TestIsContextOverflow_RecognizesEveryProviderWording(t *testing.T) {
 	texts := []string{
 		// Anthropic / Claude
 		"endpoint returned status 400: prompt is too long: 1049910 tokens > 1048576 maximum",
@@ -38,7 +38,7 @@ func TestIsContextOverflow_RecognisesEveryProviderWording(t *testing.T) {
 	for _, text := range texts {
 		t.Run(text, func(t *testing.T) {
 			if !IsContextOverflowText(text) {
-				t.Fatalf("%q must be recognised as an overflow", text)
+				t.Fatalf("%q must be recognized as an overflow", text)
 			}
 		})
 	}
@@ -79,7 +79,7 @@ func TestIsContextOverflow_WrappedError(t *testing.T) {
 		Body:   `{"error":{"message":"prompt is too long: 1049910 tokens > 1048576 maximum"}}`,
 	}
 	if !IsContextOverflow(err) {
-		t.Fatalf("a wrapped provider refusal must be recognised: %v", err)
+		t.Fatalf("a wrapped provider refusal must be recognized: %v", err)
 	}
 	if IsContextOverflow(nil) {
 		t.Fatal("nil is not an overflow")
@@ -95,6 +95,6 @@ func TestIsContextOverflow_WrappedInAnotherError(t *testing.T) {
 	inner := &HTTPError{Status: 400, Body: "context_length_exceeded"}
 	err := fmt.Errorf("model round failed: %w", inner)
 	if !IsContextOverflow(err) {
-		t.Fatalf("an overflow inside another error must still be recognised: %v", err)
+		t.Fatalf("an overflow inside another error must still be recognized: %v", err)
 	}
 }

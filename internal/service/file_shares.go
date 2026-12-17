@@ -288,14 +288,14 @@ func ListFileShares(projectPath string) ([]FileShare, error) {
 	shares := make([]FileShare, 0)
 	for rows.Next() {
 		var s FileShare
-		if err := rows.Scan(&s.Token, &s.Path, &s.Name, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword); err != nil {
-			return nil, fmt.Errorf("scan file share: %w", err)
+		if scanErr := rows.Scan(&s.Token, &s.Path, &s.Name, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword); scanErr != nil {
+			return nil, fmt.Errorf("scan file share: %w", scanErr)
 		}
 		s.ExpiresAt = FormatShareTime(s.ExpiresAt)
 		shares = append(shares, s)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
 	}
 	tokens := make([]string, len(shares))
 	for i := range shares {
