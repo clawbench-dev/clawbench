@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   REF_ATTR,
+  snapshotInPage,
   SNAPSHOT_MAX_ELEMENTS,
   SNAPSHOT_MAX_TEXT,
   appendErrorsToSnapshot,
@@ -132,6 +133,16 @@ describe('formatSnapshot', () => {
     expect(out).toContain('textbox')
     expect(out).toContain('checked')
     expect(out).toContain('disabled')
+  })
+
+  it('prints a value when the field has one', () => {
+    const out = formatSnapshot({
+      url: 'https://x.test',
+      title: 't',
+      text: '',
+      elements: [{ ref: 'r1', role: 'textbox', name: '账号', value: 'alice' }],
+    })
+    expect(out).toContain('value="alice"')
   })
 
   it('omits the element list when the page has none', () => {
@@ -271,5 +282,160 @@ describe('wait script', () => {
     const src = waitScript({ mode: 'text', text: '结果', selector: '', seconds: 0 })
     expect(src).toContain('还没等到')
     expect(src).toContain('结果')
+  })
+})
+
+/**
+ * 真跑一遍页面内函数：把 buildSnapshotScript 的产物在 jsdom 里 eval，
+ * 钉住「快照里到底有什么」——只断言字符串包含哪些片段无法发现
+ * 「角色判错 / 不可见元素没跳过 / 值被截断」这类真问题。
+ */
+describe('snapshot script actually runs in a page', () => {
+  type Snap = {
+    url: string
+    title: string
+    text: string
+    elements: Array<{
+      ref: string
+      role: string
+      name: string
+      value?: string
+      checked?: boolean
+      disabled?: boolean
+    }>
+  }
+
+  // jsdom 里每个元素的 getBoundingClientRect 都是 0×0，而快照会跳过不可见元素
+  // （真实浏览器里那是「看不见的按钮点不动」）。所以先给可见元素补上尺寸，
+  // 需要「不可见」的用例再单独把它清零。
+  function giveBoxes(selector = '*'): void {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.getBoundingClientRect = () =>
+        ({
+          width: 100,
+          height: 20,
+          top: 0,
+          left: 0,
+          right: 100,
+          bottom: 20,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect
+    })
+  }
+
+  function runSnapshot(maxElements = 200, maxText = 2000): Snap {
+    giveBoxes()
+    return snapshotInPage(maxElements, maxText)
+  }
+
+  it('tags each interactive element with a positional ref and clears old ones', () => {
+    document.body.innerHTML = `
+      <button id="b1">提交</button>
+      <a href="/x">链接</a>
+      <span data-clawbench-ref="r99">旧标记</span>
+    `
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    const refs = snap.elements.map((e) => e.ref)
+    expect(refs).toEqual(['r1', 'r2'])
+    expect(document.querySelector('[data-clawbench-ref="r99"]')).toBeNull()
+    expect(document.getElementById('b1')!.getAttribute('data-clawbench-ref')).toBe('r1')
+  })
+
+  it('derives roles from the tag and input type', () => {
+    document.body.innerHTML = `
+      <a href="/a">link</a>
+      <button>btn</button>
+      <input type="text" value="v">
+      <input type="checkbox" checked>
+      <input type="submit" value="go">
+      <select><option>a</option></select>
+      <textarea>hi</textarea>
+      <div role="combobox">cb</div>
+      <div role="textbox">tb</div>
+    `
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    const roles = snap.elements.map((e) => e.role)
+    expect(roles).toEqual(['link', 'button', 'textbox', 'checkbox', 'button', 'select', 'textbox', 'combobox', 'textbox'])
+  })
+
+  it('records values, checked and disabled for form controls', () => {
+    document.body.innerHTML = `
+      <input type="text" value="hello">
+      <input type="checkbox" checked>
+      <input type="radio" disabled>
+      <select><option>a</option></select>
+    `
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    expect(snap.elements[0].value).toBe('hello')
+    expect(snap.elements[1].checked).toBe(true)
+    expect(snap.elements[2].disabled).toBe(true)
+  })
+
+  it('skips invisible elements (zero box or hidden style)', () => {
+    document.body.innerHTML = `
+      <button style="display:none">hidden</button>
+      <button style="visibility:hidden">invisible</button>
+      <button>可见</button>
+    `
+    giveBoxes()
+    // 第一个按钮尺寸为 0（真的没占地方）。
+    document.querySelectorAll('button')[0].getBoundingClientRect = () =>
+      ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+    const snap = snapshotInPage(200, 2000)
+    expect(snap.elements.map((e) => e.name)).toEqual(['可见'])
+  })
+
+  it('respects the element cap', () => {
+    document.body.innerHTML = Array.from({ length: 10 }, (_, i) => `<button>b${i}</button>`).join('')
+    giveBoxes()
+    const snap = snapshotInPage(3, 2000)
+    expect(snap.elements).toHaveLength(3)
+  })
+
+  it('caps the visible text length', () => {
+    // jsdom 没有 innerText（undefined），快照读的是它；在 body 上补一个，
+    // 让「截断到 maxText」这条规则真的被测到。
+    document.body.innerHTML = '<p>' + 'x'.repeat(500) + '</p>'
+    Object.defineProperty(document.body, 'innerText', {
+      value: 'x'.repeat(500),
+      configurable: true,
+    })
+    giveBoxes()
+    const snap = snapshotInPage(200, 50)
+    expect(snap.text).toHaveLength(50)
+  })
+
+  it('falls back to aria-label / placeholder for the name', () => {
+    document.body.innerHTML = `
+      <input aria-label="搜索框">
+      <input placeholder="请输入">
+    `
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    expect(snap.elements[0].name).toBe('搜索框')
+    expect(snap.elements[1].name).toBe('请输入')
+  })
+
+  it('reports url and title from the page', () => {
+    document.body.innerHTML = '<button>ok</button>'
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    expect(snap.url).toBe(location.href)
+    expect(snap.title).toBe(document.title)
+  })
+
+  // 空页面也要能跑（body 可能为空），不能抛异常。
+  it('handles an empty body', () => {
+    document.body.innerHTML = ''
+    Object.defineProperty(document.body, 'innerText', { value: '', configurable: true })
+    giveBoxes()
+    const snap = snapshotInPage(200, 2000)
+    expect(snap.elements).toEqual([])
+    expect(snap.text).toBe('')
   })
 })

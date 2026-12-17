@@ -43,8 +43,11 @@ export function buildSnapshotScript(maxElements: number, maxText: number): strin
 /**
  * The snapshot function itself. Runs INSIDE the page — see the file header for
  * why it cannot close over anything.
+ *
+ * 导出只为让单元测试能直接调它（`toString()` 序列化后在页面里跑的那份是同一
+ * 个函数体）。测试直接调才能被覆盖率统计到，也才能断言「快照里到底有什么」。
  */
-function snapshotInPage(maxElements: number, maxText: number): {
+export function snapshotInPage(maxElements: number, maxText: number): {
   url: string
   title: string
   text: string

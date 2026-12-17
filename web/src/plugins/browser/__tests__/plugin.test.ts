@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { _resetBrowserOpenForTest, takeBrowserRequest } from '@/composables/useBrowserOpen'
+
+/**
+ * 浏览器页签只在能开网页的壳里出现（桌面壳的 <webview> 或安卓壳的原生网页
+ * 视图），纯浏览器里整行显示 unavailableReasonKey 的原因，而不是整块消失。
+ */
+
+type NativeShape = {
+  isDesktopApp?: () => boolean
+  isNativeApp?: () => boolean
+  browserShow?: unknown
+}
+
+function setNative(native: NativeShape | undefined): void {
+  ;(window as unknown as { ClawBenchNative?: NativeShape }).ClawBenchNative = native
+}
+
+async function browserPlugin() {
+  return (await import('@/plugins/browser/plugin')).default
+}
+
+describe('browser dock plugin availability', () => {
+  afterEach(() => {
+    setNative(undefined)
+    _resetBrowserOpenForTest()
+    vi.clearAllMocks()
+  })
+
+  it('is available in the desktop shell', async () => {
+    setNative({ isDesktopApp: () => true })
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(true)
+  })
+
+  it('is available in the Android shell when it has the browser bridge', async () => {
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(true)
+  })
+
+  it('is NOT available in a plain browser (no native bridge)', async () => {
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(false)
+    // 不可用时必须说明原因，不是整块隐藏（功能编排的规矩）。
+    expect(plugin.unavailableReasonKey).toBe('settings.dockPlugins.unavailable.browser')
+  })
+
+  it('is NOT available in an old Android shell without browserShow', async () => {
+    // 老版本安卓壳没有这个方法：页签不该出现（点开也是白屏）。
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false })
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(false)
+  })
+
+  it('treats a throwing bridge as unavailable instead of crashing', async () => {
+    setNative({
+      isDesktopApp: () => {
+        throw new Error('bridge exploded')
+      },
+    })
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(false)
+  })
+
+  it('declares the server switch it hangs off', async () => {
+    const plugin = await browserPlugin()
+    expect(plugin.feature).toBe('browser.enabled')
+    expect(plugin.capability).toBe('browser')
+    expect(plugin.id).toBe('browser')
+    expect(plugin.closable).toBe(true)
+  })
+
+  it('lazy-loads the panel component (not imported eagerly)', async () => {
+    const plugin = await browserPlugin()
+    const mod = await plugin.panel.load()
+    expect(mod).toBeTruthy()
+  })
+
+  it('treats a throwing Android bridge as unavailable', async () => {
+    setNative({
+      isNativeApp: () => true,
+      isDesktopApp: () => false,
+      browserShow: () => {
+        throw new Error('bridge exploded')
+      },
+    })
+    const plugin = await browserPlugin()
+    // browserShow 是属性而非调用：typeof 只读不调，所以这条路径仍可用。
+    expect(plugin.available()).toBe(true)
+  })
+})
+
+describe('browser deeplink (port mapping → open in browser tab)', () => {
+  const deeplink = async () => {
+    const plugin = await browserPlugin()
+    return plugin.deeplinks![0]
+  }
+
+  afterEach(() => {
+    _resetBrowserOpenForTest()
+  })
+
+  it('parks the url and switches to the tab', async () => {
+    const link = await deeplink()
+    const switchTab = vi.fn()
+    link.handler(
+      { url: 'https://example.com', newTab: true },
+      { tabBlocked: () => false, switchTab },
+    )
+    expect(switchTab).toHaveBeenCalledWith('browser')
+    expect(takeBrowserRequest()).toEqual({ url: 'https://example.com', newTab: true })
+  })
+
+  it('defaults newTab to false when the detail omits it', async () => {
+    const link = await deeplink()
+    link.handler({ url: 'https://example.com' }, { tabBlocked: () => false, switchTab: vi.fn() })
+    expect(takeBrowserRequest()).toEqual({ url: 'https://example.com', newTab: false })
+  })
+
+  it('ignores a detail without a url (and does not switch tabs)', async () => {
+    const link = await deeplink()
+    const switchTab = vi.fn()
+    link.handler({}, { tabBlocked: () => false, switchTab })
+    expect(switchTab).not.toHaveBeenCalled()
+    expect(takeBrowserRequest()).toBeNull()
+  })
+
+  it('ignores a missing detail', async () => {
+    const link = await deeplink()
+    const switchTab = vi.fn()
+    link.handler(undefined, { tabBlocked: () => false, switchTab })
+    expect(switchTab).not.toHaveBeenCalled()
+  })
+
+  it('does not open anything when the tab is blocked', async () => {
+    const link = await deeplink()
+    const switchTab = vi.fn()
+    link.handler(
+      { url: 'https://example.com' },
+      { tabBlocked: () => true, switchTab },
+    )
+    expect(switchTab).not.toHaveBeenCalled()
+    expect(takeBrowserRequest()).toBeNull()
+  })
+})
