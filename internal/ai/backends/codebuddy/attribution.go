@@ -41,7 +41,27 @@ func FrameAttribution(conn *ai.ACPConn, meta map[string]any) *ai.FrameAttributio
 	if len(meta) == 0 {
 		return nil
 	}
-	name := ai.MetaString(meta[metaKeyMemberEvent])
+	parent := ai.ExtractParentToolCallIDForHook(meta)
+	name, parent := frameMember(conn, meta, parent)
+	if name == "" && parent == "" {
+		return nil
+	}
+	return &ai.FrameAttribution{
+		MemberName:       name,
+		MemberColor:      frameMemberColor(conn, name),
+		ParentToolCallID: parent,
+	}
+}
+
+// frameMember resolves which team member a frame belongs to, and the parent
+// link that identifies it.
+//
+// Two shapes are read, in order: the member's own content frame (`memberEvent`),
+// then the spawn frame that hosts its timeline (`memberName`). The parent link
+// is filled in from the member's spawn card when the frame carries none, and a
+// replayed member frame that lost its event is resolved back from that link.
+func frameMember(conn *ai.ACPConn, meta map[string]any, parent string) (name, resolvedParent string) {
+	name = ai.MetaString(meta[metaKeyMemberEvent])
 	if name == "" {
 		// Not member content. Fall back to the spawn-frame shape so the Agent
 		// card that hosts a member reads as that member.
@@ -49,7 +69,6 @@ func FrameAttribution(conn *ai.ACPConn, meta map[string]any) *ai.FrameAttributio
 	}
 	// The standard parent link wins when present (ordinary sub-agent content);
 	// only member frames, which carry no link, need the name join.
-	parent := ai.ExtractParentToolCallIDForHook(meta)
 	if parent == "" && name != "" && conn != nil {
 		parent = conn.MemberToolCallID(name)
 	}
@@ -62,21 +81,25 @@ func FrameAttribution(conn *ai.ACPConn, meta map[string]any) *ai.FrameAttributio
 	if name == "" && parent != "" && conn != nil {
 		name = conn.MemberNameForToolCallID(parent)
 	}
-	color := ""
-	if name != "" && conn != nil {
-		if state := conn.GetCachedTeamState(); state != nil {
-			for _, m := range state.Members {
-				if m.Name == name {
-					color = m.Color
-					break
-				}
-			}
+	return name, parent
+}
+
+// frameMemberColor returns the member's own color, or "" when the frame names
+// no member (or the team state is not cached yet).
+func frameMemberColor(conn *ai.ACPConn, name string) string {
+	if name == "" || conn == nil {
+		return ""
+	}
+	state := conn.GetCachedTeamState()
+	if state == nil {
+		return ""
+	}
+	for _, m := range state.Members {
+		if m.Name == name {
+			return m.Color
 		}
 	}
-	if name == "" && parent == "" {
-		return nil
-	}
-	return &ai.FrameAttribution{MemberName: name, MemberColor: color, ParentToolCallID: parent}
+	return ""
 }
 
 // PermissionMemberAttribution reads the Agent Team attribution CodeBuddy stamps

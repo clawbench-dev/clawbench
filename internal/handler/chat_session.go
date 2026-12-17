@@ -664,19 +664,8 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	// edit every task before they may delete a conversation — but the caller
 	// must first learn which tasks will be switched back to "one new session
 	// per run". The client re-sends with force=1 after confirming.
-	if r.URL.Query().Get("force") != "1" {
-		if names, err := service.TaskNamesBoundToSession(sessionID); err != nil {
-			slog.Warn("failed to check task bindings before destroying session",
-				slog.String("session_id", sessionID), slog.String("err", err.Error()))
-		} else if len(names) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"ok":        false,
-				"code":      "SessionUsedByTasks",
-				"taskNames": names,
-				"error":     "session is the execution target of scheduled tasks",
-			})
-			return
-		}
+	if r.URL.Query().Get("force") != "1" && refuseIfBoundToTasks(w, sessionID) {
+		return
 	}
 
 	// Capture the owning project and agent BEFORE the row is deleted (see
@@ -702,6 +691,45 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	teardownDestroyedSession(sessionID, agentID)
+
+	// Tell other devices the session is gone (see ArchiveSession). If it was the
+	// project's last session, the server has already created the replacement.
+	replacement := backfillSessionAfterRemoval(r, removedProject)
+	service.BroadcastSessionRemoved(sessionID, removedProject, replacement)
+
+	sessionCount, _ := service.GetSessionCount(projectPath)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
+}
+
+// refuseIfBoundToTasks answers 409 and reports true when scheduled tasks point
+// at this session, so the client can ask the user before the delete lands. A
+// lookup failure is logged and treated as "not bound": refusing the delete
+// because the check itself broke would be worse than letting it through.
+func refuseIfBoundToTasks(w http.ResponseWriter, sessionID string) bool {
+	names, err := service.TaskNamesBoundToSession(sessionID)
+	if err != nil {
+		slog.Warn("failed to check task bindings before destroying session",
+			slog.String("session_id", sessionID), slog.String("err", err.Error()))
+		return false
+	}
+	if len(names) == 0 {
+		return false
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"ok":        false,
+		"code":      "SessionUsedByTasks",
+		"taskNames": names,
+		"error":     "session is the execution target of scheduled tasks",
+	})
+	return true
+}
+
+// teardownDestroyedSession does the side effects of a session delete: stop the
+// running turn, tear down the agent connection (and its native transcript when
+// the setting says so), and drop the RAG chunks so the conversation leaves
+// search immediately rather than at purge time.
+func teardownDestroyedSession(sessionID, agentID string) {
 	// Cancel the running session before destroying to kill the CLI process.
 	if service.IsSessionRunning(sessionID) {
 		slog.Info("cancelling running session before destroy", "session_id", sessionID)
@@ -733,14 +761,6 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	} else if chunksDeleted > 0 {
 		slog.Info("deleted RAG chunks for deleted session", "session_id", sessionID, "chunks", chunksDeleted)
 	}
-
-	// Tell other devices the session is gone (see ArchiveSession). If it was the
-	// project's last session, the server has already created the replacement.
-	replacement := backfillSessionAfterRemoval(r, removedProject)
-	service.BroadcastSessionRemoved(sessionID, removedProject, replacement)
-
-	sessionCount, _ := service.GetSessionCount(projectPath)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
 }
 
 // closeGroupMemberConns closes the ACP connection of every member of a group.

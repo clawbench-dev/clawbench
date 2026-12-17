@@ -190,38 +190,7 @@ func resolveIntValue(values map[string]any, key string, defaultVal int) int {
 // feeds both voice summarization and conversation recommendation, so the test
 // always probes the helper_model.api endpoint regardless of summarize.tts_backend.
 func testSummarizeVoice(ctx context.Context, values map[string]any) ConnectivityTestResult {
-	// Optional scene (`values["helper_model.scene"]` = e.g. "translate"): probe
-	// what that scene would actually call — its own helper_model.tasks.<scene>
-	// binding (draft value first, then saved config), falling back to the
-	// general model exactly like ResolveHelperModelConfig does at run time.
-	// A scene-only configuration (general left empty) must test as configured.
-	scene, _ := values["helper_model.scene"].(string)
-	sceneField := "helper_model.tasks." + scene
-	var sceneValid bool
-	if scene != "" {
-		_, sceneValid = model.SummaryTaskByID(model.SummaryTask(scene))
-	}
-	var scenePID int64
-	sceneModel := ""
-	if sceneValid {
-		scenePID = summaryTaskProviderID(values, sceneField)
-		if tc, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTask(scene)]; ok && tc.ProviderID != nil {
-			sceneModel = tc.Model
-		}
-		if v := resolveStringValue(values, sceneField+".model", sceneModel); v != "" {
-			sceneModel = v
-		}
-	}
-
-	modelName := ""
-	providerID := int64(0)
-	if sceneValid && scenePID > 0 {
-		modelName = sceneModel
-		providerID = scenePID
-	} else {
-		modelName = resolveStringValue(values, "helper_model.model", model.ConfigInstance.HelperModel.Model)
-		providerID = summaryProviderID(values)
-	}
+	modelName, providerID := summarizeProbeTarget(values)
 	if modelName == "" {
 		// A bound provider resolves its own default model, same as at run time.
 		if p := model.GetProvider(providerID); p != nil {
@@ -247,6 +216,40 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 		format = model.ProviderProtocolAnthropic
 	}
 	return testAPISummarizer(ctx, p.BaseURL, p.APIKey, modelName, format)
+}
+
+// summarizeProbeTarget resolves the (model, provider) pair the probe should
+// call.
+//
+// Optional scene (`values["helper_model.scene"]` = e.g. "translate"): probe
+// what that scene would actually call — its own helper_model.tasks.<scene>
+// binding (draft value first, then saved config), falling back to the general
+// model exactly like ResolveHelperModelConfig does at run time. A scene-only
+// configuration (general left empty) must test as configured.
+func summarizeProbeTarget(values map[string]any) (modelName string, providerID int64) {
+	scene, _ := values["helper_model.scene"].(string)
+	sceneField := "helper_model.tasks." + scene
+	var sceneValid bool
+	if scene != "" {
+		_, sceneValid = model.SummaryTaskByID(model.SummaryTask(scene))
+	}
+	var scenePID int64
+	sceneModel := ""
+	if sceneValid {
+		scenePID = summaryTaskProviderID(values, sceneField)
+		if tc, ok := model.ConfigInstance.HelperModel.Tasks[model.SummaryTask(scene)]; ok && tc.ProviderID != nil {
+			sceneModel = tc.Model
+		}
+		if v := resolveStringValue(values, sceneField+".model", sceneModel); v != "" {
+			sceneModel = v
+		}
+	}
+
+	if sceneValid && scenePID > 0 {
+		return sceneModel, scenePID
+	}
+	return resolveStringValue(values, "helper_model.model", model.ConfigInstance.HelperModel.Model),
+		summaryProviderID(values)
 }
 
 // summaryTaskProviderID reads a scene's draft provider_id (`<field>.provider_id`)

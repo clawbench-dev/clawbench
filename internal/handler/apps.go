@@ -717,7 +717,11 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 	return true
 }
 
-// serveAppSuffixRoute 按路径后缀把请求交给对应的应用操作。
+// appSuffixRoutes 把「路径后缀 → 应用操作」列成一张表。
+//
+// 用表而不是一串 case，是为了让「新增一条平台保留后缀」只改一行，也免得
+// 每条都重复写一遍 `appIDFromPath(r, 后缀) != ""` 那道守卫（漏一条的症状
+// 见下）。
 //
 // 每条后缀都带 `appIDFromPath(r, "<后缀>") != ""` 这一道：它要求路径正好是
 // `<id>/<后缀>` 这一层，再往下嵌套的一律转发给应用自己。
@@ -726,25 +730,20 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 // 就会被平台抢先处理掉，返回的还是「应用 id 非法」——原因和真实情况毫不相干，
 // 极难查。`_upload` 那条一早就加了这道判断（见它自己的注释），其余几条漏了；
 // 现在补齐。
-func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
-	switch {
-	case strings.HasSuffix(path, "/start") && appIDFromPath(r, "/start") != "":
-		ServeAppStart(w, r)
-	case strings.HasSuffix(path, "/stop") && appIDFromPath(r, "/stop") != "":
-		ServeAppStop(w, r)
-	case strings.HasSuffix(path, "/status") && appIDFromPath(r, "/status") != "":
-		ServeAppStatus(w, r)
+var appSuffixRoutes = []struct {
+	suffix  string
+	handler http.HandlerFunc
+}{
+	{"/start", ServeAppStart},
+	{"/stop", ServeAppStop},
+	{"/status", ServeAppStatus},
 	// 详情与日志：应用中心的详情页用。它们必须在 /invoke 与默认转发之前匹配，
 	// 否则会被当成应用自己的后端路径转发过去（症状是详情页一直转圈：
 	// 应用没在跑，转发无处可去）。
-	case strings.HasSuffix(path, "/detail") && appIDFromPath(r, "/detail") != "":
-		ServeAppDetail(w, r)
-	case strings.HasSuffix(path, "/log") && appIDFromPath(r, "/log") != "":
-		ServeAppLog(w, r)
-	case strings.HasSuffix(path, "/restart-on-failure") && appIDFromPath(r, "/restart-on-failure") != "":
-		ServeAppRestartOnFailure(w, r)
-	case strings.HasSuffix(path, "/invoke") && appIDFromPath(r, "/invoke") != "":
-		ServeAppInvoke(w, r)
+	{"/detail", ServeAppDetail},
+	{"/log", ServeAppLog},
+	{"/restart-on-failure", ServeAppRestartOnFailure},
+	{"/invoke", ServeAppInvoke},
 	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）
 	// 通过父页面桥把图片传上来。以 `_` 开头，与平台其它保留路径同一约定，
 	// 带后台应用自己的 `/_upload` 接口会因此被占用——这是刻意的：上传必须由
@@ -752,16 +751,24 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 	//
 	// 只在 `<id>/_upload` 这一层拦截（id 不含斜杠）；`api/_upload` 这种应用
 	// 自己的嵌套路径仍走转发，否则会把别人的接口吃掉。
-	case strings.HasSuffix(path, "/_upload") && appIDFromPath(r, "/_upload") != "":
-		ServeAppUploadByID(w, r)
+	{"/_upload", ServeAppUploadByID},
+}
+
+func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
+	for _, route := range appSuffixRoutes {
+		if strings.HasSuffix(path, route.suffix) && appIDFromPath(r, route.suffix) != "" {
+			route.handler(w, r)
+			return
+		}
+	}
 	// 页面路径是 `<id>/ui/<文件>`，天然是多段的，所以这里不能照上面那样用
 	// appIDFromPath。改判「`/ui/` 之前只有一段」——`<id>/api/ui/x` 这种应用
 	// 自己的嵌套路径仍然转发过去，不会被当成平台的页面请求。
-	case appUISegment(path) != "":
+	if appUISegment(path) != "" {
 		ServeAppUI(w, r)
-	default:
-		ServeAppProxy(w, r)
+		return
 	}
+	ServeAppProxy(w, r)
 }
 
 // appUISegment 判断这条路径是不是平台的页面请求（`<id>/ui/...`）。
