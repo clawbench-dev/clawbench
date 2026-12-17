@@ -35,10 +35,10 @@ func Run(ctx context.Context, dataDir string) error {
 
 	gw := NewGateway(tf.BaseURL, dataDir)
 
-	srv := mcp.NewServer(&mcp.Implementation{
+	srv := newServer(&mcp.Implementation{
 		Name:    "clawbench",
 		Version: version.Get(),
-	}, nil)
+	})
 	registerAll(srv, gw, enabled)
 
 	slog.Info("mcp-server: 已启动", "base_url", tf.BaseURL, "project", gw.Project(), "tools", len(enabled))

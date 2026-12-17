@@ -91,6 +91,13 @@ const (
 	// into EVERY agent system prompt, so an unbounded value would be a
 	// per-turn cost the user cannot see. 4000 runes is a few paragraphs.
 	MaxUserProfileRunes = 4000
+	// MaxMemoryContentRunes bounds one self-improvement memory sentence. A
+	// memory is injected into every prompt, so one entry stays one short
+	// statement. Shared by the learning agent's memory_write tool, the MCP
+	// memory_write tool and the HTTP endpoint so the three cannot drift.
+	MaxMemoryContentRunes = 80
+	// MaxMemorySubjectRunes bounds the memory's topic phrase.
+	MaxMemorySubjectRunes = 40
 	// MaxMeetingAttendeeRunes bounds 参会称呼, the meeting display name. Same
 	// length as the account nickname so nothing a user already typed becomes
 	// invalid, but the two values are validated separately: this one is only

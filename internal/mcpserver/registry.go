@@ -244,6 +244,10 @@ var toolMetas = map[string]toolMeta{
 	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
+	// 记忆（自我提升）
+	"memory_list":  {Label: "列出记忆", Group: GroupConfig, ReadOnly: true},
+	"memory_write": {Label: "写入或删除记忆", Group: GroupConfig},
+
 	// 凭证（给第三方 CLI 的 MCP 工具）
 	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
 	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},

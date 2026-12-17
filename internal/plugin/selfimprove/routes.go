@@ -2,6 +2,7 @@ package selfimprove
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"clawbench/internal/httpx"
 	"clawbench/internal/middleware"
+	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	core "clawbench/internal/selfimprove"
 	"clawbench/internal/store"
@@ -477,8 +479,16 @@ func ServeClearDeletedSkills(w http.ResponseWriter, r *http.Request) {
 // Every entry is returned, including archived ones and entries replaced by a
 // newer version: "delete" in the UI is an archive, so the list has to show what
 // can be restored. The client filters by status/archived_at.
+//
+// POST 同一条路由：写一条记忆（内置 MCP 的 memory_write 工具走这里）。它与
+// 「夜间整理」那条通道用同一套存储规则（同主题替换、容量上限、敏感内容丢弃、
+// 必须带原话出处），所以写入的条目在面板里看起来与整理出来的一模一样。
 func ServeMemory(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodGet) {
+	if !httpx.RequireMethod(w, r, http.MethodGet, http.MethodPost) {
+		return
+	}
+	if r.Method == http.MethodPost {
+		serveMemoryCreate(w, r)
 		return
 	}
 	pid := projectID(r)
@@ -502,6 +512,104 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 		project = []core.MemoryEntry{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
+}
+
+// serveMemoryCreate writes one memory: POST /api/self-improve/memory.
+//
+// 内置 MCP 的 memory_write 工具走这里。它与夜间整理那条通道共用同一套存储
+// 规则（同主题替换、每个作用域的上限、敏感内容丢弃、必须带来源），所以工具
+// 写进来的条目在面板里和整理出来的长得一样、也受同样的保护。
+func serveMemoryCreate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Scope     string `json:"scope"`
+		Kind      string `json:"kind"`
+		Subject   string `json:"subject"`
+		Content   string `json:"content"`
+		Quote     string `json:"quote"`
+		SessionID string `json:"session_id"`
+		MessageID int64  `json:"message_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	subject := strings.TrimSpace(body.Subject)
+	content := strings.TrimSpace(body.Content)
+	if subject == "" || content == "" {
+		writeErr(w, http.StatusBadRequest, "subject 与 content 都不能为空")
+		return
+	}
+	if n := len([]rune(subject)); n > model.MaxMemorySubjectRunes {
+		writeErr(w, http.StatusBadRequest,
+			fmt.Sprintf("subject 有 %d 个字，超过 %d 字上限", n, model.MaxMemorySubjectRunes))
+		return
+	}
+	if n := len([]rune(content)); n > model.MaxMemoryContentRunes {
+		writeErr(w, http.StatusBadRequest,
+			fmt.Sprintf("content 有 %d 个字，超过 %d 字上限（记忆会进每一轮提示词，只留一句话）",
+				n, model.MaxMemoryContentRunes))
+		return
+	}
+
+	scope := core.ScopeProject
+	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
+	case "", string(core.ScopeProject):
+	case string(core.ScopeGlobal):
+		scope = core.ScopeGlobal
+	default:
+		writeErr(w, http.StatusBadRequest, "scope 只能是 global 或 project")
+		return
+	}
+	pid := int64(0)
+	if scope == core.ScopeProject {
+		pid = projectID(r)
+		if pid <= 0 {
+			writeErr(w, http.StatusBadRequest, "需要指定项目")
+			return
+		}
+	}
+
+	kind := core.MemoryKind(strings.TrimSpace(body.Kind))
+	switch kind {
+	case core.MemoryPreference, core.MemoryFact, core.MemoryEnvironment:
+	default:
+		kind = core.MemoryFact
+	}
+	// 来源是必填的：一条说不出出处的记忆，事后没法核对。原话可以不填（普通
+	// 对话里模型往往直接转述），但会话 id 由调用方带上。
+	sessionID := strings.TrimSpace(body.SessionID)
+	quote := strings.TrimSpace(body.Quote)
+	if sessionID == "" && quote == "" {
+		writeErr(w, http.StatusBadRequest, "需要 session_id 或 quote 至少一个，说明这条记忆从哪来")
+		return
+	}
+	// 敏感内容过滤：记忆会随每一轮提示词发出去，所以这里再查一遍（模型可能
+	// 把密钥原样引用回来）。
+	if pat, hit := core.RedactMemoryText(subject + "\n" + content + "\n" + quote); hit {
+		writeErr(w, http.StatusBadRequest, "这条记忆里含有敏感内容（"+pat+"），已拒绝")
+		return
+	}
+
+	now := time.Now()
+	entry := core.MemoryEntry{
+		Scope:      scope,
+		ProjectID:  pid,
+		Kind:       kind,
+		Subject:    subject,
+		Content:    content,
+		Confidence: core.ConfidenceFact,
+		Sources: []core.MemorySource{{
+			SessionID: sessionID,
+			MessageID: body.MessageID,
+			Quote:     quote,
+			At:        now,
+		}},
+	}
+	stored, _, err := core.UpsertMemory(entry, now)
+	if err != nil {
+		writeMemoryErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, stored)
 }
 
 // ServeMemoryAction edits, archives, restores or moves one memory entry:
@@ -570,7 +678,14 @@ func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	if r.Method == http.MethodDelete {
-		if err = core.DeleteMemory(scope, projectIDForScope, id, core.DeletedByUser, "", now); err != nil {
+		// 删除者由调用方声明：浏览器/面板是用户自己删的（默认），内置 MCP 的
+		// memory_write 带 deleted_by=ai，面板上标成「AI 删除的」并显示原因。
+		by := core.DeletedByUser
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("deleted_by")), string(core.DeletedByAI)) {
+			by = core.DeletedByAI
+		}
+		reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+		if err = core.DeleteMemory(scope, projectIDForScope, id, by, reason, now); err != nil {
 			writeMemoryErr(w, err)
 			return
 		}

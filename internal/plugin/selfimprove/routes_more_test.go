@@ -993,7 +993,130 @@ func TestServeMemory_EmptyListsAreArrays(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/memory", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeMemory(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "POST 现在是写记忆；空请求体按坏请求拒")
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/memory", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeMemory(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// POST 写一条记忆：走与夜间整理同一套存储规则，写进去的条目在列表里能查到。
+func TestServeMemoryCreate_WritesEntry(t *testing.T) {
+	useTestDB(t)
+	body := `{"scope":"project","kind":"preference","subject":"测试命令","content":"单包测试用 go test ./internal/xxx/","session_id":"s1","quote":"就用 go test 单包跑"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory?project_id=1", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var stored core.MemoryEntry
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &stored))
+	assert.NotEmpty(t, stored.ID)
+	assert.Equal(t, core.MemoryPreference, stored.Kind)
+	assert.Equal(t, "测试命令", stored.Subject)
+	assert.Equal(t, "单包测试用 go test ./internal/xxx/", stored.Content)
+	assert.True(t, stored.Live(), "写入即生效")
+	require.Len(t, stored.Sources, 1)
+	assert.Equal(t, "s1", stored.Sources[0].SessionID)
+
+	list, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+}
+
+// 同主题再写一次是替换而不是新增（存储层自己的规则，接口不另做一套）。
+func TestServeMemoryCreate_SameSubjectReplaces(t *testing.T) {
+	useTestDB(t)
+	post := func(content string) *httptest.ResponseRecorder {
+		body := `{"subject":"产物目录","content":"` + content + `","session_id":"s1"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory?project_id=1", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		ServeMemory(w, req)
+		return w
+	}
+	require.Equal(t, http.StatusOK, post("产物必须叫 dist/").Code)
+	require.Equal(t, http.StatusOK, post("产物必须叫 .clawbench-web/").Code)
+
+	list, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Contains(t, list[0].Content, ".clawbench-web")
+	assert.Equal(t, 2, list[0].Version)
+}
+
+// 字段校验：主题/内容必填且限长、作用域只认两个、必须带来源、敏感内容拒绝。
+func TestServeMemoryCreate_Validation(t *testing.T) {
+	useTestDB(t)
+	long := strings.Repeat("字", model.MaxMemoryContentRunes+1)
+	cases := map[string]struct {
+		body string
+		want int
+	}{
+		"缺主题":   {`{"content":"x","session_id":"s"}`, http.StatusBadRequest},
+		"缺内容":   {`{"subject":"t","session_id":"s"}`, http.StatusBadRequest},
+		"内容超长":  {`{"subject":"t","content":"` + long + `","session_id":"s"}`, http.StatusBadRequest},
+		"作用域非法": {`{"scope":"everywhere","subject":"t","content":"x","session_id":"s"}`, http.StatusBadRequest},
+		"缺来源":   {`{"subject":"t","content":"x"}`, http.StatusBadRequest},
+		"含密钥":   {`{"subject":"密钥","content":"API key 是 sk-abcdef123456","session_id":"s"}`, http.StatusBadRequest},
+		"项目缺失":  {`{"subject":"t","content":"x","session_id":"s"}`, http.StatusBadRequest},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := "/api/self-improve/memory?project_id=1"
+			if name == "项目缺失" {
+				path = "/api/self-improve/memory"
+			}
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+			ServeMemory(w, req)
+			assert.Equal(t, tc.want, w.Code, w.Body.String())
+		})
+	}
+	list, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	assert.Empty(t, list, "被拒的写入一条都不能落盘")
+}
+
+// 全局作用域只在显式传 scope=global 时生效，且不需要项目。
+func TestServeMemoryCreate_GlobalScope(t *testing.T) {
+	useTestDB(t)
+	body := `{"scope":"global","kind":"fact","subject":"主服务端口","content":"20000 是主服务端口","session_id":"s1"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/memory", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	global, err := core.ListMemory(core.ScopeGlobal, 0)
+	require.NoError(t, err)
+	require.Len(t, global, 1)
+	assert.Equal(t, core.ScopeGlobal, global[0].Scope)
+}
+
+// 删除者可以由调用方声明：AI 删的带原因，面板据此标「AI 删除的」。
+func TestServeMemoryDelete_RecordsAIDeleter(t *testing.T) {
+	useTestDB(t)
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryFact,
+		Subject: "旧结论", Content: "过时了",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q"}},
+	}, time.Now())
+	require.NoError(t, err)
+	list, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+
+	req := httptest.NewRequest(http.MethodDelete,
+		"/api/self-improve/memory/"+list[0].ID+"?project_id=1&deleted_by=ai&reason=%E5%B7%B2%E7%BB%8F%E6%94%B9%E4%BA%86", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemoryAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	after, err := core.ListMemory(core.ScopeProject, 1)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, core.DeletedByAI, after[0].DeletedBy)
+	assert.Equal(t, "已经改了", after[0].DeletedReason)
 }
 
 // 记忆条目路径上未知的子动作走回退分支（405 / 404），而不是被当成子动作处理。

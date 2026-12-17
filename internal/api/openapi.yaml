@@ -14313,6 +14313,59 @@ paths:
       responses:
         "200":
           description: "两份列表，形如 {global: [...], project: [...]}"
+    post:
+      tags: [SelfImprove]
+      summary: 写一条记忆（内置 MCP 的 memory_write 工具走这里）
+      description: 与夜间整理共用同一套存储规则：同主题替换、每个作用域有上限（self_improve.memory_max_entries）、敏感内容丢弃、必须带来源（session_id 或 quote）。作用域只能是当前项目或全局；不弹确认框，写错的可在「自我提升 → 记忆」里删除（进回收站、保留期内可恢复）。
+      operationId: selfImproveCreateMemory
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          description: 项目路径；缺省时取 clawbench_project cookie
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, content]
+              properties:
+                scope:
+                  type: string
+                  enum: [project, global]
+                  description: 缺省为 project；global 需显式传
+                kind:
+                  type: string
+                  enum: [preference, fact, environment]
+                  description: 缺省为 fact
+                subject:
+                  type: string
+                  description: 稳定短主题，最多 40 字；同主题替换而不是新增
+                content:
+                  type: string
+                  description: 一句话陈述，最多 80 字
+                quote:
+                  type: string
+                  description: 用户原话（与 session_id 至少给一个）
+                session_id:
+                  type: string
+                  description: 来源会话 id（内置智能体自动带；与 quote 至少给一个）
+                message_id:
+                  type: integer
+                  description: 原话所在的消息 id（可选）
+      responses:
+        "200":
+          description: 写入后的记忆条目
+        "400":
+          description: 字段缺失/超长/含敏感内容/缺来源/作用域非法
+        "409":
+          description: 该作用域记忆已满（self_improve.memory_max_entries）
   /api/self-improve/memory/{id}:
     patch:
       tags: [SelfImprove]
@@ -14351,7 +14404,7 @@ paths:
     delete:
       tags: [SelfImprove]
       summary: 删除一条记忆（移出注入，可恢复）
-      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by=user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
+      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by，默认 user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
       operationId: selfImproveDeleteMemory
       parameters:
         - name: id
@@ -14361,6 +14414,17 @@ paths:
             type: string
         - name: project_path
           in: query
+          schema:
+            type: string
+        - name: deleted_by
+          in: query
+          description: 谁删的：user（默认）或 ai（内置 MCP 的 memory_write 工具删的，面板上标「AI 删除的」）
+          schema:
+            type: string
+            enum: [user, ai]
+        - name: reason
+          in: query
+          description: 删除原因（deleted_by=ai 时记在条目上）
           schema:
             type: string
       responses:
