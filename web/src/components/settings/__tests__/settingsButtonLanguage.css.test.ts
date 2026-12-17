@@ -76,7 +76,7 @@ const ACTION_ROWS: Array<[file: string, selector: string]> = [
   ['AppCenterSetting.vue', '.ac-actions'],
   ['AppDetailSetting.vue', '.acd-actions'],
   ['KbSetting.vue', '.kb-actions'],
-  ['MCPSetting.vue', '.mcp-add-actions'],
+  ['MCPSetting.vue', '.mcp-toolbar'],
   ['MeetingRelaySetting.vue', '.relay-panel__actions'],
   ['NotificationsSetting.vue', '.notifications-actions'],
   ['ProjectDetailSetting.vue', '.project-detail__actions'],

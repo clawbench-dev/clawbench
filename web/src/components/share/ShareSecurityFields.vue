@@ -156,7 +156,7 @@ const ttlPlaceholder = computed(() => {
 }
 
 .share-security-hint {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
   line-height: 1.4;
 }

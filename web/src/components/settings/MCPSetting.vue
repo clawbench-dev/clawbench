@@ -570,11 +570,13 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-4);
 }
-/* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。 */
+/* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。
+   这一行也是正文里的动作行：按设置页统一规则换行、16px 行距（见
+   settingsButtonLanguage.css.test.ts 的 ACTION_ROWS）。 */
 .mcp-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 .mcp-toolbar .fbtn {
   display: inline-flex;
