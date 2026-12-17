@@ -134,12 +134,17 @@ const stderrBufferLimit = stderrTailLimit + 1
 //
 // The wait has to come first: the child's last line is still in the pipe right
 // after Process.Kill, and closing the read end throws those bytes away (the
-// drain then sees EOF with an empty ring and the quoted tail is empty — measured
-// on a loaded macOS runner). stderrDrainAfterClose bounds the follow-up wait for
-// the case a descendant inherited the write end and kept the drain parked.
+// drain then sees EOF with an empty ring and the quoted tail is empty).
+//
+// The budget is generous on purpose. This runs only on the initialize-failure
+// path, and the wait ends as soon as the child's write end closes — so the
+// deadline is not a cost, it is the worst case for a machine so loaded that the
+// drain goroutine has not been scheduled yet (measured: 200ms was not enough on
+// a loaded macOS runner, and the test that pins the quoted stderr failed there
+// while passing locally).
 const (
-	stderrDrainGrace      = 200 * time.Millisecond
-	stderrDrainAfterClose = 100 * time.Millisecond
+	stderrDrainGrace      = 2 * time.Second
+	stderrDrainAfterClose = 500 * time.Millisecond
 )
 
 // tail returns the trimmed newest stderrTailLimit bytes, prefixed with "..."
