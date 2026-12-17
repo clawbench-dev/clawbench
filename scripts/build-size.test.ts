@@ -265,6 +265,16 @@ describe('Build output verification (Issue #328)', () => {
             //     entry chunk. Budget raised to measured + the same ~40KB
             //     headroom (a whole 记忆 history dialog is a lazy sub-chunk).
             //
+            //   - 2026-12-18 re-measured at 4,356,472 (+105,936 over the 12-14
+            //     measurement): the browser / secrets / pdftrans backlog merged
+            //     into main (244 commits). Preload set unchanged (same 9
+            //     files), no new dependency; growth is the eagerly bundled
+            //     i18n pair (zh + en both carry the new browser, secrets,
+            //     pdftrans and self-improve panel strings — +907/-493 lines
+            //     across the two locale tables) plus the plugin registration
+            //     code in the entry chunk. Budget raised to measured + the
+            //     same ~40KB headroom.
+            //
             // The headroom stays ~40KB on purpose (r1 review): raising this
             // number to whatever the build happens to weigh turns the test into
             // a rubber stamp. If it trips, re-measure and say in the commit
@@ -273,7 +283,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_290_000
+            const firstScreenThreshold = 4_400_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)
