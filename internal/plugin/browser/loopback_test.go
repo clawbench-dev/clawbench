@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
@@ -107,8 +108,9 @@ func TestPrepareNavigate_SameMachineDoesNotRewrite(t *testing.T) {
 	// 这里直接验「主人连在本机上」的判定给 false。
 	assert.True(t, isLoopbackHost(hostOf("127.0.0.1:40000")))
 
+	mapped := 0
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
-		t.Fatal("同机时不该建端口映射")
+		mapped++
 		return 0, nil
 	})
 	defer restore()
@@ -116,17 +118,20 @@ func TestPrepareNavigate_SameMachineDoesNotRewrite(t *testing.T) {
 	// 没有主人时走「不在同一台」那条路，所以这里只验证同机判定本身。
 	assert.False(t, sameMachine(""))
 	assert.False(t, sameMachine("no-such-client"))
+	assert.Zero(t, mapped, "只是问 sameMachine，不该去建映射")
 }
 
 func TestPrepareNavigate_NonLoopbackIsUntouched(t *testing.T) {
+	mapped := 0
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
-		t.Fatal("公网地址不该建端口映射")
+		mapped++
 		return 0, nil
 	})
 	defer restore()
 
 	got, changed, err := prepareNavigate("https://example.com/a")
 	require.NoError(t, err)
+	assert.Zero(t, mapped, "公网地址不该建端口映射")
 	assert.False(t, changed)
 	assert.Equal(t, "https://example.com/a", got)
 }
@@ -231,14 +236,16 @@ func TestPrepareNavigate_SameMachineSkipsMapping(t *testing.T) {
 	restoreMgr := swapWSManagerForTest(t, map[string]string{"local": "127.0.0.1:40000"})
 	defer restoreMgr()
 
+	mapped := 0
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
-		t.Fatal("同机时不该建端口映射")
+		mapped++
 		return 0, nil
 	})
 	defer restore()
 
 	got, changed, err := prepareNavigate("http://127.0.0.1:3000/")
 	require.NoError(t, err)
+	assert.Zero(t, mapped, "同机时不该建端口映射")
 	assert.False(t, changed)
 	assert.Equal(t, "http://127.0.0.1:3000/", got)
 }
@@ -277,8 +284,9 @@ func TestServeExec_NonNavigateArgsUntouched(t *testing.T) {
 	b.Claim("dev-1")
 	defer tokenForTest(t)()
 
+	mapped := 0
 	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
-		t.Fatal("非 navigate 动作不该建端口映射")
+		mapped++
 		return 0, nil
 	})
 	defer restore()
@@ -295,6 +303,7 @@ func TestServeExec_NonNavigateArgsUntouched(t *testing.T) {
 	cmd := sent.at(0)
 	assert.Equal(t, "type", cmd.Name)
 	assert.Equal(t, "http://127.0.0.1:3000", cmd.Args["text"])
+	assert.Zero(t, mapped, "非 navigate 动作不该建端口映射")
 	require.NoError(t, b.Resolve(Result{ID: cmd.ID, OK: true, Text: "ok"}))
 	<-done
 }
@@ -371,4 +380,57 @@ func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "注册表里应当有这条映射")
+}
+
+// 没有在线的主人时不建端口映射：那条映射会留在注册表里，而用户从来没要过它
+// （命令本身也会因为「没有客户端」失败）。
+func TestServeExec_NoLiveOwnerDoesNotCreateMapping(t *testing.T) {
+	b, _ := withBroker(t, true)
+	b.Claim("dev-1")
+	defer tokenForTest(t)()
+
+	// 让主人掉线（认领还在，但设备离线）。
+	b.SetHooksForTest(func(string) bool { return false }, nil)
+
+	mapped := 0
+	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
+		mapped++
+		return 13000, nil
+	})
+	defer restore()
+
+	rec := httptest.NewRecorder()
+	serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+		`{"name":"navigate","args":{"url":"http://127.0.0.1:3000/"}}`))
+	assert.Equal(t, http.StatusConflict, rec.Code, "没有在线客户端时应当报 409")
+	assert.Zero(t, mapped, "没有在线客户端时不该建端口映射")
+}
+
+// 有在线的主人时才建（对照上面那条）。
+func TestServeExec_LiveOwnerCreatesMapping(t *testing.T) {
+	b, sent := withBroker(t, true)
+	b.Claim("dev-1")
+	defer tokenForTest(t)()
+
+	mapped := 0
+	restore := SetPortMapperForTest(func(int, string, string, string, string) (int, error) {
+		mapped++
+		return 13000, nil
+	})
+	defer restore()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rec := httptest.NewRecorder()
+		serveExec(rec, postJSONWithMCPToken("/api/browser/exec",
+			`{"name":"navigate","args":{"url":"http://127.0.0.1:3000/"}}`))
+	}()
+
+	waitForCommand(t, sent)
+	cmd := sent.at(0)
+	assert.Equal(t, 1, mapped, "有在线主人时应当建端口映射")
+	assert.Equal(t, "http://localhost:13000/", cmd.Args["url"])
+	require.NoError(t, b.Resolve(Result{ID: cmd.ID, OK: true, Text: "ok"}))
+	<-done
 }

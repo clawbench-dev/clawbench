@@ -3711,6 +3711,85 @@ describe('usePortForward', () => {
             mockIsAppMode.value = false
         })
 
+        describe('ensureLocalListener', () => {
+            // 服务端能自己登记一条映射（browser_navigate 打开服务端本机地址时
+            // 会这么做），但客户端本地那个监听只能由前端调原生桥来建。没有它，
+            // 地址改写成 localhost:<端口> 之后浏览器打开就是「拒绝连接」。
+            it('binds the local listener when the port is not reachable yet', async () => {
+                mockIsAppMode.value = true
+                const add = vi.fn().mockResolvedValue({ ok: true, port: 4173 })
+                ;(window as any).ClawBenchNative = {
+                    addForwardedPort: add,
+                    testPortReachable: vi.fn().mockResolvedValue(false),
+                }
+                mockApiGet.mockResolvedValue({
+                    ports: [{ port: 4173, localPort: 4173, host: '', direction: 'forward', enabled: true }],
+                })
+
+                const { usePortForward } = await import('@/composables/usePortForward')
+                const api = usePortForward()
+                await api.loadPorts(true)
+                const ok = await api.ensureLocalListener(4173)
+
+                expect(ok).toBe(true)
+                expect(add).toHaveBeenCalledWith(4173, 4173, '')
+
+                delete (window as any).ClawBenchNative
+                mockIsAppMode.value = false
+            })
+
+            it('does not bind again when the port already answers', async () => {
+                mockIsAppMode.value = true
+                const add = vi.fn()
+                ;(window as any).ClawBenchNative = {
+                    addForwardedPort: add,
+                    testPortReachable: vi.fn().mockResolvedValue(true),
+                }
+                mockApiGet.mockResolvedValue({
+                    ports: [{ port: 4173, localPort: 4173, host: '', direction: 'forward', enabled: true }],
+                })
+
+                const { usePortForward } = await import('@/composables/usePortForward')
+                const api = usePortForward()
+                await api.loadPorts(true)
+                const ok = await api.ensureLocalListener(4173)
+
+                expect(ok).toBe(true)
+                expect(add).not.toHaveBeenCalled()
+
+                delete (window as any).ClawBenchNative
+                mockIsAppMode.value = false
+            })
+
+            it('reports false when the port is not in the registry', async () => {
+                mockIsAppMode.value = true
+                const add = vi.fn()
+                ;(window as any).ClawBenchNative = {
+                    addForwardedPort: add,
+                    testPortReachable: vi.fn().mockResolvedValue(false),
+                }
+                mockApiGet.mockResolvedValue({ ports: [] })
+
+                const { usePortForward } = await import('@/composables/usePortForward')
+                const api = usePortForward()
+                await api.loadPorts(true)
+                const ok = await api.ensureLocalListener(9999)
+
+                expect(ok).toBe(false)
+                expect(add).not.toHaveBeenCalled()
+
+                delete (window as any).ClawBenchNative
+                mockIsAppMode.value = false
+            })
+
+            it('does nothing outside app mode (no native bridge to call)', async () => {
+                mockIsAppMode.value = false
+                const { usePortForward } = await import('@/composables/usePortForward')
+                const ok = await usePortForward().ensureLocalListener(4173)
+                expect(ok).toBe(false)
+            })
+        })
+
         it('no longer exposes copyServerAddress — the port item owns it', async () => {
             // The copy moved into ProxyPortItem, which renders the shared
             // CopyButton so the button itself can flash a check. The composable

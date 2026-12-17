@@ -104,7 +104,10 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 	// 打开服务端本机地址（127.0.0.1 / localhost）时，先把它变成客户端能访问的
 	// 本地地址：建一条端口映射，把地址改写到客户端监听的那个端口。浏览器跑在
 	// 客户端里，不这么做 127.0.0.1 指的是用户那台电脑，页面根本打不开。
-	if req.Name == "navigate" {
+	//
+	// 只在真有设备在认领浏览器时才建：没人开着页签时建的那条映射会留在注册表
+	// 里，而用户从来没要过它（命令本身也会因为「没有客户端」失败）。
+	if req.Name == "navigate" && Default().HasLiveOwner() {
 		if raw, ok := req.Args["url"].(string); ok {
 			rewritten, _, err := prepareNavigate(raw)
 			if err != nil {

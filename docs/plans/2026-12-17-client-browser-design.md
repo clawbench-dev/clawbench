@@ -210,8 +210,11 @@ elements:
 - **两端在同一台机器时不改写**：按 WS 订阅时记下的远端地址（`ws.Manager.ClientRemoteAddr`，`EventsHandler` 在 `Subscribe` 之后记一次）判断主人是不是连在本机上；同机时 127.0.0.1 本来就是那台机器，建映射是多此一举，还会把地址改坏。
 - **没写端口的不猜**：`http://localhost/` 通常是服务端自己那个网页服务，不是用户要的某个端口映射。
 - **端口映射不出来时说清原因**：409 + 「端口 N 没法映射到客户端…请换一个端口，或让用户在端口映射里放开它」。注册表没起来（启动失败或测试里没装）时把地址原样交出，让客户端把真实的失败报回来。
+- **没有在线客户端时不建映射**（`Broker.HasLiveOwner`）：没人开着页签时建的那条会留在注册表里，而用户从来没要过它。
 
-代码在 `internal/plugin/browser/loopback.go`（纯逻辑 + `prepareNavigate`），接线在 `routes.go` 的 `serveExec`（只对 `navigate` 生效）。
+**改写只是第一步**：客户端本地那个监听端口不是服务端能开的，得由前端调原生桥来建（`usePortForward().ensureLocalListener`，浏览器面板在 navigate 之前调它）。注册表里有记录 ≠ 这台机器上有人在听；少了这一步，地址改成 `localhost:<端口>` 之后浏览器打开仍是「拒绝连接」，与没改写一样。
+
+代码在 `internal/plugin/browser/loopback.go`（纯逻辑 + `prepareNavigate`），接线在 `routes.go` 的 `serveExec`（只对 `navigate` 生效），客户端那半步在 `web/src/composables/useBrowserPanel.ts` 的 `ensureLocalPortFor`。
 
 **三期（安卓已实现，鸿蒙未做）**：安卓端复用同一套协议与同一份页签界面——网页由原生盖在页签的网页区上（安卓的 WebView 里放不了另一个 WebView），执行脚本走 `evaluateJavascript`、截图把视图画到 Bitmap；见 `android/app/src/main/java/com/clawbench/app/EmbeddedBrowser.java` 与 `web/src/utils/androidBrowserBridge.ts`。与桌面端的差别：安卓没有独立存储分区（共用 Cookie/存储）。鸿蒙同理未做。
 

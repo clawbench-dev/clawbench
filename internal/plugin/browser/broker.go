@@ -247,6 +247,19 @@ func (b *Broker) State() (owner string) {
 	return b.owner
 }
 
+// HasLiveOwner 报告「此刻有设备在认领浏览器，而且它连着」。
+//
+// Exec 也会做同一组检查，但那里的检查发生在命令排队之后。需要「先问一句」
+// 的调用方（`browser_navigate` 会在转发前先建一条端口映射）要提前知道答案：
+// 没人开着页签时建的那条映射会留在注册表里，而用户从来没要过它。
+func (b *Broker) HasLiveOwner() bool {
+	owner := b.State()
+	if owner == "" {
+		return false
+	}
+	return b.isOnline(owner)
+}
+
 // Exec 执行一条浏览器命令，阻塞到有结果、超时或服务退出。
 //
 // 返回的 Result 里 OK=false 时 Error 就是给模型看的原因。
