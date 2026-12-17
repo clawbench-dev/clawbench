@@ -58,52 +58,36 @@
           </span>
           <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentNativeHint') }}</span>
         </div>
-        <div
+        <CapabilityRow
           v-for="s in visibleBuiltin"
           :key="s.path"
-          class="skills-drawer__row skills-drawer__row--static"
+          :name="s.name"
+          mark="lock"
+          :chip="sourceLabel(s)"
+          :badge="t('settings.items.skillsAgentLocked')"
+          :description="s.description"
+          :path="s.path"
         >
-          <span class="skills-drawer__mark">
+          <template #mark>
             <Lock :size="13" />
-          </span>
-          <div class="skills-drawer__body">
-            <div class="skills-drawer__name-line">
-              <span class="skills-drawer__name">{{ s.name }}</span>
-              <span class="skills-drawer__chip">{{ sourceLabel(s) }}</span>
-              <span class="skills-drawer__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
-            </div>
-            <div class="skills-drawer__desc">{{ s.description }}</div>
-            <div class="skills-drawer__path">{{ s.path }}</div>
-          </div>
-        </div>
+          </template>
+        </CapabilityRow>
       </template>
 
-      <label
+      <CapabilityRow
         v-for="s in visibleOthers"
         :key="s.path"
-        class="skills-drawer__row"
-        :class="{ 'skills-drawer__row--off': !s.selected && s.locked }"
-        :title="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
-      >
-        <span class="skills-drawer__mark">
-          <input
-            type="checkbox"
-            class="settings-item__choice"
-            :checked="s.selected"
-            :disabled="s.locked || saving"
-            @change="emit('toggle', s.name, ($event.target as HTMLInputElement).checked)"
-          />
-        </span>
-        <div class="skills-drawer__body">
-          <div class="skills-drawer__name-line">
-            <span class="skills-drawer__name">{{ s.name }}</span>
-            <span class="skills-drawer__chip">{{ sourceLabel(s) }}</span>
-            <span v-if="s.locked" class="skills-drawer__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
-          </div>
-          <div class="skills-drawer__desc">{{ s.description }}</div>
-          <div class="skills-drawer__path">{{ s.path }}</div>
-        </div>
-      </label>
+        :name="s.name"
+        :checked="s.selected === true"
+        :disabled="s.locked === true || saving"
+        :dimmed="s.locked === true && s.selected !== true"
+        :chip="sourceLabel(s)"
+        :badge="s.locked ? t('settings.items.skillsAgentLocked') : ''"
+        :description="s.description"
+        :path="s.path"
+        :tooltip="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
+        @toggle="emit('toggle', s.name, $event)"
+      />
 
       <div v-if="!builtin.length && !others.length" class="skills-drawer__empty">
         {{ t('settings.items.skillsAgentEmpty') }}
@@ -121,14 +105,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Lock, Sparkles } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
-import CapabilityFilterBar, { type CapFilterChip } from './CapabilityFilterBar.vue'
+import CapabilityFilterBar from './CapabilityFilterBar.vue'
+import CapabilityRow from './CapabilityRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import type { AgentSkillRow } from '@/composables/useAgentSkills'
+import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
+import { skillSourceLabel } from '@/composables/useSkillsState'
 
 const props = defineProps<{
   open: boolean
@@ -155,10 +142,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const query = ref('')
-/** Filter chip id; 'all' or one of the source kinds. */
-const filter = ref('all')
-
 const isAppAgent = computed(() => props.appAgent === true)
 
 /** 技能来源分组（过滤用）：ClawBench 自带 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他智能体。 */
@@ -174,19 +157,30 @@ function kindOf(s: AgentSkillRow): string {
   return 'other'
 }
 
-const chips = computed<CapFilterChip[]>(() => {
-  const list = props.others
-  const count = (id: string) => (id === 'all' ? list.length : list.filter((s) => kindOf(s) === id).length)
-  return [
-    { id: 'all', label: t('settings.items.capFilterAll'), count: count('all') },
-    { id: 'builtin', label: t('settings.items.capFilterBuiltin'), count: count('builtin') },
-    { id: 'app', label: t('settings.items.capFilterApp'), count: count('app') },
-    { id: 'dir', label: t('settings.items.capFilterMyDir'), count: count('dir') },
-    { id: 'git', label: t('settings.items.capFilterGit'), count: count('git') },
-    { id: 'market', label: t('settings.items.capFilterMarket'), count: count('market') },
-    { id: 'project', label: t('settings.items.capFilterProject'), count: count('project') },
-    { id: 'other', label: t('settings.items.capFilterOtherAgent'), count: count('other') },
-  ]
+const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
+  { id: 'app', label: t('settings.items.capFilterApp') },
+  { id: 'dir', label: t('settings.items.capFilterMyDir') },
+  { id: 'git', label: t('settings.items.capFilterGit') },
+  { id: 'market', label: t('settings.items.capFilterMarket') },
+  { id: 'project', label: t('settings.items.capFilterProject') },
+  { id: 'other', label: t('settings.items.capFilterOtherAgent') },
+])
+
+const {
+  query,
+  filter,
+  needle,
+  chips,
+  filtered: visibleOthers,
+  selectable: selectableOthers,
+} = useCapabilityFilter<AgentSkillRow>({
+  rows: () => props.others,
+  kindOf,
+  kinds: () => kinds.value,
+  allLabel: () => t('settings.items.capFilterAll'),
+  searchText: (s) => `${s.name} ${s.description ?? ''}`,
+  selectable: (s) => s.locked !== true,
 })
 
 const countText = computed(() =>
@@ -198,30 +192,15 @@ const countText = computed(() =>
       }),
 )
 
-// The ref is named `searchNeedle` rather than `needle`: the bare-ref guard
-// (noBareRefOperand) scans by identifier, so a ref sharing its name with the
-// string parameter below reads as "`needle` tested for truthiness without
-// .value" and fails the guard. Naming them apart keeps the guard armed.
-function matches(s: AgentSkillRow, needle: string): boolean {
-  if (!needle) return true
-  return s.name.toLowerCase().includes(needle) || (s.description ?? '').toLowerCase().includes(needle)
-}
-
-const searchNeedle = computed(() => query.value.trim().toLowerCase())
-
 /** Native skills are shown only under the "all" filter and only when the query matches. */
-const visibleBuiltin = computed(() =>
-  filter.value === 'all' ? props.builtin.filter((s) => matches(s, searchNeedle.value)) : [],
-)
-
-const visibleOthers = computed(() =>
-  props.others
-    .filter((s) => filter.value === 'all' || kindOf(s) === filter.value)
-    .filter((s) => matches(s, searchNeedle.value)),
-)
-
-/** 全选按钮实际能动的行：锁定的行勾不动，不算进「N 项」。 */
-const selectableOthers = computed(() => visibleOthers.value.filter((s) => !s.locked))
+const visibleBuiltin = computed(() => {
+  if (filter.value !== 'all') return []
+  const q = needle.value
+  if (!q) return props.builtin
+  return props.builtin.filter(
+    (s) => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q),
+  )
+})
 
 /** 全选 / 取消全选：只对当前过滤出来的那批生效（锁定的行跳过）。 */
 function setVisible(on: boolean) {
@@ -230,31 +209,10 @@ function setVisible(on: boolean) {
   emit('bulk', names, on)
 }
 
-/** Same origin wording as the global skills page (shared directory = generic). */
+/** Same origin wording as the global skills page — one function, so the two
+ *  cannot disagree about what a source is called. */
 function sourceLabel(s: AgentSkillRow): string {
-  if (s.shared) return t('settings.items.skillsSourceShared')
-  switch (s.source_kind) {
-    case 'own':
-      return t('settings.items.skillsSourceOwn')
-    case 'user':
-      return s.source_label === 'self-improve'
-        ? t('settings.items.skillsSourceBuiltin')
-        : t('settings.items.skillsSourceUser')
-    case 'project':
-      return t('settings.items.skillsSourceProject')
-    case 'git':
-      return t('settings.items.skillsSourceGit', { name: s.source_label })
-    case 'market':
-      return t('settings.items.skillsSourceMarket')
-    case 'app':
-      return t('settings.items.skillsSourceApp', { name: s.source_label })
-    case 'shipped':
-      return t('settings.items.skillsSourceShipped')
-    case 'other':
-      return t('settings.items.skillsSourceOther', { agent: s.source_label })
-    default:
-      return s.source_label
-  }
+  return skillSourceLabel(s, t)
 }
 </script>
 
@@ -285,78 +243,6 @@ function sourceLabel(s: AgentSkillRow): string {
 .skills-drawer__group-hint {
   font-size: var(--font-size-xs);
   color: var(--text-hint);
-}
-.skills-drawer__row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-7);
-  cursor: pointer;
-  position: relative;
-}
-.skills-drawer__row + .skills-drawer__row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: calc(42 * var(--dp));
-  right: 0;
-  height: 0.5px;
-  background: var(--border-color);
-}
-.skills-drawer__row--static {
-  cursor: default;
-}
-.skills-drawer__row--off {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.skills-drawer__mark {
-  display: flex;
-  justify-content: center;
-  width: calc(18 * var(--dp));
-  flex: none;
-  padding-top: calc(1 * var(--dp));
-  color: var(--text-muted);
-}
-.skills-drawer__body {
-  flex: 1;
-  min-width: 0;
-}
-.skills-drawer__name-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.skills-drawer__name {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-.skills-drawer__chip {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xs);
-  padding: 0 var(--space-2);
-}
-.skills-drawer__badge {
-  font-size: var(--font-size-xs);
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  border-radius: var(--radius-full);
-  padding: 0 var(--space-3);
-}
-.skills-drawer__desc {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  margin-top: calc(1 * var(--dp));
-}
-.skills-drawer__path {
-  color: var(--text-hint);
-  font-size: var(--font-size-xs);
-  margin-top: calc(1 * var(--dp));
-  word-break: break-all;
 }
 .skills-drawer__empty {
   padding: var(--space-8) var(--space-7);

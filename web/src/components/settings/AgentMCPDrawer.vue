@@ -55,36 +55,19 @@
     </template>
 
     <template v-if="!unsupported">
-      <label
+      <CapabilityRow
         v-for="srv in filteredServers"
         :key="srv.name"
-        class="mcp-drawer__row"
-        :class="{ 'mcp-drawer__row--off': !transportSupported(srv.transport) }"
-      >
-        <span class="mcp-drawer__mark">
-          <input
-            type="checkbox"
-            class="settings-item__choice"
-            :checked="isMcpServerEnabled(agent, srv.name)"
-            :disabled="!transportSupported(srv.transport) || saving"
-            @change="toggle(srv, ($event.target as HTMLInputElement).checked)"
-          />
-        </span>
-        <span class="mcp-drawer__body">
-          <span class="mcp-drawer__name-line">
-            <span class="mcp-drawer__name">{{ srv.name }}</span>
-            <span v-if="srv.builtin" class="mcp-drawer__badge">{{ t('settings.items.mcpBuiltIn') }}</span>
-            <span v-else-if="srv.appId" class="mcp-drawer__badge mcp-drawer__badge--app">
-              {{ t('settings.items.agentCapabilityFromApp') }}
-            </span>
-            <span
-              v-if="!transportSupported(srv.transport)"
-              class="mcp-drawer__note"
-            >{{ t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport }) }}</span>
-          </span>
-        </span>
-        <span class="mcp-drawer__transport">{{ srv.transport }}</span>
-      </label>
+        :name="srv.name"
+        :checked="isMcpServerEnabled(agent, srv.name)"
+        :disabled="!transportSupported(srv.transport) || saving"
+        :dimmed="!transportSupported(srv.transport)"
+        :badge="badgeOf(srv)"
+        :badge-tone="srv.appId ? 'app' : 'accent'"
+        :note="transportSupported(srv.transport) ? '' : t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport })"
+        :trailing="srv.transport"
+        @toggle="toggle(srv, $event)"
+      />
 
       <div v-if="filteredServers.length === 0" class="mcp-drawer__empty">
         {{ t('settings.items.mcpAgentNoneMatch', { query }) }}
@@ -98,11 +81,13 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Plug } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
-import CapabilityFilterBar, { type CapFilterChip } from './CapabilityFilterBar.vue'
+import CapabilityFilterBar from './CapabilityFilterBar.vue'
+import CapabilityRow from './CapabilityRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useHostApps } from '@/composables/useHostApps'
+import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
 import {
   enabledMcpCount,
   isLegacyChecklist,
@@ -125,11 +110,8 @@ const { t } = useI18n()
 const { getServerValue, patchAgentField } = useSettingsConfig()
 const hostApps = useHostApps()
 
-const query = ref('')
 const error = ref('')
 const saving = ref(false)
-/** Filter chip id: 'all' | 'builtin' | 'app' | 'mine'. */
-const filter = ref('all')
 
 /** PATCH 出去的清单形状（与后端 mcp_servers 一致）。 */
 type McpChecklistPayload = { picked: string[]; unpicked: string[] }
@@ -155,22 +137,46 @@ const servers = computed<McpServerRow[]>(() =>
 const unsupported = computed(() => props.agent?.mcpUnsupportedBackend === true)
 
 /** 来源分类（过滤用）。内置优先，其次是应用带来的，其余是用户自己配的。 */
-function kindOf(srv: McpServerRow): 'builtin' | 'app' | 'mine' {
+function kindOf(srv: McpServerRow): string {
   if (srv.builtin || srv.name === BUILTIN_MCP_NAME) return 'builtin'
   if (srv.appId) return 'app'
   return 'mine'
 }
 
-const chips = computed<CapFilterChip[]>(() => {
-  const list = servers.value
-  const count = (id: string) => (id === 'all' ? list.length : list.filter((s) => kindOf(s) === id).length)
-  return [
-    { id: 'all', label: t('settings.items.capFilterAll'), count: count('all') },
-    { id: 'builtin', label: t('settings.items.capFilterBuiltin'), count: count('builtin') },
-    { id: 'app', label: t('settings.items.capFilterApp'), count: count('app') },
-    { id: 'mine', label: t('settings.items.capFilterMineMcp'), count: count('mine') },
-  ]
+const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
+  { id: 'app', label: t('settings.items.capFilterApp') },
+  { id: 'mine', label: t('settings.items.capFilterMineMcp') },
+])
+
+function transportSupported(transport: string): boolean {
+  return isMcpTransportSupported(props.agent, transport)
+}
+
+const {
+  query,
+  filter,
+  chips,
+  filtered: filteredServers,
+  selectable: selectableServers,
+  reset,
+} = useCapabilityFilter<McpServerRow>({
+  rows: () => servers.value,
+  kindOf,
+  kinds: () => kinds.value,
+  allLabel: () => t('settings.items.capFilterAll'),
+  searchText: (s) => s.name,
+  selectable: (s) => transportSupported(s.transport),
 })
+
+/** 名字行里的小徽章：内置 / 应用带来的；都没有就不显示。
+ *  只认 `builtin` 标记，不认名字——用户自己配一条叫 clawbench 的服务时，
+ *  它不是内置服务（那一行已经由内置清单代表）。 */
+function badgeOf(srv: McpServerRow): string {
+  if (srv.builtin) return t('settings.items.mcpBuiltIn')
+  if (srv.appId) return t('settings.items.agentCapabilityFromApp')
+  return ''
+}
 
 const subtitle = computed(() =>
   isAppAgent.value
@@ -188,24 +194,6 @@ const countText = computed(() => {
 
 const showsSlowStartHint = computed(
   () => props.agent?.mcpAttachesAsync === true && !unsupported.value,
-)
-
-const filteredServers = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  return servers.value.filter((s) => {
-    if (filter.value !== 'all' && kindOf(s) !== filter.value) return false
-    if (needle && !s.name.toLowerCase().includes(needle)) return false
-    return true
-  })
-})
-
-function transportSupported(transport: string): boolean {
-  return isMcpTransportSupported(props.agent, transport)
-}
-
-/** 全选按钮实际能动的行数：不支持的传输方式会被跳过，不能算进「N 项」。 */
-const selectableServers = computed(() =>
-  filteredServers.value.filter((s) => transportSupported(s.transport)),
 )
 
 async function save(payload: McpChecklistPayload) {
@@ -283,8 +271,7 @@ function setVisible(on: boolean) {
 watch(() => props.open, (open) => {
   if (!open) return
   error.value = ''
-  query.value = ''
-  filter.value = 'all'
+  reset()
 })
 </script>
 
@@ -325,75 +312,6 @@ watch(() => props.open, (open) => {
   margin-top: var(--space-4);
   color: var(--color-red);
   font-size: var(--font-size-sm);
-}
-.mcp-drawer__row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-7);
-  cursor: pointer;
-  position: relative;
-}
-.mcp-drawer__row + .mcp-drawer__row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: calc(42 * var(--dp));
-  right: 0;
-  height: 0.5px;
-  background: var(--border-color);
-}
-/* Grayed AND disabled: a tick that cannot work is worse than no tick. */
-.mcp-drawer__row--off {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.mcp-drawer__mark {
-  display: flex;
-  justify-content: center;
-  width: calc(18 * var(--dp));
-  flex: none;
-  padding-top: calc(1 * var(--dp));
-  color: var(--text-muted);
-}
-.mcp-drawer__body {
-  flex: 1;
-  min-width: 0;
-}
-.mcp-drawer__name-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.mcp-drawer__name {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-.mcp-drawer__badge {
-  font-size: var(--font-size-xs);
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  border-radius: var(--radius-full);
-  padding: 0 var(--space-3);
-}
-.mcp-drawer__badge--app {
-  color: var(--color-green);
-  background: color-mix(in srgb, var(--color-green) 14%, transparent);
-}
-.mcp-drawer__transport {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xs);
-  padding: 0 var(--space-2);
-  margin-top: calc(2 * var(--dp));
-}
-.mcp-drawer__note {
-  font-size: var(--font-size-xs);
-  color: var(--color-orange);
 }
 .mcp-drawer__empty {
   padding: var(--space-8) var(--space-7);

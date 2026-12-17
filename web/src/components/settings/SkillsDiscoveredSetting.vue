@@ -10,7 +10,7 @@
            its root (.search-pill), so sizing it directly needs this element. -->
       <div class="skills-discovered__search">
         <SearchInput
-          v-model="searchQuery"
+          v-model="query"
           :placeholder="t('settings.items.skillsSearchPlaceholder')"
         />
       </div>
@@ -27,23 +27,22 @@
       </button>
     </div>
 
+    <!-- Source chips: the same vocabulary the per-agent drawer filters by, so
+         the same skill is called the same thing in both places. -->
+    <div class="skills-discovered__filters">
+      <CapabilityChips v-model="filter" :chips="chips" />
+    </div>
+
     <!-- The skills market, next to the listing it fills: browse / install and
          the market sources, without leaving the page that shows what is
          installed. Source configuration stays in its own card below. -->
     <div class="skills-discovered__market">
-      <MarketSourceBar
-        ref="bar"
+      <MarketSection
+        ref="market"
         kind="skills"
-        @open="openMarket"
-        @manage="openMarketSources"
-        @updates="marketUpdates = $event"
+        :installed-names="installedNames"
+        @installed="onMarketInstalled"
       />
-      <div class="skills-discovered__market-actions">
-        <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
-          <Store :size="14" />
-          {{ t('settings.items.marketOpen') }}
-        </button>
-      </div>
     </div>
 
     <div class="skills-discovered__list settings-scroll-list">
@@ -51,7 +50,7 @@
         {{ t('settings.items.skillsEmpty') }}
       </div>
       <div v-else-if="!filteredSkills.length" class="skills-discovered__empty">
-        {{ t('settings.items.skillsNoMatch', { query: searchQuery }) }}
+        {{ t('settings.items.skillsNoMatch', { query }) }}
       </div>
 
       <div
@@ -138,18 +137,6 @@
       </div>
     </div>
 
-    <MarketSheet
-      :open="marketOpen"
-      :initial-source="marketInitialSource"
-      :start-view="marketStartView"
-      kind="skills"
-      :installed-names="installedNames"
-      :updates="marketUpdates"
-      @close="marketOpen = false"
-      @installed="onMarketInstalled"
-      @sources-changed="bar?.reload()"
-    />
-
     <!-- Directories that look like a skill (they contain SKILL.md) but failed
          to load. Collapsed by default: it is a diagnostic, not the main list,
          but without it a broken skill just silently disappears. -->
@@ -171,13 +158,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Sparkles, Store } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Sparkles } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
-import MarketSheet from '@/components/market/MarketSheet.vue'
-import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import MarketSection from '@/components/settings/MarketSection.vue'
+import CapabilityChips from '@/components/settings/CapabilityChips.vue'
+import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
+import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
 import {
@@ -196,28 +184,14 @@ const { skills, skipped, rescanning } = useSkillsState()
 // ── Market ──
 //
 // The sheet compares the market's skill names against what the scanner found;
-// after an install it calls loadSkills, which is what this list renders.
-const marketOpen = ref(false)
-const marketInitialSource = ref<string>()
-const marketStartView = ref<'browse' | 'sources'>('browse')
-const bar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
-const marketUpdates = ref<MarketUpdate[]>([])
+// after an install it calls loadSkills, which is what this list renders. The
+// bar / sheet / update bookkeeping lives in MarketSection; what stays here is
+// how a row acts on an available update (toast, no confirm dialog).
+const market = ref<InstanceType<typeof MarketSection> | null>(null)
 const updatingName = ref<string | null>(null)
 const toast = useToast()
 
 const installedNames = computed(() => skills.value.map((s) => s.name))
-
-function openMarket(sourceId?: string) {
-  marketInitialSource.value = sourceId
-  marketStartView.value = 'browse'
-  marketOpen.value = true
-}
-
-function openMarketSources() {
-  marketInitialSource.value = undefined
-  marketStartView.value = 'sources'
-  marketOpen.value = true
-}
 
 async function onMarketInstalled() {
   await loadSkills()
@@ -225,7 +199,7 @@ async function onMarketInstalled() {
 
 /** True when 检查更新 flagged this skill (ledger key = the skill's name). */
 function rowUpdate(name: string): boolean {
-  return marketUpdates.value.some((u) => u.kind === 'skills' && u.local_key.toLowerCase() === name.toLowerCase())
+  return market.value?.findUpdate(name) !== undefined
 }
 
 async function updateSkill(name: string) {
@@ -237,7 +211,7 @@ async function updateSkill(name: string) {
       icon: 'success',
       type: 'success',
     })
-    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== name.toLowerCase())
+    market.value?.markUpdated(name)
     await loadSkills()
   } catch (err) {
     // Verbatim: "gone from the source" and a network failure need different
@@ -252,7 +226,6 @@ async function updateSkill(name: string) {
   }
 }
 
-const searchQuery = ref('')
 const showSkipped = ref(false)
 
 // Stable codes from the server, localized here so the wire format never
@@ -263,12 +236,47 @@ function skippedReason(code: string): string {
   return text === key ? code : text
 }
 
-// Case-insensitive substring match on the skill name — the same "narrow the
-// list as you type" behavior as the other search boxes in the app.
-const filteredSkills = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return skills.value
-  return skills.value.filter((s) => s.name.toLowerCase().includes(q))
+/**
+ * Source bucket for one row — the same vocabulary the per-agent drawer filters
+ * by, so "ClawBench built-in" means the same thing on both pages (it covers the
+ * self-improvement-managed skills and the shipped ones, matching the source
+ * label).
+ */
+function kindOf(s: SkillRow): string {
+  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'builtin'
+  if (s.source_kind === 'shipped') return 'builtin'
+  if (s.source_kind === 'app') return 'app'
+  if (s.source_kind === 'user') return 'dir'
+  if (s.source_kind === 'git') return 'git'
+  if (s.source_kind === 'market') return 'market'
+  if (s.source_kind === 'project') return 'project'
+  return 'other'
+}
+
+const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
+  { id: 'app', label: t('settings.items.capFilterApp') },
+  { id: 'dir', label: t('settings.items.capFilterMyDir') },
+  { id: 'git', label: t('settings.items.capFilterGit') },
+  { id: 'market', label: t('settings.items.capFilterMarket') },
+  { id: 'project', label: t('settings.items.capFilterProject') },
+  { id: 'other', label: t('settings.items.capFilterOtherAgent') },
+])
+
+// Search matches the name AND the description, like the per-agent drawer: the
+// description is the only thing a user can search by when they cannot remember
+// what a skill was called.
+const {
+  query,
+  filter,
+  chips,
+  filtered: filteredSkills,
+} = useCapabilityFilter<SkillRow>({
+  rows: () => skills.value,
+  kindOf,
+  kinds: () => kinds.value,
+  allLabel: () => t('settings.items.capFilterAll'),
+  searchText: (s) => `${s.name} ${s.description ?? ''}`,
 })
 
 function sourceLabel(s: SkillRow): string {
@@ -386,22 +394,16 @@ function openPath(p: string) {
    (count, search, rescan) stays visible while the list scrolls. */
 /* The market strip sits between the head (count/search/rescan) and the list: it
    is about getting skills, the list is about what is already there. */
+.skills-discovered__filters {
+  padding: var(--space-3) var(--space-7) var(--space-4);
+  border-bottom: 1px solid var(--border-color);
+}
 .skills-discovered__market {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-7) var(--space-4);
   border-bottom: 1px solid var(--border-color);
-}
-.skills-discovered__market-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-.skills-discovered__market-actions .fbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 .skills-discovered__list {
   display: flex;

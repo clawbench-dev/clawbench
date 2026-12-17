@@ -4,19 +4,7 @@
        Both buttons act on the CURRENT filter only — that is what makes them
        useful on a 150-skill list: filter to "其他智能体" then clear the lot. -->
   <div class="cap-filter">
-    <div class="cap-filter__chips">
-      <button
-        v-for="f in visibleChips"
-        :key="f.id"
-        type="button"
-        class="cap-filter__chip"
-        :class="{ 'is-active': modelValue === f.id }"
-        :data-filter="f.id"
-        @click="emit('update:modelValue', f.id)"
-      >
-        {{ f.label }}<span class="cap-filter__n">{{ f.count }}</span>
-      </button>
-    </div>
+    <CapabilityChips :chips="chips" :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" />
     <div class="cap-filter__bulk">
       <button
         type="button"
@@ -44,21 +32,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 // The bulk buttons wear the shared .fbtn pill; a component that uses it must
 // load the sheet itself rather than rely on an ancestor having done so.
 import '@/assets/modal-footer-btn.css'
+import CapabilityChips from './CapabilityChips.vue'
+import type { CapabilityChip } from '@/composables/useCapabilityFilter'
 
-/** One filter chip: id, label, and how many rows carry it. */
-export interface CapFilterChip {
-  id: string
-  label: string
-  count: number
-}
+/** Kept as an alias so existing importers keep their type name. */
+export type CapFilterChip = CapabilityChip
 
-const props = defineProps<{
-  chips: CapFilterChip[]
+defineProps<{
+  chips: CapabilityChip[]
   /** Currently selected filter id. */
   modelValue: string
   /** How many rows the current filter leaves visible (the bulk buttons act on them). */
@@ -73,9 +58,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-
-/** Chips with zero rows are hidden: an empty filter is just noise. */
-const visibleChips = computed(() => props.chips.filter((c) => c.count > 0))
 </script>
 
 <style scoped>
@@ -83,37 +65,6 @@ const visibleChips = computed(() => props.chips.filter((c) => c.count > 0))
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-.cap-filter__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.cap-filter__chip {
-  font: inherit;
-  font-size: var(--font-size-xs);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-color);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  line-height: 1.9;
-}
-.cap-filter__chip:hover {
-  background: var(--bg-hover);
-}
-.cap-filter__chip.is-active {
-  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
-  color: var(--accent-color);
-}
-.cap-filter__n {
-  opacity: 0.7;
-  font-variant-numeric: tabular-nums;
 }
 .cap-filter__bulk {
   display: flex;

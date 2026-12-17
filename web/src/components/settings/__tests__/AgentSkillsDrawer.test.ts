@@ -99,7 +99,7 @@ function mountDrawer(over: Record<string, unknown> = {}) {
 }
 
 function chips(wrapper: ReturnType<typeof mountDrawer>) {
-  return wrapper.findAll('.cap-filter__chip')
+  return wrapper.findAll('.cap-chips__chip')
 }
 
 describe('AgentSkillsDrawer', () => {
@@ -150,7 +150,7 @@ describe('AgentSkillsDrawer', () => {
       selectedCount: 1,
     })
     expect(wrapper.text()).toContain('Shipped with ClawBench')
-    await wrapper.find('.cap-filter__chip[data-filter="builtin"]').trigger('click')
+    await wrapper.find('.cap-chips__chip[data-filter="builtin"]').trigger('click')
     expect(wrapper.text()).toContain('factory')
   })
 
@@ -187,7 +187,7 @@ describe('AgentSkillsDrawer', () => {
     })
 
     expect(chips(wrapper).map((c) => c.attributes('data-filter'))).toEqual(['all', 'dir', 'other'])
-    await wrapper.find('.cap-filter__chip[data-filter="other"]').trigger('click')
+    await wrapper.find('.cap-chips__chip[data-filter="other"]').trigger('click')
     expect(wrapper.text()).toContain('theirs')
     expect(wrapper.text()).not.toContain('mine')
     // Native rows only show under "all".
@@ -203,7 +203,7 @@ describe('AgentSkillsDrawer', () => {
       ],
       selectedCount: 0,
     })
-    await wrapper.find('.cap-filter__chip[data-filter="other"]').trigger('click')
+    await wrapper.find('.cap-chips__chip[data-filter="other"]').trigger('click')
     expect(wrapper.find('[data-action="select-visible"]').text()).toContain('Select all 2')
     await wrapper.find('[data-action="select-visible"]').trigger('click')
     expect(wrapper.emitted('bulk')?.[0]).toEqual([['a', 'b'], true])

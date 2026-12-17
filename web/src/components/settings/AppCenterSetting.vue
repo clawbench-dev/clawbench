@@ -17,19 +17,12 @@
       <!-- The app market: source bar + entry. Apps have no official market, so
            "no sources" is the normal first state and the bar says how to add one. -->
       <div class="ac-market">
-        <MarketSourceBar
-          ref="marketBar"
+        <MarketSection
+          ref="market"
           kind="apps"
-          @open="openMarket"
-          @manage="openMarketSources"
-          @updates="marketUpdates = $event"
+          :installed-names="installedNames"
+          @installed="onMarketInstalled"
         />
-        <div class="ac-market__actions">
-          <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
-            <Store :size="14" />
-            {{ t('settings.items.marketOpen') }}
-          </button>
-        </div>
       </div>
 
       <div v-if="items.length" class="ac-list">
@@ -168,31 +161,18 @@
         </div>
       </div>
     </SettingsCard>
-
-    <MarketSheet
-      :open="marketOpen"
-      :initial-source="marketInitialSource"
-      :start-view="marketStartView"
-      kind="apps"
-      :installed-names="installedNames"
-      :updates="marketUpdates"
-      @close="marketOpen = false"
-      @installed="onMarketInstalled"
-      @sources-changed="marketBar?.reload()"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleArrowUp, Boxes, Store } from 'lucide-vue-next'
+import { CircleArrowUp, Boxes } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
-import MarketSheet from '@/components/market/MarketSheet.vue'
-import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import MarketSection from '@/components/settings/MarketSection.vue'
+import { updateMarketItem } from '@/composables/useMarkets'
 import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
@@ -233,26 +213,12 @@ const emit = defineEmits<{ (e: 'open', appId: string): void }>()
 // ── Market ──
 //
 // The market's app source is our own index.json, so "installed" compares the
-// market item id with the app id the installed list already uses.
-const marketOpen = ref(false)
-const marketInitialSource = ref<string>()
-const marketStartView = ref<'browse' | 'sources'>('browse')
-const marketUpdates = ref<MarketUpdate[]>([])
-const marketBar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
+// market item id with the app id the installed list already uses. The bar /
+// sheet / update bookkeeping lives in MarketSection; what stays here is how a
+// row acts on an available update (confirm dialog, because it replaces the app).
+const market = ref<InstanceType<typeof MarketSection> | null>(null)
 
 const installedNames = computed(() => items.value.map((a) => a.id))
-
-function openMarket(sourceId?: string) {
-  marketInitialSource.value = sourceId
-  marketStartView.value = 'browse'
-  marketOpen.value = true
-}
-
-function openMarketSources() {
-  marketInitialSource.value = undefined
-  marketStartView.value = 'sources'
-  marketOpen.value = true
-}
 
 async function onMarketInstalled(): Promise<void> {
   // The market install goes through the same stage/commit path as an upload;
@@ -261,8 +227,7 @@ async function onMarketInstalled(): Promise<void> {
 }
 
 function rowUpdate(appId: string): string {
-  const u = marketUpdates.value.find((x) => x.kind === 'apps' && x.local_key.toLowerCase() === appId.toLowerCase())
-  return u?.latest_version ?? ''
+  return market.value?.findUpdate(appId)?.latest_version ?? ''
 }
 
 async function onUpdate(item: HostApp): Promise<void> {
@@ -275,8 +240,7 @@ async function onUpdate(item: HostApp): Promise<void> {
   try {
     const result = await updateMarketItem('apps', item.id)
     announceInstall(result.name, true)
-    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== item.id.toLowerCase())
-    marketBar.value?.markUpdated(item.id)
+    market.value?.markUpdated(item.id)
     await reload()
   } catch (err) {
     toast.show(t('appCenter.install.failed', { error: err instanceof Error ? err.message : String(err) }), {
@@ -600,18 +564,6 @@ onMounted(() => {
   gap: var(--space-3);
   padding: var(--space-4) var(--space-7);
   border-bottom: 0.5px solid var(--border-color);
-}
-
-.ac-market__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.ac-market__actions .fbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .ac-update {

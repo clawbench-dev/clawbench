@@ -8,29 +8,28 @@
 
     <!-- Which markets are connected, and the door into them. The manual form
          below stays: the market only fills the same fields for you. -->
-    <MarketSourceBar
-      ref="sourceBar"
+    <MarketSection
+      ref="market"
       kind="mcp"
-      @open="openMarket"
-      @manage="openMarketSources"
-      @updates="marketUpdates = $event"
+      :installed-names="installedNames"
+      @installed="onMarketInstalled"
     />
 
     <div class="mcp-toolbar">
-      <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
-        <Store :size="14" />
-        {{ t('settings.items.marketOpen') }}
-      </button>
+      <SearchInput v-model="query" :placeholder="t('settings.items.mcpSearchPlaceholder')" />
     </div>
 
     <div class="mcp-list settings-scroll-list">
       <div v-if="servers.length === 0 && !builtinReady && appServers.length === 0" class="mcp-empty">
         {{ t('settings.items.mcpEmpty') }}
       </div>
+      <div v-else-if="!hasAnyMatch" class="mcp-empty">
+        {{ t('settings.items.mcpNoneMatch', { query }) }}
+      </div>
 
       <!-- ClawBench 内置的 MCP 服务：进程内实现，不能删除也不能测试，
            只能挑选哪些工具对模型可见。 -->
-      <div v-if="builtinReady" class="mcp-row mcp-row--builtin">
+      <div v-if="builtinReady && builtinMatches" class="mcp-row mcp-row--builtin">
         <div class="mcp-row-head">
           <span class="mcp-name">ClawBench</span>
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
@@ -50,7 +49,7 @@
 
       <!-- 应用自带的 MCP：定义不在 config.yaml 里，改不了也删不掉，
            只能展示"来自哪个应用"。卸载应用后这一行自然消失。 -->
-      <div v-for="srv in appServers" :key="srv.appId + '/' + srv.name" class="mcp-row mcp-row--app">
+      <div v-for="srv in filteredAppServers" :key="srv.appId + '/' + srv.name" class="mcp-row mcp-row--app">
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-badge">{{ t('settings.items.mcpFromAppBadge') }}</span>
@@ -61,20 +60,20 @@
         </div>
       </div>
 
-      <div v-for="(srv, idx) in servers" :key="srv.name + idx" class="mcp-row">
+      <div v-for="srv in filteredServers" :key="srv.name" class="mcp-row">
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-transport">{{ srv.transport }}</span>
-          <span v-if="rowUpdate(srv.name)" class="mcp-update-badge" data-mcp-update>
+          <span v-if="updateOf(srv.name)" class="mcp-update-badge" data-mcp-update>
             <CircleArrowUp :size="12" />
-            {{ rowUpdate(srv.name)
-              ? t('settings.items.marketUpdateAvailable', { version: rowUpdate(srv.name) })
+            {{ updateOf(srv.name)
+              ? t('settings.items.marketUpdateAvailable', { version: updateOf(srv.name) })
               : t('settings.items.marketUpdateAvailableNoVersion') }}
           </span>
           <!-- Only the server that a market source installed can be updated;
                the ledger is what knows where it came from. -->
           <button
-            v-if="rowUpdate(srv.name)"
+            v-if="updateOf(srv.name)"
             class="fbtn mcp-update-btn"
             :disabled="updatingName !== null"
             data-mcp-update-action
@@ -95,7 +94,7 @@
             <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
             {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
           </button>
-          <button class="fbtn" @click="removeServer(idx)">
+          <button class="fbtn" @click="removeServer(srv)">
             <Trash2 :size="14" />
             {{ t('settings.items.mcpRemove') }}
           </button>
@@ -175,25 +174,13 @@
       @close="toolsOpen = false"
       @saved="onToolsSaved"
     />
-
-    <MarketSheet
-      :open="marketOpen"
-      :initial-source="marketInitialSource"
-      kind="mcp"
-      :installed-names="installedNames"
-      :updates="marketUpdates"
-      @close="marketOpen = false"
-      :start-view="marketStartView"
-      @installed="onMarketInstalled"
-      @sources-changed="sourceBar?.reload()"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Store, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
@@ -201,9 +188,9 @@ import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
-import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
-import MarketSheet from '@/components/market/MarketSheet.vue'
-import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import MarketSection from '@/components/settings/MarketSection.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
 import type { McpImportServer } from '@/utils/mcpImport'
 import { appLog } from '@/utils/appLog'
@@ -254,6 +241,19 @@ const appServers = computed(() =>
     (a.mcp ?? []).map((m) => ({ ...m, appId: a.id, appName: a.name })),
   ),
 )
+
+/**
+ * 搜索框：只按名字过滤，和智能体抽屉里的搜索一致。
+ *
+ * 全局页原先没有搜索，一百来个服务只能靠眼睛找；现在三处列表用同一套
+ * "输入即缩小范围"的行为（见 useCapabilityFilter 的同名约定）。
+ */
+const query = ref('')
+const needle = computed(() => query.value.trim().toLowerCase())
+const matchesName = (name: string) => !needle.value || name.toLowerCase().includes(needle.value)
+
+const filteredServers = computed(() => servers.value.filter((s) => matchesName(s.name)))
+const filteredAppServers = computed(() => appServers.value.filter((s) => matchesName(s.name)))
 
 const draft = reactive({
   name: '',
@@ -336,10 +336,9 @@ async function addServer() {
   }
 }
 
-async function removeServer(idx: number) {
-  const removed = servers.value[idx]?.name
-  await save(servers.value.filter((_, i) => i !== idx))
-  if (removed) delete testResults.value[removed]
+async function removeServer(srv: McpServer) {
+  await save(servers.value.filter((s) => s.name !== srv.name))
+  delete testResults.value[srv.name]
 }
 
 // ── Market ──
@@ -347,37 +346,22 @@ async function removeServer(idx: number) {
 // The market only fills in a definition; what it writes is the same
 // mcp.servers list this page edits, which is why a successful install reloads
 // the config instead of appending locally (the server resolved name clashes).
-const marketOpen = ref(false)
-const marketInitialSource = ref<string>()
-const marketUpdates = ref<MarketUpdate[]>([])
-const marketStartView = ref<'browse' | 'sources'>('browse')
+// The bar / sheet / update bookkeeping lives in MarketSection; what stays here
+// is how a row acts on an available update (toast + inline error).
+const market = ref<InstanceType<typeof MarketSection> | null>(null)
 const updatingName = ref<string | null>(null)
-const sourceBar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
 const toast = useToast()
 
 /** Names the sheet compares against, so an installed server shows as such. */
 const installedNames = computed(() => servers.value.map((s) => s.name))
-
-function openMarket(sourceId?: string) {
-  marketInitialSource.value = sourceId
-  marketStartView.value = 'browse'
-  marketOpen.value = true
-}
-
-function openMarketSources() {
-  marketInitialSource.value = undefined
-  marketStartView.value = 'sources'
-  marketOpen.value = true
-}
 
 async function onMarketInstalled() {
   await loadConfig()
 }
 
 /** The update row for a server name, from the last 检查更新. */
-function rowUpdate(name: string): string {
-  const u = marketUpdates.value.find((x) => x.kind === 'mcp' && x.local_key.toLowerCase() === name.toLowerCase())
-  return u?.latest_version ?? ''
+function updateOf(name: string): string {
+  return market.value?.findUpdate(name)?.latest_version ?? ''
 }
 
 async function updateServer(srv: McpServer) {
@@ -392,8 +376,7 @@ async function updateServer(srv: McpServer) {
     })
     // Drop the resolved badge (and the bar's counter): the ledger now holds
     // the new version.
-    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== srv.name.toLowerCase())
-    sourceBar.value?.markUpdated(srv.name)
+    market.value?.markUpdated(srv.name)
     await loadConfig()
   } catch (err) {
     // Verbatim: "item disappeared from the source" (404) is a different fix
@@ -420,6 +403,16 @@ const builtinRatio = computed(() => {
   if (totalCount.value <= 0) return '0%'
   return `${Math.round((enabledCount.value / totalCount.value) * 100)}%`
 })
+
+/** 内置行也走搜索框：搜「claw」时它留下，搜别的就一起藏起来。 */
+const builtinMatches = computed(() => matchesName('ClawBench'))
+/** 搜完一个都没剩时给一句「没有匹配」而不是一片空白。 */
+const hasAnyMatch = computed(
+  () =>
+    filteredServers.value.length > 0 ||
+    filteredAppServers.value.length > 0 ||
+    (builtinReady.value && builtinMatches.value),
+)
 
 async function refreshTools() {
   await loadTools()
@@ -531,8 +524,7 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-4);
 }
-/* Market toolbar: the market entry sits above the list, next to the source bar
-   it belongs to, and never replaces the manual form below. */
+/* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。 */
 .mcp-toolbar {
   display: flex;
   flex-wrap: wrap;

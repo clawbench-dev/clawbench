@@ -1,0 +1,141 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+
+/**
+ * The market strip three settings pages share (MCP / skills / apps).
+ *
+ * What it owns: the source bar, the "从市场添加" door, the sheet, and the
+ * bookkeeping that connects a 检查更新 result to the rows the page draws. What
+ * it deliberately does NOT own is how a row acts on an update — that differs per
+ * page (toast vs. inline error, confirm dialog or not) — so the page asks for
+ * the flagged entry and reports back when it resolved one.
+ */
+
+const mockCheckUpdates = vi.fn()
+
+vi.mock('@/composables/useMarkets', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useMarkets')>()
+  return {
+    ...actual,
+    useMarkets: () => ({
+      sources: { value: [] },
+      enabledSources: { value: [] },
+      loaded: { value: true },
+      load: vi.fn(),
+    }),
+    checkMarketUpdates: (...a: unknown[]) => mockCheckUpdates(...a),
+  }
+})
+
+vi.mock('@/utils/appLog', () => ({
+  appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
+}))
+
+import MarketSection from '@/components/settings/MarketSection.vue'
+import { resetMarketsCache } from '@/composables/useMarkets'
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'zh',
+  messages: {
+    zh: {
+      settings: {
+        items: {
+          marketSourceLabel: '市场源',
+          marketSourceNone: '还没有接市场',
+          marketAddSource: '添加市场',
+          marketAddAppSource: '添加应用市场',
+          marketCheckUpdates: '检查更新',
+          marketCheckUpdatesHint: '检查更新',
+          marketChecking: '检查中…',
+          marketCheckFailed: '检查更新失败',
+          marketUpdatesAvailable: '{count} 个可更新',
+          marketUpToDate: '都是最新版本',
+          marketOpen: '从市场添加',
+          marketSourceOff: '已停用',
+        },
+      },
+    },
+  },
+})
+
+function mountSection(kind: 'mcp' | 'skills' | 'apps' = 'mcp', installedNames: string[] = []) {
+  return mount(MarketSection, {
+    props: { kind, installedNames },
+    global: {
+      plugins: [i18n],
+      stubs: {
+        // The sheet teleports to body; a slot-rendering stub keeps the props
+        // visible to assertions.
+        MarketSheet: {
+          props: ['open', 'initialSource', 'startView', 'kind', 'installedNames', 'updates'],
+          emits: ['close', 'installed', 'sources-changed'],
+          template: '<div class="sheet-stub" :data-open="open" :data-view="startView" :data-installed="installedNames.join(\',\')" />',
+        },
+      },
+    },
+  })
+}
+
+type Exposed = {
+  findUpdate: (key: string) => { latest_version: string } | undefined
+  markUpdated: (key: string) => void
+}
+
+describe('MarketSection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetMarketsCache()
+    mockCheckUpdates.mockResolvedValue([])
+  })
+
+  it('offers the market door and opens the sheet on browse', async () => {
+    const wrapper = mountSection()
+    expect(wrapper.find('[data-market-open]').exists()).toBe(true)
+    expect(wrapper.find('.sheet-stub').attributes('data-open')).toBe('false')
+
+    await wrapper.find('[data-market-open]').trigger('click')
+    expect(wrapper.find('.sheet-stub').attributes('data-open')).toBe('true')
+    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('browse')
+  })
+
+  it('opens straight on the source manager when the bar asks to manage', async () => {
+    const wrapper = mountSection()
+    await wrapper.find('[data-market-add]').trigger('click')
+    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('sources')
+  })
+
+  it('reports only the flagged entries of its own kind', async () => {
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'mcp', local_key: 'github', name: 'github', source_id: 's', item_id: 'a', current_version: '1', latest_version: '2' },
+      { kind: 'skills', local_key: 'tidy', name: 'tidy', source_id: 's', item_id: 'b', current_version: '', latest_version: '' },
+    ])
+    const wrapper = mountSection('mcp')
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as Exposed
+    expect(vm.findUpdate('GitHub')?.latest_version).toBe('2')
+    expect(vm.findUpdate('tidy')).toBeUndefined()
+  })
+
+  it('drops the badge after the page resolves one entry', async () => {
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'skills', local_key: 'alpha', name: 'alpha', source_id: 's', item_id: 'a', current_version: '', latest_version: '' },
+    ])
+    const wrapper = mountSection('skills')
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as Exposed
+    expect(vm.findUpdate('alpha')).toBeDefined()
+    vm.markUpdated('Alpha')
+    expect(vm.findUpdate('alpha')).toBeUndefined()
+  })
+
+  it('hands the page the names it compares against', async () => {
+    const wrapper = mountSection('mcp', ['alpha', 'beta'])
+    expect(wrapper.find('.sheet-stub').attributes('data-installed')).toBe('alpha,beta')
+  })
+})

@@ -141,6 +141,12 @@ export function canonicalSkillName(name: string): string {
  * A shared (.agents/skills) skill is labelled "generic" rather than by agent:
  * the directory is read by several backends, so naming whichever one happens to
  * be installed would be misleading.
+ *
+ * One function for every list (global page + per-agent drawer). They used to
+ * keep two copies and disagreed: a self-improvement-managed skill
+ * (`user` + label `self-improve`, see internal/skill/registry.go) showed as
+ * "ClawBench built-in" in the drawer and "user directory" on the global page.
+ * The drawer was right — it is ClawBench's own, not a file the user wrote.
  */
 export function skillSourceLabel(
   s: Pick<SkillRow, 'shared' | 'source_kind' | 'source_label' | 'agent_id'>,
@@ -153,7 +159,9 @@ export function skillSourceLabel(
     case 'project':
       return t('settings.items.skillsSourceProject')
     case 'user':
-      return t('settings.items.skillsSourceUser')
+      return s.source_label === 'self-improve'
+        ? t('settings.items.skillsSourceBuiltin')
+        : t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
     case 'market':

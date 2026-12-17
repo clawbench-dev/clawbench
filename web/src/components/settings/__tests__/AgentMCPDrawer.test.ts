@@ -93,7 +93,7 @@ function mountDrawer(agent: Record<string, unknown> | null, servers: unknown[] =
 }
 
 function boxes(wrapper: ReturnType<typeof mountDrawer>) {
-  return wrapper.findAll('.mcp-drawer__row input[type="checkbox"]')
+  return wrapper.findAll('.cap-row input[type="checkbox"]')
 }
 
 describe('AgentMCPDrawer', () => {
@@ -150,8 +150,8 @@ describe('AgentMCPDrawer', () => {
       { id: 'agent-1', backend: 'claude', mcpServers: { picked: ['x'] } },
       [{ name: 'x', transport: 'stdio' }],
     )
-    const rows = wrapper.findAll('.mcp-drawer__row')
-    expect(rows[rows.length - 1].find('.mcp-drawer__name').text()).toBe('clawbench')
+    const rows = wrapper.findAll('.cap-row')
+    expect(rows[rows.length - 1].find('.cap-row__name').text()).toBe('clawbench')
     const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
     expect((builtinBox.element as HTMLInputElement).checked).toBe(true)
 
@@ -167,7 +167,7 @@ describe('AgentMCPDrawer', () => {
       { id: 'agent-1', backend: 'claude', mcpServers: { picked: ['x'], unpicked: ['clawbench'] } },
       [{ name: 'x', transport: 'stdio' }],
     )
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
     expect((builtinBox.element as HTMLInputElement).checked).toBe(false)
 
@@ -201,7 +201,7 @@ describe('AgentMCPDrawer', () => {
       { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all', builtinDisabled: true } },
       [{ name: 'x', transport: 'stdio' }],
     )
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
     expect((builtinBox.element as HTMLInputElement).checked).toBe(false)
 
@@ -228,7 +228,7 @@ describe('AgentMCPDrawer', () => {
     expect((list[0].element as HTMLInputElement).disabled).toBe(false)
     expect((list[1].element as HTMLInputElement).disabled).toBe(true)
     expect((list[2].element as HTMLInputElement).disabled).toBe(false)
-    expect(wrapper.findAll('.mcp-drawer__row--off')).toHaveLength(1)
+    expect(wrapper.findAll('.cap-row--off')).toHaveLength(1)
     expect(wrapper.text()).toContain('该智能体不支持 sse 型')
   })
 
@@ -256,11 +256,11 @@ describe('AgentMCPDrawer', () => {
 
   it('always offers the built-in clawbench server, even with no global server', () => {
     const wrapper = mountDrawer({ id: 'a', backend: 'claude', mcpServers: {} }, [])
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     expect(rows).toHaveLength(1)
-    expect(rows[0].find('.mcp-drawer__name').text()).toBe('clawbench')
-    expect(rows[0].find('.mcp-drawer__badge').text()).toBe('内置')
-    expect(rows[0].find('.mcp-drawer__transport').text()).toBe('stdio')
+    expect(rows[0].find('.cap-row__name').text()).toBe('clawbench')
+    expect(rows[0].find('.cap-row__badge').text()).toBe('内置')
+    expect(rows[0].find('.cap-row__trailing').text()).toBe('stdio')
   })
 
   it('does not duplicate the built-in row when a same-named server already exists', () => {
@@ -268,10 +268,10 @@ describe('AgentMCPDrawer', () => {
       { id: 'a', backend: 'claude', mcpServers: {} },
       [{ name: 'clawbench', transport: 'http' }],
     )
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     expect(rows).toHaveLength(1)
-    expect(rows[0].find('.mcp-drawer__transport').text()).toBe('http')
-    expect(rows[0].find('.mcp-drawer__badge').exists()).toBe(false)
+    expect(rows[0].find('.cap-row__trailing').text()).toBe('http')
+    expect(rows[0].find('.cap-row__badge').exists()).toBe(false)
   })
 
   it('filters the list by server name', async () => {
@@ -280,7 +280,7 @@ describe('AgentMCPDrawer', () => {
       [{ name: 'alpha', transport: 'stdio' }, { name: 'beta', transport: 'stdio' }],
     )
     await wrapper.find('.q').setValue('alp')
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     expect(rows).toHaveLength(1)
     expect(rows[0].text()).toContain('alpha')
   })
@@ -291,9 +291,9 @@ describe('AgentMCPDrawer', () => {
       [{ name: 'alpha', transport: 'stdio' }, { name: 'beta', transport: 'stdio' }],
     )
     // all / builtin / mine (app chip is hidden: no app servers)
-    expect(wrapper.findAll('.cap-filter__chip').map((c) => c.attributes('data-filter')))
+    expect(wrapper.findAll('.cap-chips__chip').map((c) => c.attributes('data-filter')))
       .toEqual(['all', 'builtin', 'mine'])
-    await wrapper.find('.cap-filter__chip[data-filter="mine"]').trigger('click')
+    await wrapper.find('.cap-chips__chip[data-filter="mine"]').trigger('click')
     expect(wrapper.find('[data-action="select-visible"]').text()).toContain('全选 2 项')
     await wrapper.find('[data-action="select-visible"]').trigger('click')
     expect(mockPatchAgentField).toHaveBeenLastCalledWith('a', 'mcp_servers', {
@@ -315,7 +315,7 @@ describe('AgentMCPDrawer', () => {
     )
     expect(wrapper.find('.cap-filter').exists()).toBe(true)
     // x / 内置 clawbench / todo-api
-    const rows = wrapper.findAll('.mcp-drawer__row')
+    const rows = wrapper.findAll('.cap-row')
     expect(rows).toHaveLength(3)
     expect(boxes(wrapper)).toHaveLength(3)
     expect(rows[2].text()).toContain('todo-api')

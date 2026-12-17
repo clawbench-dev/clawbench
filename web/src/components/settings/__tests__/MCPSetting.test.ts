@@ -83,6 +83,8 @@ const i18n = createI18n({
           mcpTestHint: '真实连接一次',
           mcpFromAppBadge: '来自应用',
           mcpFromAppSummary: '由「{app}」提供',
+          mcpSearchPlaceholder: '搜索服务名称…',
+          mcpNoneMatch: '没有匹配「{query}」的服务。',
         },
       },
     },
@@ -110,6 +112,26 @@ describe('MCPSetting', () => {
     const wrapper = mountSetting([])
     expect(wrapper.text()).toContain('还没有配置')
     expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+  })
+
+  // The global list had no search box while the per-agent drawer did, so
+  // finding one server in a long list meant reading every row.
+  it('narrows the list by server name', async () => {
+    const wrapper = mountSetting([
+      { name: 'websearch', transport: 'stdio', command: 'node' },
+      { name: 'remote', transport: 'http', url: 'https://x/mcp' },
+    ])
+    await wrapper.find('.search-pill input').setValue('web')
+    const rows = wrapper.findAll('.mcp-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('websearch')
+  })
+
+  it('says so when nothing matches the search', async () => {
+    const wrapper = mountSetting([{ name: 'websearch', transport: 'stdio', command: 'node' }])
+    await wrapper.find('.search-pill input').setValue('zzz')
+    expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有匹配「zzz」的服务。')
   })
 
   // These servers are not in config.yaml, so without this section the user has

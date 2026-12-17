@@ -73,6 +73,16 @@ const i18n = createI18n({
           skillsSourceOther: 'Agent {agent}',
           skillsSourceApp: 'App · {name}',
           skillsSourceShared: 'Generic',
+          skillsSourceShipped: 'Shipped with ClawBench',
+          skillsSourceBuiltin: 'ClawBench built-in',
+          capFilterAll: 'All',
+          capFilterBuiltin: 'ClawBench built-in',
+          capFilterApp: 'App',
+          capFilterMyDir: 'My directories',
+          capFilterGit: 'Git repos',
+          capFilterMarket: 'Market',
+          capFilterProject: 'Project',
+          capFilterOtherAgent: 'Other agents',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
           skillsShadowed: 'Shadowed',
@@ -299,6 +309,63 @@ describe('SkillsDiscoveredSetting', () => {
 
     expect(wrapper.findAll('.skills-item')).toHaveLength(0)
     expect(wrapper.text()).toContain('No skill matches "zzz".')
+  })
+
+  // The search box used to match the name only; the per-agent drawer already
+  // matched the description too, and the description is the only thing you can
+  // search by when you cannot remember the name.
+  it('matches the description as well as the name', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'alpha', description: 'converts PDFs' }),
+      row({ name: 'beta', description: 'sends mail' }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    await wrapper.find('.search-pill input').setValue('pdfs')
+    await flushPromises()
+
+    const items = wrapper.findAll('.skills-item')
+    expect(items).toHaveLength(1)
+    expect(items[0].text()).toContain('alpha')
+  })
+
+  // The global page had no source chips at all while the per-agent drawer had
+  // seven; the same skill was only filterable from one of the two places.
+  it('offers source filter chips with counts', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'mine', source_kind: 'user', source_label: 'user dir', agent_id: undefined }),
+      row({ name: 'theirs', source_kind: 'other', source_label: 'them', agent_id: 'claude' }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    // Only the kinds that have rows show up (an empty chip is noise).
+    expect(wrapper.findAll('.cap-chips__chip').map((c) => c.attributes('data-filter')))
+      .toEqual(['all', 'dir', 'other'])
+
+    await wrapper.find('.cap-chips__chip[data-filter="other"]').trigger('click')
+    await flushPromises()
+    const items = wrapper.findAll('.skills-item')
+    expect(items).toHaveLength(1)
+    expect(items[0].text()).toContain('theirs')
+  })
+
+  // A self-improvement-managed skill is `user` + label `self-improve`. The
+  // drawer already called it ClawBench built-in; the global page called it a
+  // user directory. One label function now, so they cannot disagree again.
+  it('labels a self-improvement-managed skill as ClawBench built-in, like the drawer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'tidy', source_kind: 'user', source_label: 'self-improve', agent_id: undefined }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(wrapper.find('.skills-item-source').text()).toBe('ClawBench built-in')
+    expect(wrapper.text()).not.toContain('User directory')
+    // It also sorts under the built-in chip, not under "my directories".
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(true)
+    expect(wrapper.find('.cap-chips__chip[data-filter="dir"]').exists()).toBe(false)
   })
 
   it('rescan posts to the rescan endpoint and reloads', async () => {
