@@ -1372,7 +1372,6 @@ export default {
         max: 'Max',
       },
       rejected: 'This model does not support {effort} thinking effort — reverted',
-      notRemembered: '{effort} applies now, but could not be saved — it will reset after a restart',
       saveFailed: "Couldn't save the thinking effort — it will reset on refresh",
     },
     attach: {

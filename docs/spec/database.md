@@ -250,7 +250,6 @@ UNIQUE：`(message_id)`
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
 | preferred_model | TEXT | NOT NULL | `''` | 首选模型 |
 | preferred_thinking_effort | TEXT | NOT NULL | `''` | 首选思考力度 |
-| thinking_effort_by_model | TEXT | NOT NULL | `'{}'` | 按模型 id 记忆的**用户显式选择**档位（JSON map）。优先级：该模型的选择 > 全局默认 > agent 默认；只有它会被跨轮继承，agent 自报的档位只用于显示；空值表示该模型无显式选择 |
 | custom_system_prompt | TEXT | NOT NULL | `''` | 用户自定义提示词 |
 | avatar | TEXT | NOT NULL | `''` | 用户头像：DiceBear SVG 原文或上传图片的 `data:image/...` URI（空＝用内置图标）；写入前经 `internal/avatar.Validate` 校验 |
 | avatar_style | TEXT | NOT NULL | `''` | 生成头像所用的 DiceBear 风格 id（上传图片/旧头像为空）；供选择器重新打开同一格 |
@@ -1424,7 +1423,6 @@ erDiagram
         TEXT command
         TEXT thinking_effort
         TEXT thinking_effort_levels
-        TEXT thinking_effort_by_model
         TEXT preferred_mode
         TEXT preferred_model
         TEXT preferred_thinking_effort

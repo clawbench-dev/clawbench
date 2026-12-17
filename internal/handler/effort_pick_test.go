@@ -18,10 +18,11 @@ import (
 // constant instead of a parameter.
 const testEffortAgentID = "opencode"
 
-// These tests pin the user-visible contract of issue #552 on the PATCH path:
-// an explicit effort pick must (a) be stored as a USER pick so later turns can
-// replay it, and (b) be remembered per model so a new session or a switch back
-// to that model restores it.
+// These tests pin the user-visible contract of the effort pick on the PATCH
+// path: an explicit pick is stored for THAT SESSION only (as a user pick so
+// later turns can replay it), and it must never become the agent's default —
+// otherwise one conversation's choice changes every other conversation on the
+// same model.
 
 // setAgentEffortLevels installs an agent in memory with the given advertised
 // effort levels (and model list, for the switch path).
@@ -65,15 +66,18 @@ func setACPAgentEffortLevels(t *testing.T, models ...string) {
 	t.Cleanup(func() { model.Agents = orig })
 }
 
-// TestServeAISessionUpdate_EffortPickRememberedPerModel is the core regression
-// test: picking "max" for a model must survive the session, so the next turn
-// (and the next session) does not fall back to the agent's own "low" default.
-func TestServeAISessionUpdate_EffortPickRememberedPerModel(t *testing.T) {
+// TestServeAISessionUpdate_EffortPickStoredForThisSessionOnly is the core
+// regression test: picking "max" in one conversation must survive that session
+// and must NOT become the agent's default, or every other conversation on the
+// same model would show (and run) "max" too.
+func TestServeAISessionUpdate_EffortPickStoredForThisSessionOnly(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	setAgentEffortLevels(t, []string{"low", "high", "max"}, "glm-5.3")
 
 	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Effort", "opencode", "glm-5.3", "user", "chat")
+	require.NoError(t, err)
+	other, err := service.CreateSession(env.ProjectDir, "opencode", "Effort other", "opencode", "glm-5.3", "user", "chat")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodPatch, "/api/ai/session/update", map[string]any{
@@ -84,24 +88,28 @@ func TestServeAISessionUpdate_EffortPickRememberedPerModel(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	// (a) Stored as a user pick for this model.
+	// (a) Stored as a user pick for THIS session.
 	effort, modelID, ok := service.UserThinkingEffortPick(sid)
 	assert.True(t, ok, "the pick must be recorded as a user pick")
 	assert.Equal(t, "max", effort)
 	assert.Equal(t, "glm-5.3", modelID, "the pick must be keyed to the model it was made under")
 
-	// (b) Remembered on the agent for that model.
+	// (b) The other conversation on the same agent+model has no pick at all.
+	_, _, ok = service.UserThinkingEffortPick(other)
+	assert.False(t, ok, "a pick in one conversation must not appear in another")
+
+	// (c) The agent's configured default is untouched.
 	agent := model.GetAgent("opencode")
 	require.NotNil(t, agent)
-	assert.Equal(t, "max", agent.ThinkingEffortForModel("glm-5.3"),
-		"a new session on this model must start from the remembered pick")
+	assert.Equal(t, "", agent.EffectiveThinkingEffort(),
+		"a session pick must not become the agent's default")
 }
 
 // TestServeAISessionUpdate_ModelSwitchInvalidatesPick pins that an ACP model
-// switch to a model with no remembered pick CLEARS the session's pick instead of
-// carrying the previous model's level over. ACP levels are per model, so the old
-// level may not even be offered by the new one (OpenCode answers -32602 and the
-// session would keep displaying it).
+// switch to a model with no configured default CLEARS the session's pick instead
+// of carrying the previous model's level over. ACP levels are per model, so the
+// old level may not even be offered by the new one (OpenCode answers -32602 and
+// the session would keep displaying it).
 //
 // CLI backends are deliberately excluded: their levels come from BackendSpec and
 // are identical for every model, so a switch cannot invalidate the pick — see
@@ -122,7 +130,7 @@ func TestServeAISessionUpdate_ModelSwitchInvalidatesPick(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	require.Equal(t, http.StatusOK, callHandler(ServeAISessionUpdate, req).Code)
 
-	// Switch to a model with no remembered pick.
+	// Switch to a model with no configured default.
 	req = newRequest(t, http.MethodPatch, "/api/ai/session/update", map[string]any{
 		"sessionId": sid,
 		"modelId":   "deepseek-v4-pro",
@@ -175,28 +183,22 @@ func TestServeAISessionUpdate_ModelSwitchKeepsPickForCLI(t *testing.T) {
 	assert.Equal(t, "max", body["thinkingEffort"])
 }
 
-// TestServeAISessionUpdate_ModelSwitchRestoresRememberedPick pins the positive
-// case: switching back to a model the user configured restores that level, and
-// reports it so the client can show it.
-func TestServeAISessionUpdate_ModelSwitchRestoresRememberedPick(t *testing.T) {
+// TestServeAISessionUpdate_ModelSwitchUsesAgentDefault pins that switching to a
+// model with no pick of its own lands on the agent's CONFIGURED default — not on
+// another conversation's pick, which is what the removed per-model memory used
+// to do.
+func TestServeAISessionUpdate_ModelSwitchUsesAgentDefault(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	setACPAgentEffortLevels(t, "glm-5.3", "deepseek-v4-pro")
+	model.Agents[testEffortAgentID].PreferredThinkingEffort = "high"
 
-	// Remember a pick for deepseek-v4-pro by selecting it there first.
-	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Restore", "opencode", "deepseek-v4-pro", "user", "chat")
+	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Switch default", "opencode", "glm-5.3", "user", "chat")
 	require.NoError(t, err)
+
 	req := newRequest(t, http.MethodPatch, "/api/ai/session/update", map[string]any{
 		"sessionId":      sid,
-		"thinkingEffort": "high",
-	})
-	req = withProjectCookie(req, env.ProjectDir)
-	require.Equal(t, http.StatusOK, callHandler(ServeAISessionUpdate, req).Code)
-
-	// Move away, then back.
-	req = newRequest(t, http.MethodPatch, "/api/ai/session/update", map[string]any{
-		"sessionId": sid,
-		"modelId":   "glm-5.3",
+		"thinkingEffort": "max",
 	})
 	req = withProjectCookie(req, env.ProjectDir)
 	require.Equal(t, http.StatusOK, callHandler(ServeAISessionUpdate, req).Code)
@@ -210,8 +212,8 @@ func TestServeAISessionUpdate_ModelSwitchRestoresRememberedPick(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	effort, modelID, ok := service.UserThinkingEffortPick(sid)
-	assert.True(t, ok, "switching back must restore the remembered pick")
-	assert.Equal(t, "high", effort)
+	require.True(t, ok, "the switch re-derives a pick from the agent default")
+	assert.Equal(t, "high", effort, "the agent's configured default is what the new model runs")
 	assert.Equal(t, "deepseek-v4-pro", modelID)
 
 	// The response carries it so the client can update the chip immediately.
@@ -246,9 +248,8 @@ func TestServeAISessionUpdate_EffortPickAlongsideModelSwitch(t *testing.T) {
 
 	agent := model.GetAgent("opencode")
 	require.NotNil(t, agent)
-	assert.Equal(t, "max", agent.ThinkingEffortForModel("deepseek-v4-pro"))
-	assert.Equal(t, "", agent.ThinkingEffortForModel("glm-5.3"),
-		"the previous model must not inherit the pick")
+	assert.Equal(t, "", agent.EffectiveThinkingEffort(),
+		"a pick made in a session must not become the agent default for any model")
 }
 
 // TestSwitchSessionEffortToModel_DeferredStillPersists pins that a DEFERRED
@@ -262,13 +263,10 @@ func TestSwitchSessionEffortToModel_DeferredStillPersists(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	setACPAgentEffortLevels(t, "glm-5.3", "deepseek-v4-pro")
+	model.Agents[testEffortAgentID].PreferredThinkingEffort = "max"
 
 	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Deferred", "opencode", "glm-5.3", "user", "chat")
 	require.NoError(t, err)
-
-	// The handler reads the pick from the in-memory agent; set it directly so the
-	// test does not depend on the DB round trip (covered separately).
-	model.Agents["opencode"].ThinkingEffortByModel = map[string]string{"deepseek-v4-pro": "max"}
 
 	got := switchSessionEffortToModel(sid, "deepseek-v4-pro", true)
 	assert.Equal(t, "max", got, "the resolved level is still reported to the client")
@@ -280,14 +278,14 @@ func TestSwitchSessionEffortToModel_DeferredStillPersists(t *testing.T) {
 	assert.Equal(t, "deepseek-v4-pro", modelID)
 }
 
-// TestRememberEffortForModel_RejectsUnknownLevel pins the validation gate: a
-// level the agent does not advertise must not be stored as a per-model pick.
+// TestApplySessionConfigSelections_RejectsUnknownLevel pins the validation gate:
+// a level the agent does not advertise must not be stored as a user pick.
 //
 // Storing it would pin the model to a value the agent rejects on every turn —
 // the "display says X, agent runs Y" bug from a different angle. The ACP layer
 // no longer records a rejected value, but nothing would remove the stored pick,
 // so it would be re-sent forever.
-func TestRememberEffortForModel_RejectsUnknownLevel(t *testing.T) {
+func TestApplySessionConfigSelections_RejectsUnknownLevel(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	setAgentEffortLevels(t, []string{"low", "high", "max"}, "glm-5.3")
@@ -295,35 +293,11 @@ func TestRememberEffortForModel_RejectsUnknownLevel(t *testing.T) {
 	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Invalid", "opencode", "glm-5.3", "user", "chat")
 	require.NoError(t, err)
 
-	accepted, remembered := rememberEffortForModel(sid, "glm-5.3", "ultra", true)
+	accepted := applySessionConfigSelections(sid, "", "ultra", "", true)
 	assert.False(t, accepted, "an unadvertised level must be reported as rejected")
-	assert.False(t, remembered)
 
-	agent := model.GetAgent("opencode")
-	require.NotNil(t, agent)
-	assert.Equal(t, "", agent.ThinkingEffortForModel("glm-5.3"),
-		"an unadvertised level must not be remembered")
-}
-
-// TestRememberEffortForModel_SkipsUnchangedWrite pins the no-op short circuit:
-// re-selecting the same level must not take the global write mutex and
-// republish the agent pointer.
-func TestRememberEffortForModel_SkipsUnchangedWrite(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-	setAgentEffortLevels(t, []string{"low", "high", "max"}, "glm-5.3")
-	model.Agents["opencode"].ThinkingEffortByModel = map[string]string{"glm-5.3": "max"}
-
-	sid, err := service.CreateSession(env.ProjectDir, "opencode", "Same", "opencode", "glm-5.3", "user", "chat")
-	require.NoError(t, err)
-
-	before := model.GetAgent("opencode")
-	accepted, remembered := rememberEffortForModel(sid, "glm-5.3", "max", true)
-	assert.True(t, accepted)
-	assert.True(t, remembered)
-	after := model.GetAgent("opencode")
-
-	assert.Same(t, before, after, "an unchanged pick must not republish the agent")
+	_, _, ok := service.UserThinkingEffortPick(sid)
+	assert.False(t, ok, "an unadvertised level must not be stored")
 }
 
 // TestApplySessionConfigSelections_InvalidLevelNotPersisted pins the ordering
@@ -353,8 +327,7 @@ func TestApplySessionConfigSelections_InvalidLevelNotPersisted(t *testing.T) {
 //
 // The level is deliberately NOT persisted (it would be re-sent every turn), so
 // nothing else tells the client: without this flag the chip keeps showing a
-// level the next turn will not run, and the local mirror re-sends it as an
-// explicit override on the next POST (which is not validated at all).
+// level the next turn will not run.
 func TestServeAISessionUpdate_RejectedEffortIsReported(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -380,11 +353,11 @@ func TestServeAISessionUpdate_RejectedEffortIsReported(t *testing.T) {
 	assert.False(t, ok, "a rejected level must not be stored")
 }
 
-// TestSwitchSessionEffortToModel_RegistryRejectsRememberedPick pins the last
-// guard on the switch path: a pick remembered for the model can still be absent
-// from what the agent advertises (OpenCode's lists differ per model), and
-// carrying it over would make every turn fail with -32602.
-func TestSwitchSessionEffortToModel_RegistryRejectsRememberedPick(t *testing.T) {
+// TestSwitchSessionEffortToModel_RegistryRejectsDefault pins the last guard on
+// the switch path: the agent's configured default can still be absent from what
+// the model advertises (OpenCode's lists differ per model), and carrying it over
+// would make every turn fail with -32602.
+func TestSwitchSessionEffortToModel_RegistryRejectsDefault(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	// A DEDICATED agent id: the capability registry has no reset API
@@ -399,16 +372,16 @@ func TestSwitchSessionEffortToModel_RegistryRejectsRememberedPick(t *testing.T) 
 	model.Agents[agentID].AcpCommand = "opencode acp"
 
 	// Levels are per MODEL (issue #637): the list of the model being switched
-	// TO is what the pick is validated against.
+	// TO is what the default is validated against.
 	reg := ai.GetAgentCapabilityRegistry()
 	reg.UpdateThinkingEffortsForModel(agentID, "deepseek-v4-pro", []ai.ThinkingEffortDef{{ID: "high"}, {ID: "max"}})
 
 	sid, err := service.CreateSession(env.ProjectDir, agentID, "Registry", agentID, "glm-5.3", "user", "chat")
 	require.NoError(t, err)
 
-	// The user picked "low" for deepseek-v4-pro, but the agent advertises only
-	// high/max. The pick must be cleared rather than replayed.
-	model.Agents[agentID].ThinkingEffortByModel = map[string]string{"deepseek-v4-pro": "low"}
+	// The agent's default is "low", which deepseek-v4-pro does not offer. It
+	// must be cleared rather than replayed.
+	model.Agents[agentID].PreferredThinkingEffort = "low"
 
 	got := switchSessionEffortToModel(sid, "deepseek-v4-pro", false)
 	assert.Equal(t, "", got, "a level the agent does not advertise must not be applied")
@@ -456,8 +429,9 @@ func TestSessionUsesACP_DecidedByTheAgentCommand(t *testing.T) {
 		"the in-process agent is the only non-ACP path")
 }
 
-// TestRememberEffortForModel_MissingAgentIsANoop pins the deleted-agent guard.
-func TestRememberEffortForModel_MissingAgentIsANoop(t *testing.T) {
+// TestEffortAcceptedForSession_MissingAgentIsANoop pins the deleted-agent guard:
+// a session whose agent vanished must not block the user's click.
+func TestEffortAcceptedForSession_MissingAgentIsANoop(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	setAgentEffortLevels(t, []string{"low", "high"}, "glm-5.3")
@@ -469,24 +443,17 @@ func TestRememberEffortForModel_MissingAgentIsANoop(t *testing.T) {
 	model.Agents = map[string]*model.Agent{}
 	t.Cleanup(func() { model.Agents = orig })
 
-	accepted, remembered := rememberEffortForModel(sid, "glm-5.3", "max", true)
-	assert.True(t, accepted, "a deleted agent must not block the pick")
-	assert.True(t, remembered, "nothing to persist for a deleted agent, so it counts as remembered")
+	assert.True(t, effortAcceptedForSession(sid, "max"), "a deleted agent must not block the pick")
 }
 
-// TestSwitchSessionEffortToModel_DeferredSkipsRegistryCheck pins the deferred
-// half of the ordering fix.
+// TestSwitchSessionEffortToModel_DeferredStillAppliesAgentDefault pins that a
+// deferred switch resolves and stores the effort the new model will run, while
+// the RPC stays withheld (pinned separately in chat_session_wiring_test.go).
 //
-// A deferred switch means the agent is STILL on the previous model, so the
-// registry's level list describes that model. Validating the remembered pick for
-// the NEW model against it is wrong in both directions:
-//   - the old list is WIDER (glm has "low", deepseek does not): a pick that can
-//     never run is kept, and every later turn is rejected;
-//   - the old list is NARROWER: a legitimate pick is cleared and the user has to
-//     re-choose for no reason.
-//
-// In the deferred case the pick must be trusted and reported, not judged.
-func TestSwitchSessionEffortToModel_DeferredSkipsRegistryCheck(t *testing.T) {
+// The default is still validated against the levels the NEW model advertises:
+// the registry is per model (issue #637), so a default this model does not
+// offer must not be stored and replayed on every later turn.
+func TestSwitchSessionEffortToModel_DeferredStillAppliesAgentDefault(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 	const agentID = "opencode-deferred-registry"
@@ -496,46 +463,30 @@ func TestSwitchSessionEffortToModel_DeferredSkipsRegistryCheck(t *testing.T) {
 	model.Agents[agentID].Transport = "acp-stdio"
 	model.Agents[agentID].AcpCommand = "opencode acp"
 
-	// The registry still describes the PREVIOUS model (glm: low/high/max) — the
-	// agent has not switched yet.
-	ai.GetAgentCapabilityRegistry().UpdateThinkingEfforts(agentID, []ai.ThinkingEffortDef{
+	ai.GetAgentCapabilityRegistry().UpdateThinkingEffortsForModel(agentID, "deepseek-v4-pro", []ai.ThinkingEffortDef{
 		{ID: "low"}, {ID: "high"}, {ID: "max"},
 	})
 
 	sid, err := service.CreateSession(env.ProjectDir, agentID, "Deferred registry", agentID, "glm-5.3", "user", "chat")
 	require.NoError(t, err)
 
-	// The remembered pick for the NEW model is a level the old list happens to
-	// also contain; the point is that the check must not run at all. Use "high"
-	// here and prove the pick survives — with the bug it survives too, so the
-	// discriminating case is the narrower one below.
-	model.Agents[agentID].ThinkingEffortByModel = map[string]string{"deepseek-v4-pro": "high"}
-	assert.Equal(t, "high", switchSessionEffortToModel(sid, "deepseek-v4-pro", true))
-
-	// Discriminating case: a level the OLD model offers but the new one does not.
-	// With validation it would be kept (old list contains it) — that half is not
-	// observable here. The reverse is: a level only the NEW model offers must not
-	// be cleared just because the old list lacks it.
-	model.Agents[agentID].ThinkingEffortByModel = map[string]string{"deepseek-v4-pro": "max"}
-	// The NEW model's list (low/medium) does not contain "max".
-	ai.GetAgentCapabilityRegistry().UpdateThinkingEffortsForModel(agentID, "deepseek-v4-pro", []ai.ThinkingEffortDef{
-		{ID: "low"}, {ID: "medium"},
-	})
-	// Simulate "the new model offers max, the old one does not" by making the
-	// registry describe the OLD model (low/medium) while the pick is max.
+	model.Agents[agentID].PreferredThinkingEffort = "max"
 	assert.Equal(t, "max", switchSessionEffortToModel(sid, "deepseek-v4-pro", true),
-		"a deferred switch must trust the remembered pick, not judge it against the previous model's list")
+		"a deferred switch still resolves the effort the new model will run")
 
 	effort, modelID, ok := service.UserThinkingEffortPick(sid)
-	require.True(t, ok, "the pick must not be cleared during a deferred switch")
+	require.True(t, ok, "the resolved level must be persisted for the next turn")
 	assert.Equal(t, "max", effort)
 	assert.Equal(t, "deepseek-v4-pro", modelID)
 
-	// And the non-deferred path still validates: the same pick is cleared once the
-	// agent really is on the new model.
+	// A default the new model does not offer must not be stored: it would be
+	// rejected on every turn while the chip kept showing it.
+	ai.GetAgentCapabilityRegistry().UpdateThinkingEffortsForModel(agentID, "deepseek-v4-pro", []ai.ThinkingEffortDef{
+		{ID: "low"}, {ID: "medium"},
+	})
 	assert.Equal(t, "", switchSessionEffortToModel(sid, "deepseek-v4-pro", false))
 	_, _, ok = service.UserThinkingEffortPick(sid)
-	assert.False(t, ok, "a non-deferred switch must still reject a level the agent does not offer")
+	assert.False(t, ok, "a level the agent does not offer must be cleared, not replayed")
 }
 
 // TestServeAISessionUpdate_PickAlongsideSwitchIsValidatedAfterSwitch pins the
@@ -579,7 +530,6 @@ func TestServeAISessionUpdate_PickAlongsideSwitchIsValidatedAfterSwitch(t *testi
 	require.True(t, ok, "the pick must be persisted for the new model")
 	assert.Equal(t, "max", effort)
 	assert.Equal(t, "deepseek-v4-pro", modelID)
-	assert.Equal(t, "max", model.GetAgent(agentID).ThinkingEffortForModel("deepseek-v4-pro"))
-	assert.Equal(t, "", model.GetAgent(agentID).ThinkingEffortForModel("glm-5.3"),
-		"the previous model must not inherit the pick")
+	assert.Equal(t, "", model.GetAgent(agentID).EffectiveThinkingEffort(),
+		"the agent's default must stay untouched")
 }

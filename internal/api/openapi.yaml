@@ -3414,7 +3414,9 @@ paths:
             （`true`）而非 agent 自己上报的当前值（字段缺席）。两者同形但语义相反：
             agent 会在切换模型后上报该模型自己的默认档（OpenCode 多为 `low`），把它
             当作用户选择会让会话永远停在 low。客户端只在 `userPicked=true` 时把它
-            当作权威值，否则回退到「该模型记住的偏好 > 全局默认」。见 issue #552。
+            当作权威值，否则回退到智能体在设置里配置的默认档位。见 issue #552。
+
+            这次选择只写进**该会话**，不会改智能体默认，也不影响同一模型上的其他会话。
 
             `teamState`（仅 ACP 会话且存在 CodeBuddy Agent Team 时出现）：后端缓存的
             团队快照，形状与 `chat_stream` 的 `team_update` 载荷一致
@@ -4252,7 +4254,7 @@ paths:
         `sessionId` 决定**，因此可以对**群成员行**生效——用户在群花名册点某个成员时，
         抽屉编辑的正是那一行的模型/模式/思考深度。
 
-        复用同一套写入实现（模型最后应用、按模型记忆思考深度、巡航→自动批准单向硬
+        复用同一套写入实现（模型最后应用、思考档位只写该会话、巡航→自动批准单向硬
         默认、deferred vs rejected 的区分），避免两条路径漂移。
 
         **群成员行的并发守卫**：群回合进行中该成员的连接是忙的，压缩也会直接驱动它。
@@ -4416,7 +4418,7 @@ paths:
             发送时才应用（"记住但延后"）。
 
             `thinkingEffort` 仅在请求同时切换了 `modelId` 且未显式传 `thinkingEffort`
-            时出现：它是新模型将要实际使用的思考等级（该模型记住的偏好 > agent 默认），
+            时出现：它是新模型将要实际使用的思考等级（agent 在设置里的默认档位），
             供客户端立即更新选择器并提示用户档位已变化。缺省表示该模型没有配置偏好，
             由 agent 自己决定。
 
@@ -4424,9 +4426,8 @@ paths:
             拒绝（该 agent/模型不提供这一档），**未持久化**。客户端应撤销乐观更新并
             提示用户，否则会一直显示一个下一轮不会生效的档位。
 
-            `thinkingEffortNotRemembered=true` 表示档位本次已生效，但写库失败（agent
-            行不存在等），**重启/新会话后会丢失**。客户端应提示用户，否则只会在之后
-            莫名其妙地回到默认值。
+            这次选择只写进**该会话**（`context_state`），不会改智能体的默认档位，也不会
+            影响同一模型上的其他会话。
 
             `thinkingEffortState` 仅当请求带 `modelId` 且切换未被推迟时出现：思考档位是
             **按模型**下发的（OpenCode 不同模型分别提供 `low/high/max/default`、
@@ -4447,8 +4448,6 @@ paths:
                   thinkingEffort:
                     type: string
                   thinkingEffortRejected:
-                    type: boolean
-                  thinkingEffortNotRemembered:
                     type: boolean
                   thinkingEffortState:
                     type: object

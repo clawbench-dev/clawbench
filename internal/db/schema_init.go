@@ -2579,18 +2579,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: per-model thinking-effort picks (issue #552). A JSON object
-	// keyed by model id; '{}' means "no per-model pick", so the agent's
-	// model-independent default still applies. Additive and nullable-by-default,
-	// so existing agents keep their current behavior after the upgrade.
-	var hasEffortByModel int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='thinking_effort_by_model'").Scan(&hasEffortByModel)
-	if hasEffortByModel == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN thinking_effort_by_model TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add thinking_effort_by_model column to agents: %w", err)
-		}
-	}
-
 	// Migrate: persist the agent's advertised MCP transports alongside the other
 	// capability columns. Without these, http/sse would be re-learned from
 	// scratch on every restart and the first session after a restart would send
@@ -2926,6 +2914,13 @@ var retiredColumns = []retiredColumn{
 	{"agents", "command"},
 	{"agents", "transport"},
 	{"agents", "acp_available_thinking_efforts"},
+	// agents.thinking_effort_by_model: a per-model effort memory that chat
+	// sessions wrote on every pick. It made one conversation's choice the
+	// default for every other conversation on the same model ("I changed one
+	// chat and all of them changed"). The agent's default effort is
+	// preferred_thinking_effort, configured in Settings; a session's own pick
+	// lives in that session's context_state.
+	{"agents", "thinking_effort_by_model"},
 	// chat_sessions: transport was never populated (0 of 2375 rows) and the
 	// path is derived from the agent's acp_command; title_renamed was replaced
 	// by title_source.

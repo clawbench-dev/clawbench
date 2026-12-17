@@ -1387,7 +1387,6 @@ export default {
         max: '最高',
       },
       rejected: '该模型不支持 {effort} 思考等级，已还原',
-      notRemembered: '{effort} 本次已生效，但未能保存——重启后会恢复默认',
       saveFailed: '思考等级未能保存，刷新后会恢复默认',
     },
     attach: {

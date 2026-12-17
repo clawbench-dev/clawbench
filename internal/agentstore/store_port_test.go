@@ -291,7 +291,6 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		"id": true, "name": true, "specialty": true, "backend": true,
 		"thinking_effort": true, "thinking_effort_levels": true,
 		"preferred_mode": true, "preferred_model": true, "preferred_thinking_effort": true,
-		"thinking_effort_by_model": true,
 		// Per-model picks among the agent's own config options (issue #746).
 		"preferred_config_options": true,
 		"custom_system_prompt":     true, "avatar": true,

@@ -469,15 +469,6 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 	if err != nil {
 		return err
 	}
-	// This INSERT is only used for NEW rows (auto-discovered / YAML agents), so
-	// an empty map is the correct value — there are no user picks yet.
-	effortByModelJSON, err := json.Marshal(agent.ThinkingEffortByModel)
-	if err != nil {
-		return err
-	}
-	if string(effortByModelJSON) == "null" {
-		effortByModelJSON = []byte("{}")
-	}
 
 	autoApprove := 0
 	if agent.AutoApprove {
@@ -506,13 +497,13 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 		thinking_effort, thinking_effort_levels,
 		preferred_mode, preferred_model, preferred_thinking_effort,
 		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
-		acp_command, auto_approve, disabled, provider_id, thinking_effort_by_model,
+		acp_command, auto_approve, disabled, provider_id,
 		mcp_servers, tool_policy, skip_project_context)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		agent.ID, agent.Name, agent.Specialty, agent.Backend,
 		agent.ThinkingEffort, string(levelsJSON), agent.PreferredMode, agent.PreferredModel, agent.PreferredThinkingEffort,
 		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed, string(modelsJSON), agent.ModelsAutoDetected, agent.SortOrder,
-		agent.AcpCommand, autoApprove, disabled, agent.ProviderID, string(effortByModelJSON),
+		agent.AcpCommand, autoApprove, disabled, agent.ProviderID,
 		string(mcpServersJSON), toolPolicyJSON, skipProjectContextArg(agent.SkipProjectContext))
 	return err
 }
@@ -733,16 +724,14 @@ func ComposeSystemPrompt(customPrompt string, builtin bool) string {
 // This is the loader behind the LIVE model.Agents map (startup, rescan, async
 // model-discovery reload), so every persisted field must be read here — not
 // only in service.LoadAgentsFromDB, which has no production callers. Missing a
-// column here silently drops it on the next reload: per-model effort picks
-// (issue #552) would survive until the background discovery finished and then
-// vanish.
+// column here silently drops it on the next reload.
 func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 	rows, err := db.Query(`SELECT id, name, specialty, backend,
 		thinking_effort, thinking_effort_levels,
 		preferred_mode, preferred_model, preferred_thinking_effort,
 		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
 		acp_command, auto_approve, disabled, project_id,
-		provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
+		provider_id, preferred_config_options, mcp_servers, tool_policy,
 		skill_allow, skill_unpicked, skip_project_context, acp_initialized,
 		source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id`)
@@ -765,7 +754,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 // scanAgentRow reads one agent row, including the JSON-encoded columns.
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
-	var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
+	var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
 	var skillAllowJSON, skillUnpickedJSON string
 	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
@@ -775,7 +764,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.PreferredMode, &agent.PreferredModel, &agent.PreferredThinkingEffort,
 		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed, &modelsJSON, &autoDetected,
 		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
-		&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
+		&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
 		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom); err != nil {
 		return nil, err
@@ -797,7 +786,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		agent.ProviderID = &id
 	}
 
-	decodeAgentColumns(agent, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON)
+	decodeAgentColumns(agent, modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON)
 	agent.ToolPolicy = DecodeToolPolicy(toolPolicyJSON)
 	// Unreadable whitelist degrades to "inject nothing" — the safe direction for
 	// a value that copies text into every system prompt.
@@ -819,7 +808,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 // decodeAgentColumns turns the JSON-encoded agent columns into model fields.
 // Every failure degrades to the zero value rather than aborting the load — see
 // the per-column notes below.
-func decodeAgentColumns(agent *Agent, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON string) {
+func decodeAgentColumns(agent *Agent, modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON string) {
 	if err := json.Unmarshal([]byte(modelsJSON), &agent.Models); err != nil {
 		agent.Models = nil
 	}
@@ -834,28 +823,20 @@ func decodeAgentColumns(agent *Agent, modelsJSON, levelsJSON, effortByModelJSON,
 			agent.MCPServers = MCPServerPolicy{}
 		}
 	}
-	// Unreadable per-model picks degrade to "none" rather than failing the
+	// Unreadable per-model defaults degrade to "none" rather than failing the
 	// whole load: they only affect a default, and refusing to start (or to
 	// reload) over them would be far worse.
-	decodePerModelPicks(agent, effortByModelJSON, configOptionsJSON)
+	decodePerModelPicks(agent, configOptionsJSON)
 }
 
-// decodePerModelPicks fills the two per-model memory maps: the thinking-effort
-// picks (issue #552) and the generic config-option picks (issue #746).
+// decodePerModelPicks fills the per-model default map for the agent's own
+// generic config options (issue #746).
 //
-// The config-option column MUST be read here: the live AgentList is built by
-// this loader, so a pick written by a session (rememberConfigOptionPicks) lived
-// only in the published *Agent until the next reload — and every agent
-// create/edit/refresh calls LoadAgentsIntoMemory, which then silently dropped
-// it. That is what made "configured it in project A, a new session elsewhere
-// starts on the defaults" reproducible.
-func decodePerModelPicks(agent *Agent, effortByModelJSON, configOptionsJSON string) {
-	if effortByModelJSON != "" && effortByModelJSON != "{}" && effortByModelJSON != "null" {
-		var byModel map[string]string
-		if err := json.Unmarshal([]byte(effortByModelJSON), &byModel); err == nil && len(byModel) > 0 {
-			agent.ThinkingEffortByModel = byModel
-		}
-	}
+// The column MUST be read here: the live AgentList is built by this loader, so
+// a default configured in Settings lived only in the published *Agent until the
+// next reload — and every agent create/edit/refresh calls LoadAgentsIntoMemory,
+// which then silently dropped it.
+func decodePerModelPicks(agent *Agent, configOptionsJSON string) {
 	if configOptionsJSON != "" && configOptionsJSON != "{}" && configOptionsJSON != "null" {
 		var byModel map[string]map[string]string
 		if err := json.Unmarshal([]byte(configOptionsJSON), &byModel); err == nil && len(byModel) > 0 {

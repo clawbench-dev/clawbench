@@ -83,17 +83,20 @@ describe('click-time model switch wiring', () => {
     expect(client, 'client timeout must exceed the 35s handler budget').toBeGreaterThan(35_000)
   })
 
-  it('mirrors the pick locally when the user selects a level', () => {
-    // Issue #552: the server remembers the pick per model, but the cached agent
-    // list is what a NEW chat reads. Without this local mirror the new chat
-    // shows the agent's default and then sends it as an explicit override,
-    // defeating the remembered pick.
+  it('keeps a level pick scoped to this session', () => {
+    // The pick belongs to the conversation it was made in. Mirroring it onto the
+    // agent (the old `setThinkingEffortForModelLocal`) is what made every other
+    // conversation on the same model show it — the agent default is configured
+    // in Settings, not by a chat.
     const body = fnBody('function handleSwitchThinkingEffort')
-    expect(body, 'the pick must be mirrored into the cached agent list').toMatch(
+    expect(body, 'the pick must be persisted for this session').toMatch(
+      /persistSessionUpdate\(\{\s*thinkingEffort/,
+    )
+    expect(body, 'it must NOT be mirrored onto the agent').not.toMatch(
       /setThinkingEffortForModelLocal\(/,
     )
-    expect(body, 'it must be keyed to the current agent AND model').toMatch(
-      /identity\.currentAgentId\.value,\s*identity\.currentModelId\.value/,
+    expect(body, 'it must not write an agent-level preference').not.toMatch(
+      /patchAgentPref\(/,
     )
   })
 
@@ -158,15 +161,16 @@ describe('click-time model switch wiring', () => {
     expect(body, 'the no-session path must not return bare').not.toMatch(/if \(!sid\) return\s*\n/)
   })
 
-  // A durable-write failure must be visible: the level applies now but dies on
-  // restart. Without the flag the user only notices later, with no explanation.
-  it('surfaces a pick that could not be remembered', () => {
+  // A rejected level must be undone, or the chip shows something the next turn
+  // will not run. This is the only verdict the PATCH still returns about the
+  // effort (the per-model memory it used to report on is gone).
+  it('undoes the optimistic update when the level is rejected', () => {
     const body = fnBody('function handleSwitchThinkingEffort')
-    expect(body, 'the not-remembered flag must be handled').toMatch(
-      /thinkingEffortNotRemembered/,
+    expect(body, 'the rejected flag must be handled').toMatch(
+      /thinkingEffortRejected/,
     )
-    expect(body, 'and explained to the user').toMatch(
-      /thinkingEffortSwitcher\.notRemembered/,
+    expect(body, 'the chip must be restored to the previous level').toMatch(
+      /currentId\.value = previous/,
     )
   })
 

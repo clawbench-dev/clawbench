@@ -86,17 +86,11 @@ export interface AgentRecord {
   thinkingEffort?: string
   thinkingEffortLevels?: string[]
   preferredThinkingEffort?: string
-  /**
-   * Per-model effort picks (key = model id). The user's own choice for that
-   * model; it wins over `preferredThinkingEffort` when the session runs that
-   * model. Absent/empty means no per-model pick (issue #552).
-   */
-  thinkingEffortByModel?: Record<string, string>
   preferredMode?: string
   /**
-   * Remembered picks among the agent's own config options for its DEFAULT
-   * model (configId → value). Flattened by the server because the settings page
-   * configures exactly that model (issue #746).
+   * Configured DEFAULT values among the agent's own config options for its
+   * DEFAULT model (configId → value). Flattened by the server because the
+   * settings page configures exactly that model (issue #746).
    */
   defaultModelConfigOptions?: Record<string, string>
   acpCommand?: string
@@ -660,23 +654,17 @@ function getEffectiveThinkingEffort(agentId: string): string {
 }
 
 /**
- * Get the effort to pre-select for one agent+model pair (issue #552).
+ * Get the effort to pre-select for one agent (issue #552).
  *
- * Priority: the user's pick for THIS model > the model-independent default
- * (preferredThinkingEffort > thinkingEffort). Mirrors the server's
- * model.Agent.ThinkingEffortForModel so the chip and the first turn agree.
- *
- * An empty modelId (no model chosen yet) skips the per-model lookup: there is
- * no key to match, and guessing one would pre-select a level for a model the
- * user has not picked.
+ * This is the agent's configured DEFAULT only (preferredThinkingEffort >
+ * thinkingEffort). A level chosen inside one conversation is NOT part of it:
+ * that pick belongs to its own session and is restored from that session's
+ * state, never from the agent — otherwise every other conversation on the same
+ * model would show it.
  */
-function getEffectiveThinkingEffortForModel(agentId: string, modelId: string): string {
+function getEffectiveThinkingEffortForModel(agentId: string, _modelId?: string): string {
     const agent = agents.value.find(a => a.id === agentId)
     if (!agent) return ''
-    if (modelId) {
-        const perModel = agent.thinkingEffortByModel?.[modelId]
-        if (perModel) return perModel
-    }
     return agent.preferredThinkingEffort || agent.thinkingEffort || ''
 }
 
@@ -718,30 +706,6 @@ function isBuiltinAgent(agentId: string): boolean {
 /** Check if an agent has a preferred mode configured. */
 function hasPreferredMode(agentId: string): boolean {
     return getEffectiveModeId(agentId) !== ''
-}
-
-/**
- * Record a per-model effort pick in the local agent cache (issue #552).
- *
- * The server persists the pick when the user clicks a level, but the agent list
- * is cached (loadAgents() early-returns once loaded) and nothing pushes this
- * field over the WS. Without this optimistic write, a new chat opened in the
- * same SPA session reads a stale list, falls back to the agent's own default,
- * and then SENDS that stale level as an explicit override on the next message —
- * which beats the pick the server remembered. The bug would survive for the
- * exact flow the issue reports.
- */
-function setThinkingEffortForModelLocal(agentId: string, modelId: string, level: string): void {
-    if (!agentId || !modelId) return
-    const agent = agents.value.find(a => a.id === agentId)
-    if (!agent) return
-    // Replace the map instead of mutating it: the value is read by computed
-    // consumers, and a nested mutation is invisible to them unless the parent
-    // object identity changes.
-    const next = { ...(agent.thinkingEffortByModel || {}) }
-    if (level) next[modelId] = level
-    else delete next[modelId]
-    agent.thinkingEffortByModel = next
 }
 
 /** Update a single field on an agent in the reactive store (for immediate UI feedback after PATCH). */
@@ -1169,7 +1133,6 @@ export function useAgents() {
         hasThinkingEffortLevels,
         getEffectiveThinkingEffort,
         getEffectiveThinkingEffortForModel,
-        setThinkingEffortForModelLocal,
         getEffectiveModeId,
         getAgentAvailableModes,
         getAgentAvailableConfigOptions,

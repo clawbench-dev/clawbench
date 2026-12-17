@@ -34,15 +34,14 @@ func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
 	setupDB(t)
 
 	agent := &model.Agent{
-		ID:                    "claude-1",
-		Name:                  "Claude One",
-		Backend:               "claude",
-		Specialty:             "coding",
-		PreferredModel:        "claude-sonnet",
-		CustomSystemPrompt:    "be terse",
-		Models:                []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
-		ThinkingEffortByModel: map[string]string{"claude-sonnet": "high"},
-		SortOrder:             3,
+		ID:                 "claude-1",
+		Name:               "Claude One",
+		Backend:            "claude",
+		Specialty:          "coding",
+		PreferredModel:     "claude-sonnet",
+		CustomSystemPrompt: "be terse",
+		Models:             []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
+		SortOrder:          3,
 	}
 	require.NoError(t, SaveAgent(store.WriteDB(), agent))
 
@@ -55,7 +54,6 @@ func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
 	assert.Equal(t, "be terse", got.CustomSystemPrompt)
 	require.Len(t, got.Models, 1)
 	assert.Equal(t, "Sonnet", got.Models[0].Name)
-	assert.Equal(t, "high", got.ThinkingEffortByModel["claude-sonnet"])
 	assert.Equal(t, 3, got.SortOrder)
 }
 
@@ -175,33 +173,21 @@ func TestMarkAgentACPInitialized(t *testing.T) {
 	assert.Equal(t, 1, flag)
 }
 
-func TestPatchPerModelPicks(t *testing.T) {
+// TestPatchPerModelConfigDefaults pins the ONE per-model map the agent still
+// keeps: the DEFAULT values for its own generic config options (issue #746).
+//
+// Thinking effort deliberately has no such map any more: a pick made in a chat
+// session was stored there and became every other conversation's default.
+func TestPatchPerModelConfigDefaults(t *testing.T) {
 	setupDB(t)
 	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
-
-	high := "high"
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{
-		ThinkingEffortForModel: &ThinkingEffortModelPatch{ModelID: "m1", Level: &high},
-	}))
-	agent, err := LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, agent, 1)
-	assert.Equal(t, "high", agent[0].ThinkingEffortByModel["m1"])
-
-	// nil level clears the pick for that model only.
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{
-		ThinkingEffortForModel: &ThinkingEffortModelPatch{ModelID: "m1"},
-	}))
-	agent, err = LoadAgentsFromDB()
-	require.NoError(t, err)
-	_, present := agent[0].ThinkingEffortByModel["m1"]
-	assert.False(t, present, "clearing a per-model effort must remove the key")
 
 	require.NoError(t, PatchAgentFields("a1", AgentPatch{
 		ConfigOptionsForModel: &ConfigOptionsModelPatch{ModelID: "m1", Picks: map[string]string{"fast-mode": "on"}},
 	}))
-	agent, err = LoadAgentsFromDB()
+	agent, err := LoadAgentsFromDB()
 	require.NoError(t, err)
+	require.Len(t, agent, 1)
 	assert.Equal(t, "on", agent[0].PreferredConfigOptions["m1"]["fast-mode"])
 }
 

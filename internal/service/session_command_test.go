@@ -1005,38 +1005,6 @@ func TestBuildChatRequest_AgentReportedEffort_IsNotInherited(t *testing.T) {
 		"the agent's reported default must not be replayed as a user choice; the agent's configured default applies")
 }
 
-// TestBuildChatRequest_PerModelEffortWins pins the per-model memory: a pick
-// recorded for the model being run beats the model-independent default.
-func TestBuildChatRequest_PerModelEffortWins(t *testing.T) {
-	db := setupTestDBForSessionCommand(t)
-	defer func() { _ = db.Close() }()
-
-	origAgents := model.Agents
-	model.Agents = map[string]*model.Agent{
-		"acp-agent": {
-			ID: "acp-agent", Backend: "claude", Transport: "acp-stdio", AcpCommand: "claude acp",
-			PreferredThinkingEffort: "low",
-			ThinkingEffortByModel:   map[string]string{"glm-5.3": "max"},
-		},
-	}
-	defer func() { model.Agents = origAgents }()
-
-	_, err := db.Exec(
-		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, model) VALUES (?, 1, 'claude', 'T', 'acp-agent', 'glm-5.3')`,
-		"sess-per-model-effort",
-	)
-	require.NoError(t, err)
-
-	req := BuildChatRequest("hello", "sess-per-model-effort", "/proj", "claude", "acp-agent", "", "", "", "/proj", false)
-	assert.Equal(t, "max", req.ThinkingEffort, "the pick remembered for this model must win over the agent default")
-
-	// A different model has no pick, so the model-independent default applies.
-	_, err = db.Exec(`UPDATE chat_sessions SET model = 'deepseek-v4-pro' WHERE id = 'sess-per-model-effort'`)
-	require.NoError(t, err)
-	req = BuildChatRequest("hello", "sess-per-model-effort", "/proj", "claude", "acp-agent", "", "", "", "/proj", false)
-	assert.Equal(t, "low", req.ThinkingEffort, "another model must not inherit this model's pick")
-}
-
 // TestBuildChatRequest_PickFromOtherModel_Dropped pins that a session pick made
 // under a DIFFERENT model is not replayed: the level may not even be offered by
 // the model now running (OpenCode rejects it with -32602).
@@ -3686,21 +3654,23 @@ func TestEffectiveThinkingEffortForModel_UnsupportedGlobalDefaultDropped(t *test
 	assert.Equal(t, "low", EffectiveThinkingEffortForModel(agent, "glm-5.3", false))
 }
 
-// TestEffectiveThinkingEffortForModel_PerModelPickBeatsGlobal pins the priority
-// and that a per-model pick is trusted as-is: it was validated when the user
-// made it, and the static list may belong to another transport.
-func TestEffectiveThinkingEffortForModel_PerModelPickBeatsGlobal(t *testing.T) {
+// TestEffectiveThinkingEffortForModel_AgentDefaultAppliesToEveryModel pins the
+// contract that replaced the per-model memory: the agent's configured default is
+// the ONLY thing consulted here, and it is the same for every model.
+//
+// A level picked inside one conversation is deliberately NOT part of this — it
+// belongs to that session, and remembering it on the agent made one chat's
+// choice the default for every other conversation on the same model.
+func TestEffectiveThinkingEffortForModel_AgentDefaultAppliesToEveryModel(t *testing.T) {
 	agent := &model.Agent{
 		ID:                      "opencode",
 		ThinkingEffortLevels:    []string{"high", "max"},
 		PreferredThinkingEffort: "high",
-		ThinkingEffortByModel:   map[string]string{"glm-5.3": "max"},
 	}
 
-	assert.Equal(t, "max", EffectiveThinkingEffortForModel(agent, "glm-5.3", false),
-		"the pick remembered for this model wins over the global default")
+	assert.Equal(t, "high", EffectiveThinkingEffortForModel(agent, "glm-5.3", false))
 	assert.Equal(t, "high", EffectiveThinkingEffortForModel(agent, "deepseek-v4-pro", false),
-		"another model falls back to the supported global default")
+		"one model's default must not differ from another's unless Settings say so")
 }
 
 // TestEffectiveThinkingEffortForModel_ACPUsesRegistry pins that ACP turns are

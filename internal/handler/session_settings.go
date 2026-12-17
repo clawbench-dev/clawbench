@@ -281,7 +281,7 @@ func ServeSessionSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	effortAccepted, effortRemembered := applySessionConfigSelections(
+	effortAccepted := applySessionConfigSelections(
 		req.SessionID, req.ModeID, req.ThinkingEffort, req.ModelID, !deferred,
 	)
 	if req.ModelID != "" && req.ThinkingEffort == "" {
@@ -296,9 +296,6 @@ func ServeSessionSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	attachConfigOptionsAfterModelSwitch(resp, req.SessionID, req.ModelID)
 	if effectiveEffort != "" {
 		resp["thinkingEffort"] = effectiveEffort
-	}
-	if !effortRemembered {
-		resp["thinkingEffortNotRemembered"] = true
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

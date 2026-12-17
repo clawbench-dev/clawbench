@@ -509,8 +509,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	preferred_mode TEXT NOT NULL DEFAULT '',
 	preferred_model TEXT NOT NULL DEFAULT '',
 	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_by_model TEXT NOT NULL DEFAULT '{}',
-	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option picks (issue #746)
+	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option DEFAULTS (issue #746)
 	custom_system_prompt TEXT NOT NULL DEFAULT '',
 	avatar TEXT NOT NULL DEFAULT '',
 	avatar_style TEXT NOT NULL DEFAULT '',

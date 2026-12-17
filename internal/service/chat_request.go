@@ -414,11 +414,11 @@ func applySessionOverrides(sessionID, modelOverride, thinkingEffortOverride, mod
 // resolveConfigOptionPicks returns the generic config-option values to apply at
 // the start of this turn (issue #746).
 //
-// Priority: the session's own stored pick > the per-model pick remembered on
-// the agent (the "default" the settings page edits). The session value wins so a
-// pick made in THIS conversation is not overwritten by a default configured
-// later; the per-model memory is what makes a NEW session start with the last
-// choice instead of the agent's own default.
+// Priority: the session's own stored pick > the agent-level DEFAULT configured
+// in Settings. The session value wins so a pick made in THIS conversation is not
+// overwritten by a default configured later. The agent default is what a brand
+// new conversation starts with — a pick made in another conversation never
+// becomes one, because session picks are not written to the agent.
 func resolveConfigOptionPicks(sessionID, agentID, modelID string) map[string]string {
 	picks := GetSessionConfigOptionPicks(sessionID)
 	if len(picks) == 0 {
@@ -511,16 +511,14 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 	if effectiveThinkingEffort != "" && thinkingEffortModel != "" && thinkingEffortModel != agentModel {
 		effectiveThinkingEffort = ""
 	}
-	// Fall back to the effort remembered for THIS model (issue #552), then to
-	// the agent's model-independent default. Previously only the latter was
-	// consulted, so a user's per-model choice was forgotten on every new
-	// session and the agent's own "low" default won.
+	// Fall back to the agent's configured default (Settings / the drawer's star),
+	// which is model-INDEPENDENT. A pick made inside a session is NOT consulted
+	// here: it belongs to that session and arrives as an explicit override.
 	//
-	// The GLOBAL default is checked against the levels this agent/model is known
-	// to offer. A per-model pick is trusted as-is: it was validated when the
-	// user made it. The global one is not model-aware — a user whose Settings
-	// default is "low" (valid for glm-5.3) who switches to a model that only
-	// offers high/max/default would otherwise have "low" re-sent on EVERY turn,
+	// The default is checked against the levels this agent/model is known to
+	// offer. It is not model-aware — a user whose Settings default is "low"
+	// (valid for glm-5.3) who switches to a model that only offers
+	// high/max/default would otherwise have "low" re-sent on EVERY turn,
 	// rejected with -32602 each time while the chip kept showing it.
 	if effectiveThinkingEffort == "" {
 		effectiveThinkingEffort = EffectiveThinkingEffortForModel(agent, agentModel, isACP)
@@ -532,21 +530,24 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 	return systemPrompt, agentModel, effectiveThinkingEffort, effectiveMode
 }
 
-// EffectiveThinkingEffortForModel resolves the effort a turn should run, for the
-// model and transport it will actually use.
+// EffectiveThinkingEffortForModel resolves the agent's DEFAULT effort for the
+// model and transport a turn will use.
 //
-// Priority (issue #552):
-//  1. the user's pick for THIS model — trusted as-is (it was validated when the
-//     user made it, against this model's levels);
-//  2. the model-independent default from Settings, but ONLY if the level is one
-//     this agent/model is known to offer;
-//  3. empty — let the agent keep its own default.
+// Priority:
+//  1. the model-independent default from Settings (PreferredThinkingEffort >
+//     ThinkingEffort), but ONLY if the level is one this agent/model is known
+//     to offer;
+//  2. empty — let the agent keep its own default.
 //
-// Step 2's filter is the point of this function. The global default is not
-// model-aware: a user whose Settings default is "low" (valid for glm-5.3) who
-// switches to a model that only offers high/max/default would otherwise have
-// "low" re-sent on EVERY turn, rejected with -32602 each time while the UI kept
-// showing it — the issue's symptom, one layer down.
+// A pick made inside a conversation is NOT part of this: it lives in that
+// session's context_state and reaches the turn as an explicit override. It is
+// deliberately not remembered on the agent, or every other conversation on the
+// same model would inherit it.
+//
+// Step 1's filter is the point of this function. The default is not model-aware:
+// a user whose Settings default is "low" (valid for glm-5.3) who switches to a
+// model that only offers high/max/default would otherwise have "low" re-sent on
+// EVERY turn, rejected with -32602 each time while the UI kept showing it.
 //
 // An UNKNOWN level list counts as "offered": not having been told must never
 // discard the user's configured default. For ACP the list is looked up for the
@@ -556,11 +557,6 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 func EffectiveThinkingEffortForModel(agent *model.Agent, modelID string, isACP bool) string {
 	if agent == nil {
 		return ""
-	}
-	if modelID != "" {
-		if v := agent.ThinkingEffortByModel[modelID]; v != "" {
-			return v
-		}
 	}
 	global := agent.EffectiveThinkingEffort()
 	if global == "" {
