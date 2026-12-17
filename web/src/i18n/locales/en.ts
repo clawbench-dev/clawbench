@@ -1106,6 +1106,7 @@ export default {
     },
     clawbenchCommand: {
       btwDesc: 'Ask a side question (answered by the built-in agent, without disturbing this session)',
+      compactDesc: 'Compact this conversation\'s context (summarize the earlier turns into one summary)',
     },
     btw: {
       title: 'By the way',

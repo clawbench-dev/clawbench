@@ -3328,6 +3328,43 @@ describe('ChatInputBar', () => {
     mockSupportsACP.mockReturnValue(false)
   })
 
+  // The built-in agent has no ACP channel to advertise commands, so "/compact"
+  // has to come from the frontend's own list — without it the menu showed only
+  // /btw and the command the engine supports could not be discovered.
+  it('offers /compact in the slash menu for the built-in agent', async () => {
+    mockIsBuiltin.mockReturnValue(true)
+    mockSupportsACP.mockReturnValue(false)
+    const wrapper = mountBar()
+    wrapper.vm.inputText = '/'
+    await wrapper.vm.$nextTick()
+    try {
+      const labels = wrapper.findAll('.completion-item').map(i => i.find('.completion-label').text())
+      expect(labels.some(l => l === '/compact')).toBe(true)
+    } finally {
+      wrapper.unmount()
+      mockIsBuiltin.mockReturnValue(false)
+    }
+  })
+
+  // An ACP agent advertises its own /compact: seeding ours would shadow the
+  // agent's copy (which may handle arguments differently).
+  it('does not seed /compact for an ACP agent', async () => {
+    mockIsBuiltin.mockReturnValue(false)
+    mockSupportsACP.mockReturnValue(true)
+    mockAvailableCommands.value = []
+    const wrapper = mountBar()
+    wrapper.vm.inputText = '/'
+    await wrapper.vm.$nextTick()
+    try {
+      const labels = wrapper.findAll('.completion-item').map(i => i.find('.completion-label').text())
+      expect(labels.some(l => l === '/compact')).toBe(false)
+    } finally {
+      wrapper.unmount()
+      mockAvailableCommands.value = []
+      mockSupportsACP.mockReturnValue(false)
+    }
+  })
+
   it('command menu dedupes agent commands that differ only by slash prefix', async () => {
     mockSupportsACP.mockReturnValue(true)
     // Same skill reported slashless by CodeBuddy ACP and slash-prefixed by the

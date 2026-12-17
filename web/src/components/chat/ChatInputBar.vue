@@ -1292,6 +1292,19 @@ const clawbenchCommands = computed(() => [
   { key: '/btw', label: '/btw', description: t('chat.clawbenchCommand.btwDesc') },
 ])
 
+// /compact for the built-in agent.
+//
+// It is NOT in clawbenchCommands: an ACP agent advertises its own /compact
+// (with its own argument handling), and seeding ours would shadow it. The
+// in-process agent has no command channel to advertise anything, so the entry
+// has to come from here — without it the menu showed only /btw and the command
+// the engine supports (ai.ChatRequest.ForceCompact) could not be discovered.
+const builtinCompactCommand = computed(() =>
+  isBuiltin.value
+    ? [{ key: '/compact', label: '/compact', description: t('chat.clawbenchCommand.compactDesc') }]
+    : [],
+)
+
 // ── /btw side question ──
 // "/btw <question>" is answered by ClawBench's built-in agent from a compressed
 // snapshot of the session — it never reaches the session's agent and is never
@@ -1348,6 +1361,12 @@ const slashCandidates = computed(() => {
   // ships its own /btw, which must not shadow ClawBench's).
   const seen = new Set()
   for (const cmd of clawbenchCommands.value) {
+    seen.add(cmd.key.startsWith('/') ? cmd.key.slice(1) : cmd.key)
+    items.push({ key: cmd.key, label: cmd.label, description: cmd.description, source: 'clawbench' })
+  }
+  // The built-in agent's own command: it has no ACP channel to advertise one,
+  // so the entry comes from the same place as ClawBench's own.
+  for (const cmd of builtinCompactCommand.value) {
     seen.add(cmd.key.startsWith('/') ? cmd.key.slice(1) : cmd.key)
     items.push({ key: cmd.key, label: cmd.label, description: cmd.description, source: 'clawbench' })
   }

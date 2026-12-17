@@ -1108,6 +1108,7 @@ export default {
     },
     clawbenchCommand: {
       btwDesc: '顺便问一句（内置智能体作答，不打扰当前会话）',
+      compactDesc: '压缩当前会话的上下文（把较早的对话总结成一段摘要）',
     },
     btw: {
       title: '顺便问一句',
