@@ -76,6 +76,8 @@ func callRouteJSON(mux *http.ServeMux, method, path, body string) *httptest.Resp
 func switchOff(t *testing.T, id string) {
 	t.Helper()
 	switch id {
+	case "browser":
+		model.ConfigInstance.Browser.Enabled = false
 	case "forge":
 		model.ConfigInstance.Forge.Enabled = false
 	case "kb":
