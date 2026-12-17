@@ -13,6 +13,10 @@ import (
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/client"
 )
 
+// channelName is this backend's channel name in logs, sticky targets and the
+// per-recipient fan-out args. One constant so a rename cannot drift apart.
+const channelName = "dingtalk"
+
 var db common.PushDB
 
 // clientChecker is set once at startup via RegisterClientChecker before any

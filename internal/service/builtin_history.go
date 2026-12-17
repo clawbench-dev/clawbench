@@ -1,9 +1,10 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"encoding/json"
 	"strings"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"

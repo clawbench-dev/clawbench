@@ -3,7 +3,6 @@ package selfimprove
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -113,7 +112,7 @@ func (f *fakeSource) improved(sessionID string) (SessionImprovement, bool) {
 // fakeSummarizer is kept only because several tests still pass one to
 // useFakeModel. The loop no longer calls a model directly — a learning pass
 // hands the conversation to a SessionLearner (fakeLearner) — so the type has no
-// behaviour left; it is the argument the helper still accepts.
+// behavior left; it is the argument the helper still accepts.
 type fakeSummarizer struct {
 	reply string
 }
@@ -134,12 +133,12 @@ func useFakeModel(t *testing.T, _ *fakeSummarizer) {
 	})
 }
 
-func msgText(role string, id int64, text string) SourceMessage {
-	if role == "user" {
-		return SourceMessage{ID: id, Role: role, Content: text}
-	}
-	return SourceMessage{ID: id, Role: role, Content: fmt.Sprintf(`{"blocks":[{"type":"text","text":%q}]}`, text)}
+// msgText builds a user message carrying plain text. The block-JSON form is
+// only for assistant messages, which no test here needs.
+func msgText(id int64, text string) SourceMessage {
+	return SourceMessage{ID: id, Role: "user", Content: text}
 }
+
 func TestRunPass_OneSessionFailsOthersProceed(t *testing.T) {
 	useTempDataDir(t)
 	t.Cleanup(func() { SetSessionSource(nil) })
@@ -152,8 +151,8 @@ func TestRunPass_OneSessionFailsOthersProceed(t *testing.T) {
 			{ID: "good", ProjectID: 1},
 		},
 		messages: map[string][]SourceMessage{
-			"bad":  {msgText("user", 1, "x")},
-			"good": {msgText("user", 1, "y")},
+			"bad":  {msgText(1, "x")},
+			"good": {msgText(1, "y")},
 		},
 		readErr: map[string]error{"bad": errors.New("db gone")},
 	}
@@ -187,10 +186,10 @@ func TestRunPass_SkipsProcessedAndAppliesCap(t *testing.T) {
 			{ID: "c", ProjectID: 1},
 		},
 		messages: map[string][]SourceMessage{
-			"newer": {msgText("user", 5, "old"), msgText("user", 6, "new")},
-			"a":     {msgText("user", 1, "a")},
-			"b":     {msgText("user", 1, "b")},
-			"c":     {msgText("user", 1, "c")},
+			"newer": {msgText(5, "old"), msgText(6, "new")},
+			"a":     {msgText(1, "a")},
+			"b":     {msgText(1, "b")},
+			"c":     {msgText(1, "c")},
 		},
 	}
 	SetSessionSource(src)
@@ -229,7 +228,7 @@ func TestRunPass_ContextCancelledStops(t *testing.T) {
 	useFakeModel(t, f)
 	SetSessionSource(&fakeSource{
 		sessions: []SourceSession{{ID: "a", ProjectID: 1}},
-		messages: map[string][]SourceMessage{"a": {msgText("user", 1, "x")}},
+		messages: map[string][]SourceMessage{"a": {msgText(1, "x")}},
 	})
 	t.Cleanup(func() { SetSessionSource(nil) })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -286,7 +285,7 @@ func TestRunPass_RecordsImprovement(t *testing.T) {
 	useTempDataDir(t)
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
-		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "x")}},
+		messages: map[string][]SourceMessage{"s1": {msgText(1, "x")}},
 	}
 	SetSessionSource(src)
 	t.Cleanup(func() { SetSessionSource(nil) })
@@ -316,8 +315,8 @@ func TestRunPass_LimitTakesOnExactlyThatMany(t *testing.T) {
 			{ID: "a", ProjectID: 1}, {ID: "b", ProjectID: 1}, {ID: "c", ProjectID: 1}, {ID: "d", ProjectID: 1},
 		},
 		messages: map[string][]SourceMessage{
-			"a": {msgText("user", 1, "a")}, "b": {msgText("user", 1, "b")},
-			"c": {msgText("user", 1, "c")}, "d": {msgText("user", 1, "d")},
+			"a": {msgText(1, "a")}, "b": {msgText(1, "b")},
+			"c": {msgText(1, "c")}, "d": {msgText(1, "d")},
 		},
 	}
 	SetSessionSource(src)
@@ -346,7 +345,7 @@ func TestRunPass_UserStopIsNotAFailure(t *testing.T) {
 			{ID: "a", ProjectID: 1}, {ID: "b", ProjectID: 1}, {ID: "c", ProjectID: 1},
 		},
 		messages: map[string][]SourceMessage{
-			"a": {msgText("user", 1, "a")}, "b": {msgText("user", 1, "b")}, "c": {msgText("user", 1, "c")},
+			"a": {msgText(1, "a")}, "b": {msgText(1, "b")}, "c": {msgText(1, "c")},
 		},
 	}
 	SetSessionSource(src)
@@ -412,7 +411,7 @@ func TestRunPass_UserStopOnTheLastSessionStillCountsAsStopped(t *testing.T) {
 	// 只有一个会话：它就是最后一个。
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "only", ProjectID: 1}},
-		messages: map[string][]SourceMessage{"only": {msgText("user", 1, "x")}},
+		messages: map[string][]SourceMessage{"only": {msgText(1, "x")}},
 	}
 	SetSessionSource(src)
 	m := &Manager{}

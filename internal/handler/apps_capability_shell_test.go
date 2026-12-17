@@ -34,7 +34,7 @@ func TestServeAppCapability_Guards(t *testing.T) {
 	for _, e := range entries {
 		t.Run(e.name+"/non-POST is 405", func(t *testing.T) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, e.path, nil)
+			r := httptest.NewRequest(http.MethodGet, e.path, http.NoBody)
 			e.handle(w, r)
 			if w.Code != http.StatusMethodNotAllowed {
 				t.Errorf("status = %d, want 405", w.Code)

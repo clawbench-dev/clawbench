@@ -110,7 +110,7 @@ func TestACPConnManager_GetOrCreateConn_SingleEntryPerSession(t *testing.T) {
 
 	const n = 8
 	results := make(chan *ACPConn, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		go func() {
 			m.mu.Lock()
 			c, ok := m.conns["race-sid"]
@@ -122,7 +122,7 @@ func TestACPConnManager_GetOrCreateConn_SingleEntryPerSession(t *testing.T) {
 			results <- c
 		}()
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		assert.Same(t, first, <-results, "every caller must see the one pool entry")
 	}
 

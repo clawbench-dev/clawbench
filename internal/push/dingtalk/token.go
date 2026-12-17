@@ -35,7 +35,7 @@ func (m *Manager) getAccessToken(ctx context.Context) (string, error) {
 func (m *Manager) fetchAccessToken(ctx context.Context) (string, time.Duration, error) {
 	url := fmt.Sprintf("%s?appkey=%s&appsecret=%s", dingtalkTokenURL, m.cfg.AppKey, m.cfg.AppSecret)
 	token, ttl, err := common.FetchAccessToken(ctx, m.httpClient, common.TokenRequest{
-		Channel: "dingtalk",
+		Channel: channelName,
 		Method:  http.MethodGet,
 		URL:     url,
 		Parse: func(body []byte) (string, int, error) {

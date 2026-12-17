@@ -162,7 +162,7 @@ func FetchAccessToken(ctx context.Context, client *http.Client, req TokenRequest
 	if decoded == nil {
 		decoded = new(json.RawMessage)
 	}
-	if err := json.Unmarshal(raw, decoded); err != nil {
+	if err = json.Unmarshal(raw, decoded); err != nil {
 		return "", 0, fmt.Errorf("%s: token parse: %w", req.Channel, err)
 	}
 	token, ttlSeconds, err := req.Parse(raw)

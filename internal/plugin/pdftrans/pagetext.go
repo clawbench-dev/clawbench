@@ -62,7 +62,7 @@ func ServePDFPageText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPageImageBytes+1<<20)
-	if err := r.ParseMultipartForm(maxPageImageBytes); err != nil {
+	if err := r.ParseMultipartForm(maxPageImageBytes); err != nil { //nolint:gosec // G120: MaxBytesReader above bounds the body
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
@@ -238,7 +238,7 @@ func recognizePageText(ctx context.Context, data []byte, mediaType string) (stri
 		PresetID:       target.presetID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrVisionFailed, err)
+		return "", fmt.Errorf("%w: %w", ErrVisionFailed, err)
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, pageTextTimeout)
@@ -253,7 +253,7 @@ func recognizePageText(ctx context.Context, data []byte, mediaType string) (stri
 		}},
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrVisionFailed, err)
+		return "", fmt.Errorf("%w: %w", ErrVisionFailed, err)
 	}
 
 	var text strings.Builder
@@ -267,7 +267,7 @@ func recognizePageText(ctx context.Context, data []byte, mediaType string) (stri
 				truncated = true
 			}
 		case llm.KindError:
-			return "", fmt.Errorf("%w: %v", ErrVisionFailed, ev.Err)
+			return "", fmt.Errorf("%w: %w", ErrVisionFailed, ev.Err)
 		}
 	}
 	if truncated {

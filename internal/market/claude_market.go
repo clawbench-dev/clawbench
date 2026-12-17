@@ -1,11 +1,12 @@
 package market
 
 import (
-	"clawbench/internal/textutil"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/model"
 	"clawbench/internal/skill"

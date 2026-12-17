@@ -10,6 +10,7 @@
 package liveturn
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // TURN REST credentials are defined over HMAC-SHA1
 	"encoding/base64"
@@ -115,7 +116,9 @@ func (s *Server) Start() Status {
 	}
 
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
-	ln, err := net.Listen("tcp", addr)
+	// ListenConfig (not net.Listen) so the listener is bound under a context:
+	// the relay is started from a request path and must not outlive it silently.
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		base.Error = fmt.Sprintf("listen %s: %v", addr, err)
 		s.status = base
@@ -246,9 +249,12 @@ func (s *Server) relayIP() net.IP {
 		return ip
 	}
 	if host := strings.TrimSpace(s.cfg.PublicHost); host != "" {
-		if addrs, err := net.LookupIP(host); err == nil {
-			for _, ip := range addrs {
-				if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		cancel()
+		if err == nil {
+			for _, a := range addrs {
+				if v4 := a.IP.To4(); v4 != nil && !v4.IsLoopback() {
 					return v4
 				}
 			}

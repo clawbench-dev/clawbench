@@ -307,7 +307,7 @@ func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model
 
 	spec := LearnSpec{
 		SystemPrompt:     learnerSystemPrompt(cfg),
-		Prompt:           learnerPrompt(s.ID, path, count),
+		Prompt:           learnerPrompt(path, count),
 		WorkDir:          filepath.Dir(path),
 		AllowedPaths:     learnAllowedPaths(s.ProjectID, filepath.Dir(path)),
 		SessionID:        s.ID,
@@ -315,9 +315,9 @@ func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model
 		Skills:           SkillLookupFor(s.ProjectID),
 		SkillWriter:      skillWriterHook(s.ID),
 		AllowCreateSkill: cfg.AllowCreateSkill,
-		CreateDir:        ManagedScopeDir(scopeForSession(s.ProjectID), s.ProjectID),
+		CreateDir:        ManagedScopeDir(ScopeProject, s.ProjectID),
 		MemoryStore:      NewMemoryToolStore(),
-		MemoryScope:      string(scopeForSession(s.ProjectID)),
+		MemoryScope:      string(ScopeProject),
 	}
 	out, err := learner.Learn(ctx, spec)
 	if err != nil {
@@ -356,20 +356,9 @@ func learnAllowedPaths(projectID int64, transcriptDir string) []string {
 	return paths
 }
 
-// scopeForSession is the scope a run's memories go into: the project, unless
-// the feature allows cross-project writes.
-func scopeForSession(projectID int64) Scope {
-	cfg := model.ConfigInstance.SelfImprove
-	if cfg.AllowCrossProject && cfg.AllowPromoteGlobal {
-		return ScopeProject // the model may still pick global; see the prompt
-	}
-	_ = projectID
-	return ScopeProject
-}
-
 // learnerPrompt is the one-shot instruction: what this session is and where its
 // transcript is.
-func learnerPrompt(sessionID, path string, count int) string {
+func learnerPrompt(path string, count int) string {
 	return fmt.Sprintf(`这次要读的对话在 %s（共 %d 条消息）。
 先 read 它的开头，再按需往下看。
 看完自己决定要改哪些技能、写哪些记忆，直接用工具写进去。`,

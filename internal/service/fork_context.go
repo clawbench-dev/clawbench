@@ -1,11 +1,12 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"

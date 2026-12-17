@@ -1,11 +1,12 @@
 package mcpserver
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"fmt"
 	"net/http"
 	"strconv"
+
+	"clawbench/internal/textutil"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

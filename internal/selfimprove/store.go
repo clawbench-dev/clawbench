@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"clawbench/internal/model"
@@ -27,16 +26,7 @@ func Root() string {
 	return filepath.Join(model.DataDir, "self-improve")
 }
 
-func suggestionsDir() string { return filepath.Join(Root(), "suggestions") }
-func stateFile() string      { return filepath.Join(Root(), "state.json") }
-
-// validID keeps an id from escaping the suggestions directory. The id reaches
-// this package from an HTTP path segment, so "../" is the one thing it must
-// never contain. The character set is otherwise permissive because ids are also
-// hand-seeded in tests and E2E fixtures.
-func validID(id string) bool {
-	return id != "" && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
-}
+func stateFile() string { return filepath.Join(Root(), "state.json") }
 
 // writeFileAtomic 先写临时文件再 rename。JSON 和建议列表都是"读整个文件"，
 // 直接覆盖时若进程在写一半退出（或崩溃恢复前的写入者被强杀），留下的是

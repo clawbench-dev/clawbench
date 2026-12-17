@@ -246,7 +246,7 @@ func TestEnsureStartStopConcurrentIsConsistent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

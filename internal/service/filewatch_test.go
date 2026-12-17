@@ -86,12 +86,12 @@ func collectEvents(ch <-chan WatchEvent, count int, timeout time.Duration) []Wat
 // the short negative observation window. It replaces the old
 // time.Sleep(500ms)+collectEvents(..., noEventWait) pattern that raced the
 // debounce timer under load.
-func collectCoalescedEvents(ch <-chan WatchEvent, max int) []WatchEvent {
+func collectCoalescedEvents(ch <-chan WatchEvent, limit int) []WatchEvent {
 	first := collectEvents(ch, 1, 0)
 	if len(first) == 0 {
 		return first
 	}
-	rest := collectEvents(ch, max-1, noEventWait)
+	rest := collectEvents(ch, limit-1, noEventWait)
 	return append(first, rest...)
 }
 

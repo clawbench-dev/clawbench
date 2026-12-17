@@ -13,9 +13,10 @@
 package meta
 
 import (
-	"clawbench/internal/textutil"
 	"encoding/json"
 	"strings"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/ai"
 )

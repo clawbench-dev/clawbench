@@ -1,7 +1,6 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/store"
 )

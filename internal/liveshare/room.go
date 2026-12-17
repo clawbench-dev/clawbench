@@ -75,7 +75,7 @@ const (
 //
 // TCP is preferred by default: the embedded relay (internal/liveturn) carries
 // it, and when TCP cannot connect the client falls back to UDP/direct. UDP-first
-// keeps the old behaviour and uses TCP only as a fallback.
+// keeps the old behavior and uses TCP only as a fallback.
 const (
 	TransportTCP = "tcp"
 	TransportUDP = "udp"
@@ -88,11 +88,11 @@ const (
 const (
 	PriorityLatency = "latency"
 	PriorityQuality = "quality"
-	// DefaultPriority favours live interactivity unless the host picks quality.
+	// DefaultPriority favors live interactivity unless the host picks quality.
 	DefaultPriority = PriorityLatency
 )
 
-// NormalizeTransport maps anything unrecognised to the default. An older
+// NormalizeTransport maps anything unrecognized to the default. An older
 // client that never sent the field gets the default, not an error.
 func NormalizeTransport(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -105,7 +105,7 @@ func NormalizeTransport(raw string) string {
 	}
 }
 
-// NormalizePriority maps anything unrecognised to the default.
+// NormalizePriority maps anything unrecognized to the default.
 func NormalizePriority(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case PriorityQuality:

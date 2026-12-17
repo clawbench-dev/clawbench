@@ -1,7 +1,6 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/projectdoc"
 	"clawbench/internal/store"

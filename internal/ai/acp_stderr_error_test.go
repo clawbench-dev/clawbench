@@ -198,7 +198,7 @@ func TestStderrTailBuffer_ConcurrentWriteReadKeepsTail(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			_, _ = buf.Write([]byte("line-"))
 			_, _ = buf.Write([]byte(strings.Repeat("x", 200)))
 			_, _ = buf.Write([]byte("\n"))

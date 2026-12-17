@@ -1,6 +1,7 @@
 package selfimprove
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -115,7 +116,7 @@ func (memoryToolStore) Archive(scope string, projectID int64, id, reason string)
 		pid = 0
 	}
 	if err := DeleteMemory(s, pid, id, DeletedByAI, reason, time.Now()); err != nil {
-		if err == ErrMemoryNotFound {
+		if errors.Is(err, ErrMemoryNotFound) {
 			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
 		}
 		return err
@@ -141,7 +142,7 @@ func (memoryToolStore) Confirm(scope string, projectID int64, id, sessionID, quo
 		Quote:     truncateRunes(strings.TrimSpace(quote), 200),
 	}
 	if err := ConfirmMemory(s, pid, id, src, time.Now()); err != nil {
-		if err == ErrMemoryNotFound {
+		if errors.Is(err, ErrMemoryNotFound) {
 			return fmt.Errorf("没有找到这条记忆（%s）。用 memory_write action=list 看看有哪些。", id)
 		}
 		return err

@@ -24,7 +24,11 @@ type handshakeWire struct {
 	agentOut *io.PipeWriter
 }
 
-func newHandshakeWire(t *testing.T, agentID, backend string) (*ACPConn, *handshakeWire) {
+// mcpFourPathsAgentID is the agent the wire tests register in model.Agents.
+const mcpFourPathsAgentID = "acp-mcp-four-paths"
+
+func newHandshakeWire(t *testing.T) (*ACPConn, *handshakeWire) {
+	agentID := mcpFourPathsAgentID
 	t.Helper()
 	clientToAgentR, clientToAgentW := io.Pipe()
 	agentToClientR, agentToClientW := io.Pipe()
@@ -77,7 +81,7 @@ func newHandshakeWire(t *testing.T, agentID, backend string) (*ACPConn, *handsha
 		}
 	}()
 
-	agent := &model.Agent{ID: agentID, Backend: backend}
+	agent := &model.Agent{ID: agentID, Backend: "qwen"}
 	conn := newACPConn(agent, "cb-"+agentID)
 	acpConn := acp.NewClientSideConnection(NewClawBenchACPClient(), clientToAgentW, agentToClientR)
 	conn.mu.Lock()
@@ -119,7 +123,7 @@ func mcpServersPresent(req map[string]any) bool {
 }
 
 func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
-	const agentID = "acp-mcp-four-paths"
+	agentID := mcpFourPathsAgentID
 	origDataDir := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() {
@@ -146,7 +150,7 @@ func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
 	}})
 
 	// 1) session/new
-	conn, w := newHandshakeWire(t, agentID, "qwen")
+	conn, w := newHandshakeWire(t)
 	conn.mu.Lock()
 	_, err := conn.createSessionLocked(context.Background(), "/tmp", connConfigVersions{})
 	conn.mu.Unlock()
@@ -156,7 +160,7 @@ func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
 	assert.True(t, mcpServersPresent(newReqs[0]), "session/new must carry mcpServers")
 
 	// 2) session/load via recoverViaLoadSession
-	conn, w = newHandshakeWire(t, agentID, "qwen")
+	conn, w = newHandshakeWire(t)
 	_, err = conn.recoverViaLoadSession(context.Background(), "/tmp", "load-sid", true)
 	require.NoError(t, err)
 	loadReqs := w.requests("session/load")
@@ -164,7 +168,7 @@ func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
 	assert.True(t, mcpServersPresent(loadReqs[0]), "session/load (recovery) must carry mcpServers")
 
 	// 3) session/resume via recoverViaResumeSession
-	conn, w = newHandshakeWire(t, agentID, "qwen")
+	conn, w = newHandshakeWire(t)
 	err = conn.recoverViaResumeSession(context.Background(), "/tmp", "resume-sid", cachedConfigSnapshot{})
 	require.NoError(t, err)
 	resumeReqs := w.requests("session/resume")
@@ -172,7 +176,7 @@ func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
 	assert.True(t, mcpServersPresent(resumeReqs[0]), "session/resume must carry mcpServers")
 
 	// 4) SyncLoadSession
-	conn, w = newHandshakeWire(t, agentID, "qwen")
+	conn, w = newHandshakeWire(t)
 	err = conn.SyncLoadSession(context.Background(), "/tmp", "sync-sid")
 	require.NoError(t, err)
 	syncReqs := w.requests("session/load")

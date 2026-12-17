@@ -1,7 +1,6 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/store"
 

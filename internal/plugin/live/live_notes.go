@@ -14,7 +14,6 @@ package live
 
 import (
 	"bytes"
-	"clawbench/internal/textutil"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,6 +29,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"

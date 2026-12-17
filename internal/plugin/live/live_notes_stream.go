@@ -1,7 +1,6 @@
 package live
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/httpx"
 	"clawbench/internal/service"

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/model"
 	"clawbench/internal/projectdoc"

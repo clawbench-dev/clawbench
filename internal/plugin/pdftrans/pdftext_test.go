@@ -231,7 +231,7 @@ func TestPDFTextCache_SkipsReparseForUnchangedFile(t *testing.T) {
 // papers must not keep every parse alive.
 func TestPDFTextCache_EvictsWhenFull(t *testing.T) {
 	dir := t.TempDir()
-	for i := 0; i < maxPDFTextCacheEntries+1; i++ {
+	for range maxPDFTextCacheEntries + 1 {
 		path := minimalPDF(t, dir, filepath.Base(t.TempDir())+".pdf")
 		info, err := os.Stat(path)
 		require.NoError(t, err)

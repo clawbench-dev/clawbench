@@ -35,7 +35,7 @@ func TestServeConfig_Patch_LiveTCPPort(t *testing.T) {
 	assert.Empty(t, patchResp.ChangedColdFields)
 
 	// The settings page reads the value from GET /api/config.
-	getReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	getReq := httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
 	withAuthCookie(getReq, model.SessionToken)
 	gw := callHandler(ServeConfig, getReq)
 	require.Equal(t, http.StatusOK, gw.Code)

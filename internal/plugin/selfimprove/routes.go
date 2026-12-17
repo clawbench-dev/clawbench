@@ -439,20 +439,19 @@ func ServeClearDeletedMemory(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	removed := 0
-	if n, err := core.ClearDeletedMemory(core.ScopeGlobal, 0); err != nil {
+	n, err := core.ClearDeletedMemory(core.ScopeGlobal, 0)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
-	} else {
-		removed += n
 	}
+	removed := n
 	if pid := projectID(r); pid > 0 {
-		if n, err := core.ClearDeletedMemory(core.ScopeProject, pid); err != nil {
+		n, err := core.ClearDeletedMemory(core.ScopeProject, pid)
+		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
-		} else {
-			removed += n
 		}
+		removed += n
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"removed": removed})
 }
@@ -515,42 +514,41 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 // Delete is an archive, not a purge (design 8.6): the entry leaves injection
 // and can be restored (POST .../restore). An id that exists in neither scope
 // answers 404.
+// serveMemorySubAction dispatches the POST-only per-entry sub-actions
+// (.../restore, .../scope, .../purge). It reports whether the path named one
+// of them — an unknown action returns false so the caller falls through to the
+// PATCH/DELETE path and answers 405/404 as before.
+func serveMemorySubAction(w http.ResponseWriter, r *http.Request, id, action string) bool {
+	var handle func(http.ResponseWriter, *http.Request, string)
+	switch action {
+	case "restore":
+		handle = serveMemoryRestore
+	case "scope":
+		handle = serveMemoryScope
+	// 回收站里单条的彻底删除（卡片上的那个图标按钮）：只删已经进回收站的条目。
+	case "purge":
+		handle = serveMemoryPurge
+	default:
+		return false
+	}
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return true
+	}
+	if id == "" {
+		writeErr(w, http.StatusNotFound, "接口不存在")
+		return true
+	}
+	handle(w, r, id)
+	return true
+}
+
 func ServeMemoryAction(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/memory/"), "/")
 	id, action, hasSlash := strings.Cut(rest, "/")
-	if hasSlash && action == "restore" {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
+	if hasSlash {
+		if serveMemorySubAction(w, r, id, action) {
 			return
 		}
-		if id == "" {
-			writeErr(w, http.StatusNotFound, "接口不存在")
-			return
-		}
-		serveMemoryRestore(w, r, id)
-		return
-	}
-	if hasSlash && action == "scope" {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		if id == "" {
-			writeErr(w, http.StatusNotFound, "接口不存在")
-			return
-		}
-		serveMemoryScope(w, r, id)
-		return
-	}
-	// 回收站里单条的彻底删除（卡片上的那个图标按钮）：只删已经进回收站的条目。
-	if hasSlash && action == "purge" {
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		if id == "" {
-			writeErr(w, http.StatusNotFound, "接口不存在")
-			return
-		}
-		serveMemoryPurge(w, r, id)
-		return
 	}
 	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
 		return

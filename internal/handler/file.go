@@ -908,7 +908,7 @@ func ServeProjects(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo //
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"path":   filepath.ToSlash(absPath),
-			"parent": virtualDirParent(absPath, archiveAbs, inner),
+			"parent": virtualDirParent(archiveAbs, inner),
 			"items":  items,
 		})
 		return

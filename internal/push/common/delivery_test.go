@@ -16,6 +16,7 @@ type recordTargetStore struct {
 func (s *recordTargetStore) GetLastSessionID(userID string) (string, error) {
 	return s.targets[userID], nil
 }
+
 func (s *recordTargetStore) SetLastSessionID(userID, sessionID string) error {
 	if s.targets == nil {
 		s.targets = map[string]string{}

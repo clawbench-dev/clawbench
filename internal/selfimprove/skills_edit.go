@@ -188,20 +188,18 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 		return fmt.Errorf("invalid skill name %q", name)
 	}
 	dir := filepath.Dir(mustSkillPath(scope, projectID, name))
-	st, err := os.Stat(dir)
-	if err != nil {
+	if _, err := os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
 			return ErrSkillNotFound
 		}
 		return err
 	}
-	_ = st
 	deleted, err := readManagedDescription(scope, projectID, name)
 	if err != nil {
 		deleted = ""
 	}
 	dst := filepath.Join(DeletedSkillsRoot(), fmt.Sprintf("%s-p%d", scope, projectID), name)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("删除技能失败：%w", err)
 	}
 	meta := DeletedSkill{
@@ -351,7 +349,6 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 	if root == "" {
 		return 0, nil
 	}
-	removed := 0
 	scopeDirs, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -359,39 +356,9 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 		}
 		return 0, err
 	}
+	removed := 0
 	for _, sd := range scopeDirs {
-		if !sd.IsDir() {
-			continue
-		}
-		dir := filepath.Join(root, sd.Name())
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".json") || e.IsDir() {
-				continue
-			}
-			metaPath := filepath.Join(dir, e.Name())
-			data, err := os.ReadFile(metaPath)
-			if err != nil {
-				continue
-			}
-			var d DeletedSkill
-			if err := json.Unmarshal(data, &d); err != nil {
-				continue
-			}
-			if !d.DeletedAt.Before(cutoff) {
-				continue
-			}
-			name := strings.TrimSuffix(e.Name(), ".json")
-			if name == "" {
-				continue
-			}
-			_ = os.RemoveAll(filepath.Join(dir, name))
-			_ = os.Remove(metaPath)
-			removed++
-		}
+		removed += purgeExpiredInScope(root, sd, cutoff)
 	}
 	// Orphan directories (no sidecar at all: a delete that died between moving
 	// the directory and writing the JSON) are never listed or restorable —
@@ -399,27 +366,78 @@ func PurgeDeletedSkills(cutoff time.Time) (int, error) {
 	// time, so they only go once some deletion has actually passed cutoff.
 	if removed > 0 {
 		for _, sd := range scopeDirs {
-			if !sd.IsDir() {
-				continue
-			}
-			dir := filepath.Join(root, sd.Name())
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				if !e.IsDir() {
-					continue
-				}
-				if _, err := os.Stat(filepath.Join(dir, e.Name()+".json")); err == nil {
-					continue
-				}
-				_ = os.Remove(filepath.Join(dir, e.Name()+".json.tmp"))
-				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
-			}
+			removeOrphanSkillDirs(root, sd)
 		}
 	}
 	return removed, nil
+}
+
+// purgeExpiredInScope removes the expired entries of one scope directory and
+// returns how many went. Any read failure skips that entry rather than aborting
+// the sweep: one unreadable sidecar must not keep the rest alive.
+func purgeExpiredInScope(root string, sd os.DirEntry, cutoff time.Time) int {
+	if !sd.IsDir() {
+		return 0
+	}
+	dir := filepath.Join(root, sd.Name())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if !skillDeletedBefore(filepath.Join(dir, e.Name()), cutoff) {
+			continue
+		}
+		name := strings.TrimSuffix(e.Name(), ".json")
+		if name == "" {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, name))
+		_ = os.Remove(filepath.Join(dir, e.Name()))
+		removed++
+	}
+	return removed
+}
+
+// skillDeletedBefore reports whether one sidecar file describes a deletion that
+// happened before cutoff. Unreadable or malformed sidecars answer false.
+func skillDeletedBefore(metaPath string, cutoff time.Time) bool {
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		return false
+	}
+	var d DeletedSkill
+	if err := json.Unmarshal(data, &d); err != nil {
+		return false
+	}
+	return d.DeletedAt.Before(cutoff)
+}
+
+// removeOrphanSkillDirs deletes the skill directories in one scope that have no
+// sidecar at all.
+func removeOrphanSkillDirs(root string, sd os.DirEntry) {
+	if !sd.IsDir() {
+		return
+	}
+	dir := filepath.Join(root, sd.Name())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name()+".json")); err == nil {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, e.Name()+".json.tmp"))
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
 }
 
 // PurgeDeletedSkill throws away ONE deleted skill (its directory plus the

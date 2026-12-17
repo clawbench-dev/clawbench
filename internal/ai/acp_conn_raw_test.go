@@ -21,11 +21,10 @@ import (
 // unanswered (for cancellation tests).
 func rawRPCPeer(t *testing.T, reply func(req map[string]json.RawMessage) string) *acp.ClientSideConnection {
 	t.Helper()
-	conn, _ := rawRPCPeerWithOut(t, reply)
-	return conn
+	return rawRPCPeerWithOut(t, reply)
 }
 
-func rawRPCPeerWithOut(t *testing.T, reply func(req map[string]json.RawMessage) string) (*acp.ClientSideConnection, io.Writer) {
+func rawRPCPeerWithOut(t *testing.T, reply func(req map[string]json.RawMessage) string) *acp.ClientSideConnection {
 	t.Helper()
 	clientToAgentR, clientToAgentW := io.Pipe()
 	agentToClientR, agentToClientW := io.Pipe()
@@ -45,7 +44,7 @@ func rawRPCPeerWithOut(t *testing.T, reply func(req map[string]json.RawMessage) 
 			var initMethod string
 			_ = json.Unmarshal(req["method"], &initMethod)
 			if initMethod == "initialize" {
-				_, _ = io.WriteString(agentToClientW, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}`+"\n", req["id"]))
+				_, _ = fmt.Fprintf(agentToClientW, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}`+"\n", req["id"])
 				continue
 			}
 			out := reply(req)
@@ -55,7 +54,7 @@ func rawRPCPeerWithOut(t *testing.T, reply func(req map[string]json.RawMessage) 
 			_, _ = io.WriteString(agentToClientW, out+"\n")
 		}
 	}()
-	return conn, agentToClientW
+	return conn
 }
 
 func echoMethod(id, method string) string {
@@ -243,7 +242,7 @@ func TestACPConn_PromptInFlight_DuringPrompt(t *testing.T) {
 		}
 		return ""
 	}
-	peer, _ := rawRPCPeerWithOut(t, reply)
+	peer := rawRPCPeerWithOut(t, reply)
 	conn := liveACPConnWithPeer(t, peer)
 	// Mirror what spawnLocked does: negotiate capabilities so the client
 	// routes session/update frames on the typed path.

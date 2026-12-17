@@ -252,18 +252,18 @@ func TestMeetingLifecycle_EndAndCreateRaceKeepsRelay(t *testing.T) {
 	require.True(t, liveturn.CurrentStatus().Running)
 
 	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
+	for range 16 {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			LiveRegistry.Delete(a.Token)
 			stopLiveTransportIfIdle()
 		}()
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			_, _ = LiveRegistry.Create(projPath("/proj/race-b"), "B")
 			ensureLiveTransport()
-		}(i)
+		}()
 	}
 	wg.Wait()
 

@@ -1,3 +1,5 @@
+//go:build integration
+
 package ai
 
 // mcpProbeBackend 描述一个待探测的 ACP 后端。
@@ -6,8 +8,9 @@ package ai
 // AcpCommand 保持一致 —— 本包不能 import backends（backends import 本包，
 // 会形成环），表内命令需与 register.go 手工保持一致。
 //
-// 本表放在**无 build tag** 的文件里，供 integration tag 的探针
-// （acp_mcp_probe_integration_test.go）读取。
+// 本表与它的唯一消费者（acp_mcp_probe_*_integration_test.go）同带 integration
+// tag：无 tag 的常规 `go test ./internal/ai/` 里没有任何代码读它，留着会让
+// `unused` 报这两项未使用。
 type mcpProbeBackend struct {
 	ID string
 	// Args is the full spawn command (command + args).

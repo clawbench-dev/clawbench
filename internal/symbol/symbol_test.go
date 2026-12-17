@@ -94,12 +94,18 @@ func TestExtractSymbols_Languages(t *testing.T) {
 		file, src, lang string
 		want            map[string]string // symbol name -> kind
 	}{
-		{"test.py", "class MyClass:\n    def __init__(self):\n        pass\n    def my_method(self):\n        pass\nasync def async_func():\n    pass\n", "python",
-			map[string]string{"MyClass": "class", "my_method": "function", "async_func": "function"}},
-		{"test.ts", "interface User { name: string; }\ntype Result<T> = { data: T };\nenum Color { Red }\nclass App {\n  constructor(name: string) {}\n  greet(): string { return \"\"; }\n}\nfunction add(a: number, b: number): number { return a + b; }\n", "typescript",
-			map[string]string{"User": "interface", "App": "class", "greet": "method", "add": "function"}},
-		{"test.rs", "pub struct Config { pub port: u16 }\npub trait Handler { fn handle(&self); }\nimpl Config { pub fn new() -> Self { Self { port: 8080 } } }\npub fn start_server() {}\n", "rust",
-			map[string]string{"Config": "type", "Handler": "type", "start_server": "function"}},
+		{
+			"test.py", "class MyClass:\n    def __init__(self):\n        pass\n    def my_method(self):\n        pass\nasync def async_func():\n    pass\n", "python",
+			map[string]string{"MyClass": "class", "my_method": "function", "async_func": "function"},
+		},
+		{
+			"test.ts", "interface User { name: string; }\ntype Result<T> = { data: T };\nenum Color { Red }\nclass App {\n  constructor(name: string) {}\n  greet(): string { return \"\"; }\n}\nfunction add(a: number, b: number): number { return a + b; }\n", "typescript",
+			map[string]string{"User": "interface", "App": "class", "greet": "method", "add": "function"},
+		},
+		{
+			"test.rs", "pub struct Config { pub port: u16 }\npub trait Handler { fn handle(&self); }\nimpl Config { pub fn new() -> Self { Self { port: 8080 } } }\npub fn start_server() {}\n", "rust",
+			map[string]string{"Config": "type", "Handler": "type", "start_server": "function"},
+		},
 	} {
 		result := ExtractSymbols(tc.file, []byte(tc.src))
 		if result.Lang != tc.lang {

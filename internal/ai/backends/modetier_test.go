@@ -187,7 +187,7 @@ func TestEffortLevelsAreDeclared(t *testing.T) {
 
 // TestEffortLevelFallback pins the shared vocabulary: the ids every backend
 // agrees on, the spellings that mean the same rung, and the fact that an
-// unknown id stays unknown rather than being guessed into a neighbouring rung.
+// unknown id stays unknown rather than being guessed into a neighboring rung.
 func TestEffortLevelFallback(t *testing.T) {
 	// A backend with no declaration of its own (its list arrives over ACP).
 	for _, c := range []struct{ effortID, want string }{

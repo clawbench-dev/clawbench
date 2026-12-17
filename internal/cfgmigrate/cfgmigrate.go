@@ -9,6 +9,7 @@ package cfgmigrate
 
 import (
 	"log/slog"
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,6 +29,9 @@ const ConfigVersion = 2
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
 
+// keyModel 是各段里重复出现的 model 键名。
+const keyModel = "model"
+
 // IsClean 报告 raw 是否已经按当前版本清洗过。
 func IsClean(raw map[string]any) bool {
 	if raw == nil {
@@ -37,6 +41,28 @@ func IsClean(raw map[string]any) bool {
 	return ok && v >= ConfigVersion
 }
 
+// cleaners 是 Clean 依次执行的清洗规则。放在切片里而不是一串 if，是为了
+// 让「新增一条规则」只改一行，也避免 Clean 自己的复杂度随规则数量线性上涨。
+var cleaners = []func(map[string]any) bool{
+	cleanChatNickname,
+	cleanSTT,
+	cleanHelperModel,
+	cleanSelfImprove,
+	cleanTLS,
+	cleanRAG,
+	cleanSkills,
+	cleanTTS,
+	cleanSession,
+	cleanWebDAV,
+	cleanPush,
+	cleanPortForward,
+	cleanForge,
+	cleanSummarize,
+	cleanAppearance,
+	cleanDeadSections,
+	cleanRAGEnabled,
+}
+
 // Clean 把 raw（整份 config.yaml 解析出来的 map）清洗成当前写法，返回是否
 // 做了修改。调用方负责把结果写回磁盘。
 func Clean(raw map[string]any) bool {
@@ -44,56 +70,10 @@ func Clean(raw map[string]any) bool {
 		return false
 	}
 	changed := false
-	if cleanChatNickname(raw) {
-		changed = true
-	}
-	if cleanSTT(raw) {
-		changed = true
-	}
-	if cleanHelperModel(raw) {
-		changed = true
-	}
-	if cleanSelfImprove(raw) {
-		changed = true
-	}
-	if cleanTLS(raw) {
-		changed = true
-	}
-	if cleanRAG(raw) {
-		changed = true
-	}
-	if cleanSkills(raw) {
-		changed = true
-	}
-	if cleanTTS(raw) {
-		changed = true
-	}
-	if cleanSession(raw) {
-		changed = true
-	}
-	if cleanWebDAV(raw) {
-		changed = true
-	}
-	if cleanPush(raw) {
-		changed = true
-	}
-	if cleanPortForward(raw) {
-		changed = true
-	}
-	if cleanForge(raw) {
-		changed = true
-	}
-	if cleanSummarize(raw) {
-		changed = true
-	}
-	if cleanAppearance(raw) {
-		changed = true
-	}
-	if cleanDeadSections(raw) {
-		changed = true
-	}
-	if cleanRAGEnabled(raw) {
-		changed = true
+	for _, clean := range cleaners {
+		if clean(raw) {
+			changed = true
+		}
 	}
 	if v, ok := toInt(raw[ConfigVersionKey]); !ok || v != ConfigVersion {
 		raw[ConfigVersionKey] = ConfigVersion
@@ -142,7 +122,7 @@ func cleanChatNickname(raw map[string]any) bool {
 
 // legacySTTKeys 是改名前的扁平 stt.* 键。读与删共用这一份清单。
 var legacySTTKeys = []string{
-	"base_url", "api_key", "model", "resource_id", "language",
+	"base_url", "api_key", keyModel, "resource_id", "language",
 	"alibaba_base_url", "alibaba_model",
 	"enable_itn", "enable_punc", "enable_ddc", "output_zh_variant",
 	"end_window_size", "streaming", "chunk_ms", "final_recheck",
@@ -169,7 +149,7 @@ func cleanSTT(raw map[string]any) bool {
 	alibaba := ensureSubSection(stt, "alibaba")
 
 	copyIfAbsent(stt, "base_url", vllm, "base_url")
-	copyIfAbsent(stt, "model", vllm, "model")
+	copyIfAbsent(stt, keyModel, vllm, keyModel)
 	copyIfAbsent(stt, "chunk_ms", vllm, "chunk_ms")
 	copyIfAbsent(stt, "final_recheck", vllm, "final_recheck")
 
@@ -177,7 +157,7 @@ func cleanSTT(raw map[string]any) bool {
 	copyIfAbsent(stt, "output_zh_variant", doubao, "output_zh_variant")
 
 	copyIfAbsent(stt, "alibaba_base_url", alibaba, "base_url")
-	copyIfAbsent(stt, "alibaba_model", alibaba, "model")
+	copyIfAbsent(stt, "alibaba_model", alibaba, keyModel)
 
 	active := toString(stt["provider"])
 	if active == "" {
@@ -249,34 +229,44 @@ const legacyHelperModelKey = "ai_summary"
 // cleanHelperModel 把 ai_summary 搬进 helper_model，删掉旧块，并清掉
 // helper_model 下的废弃字段。
 func cleanHelperModel(raw map[string]any) bool {
-	changed := false
-
-	if legacy := section(raw, legacyHelperModelKey); legacy != nil {
-		hm := section(raw, "helper_model")
-		if hm == nil || helperModelEmpty(hm) {
-			hm = ensureSection(raw, "helper_model")
-			for _, key := range []string{"provider_id", "model", "format"} {
-				if v, ok := legacy[key]; ok {
-					setIfAbsent(hm, key, v)
-				}
-			}
-			if api, ok := legacy["api"].(map[string]any); ok {
-				target := ensureSubSection(hm, "api")
-				for _, key := range []string{"base_url", "key"} {
-					if v, ok := api[key]; ok {
-						setIfAbsent(target, key, v)
-					}
-				}
-			}
-		}
-		delete(raw, legacyHelperModelKey)
-		changed = true
-	}
-
+	migrated := migrateLegacyHelperModel(raw)
 	hm := section(raw, "helper_model")
 	if hm == nil {
-		return changed
+		return migrated
 	}
+	return cleanHelperModelFields(hm) || migrated
+}
+
+// migrateLegacyHelperModel 把旧的 ai_summary 整块搬进 helper_model 并删掉旧块。
+// 新块已有内容时只删旧块——新值优先。
+func migrateLegacyHelperModel(raw map[string]any) bool {
+	legacy := section(raw, legacyHelperModelKey)
+	if legacy == nil {
+		return false
+	}
+	if hm := section(raw, "helper_model"); hm == nil || helperModelEmpty(hm) {
+		hm = ensureSection(raw, "helper_model")
+		copyPresentKeys(legacy, hm, "provider_id", keyModel, "format")
+		if api, ok := legacy["api"].(map[string]any); ok {
+			copyPresentKeys(api, ensureSubSection(hm, "api"), "base_url", "key")
+		}
+	}
+	delete(raw, legacyHelperModelKey)
+	return true
+}
+
+// copyPresentKeys 把 src 里存在的键搬进 dst，目标已有的键不覆盖。
+func copyPresentKeys(src, dst map[string]any, keys ...string) {
+	for _, key := range keys {
+		if v, ok := src[key]; ok {
+			setIfAbsent(dst, key, v)
+		}
+	}
+}
+
+// cleanHelperModelFields 删掉 helper_model 下已废弃的字段与未知的场景键。
+func cleanHelperModelFields(hm map[string]any) bool {
+	changed := false
 	if _, ok := hm["tasks_cleared"]; ok {
 		delete(hm, "tasks_cleared")
 		changed = true
@@ -310,7 +300,7 @@ func cleanHelperModel(raw map[string]any) bool {
 }
 
 func helperModelEmpty(hm map[string]any) bool {
-	for _, key := range []string{"provider_id", "model", "format"} {
+	for _, key := range []string{"provider_id", keyModel, "format"} {
 		if v, ok := hm[key]; ok && v != nil && toString(v) != "" {
 			return false
 		}
@@ -333,27 +323,27 @@ func cleanSelfImprove(raw map[string]any) bool {
 		return false
 	}
 	_, hasProvider := section["provider_id"]
-	_, hasModel := section["model"]
+	_, hasModel := section[keyModel]
 	if !hasProvider && !hasModel {
 		return false
 	}
 	pid, _ := toInt(section["provider_id"])
-	modelName := toString(section["model"])
+	modelName := toString(section[keyModel])
 	if pid > 0 {
 		hm := ensureSection(raw, "helper_model")
 		tasks := ensureSubSection(hm, "tasks")
 		if _, exists := tasks[string(model.SummaryTaskSelfImprove)]; !exists {
 			tasks[string(model.SummaryTaskSelfImprove)] = map[string]any{
 				"provider_id": pid,
-				"model":       modelName,
+				keyModel:      modelName,
 			}
 		}
 	} else if modelName != "" {
 		slog.Warn("config.yaml: dropping legacy self_improve.model without provider_id",
-			"model", modelName)
+			keyModel, modelName)
 	}
 	delete(section, "provider_id")
-	delete(section, "model")
+	delete(section, keyModel)
 	return true
 }
 
@@ -399,8 +389,8 @@ func cleanRAG(raw map[string]any) bool {
 		changed = true
 	}
 	if v, ok := rag["ollama_model"]; ok {
-		if strings.TrimSpace(toString(rag["model"])) == "" && toString(v) != "" {
-			rag["model"] = v
+		if strings.TrimSpace(toString(rag[keyModel])) == "" && toString(v) != "" {
+			rag[keyModel] = v
 		}
 		delete(rag, "ollama_model")
 		changed = true
@@ -483,27 +473,35 @@ func cleanPush(raw map[string]any) bool {
 	dingtalk := section(raw, "dingtalk")
 	feishu := section(raw, "feishu")
 	deriveMode := strings.TrimSpace(toString(raw["push_mode"])) == ""
-	if dingtalk != nil {
-		if v, ok := dingtalk["enabled"]; ok {
-			if deriveMode && toBool(v) {
-				raw["push_mode"] = "dingtalk"
-				deriveMode = false
-			}
-			delete(dingtalk, "enabled")
-			changed = true
+	// enabled 被删掉之前先推导一次 push_mode：dingtalk 优先，没开才轮到 feishu。
+	if v, ok := sectionBool(dingtalk, "enabled"); ok {
+		if deriveMode && v {
+			raw["push_mode"] = "dingtalk"
+			deriveMode = false
 		}
+		delete(dingtalk, "enabled")
+		changed = true
 	}
-	if feishu != nil {
-		if v, ok := feishu["enabled"]; ok {
-			if deriveMode && toBool(v) {
-				raw["push_mode"] = "feishu"
-				deriveMode = false
-			}
-			delete(feishu, "enabled")
-			changed = true
+	if v, ok := sectionBool(feishu, "enabled"); ok {
+		if deriveMode && v {
+			raw["push_mode"] = "feishu"
 		}
+		delete(feishu, "enabled")
+		changed = true
 	}
 	return changed
+}
+
+// sectionBool 取出段里的布尔开关；段不存在或键缺失时 ok 为 false。
+func sectionBool(sec map[string]any, key string) (v, ok bool) {
+	if sec == nil {
+		return false, false
+	}
+	raw, present := sec[key]
+	if !present {
+		return false, false
+	}
+	return toBool(raw), true
 }
 
 // cleanPortForward 删掉恒为 true 的总开关。
@@ -596,7 +594,7 @@ func cleanSummarize(raw map[string]any) bool {
 	}
 	// 这些键来自「摘要模型」时代（ai_summary / tts_api / tts_model 的平行配置），
 	// SummarizeConfig 只认 tts_backend 与 auto_junk_ratio。
-	for _, key := range []string{"api", "model", "backend", "tts_api", "tts_model"} {
+	for _, key := range []string{"api", keyModel, "backend", "tts_api", "tts_model"} {
 		if _, ok := sum[key]; ok {
 			delete(sum, key)
 			changed = true
@@ -694,6 +692,9 @@ func toInt(v any) (int64, bool) {
 	case int32:
 		return int64(n), true
 	case uint64:
+		if n > math.MaxInt64 {
+			return 0, false
+		}
 		return int64(n), true
 	case float64:
 		return int64(n), true

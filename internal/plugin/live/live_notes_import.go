@@ -19,7 +19,6 @@ package live
 
 import (
 	"bytes"
-	"clawbench/internal/textutil"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/httpx"
 	"clawbench/internal/liveshare"

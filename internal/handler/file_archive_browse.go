@@ -344,8 +344,8 @@ func serveRawArchiveEntry(w http.ResponseWriter, r *http.Request, stream *filex.
 // archive response (the virtual /api/fs/raw path and the legacy archive entry
 // endpoint). Only passive media types are ever served inline — never SVG,
 // HTML, JS or SVG-looking types — and a download=1 request always forces an
-// attachment. Returns the Content-Type that was set.
-func archiveRawResponseHeaders(w http.ResponseWriter, name string, download bool) string {
+// attachment.
+func archiveRawResponseHeaders(w http.ResponseWriter, name string, download bool) {
 	ext := strings.ToLower(filepath.Ext(name))
 	mime := filex.MimeTypes[ext]
 	if mime == "" {
@@ -362,7 +362,6 @@ func archiveRawResponseHeaders(w http.ResponseWriter, name string, download bool
 	} else {
 		w.Header().Set("Content-Disposition", filex.ContentDispositionAttachment(name))
 	}
-	return mime
 }
 
 // writeArchiveReadError maps archive browsing errors to localized responses.

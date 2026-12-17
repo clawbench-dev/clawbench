@@ -41,15 +41,15 @@ func (m *Manager) fetchAccessToken(ctx context.Context) (string, time.Duration, 
 		return "", 0, fmt.Errorf("feishu: token marshal: %w", err)
 	}
 	token, ttl, err := common.FetchAccessToken(ctx, m.httpClient, common.TokenRequest{
-		Channel: "feishu",
+		Channel: channelName,
 		Method:  http.MethodPost,
 		URL:     feishuTokenURL,
 		Body:    bodyJSON,
 		Headers: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 		Parse: func(body []byte) (string, int, error) {
 			var tokenResp feishuTokenResponse
-			if err := json.Unmarshal(body, &tokenResp); err != nil {
-				return "", 0, fmt.Errorf("feishu: token parse: %w", err)
+			if parseErr := json.Unmarshal(body, &tokenResp); parseErr != nil {
+				return "", 0, fmt.Errorf("feishu: token parse: %w", parseErr)
 			}
 			if tokenResp.Code != 0 {
 				return "", 0, fmt.Errorf("feishu: token error: %s (code %d)", tokenResp.Msg, tokenResp.Code)

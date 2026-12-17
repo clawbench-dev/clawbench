@@ -14,6 +14,10 @@ import (
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 )
 
+// channelName is this backend's channel name in logs, sticky targets and the
+// per-recipient fan-out args. One constant so a rename cannot drift apart.
+const channelName = "feishu"
+
 var db common.PushDB
 
 // ConnectedClientChecker checks whether any client is currently connected.

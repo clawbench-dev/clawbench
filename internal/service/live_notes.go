@@ -13,7 +13,6 @@
 package service
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"database/sql"
 	"errors"
@@ -27,6 +26,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"

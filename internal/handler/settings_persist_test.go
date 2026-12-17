@@ -1003,7 +1003,7 @@ func TestPersist_SelfImproveRoundTrip(t *testing.T) {
 	patchAndReadConfig(t, `{"self_improve":{"delete_retention_days":30,"max_skill_writes":9,"max_input_tokens":12345}}`)
 	assert.Equal(t, 30, model.ConfigInstance.SelfImprove.DeleteRetentionDays)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 	require.Equal(t, http.StatusOK, w.Code)

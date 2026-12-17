@@ -7,13 +7,11 @@ import (
 	"clawbench/internal/model"
 )
 
-func useTempDataDir(t *testing.T) string {
+func useTempDataDir(t *testing.T) {
 	t.Helper()
 	orig := model.DataDir
-	dir := t.TempDir()
-	model.DataDir = dir
+	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
-	return dir
 }
 
 func TestRunStateRoundtripAndNever(t *testing.T) {

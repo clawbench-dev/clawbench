@@ -291,7 +291,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 // A partial failure is not fatal: see common.DownloadBatch, which owns the cap
 // and the accounting; only "how to fetch one" is channel-specific here.
 func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, messageID, projectPath string) ([]model.FileEntry, common.BatchOutcome) {
-	return common.DownloadBatch(ctx, "feishu", media, projectPath,
+	return common.DownloadBatch(ctx, channelName, media, projectPath,
 		func(ctx context.Context, ref mediaRef, projectPath string) (model.FileEntry, error) {
 			return m.downloadResource(ctx, ref.key, ref.resType, ref.filename, messageID, projectPath)
 		})
@@ -320,7 +320,7 @@ func (m *Manager) replyUnsupported(ctx context.Context, openID, msgType string) 
 // records the target as the user's sticky session.
 func (m *Manager) deliverToSession(ctx context.Context, openID string, route common.Route) {
 	sticky := m.lastSessionID(openID)
-	common.DeliverToSession(ctx, "feishu", sessionMessenger, db, openID, sticky, route,
+	common.DeliverToSession(ctx, channelName, sessionMessenger, db, openID, sticky, route,
 		func(ctx context.Context, note string) {
 			m.commandRunner(openID).SendList(ctx, note)
 		},
@@ -335,12 +335,12 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 
 // lastSessionID reads the user's sticky target ("" = none recorded).
 func (m *Manager) lastSessionID(openID string) string {
-	return common.ReadStickyTarget("feishu", db, openID)
+	return common.ReadStickyTarget(channelName, db, openID)
 }
 
 // rememberSession records the sticky target; a failure is only logged.
 func (m *Manager) rememberSession(openID, sessionID string) {
-	common.WriteStickyTarget("feishu", db, openID, sessionID)
+	common.WriteStickyTarget(channelName, db, openID, sessionID)
 }
 
 // extractTextContent extracts plain text from a Feishu message content JSON.
@@ -534,7 +534,7 @@ func (h feishuCommandHost) NoTarget(ctx context.Context) {
 
 func (h feishuCommandHost) Style() common.CommandStyle { return feishuCommandStyle }
 
-func (h feishuCommandHost) Channel() string { return "feishu" }
+func (h feishuCommandHost) Channel() string { return channelName }
 
 // ptrStr safely dereferences a *string, returning "" for nil.
 func ptrStr(s *string) string {

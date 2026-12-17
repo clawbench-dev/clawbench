@@ -42,16 +42,20 @@ func patchHelperModelTasks(t *testing.T, tasks map[string]any) {
 	require.Equal(t, http.StatusOK, w.Code, "PATCH scene model should succeed: %s", w.Body.String())
 }
 
+// testHelperProviderBaseURL is the endpoint every helper-model test binds: the
+// value never matters, only that the provider resolves.
+const testHelperProviderBaseURL = "https://gw.example/v1"
+
 // testHelperProvider registers a provider that can back an auxiliary model and
 // returns its id.
-func testHelperProvider(t *testing.T, baseURL string, models ...string) int64 {
+func testHelperProvider(t *testing.T, models ...string) int64 {
 	t.Helper()
 	pid := int64(4242)
 	model.ReplaceProviders([]*model.Provider{{
 		ID:       pid,
 		Name:     "test-gw",
 		Protocol: model.ProviderProtocolOpenAI,
-		BaseURL:  baseURL,
+		BaseURL:  testHelperProviderBaseURL,
 		APIKey:   "sk-test",
 		Models:   models,
 	}})
@@ -63,7 +67,7 @@ func testHelperProvider(t *testing.T, baseURL string, models ...string) int64 {
 func TestHelperModelTasks_PatchSucceeds(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
@@ -80,7 +84,7 @@ func TestHelperModelTasks_PatchSucceeds(t *testing.T) {
 func TestHelperModelTasks_PatchLeavesOtherScenesAlone(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step":   map[string]any{"provider_id": pid, "model": "a"},
@@ -105,7 +109,7 @@ func TestHelperModelTasks_PatchLeavesOtherScenesAlone(t *testing.T) {
 func TestHelperModelTasks_NullClearsTheScene(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
@@ -124,7 +128,7 @@ func TestHelperModelTasks_NullClearsTheScene(t *testing.T) {
 func TestHelperModelTasks_ClearAll(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step":   map[string]any{"provider_id": pid, "model": "a"},
@@ -147,7 +151,7 @@ func TestHelperModelTasks_ClearAll(t *testing.T) {
 func TestHelperModelTasks_UnknownSceneIsRejected(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	body := fmt.Sprintf(
 		`{"helper_model":{"tasks":{"not_a_scene":{"provider_id":%d,"model":"m"}}}}`, pid)
@@ -164,7 +168,7 @@ func TestHelperModelTasks_UnknownSceneIsRejected(t *testing.T) {
 func TestHelperModelTasks_InvalidProviderIsRejected(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1", "only-this-model")
+	pid := testHelperProvider(t, "only-this-model")
 
 	body := fmt.Sprintf(
 		`{"helper_model":{"tasks":{"next_step":{"provider_id":%d,"model":"not-in-list"}}}}`, pid)
@@ -181,7 +185,7 @@ func TestHelperModelTasks_InvalidProviderIsRejected(t *testing.T) {
 func TestHelperModelTasks_FirstPatchDoesNotPanic(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	// 明确先清成 nil：零值 Config 的 Tasks 本来就是 nil。
 	model.ConfigInstance.HelperModel.Tasks = nil
@@ -197,13 +201,13 @@ func TestHelperModelTasks_FirstPatchDoesNotPanic(t *testing.T) {
 func TestHelperModelTasks_GetEchoesTasks(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step": map[string]any{"provider_id": pid, "model": "gpt-4o-mini"},
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -259,7 +263,7 @@ func TestAskOnce_SceneOnlyAppAskIsConfigured(t *testing.T) {
 func TestHelperModelTasks_ClearAllDoesNotPersistControlKey(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1")
+	pid := testHelperProvider(t)
 
 	patchHelperModelTasks(t, map[string]any{
 		"next_step": map[string]any{"provider_id": pid, "model": "a"},
@@ -289,7 +293,7 @@ func patchRawConfig(t *testing.T, body string) *httptest.ResponseRecorder {
 func TestHelperModelTasks_InvalidShapesRejected(t *testing.T) {
 	cleanup := setupPersistTestEnv(t)
 	defer cleanup()
-	pid := testHelperProvider(t, "https://gw.example/v1", "only-model")
+	pid := testHelperProvider(t, "only-model")
 
 	w := patchRawConfig(t, `{"helper_model":{"tasks":{"next_step":{"model":"gpt-4o"}}}}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code, "model without provider_id must be rejected")

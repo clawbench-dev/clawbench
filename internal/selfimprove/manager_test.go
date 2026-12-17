@@ -198,7 +198,7 @@ func TestRunNow_FullPass(t *testing.T) {
 	model.ConfigInstance.SelfImprove.MaxSessionsPerRun = 5
 	fake := &fakeSource{
 		sessions: []SourceSession{{ID: "a", ProjectID: 3}},
-		messages: map[string][]SourceMessage{"a": {msgText("user", 1, "端口多少")}},
+		messages: map[string][]SourceMessage{"a": {msgText(1, "端口多少")}},
 	}
 	SetSessionSource(fake)
 	t.Cleanup(func() { SetSessionSource(nil) })
@@ -249,8 +249,8 @@ func TestAnalyzeOne_ReadsOnlyTheGivenSession(t *testing.T) {
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s1", ProjectID: 7}, {ID: "s2", ProjectID: 7}},
 		messages: map[string][]SourceMessage{
-			"s1": {msgText("user", 1, "产物放哪")},
-			"s2": {msgText("user", 2, "另一个会话")},
+			"s1": {msgText(1, "产物放哪")},
+			"s2": {msgText(2, "另一个会话")},
 		},
 	}
 
@@ -295,7 +295,7 @@ func TestAnalyzeOne_RefusesWhenDisabledOrBusy(t *testing.T) {
 	useFakeLearner(t, &fakeLearner{})
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
-		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+		messages: map[string][]SourceMessage{"s1": {msgText(1, "在吗")}},
 	}
 
 	model.ConfigInstance.SelfImprove.Enabled = false
@@ -326,7 +326,7 @@ func TestAnalyzeOne_NoLearnerIsItsOwnError(t *testing.T) {
 	t.Cleanup(func() { SetSessionLearner(orig) })
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
-		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+		messages: map[string][]SourceMessage{"s1": {msgText(1, "在吗")}},
 	}
 	_, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
 	require.ErrorIs(t, err, errNoModel)
@@ -341,7 +341,7 @@ func TestAnalyzeOne_ReadFailureIsDistinguishable(t *testing.T) {
 	useFakeLearner(t, &fakeLearner{})
 	src := &fakeSource{
 		sessions: []SourceSession{{ID: "s1", ProjectID: 7}},
-		messages: map[string][]SourceMessage{"s1": {msgText("user", 1, "在吗")}},
+		messages: map[string][]SourceMessage{"s1": {msgText(1, "在吗")}},
 		readErr:  map[string]error{"s1": errors.New("database is locked")},
 	}
 	_, err := (&Manager{}).AnalyzeOne(context.Background(), src, SourceSession{ID: "s1", ProjectID: 7})
@@ -366,7 +366,7 @@ func TestRecordImprovement_RetriesOnce(t *testing.T) {
 	useFakeLearner(t, &fakeLearner{outcome: LearnOutcome{MemoryWritten: 1}})
 	src := &fakeSource{
 		sessions:   []SourceSession{{ID: "a", ProjectID: 3}},
-		messages:   map[string][]SourceMessage{"a": {msgText("user", 1, "端口多少")}},
+		messages:   map[string][]SourceMessage{"a": {msgText(1, "端口多少")}},
 		recordErrs: []error{errors.New("database is locked")},
 	}
 	SetSessionSource(src)

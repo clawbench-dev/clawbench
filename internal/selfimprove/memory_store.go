@@ -490,33 +490,6 @@ func RedactMemoryText(s string) (reason string, hit bool) {
 	return "", false
 }
 
-func mergeMemoryLocked(scope Scope, projectID int64, winnerID string, loserIDs []string, now time.Time) error {
-	list, err := loadMemoryLocked(scope, projectID)
-	if err != nil {
-		return err
-	}
-	win := false
-	for _, e := range list {
-		if e.ID == winnerID && e.ArchivedAt == nil {
-			win = true
-		}
-	}
-	if !win {
-		return errors.New("selfimprove: merge target not found")
-	}
-	losers := make(map[string]bool, len(loserIDs))
-	for _, id := range loserIDs {
-		losers[id] = true
-	}
-	for i := range list {
-		if losers[list[i].ID] && list[i].ID != winnerID {
-			list[i].MergedInto = winnerID
-			list[i].UpdatedAt = now
-		}
-	}
-	return saveMemoryLocked(scope, projectID, list)
-}
-
 // DeleteMemory takes one entry out of injection. Deleting is not a purge: the
 // entry stays in the list for the retention window (see MemoryRetentionDays)
 // as a visible "已删除" row and only disappears when that window runs out.

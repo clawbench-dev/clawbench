@@ -194,7 +194,7 @@ func TestServePDFPageText_RejectsNonImage(t *testing.T) {
 }
 
 func TestServePDFPageText_RejectsGet(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/api/fs/pdf-page-text", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/fs/pdf-page-text", http.NoBody)
 	w := handlertestCall(ServePDFPageText, req)
 	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
@@ -357,7 +357,7 @@ func TestWritePDFPageTextError_MapsEveryReason(t *testing.T) {
 	}
 	for _, c := range cases {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/api/fs/pdf-page-text", nil)
+		r := httptest.NewRequest(http.MethodPost, "/api/fs/pdf-page-text", http.NoBody)
 		writePDFPageTextError(w, r, c.err)
 		require.Equal(t, c.code, w.Code, c.err.Error())
 		require.Contains(t, w.Body.String(), c.key, c.err.Error())
@@ -420,7 +420,7 @@ func TestServePDFText_WriteErrorMapping(t *testing.T) {
 	}
 	for _, c := range cases {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/api/fs/pdf-text", nil)
+		r := httptest.NewRequest(http.MethodPost, "/api/fs/pdf-text", http.NoBody)
 		writePDFTextError(w, r, c.err)
 		require.Equal(t, c.code, w.Code)
 		require.Contains(t, w.Body.String(), c.key)

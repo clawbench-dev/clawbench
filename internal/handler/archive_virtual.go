@@ -668,7 +668,7 @@ func virtualDirParentRel(cleanRel string) *string {
 // (unless that directory is itself a configured root level, mirroring the
 // regular branch); for a nested virtual directory the parent is the virtual
 // path one level up (the archive path itself at the first level).
-func virtualDirParent(absPath, archiveAbs, inner string) *string {
+func virtualDirParent(archiveAbs, inner string) *string {
 	cleanInner := strings.Trim(normalizeVirtualEntryName(inner), "/")
 	if cleanInner != "" {
 		p := path.Dir(cleanInner)
@@ -711,8 +711,8 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 	}
 	defer func() { _ = stream.Close() }()
 	name := path.Base(normalizeVirtualEntryName(inner))
-	mime := archiveRawResponseHeaders(w, name, r.URL.Query().Get("download") == "1")
 	download := r.URL.Query().Get("download") == "1"
+	archiveRawResponseHeaders(w, name, download)
 
 	if download {
 		if stream.Size >= 0 {
@@ -737,6 +737,5 @@ func serveVirtualArchiveRaw(w http.ResponseWriter, r *http.Request, archiveAbs, 
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
 		return
 	}
-	_ = mime
 	http.ServeContent(w, r, filex.SanitizeArchiveName(name), time.Time{}, bytes.NewReader(data))
 }

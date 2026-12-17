@@ -17,7 +17,7 @@ func TestRoomSetTransportAndPriorityOnlyBeforeLive(t *testing.T) {
 	if !r.SetPriority("quality") || r.Priority() != PriorityQuality {
 		t.Fatal("priority not set")
 	}
-	// Unrecognised values fall back to the defaults rather than sticking.
+	// Unrecognized values fall back to the defaults rather than sticking.
 	if !r.SetTransport("weird") || r.Transport() != TransportTCP {
 		t.Fatalf("weird transport normalized to %q", r.Transport())
 	}

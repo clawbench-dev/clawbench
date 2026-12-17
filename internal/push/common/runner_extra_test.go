@@ -601,7 +601,7 @@ func TestModelIndexAcceptsRowsIDsAndLabels(t *testing.T) {
 
 // TestHandleDispatchesEveryRoute pins the dispatch table itself: each route
 // kind must reach its own handler and produce that handler's reply. The
-// handlers' detailed behaviour lives in the per-command tests above; here a
+// handlers' detailed behavior lives in the per-command tests above; here a
 // wrong or missing case in Handle shows up as a missing distinct title/body.
 // RouteSetModel shares Model with RouteListModels and is the only route that
 // mutates state (SetModel instead of replying).

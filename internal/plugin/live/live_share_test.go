@@ -1,7 +1,6 @@
 package live
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"

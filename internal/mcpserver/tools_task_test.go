@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"clawbench/internal/textutil"
 	"context"
 	"encoding/json"
 	"io"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"clawbench/internal/textutil"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"

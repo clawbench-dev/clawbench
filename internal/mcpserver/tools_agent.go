@@ -64,9 +64,9 @@ type agentRecord struct {
 	Disabled bool `json:"disabled"`
 	// Default 是 defaultAgent 的标记。GET /api/agents 的 agent 行本身不带
 	// default 字段（顶层 defaultAgent 才是权威），fetchAgentList 读取后回填。
-	Default    bool      `json:"-"`
-	ProjectID  *int64    `json:"projectId"`
-	ProviderID *int64    `json:"providerId"`
+	Default    bool   `json:"-"`
+	ProjectID  *int64 `json:"projectId"`
+	ProviderID *int64 `json:"providerId"`
 	// SourceApp 非空表示这是应用自带的智能体：它的 MCP 由应用清单决定，
 	// 内置 clawbench 服务不挂（见 model.builtinEnabledFor）。
 	SourceApp  string    `json:"sourceApp"`

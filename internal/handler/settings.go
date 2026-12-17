@@ -2512,57 +2512,68 @@ func validateHelperModelTasks(tasks map[string]any) error {
 			return aiSummaryProviderError("helper_model.tasks",
 				fmt.Sprintf("%q is not a known scene", id))
 		}
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			// null clears the scene (back to 「跟随通用辅助模型」).
-			if raw == nil {
-				continue
-			}
-			return aiSummaryProviderError("helper_model.tasks."+id, "must be an object or null")
-		}
-		modelName := ""
-		if rm, present := entry["model"]; present {
-			s, ok := rm.(string)
-			if !ok {
-				return aiSummaryProviderError("helper_model.tasks."+id+".model", "must be a string")
-			}
-			modelName = s
-		}
-		var providerID int64
-		if rp, present := entry["provider_id"]; present {
-			if rp == nil {
-				// null = clear the scene's own model (applyConfigPatch deletes the
-				// whole entry). Clients echoing the previous model alongside the
-				// null are tolerated: the null wins.
-				continue
-			}
-			n, ok := rp.(float64)
-			if !ok || n <= 0 {
-				return aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
-					"must be a positive provider id")
-			}
-			providerID = int64(n)
-		}
-		if providerID == 0 {
-			// A scene entry without a provider is not a binding: applyConfigPatch
-			// would ignore it. Reject rather than return 200 for a no-op.
-			return aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
-				"is required to bind a scene model")
-		}
-		// Switching the scene to another provider without naming a model keeps
-		// the previously stored model (see applyConfigPatch) — validate that
-		// effective pair, not the empty patch value.
-		effectiveModel := modelName
-		if effectiveModel == "" {
-			if tc, ok := model.ConfigInstance.HelperModel.Tasks[task]; ok {
-				effectiveModel = tc.Model
-			}
-		}
-		if err := validateHelperProviderBinding("helper_model.tasks."+id, providerID, effectiveModel); err != nil {
+		if err := validateHelperModelTaskEntry(id, task, raw); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// validateHelperModelTaskEntry validates one scene entry. A null entry is not an
+// error: it clears the scene (back to 「跟随通用辅助模型」).
+func validateHelperModelTaskEntry(id string, task model.SummaryTask, raw any) error {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		if raw == nil {
+			return nil
+		}
+		return aiSummaryProviderError("helper_model.tasks."+id, "must be an object or null")
+	}
+	modelName := ""
+	if rm, present := entry["model"]; present {
+		s, ok := rm.(string)
+		if !ok {
+			return aiSummaryProviderError("helper_model.tasks."+id+".model", "must be a string")
+		}
+		modelName = s
+	}
+	providerID, cleared, err := helperModelTaskProviderID(id, entry)
+	if err != nil || cleared {
+		return err
+	}
+	// Switching the scene to another provider without naming a model keeps the
+	// previously stored model (see applyConfigPatch) — validate that effective
+	// pair, not the empty patch value.
+	effectiveModel := modelName
+	if effectiveModel == "" {
+		if tc, ok := model.ConfigInstance.HelperModel.Tasks[task]; ok {
+			effectiveModel = tc.Model
+		}
+	}
+	return validateHelperProviderBinding("helper_model.tasks."+id, providerID, effectiveModel)
+}
+
+// helperModelTaskProviderID reads a scene entry's provider_id. cleared reports
+// that the entry is a null binding: the whole scene is being cleared, so the
+// caller must not validate the rest (clients echo the previous model alongside
+// the null and the null wins).
+func helperModelTaskProviderID(id string, entry map[string]any) (providerID int64, cleared bool, err error) {
+	rp, present := entry["provider_id"]
+	if !present {
+		// A scene entry without a provider is not a binding: applyConfigPatch
+		// would ignore it. Reject rather than return 200 for a no-op.
+		return 0, false, aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+			"is required to bind a scene model")
+	}
+	if rp == nil {
+		return 0, true, nil
+	}
+	n, ok := rp.(float64)
+	if !ok || n <= 0 {
+		return 0, false, aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+			"must be a positive provider id")
+	}
+	return int64(n), false, nil
 }
 
 // normalizeUserIdentityInPatch trims the identity strings IN PLACE, before
@@ -4630,7 +4641,11 @@ func readParentPID(pid int) int {
 		}
 	}
 	// macOS/BSD: ps -o ppid= -p <pid>.
-	cmd := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid))
+	// Bounded by a short timeout so a stalled `ps` cannot block the
+	// supervisor-detection path (same reason systemctlShowMainPID does).
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid))
 	platform.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {

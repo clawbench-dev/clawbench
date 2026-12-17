@@ -366,24 +366,7 @@ func resolvePathIn(root string, allowed []string, p string) (string, error) {
 		}
 		entries = []string{absRoot}
 	}
-	// A relative AllowedPaths entry means "relative to root", same as a path
-	// argument would. Make them absolute once so the checks below compare like
-	// with like. The result keeps ONE ELEMENT PER INPUT (blank ones resolved to
-	// the base) because realAllowed is index-aligned with it and pathAllowed
-	// pairs the two by index.
-	absEntries := make([]string, 0, len(entries))
-	for _, e := range entries {
-		switch {
-		case strings.TrimSpace(e) == "":
-			absEntries = append(absEntries, "")
-		case filepath.IsAbs(e):
-			absEntries = append(absEntries, filepath.Clean(e))
-		case absRoot != "":
-			absEntries = append(absEntries, filepath.Clean(filepath.Join(absRoot, e)))
-		default:
-			absEntries = append(absEntries, "")
-		}
-	}
+	absEntries := absAllowedEntries(absRoot, entries)
 
 	// Re-check after following the deepest existing ancestor's symlinks.
 	resolved, err := resolveExistingPrefix(candidate)
@@ -400,6 +383,28 @@ func resolvePathIn(root string, allowed []string, p string) (string, error) {
 		return "", fmt.Errorf("path %q is outside the allowed directories (%s)", p, strings.Join(absEntries, ", "))
 	}
 	return candidate, nil
+}
+
+// absAllowedEntries makes each AllowedPaths entry absolute.
+//
+// A relative entry means "relative to root", same as a path argument would. The
+// result keeps ONE ELEMENT PER INPUT (blank ones resolved to "") because
+// realAllowed is index-aligned with it and pathAllowed pairs the two by index.
+func absAllowedEntries(absRoot string, entries []string) []string {
+	absEntries := make([]string, 0, len(entries))
+	for _, e := range entries {
+		switch {
+		case strings.TrimSpace(e) == "":
+			absEntries = append(absEntries, "")
+		case filepath.IsAbs(e):
+			absEntries = append(absEntries, filepath.Clean(e))
+		case absRoot != "":
+			absEntries = append(absEntries, filepath.Clean(filepath.Join(absRoot, e)))
+		default:
+			absEntries = append(absEntries, "")
+		}
+	}
+	return absEntries
 }
 
 // resolvePath is the single-directory form of resolvePathIn, kept for the

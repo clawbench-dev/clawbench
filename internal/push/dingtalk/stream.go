@@ -263,7 +263,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 // A partial failure is not fatal: see common.DownloadBatch, which owns the cap
 // and the accounting; only "how to fetch one" is channel-specific here.
 func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) ([]model.FileEntry, common.BatchOutcome) {
-	return common.DownloadBatch(ctx, "dingtalk", media, projectPath,
+	return common.DownloadBatch(ctx, channelName, media, projectPath,
 		func(ctx context.Context, ref mediaRef, projectPath string) (model.FileEntry, error) {
 			return m.downloadRef(ctx, ref, projectPath)
 		})
@@ -308,7 +308,7 @@ func (m *Manager) replyUnsupported(ctx context.Context, data *chatbot.BotCallbac
 func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID string, route common.Route) {
 	replier := chatbot.NewChatbotReplier()
 	sticky := m.lastSessionID(staffID)
-	common.DeliverToSession(ctx, "dingtalk", sessionMessenger, db, staffID, sticky, route,
+	common.DeliverToSession(ctx, channelName, sessionMessenger, db, staffID, sticky, route,
 		func(ctx context.Context, note string) {
 			m.commandRunner(data, staffID).SendList(ctx, note)
 		},
@@ -324,12 +324,12 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 
 // lastSessionID reads the user's sticky target ("" = none recorded).
 func (m *Manager) lastSessionID(staffID string) string {
-	return common.ReadStickyTarget("dingtalk", db, staffID)
+	return common.ReadStickyTarget(channelName, db, staffID)
 }
 
 // rememberSession records the sticky target; a failure is only logged.
 func (m *Manager) rememberSession(staffID, sessionID string) {
-	common.WriteStickyTarget("dingtalk", db, staffID, sessionID)
+	common.WriteStickyTarget(channelName, db, staffID, sessionID)
 }
 
 // commandRunner wires this channel's send/target/format behavior into the
@@ -401,4 +401,4 @@ func (h dingtalkCommandHost) NoTarget(ctx context.Context) {
 
 func (h dingtalkCommandHost) Style() common.CommandStyle { return dingtalkCommandStyle }
 
-func (h dingtalkCommandHost) Channel() string { return "dingtalk" }
+func (h dingtalkCommandHost) Channel() string { return channelName }

@@ -181,7 +181,7 @@ func groupPageBlocks(pageNum int, chars []pdf.Text) []PDFTextBlock {
 
 // pageMarker builds the PDFPage for one page from a parse result: blocks →
 // text page, parse error → error page (with its reason), no blocks → image
-// page (a scanned page the caller recognises).
+// page (a scanned page the caller recognizes).
 func pageMarker(pageNum int, blocks []PDFTextBlock, pageErr error) PDFPage {
 	if pageErr != nil {
 		return PDFPage{Page: pageNum, Kind: "error", Broken: pageErr.Error()}
@@ -231,7 +231,7 @@ func groupIntoLines(chars []pdf.Text) []line {
 	//  2. group into chains — a new chain starts when the next baseline is
 	//     more than tol below the chain's lowest baseline so far (a line of
 	//     text is a chain of individually-close baselines: a subscript sits
-	//     1.4pt off, a hyphenated fragment may sit on a neighbour) — and
+	//     1.4pt off, a hyphenated fragment may sit on a neighbor) — and
 	//     stable-sort each chain by x.
 	// Chain membership depends only on the set of baselines, never on which
 	// comparator pair the sort happens to ask about.

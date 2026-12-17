@@ -1,12 +1,13 @@
 package skill
 
 import (
-	"clawbench/internal/textutil"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"clawbench/internal/textutil"
 
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"

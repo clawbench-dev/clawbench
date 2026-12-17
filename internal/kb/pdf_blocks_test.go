@@ -164,8 +164,8 @@ func TestGroupIntoLines_DropsBlankLine(t *testing.T) {
 // the rendered page to a vision model instead of translating nothing.
 func TestPDFPagesText_MissingTextPageIsImage(t *testing.T) {
 	path := writeFile(t, t.TempDir(), "no-text.pdf", minimalPDFWithNoPages())
-	pages, err := PDFPagesText(path)
 	// A document with no pages at all is an error, not a page list.
+	_, err := PDFPagesText(path)
 	require.Error(t, err)
 	var fe *FileError
 	require.ErrorAs(t, err, &fe)
@@ -173,7 +173,7 @@ func TestPDFPagesText_MissingTextPageIsImage(t *testing.T) {
 
 	// A page that exists but carries no text is the real "scanned page" case.
 	textPath := writeFile(t, t.TempDir(), "blank.pdf", minimalPDFWithEmptyPage())
-	pages, err = PDFPagesText(textPath)
+	pages, err := PDFPagesText(textPath)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	require.Equal(t, "image", pages[0].Kind)
@@ -363,7 +363,7 @@ func TestGroupPageBlocks_DescentsBelowBaseline(t *testing.T) {
 	// Body text: the block's bottom must sit 0.2em below the last baseline
 	// (descenders), and the top stays at the first line's top.
 	chars := pdf.Text{S: "x", X: 10, Y: 100, W: 5, FontSize: 10}
-	var row []pdf.Text
+	row := make([]pdf.Text, 0, len("Opening paragraph ten"))
 	for i, r := range "Opening paragraph ten" {
 		chars.S = string(r)
 		chars.X = 10 + float64(i)*6
@@ -403,8 +403,11 @@ func TestIsPageFurniture(t *testing.T) {
 
 func TestDominantSize(t *testing.T) {
 	lines := []line{
-		{size: 10}, {size: 10}, {size: 10},
-		{size: 7}, {size: 7},
+		{size: 10},
+		{size: 10},
+		{size: 10},
+		{size: 7},
+		{size: 7},
 		{size: 12},
 	}
 	require.Equal(t, 10.0, dominantSize(lines))

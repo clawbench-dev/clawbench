@@ -473,7 +473,8 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(name, 0o644); err != nil {
+	// 技能文件是用户可见的项目文件，与其他写入点同权限（0644），不是秘密。
+	if err := os.Chmod(name, 0o644); err != nil { //nolint:gosec // G302: skill files are user-visible project files, same mode as the web upload endpoint
 		return err
 	}
 	return os.Rename(name, path)
