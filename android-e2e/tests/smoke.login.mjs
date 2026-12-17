@@ -222,7 +222,7 @@ describe('ClawBench Android shell — Tier 1 login smoke', () => {
     assert.equal(errorVisible, false, 'login error banner is visible');
   });
 
-  it('records the native auth requests in order: POST /login -> GET /api/health -> GET /', async () => {
+  it('records the native auth requests: /login and /api/health both before GET /', async () => {
     const reqs = await (await fetch(`${MOCK_CONTROL}/__requests`)).json();
     const paths = reqs.map((r) => `${r.method} ${r.path}`);
     console.log(`[tier1] mock request log: ${JSON.stringify(paths)}`);
@@ -232,12 +232,16 @@ describe('ClawBench Android shell — Tier 1 login smoke', () => {
     const appReqs = reqs.filter((r) => !r.path.startsWith('/__'));
     const appPaths = appReqs.map((r) => `${r.method} ${r.path}`);
 
-    // The app is known to issue these three, in this exact order:
+    // The app issues these three:
     //   POST /login      (authenticateAndNavigate)
-    //   GET  /api/health (handleAuthResponse, only after a 200 login)
-    //   GET  /           (webView.loadUrl, after the health check)
-    // Asserting the order (not just membership) catches a regression that
-    // reorders or drops a step, which the previous membership-only check missed.
+    //   GET  /api/health (prefetched alongside the login, #830 — it used to be
+    //                     strictly after it; now the two run in parallel, so
+    //                     EITHER may appear first in the mock's log)
+    //   GET  /           (webView.loadUrl, only after both have answered)
+    //
+    // So the order pinned here is: both requests precede the page load, and
+    // the page load is last. Asserting "login before health" would re-pin the
+    // serial behaviour #830 deliberately removed.
     const idx = (method, path) =>
       appReqs.findIndex((r) => r.method === method && r.path.split('?')[0] === path);
     const login = idx('POST', '/login');
@@ -250,8 +254,8 @@ describe('ClawBench Android shell — Tier 1 login smoke', () => {
     assert.ok(health >= 0, `missing GET /api/health; log=${JSON.stringify(appPaths)}`);
     assert.ok(home >= 0, `home page never fetched; log=${JSON.stringify(appPaths)}`);
     assert.ok(
-      login < health,
-      `expected POST /login before GET /api/health; log=${JSON.stringify(appPaths)}`,
+      login < home,
+      `expected POST /login before GET /; log=${JSON.stringify(appPaths)}`,
     );
     assert.ok(
       health < home,
