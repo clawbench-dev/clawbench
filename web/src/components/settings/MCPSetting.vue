@@ -17,6 +17,19 @@
 
     <div class="mcp-toolbar">
       <SearchInput v-model="query" :placeholder="t('settings.items.mcpSearchPlaceholder')" />
+      <!-- 添加表单收进抽屉：原先整块表单常驻在页面底部，占掉小半屏，
+           而大多数人打开这一页是来看已配好的服务。 -->
+      <button class="fbtn fbtn-primary" :disabled="saving" data-mcp-add @click="openAdd">
+        <Plus :size="14" />
+        {{ t('settings.items.mcpAdd') }}
+      </button>
+      <!-- Migration path: pasting a config from another tool is faster and
+           less error-prone than retyping every field, and it is the reason
+           most people open this page in the first place. -->
+      <button class="fbtn" :disabled="saving" @click="openImport">
+        <FileJson :size="14" />
+        {{ t('settings.items.mcpImport') }}
+      </button>
     </div>
 
     <div class="mcp-list settings-scroll-list">
@@ -111,54 +124,66 @@
       </div>
     </div>
 
-    <div class="mcp-add">
-      <div class="mcp-add-grid">
-        <input v-model="draft.name" class="mcp-input" :placeholder="t('settings.items.mcpName')" />
-        <select v-model="draft.transport" class="mcp-input mcp-select">
-          <option value="stdio">stdio</option>
-          <option value="http">http</option>
-          <option value="sse">sse</option>
-        </select>
-      </div>
-
-      <template v-if="draft.transport === 'stdio'">
-        <input v-model="draft.command" class="mcp-input" :placeholder="t('settings.items.mcpCommand')" />
-        <input v-model="draft.args" class="mcp-input" :placeholder="t('settings.items.mcpArgs')" />
-        <textarea
-          v-model="draft.env"
-          class="mcp-input mcp-textarea"
-          rows="2"
-          :placeholder="t('settings.items.mcpEnv')"
-        />
-      </template>
-      <template v-else>
-        <input v-model="draft.url" class="mcp-input" :placeholder="t('settings.items.mcpUrl')" />
-        <textarea
-          v-model="draft.headers"
-          class="mcp-input mcp-textarea"
-          rows="2"
-          :placeholder="t('settings.items.mcpHeaders')"
-        />
-      </template>
-
-      <div class="mcp-add-actions">
-        <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
-          {{ t('settings.items.mcpAdd') }}
-        </button>
-        <!-- Migration path: pasting a config from another tool is faster and
-             less error-prone than retyping every field, and it is the reason
-             most people open this page in the first place. -->
-        <button class="fbtn" :disabled="saving" @click="openImport">
-          <FileJson :size="14" />
-          {{ t('settings.items.mcpImport') }}
-        </button>
-      </div>
-    </div>
-
     <div v-if="error" class="mcp-error">
       <CircleAlert :size="13" />
       <span>{{ error }}</span>
     </div>
+
+    <!-- 添加表单收进抽屉：原先整块表单常驻页面底部，占掉小半屏，而这一页的
+         主要用途是看已经配好的服务。抽屉跟设置页签绑定，切走即关。 -->
+    <BottomSheet
+      :open="addDrawer.effectiveOpen.value"
+      auto
+      @close="addDrawer.close()"
+    >
+      <template #header>
+        <Plus :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.mcpAdd') }}</span>
+      </template>
+
+      <div class="mcp-add">
+        <div class="mcp-add-grid">
+          <input v-model="draft.name" class="mcp-input" :placeholder="t('settings.items.mcpName')" />
+          <select v-model="draft.transport" class="mcp-input mcp-select">
+            <option value="stdio">stdio</option>
+            <option value="http">http</option>
+            <option value="sse">sse</option>
+          </select>
+        </div>
+
+        <template v-if="draft.transport === 'stdio'">
+          <input v-model="draft.command" class="mcp-input" :placeholder="t('settings.items.mcpCommand')" />
+          <input v-model="draft.args" class="mcp-input" :placeholder="t('settings.items.mcpArgs')" />
+          <textarea
+            v-model="draft.env"
+            class="mcp-input mcp-textarea"
+            rows="2"
+            :placeholder="t('settings.items.mcpEnv')"
+          />
+        </template>
+        <template v-else>
+          <input v-model="draft.url" class="mcp-input" :placeholder="t('settings.items.mcpUrl')" />
+          <textarea
+            v-model="draft.headers"
+            class="mcp-input mcp-textarea"
+            rows="2"
+            :placeholder="t('settings.items.mcpHeaders')"
+          />
+        </template>
+
+        <div v-if="error" class="mcp-error">
+          <CircleAlert :size="13" />
+          <span>{{ error }}</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <button class="fbtn" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
+          {{ t('settings.items.mcpAdd') }}
+        </button>
+      </template>
+    </BottomSheet>
 
     <McpImportDialog
       :open="importOpen"
@@ -180,13 +205,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
 import MarketSection from '@/components/settings/MarketSection.vue'
@@ -266,6 +292,18 @@ const draft = reactive({
   headers: '',
 })
 
+/**
+ * 添加表单的抽屉。跟设置页签绑定（useTabDrawer），切到别的页签就关掉——
+ * 否则抽屉是 teleport 到 body 的，会浮在聊天页上。autoRestore: false 与设置
+ * 页里其它抽屉一致：切回来不自动弹。
+ */
+const addDrawer = useTabDrawer('settings', { autoRestore: false })
+
+function openAdd() {
+  error.value = ''
+  addDrawer.open()
+}
+
 /** parseKV reads "K=V" lines into a map. Blank lines and lines without "=" are
  *  dropped rather than rejected: pasting a multi-line env block often carries a
  *  trailing blank line. */
@@ -334,6 +372,9 @@ async function addServer() {
     draft.url = ''
     draft.env = ''
     draft.headers = ''
+    // 成功了就收起来：用户回到列表，看见新加的那一行。失败则留在抽屉里，
+    // 错误就显示在表单下方（服务端会点名是哪一个字段）。
+    addDrawer.close()
   }
 }
 
@@ -653,18 +694,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-color);
+  /* BottomSheet 的 body 没有内边距（见 BottomSheet），抽屉里的表单得自己补。 */
+  padding: var(--space-5) var(--space-7) var(--space-6);
 }
 .mcp-add-grid {
   display: flex;
   gap: var(--space-3);
-}
-/* Add + import sit side by side; the form fields above stay full width. */
-.mcp-add-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
 }
 /* Input geometry follows the settings-panel convention (30px control height).
  *

@@ -64,6 +64,7 @@ const i18n = createI18n({
   locale: 'zh',
   messages: {
     zh: {
+      common: { cancel: '取消', close: '关闭' },
       settings: {
         items: {
           mcpDesc: '全局 MCP 服务',
@@ -119,11 +120,35 @@ function mountSetting(servers: unknown[]) {
   })
 }
 
+/**
+ * 打开「添加服务」抽屉。
+ *
+ * 添加表单现在住在 BottomSheet 里（原先常驻页面底部，占小半屏），不点开
+ * 按钮的话表单根本不在 DOM 里 —— 所以每条用到表单的用例都得先走这一步。
+ */
+async function openAddDrawer(wrapper: ReturnType<typeof mountSetting>) {
+  await wrapper.find('[data-mcp-add]').trigger('click')
+  await wrapper.vm.$nextTick()
+}
+
+/** 抽屉底部那个提交按钮（标题里也有「添加服务」四个字，按位置取最后一个是提交）。 */
+function addSubmit(wrapper: ReturnType<typeof mountSetting>) {
+  const buttons = wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))
+  return buttons[buttons.length - 1]
+}
+
 describe('MCPSetting', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     mockApps.value = []
     mockSetServerValue.mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
+    // 添加抽屉绑定的是「设置」页签（useTabDrawer）：不把当前页签切到设置，
+    // effectiveOpen 恒为 false，抽屉里的表单不会渲染。jsdom 的 innerWidth 会让
+    // isWideScreen 为 true（那样看的是左栏页签），所以先压到窄屏。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    onTabSwitch('settings')
   })
 
   it('renders the empty hint when nothing is configured', () => {
@@ -208,11 +233,12 @@ describe('MCPSetting', () => {
 
   it('adds a stdio server with parsed args and env', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('node')
     await wrapper.find('input[placeholder="参数"]').setValue('a.js  --flag')
     await wrapper.find('textarea').setValue('KEY=v1\nOTHER=v2\n')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       {
@@ -227,11 +253,12 @@ describe('MCPSetting', () => {
 
   it('adds an http server with parsed headers and no command fields', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('remote')
     await wrapper.find('select').setValue('http')
     await wrapper.find('input[placeholder="地址"]').setValue('https://x/mcp')
     await wrapper.find('textarea').setValue('Authorization=Bearer t')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       {
@@ -245,9 +272,10 @@ describe('MCPSetting', () => {
 
   it('omits an empty args list rather than sending []', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('node')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     const arg = mockSetServerValue.mock.calls[0][1] as unknown[]
     expect(Object.prototype.hasOwnProperty.call(arg[0], 'args')).toBe(false)
@@ -276,9 +304,10 @@ describe('MCPSetting', () => {
     // draft on failure would force the user to retype it.
     mockSetServerValue.mockRejectedValueOnce(new Error('mcp.servers[0].command "nope" not found in PATH'))
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('nope')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain('not found in PATH')
@@ -287,9 +316,9 @@ describe('MCPSetting', () => {
 
   it('does not submit without a name', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="命令"]').setValue('node')
-    const addBtn = wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0]
-    expect(addBtn.attributes('disabled')).toBeDefined()
+    expect(addSubmit(wrapper).attributes('disabled')).toBeDefined()
   })
 
   // Import path: the pasted list is merged into the stored one and saved in a
@@ -487,8 +516,8 @@ describe('MCPSetting test button', () => {
     expect(list.exists()).toBe(true)
     expect(list.classes()).toContain('settings-scroll-list')
     expect(list.findAll('.mcp-row')).toHaveLength(2)
-    // The add form stays visible below the scroll area.
-    expect(wrapper.find('.mcp-add').element.contains(list.element)).toBe(false)
+    // 添加表单已经收进抽屉，不再占着列表下面那块地方。
+    expect(wrapper.find('.mcp-add').exists()).toBe(false)
   })
 
   it('drops the stored result when the server is removed', async () => {
