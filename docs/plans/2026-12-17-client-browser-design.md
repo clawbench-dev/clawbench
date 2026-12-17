@@ -200,7 +200,7 @@ elements:
 
 **二期（已实现）**：把「端口映射 → 沙箱打开」接到这个页签（裸窗口退役）、操作可视化（点之前闪一下目标框）、多标签、控制台错误回传（`page_errors`）。**上传 / 下载没做**（下载在分区上被拦了，上传要另开一条能力，属于未做的部分）。
 
-**三期（可选）**：安卓端（WebView 复用同一套协议：`evaluateJavascript` + 视图截图）；鸿蒙同理。
+**三期（安卓已实现，鸿蒙未做）**：安卓端复用同一套协议与同一份页签界面——网页由原生盖在页签的网页区上（安卓的 WebView 里放不了另一个 WebView），执行脚本走 `evaluateJavascript`、截图把视图画到 Bitmap；见 `android/app/src/main/java/com/clawbench/app/EmbeddedBrowser.java` 与 `web/src/utils/androidBrowserBridge.ts`。与桌面端的差别：安卓没有独立存储分区（共用 Cookie/存储）。鸿蒙同理未做。
 
 ## 明确不做
 

@@ -6,12 +6,15 @@ import { appLog } from '@/utils/appLog'
 const TAG = 'BrowserPlugin'
 
 /**
- * 浏览器：左栏的一个页签，里面是一个 `<webview>`（Electron 的页面元素）。
+ * 浏览器：左栏的一个页签，里面是一块网页。
  *
- * 它只在桌面客户端里能用：`<webview>` 要主窗口打开 `webviewTag` 开关，浏览器
- * 和安卓都没有这个东西。所以 `available()` 判 `isDesktopApp()` —— 不可用时
- * 页签消失，功能编排里那一行显示 `unavailableReasonKey` 的原因（按规矩：
- * 不整块隐藏，说清为什么）。
+ * 两个客户端各有各的「网页」：桌面端是 Electron 的 `<webview>` 元素（要主窗口
+ * 打开 `webviewTag` 开关），安卓端是原生盖在页签上的一块 WebView（安卓的
+ * WebView 里放不了另一个 WebView）。页签界面两边是同一份代码，见
+ * BrowserPanel.vue。
+ *
+ * 所以 `available()` 判「桌面壳或安卓壳」——纯浏览器里页签消失，功能编排里
+ * 那一行显示 `unavailableReasonKey` 的原因（按规矩：不整块隐藏，说清为什么）。
  *
  * `feature: 'browser.enabled'` 把它接到服务端总开关：关掉之后 `/api/browser/*`
  * 一律 409，内置 MCP 的 `browser_*` 工具也调不动。
@@ -27,9 +30,9 @@ export default {
   capability: 'browser',
   icon: Globe,
   available: () => {
-    // 动态 import 会让每个插件模块都拖进 clawbenchNative；这里只读一个同步
-    // 谓词，它本身是纯函数。
-    return isDesktopHost()
+    // 动态 import 会让每个插件模块都拖进 clawbenchNative；这里只读两个同步
+    // 谓词，它们本身是纯函数。
+    return isDesktopHost() || isAndroidHost()
   },
   unavailableReasonKey: 'settings.dockPlugins.unavailable.browser',
   panel: {
@@ -62,16 +65,33 @@ export default {
 } satisfies DockPlugin
 
 /**
- * 这台机器上浏览器页签能不能用：只有 Electron 桌面壳有 `<webview>`。
+ * 这台机器上浏览器页签能不能用：Electron 桌面壳（有 `<webview>`）或安卓壳
+ * （有原生网页视图的桥）。
  *
  * 与 `isDesktopApp()` 同一口径（`web/src/utils/clawbenchNative.ts`），但不 import
- * 它——那个模块会拖进整个原生桥，而这里只需要一个同步判断。判断本身仍是
- * 那一个来源：`getNative()?.isDesktopApp?.()`。
+ * 它——那个模块会拖进整个原生桥，而这里只需要同步判断。判断本身仍是那一个
+ * 来源：桌面看 `getNative()?.isDesktopApp?.()`，安卓看桥里有没有 `browserShow`
+ * （老版本安卓壳没有这个方法，页签就不该出现）。
  */
 function isDesktopHost(): boolean {
   try {
     const w = window as unknown as { ClawBenchNative?: { isDesktopApp?: () => boolean } }
     return w.ClawBenchNative?.isDesktopApp?.() === true
+  } catch {
+    return false
+  }
+}
+
+function isAndroidHost(): boolean {
+  try {
+    const w = window as unknown as {
+      ClawBenchNative?: { isNativeApp?: () => boolean; isDesktopApp?: () => boolean; browserShow?: unknown }
+    }
+    const native = w.ClawBenchNative
+    if (!native) return false
+    if (native.isNativeApp?.() !== true) return false
+    if (native.isDesktopApp?.() === true) return false
+    return typeof native.browserShow === 'function'
   } catch {
     return false
   }

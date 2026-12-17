@@ -103,28 +103,39 @@
       {{ lastError }}
     </div>
 
-    <!-- 网页本身：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面
-         状态）。共用同一个存储分区，所以标签之间共享登录态。
+    <!-- 网页本身。
+
+         桌面端：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面状态）。
+         共用同一个存储分区，所以标签之间共享登录态。
+
+         安卓端：安卓的 WebView 里放不了另一个 WebView，所以网页是原生盖在
+         这块区域上的一块视图，位置由这里量好再报过去（`reportViewRect`）。
+         这一层（标签条、工具条、空状态）两边是同一份代码。
 
          `allowpopups`：没有它，网页里 `target="_blank"` 的链接和 window.open
          连请求都到不了主进程（实测：不开时 setWindowOpenHandler 根本不触发，
          新窗口请求被 Electron 直接吞掉）。它不代表会弹窗——主进程的
          setWindowOpenHandler 一律 deny，只是把网址转回这个页签新开一个标签
          （见 desktop/src/main/browser.ts）。 -->
-    <div class="browser-view-host">
-      <webview
-        v-for="tab in tabs"
-        :key="tab.id"
-        :ref="(el: unknown) => setWebviewRef(tab.id, el)"
-        v-show="tab.id === activeTabId"
-        class="browser-view"
-        :class="{ 'browser-view--hidden': !tabHasPage(tab) }"
-        :partition="BROWSER_PARTITION"
-        :src="tab.src"
-        allowpopups
-        data-role="browser-webview"
-        :data-tab-id="tab.id"
-      ></webview>
+    <div ref="viewHostRef" class="browser-view-host">
+      <template v-if="!nativeBrowser">
+        <webview
+          v-for="tab in tabs"
+          :key="tab.id"
+          :ref="(el: unknown) => setWebviewRef(tab.id, el)"
+          v-show="tab.id === activeTabId"
+          class="browser-view"
+          :class="{ 'browser-view--hidden': !tabHasPage(tab) }"
+          :partition="BROWSER_PARTITION"
+          :src="tab.src"
+          allowpopups
+          data-role="browser-webview"
+          :data-tab-id="tab.id"
+        ></webview>
+      </template>
+      <!-- 安卓上这块是透明的：原生网页视图就盖在它上面，所以它自己不画内容，
+           只用来量「网页区有多大、在哪儿」。 -->
+      <div v-else class="browser-native-slot" data-role="browser-native-slot"></div>
 
       <!-- 空状态：当前标签还没打开任何网页时，页面上居中放一块跟其他页签一样
            的空状态，而不是一片没有解释的空白。盖在 <webview> 上面：它是个
@@ -166,14 +177,23 @@ import {
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
 import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
 import { browserErrorReason, normalizeAddressInput } from '@/utils/browserAddress'
+import {
+  createAndroidBrowserView,
+  hideAndroidBrowser,
+  installAndroidBrowserResultHook,
+  isAndroidBrowserHost,
+  type AndroidBrowserTabView,
+} from '@/utils/androidBrowserBridge'
 import { appLog } from '@/utils/appLog'
 
 /**
- * 浏览器页签：标签条 + 工具条 + 每个标签一个 `<webview>`。
+ * 浏览器页签：标签条 + 工具条 + 网页区。
  *
- * `<webview>` 是 Electron 提供的页面元素（长得像 iframe，但里面是一整页
- * 独立网页、独立存储分区）。它要主窗口打开 `webviewTag` 开关才能用，所以
- * 这个页签只在桌面客户端里出现（见 plugins/browser/plugin.ts 的 available）。
+ * 两个平台各有一套「网页」，页签的界面是同一份：
+ *  - 桌面端：Electron 的 `<webview>` 元素（长得像 iframe，但里面是一整页独立
+ *    网页、独立存储分区）。要主窗口打开 `webviewTag` 开关才能用；
+ *  - 安卓端：安卓的 WebView 里放不了另一个 WebView，所以网页是原生盖在这块
+ *    区域上的一块视图，位置由本组件量好再报过去（`reportViewRect`）。
  *
  * 命令由服务端经 WS 推过来（`browser_command`），本组件只负责把命令交给
  * useBrowserPanel 跑，再把结果交回去——动作本身在页面里执行。
@@ -190,7 +210,19 @@ const canGoForward = ref(false)
 const TAG = 'BrowserPanel'
 
 /**
- * 多标签：每个标签一个 <webview>，共用同一个存储分区。
+ * 安卓上网页是原生盖上去的，不是 `<webview>` 元素。
+ *
+ * 一次性判定（宿主不会中途变）：真机上是安卓就一路走原生，测试里没这个桥
+ * 就走 `<webview>` 那条路（jsdom 里 `<webview>` 只是个未知标签，够测了）。
+ */
+const nativeBrowser = isAndroidBrowserHost()
+/** 安卓上每个标签对应的原生视图（tab id → 视图）。 */
+const androidViews = new Map<string, AndroidBrowserTabView>()
+/** 量网页区位置用的容器（安卓上把原生视图摆到这里）。 */
+const viewHostRef = ref<HTMLElement | null>(null)
+
+/**
+ * 多标签：每个标签一个网页，共用同一份存储（安卓没有独立分区 API）。
  *
  * 标签的 `src` 只写一次（创建时是 about:blank，之后由用户或 AI 导航改写）
  * ——不给它绑一个会随每次输入变化的值，否则地址栏里敲一个字就会触发一次
@@ -221,8 +253,11 @@ function activeTab(): BrowserTab | undefined {
   return tabs.value.find((t) => t.id === activeTabId.value)
 }
 
-/** 当前标签的 <webview>：AI 的命令与工具条按钮都作用在它上面。 */
+/** 当前标签的网页（桌面是 `<webview>`，安卓是原生视图的包装）：AI 的命令与工具条按钮都作用在它上面。 */
 function activeWebview(): WebviewElement | null {
+  if (nativeBrowser) {
+    return (androidViews.get(activeTabId.value) as unknown as WebviewElement) ?? null
+  }
   return webviews.get(activeTabId.value) ?? null
 }
 
@@ -261,14 +296,88 @@ function newTab(url = ''): void {
   }
   const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '' }
   tabs.value.push(tab)
+  if (nativeBrowser) ensureAndroidView(tab.id)
   selectTab(tab.id)
 }
+
+/**
+ * 安卓上给一个标签建原生视图（幂等）。
+ *
+ * 建好之后把它的状态接到标签上：网址、标题、能否前进后退、失败原因——跟
+ * 桌面端 `bindTabWebview` 里那几件事一一对应。
+ */
+function ensureAndroidView(tabId: string): AndroidBrowserTabView {
+  const existing = androidViews.get(tabId)
+  if (existing) return existing
+  const view = createAndroidBrowserView(tabId)
+  androidViews.set(tabId, view)
+  view.onState((state) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    if (state.url && state.url !== 'about:blank') current.url = state.url
+    if (state.title) current.title = state.title
+    if (state.error) current.error = t(`browser.loadError.${browserErrorReasonByCode(state.error)}`)
+    else if (!state.loading) current.error = ''
+    if (tabId === activeTabId.value) {
+      if (state.url && state.url !== 'about:blank') address.value = state.url
+      canGoBack.value = state.canGoBack
+      canGoForward.value = state.canGoForward
+    }
+  })
+  return view
+}
+
+/** 原生报来的错误码 → `browserErrorReason` 的分类（原生只给几个粗类）。 */
+function browserErrorReasonByCode(code: string): ReturnType<typeof browserErrorReason> {
+  if (code === 'schemeNotAllowed') return 'refused'
+  return 'unknown'
+}
+
+/**
+ * 把网页区的位置报给原生（安卓上原生网页视图按这个摆）。
+ *
+ * 量的是 `.browser-view-host` 这块：原生视图会盖在它上面，所以坐标取它相对
+ * 视口的位置，尺寸取它自己的。还要判断「这块现在是不是真在屏幕上」——切到
+ * 别的页签、被弹层盖住时它不显示，那就该把原生视图藏起来，否则一块网页会
+ * 浮在别的界面上。
+ */
+function reportViewRect(): void {
+  if (!nativeBrowser) return
+  const host = viewHostRef.value
+  const tab = activeTab()
+  if (!host || !tab || !tabHasPage(tab) || !props.active) {
+    hideAndroidBrowser()
+    return
+  }
+  const r = host.getBoundingClientRect()
+  if (r.width <= 0 || r.height <= 0) {
+    hideAndroidBrowser()
+    return
+  }
+  const view = androidViews.get(activeTabId.value)
+  if (!view) return
+  view.show({
+    x: Math.round(r.left),
+    y: Math.round(r.top),
+    w: Math.round(r.width),
+    h: Math.round(r.height),
+    dpr: window.devicePixelRatio || 1,
+  })
+}
+
+/** 网页区尺寸/位置变了（转屏、软键盘、分屏）就重新报一次。 */
+let viewHostObserver: ResizeObserver | null = null
 
 /** 关掉一个标签；关掉当前标签时切到邻居（没有邻居就留一个空白标签）。 */
 function closeTab(tabId: string): void {
   const idx = tabs.value.findIndex((t) => t.id === tabId)
   if (idx === -1) return
   detachTabWebview(tabId)
+  const av = androidViews.get(tabId)
+  if (av) {
+    av.close()
+    androidViews.delete(tabId)
+  }
   tabs.value.splice(idx, 1)
   if (tabs.value.length === 0) {
     newTab()
@@ -285,6 +394,17 @@ function selectTab(tabId: string): void {
   activeTabId.value = tabId
   const tab = tabs.value.find((t) => t.id === tabId)
   address.value = tab?.url || ''
+  if (nativeBrowser) {
+    const av = ensureAndroidView(tabId)
+    registerWebview(av as unknown as WebviewElement)
+    const st = av.readState()
+    canGoBack.value = st?.canGoBack === true
+    canGoForward.value = st?.canGoForward === true
+    // 空白标签没有网页可看：把原生视图藏掉，让前端的空状态露出来。
+    if (tab && tabHasPage(tab)) reportViewRect()
+    else hideAndroidBrowser()
+    return
+  }
   const view = webviews.get(tabId) ?? null
   registerWebview(view)
   canGoBack.value = !!view?.canGoBack?.()
@@ -387,6 +507,9 @@ function navigateFromAddress(): void {
       appLog.w(TAG, 'loadURL failed', err)
     })
   }
+  // 安卓上原生视图在「这个标签有网页了」之前是藏着的：地址栏一按回车就得
+  // 把它摆出来，否则页面加载了但用户看不到。
+  if (nativeBrowser) reportViewRect()
 }
 
 function goBack(): void {
@@ -407,13 +530,21 @@ async function togglePaused(): Promise<void> {
 
 let uninstallListeners: (() => void) | null = null
 
+let uninstallAndroidResultHook: (() => void) | null = null
+
 onMounted(() => {
+  if (nativeBrowser) uninstallAndroidResultHook = installAndroidBrowserResultHook()
   // 至少一个标签：页面一打开就有一块能用的网页。
   newTab()
   uninstallListeners = installBrowserListeners(onEvent)
   void refreshState()
   void claimBrowser()
   openParkedUrl()
+  // 网页区一动（转屏、软键盘弹出、侧栏折叠）就重新量一次位置给原生。
+  if (nativeBrowser && typeof ResizeObserver !== 'undefined' && viewHostRef.value) {
+    viewHostObserver = new ResizeObserver(() => reportViewRect())
+    viewHostObserver.observe(viewHostRef.value)
+  }
 })
 
 /**
@@ -450,6 +581,7 @@ function openParkedUrl(): void {
   if (typeof view?.loadURL === 'function') {
     view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'open parked url failed', err))
   }
+  if (nativeBrowser) reportViewRect()
 }
 
 onBeforeUnmount(() => {
@@ -459,6 +591,15 @@ onBeforeUnmount(() => {
   }
   tabListeners.clear()
   webviews.clear()
+  if (viewHostObserver) {
+    viewHostObserver.disconnect()
+    viewHostObserver = null
+  }
+  for (const view of androidViews.values()) view.close()
+  androidViews.clear()
+  if (nativeBrowser) hideAndroidBrowser()
+  uninstallAndroidResultHook?.()
+  uninstallAndroidResultHook = null
   uninstallListeners?.()
   uninstallListeners = null
   registerWebview(null)
@@ -470,6 +611,12 @@ watch(
   () => props.active,
   (isActive) => {
     if (isActive) registerWebview(activeWebview())
+    // 安卓上切走页签要把原生网页视图藏掉——它盖在所有界面上面，不藏的话
+    // 用户切到别的页签还看得见它。
+    if (nativeBrowser) {
+      if (isActive) reportViewRect()
+      else hideAndroidBrowser()
+    }
   },
 )
 
@@ -719,6 +866,14 @@ watch(pendingBrowserUrl, (req) => {
   min-height: 0;
   position: relative;
   display: flex;
+}
+
+/* 安卓上这块只用来量位置（原生网页视图盖在它上面），自己什么都不画。 */
+.browser-native-slot {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  background: var(--panel-page-bg);
 }
 
 .browser-view {

@@ -1,6 +1,6 @@
 # 内嵌浏览器（客户端页签 + AI 通过 MCP 驱动）
 
-桌面客户端左栏的「浏览器」页签：网页在客户端里渲染（Electron 的 `<webview>`），AI 通过内置 MCP 的 `browser_*` 工具驱动它，用户能在页签里看着每一步。**浏览器只在客户端跑，服务端只做中转**——认领、转发、把结果交回去。完整设计见 [`docs/plans/2026-12-17-client-browser-design.md`](../../plans/2026-12-17-client-browser-design.md)。
+客户端左栏的「浏览器」页签：网页在客户端里渲染（桌面端是 Electron 的 `<webview>`，安卓端是原生盖上去的一块 WebView），AI 通过内置 MCP 的 `browser_*` 工具驱动它，用户能在页签里看着每一步。**浏览器只在客户端跑，服务端只做中转**——认领、转发、把结果交回去。完整设计见 [`docs/plans/2026-12-17-client-browser-design.md`](../../plans/2026-12-17-client-browser-design.md)。
 
 ## 流程图
 
@@ -48,7 +48,8 @@ flowchart TD
 
 ### 功能清单
 
-- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏 / 暂停），下面是网页区（每个标签一个 `<webview>`）。AI 状态只在真的在操作（或用户按了暂停）时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。`<webview>` 是 Electron 提供的页面元素，要主窗口打开 `webviewTag` 开关才能用，所以页签**只在桌面客户端出现**（`available()` 判 `isDesktopApp()`）。
+- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏 / 暂停），下面是网页区。AI 状态只在真的在操作（或用户按了暂停）时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。
+- **两个客户端，同一份页签界面，两套「网页」**：桌面端用 Electron 的 `<webview>` 元素（要主窗口打开 `webviewTag` 开关）；安卓端用原生盖在页签上的一块 WebView——安卓的 WebView 里放不了另一个 WebView，位置由前端量好网页区再报给原生（`browserShow(tabId, {x,y,w,h,dpr})`）。页签界面（标签条、工具条、空状态）两边是同一份代码，`useBrowserPanel` 也只认同一组方法（`web/src/utils/androidBrowserBridge.ts` 把原生桥包成 `<webview>` 的形状）。纯浏览器里页签消失（`available()` 判桌面壳或安卓壳）。
 - **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
 - **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。
@@ -64,6 +65,7 @@ flowchart TD
 - **没有主人不排队等**：认领还在但设备离线，按「没有客户端」处理——与确认通道「人不在线就直接拒绝」同一条规则。
 - **超时文案必须写「可能已经执行了」**：一次点击超时多半是页面没停下来而不是没点出去；写成「超时，没执行」会让模型放心重试，同一处被点两遍。
 - **失败一律 409 而不是 403**：403 会被模型读成「我没权限」于是不再尝试，用户也看不到该做的那一步（去开页签）。
+- **安卓端的网页是原生的**：安卓的 WebView 没有「独立存储分区」API（桌面端靠它把浏览器和主界面隔开），所以安卓上浏览器页签与主界面共用 Cookie/存储；原生网页视图永远盖在主界面之上，所以切走页签 / 标签还是空白时必须把它藏起来（`hideAndroidBrowser`），否则一块网页会浮在别的界面上。返回键先退网页（原生 `onBackPressed` 处理），网页没有历史可退时走统一返回状态机。
 - **`<webview>` 开关的连带风险**：开关一开，页面里任何脚本都能造 `<webview>`——托管应用页面与主界面同页执行，写几行代码就能拿到它。主进程拦不住（`will-attach-webview` 分不出是谁创建的）。兜底是**强制改写每个 webview 的 webPreferences**（关 node、开隔离与沙箱、剥 preload）+ **按分区装规则**（权限全拒、只允许 http/https、下载拦截），不是堵住。见 `desktop/src/main/browser.ts`。
 - **`about:blank` 必须放行**：新标签的 `<webview>` 创建时 src 就是 `about:blank`。白名单只认 http/https 会把这次挂载直接拒掉（`will-attach-webview` 里 `preventDefault()`），容器没挂上之后 `loadURL` 一律抛错——「地址栏回车没反应」「新标签永远是空白」都是这个原因。`isAllowedBrowserSrc` 在 http/https 之外放行 `about:blank`（它是个本地空文档，不取网络也不读文件），其余 `about:` 仍然拒。
 - **`target="_blank"` 开新标签而不是丢给系统浏览器**：主进程的 `setWindowOpenHandler` 一律 `deny` 弹窗，但把网址经 `clawbench-open-browser-tab`（带 `newTab: true`）转回渲染层，由面板新开一个标签。`<webview>` 必须带 `allowpopups`——不开时新窗口请求连主进程都到不了（实测 `setWindowOpenHandler` 根本不触发）。它不代表会弹窗：处理器永远 deny。
