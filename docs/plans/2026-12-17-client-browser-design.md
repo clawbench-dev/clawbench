@@ -1,7 +1,7 @@
 # 客户端内嵌浏览器 + AI 通过 MCP 操作它
 
 日期：2026-12-17
-状态：一期已实现（见 docs/spec/features/client-browser.md）
+状态：一期、二期已实现（见 docs/spec/features/client-browser.md）
 关联：`desktop/src/main/window.ts`（`openSandboxWindow`）、`desktop/src/main/index.ts`（权限处理器）、`internal/mcpserver/`（内置 MCP 服务）、`internal/confirm/`、`internal/secretrequest/`（「WS 推卡 → HTTP 回答」通道先例）、`internal/ws/manager.go`、`web/src/plugins/`、`web/src/components/dock/HostAppFrame.vue`（应用页面同页渲染）、`docs/plugin-dev/`、`docs/spec/client/desktop-client.md`、`docs/spec/features/mcp.md`
 
 ## 一句话
@@ -197,7 +197,7 @@ elements:
 
 **一期（最小闭环）**：`webviewTag` 开关 + 分区规则 + 页签工具条与 `<webview>` + 上面 8 个工具 + 认领 / 执行 / 结果中转 + 配置开关 + 文档。目标场景：本机或内网网页，AI 打开、读、点、填、截图。
 
-**二期**：把「端口映射 → 沙箱打开」接到这个页签（裸窗口退役）、操作可视化（点之前闪一下目标框）、多标签、上传 / 下载、控制台错误与网络失败回传给模型。
+**二期（已实现）**：把「端口映射 → 沙箱打开」接到这个页签（裸窗口退役）、操作可视化（点之前闪一下目标框）、多标签、控制台错误回传（`page_errors`）。**上传 / 下载没做**（下载在分区上被拦了，上传要另开一条能力，属于未做的部分）。
 
 **三期（可选）**：安卓端（WebView 复用同一套协议：`evaluateJavascript` + 视图截图）；鸿蒙同理。
 

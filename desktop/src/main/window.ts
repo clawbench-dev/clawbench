@@ -760,12 +760,3 @@ export function showLoginPage(): void {
     mainWindow.loadFile(loginPagePath())
   }
 }
-
-export function openSandboxWindow(port: number, protocol: string, _host: string, path: string): void {
-  const win = new BrowserWindow({
-    width: 1000, height: 720,
-    webPreferences: { partition: `sandbox-${port}`, contextIsolation: true },
-  })
-  registerContextMenu(win.webContents)
-  win.loadURL(`${protocol}://localhost:${port}${path || '/'}`)
-}

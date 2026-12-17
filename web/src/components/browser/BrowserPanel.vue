@@ -27,6 +27,17 @@
       <button class="header-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
         <RotateCw :size="14" />
       </button>
+      <!-- 「+」放在工具条上，不在标签条里：只有一个标签时标签条不显示，放那儿
+           就永远点不到第二个标签了。 -->
+      <button
+        class="header-btn"
+        :title="t('browser.newTab')"
+        :aria-label="t('browser.newTab')"
+        data-action="new-tab"
+        @click="newTab"
+      >
+        <Plus :size="14" />
+      </button>
     </ActionBar>
 
     <!-- 地址栏 + AI 状态灯 -->
@@ -65,14 +76,45 @@
       {{ lastError }}
     </div>
 
+    <!-- 多标签：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面状态）。
+         共用同一个存储分区，所以标签之间共享登录态——就是一个普通浏览器的行为。 -->
+    <div v-if="tabs.length > 1" class="browser-tabs" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        class="browser-tab"
+        :class="{ 'browser-tab--active': tab.id === activeTabId }"
+        :aria-selected="tab.id === activeTabId"
+        :title="tab.url || t('browser.newTab')"
+        :data-tab-id="tab.id"
+        @click="selectTab(tab.id)"
+      >
+        <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.newTab') }}</span>
+        <span
+          v-if="tabs.length > 1"
+          class="browser-tab-close"
+          role="button"
+          :aria-label="t('browser.closeTab')"
+          data-action="close-tab"
+          @click.stop="closeTab(tab.id)"
+        >×</span>
+      </button>
+    </div>
+
     <!-- 网页本身：Electron 的 <webview>，跟别的插件面板一样是页签里的一块内容 -->
     <div class="browser-view-host">
       <webview
-        ref="webviewEl"
+        v-for="tab in tabs"
+        :key="tab.id"
+        :ref="(el: unknown) => setWebviewRef(tab.id, el)"
+        v-show="tab.id === activeTabId"
         class="browser-view"
         :partition="BROWSER_PARTITION"
-        :src="currentSrc"
+        :src="tab.src"
         data-role="browser-webview"
+        :data-tab-id="tab.id"
       ></webview>
     </div>
   </div>
@@ -81,7 +123,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Globe, Loader2, Pause, Play, RotateCw } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, Globe, Loader2, Pause, Play, Plus, RotateCw } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import {
@@ -95,6 +137,7 @@ import {
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
+import { browserOpenSignal, takeBrowserUrl } from '@/composables/useBrowserOpen'
 import { appLog } from '@/utils/appLog'
 
 /**
@@ -112,13 +155,126 @@ const { t } = useI18n()
 const { paused, busy, lastError } = useBrowserPanel()
 const { onEvent } = useGlobalEvents()
 
-const webviewEl = ref<WebviewElement | null>(null)
 const address = ref('')
-const currentSrc = ref('about:blank')
 const canGoBack = ref(false)
 const canGoForward = ref(false)
 
 const TAG = 'BrowserPanel'
+
+/**
+ * 多标签：每个标签一个 <webview>，共用同一个存储分区。
+ *
+ * 标签的 `src` 只写一次（创建时），之后由用户或 AI 导航改写——不给它绑
+ * 一个会随每次输入变化的值，否则地址栏里敲一个字就会触发一次导航。
+ */
+interface BrowserTab {
+  id: string
+  src: string
+  url: string
+  title: string
+}
+
+const MAX_TABS = 8
+const tabs = ref<BrowserTab[]>([])
+const activeTabId = ref('')
+/** tab id → <webview> 元素。多标签时每个标签一个，按 id 取。 */
+const webviews = new Map<string, WebviewElement>()
+
+let tabSeq = 0
+function nextTabId(): string {
+  tabSeq += 1
+  return `tab-${tabSeq}`
+}
+
+function activeTab(): BrowserTab | undefined {
+  return tabs.value.find((t) => t.id === activeTabId.value)
+}
+
+/** 当前标签的 <webview>：AI 的命令与工具条按钮都作用在它上面。 */
+function activeWebview(): WebviewElement | null {
+  return webviews.get(activeTabId.value) ?? null
+}
+
+/** `<webview>` 的 ref 回调：按标签 id 记下来，并绑定它的事件。 */
+function setWebviewRef(tabId: string, el: unknown): void {
+  const view = (el as WebviewElement | null) ?? null
+  if (!view) {
+    webviews.delete(tabId)
+    return
+  }
+  if (webviews.get(tabId) === view) return
+  webviews.set(tabId, view)
+  bindTabWebview(tabId, view)
+  if (tabId === activeTabId.value) registerWebview(view)
+}
+
+/** 新建一个空白标签并切过去。 */
+function newTab(): void {
+  if (tabs.value.length >= MAX_TABS) {
+    appLog.w(TAG, `tab limit reached (${MAX_TABS}), ignoring newTab`)
+    return
+  }
+  const tab: BrowserTab = { id: nextTabId(), src: 'about:blank', url: '', title: '' }
+  tabs.value.push(tab)
+  selectTab(tab.id)
+}
+
+/** 关掉一个标签；关掉当前标签时切到邻居（没有邻居就留一个空白标签）。 */
+function closeTab(tabId: string): void {
+  const idx = tabs.value.findIndex((t) => t.id === tabId)
+  if (idx === -1) return
+  tabs.value.splice(idx, 1)
+  webviews.delete(tabId)
+  if (tabs.value.length === 0) {
+    newTab()
+    return
+  }
+  if (tabId === activeTabId.value) {
+    const next = tabs.value[Math.min(idx, tabs.value.length - 1)]
+    selectTab(next.id)
+  }
+}
+
+/** 切到一个标签：地址栏与工具条状态跟着它走，AI 的命令也作用在它上面。 */
+function selectTab(tabId: string): void {
+  activeTabId.value = tabId
+  const tab = tabs.value.find((t) => t.id === tabId)
+  address.value = tab?.url || tab?.src || ''
+  const view = webviews.get(tabId) ?? null
+  registerWebview(view)
+  canGoBack.value = !!view?.canGoBack?.()
+  canGoForward.value = !!view?.canGoForward?.()
+}
+
+/** 给一个标签的 <webview> 绑导航事件（地址栏 / 前进后退 / 标题）。 */
+function bindTabWebview(tabId: string, el: WebviewElement): void {
+  const update = (url?: string) => {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const resolved = url || el.getURL?.() || ''
+    if (resolved && resolved !== 'about:blank') tab.url = resolved
+    tab.title = el.getTitle?.() || tab.title
+    if (tabId === activeTabId.value) {
+      if (resolved && resolved !== 'about:blank') address.value = resolved
+      canGoBack.value = !!el.canGoBack?.()
+      canGoForward.value = !!el.canGoForward?.()
+    }
+  }
+  const onNavigate = (ev: Event) => update((ev as unknown as { url?: string }).url)
+  const onTitle = () => update()
+  const events: Array<[string, (ev: Event) => void]> = [
+    ['did-navigate', onNavigate],
+    ['did-navigate-in-page', onNavigate],
+    ['page-title-updated', onTitle],
+  ]
+  for (const [type, fn] of events) {
+    el.addEventListener(type, fn)
+    tabListeners.set(`${tabId}:${type}`, fn)
+  }
+}
+
+/** tabId:event → listener，卸载时按这个表逐个摘掉。 */
+const tabListeners = new Map<string, (ev: Event) => void>()
 
 /** 状态灯上的一句话：正在操作 / 已暂停 / 待命。 */
 const aiStateLabel = computed(() => {
@@ -133,20 +289,22 @@ function navigateFromAddress(): void {
   const raw = address.value.trim()
   if (!raw) return
   const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
-  currentSrc.value = url
-  void webviewEl.value?.loadURL(url)
+  const tab = activeTab()
+  if (tab) tab.src = url
+  const view = activeWebview()
+  if (view && typeof view.loadURL === 'function') void view.loadURL(url)
 }
 
 function goBack(): void {
-  webviewEl.value?.goBack()
+  activeWebview()?.goBack()
 }
 
 function goForward(): void {
-  webviewEl.value?.goForward()
+  activeWebview()?.goForward()
 }
 
 function reload(): void {
-  webviewEl.value?.reload()
+  activeWebview()?.reload()
 }
 
 async function togglePaused(): Promise<void> {
@@ -154,59 +312,74 @@ async function togglePaused(): Promise<void> {
 }
 
 let uninstallListeners: (() => void) | null = null
-let webviewListeners: Array<{ type: string; fn: (ev: Event) => void }> = []
 
 onMounted(() => {
-  registerWebview(webviewEl.value)
+  // 至少一个标签：页面一打开就有一块能用的网页。
+  newTab()
   uninstallListeners = installBrowserListeners(onEvent)
   void refreshState()
   void claimBrowser()
-  bindWebview()
+  openParkedUrl()
 })
 
+/**
+ * 取走端口映射停放的网址（「沙箱打开」）。
+ *
+ * 面板是按需加载的，所以那条请求可能在本组件挂载之前就到了——深链处理器
+ * 把它停了起来（useBrowserOpen），这里取走并导航。
+ */
+function openParkedUrl(): void {
+  const url = takeBrowserUrl()
+  if (!url) return
+  const tab = activeTab()
+  if (tab) {
+    // 当前标签还是空白（刚打开页签时那个）：直接用它，不再多开一个。
+    tab.src = url
+    tab.url = url
+    address.value = url
+  } else {
+    newTab()
+    const created = activeTab()
+    if (created) {
+      created.src = url
+      created.url = url
+      address.value = url
+    }
+  }
+  // `loadURL` only exists on a real Electron <webview>; in a plain browser
+  // (and in tests) the element is an unknown tag with no such method. Setting
+  // `src` above is what actually navigates in that case.
+  const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
+  if (typeof view?.loadURL === 'function') void view.loadURL(url)
+}
+
 onBeforeUnmount(() => {
-  for (const { type, fn } of webviewListeners) webviewEl.value?.removeEventListener(type, fn)
-  webviewListeners = []
+  for (const [key, fn] of tabListeners) {
+    const [tabId, type] = key.split(':')
+    webviews.get(tabId)?.removeEventListener(type, fn)
+  }
+  tabListeners.clear()
+  webviews.clear()
   uninstallListeners?.()
   uninstallListeners = null
   registerWebview(null)
   void releaseBrowser()
 })
 
-/** `<webview>` 的导航事件 → 地址栏与前进后退按钮的状态。 */
-function bindWebview(): void {
-  const el = webviewEl.value
-  if (!el) return
-  const onNavigate = (ev: Event) => {
-    const url = (ev as unknown as { url?: string }).url || el.getURL?.() || ''
-    if (url && url !== 'about:blank') address.value = url
-    canGoBack.value = !!el.canGoBack?.()
-    canGoForward.value = !!el.canGoForward?.()
-  }
-  const onTitle = () => {
-    appLog.d(TAG, `title: ${el.getTitle?.() || ''}`)
-  }
-  const events: Array<[string, (ev: Event) => void]> = [
-    ['did-navigate', onNavigate],
-    ['did-navigate-in-page', onNavigate],
-    ['page-title-updated', onTitle],
-  ]
-  for (const [type, fn] of events) {
-    el.addEventListener(type, fn)
-    webviewListeners.push({ type, fn })
-  }
-}
-
 // 页签从别的 tab 切回来时重新绑定一次（<webview> 可能刚挂载）。
 watch(
   () => props.active,
   (isActive) => {
-    if (isActive && webviewEl.value) {
-      registerWebview(webviewEl.value)
-      if (!webviewListeners.length) bindWebview()
-    }
+    if (isActive) registerWebview(activeWebview())
   },
 )
+
+// 端口映射的「沙箱打开」：面板可能早就挂载着（切页签只是 v-show），所以
+// 除了挂载时取一次，还要 watch 停放的网址——值一变就去导航。
+const { pending: pendingBrowserUrl } = browserOpenSignal()
+watch(pendingBrowserUrl, (url) => {
+  if (url) openParkedUrl()
+})
 </script>
 
 <style scoped>
@@ -295,6 +468,81 @@ watch(
   color: var(--danger-color, #dc2626);
   background: var(--bg-tertiary, #fef2f2);
   border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+
+.browser-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 4px 8px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+
+.browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 180px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary, #6b7280);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+
+.browser-tab--active {
+  color: var(--text-primary, #111);
+  background: var(--bg-secondary, #fff);
+  border-color: var(--border-color, #e5e7eb);
+}
+
+.browser-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-secondary, #6b7280);
+}
+
+.browser-tab-close:hover {
+  background: var(--bg-tertiary, #f3f4f6);
+  color: var(--text-primary, #111);
+}
+
+.browser-tab-add {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #6b7280);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-tab-add:hover {
+  background: var(--bg-tertiary, #f3f4f6);
+  color: var(--text-primary, #111);
 }
 
 .browser-view-host {

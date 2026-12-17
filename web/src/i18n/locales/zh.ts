@@ -3366,6 +3366,8 @@ export default {
     aiIdle: 'AI 待命',
     aiWorking: 'AI 正在操作',
     aiPaused: 'AI 已暂停',
+    newTab: '新建标签',
+    closeTab: '关闭标签',
   },
   pwa: {
     installDescription: '添加到主屏幕，享受更好的体验',

@@ -65,3 +65,10 @@ flowchart TD
 - **`<webview>` 开关的连带风险**：开关一开，页面里任何脚本都能造 `<webview>`——托管应用页面与主界面同页执行，写几行代码就能拿到它。主进程拦不住（`will-attach-webview` 分不出是谁创建的）。兜底是**强制改写每个 webview 的 webPreferences**（关 node、开隔离与沙箱、剥 preload）+ **按分区装规则**（权限全拒、只允许 http/https、下载拦截），不是堵住。见 `desktop/src/main/browser.ts`。
 - **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 Cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
 - **不需要新增桌面桥成员**：`<webview>` 的接口全在渲染层，主进程只改配置——不碰协议号那条发布守卫。
+
+### 二期（已实现）
+
+- **端口映射接进来**：端口映射面板的「沙箱打开」不再开一个裸窗口，而是让浏览器页签打开那个地址（`clawbench-open-browser-tab` 深链 → 面板导航）。深链先「停放」网址（`useBrowserOpen`），所以页签还没挂载也能用；面板已挂载时靠 watch 接住。桌面端原来那个 `openSandboxWindow` 已删。
+- **多标签**：每个标签一个 `<webview>`（`v-show` 保留，切标签不丢页面状态），共用同一个存储分区（标签之间共享登录态，就是一个普通浏览器的行为）。「+」在工具条上而不是标签条里——只有一个标签时标签条不显示，放那儿就永远点不到第二个标签。上限 8 个标签，关掉最后一个会留一个空白标签。
+- **操作可见**：`browser_click` / `browser_type` 在动作前先在目标元素上闪一个高亮框（`highlightScript`，`position: fixed` 的空心框，1.2 秒后自己摘掉，**不改元素自身样式**——改 outline 会被站点样式覆盖，动画结束后还会残留）。
+- **页面错误回传**：页面里装一个错误收集器（`error` + `unhandledrejection`，只留最近 10 条、每条 300 字），每次取快照时顺手读走并附在快照末尾（`page_errors:`）。没有它，页面报错时快照与上一张一模一样，模型只会反复重试同一个动作。收集器用 `window.__clawbenchErrors` 做幂等标记，只装一次。

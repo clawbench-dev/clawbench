@@ -217,8 +217,7 @@ export function scrollScript(direction: string, ref: string): string {
   })()`
 }
 
-/** Format a snapshot as the text the model reads. */
-export function formatSnapshot(snap: {
+/** Format a snapshot as the text the model reads. */export function formatSnapshot(snap: {
   url: string
   title: string
   text: string
@@ -237,4 +236,90 @@ export function formatSnapshot(snap: {
     }
   }
   return lines.join('\n')
+}
+
+/**
+ * 在目标元素上闪一下高亮框：让用户看见「AI 刚才是点了这里」。
+ *
+ * 只画一个绝对定位的空心框、1.2 秒后自己摘掉——不改元素自身的样式（改
+ * outline 会在动画结束后残留，或者被站点自己的样式覆盖掉）。位置用
+ * `position: fixed` 跟着视口，页面滚动时框会跟着错位，但 1.2 秒内无妨。
+ *
+ * 顺带把「命中框」的坐标返回给调用方，测试与将来的录制都用得上。
+ */
+export function highlightScript(ref: string): string {
+  return `(() => {
+    const el = document.querySelector('[${REF_ATTR}="' + ${JSON.stringify(ref)} + '"]')
+    if (!el) return { ok: false }
+    const rect = el.getBoundingClientRect()
+    const box = document.createElement('div')
+    box.setAttribute('data-clawbench-highlight', '')
+    box.style.cssText = [
+      'position: fixed',
+      'left: ' + rect.left + 'px',
+      'top: ' + rect.top + 'px',
+      'width: ' + rect.width + 'px',
+      'height: ' + rect.height + 'px',
+      'border: 2px solid #3b82f6',
+      'border-radius: 4px',
+      'background: rgba(59, 130, 246, 0.12)',
+      'pointer-events: none',
+      'z-index: 2147483647',
+      'transition: opacity 0.3s ease',
+    ].join(';')
+    document.documentElement.appendChild(box)
+    setTimeout(() => {
+      box.style.opacity = '0'
+      setTimeout(() => box.remove(), 350)
+    }, 900)
+    return { ok: true }
+  })()`
+}
+
+/**
+ * 装一个页面内的错误收集器：把 `error` / `unhandledrejection` 记进一个数组，
+ * 后面的动作顺手把它读回来。
+ *
+ * 为什么要它：页面报错时页面上往往**什么都没变**，模型看到快照跟上一张
+ * 一模一样，只会反复重试同一个动作。把最近几条错误贴进快照，它才有线索
+ * 换个做法。收集器只装一次（用 `__clawbenchErrors` 做幂等标记），并且
+ * 只留最近 10 条、每条 300 字。
+ */
+export function installErrorCollectorScript(): string {
+  return `(() => {
+    if (window.__clawbenchErrors) return { ok: true, already: true }
+    const list = []
+    window.__clawbenchErrors = list
+    const push = (msg) => {
+      try {
+        list.push(String(msg).slice(0, 300))
+        if (list.length > 10) list.shift()
+      } catch (e) { /* 收集器自己不能抛 */ }
+    }
+    window.addEventListener('error', (e) => {
+      push((e.message || 'error') + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''))
+    })
+    window.addEventListener('unhandledrejection', (e) => {
+      const r = e.reason
+      push('unhandledrejection: ' + (r && r.message ? r.message : r))
+    })
+    return { ok: true }
+  })()`
+}
+
+/** 读走页面里收集到的错误（读完清空，避免同一批错误反复出现在每张快照里）。 */
+export function drainErrorsScript(): string {
+  return `(() => {
+    const list = window.__clawbenchErrors
+    if (!Array.isArray(list) || list.length === 0) return { errors: [] }
+    const out = list.slice()
+    list.length = 0
+    return { errors: out }
+  })()`
+}
+
+/** 把收集到的错误拼进快照文本（附在末尾，不影响快照本身的形状）。 */
+export function appendErrorsToSnapshot(snapshotText: string, errors: string[]): string {
+  if (!errors.length) return snapshotText
+  return `${snapshotText}\npage_errors:\n${errors.map((e) => `  - ${e}`).join('\n')}`
 }

@@ -3356,6 +3356,8 @@ export default {
     aiIdle: 'AI idle',
     aiWorking: 'AI is working',
     aiPaused: 'AI paused',
+    newTab: 'New tab',
+    closeTab: 'Close tab',
   },
   pwa: {
     installDescription: 'Add to home screen for a better experience',

@@ -74,6 +74,10 @@ export const NAV_CHANNELS = [
   'clawbench-open-usage-meter',
   'clawbench-open-meeting',
   'clawbench-open-mail',
+  // Open a URL in the left dock's 「浏览器」 tab. The desktop shell has no
+  // separate sandbox window any more: a forwarded port opens here, where the
+  // user can watch it and the AI can drive it.
+  'clawbench-open-browser-tab',
 ] as const
 
 export type NavChannel = (typeof NAV_CHANNELS)[number]

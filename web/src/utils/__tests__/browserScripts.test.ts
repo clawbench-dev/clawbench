@@ -3,9 +3,13 @@ import {
   REF_ATTR,
   SNAPSHOT_MAX_ELEMENTS,
   SNAPSHOT_MAX_TEXT,
+  appendErrorsToSnapshot,
   buildSnapshotScript,
   clickScript,
+  drainErrorsScript,
   formatSnapshot,
+  highlightScript,
+  installErrorCollectorScript,
   pressScript,
   scrollScript,
   typeScript,
@@ -129,5 +133,55 @@ describe('formatSnapshot', () => {
   it('omits the element list when the page has none', () => {
     const out = formatSnapshot({ url: 'https://x.test', title: '', text: 'hi', elements: [] })
     expect(out).not.toContain('elements:')
+  })
+})
+
+
+describe('highlight script', () => {
+  it('draws a pointer-events-free box that removes itself', () => {
+    const src = highlightScript('r3')
+    expect(src).toContain('r3')
+    // A highlight that eats clicks would break the very click it advertises.
+    expect(src).toContain('pointer-events: none')
+    expect(src).toContain('remove()')
+    // It must not touch the element's own style: the page's stylesheet would
+    // fight it and the leftover outline would stay after the animation.
+    expect(src).not.toContain('el.style')
+  })
+
+  it('uses a fixed overlay rather than mutating the element', () => {
+    expect(highlightScript('r1')).toContain('position: fixed')
+  })
+})
+
+describe('error collector', () => {
+  it('is idempotent through a window flag', () => {
+    const src = installErrorCollectorScript()
+    expect(src).toContain('__clawbenchErrors')
+    expect(src).toContain('already: true')
+  })
+
+  it('listens to both error and unhandledrejection', () => {
+    const src = installErrorCollectorScript()
+    expect(src).toContain("addEventListener('error'")
+    expect(src).toContain("addEventListener('unhandledrejection'")
+  })
+
+  it('caps how many it keeps', () => {
+    expect(installErrorCollectorScript()).toContain('list.length > 10')
+  })
+
+  it('drains the list so the same errors do not repeat in every snapshot', () => {
+    const src = drainErrorsScript()
+    expect(src).toContain('list.length = 0')
+    expect(src).toContain('errors')
+  })
+
+  it('appends errors to the snapshot text and leaves it alone when empty', () => {
+    expect(appendErrorsToSnapshot('url: x', [])).toBe('url: x')
+    const withErr = appendErrorsToSnapshot('url: x', ['TypeError: boom'])
+    expect(withErr).toContain('url: x')
+    expect(withErr).toContain('page_errors:')
+    expect(withErr).toContain('TypeError: boom')
   })
 })

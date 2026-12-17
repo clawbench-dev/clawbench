@@ -2,9 +2,13 @@ import { ref } from 'vue'
 import { apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import {
+  appendErrorsToSnapshot,
   buildSnapshotScript,
   clickScript,
+  drainErrorsScript,
   formatSnapshot,
+  highlightScript,
+  installErrorCollectorScript,
   pressScript,
   scrollScript,
   typeScript,
@@ -160,11 +164,31 @@ function settle(webview: WebviewElement): Promise<void> {
   })
 }
 
-/** 取一次快照（执行注入脚本）。 */
+/**
+ * 确保页面里装了错误收集器（幂等：页面自己用 `__clawbenchErrors` 做标记）。
+ *
+ * 每次动作前调一次：页面刚加载完时收集器还没装，装晚了会漏掉加载期的报错。
+ */
+async function ensureErrorCollector(webview: WebviewElement): Promise<void> {
+  try {
+    await webview.executeJavaScript(installErrorCollectorScript())
+  } catch {
+    // 收集器装不上（页面还没就绪）不影响主流程：下一张快照里少一段错误而已。
+  }
+}
+
+/** 取一次快照（执行注入脚本），顺带把页面报的错误附在末尾。 */
 async function snapshot(webview: WebviewElement): Promise<string> {
   const raw = await webview.executeJavaScript(buildSnapshotScript(200, 2000))
   const snap = raw as Parameters<typeof formatSnapshot>[0]
-  return formatSnapshot(snap)
+  let text = formatSnapshot(snap)
+  try {
+    const drained = await webview.executeJavaScript(drainErrorsScript()) as { errors?: string[] }
+    text = appendErrorsToSnapshot(text, drained?.errors ?? [])
+  } catch {
+    // 读不到错误列表不影响快照本身。
+  }
+  return text
 }
 
 /** 执行一条命令，返回给服务端的 `{ ok, text, error, image }`。 */
@@ -183,14 +207,17 @@ async function runCommand(
         }
         await webview.loadURL(url)
         await settle(webview)
+        await ensureErrorCollector(webview)
         return { ok: true, text: await snapshot(webview), error: '' }
       }
       case 'back': {
         webview.goBack()
         await settle(webview)
+        await ensureErrorCollector(webview)
         return { ok: true, text: await snapshot(webview), error: '' }
       }
       case 'snapshot': {
+        await ensureErrorCollector(webview)
         return { ok: true, text: await snapshot(webview), error: '' }
       }
       case 'screenshot': {
@@ -200,15 +227,29 @@ async function runCommand(
         return { ok: true, text: '', error: '', image: base64 }
       }
       case 'click': {
-        const raw = await webview.executeJavaScript(clickScript(String(cmd.args?.ref ?? '')))
+        const ref = String(cmd.args?.ref ?? '')
+        // 先闪一下高亮框再点：用户看得见 AI 点的是哪个元素。
+        // 高亮失败不影响点击（那只是给眼睛看的）。
+        try {
+          await webview.executeJavaScript(highlightScript(ref))
+        } catch {
+          // 忽略
+        }
+        const raw = await webview.executeJavaScript(clickScript(ref))
         const res = raw as { ok?: boolean; error?: string }
         if (res?.ok === false) return { ok: false, text: '', error: res.error || '点击失败' }
         await settle(webview)
         return { ok: true, text: await snapshot(webview), error: '' }
       }
       case 'type': {
+        const ref = String(cmd.args?.ref ?? '')
+        try {
+          await webview.executeJavaScript(highlightScript(ref))
+        } catch {
+          // 忽略
+        }
         const raw = await webview.executeJavaScript(
-          typeScript(String(cmd.args?.ref ?? ''), String(cmd.args?.text ?? ''), cmd.args?.submit === true),
+          typeScript(ref, String(cmd.args?.text ?? ''), cmd.args?.submit === true),
         )
         const res = raw as { ok?: boolean; error?: string }
         if (res?.ok === false) return { ok: false, text: '', error: res.error || '填写失败' }
