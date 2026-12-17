@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -137,7 +138,13 @@ func TestGenerate_SortsChapters(t *testing.T) {
 
 // 写不出文件（权限不足）时必须报错，而不是当成生成成功。
 // 用 chmod 0500 把父目录锁成只读：非 root 下必然失败。
+//
+// 只在 POSIX 上跑：Windows 上 chmod 只改只读位，目录权限挡不住写文件，
+// 这三条会全部「不报错」而假失败。
 func TestGenerate_WriteFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 的 chmod 不阻止写目录（只改只读位）")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root 不受目录权限限制")
 	}
