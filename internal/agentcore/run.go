@@ -509,6 +509,15 @@ type runner struct {
 	// PriorContextTokens), scaled by any rewrite this run performed. It is a
 	// FLOOR for the turn-start gate only: see contextTokens.
 	prior int
+	// overflowRecoveryAttempted records that the provider already refused this
+	// run's prompt as too long and the conversation was folded once to recover.
+	// One attempt only: a second refusal means folding cannot help, and
+	// retrying would spend another summarizer call to fail the same way.
+	overflowRecoveryAttempted bool
+	// overflowFold marks the single compaction pass that runs while recovering
+	// from an overflow refusal: the window number is not trustworthy then, so
+	// the budget comes from the conversation itself (see compactionBudget).
+	overflowFold bool
 	// system is the prompt built for this run, kept so the terminal event can
 	// report how much of the window the conversation occupies. Compaction uses
 	// the same string, so the number the UI shows is the number that triggers
@@ -674,6 +683,15 @@ func (r *runner) run(ctx context.Context) {
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
+			// A refusal for an over-long prompt is recoverable: fold the
+			// conversation and try the same round again. Without this the turn
+			// dies on the spot — and auto-continue then re-sends the very same
+			// prompt, so the user sees the same error twice and nothing was
+			// gained (observed: a session whose every turn ended this way, with
+			// all five usage rows zero and no compaction ever attempted).
+			if r.recoverFromOverflow(runCtx, system, err) {
+				continue
+			}
 			r.endRoundWithError(runCtx, err)
 			return
 		}
@@ -735,6 +753,52 @@ func (r *runner) endRoundWithError(ctx context.Context, err error) {
 		return
 	}
 	r.fail(err)
+}
+
+// recoverFromOverflow tries to rescue a round the provider refused for being
+// too long. It reports whether the loop should run another round.
+//
+// It fires at most once per run. The reasoning is pi's, which shipped this
+// first: one retry is enough to tell "the conversation was too big and folding
+// it helped" from "folding cannot help" (a single enormous message, or a model
+// whose real window is smaller than the catalog claims), and a second attempt
+// would just spend another summarizer call to fail the same way.
+//
+// It does not need a known window: the provider's refusal IS the measurement.
+// That is the point — on a session where the local estimate reads 52% for a
+// prompt the provider counts at 1,049,015 tokens, the size gate never fires,
+// so this is the only path that can still recover.
+func (r *runner) recoverFromOverflow(ctx context.Context, system string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if r.overflowRecoveryAttempted {
+		slog.Warn("agentcore: prompt still too long after compacting once, giving up",
+			"err", err)
+		return false
+	}
+	if !llm.IsContextOverflow(err) {
+		return false
+	}
+	r.overflowRecoveryAttempted = true
+	slog.Warn("agentcore: prompt rejected as too long, compacting and retrying once",
+		"window", r.spec.ContextWindow,
+		"messages", len(r.messages),
+		"measured", r.measured,
+		"err", err)
+	// The window is NOT trustworthy on this path — the provider just refused a
+	// prompt our numbers said fits, so the "excess over the window" the normal
+	// budget computes is zero and compaction would fold nothing. Fold on a
+	// fixed share of the conversation instead (see compactionBudget).
+	r.overflowFold = true
+	folded := r.compactOnce(ctx, system)
+	r.overflowFold = false
+	if !folded {
+		slog.Warn("agentcore: nothing to fold after the overflow refusal",
+			"messages", len(r.messages))
+		return false
+	}
+	return true
 }
 
 // stopReason reports why the loop must stop before the next tool round, or ""
@@ -1493,6 +1557,19 @@ func (r *runner) compactForced(ctx context.Context, system string) {
 // window. Converting both numbers by the ratio between the scales keeps every
 // comparison inside one scale.
 func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
+	// Recovering from a provider's overflow refusal: the window number is not
+	// trustworthy (the refusal proves the prompt did not fit a window our
+	// catalog said was larger), so the normal "how far over the window are we"
+	// arithmetic yields zero and nothing would be folded. Keep a recent share
+	// of the conversation and fold the rest, with any gain counting as
+	// progress — the retry after it is the real test.
+	if r.overflowFold {
+		estimate := compaction.ConversationTokens(system, r.messages)
+		if estimate <= 0 {
+			return 0, 0
+		}
+		return estimate / 5, 1
+	}
 	window := r.spec.ContextWindow
 	if window <= 0 {
 		return 0, 0
