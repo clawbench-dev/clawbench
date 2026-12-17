@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"clawbench/internal/agentcore"
@@ -200,7 +199,7 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 			CompactedThroughHistory:   ev.CompactedThroughHistory,
 			CompactedThroughMessageID: ev.CompactedThroughMessageID,
 			SystemMessage: &ai.SystemMessageData{
-				Content: compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens),
+				Content: t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens),
 			},
 		})
 
@@ -358,13 +357,17 @@ func (t *translator) localize(id string, data ...map[string]any) string {
 // It names the scale (how many messages were folded away and how full the
 // context now is) because "it forgot" and "it summarized" look identical from
 // the outside, and only one of them is a problem.
-func compactionNotice(dropped, afterTokens, windowTokens int) string {
+//
+// Localized like every other notice this backend writes: the text is persisted
+// to the transcript in the active locale, so a hardcoded English line read as a
+// bug to a Chinese UI (and did — this was the only notice in the file that
+// skipped t.localize).
+func (t *translator) compactionNotice(dropped, afterTokens, windowTokens int) string {
 	if windowTokens <= 0 {
-		return fmt.Sprintf("Earlier messages were summarized to fit the context window (%d messages folded).", dropped)
+		return t.localize("BuiltinCompactedNoticeNoWindow", map[string]any{"Dropped": dropped})
 	}
 	pct := afterTokens * 100 / windowTokens
-	return fmt.Sprintf("Earlier messages were summarized to fit the context window "+
-		"(%d messages folded; context is now about %d%% full).", dropped, pct)
+	return t.localize("BuiltinCompactedNotice", map[string]any{"Dropped": dropped, "Pct": pct})
 }
 
 // errorText renders a terminal error for the transcript.

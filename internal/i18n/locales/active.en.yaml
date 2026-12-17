@@ -438,6 +438,13 @@ BuiltinMaxRoundsNotice: "This turn reached its limit of {{.Rounds}} model rounds
 BuiltinMaxToolCallsNotice: "This turn reached its limit of {{.ToolCalls}} tool calls, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinTruncatedNotice: "This reply hit the model's output limit, so it may be incomplete. Reply \"continue\" to have it carry on."
 BuiltinOutputLimitNotice: "This turn hit the model's output limit several times in a row, so its tool calls did not run. Try again with the work split into smaller steps — for example, one sub-agent at a time."
+# System row after the built-in agent compacts the context. Same class as the
+# budget notices above: written in the active locale and persisted. With a known
+# window it states how full the context now is — "it forgot" and "it
+# summarized" look identical from the outside, and only one of them is a
+# problem.
+BuiltinCompactedNotice: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded; context is now about {{.Pct}}% full)."
+BuiltinCompactedNoticeNoWindow: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded)."
 # Group-timeline system rows. These are WRITTEN (not rendered) in the active
 # locale: the text is persisted to chat_history and ALSO injected into every
 # member's context as "[系统] <text>" (group_inject.go), so it must be a

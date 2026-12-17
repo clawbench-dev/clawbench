@@ -265,6 +265,11 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"BuiltinMaxToolCallsNotice",
 		"BuiltinTruncatedNotice",
 		"BuiltinOutputLimitNotice",
+		// The compaction notice is the same class: written from the backend and
+		// persisted into the transcript. It shipped hardcoded in English, which
+		// read as a bug in a Chinese UI.
+		"BuiltinCompactedNotice",
+		"BuiltinCompactedNoticeNoWindow",
 		"GroupCruiseSatisfied",
 		"GroupMemberJoined",
 		"GroupMemberDisabled",

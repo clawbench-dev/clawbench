@@ -574,17 +574,36 @@ func TestForward_GivesUpOnAConsumerThatStopsReading(t *testing.T) {
 
 // TestCompactionNotice pins the two message shapes: with a window it names the
 // scale, without one it must not print a meaningless percentage.
+//
+// It also pins the localization: the notice is persisted into the transcript,
+// so a hardcoded English line showed up verbatim in a Chinese UI (that was a
+// reported bug — this was the one notice in the file that skipped t.localize).
 func TestCompactionNotice(t *testing.T) {
-	withWindow := compactionNotice(12, 40_000, 100_000)
+	en := &translator{locale: "en"}
+	withWindow := en.compactionNotice(12, 40_000, 100_000)
 	if !strings.Contains(withWindow, "12 messages folded") || !strings.Contains(withWindow, "40% full") {
 		t.Fatalf("got %q", withWindow)
 	}
-	withoutWindow := compactionNotice(12, 40_000, 0)
+	withoutWindow := en.compactionNotice(12, 40_000, 0)
 	if !strings.Contains(withoutWindow, "12 messages folded") {
 		t.Fatalf("got %q", withoutWindow)
 	}
 	if strings.Contains(withoutWindow, "%") {
 		t.Fatalf("an unknown window must not produce a percentage, got %q", withoutWindow)
+	}
+
+	// The Chinese locale must render Chinese, not the English sentence.
+	zh := &translator{locale: "zh"}
+	zhNotice := zh.compactionNotice(12, 40_000, 100_000)
+	if zhNotice == withWindow {
+		t.Fatalf("the notice must be localized, got the English text in a zh UI: %q", zhNotice)
+	}
+	if !strings.Contains(zhNotice, "12") || !strings.Contains(zhNotice, "40") {
+		t.Fatalf("the numbers must survive localization, got %q", zhNotice)
+	}
+	zhNoWindow := zh.compactionNotice(12, 40_000, 0)
+	if strings.Contains(zhNoWindow, "%") {
+		t.Fatalf("an unknown window must not produce a percentage, got %q", zhNoWindow)
 	}
 }
 

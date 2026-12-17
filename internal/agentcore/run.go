@@ -669,11 +669,19 @@ func (r *runner) run(ctx context.Context) {
 	// instead: it runs even when the size gate would say "it fits", because the
 	// gate is a threshold and a session can sit below it while the endpoint is
 	// already refusing the prompt.
+	//
+	// The forced path ENDS the turn. The command is the whole request — the
+	// user asked for a compaction, not for work — and running a model round
+	// afterwards made the agent read the literal text "/compact" as its task
+	// and start doing things (observed: a user sent /compact and got 800 tool
+	// calls in reply). ACP agents behave the same way: their /compact is a
+	// command, not a prompt.
 	if r.spec.ForceCompact {
 		r.compactForced(runCtx, system)
-	} else {
-		r.compactIfNeeded(runCtx, system)
+		r.finish(StopComplete, 0)
+		return
 	}
+	r.compactIfNeeded(runCtx, system)
 
 	for {
 		if !r.beginRound(runCtx, system) {

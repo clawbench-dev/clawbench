@@ -219,12 +219,16 @@ func TestRun_ForceCompactIsOffByDefault(t *testing.T) {
 	}
 }
 
-// TestRun_ForceCompactStillAnswers pins that the command does not swallow the
-// turn: after compacting, the model still gets called and the reply still
-// reaches the caller (an ACP agent answers "/compact" the same way).
-func TestRun_ForceCompactStillAnswers(t *testing.T) {
+// TestRun_ForceCompactEndsTheTurn pins that "/compact" is a COMMAND, not a
+// prompt: after compacting, the turn ends and no model round runs.
+//
+// Without this the agent read the literal text "/compact" as its task and
+// started working — a user who sent /compact got 800 tool calls in reply. An
+// ACP agent behaves the same way: its /compact is a command, and the turn ends
+// when the command is done.
+func TestRun_ForceCompactEndsTheTurn(t *testing.T) {
 	client := &summaryClient{
-		rounds:         []func(llm.Request) []llm.Event{textRound("compacted, ready to continue")},
+		rounds:         []func(llm.Request) []llm.Event{textRound("must never be reached")},
 		summaryReplies: []string{"SUMMARY"},
 	}
 
@@ -250,21 +254,45 @@ func TestRun_ForceCompactStillAnswers(t *testing.T) {
 	if client.summaryCount() == 0 {
 		t.Fatal("the forced compaction must reach the summarizer")
 	}
-	if len(client.roundRequests) == 0 {
-		t.Fatal("the model must still be called after the compaction")
+	if len(client.roundRequests) != 0 {
+		t.Fatalf("the command must not run a model round, got %d", len(client.roundRequests))
 	}
-	// The model must see the SUMMARY, not the folded turns.
-	req := client.roundRequests[0]
-	found := false
-	for _, m := range req.Messages {
-		for _, p := range m.Parts {
-			if strings.Contains(p.Text, "SUMMARY") {
-				found = true
-			}
+}
+
+// TestRun_ForceCompactStillReportsTheSize pins that the terminal event of a
+// /compact turn still carries the context size: the panel reads it, and after
+// a compaction the number has just dropped — that is exactly what the user is
+// watching for.
+func TestRun_ForceCompactStillReportsTheSize(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("unused")},
+		summaryReplies: []string{"SUMMARY"},
+	}
+
+	var done Event
+	_, _ = RunSync(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "/compact",
+		History:       manyTurns(20, 400),
+		WorkDir:       t.TempDir(),
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 8000,
+		ForceCompact:  true,
+		Summarize:     withSummary(client),
+	}, func(ev Event) {
+		if ev.Kind == EventDone {
+			done = ev
 		}
+	})
+
+	if done.ContextTokens <= 0 || done.WindowTokens != 8000 {
+		t.Fatalf("a known window must report the size, got %d/%d",
+			done.ContextTokens, done.WindowTokens)
 	}
-	if !found {
-		t.Fatal("the model must be sent the summary that replaced the folded turns")
+	// The summary replaced most of the conversation, so the reported size must
+	// be well below the pre-compaction estimate.
+	if done.ContextTokens >= 4000 {
+		t.Fatalf("the size must reflect the compaction, got %d", done.ContextTokens)
 	}
 }
 
