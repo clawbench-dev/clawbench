@@ -5890,6 +5890,7 @@ export default {
         task: 'Tasks',
         agent: 'Agents',
         config: 'Config',
+        browser: 'Browser automation',
         other: 'Other',
       },
       mcpAgentSection: 'MCP Servers',

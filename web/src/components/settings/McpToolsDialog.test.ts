@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { defineComponent, h, nextTick } from 'vue'
@@ -57,6 +59,7 @@ const i18n = createI18n({
             task: 'Tasks',
             agent: 'Agents',
             config: 'Config',
+            browser: 'Browser automation',
             todo: 'Todos',
             other: 'Other',
           },
@@ -121,6 +124,36 @@ describe('McpToolsDialog', () => {
     expect(wrapper.text()).toContain('delete_task')
     expect(wrapper.text()).toContain('Dangerous')
     expect(wrapper.text()).toContain('2 tools selected')
+  })
+
+  it('浏览器工具渲染在独立的「浏览器自动化」分组里，不落到「其他」', async () => {
+    // 分组顺序表里少了 browser 时，浏览器工具会全被算进「其他」——看起来
+    // 就是「浏览器工具没有独立分组」。
+    apiGet.mockResolvedValue({
+      tools: [
+        tool('search_sessions'),
+        tool('browser_click', { label: '点击浏览器里的元素', group: 'browser', readOnly: false }),
+        tool('browser_snapshot', { label: '查看浏览器当前页面', group: 'browser' }),
+        tool('mystery_tool', { label: '未知分组', group: 'unknown' }),
+      ],
+      enabledCount: 0,
+      totalCount: 4,
+    })
+    const wrapper = mountDialog()
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const names = wrapper.findAll('.mcp-tools__group-name').map((n) => n.text())
+    expect(names).toContain('Browser automation')
+    // 浏览器工具在这个组里（不是「Other」）。
+    const browserGroup = wrapper.findAll('.mcp-tools__group').find((g) => g.text().includes('Browser automation'))!
+    expect(browserGroup.text()).toContain('browser_click')
+    expect(browserGroup.text()).toContain('browser_snapshot')
+    // 未知分组仍然兜底到「其他」，并且排在最后。
+    const otherGroup = wrapper.findAll('.mcp-tools__group').find((g) => g.text().includes('Other'))!
+    expect(otherGroup.text()).toContain('mystery_tool')
+    expect(names[names.length - 1]).toBe('Other')
   })
 
   it('勾选后底部统计变化', async () => {
@@ -292,5 +325,75 @@ describe('McpToolsDialog', () => {
     await load()
     expect(enabledCount.value).toBe(2)
     expect(totalCount.value).toBe(3)
+  })
+})
+
+
+describe('the group order stays in step with the backend', () => {
+  /**
+   * 前端的 GROUP_ORDER 是一张**手写的**顺序表：后端给出 group 名，前端用这张表
+   * 决定「有哪些组、谁在前、谁落到其他」。表里漏了一个后端真实存在的组名，
+   * 那一组工具就会全部静默落进「其他」——浏览器工具曾经就是这样（后端早就
+   * 分了 browser 组，前端表里没有它）。
+   */
+  it('lists every group the backend Groups() declares, in the same order', () => {
+    const candidates = [process.cwd(), join(process.cwd(), '..'), join(process.cwd(), 'web')]
+    let registry = ''
+    for (const base of candidates) {
+      try {
+        registry = readFileSync(join(base, 'internal/mcpserver/registry.go'), 'utf8')
+        break
+      } catch {
+        // try the next root
+      }
+    }
+    expect(registry, 'internal/mcpserver/registry.go must be readable').not.toBe('')
+
+    const groupsFn = registry.match(/func Groups\(\) \[\]string \{\s*return \[\]string\{([^}]*)\}/)
+    expect(groupsFn, 'Groups() must be found in registry.go').not.toBeNull()
+    const backendGroups = groupsFn![1]
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => x.replace(/^Group/, '').replace(/^"|"$/g, '').toLowerCase())
+    expect(backendGroups).toContain('browser')
+
+    let dialog = ''
+    for (const base of candidates) {
+      try {
+        dialog = readFileSync(join(base, 'src/components/settings/McpToolsDialog.vue'), 'utf8')
+        break
+      } catch {
+        // try the next root
+      }
+    }
+    const order = dialog.match(/const GROUP_ORDER: McpToolGroup\[\] = \[([^\]]*)\]/)
+    expect(order, 'GROUP_ORDER must be found in McpToolsDialog.vue').not.toBeNull()
+    const frontendGroups = order![1]
+      .split(',')
+      .map((x) => x.trim().replace(/^'|'$/g, ''))
+      .filter(Boolean)
+    // 'other' 是前端自己的兜底组，后端没有；除它之外必须一一对应、顺序一致。
+    expect(frontendGroups.filter((g) => g !== 'other')).toEqual(backendGroups)
+  })
+
+  it('has a label for every group key (a missing key renders the raw key)', () => {
+    const candidates = [process.cwd(), join(process.cwd(), '..'), join(process.cwd(), 'web')]
+    for (const locale of ['zh.ts', 'en.ts']) {
+      let src = ''
+      for (const base of candidates) {
+        try {
+          src = readFileSync(join(base, 'src/i18n/locales', locale), 'utf8')
+          break
+        } catch {
+          // try the next root
+        }
+      }
+      const block = src.match(/mcpToolGroup: \{([^}]*)\}/)
+      expect(block, `mcpToolGroup block in ${locale}`).not.toBeNull()
+      for (const key of ['search', 'task', 'agent', 'config', 'browser', 'other']) {
+        expect(block![1], `${locale} mcpToolGroup.${key}`).toMatch(new RegExp(`\\b${key}:`))
+      }
+    }
   })
 })

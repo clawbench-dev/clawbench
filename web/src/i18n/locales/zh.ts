@@ -5903,6 +5903,7 @@ export default {
         task: '任务',
         agent: '智能体',
         config: '配置',
+        browser: '浏览器自动化',
         other: '其他',
       },
       mcpAgentSection: 'MCP 服务',

@@ -9,7 +9,7 @@ import { appLog } from '@/utils/appLog'
  * 全部由服务端给出）；前端只在后端字段缺失时用下面的本地兜底表。
  */
 
-export type McpToolGroup = 'search' | 'task' | 'agent' | 'config' | 'other'
+export type McpToolGroup = 'search' | 'task' | 'agent' | 'config' | 'browser' | 'other'
 
 export interface McpTool {
     name: string
@@ -32,7 +32,7 @@ export interface McpToolsResponse {
  * 后端没给 group 时的落位。
  *
  * 后端 registry.go 里每个工具都必须在 toolMetas 登记元数据，缺一条直接 panic
- * （有测试钉住），所以 /api/mcp/tools 的 group 永远是五类之一；这里只是对
+ * （有测试钉住），所以 /api/mcp/tools 的 group 永远是那几类之一；这里只是对
  * 「字段意外缺失」的最后一道兜底，统一归「其他」，不再在前端维护一份按
  * 工具名的分组表（那样改名/新增工具时一定会漏）。
  */

@@ -120,8 +120,13 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 const { t } = useI18n()
 const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
 
-/** 分组展示顺序：与后端的四组一致，其他兜底组放最后。 */
-const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'agent', 'config', 'other']
+/**
+ * 分组展示顺序：与后端的 Groups() 一致，其他兜底组放最后。
+ *
+ * `browser` 必须在里面——不在的话浏览器工具会全被算进「其他」（这里查的是
+ * 这张表，不是后端给的分组名），看起来就是「浏览器工具没有独立分组」。
+ */
+const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'agent', 'config', 'browser', 'other']
 
 /** 本地草稿：工具名 → 是否勾选。保存前只改这里，不动服务端。 */
 const draft = reactive<Record<string, boolean>>({})
