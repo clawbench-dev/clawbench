@@ -208,6 +208,16 @@ const (
 	// EventToolEnd reports a finished tool call.
 	EventToolEnd EventKind = "tool_end"
 	// EventUsage reports token accounting for one model round.
+	//
+	// ContextTokens and WindowTokens ride along so the caller can persist how
+	// full the context is AFTER EACH ROUND rather than only when the turn ends.
+	// That matters because a turn can end abnormally (the provider rejects an
+	// over-long prompt, the server restarts) and the terminal event is then the
+	// only place the number would ever have been written — leaving the next
+	// turn with no measurement at all and a compaction gate that reads the
+	// character estimate. Measured on a real session: a turn ran 4.4 hours and
+	// was interrupted by a restart, so its usage rows were all zero and the next
+	// turn's gate saw 52% for a 1,049,015-token prompt.
 	EventUsage EventKind = "usage"
 	// EventCompacted reports that the conversation was rewritten into a summary.
 	// It is user-visible: silently forgetting earlier turns reads as the agent
@@ -1258,7 +1268,14 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 			// reply is appended, so the anchor indexes the messages the provider
 			// actually saw.
 			r.recordMeasured(ev.Usage.PromptSize())
-			r.emit(Event{Kind: EventUsage, Usage: ev.Usage})
+			// The size AFTER this round, so the caller can persist it right now
+			// instead of waiting for a terminal event that may never come.
+			r.emit(Event{
+				Kind:          EventUsage,
+				Usage:         ev.Usage,
+				ContextTokens: r.contextTokens(r.system),
+				WindowTokens:  r.spec.ContextWindow,
+			})
 		}
 
 	case llm.KindError:

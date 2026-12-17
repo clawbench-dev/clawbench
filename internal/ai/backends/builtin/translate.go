@@ -153,17 +153,35 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 
 	case agentcore.EventUsage:
-		// Deliberately NOT forwarded as a `metadata` frame.
+		// The per-round token totals are NOT forwarded as a `metadata` frame.
 		//
 		// One metadata frame per model round is a REPLACEMENT in the executor
 		// (e.responseMetadata = event.Meta), and the terminal `done` frame only
 		// fills fields that are still empty. So a turn with tool calls — several
 		// rounds — recorded the LAST round's tokens, and the `done` total was
 		// ignored: usage and cost were understated on every multi-round turn.
-		// The per-round figure has no consumer here (the UI shows the turn's
-		// total, which the `done` frame below carries), and a single-round turn
-		// is unaffected — done reports the same numbers this frame used to.
-		return nil
+		//
+		// The CONTEXT SIZE is different and IS forwarded: it is a snapshot of
+		// how full the window is right now, which only gets better with more
+		// frequent updates. Persisting it per round is what keeps the next turn
+		// from starting with no measurement at all — a turn that ends abnormally
+		// (an over-long prompt rejected by the provider, a server restart) never
+		// emits the terminal frame, so the number would otherwise be lost and
+		// the next turn's compaction gate would read the character estimate
+		// instead (measured: 52% reported for a 1,049,015-token prompt).
+		//
+		// Only used/size travel here. The token totals stay turn-scoped so this
+		// frame cannot overwrite the running total with one round's figure.
+		if ev.WindowTokens > 0 {
+			out = append(out, ai.StreamEvent{
+				Type: "usage_update",
+				Usage: &ai.UsageState{
+					Used: ev.ContextTokens,
+					Size: ev.WindowTokens,
+				},
+			})
+		}
+		return out
 
 	case agentcore.EventCompacted:
 		// Two things ride this event: the summary (persisted by the executor so

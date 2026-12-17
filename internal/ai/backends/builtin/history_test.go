@@ -241,7 +241,10 @@ func TestToolArguments_FallsBackToEmptyObject(t *testing.T) {
 // A per-round metadata frame is a REPLACEMENT in the executor, and the terminal
 // done frame only fills still-empty fields — so a multi-round turn recorded the
 // LAST round's tokens and the total was ignored, understating usage and cost.
-// Only the terminal frame may carry usage.
+// Only the terminal frame may carry the turn's token totals.
+//
+// An event with no window produces no frame at all: there is no percentage to
+// show, and a 0/0 usage frame would render as an empty bar.
 func TestTranslate_UsageDoesNotBecomeAMetadataFrame(t *testing.T) {
 	tr := &translator{}
 	out := tr.translate(agentcore.Event{
@@ -250,6 +253,41 @@ func TestTranslate_UsageDoesNotBecomeAMetadataFrame(t *testing.T) {
 	})
 	if len(out) != 0 {
 		t.Fatalf("a per-round usage event must not produce a metadata frame, got %+v", out)
+	}
+}
+
+// TestTranslate_UsageReportsContextSizePerRound pins the other half: the
+// context SIZE is forwarded on every round, not only when the turn ends.
+//
+// A turn can end abnormally — an over-long prompt rejected by the provider, a
+// server restart — and then the terminal frame never arrives. Measured on a
+// real session: a 4.4-hour turn was interrupted by a restart, its usage rows
+// were all zero, and the next turn's compaction gate read 52% for a
+// 1,049,015-token prompt. Persisting the size per round is what keeps that from
+// happening.
+//
+// Only used/size travel: the token totals stay turn-scoped, so this frame
+// cannot overwrite the running total with one round's figure.
+func TestTranslate_UsageReportsContextSizePerRound(t *testing.T) {
+	tr := &translator{}
+	out := tr.translate(agentcore.Event{
+		Kind:          agentcore.EventUsage,
+		Usage:         &llm.Usage{InputTokens: 900_000, OutputTokens: 200},
+		ContextTokens: 1_049_015,
+		WindowTokens:  1_000_000,
+	})
+	if len(out) != 1 || out[0].Type != "usage_update" {
+		t.Fatalf("a round with a known window must report the context size, got %+v", out)
+	}
+	u := out[0].Usage
+	if u == nil {
+		t.Fatal("the frame must carry a usage block")
+	}
+	if u.Used != 1_049_015 || u.Size != 1_000_000 {
+		t.Fatalf("used/size must be the engine's report, got %d/%d", u.Used, u.Size)
+	}
+	if u.InputTokens != 0 || u.OutputTokens != 0 || u.TotalTokens != 0 {
+		t.Fatalf("the turn totals must not ride a per-round frame, got %+v", u)
 	}
 }
 

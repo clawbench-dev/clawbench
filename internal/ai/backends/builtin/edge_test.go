@@ -618,9 +618,11 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	}
 }
 
-// TestTranslate_UsageIsNotForwarded pins the deliberate omission: a per-round
+// TestTranslate_UsageIsNotForwarded pins the no-window case: a per-round
 // metadata frame REPLACES the previous one in the executor, which understated
-// usage on every multi-round turn.
+// usage on every multi-round turn — so the token totals stay on the terminal
+// frame only. An event carrying no window has nothing to report, so no frame at
+// all is emitted (a 0/0 frame would render as an empty bar).
 func TestTranslate_UsageIsNotForwarded(t *testing.T) {
 	tr := &translator{}
 	if got := tr.translate(agentcore.Event{Kind: agentcore.EventUsage}); len(got) != 0 {

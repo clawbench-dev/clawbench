@@ -2,12 +2,17 @@ package agentcore
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/model"
 )
+
+// errTooLong stands for the provider's "prompt is too long" rejection: the
+// round fails and the turn ends with an error event instead of a terminal one.
+var errTooLong = errors.New("prompt is too long")
 
 // usageRound answers with text and a provider-measured prompt size.
 //
@@ -60,6 +65,87 @@ func TestRun_ContextTokensUsesMeasuredPrompt(t *testing.T) {
 	if terminal.ContextTokens > measured+2000 {
 		t.Fatalf("the delta must stay small, got %d for a measured %d",
 			terminal.ContextTokens, measured)
+	}
+}
+
+// TestRun_UsageEventCarriesContextSizePerRound pins the fix for the second
+// reported defect: a session whose turns all ended abnormally had ZERO usage
+// rows, so the next turn started with no measurement at all.
+//
+// A turn that is interrupted (a server restart) or rejected (an over-long
+// prompt) never emits its terminal frame, and the terminal frame was the only
+// place the context size was ever reported. So the size must ride every round's
+// usage event, not just the end of the turn.
+func TestRun_UsageEventCarriesContextSizePerRound(t *testing.T) {
+	const measured = 900_000
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		// Round 1: measured, then asks for a tool.
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "reading"},
+				{Kind: llm.KindUsage, Usage: &llm.Usage{InputTokens: measured, PromptTotal: measured}},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}},
+				{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"a.txt"}`}},
+				{Kind: llm.KindDone},
+			}
+		},
+		// Round 2 fails: the provider rejects the prompt. The turn ends with an
+		// error event, so the terminal frame never carries the size — whatever
+		// round 1 reported is all the caller can persist.
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindError, Err: errTooLong},
+			}
+		},
+	}}
+
+	root := t.TempDir()
+	writeFile(t, root, "body")
+
+	var usageSizes []int
+	for ev := range Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "go",
+		WorkDir:       root,
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 1_000_000,
+	}) {
+		if ev.Kind == EventUsage {
+			usageSizes = append(usageSizes, ev.ContextTokens)
+		}
+	}
+
+	if len(usageSizes) == 0 {
+		t.Fatal("every round's usage event must report the context size")
+	}
+	if usageSizes[0] < measured {
+		t.Fatalf("the round's measured prompt must be reported, got %d (want >= %d)",
+			usageSizes[0], measured)
+	}
+}
+
+// TestRun_UsageEventReportsWindow pins that the window rides the per-round
+// event too: without it the caller cannot turn the size into a percentage, and
+// the frame is dropped (see the translator).
+func TestRun_UsageEventReportsWindow(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		usageRound("ok", 5000),
+	}}
+
+	var window int
+	for ev := range Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "hi",
+		WorkDir:       t.TempDir(),
+		ContextWindow: 128_000,
+	}) {
+		if ev.Kind == EventUsage {
+			window = ev.WindowTokens
+		}
+	}
+
+	if window != 128_000 {
+		t.Fatalf("the per-round usage event must carry the window, got %d", window)
 	}
 }
 
