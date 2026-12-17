@@ -48,7 +48,7 @@ type MemoryListResult struct {
 
 // MemoryWriteArgs 是 memory_write 的参数。
 type MemoryWriteArgs struct {
-	Action    string `json:"action" jsonschema:"add（默认，写一条）、archive（删一条）、list（看现有记忆）"`
+	Action    string `json:"action" jsonschema:"add（默认，写一条）或 archive（删一条）；看图用 memory_list"`
 	Kind      string `json:"kind,omitempty" jsonschema:"preference（用户希望怎样做事）、fact（这个项目已确认的结论）、environment（这台机器有什么）"`
 	Subject   string `json:"subject,omitempty" jsonschema:"稳定短主题，同主题会被替换而不是新增"`
 	Content   string `json:"content,omitempty" jsonschema:"一句话陈述，不超过 80 字"`
@@ -110,22 +110,15 @@ func toolsMemory(srv *mcp.Server, gw *Gateway) {
 		Description: "Remember something across conversations: a preference (how the user wants things done), a fixed " +
 			"fact about this project, or an environment detail. action=add stores one memory (the same subject replaces " +
 			"the old entry); action=archive removes one entry (it goes to the recycle bin and can be restored in " +
-			"Self-improve > Memory); action=list shows what is stored. One sentence, at most 80 characters — a memory is " +
-			"injected into every prompt. Scope is always the current project; the user can promote an entry to global. " +
-			"Never store secrets, keys, passwords or long numbers — they are refused.",
+			"Self-improve > Memory). Use memory_list to see what is already stored. One sentence, at most 80 characters — " +
+			"a memory is injected into every prompt. Scope is always the current project; the user can promote an entry " +
+			"to global. Never store secrets, keys, passwords or long numbers — they are refused.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args MemoryWriteArgs) (*mcp.CallToolResult, any, error) {
 		action := strings.ToLower(strings.TrimSpace(args.Action))
 		if action == "" {
 			action = "add"
 		}
 		switch action {
-		case "list":
-			res, err := fetchMemories(ctx, gw)
-			if err != nil {
-				return nil, nil, err
-			}
-			out, err := textResult(res)
-			return out, nil, err
 		case "add":
 			res, err := addMemory(ctx, gw, args)
 			if err != nil {
@@ -141,7 +134,8 @@ func toolsMemory(srv *mcp.Server, gw *Gateway) {
 			out, err := textResult(res)
 			return out, nil, err
 		default:
-			return nil, nil, fmt.Errorf("unknown action %q: use add, archive or list", args.Action)
+			return nil, nil, fmt.Errorf("unknown action %q: use add or archive (use memory_list to see what is stored)",
+				args.Action)
 		}
 	})
 }

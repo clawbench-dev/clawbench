@@ -189,6 +189,16 @@ func TestMemoryWriteUnknownAction(t *testing.T) {
 	require.Contains(t, msg, "unknown action")
 }
 
+// list 已经从 memory_write 里拿掉了：查看记忆统一走 memory_list，两个入口
+// 说同一件事只会让模型挑错。这条反向断言钉住它不许回来。
+func TestMemoryWriteHasNoListAction(t *testing.T) {
+	host := &memoryHost{}
+	cs := newMemoryToolServer(t, host)
+	msg := callErr(t, cs, "memory_write", map[string]any{"action": "list"})
+	require.Contains(t, msg, "unknown action")
+	require.Contains(t, msg, "memory_list", "拒绝的话要指对地方")
+}
+
 // 主进程的拒绝要原样转达：模型据此知道是太长、满员还是含敏感内容。
 func TestMemoryWriteRelaysServerRefusal(t *testing.T) {
 	gw, _ := newTestGateway(t, func(w http.ResponseWriter, r *http.Request) {
