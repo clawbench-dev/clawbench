@@ -217,6 +217,43 @@ describe('find in page', () => {
   })
 })
 
+describe('page icons', () => {
+  it('shows a globe stand-in for a tab with no icon yet', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(true)
+    expect(wrapper.find('img.browser-tab-icon').exists()).toBe(false)
+  })
+
+  it('replaces the globe with the page icon when the page sends one', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    const ev = new Event('page-favicon-updated')
+    ;(ev as unknown as { favicons: string[] }).favicons = ['https://example.com/favicon.ico']
+    view.dispatchEvent(ev)
+    await nextTick()
+    const icon = wrapper.find('img.browser-tab-icon')
+    expect(icon.exists()).toBe(true)
+    expect(icon.attributes('src')).toBe('https://example.com/favicon.ico')
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(false)
+  })
+
+  it('falls back to the globe when the icon fails to load', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    const ev = new Event('page-favicon-updated')
+    ;(ev as unknown as { favicons: string[] }).favicons = ['https://example.com/broken.ico']
+    view.dispatchEvent(ev)
+    await nextTick()
+    await wrapper.find('img.browser-tab-icon').trigger('error')
+    await nextTick()
+    expect(wrapper.find('img.browser-tab-icon').exists()).toBe(false)
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(true)
+  })
+})
+
 describe('the empty state', () => {
   it('stands in for a tab that has not opened a page yet', async () => {
     const wrapper = mountPanel()

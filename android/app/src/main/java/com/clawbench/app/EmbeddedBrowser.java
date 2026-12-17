@@ -53,6 +53,8 @@ public class EmbeddedBrowser {
         String error = "";
         /** 页内查找的结果（"3/12" 或 "0"；空 = 没在查找）。 */
         String findCount = "";
+        /** 网页图标（data:image/png;base64,…）；空 = 还没有。 */
+        String favicon = "";
 
         Tab(String id) {
             this.id = id;
@@ -313,6 +315,7 @@ public class EmbeddedBrowser {
             o.put("loading", t.loading);
             o.put("error", t.error == null ? "" : t.error);
             o.put("findCount", t.findCount == null ? "" : t.findCount);
+            o.put("favicon", t.favicon == null ? "" : t.favicon);
         } catch (Exception e) {
             // 不该发生：字段都是基本类型。
         }
@@ -456,6 +459,20 @@ public class EmbeddedBrowser {
             public void onReceivedTitle(WebView view, String title) {
                 if (title != null) self.title = title;
                 pushState(self);
+            }
+
+            @Override
+            public void onReceivedIcon(WebView view, android.graphics.Bitmap icon) {
+                if (icon == null) return;
+                try {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    icon.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    self.favicon = "data:image/png;base64,"
+                            + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+                    pushState(self);
+                } catch (Exception e) {
+                    AppLog.w(TAG, "onReceivedIcon failed", e);
+                }
             }
         });
 

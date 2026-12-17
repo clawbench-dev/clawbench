@@ -18,6 +18,17 @@
           :data-tab-id="tab.id"
           @click="selectTab(tab.id)"
         >
+          <!-- 网页图标（favicon）：跟正经浏览器一样，标题前面一个小小的站点
+               图标。还没有图标时用个地球兜底，不占位也不留白。 -->
+          <img
+            v-if="tab.favicon"
+            class="browser-tab-icon"
+            :src="tab.favicon"
+            alt=""
+            aria-hidden="true"
+            @error="onFaviconError(tab.id)"
+          />
+          <Globe v-else :size="12" class="browser-tab-icon browser-tab-icon--fallback" aria-hidden="true" />
           <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
           <!-- 正在加载的小圈：标签多了以后只有当前标签能看见网页，转圈让
                别的标签也在说「我在加载」。 -->
@@ -276,6 +287,8 @@ interface BrowserTab {
   error: string
   /** 这一页正在加载（标签上转圈、刷新按钮变停止）。 */
   loading: boolean
+  /** 网页图标（favicon 的 URL）；空 = 还没有，用地球兜底。 */
+  favicon: string
 }
 
 const MAX_TABS = 8
@@ -335,7 +348,7 @@ function newTab(url = ''): void {
     appLog.w(TAG, `tab limit reached (${MAX_TABS}), ignoring newTab`)
     return
   }
-  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false }
+  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false, favicon: '' }
   tabs.value.push(tab)
   if (nativeBrowser) ensureAndroidView(tab.id)
   selectTab(tab.id)
@@ -357,6 +370,7 @@ function ensureAndroidView(tabId: string): AndroidBrowserTabView {
     if (!current) return
     if (state.url && state.url !== 'about:blank') current.url = state.url
     if (state.title) current.title = state.title
+    if (state.favicon !== undefined) current.favicon = state.favicon
     current.loading = state.loading
     if (state.findCount !== undefined) {
       if (state.findCount === '') findCount.value = ''
@@ -483,6 +497,13 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     update((ev as unknown as { url?: string }).url)
   }
   const onTitle = () => update()
+  const onFavicon = (ev: Event) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    const list = (ev as unknown as { favicons?: string[] }).favicons
+    const icon = Array.isArray(list) ? list[0] : ''
+    if (icon) current.favicon = icon
+  }
   const onStart = () => {
     const current = tabs.value.find((t) => t.id === tabId)
     if (!current) return
@@ -506,6 +527,7 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     ['did-navigate', onNavigate],
     ['did-navigate-in-page', onNavigate],
     ['page-title-updated', onTitle],
+    ['page-favicon-updated', onFavicon],
     ['did-start-loading', onStart],
     ['did-stop-loading', onStop],
     ['did-fail-load', onFail],
@@ -552,6 +574,7 @@ function navigateFromAddress(): void {
     tab.title = ''
     tab.error = ''
     tab.loading = true
+    tab.favicon = ''
   }
   const view = activeWebview()
   if (view && typeof view.loadURL === 'function') {
@@ -650,6 +673,12 @@ function onPanelKeydown(e: KeyboardEvent): void {
   }
 }
 
+/** 图标加载失败（有的站点给的 favicon 地址打不开）：退回地球，别留个碎图。 */
+function onFaviconError(tabId: string): void {
+  const tab = tabs.value.find((t) => t.id === tabId)
+  if (tab) tab.favicon = ''
+}
+
 /** 停止加载：点一下就不等了（加载慢的站、点错了链接时用）。 */
 function stopLoading(): void {
   const view = activeWebview() as (WebviewElement & { stop?: () => void }) | null
@@ -709,6 +738,7 @@ function openParkedUrl(): void {
     tab.title = ''
     tab.error = ''
     tab.loading = true
+    tab.favicon = ''
     address.value = url
   }
   const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
@@ -841,6 +871,21 @@ watch(pendingBrowserUrl, (req) => {
   background: var(--panel-page-bg);
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
+}
+
+/* 标签上那个小小的站点图标（favicon）。固定尺寸、不缩放：favicon 原图有
+   16 也有 32，缩小到同一个尺寸看起来才齐。 */
+.browser-tab-icon {
+  flex: 0 0 auto;
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+  border-radius: 2px;
+  object-fit: contain;
+  color: var(--text-muted);
+}
+
+.browser-tab-icon--fallback {
+  color: var(--text-muted);
 }
 
 .browser-tab-title {

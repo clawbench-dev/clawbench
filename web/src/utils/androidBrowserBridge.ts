@@ -44,6 +44,8 @@ export interface AndroidBrowserState {
   error: string
   /** 页内查找结果（"3/12" / "0"；空 = 没在查找）。 */
   findCount?: string
+  /** 网页图标（data:image/png;base64,…；空 = 还没有）。 */
+  favicon?: string
 }
 
 /** 原生交回的一次异步结果。 */
