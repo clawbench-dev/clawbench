@@ -69,7 +69,10 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
 			"The browser runs in the user's desktop client; if no client has the Browser tab open the call fails " +
-			"and tells the user to open it. Only http and https are allowed.",
+			"and tells the user to open it. Only http and https are allowed. " +
+			"A 127.0.0.1 / localhost URL is treated as a service on the SERVER: when the browser tab runs on " +
+			"another machine the server registers a port mapping and opens the client's local port instead " +
+			"(a port that cannot be mapped is refused with the reason).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNavigateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "navigate", map[string]any{"url": args.URL})
 		if err != nil {

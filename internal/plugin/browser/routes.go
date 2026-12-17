@@ -101,6 +101,19 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
+	// 打开服务端本机地址（127.0.0.1 / localhost）时，先把它变成客户端能访问的
+	// 本地地址：建一条端口映射，把地址改写到客户端监听的那个端口。浏览器跑在
+	// 客户端里，不这么做 127.0.0.1 指的是用户那台电脑，页面根本打不开。
+	if req.Name == "navigate" {
+		if raw, ok := req.Args["url"].(string); ok {
+			rewritten, _, err := prepareNavigate(raw)
+			if err != nil {
+				writeExecError(w, r, err)
+				return
+			}
+			req.Args["url"] = rewritten
+		}
+	}
 	res, err := Default().Exec(r.Context(), req.Name, req.Args)
 	if err != nil {
 		writeExecError(w, r, err)
@@ -125,17 +138,31 @@ func writeExecError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserTimeout")
 	case errors.Is(err, ErrShuttingDown):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserShuttingDown")
+	case errors.As(err, new(*navigatePortError)):
+		// 这个端口映射不出来（不在允许范围，或注册表拒绝）。原样打开必然
+		// 「拒绝连接」，提前说清「换个端口 / 让用户放开它」是模型能据此
+		// 行动的信息。
+		slog.Info("browser: 端口映射不出来", "err", err.Error())
+		writeRawConflict(w, err.Error())
 	default:
 		// 客户端自己报的失败原因：原样转达，别吞掉（那是唯一能说明
 		// 「页面里到底哪一步不对」的信息）。
 		slog.Info("browser: 客户端执行失败", "err", err.Error())
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": err.Error(),
-			"code":  http.StatusConflict,
-		})
+		writeRawConflict(w, err.Error())
 	}
+}
+
+// writeRawConflict 把一句原文作为 409 的交回体（`{"error","code"}`）。
+//
+// 客户端自己报的失败原因，以及「这个端口映射不出来」，都走这里：两者都是
+// 「这次没做成，但原因要说清」，不是权限问题。
+func writeRawConflict(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": msg,
+		"code":  http.StatusConflict,
+	})
 }
 
 // serveResult 处理 POST /api/browser/result：客户端交回一条命令的结果。

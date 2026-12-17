@@ -50,7 +50,7 @@ flowchart TD
 - **两个客户端，同一份页签界面，两套「网页」**：桌面端用 Electron 的 `<webview>` 元素（要主窗口打开 `webviewTag` 开关）；安卓端用原生盖在页签上的一块 WebView——安卓的 WebView 里放不了另一个 WebView，位置由前端量好网页区再报给原生（`browserShow(tabId, {x,y,w,h,dpr})`）。页签界面（标签条、工具条、空状态）两边是同一份代码，`useBrowserPanel` 也只认同一组方法（`web/src/utils/androidBrowserBridge.ts` 把原生桥包成 `<webview>` 的形状）。纯浏览器里页签消失（`available()` 判桌面壳或安卓壳）。
 - **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
-- **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。
+- **8 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`。动作类工具把最新页面快照一起带回来（省一个来回），不提供 `browser_wait`（每个动作等页面停稳才返回）。`browser_navigate` 给回环地址时服务端自动建端口映射并改写地址，见下文。
 - **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
 - **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
@@ -68,6 +68,7 @@ flowchart TD
 - **`target="_blank"` 开新标签而不是丢给系统浏览器**：主进程的 `setWindowOpenHandler` 一律 `deny` 弹窗，但把网址经 `clawbench-open-browser-tab`（带 `newTab: true`）转回渲染层，由面板新开一个标签。`<webview>` 必须带 `allowpopups`——不开时新窗口请求连主进程都到不了（实测 `setWindowOpenHandler` 根本不触发）。它不代表会弹窗：处理器永远 deny。
 - **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
 - **不需要新增桌面桥成员**：`<webview>` 的接口全在渲染层，主进程只改配置——不碰协议号那条发布守卫。
+- **服务端本机地址自动走端口映射**（`internal/plugin/browser/loopback.go`）：浏览器跑在客户端里，`127.0.0.1` 指的是**用户那台电脑**，所以 AI 说「打开服务端 3000 端口的页面」时直接开必然连不上。`browser_navigate` 的地址若是回环地址（`127.0.0.1` / `localhost` / `::1`，且带端口），服务端先登记一条 forward 端口映射，再把地址改写成 `http://localhost:<客户端本地端口>` 发下去——与端口映射面板的「沙箱打开」同一条路。三条边界：**两端在同一台机器时不改写**（按 WS 订阅时记下的远端地址 `ws.Manager.ClientRemoteAddr` 判断，同机时 127.0.0.1 本来就是那台机器，建映射是多此一举）；**没有端口的不猜**（`http://localhost/` 通常是服务端自己那个网页服务）；**端口映射不出来时给一句能行动的话**（409 + 「端口 N 没法映射到客户端…请换一个端口，或让用户在端口映射里放开它」），而不是让模型拿到「拒绝连接」去猜。端口映射注册表没起来时原样交出地址，让客户端把真实的失败报回来。
 
 ### 二期（已实现）
 
