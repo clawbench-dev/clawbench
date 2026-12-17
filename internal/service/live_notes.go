@@ -822,8 +822,12 @@ func SetMeetingShareEnabled(projectID int64, token string, enabled bool) error {
 		flag = 1
 		expires = shareLinkExpiry()
 	}
+	// An expiry the owner set explicitly (per-link ttlDays) survives publishing
+	// and unpublishing; otherwise publishing mints the global default window.
 	res, err := store.WriteExec(
-		`UPDATE live_notes SET share_enabled = ?, share_expires_at = ?, updated_at = CURRENT_TIMESTAMP
+		`UPDATE live_notes SET share_enabled = ?,
+		        share_expires_at = CASE WHEN share_expiry_explicit = 1 THEN share_expires_at ELSE ? END,
+		        updated_at = CURRENT_TIMESTAMP
 		  WHERE token = ? AND project_id = ? AND hidden = 0`,
 		flag, expires, token, projectID,
 	)
@@ -1159,9 +1163,50 @@ type MeetingRecord struct {
 	// after it ends". Off by default: the token is minted automatically so
 	// viewers can join, which is not the same as publishing the record.
 	ShareEnabled bool `json:"shareEnabled"`
+	// ShareExpiresAt is the raw stored publication expiry ('' when permanent).
+	ShareExpiresAt string `json:"expiresAt,omitempty"`
+	// ShareHasPassword reports whether the meeting link has an access password.
+	ShareHasPassword bool `json:"hasPassword"`
+	// ViewCount / LastViewedAt summarize public visits to the link.
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
 	// DiarizeEnabled splits each channel by speaker after the meeting ends.
 	// Off by default; see the column comment.
 	DiarizeEnabled bool `json:"diarizeEnabled"`
+}
+
+// meetingRecordAggregates loads the five per-record counters/views the list
+// needs in one place: chat / speaker / segment counts, artifact states and
+// share-view summaries. Split out of ListMeetingRecords so that function's
+// branch count stays readable (each loader is an error check).
+type meetingRecordAggregates struct {
+	chat     map[string]int
+	speakers map[string]int
+	segments map[string]int
+	states   map[string]map[ArtifactKind]ArtifactState
+	views    map[string]ShareViewSummary
+}
+
+// loadMeetingRecordAggregates fills every field or returns the first error.
+func loadMeetingRecordAggregates(projectID int64, tokens []string) (meetingRecordAggregates, error) {
+	var a meetingRecordAggregates
+	var err error
+	if a.chat, err = liveNoteChatCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.speakers, err = liveNoteSpeakerCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.segments, err = liveNoteSegmentCounts(projectID); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.states, err = ArtifactStatesForTokens(tokens); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	if a.views, err = ShareViewSummaries(ShareKindMeeting, tokens); err != nil {
+		return meetingRecordAggregates{}, err
+	}
+	return a, nil
 }
 
 // ListMeetingRecords returns a project's meetings, newest first.
@@ -1180,6 +1225,7 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
 		             THEN 1 ELSE 0 END,
+		        COALESCE(share_expires_at, ''), share_password_hash != '',
 		        diarize_enabled
 		   FROM live_notes
 		  WHERE project_id = ? AND hidden = 0
@@ -1199,9 +1245,10 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		var updatedMS int64
 		var shareEnabled, diarizeEnabled int
 		if scanErr := rows.Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName,
-			&updatedMS, &shareEnabled, &diarizeEnabled); scanErr != nil {
+			&updatedMS, &shareEnabled, &m.ShareExpiresAt, &m.ShareHasPassword, &diarizeEnabled); scanErr != nil {
 			return nil, fmt.Errorf("live notes: scan meeting: %w", scanErr)
 		}
+		m.ShareExpiresAt = FormatShareTime(m.ShareExpiresAt)
 		m.UpdatedAt = updatedMS
 		m.ShareEnabled = shareEnabled != 0
 		m.DiarizeEnabled = diarizeEnabled != 0
@@ -1218,29 +1265,22 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		return nil, fmt.Errorf("live notes: iterate meetings: %w", rowsErr)
 	}
 
-	counts, err := liveNoteChatCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
-	speakers, err := liveNoteSpeakerCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
-	segments, err := liveNoteSegmentCounts(projectID)
-	if err != nil {
-		return nil, err
-	}
 	tokens := make([]string, len(out))
 	for i := range out {
 		tokens[i] = out[i].Token
 	}
-	states, err := ArtifactStatesForTokens(tokens)
+	agg, err := loadMeetingRecordAggregates(projectID, tokens)
 	if err != nil {
 		return nil, err
 	}
+	counts, speakers, segments, states, views := agg.chat, agg.speakers, agg.segments, agg.states, agg.views
 	now := time.Now().UnixMilli()
 	for i := range out {
 		m := &out[i]
+		if v, ok := views[m.Token]; ok {
+			m.ViewCount = v.Count
+			m.LastViewedAt = v.LastViewedAt
+		}
 		m.ChatCount = counts[m.Token]
 		m.SpeakerCount = speakers[m.Token]
 		m.HasSegments = segments[m.Token] > 0
@@ -1303,15 +1343,18 @@ func GetMeetingRecord(projectPath string, projectID int64, token string) (Meetin
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
 		             THEN 1 ELSE 0 END,
+		        COALESCE(share_expires_at, ''), share_password_hash != '',
 		        diarize_enabled
 		   FROM live_notes WHERE token = ? AND project_id = ? AND hidden = 0`, token, projectID,
-	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled, &diarizeEnabled)
+	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled,
+		&m.ShareExpiresAt, &m.ShareHasPassword, &diarizeEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MeetingRecord{}, false, nil
 	}
 	if err != nil {
 		return MeetingRecord{}, false, fmt.Errorf("live notes: get meeting: %w", err)
 	}
+	m.ShareExpiresAt = FormatShareTime(m.ShareExpiresAt)
 	m.UpdatedAt = updatedMS
 	m.ShareEnabled = shareEnabled != 0
 	m.DiarizeEnabled = diarizeEnabled != 0

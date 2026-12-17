@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **63 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **64 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -250,7 +250,6 @@ UNIQUE：`(message_id)`
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
 | preferred_model | TEXT | NOT NULL | `''` | 首选模型 |
 | preferred_thinking_effort | TEXT | NOT NULL | `''` | 首选思考力度 |
-| thinking_effort_by_model | TEXT | NOT NULL | `'{}'` | 按模型 id 记忆的**用户显式选择**档位（JSON map）。优先级：该模型的选择 > 全局默认 > agent 默认；只有它会被跨轮继承，agent 自报的档位只用于显示；空值表示该模型无显式选择 |
 | custom_system_prompt | TEXT | NOT NULL | `''` | 用户自定义提示词 |
 | avatar | TEXT | NOT NULL | `''` | 用户头像：DiceBear SVG 原文或上传图片的 `data:image/...` URI（空＝用内置图标）；写入前经 `internal/avatar.Validate` 校验 |
 | avatar_style | TEXT | NOT NULL | `''` | 生成头像所用的 DiceBear 风格 id（上传图片/旧头像为空）；供选择器重新打开同一格 |
@@ -268,7 +267,9 @@ UNIQUE：`(message_id)`
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准 |
 | disabled | INTEGER | NOT NULL | `0` | 已禁用：从所有**新建**入口（新建会话/任务/群成员）隐藏，服务端兜底拒绝；已有会话/任务不受影响 |
 | project_id | INTEGER | | `NULL` | 项目作用域：`NULL`=全局可见；值=仅在该 `projects.id` 项目可见（设置列表 + 所有新建入口）。只拦新建，不追溯已有会话/任务 |
-| mcp_servers | TEXT | NOT NULL | `'{"mode":"all","names":[]}'` | 每 agent 的 MCP 策略（`model.MCPServerPolicy`，`{mode, names}`）。**只存策略不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。零值/解析失败按 `all` 处理，不按 `none`（否则一次坏行会让该智能体的 MCP 全部消失） |
+| mcp_servers | TEXT | NOT NULL | `'{"mode":"all","names":[]}'` | 每 agent 的 MCP 勾选清单（`model.MCPServerPolicy`，`{picked, unpicked}`）。**只存清单不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。两边都没写的服务按默认表勾上；老数据的 `mode`/`names`/`builtinDisabled` 读取时换算，保存时写新格式 |
+| skill_allow | TEXT | NOT NULL | `'[]'` | 每 agent 显式勾上的技能名（canonical）；与 `skill_unpicked` 一起决定注入 |
+| skill_unpicked | TEXT | NOT NULL | `'[]'` | 每 agent 显式取消的技能名；两边都没写的按来源默认表 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 | acp_load_session | BOOLEAN | NOT NULL | `false` | 支持加载会话 |
@@ -418,6 +419,8 @@ UNIQUE：`(session_id, tag_id)`
 | name | TEXT | NOT NULL | — | 展示文件名 |
 | root | TEXT | NOT NULL | `''` | 创建时解析的**目录边界**（安全边界，是冻结的 PATH 而非 id） |
 | project_id | INTEGER | NOT NULL | `0` | 从哪个项目分享出去（管理列表按此过滤；老行无法归属时为 0） |
+| expires_at | DATETIME | | — | 过期时间；NULL = 永不过期（老库由 ALTER 补列） |
+| password_hash | TEXT | NOT NULL | `''` | 可选访问密码的 bcrypt 哈希；空串 = 不需要密码 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_file_shares_path(path)`、`idx_file_shares_project(project_id)`
@@ -429,11 +432,28 @@ UNIQUE：`(session_id, tag_id)`
 | token | TEXT | PRIMARY KEY | — | 分享 token（即凭证） |
 | session_id | TEXT | NOT NULL | — | 被分享的会话 |
 | message_ids | TEXT | NOT NULL | `'[]'` | **选中消息 id 的 JSON 数组**（已解析、去重、按时间排序；空数组非法——绝不存 `[]` 表示"全部"）。正文不落库，每次公开访问时实时装配 |
+| expires_at | DATETIME | | — | 过期时间；NULL = 永不过期（老库由 ALTER 补列） |
+| password_hash | TEXT | NOT NULL | `''` | 可选访问密码的 bcrypt 哈希；空串 = 不需要密码 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间（也是装配结果的 `createdAt`，供 ETag 字节稳定） |
 
 索引：`idx_session_shares_session(session_id)`，**UNIQUE**——一个会话至多一条分享（再次分享是旋转），并防止并发创建留下两个 token 其中一个永远撤不掉。
 
 标题、后端、消息数**不在表里**：管理列表从 `chat_sessions` JOIN 实时取，消息数由 `len(message_ids)` 算出，因此改名会同步反映。
+
+### share_views（分享链接访问记录）
+
+分享链接（文件 / 会话 / 会议）的公开访问台账，一行 = 一次访问。按链接记，不存正文；同一访客短时间内的重复访问就地刷新 `viewed_at`，超出保留期的行由写入时的清理语句删掉。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | 插入顺序 |
+| token | TEXT | NOT NULL | — | 分享 token（链接本身是凭证，故不设外键） |
+| kind | TEXT | NOT NULL | — | `file` / `session` / `meeting` |
+| ip | TEXT | NOT NULL | `''` | 访问者 IP（取不到时为空串） |
+| user_agent | TEXT | NOT NULL | `''` | 访问者的 User-Agent |
+| viewed_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最近一次访问时间 |
+
+索引：`idx_share_views_token(token, kind, viewed_at)`。
 
 ### live_notes_segments（直播共享 AI 听记的分段转写）
 
@@ -471,6 +491,10 @@ UNIQUE：`(session_id, tag_id)`
 | dir_name | TEXT | NOT NULL | `''` | 会议目录**名**（不是路径）；空表示还没有产物 |
 | hidden | INTEGER | NOT NULL | 0 | 1 = 升级清理时判定为「上一版遗留、无法归属」的记录，列表与单条查询都不再返回；行与转写片段保留，不物理删除 |
 | diarize_enabled | INTEGER | NOT NULL | 0 | 1 = 会后把每条音轨按说话人拆开并回填 `live_notes_segments.speaker`；创建会议时写入，详情页可切换 |
+| share_enabled | INTEGER | NOT NULL | 0 | 1 = 用户显式允许「会议结束后链接仍然可看」（默认关：链接开会就发，不关就永久公开） |
+| share_expires_at | DATETIME | | — | 会议链接的过期时间；NULL = 不过期 |
+| share_expiry_explicit | INTEGER | NOT NULL | 0 | 1 = 过期时间由用户逐条指定，后续发布不拿全局默认值覆盖它 |
+| share_password_hash | TEXT | NOT NULL | `''` | 会议链接的可选访问密码（bcrypt）；空串 = 不需要密码 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
 
@@ -1422,7 +1446,6 @@ erDiagram
         TEXT command
         TEXT thinking_effort
         TEXT thinking_effort_levels
-        TEXT thinking_effort_by_model
         TEXT preferred_mode
         TEXT preferred_model
         TEXT preferred_thinking_effort
@@ -1444,6 +1467,7 @@ erDiagram
         INTEGER disabled
         INTEGER project_id
         TEXT mcp_servers
+        TEXT skill_unpicked
         BOOLEAN acp_load_session
         BOOLEAN acp_list_sessions
         DATETIME created_at
@@ -1527,6 +1551,8 @@ erDiagram
         TEXT name
         TEXT root
         INTEGER project_id
+        DATETIME expires_at
+        TEXT password_hash
         DATETIME created_at
     }
 
@@ -1534,7 +1560,18 @@ erDiagram
         TEXT token PK
         TEXT session_id
         TEXT message_ids
+        DATETIME expires_at
+        TEXT password_hash
         DATETIME created_at
+    }
+
+    share_views {
+        INTEGER id PK
+        TEXT token
+        TEXT kind
+        TEXT ip
+        TEXT user_agent
+        DATETIME viewed_at
     }
 
     project_forges {

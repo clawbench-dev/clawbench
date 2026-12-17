@@ -6154,6 +6154,40 @@ func TestPatchContextStateMerge_EmptySessionID(t *testing.T) {
 	service.PatchContextStateMerge("", map[string]string{"mode": string(modeJSON)})
 }
 
+// TestPatchContextStateMerge_FirstUsageWrite pins the NULL-scan fix.
+//
+// A session whose context_state has no `usage` key yet (a fresh one, or one
+// whose turns all ended abnormally) returns SQL NULL from json_extract, and
+// scanning that into a string FAILS. The read-then-merge step then bailed out
+// early, skipping the merge protection and logging a warning on every write.
+// COALESCE turns the missing key into the empty string the code already
+// handles, so the write goes through the normal merge path.
+func TestPatchContextStateMerge_FirstUsageWrite(t *testing.T) {
+	setupDB(t)
+
+	sid := helperCreateSession(t, "/project", "claude", "Test")
+	// Only a mode is stored: no `usage` key at all, which is the NULL case.
+	_, _ = store.WriteExec(
+		"UPDATE chat_sessions SET context_state = ? WHERE id = ?",
+		`{"mode":{"currentModeId":"full"}}`, sid,
+	)
+
+	usageJSON, _ := json.Marshal(service.UsageStatePersist{Used: 662619, Size: 1000000})
+	service.PatchContextStateMerge(sid, map[string]string{"usage": string(usageJSON)})
+
+	state := service.GetContextState(sid)
+	if state == nil || state.Usage == nil {
+		t.Fatal("the first usage write must land, got no usage state")
+	}
+	if state.Usage.Used != 662619 || state.Usage.Size != 1000000 {
+		t.Fatalf("usage must be stored, got %+v", state.Usage)
+	}
+	// The other key must survive the merge.
+	if state.Mode == nil || state.Mode.CurrentModeID != "full" {
+		t.Fatalf("the existing mode must survive, got %+v", state.Mode)
+	}
+}
+
 func TestGetContextState_MalformedJSON(t *testing.T) {
 	setupDB(t)
 

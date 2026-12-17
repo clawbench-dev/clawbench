@@ -7,6 +7,8 @@ import { stopRemoteControlHelper } from './remoteControl'
 import { createMainWindow, getMainWindow } from './window'
 import { registerBridge } from './bridge'
 import { registerCertificateHandler } from './certificate'
+import { installBrowserPartitionRules } from './browser'
+import { registerBrowserDriverIpc } from './browserDriver'
 import { handOffToPointedVersion } from './install'
 import { applyInstanceProfile } from './instance'
 import { flushFloatingBounds, hasAppTray, initFloating, openMainWindow } from './floating'
@@ -169,6 +171,8 @@ app.whenReady().then(async () => {
   // No OS menu bar — the app is fully UI-driven.
   Menu.setApplicationMenu(null)
   registerBridge()
+  // 内嵌浏览器的动作执行（CDP）：渲染层把动作交进来，主进程对那个 webview 的页面执行。
+  registerBrowserDriverIpc()
   // Prompt (once per connection) when a server's TLS certificate cannot be
   // verified, instead of failing the navigation outright. Mirrors Android's
   // "Trust and continue" dialog; without this a self-hosted server with a
@@ -211,6 +215,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
     return allowedPermissions.has(permission)
   })
+  // The in-app browser tab (left dock's 「浏览器」) runs in its own storage
+  // partition. Its rules are installed on that partition, not on one <webview>
+  // tag: a webview a user-written app created with a different `partition`
+  // attribute would otherwise bypass them. Everything is denied there — the
+  // whitelist above belongs to the app, not to a web page.
+  installBrowserPartitionRules()
   // Answer getDisplayMedia from the source the renderer declared. Installed
   // here (after ready) because the default session does not exist earlier.
   installDisplayMediaHandler()

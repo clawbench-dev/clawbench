@@ -804,6 +804,36 @@ func TestBuildChatRequest_BuiltinSkipsForkInjection(t *testing.T) {
 	}
 }
 
+// TestBuildChatRequest_BuiltinCompactCommand pins the manual "/compact" path
+// for the built-in agent.
+//
+// The in-process agent has no slash-command channel: without this flag the text
+// reached the model as prose and nothing was compacted, leaving no way to
+// compact a session that sits under the 75% gate while the endpoint is already
+// refusing its prompt.
+func TestBuildChatRequest_BuiltinCompactCommand(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	seedHistory(t, "compact-sess", [][2]string{
+		{"user", "first question"},
+		{"assistant", "first answer"},
+	})
+
+	req := BuildChatRequest("/compact", "compact-sess", "/tmp/p", builtinBackendID,
+		builtinBackendID, "", "", "", "/tmp/p", false)
+	if !req.ForceCompact {
+		t.Fatal("a /compact message must set ForceCompact for the built-in agent")
+	}
+
+	// An ordinary message must NOT set it, or every turn would pay for a
+	// summary call.
+	plain := BuildChatRequest("next question", "compact-sess", "/tmp/p", builtinBackendID,
+		builtinBackendID, "", "", "", "/tmp/p", false)
+	if plain.ForceCompact {
+		t.Fatal("an ordinary message must not force compaction")
+	}
+}
+
 // TestBuildChatRequest_ExternalBackendKeepsForkInjection pins the other side:
 // every external CLI still needs the rendered block, because it has no way to
 // read our rows.

@@ -511,10 +511,9 @@ const hasWindow = computed(() => (usageSnapshot.value?.size ?? 0) > 0)
 // so showing the button only produced an error after the click.
 const canCompactHere = computed(() => {
   if (!hasWindow.value) return false
-  // Single chat: a built-in agent has no slash-command channel either. Its
-  // context is compacted by the engine itself, so "/compact" would arrive at
-  // the model as a prose message.
-  if (!isTargeted.value) return !isBuiltinAgent(props.agentId || '')
+  // Single chat: the built-in agent handles "/compact" in its own engine
+  // (ai.ChatRequest.ForceCompact), so it compacts just like an ACP agent does.
+  if (!isTargeted.value) return true
   if (!target.value?.isGroupMember) return false
   // The member row's agent is the authority; its ACP command decides whether a
   // slash-command channel exists at all.

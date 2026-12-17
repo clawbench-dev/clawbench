@@ -21,12 +21,22 @@ func writeBytes(t *testing.T, name string, data []byte) string {
 // "this file is damaged" / "this PDF has no text layer, OCR it"), so a generic
 // failure would be unactionable.
 func TestExtractPDF_ReportsWhyItCouldNotRead(t *testing.T) {
-	// Not a PDF at all: the library cannot even open it.
+	// Not a PDF at all: the library cannot even open it. That is a file we
+	// cannot read, NOT an encrypted one — telling the user to remove a password
+	// they do not have is worse than saying nothing.
 	notPDF := writeBytes(t, "notes.pdf", []byte("this is not a pdf"))
 	_, err := extractPDF(notPDF)
 	var fe *FileError
 	require.ErrorAs(t, err, &fe)
-	require.Equal(t, ReasonPDFEncrypted, fe.Reason, "pdf.Open failing is reported as unopenable/encrypted")
+	require.Equal(t, ReasonPDFMalformed, fe.Reason,
+		"a file that cannot be opened is reported as unreadable, not as encrypted")
+
+	// A PDF that only lost its tail (a truncated download) is the same case:
+	// the library says "missing %%EOF", which is not about a password.
+	truncated := writeBytes(t, "cut.pdf", []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"))
+	_, err = extractPDF(truncated)
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, ReasonPDFMalformed, fe.Reason)
 
 	// A PDF whose page has no text layer (an image-only scan) reads as "no
 	// text", not as a damaged file: that is the case OCR fixes.

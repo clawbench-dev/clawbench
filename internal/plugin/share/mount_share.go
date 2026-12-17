@@ -44,6 +44,9 @@ func MountShareRoutes(m plugins.Mount) {
 	// /api/share/session because that one operates on a single session id, and an
 	// archived session has no addressable id left.
 	m.Auth("/api/share/session/list", ServeSessionShareList)
+	// Security settings and visit log for any share kind (file/session/meeting).
+	m.Auth("/api/share/settings", ServeShareSettings)
+	m.Auth("/api/share/views", ServeShareViews)
 	m.Public("/api/share/", ServeSharePublic)
 	m.Public("/share/", ServeSharePage)
 }

@@ -23,6 +23,7 @@ import { isEmbeddedServerActive, isEmbeddedServerUrl } from './localServer'
 import { isStartupSettled, whenStartupSettled } from './startupGate'
 import { embeddedServerLabels } from './labels'
 import { record } from './clientLog'
+import { attachWebviewGuard } from './browser'
 import { instanceLabel } from './instance'
 import { boundsToPersist, resolveStartupBounds, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, type WindowBounds } from './windowGeometry'
 import { WINDOW_STATE_CHANNEL, type WindowState } from '../shared/types'
@@ -583,7 +584,12 @@ export function createMainWindow(): BrowserWindow {
     // centred default and the user's size/position is lost with no error.
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false },
+    // webviewTag: the left dock's 「浏览器」 tab is an Electron <webview>. The
+    // tag is inert without this switch. It also means any script on this page
+    // can create one — which is why `attachWebviewGuard` (browser.ts) rewrites
+    // every webview's webPreferences unconditionally and the browser partition
+    // carries its own permission/navigation rules.
+    webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true },
   })
   // Maximize before the window is shown, so a maximized restore does not flash
   // the restored rect first.
@@ -602,6 +608,10 @@ export function createMainWindow(): BrowserWindow {
   registerWindowGeometryPersistence(mainWindow)
   registerContextMenu(mainWindow.webContents)
   registerKeyboardShortcuts(mainWindow.webContents)
+  // Every <webview> in this window is forced into safe webPreferences here
+  // (see browser.ts): the event cannot tell our browser tab from one a
+  // user-written app created, so the rewrite is unconditional.
+  attachWebviewGuard(mainWindow.webContents)
   registerUnloadGuard(mainWindow)
   registerCloseInterception(mainWindow)
   registerWindowStateReporting(mainWindow)
@@ -749,13 +759,4 @@ export function showLoginPage(): void {
     abortVersionGate()
     mainWindow.loadFile(loginPagePath())
   }
-}
-
-export function openSandboxWindow(port: number, protocol: string, _host: string, path: string): void {
-  const win = new BrowserWindow({
-    width: 1000, height: 720,
-    webPreferences: { partition: `sandbox-${port}`, contextIsolation: true },
-  })
-  registerContextMenu(win.webContents)
-  win.loadURL(`${protocol}://localhost:${port}${path || '/'}`)
 }

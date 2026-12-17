@@ -229,7 +229,7 @@ func TestExtractHTML_Structure(t *testing.T) {
 	require.ErrorContains(t, err, "open html")
 }
 
-// A file that is not a PDF at all is refused as encrypted/malformed rather than
+// A file that is not a PDF at all is refused as unreadable rather than
 // panicking: the library's own panics are recovered per document and per page.
 func TestExtractPDF_RejectsNonPDF(t *testing.T) {
 	dir := t.TempDir()
@@ -238,17 +238,18 @@ func TestExtractPDF_RejectsNonPDF(t *testing.T) {
 	_, err := extractPDF(bogus)
 	var fe *FileError
 	require.ErrorAs(t, err, &fe)
-	require.Equal(t, ReasonPDFEncrypted, fe.Reason, "an unreadable container is the encrypted/unknown case")
+	require.Equal(t, ReasonPDFMalformed, fe.Reason, "an unreadable container is the malformed case")
 
 	// Through the public entry point the same verdict comes back with no blocks.
 	blocks, _, err := ExtractFile(bogus, ".PDF", 1<<20)
 	require.Nil(t, blocks)
 	require.ErrorAs(t, err, &fe)
 
-	// A missing file is the same verdict: pdf.Open cannot open it.
+	// A missing file is the same verdict: pdf.Open cannot open it, and "the
+	// file is gone" is not an encryption problem either.
 	_, err = extractPDF(filepath.Join(dir, "gone.pdf"))
 	require.ErrorAs(t, err, &fe)
-	require.Equal(t, ReasonPDFEncrypted, fe.Reason)
+	require.Equal(t, ReasonPDFMalformed, fe.Reason)
 }
 
 // A PDF with no pages is "no text" rather than a parse failure: the file parsed

@@ -416,6 +416,7 @@ const FullSchema = `
 			root TEXT NOT NULL DEFAULT '',
 			project_id INTEGER NOT NULL DEFAULT 0,
 			expires_at DATETIME,
+			password_hash TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE TABLE IF NOT EXISTS project_forges (
@@ -446,6 +447,7 @@ const FullSchema = `
 			session_id TEXT NOT NULL,
 			message_ids TEXT NOT NULL DEFAULT '[]',
 			expires_at DATETIME,
+			password_hash TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		-- DeleteProjectData cleans this table by group_id; without it here the

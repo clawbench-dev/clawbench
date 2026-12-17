@@ -160,6 +160,10 @@ type liveShareCreateOptions struct {
 	transport string
 	// priority is the quality/latency trade-off ("latency" or "quality").
 	priority string
+	// password is the optional access password for the meeting link.
+	password string
+	// ttlDays is the optional explicit expiry (0 = never expires; nil = default).
+	ttlDays *int
 }
 
 // liveShareCreateBody derives the share title, the capture flags and the
@@ -195,6 +199,9 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// take the defaults (TCP first, latency first).
 		Transport string `json:"transport"`
 		Priority  string `json:"priority"`
+		// Optional link security chosen on the create form.
+		Password string `json:"password"`
+		TTLDays  *int   `json:"ttlDays"`
 	}
 	opts := liveShareCreateOptions{video: true}
 	if r.Body != nil {
@@ -219,6 +226,8 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.diarize = body.Diarize
 	opts.transport = liveshare.NormalizeTransport(body.Transport)
 	opts.priority = liveshare.NormalizePriority(body.Priority)
+	opts.password = body.Password
+	opts.ttlDays = body.TTLDays
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
 		opts.title = textutil.TruncateRunes(opts.title, 80, "…")
@@ -239,28 +248,26 @@ var liveShareReuseGrace = 10 * time.Second
 
 func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath string) {
 	opts := liveShareCreateBody(r)
+	var sharePasswordHash string
+	if opts.password != "" {
+		hash, hashErr := sharecore.HashPassword(opts.password)
+		if hashErr != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SharePasswordInvalid")
+			return
+		}
+		sharePasswordHash = hash
+	}
+	if opts.ttlDays != nil && !service.ValidShareTTLDays(*opts.ttlDays) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
+		return
+	}
 	// Resolve the relay BEFORE the room exists. A meeting that asked for the
 	// relay and cannot have it must not start as a p2p room that silently caps
 	// at eight people: the ninth joiner would be told "room full" while the host
 	// believes they are running a three-hundred-seat training.
-	var relayCfg liveshare.LiveKitConfig
-	if opts.useRelay {
-		cfg, err := service.GetLiveSFUConfig()
-		if err != nil {
-			slog.Error("liveshare: read relay config failed", "err", err)
-			model.WriteError(w, model.Internal(err))
-			return
-		}
-		if !cfg.Configured() {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "LiveShareRelayNotConfigured")
-			return
-		}
-		relayCfg = liveshare.LiveKitConfig{
-			URL:       cfg.URL,
-			APIURL:    cfg.APIBaseURL(),
-			APIKey:    cfg.APIKey,
-			APISecret: cfg.APISecret,
-		}
+	relayCfg, relayOK := liveShareRelayConfig(w, r, opts.useRelay)
+	if !relayOK {
+		return
 	}
 
 	room, err := createLiveShareRoom(projectPath, opts.title)
@@ -295,33 +302,7 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 	// disagree. Before the publisher attaches (the grace window, a retry) this
 	// block still runs, which is exactly the case the old comment was about.
 	if !liveRoomInProgress(room) {
-		// Transport first: everything below assumes the room's topology.
-		// SetMode refuses on a live room, which is why it sits inside this
-		// guard like the rest of the starting state.
-		mode := liveshare.ModeP2P
-		if opts.useRelay {
-			mode = liveshare.ModeSFU
-		}
-		room.SetMode(mode, relayCfg, liveshare.DefaultMaxViewers)
-		room.SetTransport(opts.transport)
-		room.SetPriority(opts.priority)
-		room.SetNotesEnabled(opts.notes)
-		room.SetVideoEnabled(opts.video)
-		room.SetCameraEnabled(opts.camera)
-		room.SetHostScreen(opts.hostScreen)
-		// The audience permissions are part of the room's starting state, so a
-		// host who ticked them in the create form does not have to tick them
-		// again in the meeting. Routed through the same appliers as the control
-		// frames so the two paths cannot drift (they are the same switch).
-		applySetTalkEnabled(room, opts.allowTalk)
-		applySetScreenEnabled(room, opts.allowMemberScreen)
-		// The meeting row is created when the publisher attaches, later than
-		// this request. Hand the choice across so the row is born with it. Only
-		// a room that is still starting accepts it: a second POST during the
-		// meeting must not re-arm a switch the user has since turned off.
-		if opts.diarize {
-			pendingDiarize.Store(room.Token(), true)
-		}
+		applyLiveShareStartingState(room, opts, relayCfg, sharePasswordHash)
 	}
 
 	resp := liveShareManageResponse{
@@ -355,6 +336,84 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 // hostRelayIdentity is the publisher's identity inside LiveKit. The prefix keeps
 // it from colliding with a viewer id, and matches what the permission calls use.
 const hostRelayIdentity = "host"
+
+// liveShareRelayConfig resolves the relay (LiveKit) config for a create request
+// that asked for it. ok=false means the response has already been written (a
+// config read failure or "relay not configured").
+//
+// Split out of serveLiveShareCreate so that function's branch count stays
+// readable.
+func liveShareRelayConfig(w http.ResponseWriter, r *http.Request, useRelay bool) (liveshare.LiveKitConfig, bool) {
+	if !useRelay {
+		return liveshare.LiveKitConfig{}, true
+	}
+	cfg, err := service.GetLiveSFUConfig()
+	if err != nil {
+		slog.Error("liveshare: read relay config failed", "err", err)
+		model.WriteError(w, model.Internal(err))
+		return liveshare.LiveKitConfig{}, false
+	}
+	if !cfg.Configured() {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "LiveShareRelayNotConfigured")
+		return liveshare.LiveKitConfig{}, false
+	}
+	return liveshare.LiveKitConfig{
+		URL:       cfg.URL,
+		APIURL:    cfg.APIBaseURL(),
+		APIKey:    cfg.APIKey,
+		APISecret: cfg.APISecret,
+	}, true
+}
+
+// applyLiveShareStartingState writes the create form's choices into a room that
+// is still starting: topology, switches, audience permissions, and the two
+// "carry across to the meeting row" values (diarize / link security).
+//
+// It must NOT run on a room that already has somebody on the other side (see
+// liveRoomInProgress): a second POST during the meeting would revoke every
+// viewer's microphone and silently rewrite the picture flags.
+func applyLiveShareStartingState(
+	room *liveshare.Room,
+	opts liveShareCreateOptions,
+	relayCfg liveshare.LiveKitConfig,
+	sharePasswordHash string,
+) {
+	// Transport first: everything below assumes the room's topology.
+	// SetMode refuses on a live room, which is why it sits inside this guard
+	// like the rest of the starting state.
+	mode := liveshare.ModeP2P
+	if opts.useRelay {
+		mode = liveshare.ModeSFU
+	}
+	room.SetMode(mode, relayCfg, liveshare.DefaultMaxViewers)
+	room.SetTransport(opts.transport)
+	room.SetPriority(opts.priority)
+	room.SetNotesEnabled(opts.notes)
+	room.SetVideoEnabled(opts.video)
+	room.SetCameraEnabled(opts.camera)
+	room.SetHostScreen(opts.hostScreen)
+	// The audience permissions are part of the room's starting state, so a host
+	// who ticked them in the create form does not have to tick them again in the
+	// meeting. Routed through the same appliers as the control frames so the
+	// two paths cannot drift (they are the same switch).
+	applySetTalkEnabled(room, opts.allowTalk)
+	applySetScreenEnabled(room, opts.allowMemberScreen)
+	// The meeting row is created when the publisher attaches, later than this
+	// request. Hand the choice across so the row is born with it. Only a room
+	// that is still starting accepts it: a second POST during the meeting must
+	// not re-arm a switch the user has since turned off.
+	if opts.diarize {
+		pendingDiarize.Store(room.Token(), true)
+	}
+	if sharePasswordHash != "" || opts.ttlDays != nil {
+		sec := pendingShareSecurityValue{passwordHash: sharePasswordHash}
+		if opts.ttlDays != nil {
+			sec.expiresSet = true
+			sec.expiresAt = service.ShareExpiryForDays(*opts.ttlDays)
+		}
+		pendingShareSecurity.Store(room.Token(), sec)
+	}
+}
 
 // liveRoomInProgress reports whether a create request landed on a meeting that
 // is already running, in which case its body must not be applied.
@@ -438,6 +497,7 @@ func serveLiveShareEnd(w http.ResponseWriter, r *http.Request, projectPath strin
 	// the share" rather than a bare socket close.
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	LiveRegistry.Delete(token)
+	pendingShareSecurity.Delete(token)
 	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 	if projectID, err := store.ProjectIDForPath(projectPath); err == nil {
@@ -547,6 +607,21 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 			slog.Warn("liveshare: set diarize failed", "err", err)
 		}
 	}
+	if v, ok := pendingShareSecurity.LoadAndDelete(token); ok {
+		sec, isSec := v.(pendingShareSecurityValue)
+		if !isSec {
+			slog.Warn("liveshare: pending share security has unexpected type", "token", token)
+			return projectID
+		}
+		var hashPtr *string
+		if sec.passwordHash != "" {
+			h := sec.passwordHash
+			hashPtr = &h
+		}
+		if _, err := service.UpdateShareSecurity(service.ShareKindMeeting, token, hashPtr, sec.expiresSet, sec.expiresAt); err != nil {
+			slog.Warn("liveshare: apply link security failed", "err", err)
+		}
+	}
 	return projectID
 }
 
@@ -653,6 +728,7 @@ func endPublisherSession(room *liveshare.Room, token string, projectID int64, pr
 	// Nothing attached to consume it, so it would otherwise sit until the token
 	// is reused.
 	pendingDiarize.Delete(token)
+	pendingShareSecurity.Delete(token)
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	// Close the record and archive the chat while the project path is still
 	// known. Best effort: losing the archive must not keep the meeting open.
@@ -936,6 +1012,9 @@ func prepareViewerSocket(w http.ResponseWriter, r *http.Request) (room *liveshar
 		// been reaped yet; treat it as gone rather than letting a viewer attach
 		// to a room nobody is publishing to.
 		http.NotFound(w, r)
+		return nil, "", false
+	}
+	if !liveNoteShareUnlocked(w, r, token) {
 		return nil, "", false
 	}
 	name = sanitizeLiveViewerName(r.URL.Query().Get("name"))

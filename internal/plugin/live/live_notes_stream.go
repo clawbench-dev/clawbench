@@ -68,6 +68,19 @@ const (
 // use.
 var pendingDiarize sync.Map
 
+// pendingShareSecurityValue is the create-time access password/expiry for a
+// meeting link, handed from the create request to the row created when the
+// publisher attaches.
+type pendingShareSecurityValue struct {
+	passwordHash string
+	expiresSet   bool
+	expiresAt    any
+}
+
+// pendingShareSecurity carries the create-time link security for a meeting.
+// Deleted on first use.
+var pendingShareSecurity sync.Map
+
 // notesStreamSampleRate is the PCM rate the client is told to send and the
 // rate the buffered path labels its WAV with.
 const notesStreamSampleRate = 16000

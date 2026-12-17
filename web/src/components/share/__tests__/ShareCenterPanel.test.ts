@@ -49,6 +49,16 @@ vi.mock('@/utils/shareActions', () => ({
   openSystemMail: h.openSystemMail,
 }))
 vi.mock('@/composables/useSettingsConfig', () => ({ serverConfig: { value: { mail: { enabled: true } } } }))
+// ModalDialog teleports to <body> and animates; the same passthrough stand-in
+// every other dialog test uses, so the slot content lands inside the wrapper.
+vi.mock('@/components/common/ModalDialog.vue', () => ({
+  default: {
+    name: 'ModalDialog',
+    props: ['open', 'title', 'zIndex'],
+    emits: ['close'],
+    template: '<div v-if="open" class="modal-dialog"><div class="modal-header"><span class="modal-title">{{ title }}</span></div><div class="modal-body"><slot /></div><div class="modal-footer"><slot name="footer" /></div></div>',
+  },
+}))
 
 import ShareCenterPanel from '@/components/share/ShareCenterPanel.vue'
 import { emitShareChanged, _resetShareChangedForTest } from '@/composables/useShareEvents'
@@ -60,7 +70,23 @@ const i18n = createI18n({
   fallbackWarn: false,
   messages: {
     en: {
-      common: { retry: 'Retry', loading: 'Loading' },
+      common: { retry: 'Retry', loading: 'Loading', cancel: 'Cancel', confirm: 'OK', close: 'Close' },
+      shareSecurity: {
+        password: 'Access password',
+        passwordKeepSet: 'Set — leave empty to keep',
+        passwordKeepUnset: 'Not set — leave empty to keep',
+        passwordHint: '4-64 chars',
+        clear: 'Clear',
+        undoClear: 'Undo',
+        willClear: 'Will clear',
+        ttl: 'Expires after (days)',
+        ttlKeep: 'Leave empty to keep',
+        ttlInvalid: 'Invalid days',
+        statusPasswordSet: 'Password set',
+        statusExpires: 'Expires {time}',
+        passwordUnset: 'No password set',
+        statusNever: 'Never expires',
+      },
       shareCenter: {
         title: 'Sharing',
         refresh: 'Refresh',
@@ -93,7 +119,6 @@ const i18n = createI18n({
         copyDirectLink: 'Copy direct link',
         directCopied: 'Direct link copied — opens the file',
         shareTo: 'Share to another app',
-        copyInstead: 'Copy instead',
         mail: 'Send by email',
         mailSubject: '{name}',
         mailBody: 'Link: {url}',
@@ -109,6 +134,24 @@ const i18n = createI18n({
         sharedAt: 'Shared {time}',
         meetingSwitchOn: 'Public',
         meetingSwitchOff: 'Private',
+        hasPassword: 'Password',
+        factExpiry: 'Expires',
+        viewCount: '{count} visits',
+        factViews: 'Views',
+        factLastViewed: 'Last',
+        neverExpires: 'Never',
+        expiresIn: '{time} ({days}d left)',
+        expiredAt: 'Expired {time}',
+        expired: 'Expired',
+        openPageShort: 'Open',
+        securityTitle: 'Access settings',
+        saveSettings: 'Save',
+        settingsSaved: 'Saved',
+        nothingToSave: 'Nothing',
+        viewsTitle: 'Visit log',
+        refreshViews: 'Refresh',
+        noViews: 'No visits',
+        viewsFailed: 'Failed',
       },
     },
   },
@@ -381,16 +424,14 @@ describe('ShareCenterPanel — actions', () => {
     expect(h.toastShow).toHaveBeenCalledWith('Share to another app', expect.anything())
   })
 
-  it('says "copied" instead of "shared" when the host has no share sheet', async () => {
+  it('hides the share button on a host with no share sheet (the field copy is the only copy)', async () => {
+    // 桌面和普通浏览器没有系统分享面板：点这个按钮只是把链接写进剪贴板，
+    // 与地址栏右边那个复制按钮是同一个动作。所以干脆不给它。
     h.capability.mockReturnValue('copy')
-    h.shareLink.mockResolvedValue('copied')
     stubAll()
     const wrapper = await openRow('report.md')
 
-    await wrapper.find('[data-action="share-to"]').trigger('click')
-    await flushPromises()
-
-    expect(h.toastShow).toHaveBeenCalledWith('Link copied', expect.anything())
+    expect(wrapper.find('[data-action="share-to"]').exists()).toBe(false)
   })
 
   it('opens the composer with the link prefilled', async () => {
@@ -676,5 +717,159 @@ describe('ShareCenterPanel — live updates', () => {
     emitShareChanged('session')
     await flushPromises()
     expect(calls.length).toBe(before)
+  })
+})
+
+describe('ShareCenterPanel — card facts and the access-settings dialog', () => {
+  const FUTURE = new Date(Date.now() + 5 * 86400000).toISOString()
+  const PAST = new Date(Date.now() - 5 * 86400000).toISOString()
+
+  function stubWithFacts() {
+    return stubFetch({
+      '/api/share/list': () => ({
+        body: {
+          shares: [
+            {
+              token: 'f1', name: 'report.md', path: 'docs/report.md',
+              createdAt: '2026-11-01T00:00:00Z', exists: true, isDir: false,
+              expiresAt: FUTURE, hasPassword: true, viewCount: 7,
+              lastViewedAt: '2026-12-01T08:00:00Z',
+            },
+            {
+              token: 'f2', name: 'old.txt', path: 'old.txt',
+              createdAt: '2026-10-01T00:00:00Z', exists: true, isDir: false,
+              expiresAt: PAST, hasPassword: false, viewCount: 0,
+            },
+          ],
+        },
+      }),
+      '/api/share/session/list': () => ({ body: { shares: [] } }),
+      '/api/live-share/notes/sessions': () => ({ body: { sessions: [] } }),
+      '/api/share/views': () => ({ body: { views: [] } }),
+      '/api/share/settings': () => ({ body: { ok: true } }),
+    })
+  }
+
+  function rowByName(wrapper: ReturnType<typeof mountPanel>, name: string) {
+    const row = wrapper.findAll('.share-row').find((r) => r.find('.share-row-name').text() === name)
+    expect(row, `row "${name}" must be listed`).toBeTruthy()
+    return row!
+  }
+
+  it('shows expiry, visit count and last visit as their own facts line', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const row = rowByName(wrapper, 'report.md')
+    const facts = row.find('[data-role="share-facts"]')
+    expect(facts.exists(), 'the facts line must exist').toBe(true)
+    expect(facts.text()).toContain('Expires')
+    expect(facts.text()).toContain('(5d left)')
+    expect(facts.text()).toContain('7 visits')
+    expect(facts.text()).toContain('Last')
+  })
+
+  it('says "Never" for a link with no expiry, and marks an expired one', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const old = rowByName(wrapper, 'old.txt')
+    expect(old.find('[data-role="share-facts"]').text()).toContain('Expired')
+    expect(old.find('[data-badge="expired"]').exists()).toBe(true)
+    expect(rowByName(wrapper, 'report.md').find('[data-badge="expired"]').exists()).toBe(false)
+  })
+
+  it('shows the password badge only on a link that has one', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(rowByName(wrapper, 'report.md').find('[data-badge="password"]').exists()).toBe(true)
+    expect(rowByName(wrapper, 'old.txt').find('[data-badge="password"]').exists()).toBe(false)
+  })
+
+  it('does not put the password/expiry inputs in the expanded panel', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+    await rowByName(wrapper, 'report.md').find('.share-row-main').trigger('click')
+    await flushPromises()
+
+    // The editor lives in a dialog now: keeping it open in the row made every
+    // expanded row a form, and the user asked for it to be one click away.
+    expect(wrapper.find('.share-row-panel [data-role="share-password-input"]').exists()).toBe(false)
+    expect(wrapper.find('.share-row-panel [data-action="save-settings"]').exists()).toBe(false)
+    // …but the entry to it is there.
+    expect(wrapper.find('.share-row-panel [data-action="share-settings"]').exists()).toBe(true)
+  })
+
+  it('opens the dialog from the row and sends the typed values', async () => {
+    const calls = stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+    await rowByName(wrapper, 'report.md').find('.share-row-main').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-action="share-settings"]').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.find('.share-security-dialog')
+    expect(dialog.exists(), 'the access-settings dialog must open').toBe(true)
+    // The dialog states the current state before the fields, so the user does
+    // not have to remember whether a password was set.
+    expect(dialog.find('[data-role="security-state"]').text()).toContain('Password set')
+
+    await dialog.find('[data-role="share-password-input"]').setValue('newpass')
+    await dialog.find('[data-role="share-ttl-input"]').setValue('30')
+    await wrapper.find('[data-action="save-settings"]').trigger('click')
+    await flushPromises()
+
+    const patch = calls.find((c) => c.url.startsWith('/api/share/settings'))
+    expect(patch, 'saving must PATCH /api/share/settings').toBeTruthy()
+    const body = JSON.parse(String(patch!.init?.body))
+    expect(body).toMatchObject({ kind: 'file', token: 'f1', password: 'newpass', ttlDays: 30 })
+  })
+
+  it('renders the text actions with an icon and a short label, and the single-action ones icon-only', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+    await rowByName(wrapper, 'report.md').find('.share-row-main').trigger('click')
+    await flushPromises()
+
+    const openPage = wrapper.find('[data-action="open-page"]')
+    expect(openPage.text()).toBe('Open')
+    expect(openPage.find('svg').exists()).toBe(true)
+
+    for (const action of ['mail', 'revoke', 'share-settings']) {
+      const btn = wrapper.find(`[data-action="${action}"]`)
+      expect(btn.find('svg').exists(), `${action} must carry an icon`).toBe(true)
+      expect(btn.text().length, `${action} keeps a text label`).toBeGreaterThan(0)
+    }
+
+    // Single-action controls are icon-only (they carry a title for hover).
+    // copy-direct is asserted on the password-less row below: a link with a
+    // password hides it, because the direct URL cannot be unlocked.
+    for (const action of ['open-source', 'refresh-views']) {
+      const btn = wrapper.find(`[data-action="${action}"]`)
+      expect(btn.exists(), `${action} must exist`).toBe(true)
+      expect(btn.text(), `${action} must be icon-only`).toBe('')
+      expect(btn.attributes('title')).toBeTruthy()
+    }
+  })
+
+  it('keeps the icon-only direct-link action on a link without a password', async () => {
+    stubWithFacts()
+    const wrapper = mountPanel()
+    await flushPromises()
+    await rowByName(wrapper, 'old.txt').find('.share-row-main').trigger('click')
+    await flushPromises()
+
+    const btn = wrapper.find('[data-action="copy-direct"]')
+    expect(btn.exists(), 'a password-less file link offers the direct URL').toBe(true)
+    expect(btn.text()).toBe('')
+    expect(btn.attributes('title')).toBeTruthy()
   })
 })

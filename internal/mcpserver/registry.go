@@ -168,15 +168,16 @@ type toolMeta struct {
 // 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
 // 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
-	GroupSearch = "search"
-	GroupTask   = "task"
-	GroupAgent  = "agent"
-	GroupConfig = "config"
+	GroupSearch  = "search"
+	GroupTask    = "task"
+	GroupAgent   = "agent"
+	GroupConfig  = "config"
+	GroupBrowser = "browser"
 )
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -184,7 +185,7 @@ func Groups() []string {
 // 名字必须与 tools_*.go 里 AddTool 的 Name 一致；两者由测试钉住
 // （缺一条元数据或多一条不存在的工具都会红），所以新增工具的人必须在这里补一行。
 //
-// 只读：list_* / get_* / search_* / query_usage / read_user_guide。
+// 只读：list_* / get_* / search_* / query_usage。
 // 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
 // internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
 var toolMetas = map[string]toolMeta{
@@ -198,7 +199,6 @@ var toolMetas = map[string]toolMeta{
 	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupSearch, ReadOnly: true},
 	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupSearch, ReadOnly: true},
 	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
-	"read_user_guide":       {Label: "阅读用户手册", Group: GroupSearch, ReadOnly: true},
 
 	// 任务 + Forge
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},
@@ -244,11 +244,40 @@ var toolMetas = map[string]toolMeta{
 	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
+	// 记忆（自我提升）
+	"memory_list":  {Label: "列出记忆", Group: GroupConfig, ReadOnly: true},
+	"memory_write": {Label: "写入或删除记忆", Group: GroupConfig},
+
 	// 凭证（给第三方 CLI 的 MCP 工具）
 	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
 	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},
 	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, Dangerous: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
+
+	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
+	//
+	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
+	// （导航、点击、输入、按键、滚动、悬浮、下拉框、等、答弹窗），不标只读
+	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的
+	// 工具。browser_find 不改页面（只是找到元素并给个编号），但它会让页面
+	// 多一个标记属性，仍按只读处理：它不导航也不点击。
+	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
+	"browser_back":       {Label: "浏览器后退一页", Group: GroupBrowser},
+	"browser_snapshot":   {Label: "查看浏览器当前页面", Group: GroupBrowser, ReadOnly: true},
+	"browser_screenshot": {Label: "截取浏览器画面", Group: GroupBrowser, ReadOnly: true},
+	"browser_click":      {Label: "点击浏览器里的元素", Group: GroupBrowser},
+	"browser_type":       {Label: "在浏览器里填写文字", Group: GroupBrowser},
+	"browser_press":      {Label: "在浏览器里按键", Group: GroupBrowser},
+	"browser_scroll":     {Label: "滚动浏览器页面", Group: GroupBrowser},
+	"browser_hover":      {Label: "在浏览器里悬浮到元素上", Group: GroupBrowser},
+	"browser_select":     {Label: "在浏览器里选下拉框", Group: GroupBrowser},
+	"browser_find":       {Label: "按文字在浏览器里找元素", Group: GroupBrowser, ReadOnly: true},
+	"browser_wait":       {Label: "等浏览器页面出现变化", Group: GroupBrowser},
+	"browser_dialog":     {Label: "回答浏览器的弹窗", Group: GroupBrowser},
+	"browser_tabs":       {Label: "列出浏览器标签", Group: GroupBrowser, ReadOnly: true},
+	"browser_tab":        {Label: "切换浏览器标签", Group: GroupBrowser},
+	"browser_new_tab":    {Label: "新开浏览器标签", Group: GroupBrowser},
+	"browser_close_tab":  {Label: "关闭浏览器标签", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

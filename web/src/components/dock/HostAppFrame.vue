@@ -170,8 +170,16 @@
         </template>
       </EmptyState>
 
+      <!--
+        应用页面（同页渲染）。
+
+        切走时**不拆**：面板只是被 `v-show` 藏起来，页面、脚本、输入到一半的
+        内容、滚动位置都留着（用户切回来不该像重新打开一次）。页面各自有一份
+        window / document 替身，所以两个应用同时活着不会互相覆盖
+        （见 `utils/appScope.ts`）。
+      -->
       <div
-        v-else-if="!app.broken && !needsStart && active"
+        v-else-if="!app.broken && !needsStart"
         :key="reloadKey"
         ref="frameRef"
         class="host-app-page"
@@ -188,6 +196,7 @@ import { Boxes } from 'lucide-vue-next'
 import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
 import { scopeAppCss } from '@/utils/styleScope'
+import { createAppScope, wrapAppScript, type AppScope } from '@/utils/appScope'
 import EmptyState from '@/components/common/EmptyState.vue'
 import WarningBanner from '@/components/common/WarningBanner.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -214,9 +223,10 @@ import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useD
  *
  *   - **把页面取回来并挂进去**：页面由平台从应用目录发出，这里 fetch 之后按节点
  *     注入（不能一把 innerHTML：那样插进去的 <script> 不会执行）。
- *   - **装宿主接口**：`window.__clawbenchHostApp`，SDK 用它通知"数据变了 / 要往
- *     聊天区塞文字 / 拖了一条东西出来"。注入时把 appId 闭包进去，一个应用因此
- *     调不到另一个应用的回调。
+ *   - **给每个应用一份自己的 `window` / `document`**（`utils/appScope.ts`）：宿主
+ *     接口挂在这份替身的 `__clawbenchHostApp` 上，`getElementById` 这类整篇文档的
+ *     查询也限定在它自己的容器里。有了它，两个应用的页面才能同时活着——用户切走
+ *     再切回来看到的是原来那一份，不是重新加载过的。
  *   - **推宿主环境**：主题、语言、缩放。虽然是同一个文档，应用的 CSS 变量也能用，
  *     但它自己的配色要跟着深浅切换，仍然得知道当前是哪种。
  */
@@ -263,6 +273,15 @@ const runtimeError = ref('')
 const frameRef = ref<HTMLDivElement | null>(null)
 /** 已注入到这个容器里的脚本与样式，卸载时一并清掉。 */
 let injectedNodes: HTMLElement[] = []
+/**
+ * 这个应用页面自己的 `window` / `document` 替身。
+ *
+ * 应用页面**切走不拆**（见下面 `watch(props.active)`），所以两个应用的页面会同时
+ * 活着。它们撞的是 `window.clawbench` / `__clawbenchHostApp` 那几个全局名字，
+ * 以及整篇文档的 `getElementById`、`document.addEventListener('paste')`——替身
+ * 把这些都关进本应用的容器里（见 `utils/appScope.ts`）。
+ */
+let scope: AppScope | null = null
 /**
  * 这一次打开是否已经自动启动过。
  *
@@ -373,9 +392,10 @@ const hostAppContext = computed<HostAppContext>(() => ({
 
 /** 把当前上下文推给页面；应用脚本还没执行时什么也不做。 */
 function postContext(): void {
-  // 同页之后不再走 postMessage：SDK 把接收入口挂在 window.clawbench 上。
-  // 应用脚本可能还没执行，所以拿不到就跳过——它初始化后会主动要一次。
-  const api = (window as unknown as { clawbench?: { __hostSetContext?: (c: unknown) => void } }).clawbench
+  // 同页之后不再走 postMessage：SDK 把接收入口挂在它自己那份 window.clawbench 上。
+  // 应用脚本可能还没执行，所以拿不到就跳过——脚本装好 SDK 时会再推一次
+  // （见 createAppScope 的 onSdkAssigned）。
+  const api = scope?.sdk() as { __hostSetContext?: (c: unknown) => void } | undefined
   api?.__hostSetContext?.(hostAppContext.value)
 }
 
@@ -403,7 +423,7 @@ function onAppDataChanged(): void {
 
 /** 把"数据可能变了"推给应用页面；页面用 `clawbench.onDataChange` 接。 */
 function postDataChanged(): void {
-  const api = (window as unknown as { clawbench?: { __hostDataChanged?: () => void } }).clawbench
+  const api = scope?.sdk() as { __hostDataChanged?: () => void } | undefined
   api?.__hostDataChanged?.()
 }
 
@@ -427,11 +447,11 @@ watch(
  * 宿主交给应用页面的接口：SDK 里的 `notifyHost` 会调这里。
  *
  * 同页之后不再需要"按窗口身份认人"——没有第二个窗口了。取而代之的是**每个
- * 应用页面独占一个容器**，容器上带着 `data-host-app`，注入脚本时把它作为
- * 闭包变量传进去，所以一个应用调不到另一个应用的回调。
+ * 应用页面独占一份 window 替身**（见 `utils/appScope.ts`），这份接口装在替身的
+ * `__clawbenchHostApp` 上，所以一个应用调不到另一个应用的回调。
  */
-function installHostBridge(appId: string): void {
-  const host = {
+function buildHostBridge(appId: string): Record<string, unknown> {
+  return {
     dataChanged: () => onAppDataChanged(),
     injectChat: (payload: { text?: string; files?: unknown }) => {
       const text = typeof payload?.text === 'string' ? payload.text : ''
@@ -466,7 +486,6 @@ function installHostBridge(appId: string): void {
       emit('open-file', { path })
     },
   }
-  ;(window as unknown as { __clawbenchHostApp?: unknown }).__clawbenchHostApp = host
 }
 
 
@@ -540,8 +559,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('error', onWindowError)
   // 同页渲染：样式挂在文档 head 上，不随组件一起消失，必须自己收。
   clearInjectedNodes()
-  const w = window as unknown as { __clawbenchAppId?: string }
-  if (w.__clawbenchAppId === props.app.id) delete w.__clawbenchAppId
+  scope?.release()
+  scope = null
 })
 
 /**
@@ -603,9 +622,19 @@ async function mountAppPage(): Promise<void> {
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
     // 页面被注入主文档，location 是主界面的地址，SDK 解析不出应用 id。
-    // 这里在它执行之前告诉它——SDK 的 appBase 优先读这个。
-    ;(window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId = props.app.id
-    installHostBridge(props.app.id)
+    // 这里在它执行之前告诉它——SDK 的 appBase 优先读自己那份 window 上的这个字段。
+    //
+    // 每挂一次换一份新的替身：容器元素是 `:key="reloadKey"` 重建的，旧的页面
+    // 连同它的 `document` 查询边界一起作废了，替身必须指向新的容器。
+    scope?.release()
+    scope = createAppScope({
+      appId: props.app.id,
+      container,
+      host: buildHostBridge(props.app.id),
+      // 页面脚本可能比挂载完成晚（外链脚本走浏览器加载那条路）：SDK 一装上就
+      // 把当前环境推给它，否则那个应用的主题/语言会停在默认值上。
+      onSdkAssigned: () => postContext(),
+    })
 
     // 样式：**先加作用域再注入**。同页渲染下应用样式直接进主界面 head，
     // 不限定就会改到整个 ClawBench（一句 body{} 就能改掉全站字体和背景）。
@@ -661,7 +690,8 @@ async function runScript(old: HTMLScriptElement, container: HTMLElement, pageUrl
 
   if (text === null) {
     // 取不到文本（跨域 / 404）：只能保留 src，浏览器自己加载。这是唯一漏掉的
-    // 场景——脚本会在异步加载后执行，平台推送 context 可能跑在它前面。
+    // 场景——脚本会在异步加载后执行，平台推送 context 可能跑在它前面（SDK 装好
+    // 时 createAppScope 的 onSdkAssigned 会补推一次）。
     el.setAttribute('src', srcUrl ?? '')
     for (const attr of Array.from(old.attributes)) {
       if (attr.name.toLowerCase() !== 'src') el.setAttribute(attr.name, attr.value)
@@ -680,10 +710,11 @@ async function runScript(old: HTMLScriptElement, container: HTMLElement, pageUrl
   for (const attr of Array.from(old.attributes)) {
     if (attr.name.toLowerCase() !== 'src') el.setAttribute(attr.name, attr.value)
   }
-  // 包一层函数作用域：页面会被反复挂载（切走卸载、切回重挂），脚本里顶层的
-  // `const` / `let` 第二次执行会报"已声明"，整个脚本不跑——待办就栽在这。
-  // 模块脚本自带作用域，不包。
-  el.textContent = isModule ? text : `(function () {\n${text}\n})()`
+  // 包一层函数作用域 + 换上这个应用自己的 window / document：
+  //   - 函数作用域让顶层 `const` / `let` 重复执行不报"已声明"；
+  //   - 替身让两个应用的页面能同时活着（见 utils/appScope.ts）。
+  // 模块脚本自带作用域、不能包函数，改成在顶部用同名常量遮蔽全局名字。
+  el.textContent = wrapAppScript(text, scope?.token ?? '', isModule)
   injectedNodes.push(el)
   container.appendChild(el)
 }
@@ -755,9 +786,14 @@ function onDrop(ev: DragEvent): void {
   }))
 }
 
-// 切到别处再回来时，状态可能已经在后台变了（被停掉了 / 被闲置回收了）。回来
-// 就是一个新的"这一次打开"：没在跑就自动起，在跑就重挂页面，免得留下一张写着
-// "未启动"却还在请求旧页面的空壳。
+// 切到别处再回来：**不重建页面**。
+//
+// 页面切走时留在原地（面板只是被藏起来），所以切回来看到的还是原来那一份——
+// 输入到一半的内容、滚动位置、筛选状态都在。以前这里会 `reloadKey++` 强制重挂，
+// 用户切一下页签再回来应用就像刚打开，这正是被反馈的那个毛病。
+//
+// 只有一种情况要动手：应用在后台被停掉/闲置回收了（`needsStart`），那它现在
+// 打不开，得再起一次（一次打开只自动试一次，见 maybeAutoStart）。
 watch(
   () => props.active,
   (nowActive) => {
@@ -765,11 +801,7 @@ watch(
       autoStarted = false
       return
     }
-    if (!needsStart.value) {
-      reloadKey.value++
-      return
-    }
-    void maybeAutoStart()
+    if (needsStart.value) void maybeAutoStart()
   },
 )
 
@@ -778,18 +810,20 @@ watch(
  * 容器出现、以及每次重建时，把页面挂进去。
  *
  * 用 `flush: 'post'`：要等 DOM 真的把容器渲染出来，否则 `frameRef` 还是 null。
+ *
+ * 容器只在"坏了 / 还没启动"时不在（页面被卸载是因为那两种状态，不是因为切走）：
+ * 那时候要把注入到 head 的样式收回来——同页渲染下它们不随组件消失，攒着会一直
+ * 命中文档。全局名字不用管了：每个应用有自己的替身，删不删都不影响别人。
  */
 watch(
-  [frameRef, reloadKey, needsStart, () => props.app.broken, () => props.active],
+  [frameRef, reloadKey, needsStart, () => props.app.broken],
   () => {
-    // 容器没了（切走 / 坏了 / 还没启动）：把注入到 head 的节点收回来，并清掉
-    // 全局的 app id——同页渲染下页面脚本与 SDK 都是全局的，两个应用同时挂在
-    // 文档里会互相覆盖（后挂的 window.clawbench 盖掉前挂的），所以同一时刻
-    // 只允许一个应用页面在文档里。
     if (!frameRef.value) {
       clearInjectedNodes()
-      const w = window as unknown as { __clawbenchAppId?: string }
-      if (w.__clawbenchAppId === props.app.id) delete w.__clawbenchAppId
+      // 容器没了（应用被停掉 / 闲置回收 / 清单坏了）：它那份 window 替身也一起收掉，
+      // 别让注册表里留一条指向已卸载容器的记录。
+      scope?.release()
+      scope = null
       return
     }
     if (props.app.broken || needsStart.value) return

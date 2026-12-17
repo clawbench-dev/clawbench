@@ -58,6 +58,7 @@ func migrateSessionSharesToIDOnly() error {
 		session_id TEXT NOT NULL,
 		message_ids TEXT NOT NULL DEFAULT '[]',
 		expires_at DATETIME,
+		password_hash TEXT NOT NULL DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`); err != nil {
 		return fmt.Errorf("create session_shares_new: %w", err)
@@ -89,6 +90,13 @@ func migrateSessionSharesToIDOnly() error {
 // into a constraint violation — or, before the index existed, leave two live
 // tokens where only one is reachable by session id.
 func UpsertSessionShare(sessionID string, messageIDs []int64) (token string, created bool, err error) {
+	return UpsertSessionShareWithSecurity(sessionID, messageIDs, "", shareLinkExpiry())
+}
+
+// UpsertSessionShareWithSecurity is UpsertSessionShare with a caller-chosen
+// access password hash and expiry. An empty passwordHash means no password;
+// expiresAt nil means the link never expires.
+func UpsertSessionShareWithSecurity(sessionID string, messageIDs []int64, passwordHash string, expiresAt any) (token string, created bool, err error) {
 	if sessionID == "" {
 		return "", false, fmt.Errorf("session id is required")
 	}
@@ -123,8 +131,8 @@ func UpsertSessionShare(sessionID string, messageIDs []int64) (token string, cre
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		"INSERT INTO session_shares (token, session_id, message_ids, expires_at) VALUES (?, ?, ?, ?)",
-		token, sessionID, string(encoded), shareLinkExpiry(),
+		"INSERT INTO session_shares (token, session_id, message_ids, expires_at, password_hash) VALUES (?, ?, ?, ?, ?)",
+		token, sessionID, string(encoded), expiresAt, passwordHash,
 	); err != nil {
 		return "", false, fmt.Errorf("insert session share: %w", err)
 	}
@@ -150,13 +158,14 @@ func GetSessionShareByToken(token string) (SessionShare, bool, error) {
 	var archived int
 	err := store.ReadDB().QueryRow(
 		`SELECT sh.token, sh.session_id, sh.message_ids, sh.created_at,
+		        COALESCE(sh.expires_at, ''), sh.password_hash,
 		        cs.title, cs.backend, cs.archived
 		   FROM session_shares sh
 		   JOIN chat_sessions cs ON cs.id = sh.session_id
 		  WHERE sh.token = ?
 		    AND (sh.expires_at IS NULL OR sh.expires_at > datetime('now'))`,
 		token,
-	).Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.Title, &s.Backend, &archived)
+	).Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.ExpiresAt, &s.PasswordHash, &s.Title, &s.Backend, &archived)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SessionShare{}, false, nil
@@ -169,6 +178,7 @@ func GetSessionShareByToken(token string) (SessionShare, bool, error) {
 	}
 	s.MessageIDs = ids
 	s.MessageCount = len(ids)
+	s.HasPassword = s.PasswordHash != ""
 	s.Archived = archived != 0
 	return s, true, nil
 }
@@ -274,6 +284,14 @@ type SessionShare struct {
 	// only the survivors, so the two can differ until the next rotation.
 	MessageCount int    `json:"messageCount"`
 	CreatedAt    string `json:"createdAt"`
+	// ExpiresAt is the raw stored expiry ('' when permanent).
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	HasPassword bool   `json:"hasPassword"`
+	// PasswordHash is internal only; never serialized to a client.
+	PasswordHash string `json:"-"`
+	// ViewCount / LastViewedAt summarize public visits to the link.
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
 	// Archived reports whether the underlying session is archived. The share
 	// still works (its messages are still there) and must stay revocable, but
 	// the session itself is no longer addressable, so the UI cannot offer
@@ -299,6 +317,7 @@ func ListSessionShares(projectPath string) ([]SessionShare, error) {
 	}
 	rows, err := store.ReadDB().Query(
 		`SELECT sh.token, sh.session_id, sh.message_ids, sh.created_at,
+		        COALESCE(sh.expires_at, ''), sh.password_hash != '',
 		        cs.title, cs.backend, cs.archived
 		   FROM session_shares sh
 		   JOIN chat_sessions cs ON cs.id = sh.session_id
@@ -317,17 +336,35 @@ func ListSessionShares(projectPath string) ([]SessionShare, error) {
 		var s SessionShare
 		var rawIDs string
 		var archived int
-		if err := rows.Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.Title, &s.Backend, &archived); err != nil {
-			return nil, fmt.Errorf("scan session share: %w", err)
+		if scanErr := rows.Scan(&s.Token, &s.SessionID, &rawIDs, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword, &s.Title, &s.Backend, &archived); scanErr != nil {
+			return nil, fmt.Errorf("scan session share: %w", scanErr)
 		}
-		ids, err := decodeSessionShareMessageIDs(rawIDs)
-		if err != nil {
-			return nil, fmt.Errorf("session share %s: %w", s.Token, err)
+		ids, decodeErr := decodeSessionShareMessageIDs(rawIDs)
+		if decodeErr != nil {
+			return nil, fmt.Errorf("session share %s: %w", s.Token, decodeErr)
 		}
 		s.MessageIDs = ids
 		s.MessageCount = len(ids)
+		s.ExpiresAt = FormatShareTime(s.ExpiresAt)
 		s.Archived = archived != 0
 		shares = append(shares, s)
 	}
-	return shares, rows.Err()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
+	}
+	tokens := make([]string, len(shares))
+	for i := range shares {
+		tokens[i] = shares[i].Token
+	}
+	views, err := ShareViewSummaries(ShareKindSession, tokens)
+	if err != nil {
+		return nil, err
+	}
+	for i := range shares {
+		if v, ok := views[shares[i].Token]; ok {
+			shares[i].ViewCount = v.Count
+			shares[i].LastViewedAt = v.LastViewedAt
+		}
+	}
+	return shares, nil
 }

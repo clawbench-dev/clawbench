@@ -34,15 +34,14 @@ func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
 	setupDB(t)
 
 	agent := &model.Agent{
-		ID:                    "claude-1",
-		Name:                  "Claude One",
-		Backend:               "claude",
-		Specialty:             "coding",
-		PreferredModel:        "claude-sonnet",
-		CustomSystemPrompt:    "be terse",
-		Models:                []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
-		ThinkingEffortByModel: map[string]string{"claude-sonnet": "high"},
-		SortOrder:             3,
+		ID:                 "claude-1",
+		Name:               "Claude One",
+		Backend:            "claude",
+		Specialty:          "coding",
+		PreferredModel:     "claude-sonnet",
+		CustomSystemPrompt: "be terse",
+		Models:             []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
+		SortOrder:          3,
 	}
 	require.NoError(t, SaveAgent(store.WriteDB(), agent))
 
@@ -55,7 +54,6 @@ func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
 	assert.Equal(t, "be terse", got.CustomSystemPrompt)
 	require.Len(t, got.Models, 1)
 	assert.Equal(t, "Sonnet", got.Models[0].Name)
-	assert.Equal(t, "high", got.ThinkingEffortByModel["claude-sonnet"])
 	assert.Equal(t, 3, got.SortOrder)
 }
 
@@ -175,33 +173,21 @@ func TestMarkAgentACPInitialized(t *testing.T) {
 	assert.Equal(t, 1, flag)
 }
 
-func TestPatchPerModelPicks(t *testing.T) {
+// TestPatchPerModelConfigDefaults pins the ONE per-model map the agent still
+// keeps: the DEFAULT values for its own generic config options (issue #746).
+//
+// Thinking effort deliberately has no such map any more: a pick made in a chat
+// session was stored there and became every other conversation's default.
+func TestPatchPerModelConfigDefaults(t *testing.T) {
 	setupDB(t)
 	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
-
-	high := "high"
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{
-		ThinkingEffortForModel: &ThinkingEffortModelPatch{ModelID: "m1", Level: &high},
-	}))
-	agent, err := LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, agent, 1)
-	assert.Equal(t, "high", agent[0].ThinkingEffortByModel["m1"])
-
-	// nil level clears the pick for that model only.
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{
-		ThinkingEffortForModel: &ThinkingEffortModelPatch{ModelID: "m1"},
-	}))
-	agent, err = LoadAgentsFromDB()
-	require.NoError(t, err)
-	_, present := agent[0].ThinkingEffortByModel["m1"]
-	assert.False(t, present, "clearing a per-model effort must remove the key")
 
 	require.NoError(t, PatchAgentFields("a1", AgentPatch{
 		ConfigOptionsForModel: &ConfigOptionsModelPatch{ModelID: "m1", Picks: map[string]string{"fast-mode": "on"}},
 	}))
-	agent, err = LoadAgentsFromDB()
+	agent, err := LoadAgentsFromDB()
 	require.NoError(t, err)
+	require.Len(t, agent, 1)
 	assert.Equal(t, "on", agent[0].PreferredConfigOptions["m1"]["fast-mode"])
 }
 
@@ -338,6 +324,32 @@ func TestPatchProjectAndProviderScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, loaded[0].ProjectID)
 	assert.Nil(t, loaded[0].ProviderID)
+}
+
+// TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics 钉住「老格式经一次整行保存后语义
+// 不变」：mode=none 的老行不能因为一次与 MCP 无关的保存变成「全勾」。
+func TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics(t *testing.T) {
+	setupDB(t)
+
+	// 一条老格式的行：全部禁用。
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "old", Name: "Old", Backend: "claude",
+		MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyNone},
+	}))
+	loaded, err := LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	before := model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName)
+	require.False(t, before, "老行是「全部禁用」")
+
+	// 整行再保存一次（例如刷新模型）：换算成新格式后语义必须一致。
+	require.NoError(t, SaveAgent(store.WriteDB(), loaded[0]))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.False(t, model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName),
+		"保存后仍是「全部禁用」，不能变成全勾")
+	require.NotEmpty(t, loaded[0].MCPServers.Unpicked, "老字段应被换算成显式名单")
+	require.Empty(t, loaded[0].MCPServers.Mode, "新格式不再带 mode")
 }
 
 // TestSkillAllowRoundTrip pins the per-agent skill whitelist storage: it

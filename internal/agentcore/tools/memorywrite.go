@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"clawbench/internal/model"
 )
 
 // memory_write — the ONE way the self-improvement loop may change memory.
@@ -29,9 +31,9 @@ const (
 
 	// memoryContentRunes is the cap on one memory sentence (design 7.2). A
 	// memory is injected into every prompt, so it stays one short statement.
-	memoryContentRunes = 80
+	memoryContentRunes = model.MaxMemoryContentRunes
 	// memorySubjectRunes caps the stable topic phrase.
-	memorySubjectRunes = 40
+	memorySubjectRunes = model.MaxMemorySubjectRunes
 
 	// memoryWriteActions: add (or replace the same-subject entry), archive,
 	// confirm (the same thing said again).

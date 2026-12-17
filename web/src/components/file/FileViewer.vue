@@ -81,7 +81,9 @@
           ref="pdfPreviewRef"
           :file="file"
           :search-open="searchOpen"
+          :blocks="pdfTransOpen ? pdfTransBlockList : []"
           @close-search="emit('closeSearch')"
+          @pick-block="pickPdfBlockFromPage"
         />
         <template v-if="pdfTransOpen">
           <SplitDivider
@@ -95,11 +97,13 @@
             :translations="pdfTransMap"
             :pending="pdfTransPending"
             :selected-id="pdfTransSelected"
+            :pick-seq="pdfTransPickSeq"
             :loading="pdfTransLoading"
             :file-path="file.path"
+            :failed="pdfTransFailed"
             @pick="pickPdfBlock"
             @close="closePdfTranslation"
-            @need="requestPdfBlock"
+            @visible="requestPdfBlocks"
             @need-page="requestPdfPage"
           />
         </template>
@@ -605,8 +609,15 @@ const pdfTransMap = ref({})
 const pdfTransPending = ref({})
 /** 当前选中的块 id（画在 PDF 上的高亮跟着它走）。 */
 const pdfTransSelected = ref('')
+/**
+ * 在 PDF 页面上点中一段原文的次数。每次 +1，译文栏据此滚到 `pdfTransSelected`。
+ * 用序号而不是靠 id 变化：同一段连点两次时 id 没变，但用户确实想再看一次。
+ */
+const pdfTransPickSeq = ref(0)
 const pdfTransLoading = ref(false)
 const pdfTransBusy = ref(false)
+/** 翻失败过的块数：顶部状态用它区分「翻完了」和「翻失败」。 */
+const pdfTransFailed = ref(0)
 /**
  * Generation of the PDF translation state. Bumped whenever the file changes,
  * the feature is switched off or a new translation round starts, so a reply
@@ -628,6 +639,12 @@ const pdfTransBlockById = computed(() => {
     }
     return out
 })
+/**
+ * 当前文档的全部段落（摊平成一列），交给 PdfPreview：
+ * 在页面上单击某一段时，它拿这份名单和点击位置比出「点中了哪一段」。
+ */
+const pdfTransBlockList = computed(() =>
+    pdfTransPages.value.flatMap((page) => page.blocks || []))
 /**
  * 文档语言（页面原文的主要语言）：懒翻译是逐块翻的，语言不是整篇先取，
  * 而是用第一块有信号的原文猜 —— 只用于「原文已是目标语言」的提示。
@@ -706,9 +723,12 @@ function onPdfSplitDrag(clientPos) {
 /** 清空全部 PDF 译文栏状态，并中止所有在飞的请求（换文件 / 关功能 / 重开）。 */
 function resetPdfTranslation() {
     pdfSeq++
-    // Drop queued blocks too: the queue ids belong to the previous document, and
-    // after reset the pump would read the NEW seq/path and write them there.
-    pdfTranslateQueue.length = 0
+    // 眼前可见区、失败记录都只属于上一份文档，一起清掉：否则新文档的第一段
+    // 会被旧的「失败过」标记挡住，永远不翻。
+    pdfVisibleBlocks = []
+    pdfVisiblePage = 0
+    pdfFailedIds.clear()
+    pdfTransFailed.value = 0
     for (const controller of pdfTransInflight.values()) controller.abort()
     pdfTransInflight.clear()
     for (const controller of pdfOcrInflight.values()) controller.abort()
@@ -718,6 +738,7 @@ function resetPdfTranslation() {
     pdfTransMap.value = {}
     pdfTransPending.value = {}
     pdfTransSelected.value = ''
+    pdfTransPickSeq.value = 0
     pdfTransLoading.value = false
     pdfTransBusy.value = false
     pdfTransDocLang.value = ''
@@ -787,8 +808,8 @@ async function collectPdfTranslation() {
         pdfTransMap.value = prefilled
         pdfTransPending.value = {}
         pdfTransDocLang.value = pdfDocLangOf(pages)
-        // 文字块由译文栏按可见性逐块要（requestPdfBlock），图片页在滚到那一页时
-        // 才认字（requestPdfPage）：打开一份文档不发任何模型请求。
+        // 文字块由译文栏报「眼前看得见哪些」（requestPdfBlocks）来决定翻谁，
+        // 图片页在那一页停留够久才认字（requestPdfPage）：打开一份文档不发任何模型请求。
     } catch (e) {
         if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         appLog.w('FileViewer', 'pdf text extraction failed', e)
@@ -814,7 +835,7 @@ function pdfDocLangOf(pages) {
 
 /**
  * 图片页不在这里主动认字：认字一次要把整页渲染成 PNG 发给视觉模型，
- * 几十页扫描件一打开就全发是浪费。译文栏滚到那一页时 emit need-page，
+ * 几十页扫描件一打开就全发是浪费。译文栏在那一页停留够久时 emit need-page，
  * 由 requestPdfPage 按需发起（同一页只认一次，切文件/关功能时中止）。
  */
 
@@ -868,23 +889,28 @@ function pdfPageErrorText(e) {
 }
 
 /**
- * 译文栏要某一块的译文（懒翻译：滚到眼前才要）。
+ * 译文栏报来「眼前看得见的块」（按离视口中心由近到远排好的 id）。
  *
- * 去重：已经译好、正在翻、或已在队列里的块不重发；每一块一个 HTTP 请求
- *（后端只有单段接口），并发上限 PDF_TRANSLATE_CONCURRENCY，其余排队按
- * 到达顺序发送。切文件 / 关功能 / 重开时通过 AbortController 中止在飞的
- * 请求，迟到的结果按 seq 丢弃。
+ * 没有队列：只认眼前这一屏。翻完一段后由 pumpPdfTranslate 重新问一遍
+ * 用户现在看到哪儿 —— 所以永远先翻眼睛正看着的那段，滚过去扫过的段
+ * 不留记录、不排队。
  */
-const PDF_TRANSLATE_CONCURRENCY = 2
-let pdfTranslateActive = 0
-const pdfTranslateQueue = []
-
-function requestPdfBlock(blockOrId) {
-    if (!pdfTransOpen.value) return
-    const id = typeof blockOrId === 'string' ? blockOrId : blockOrId?.id
-    const block = (id && pdfTransBlockById.value[id]) || (typeof blockOrId === 'string' ? null : blockOrId)
-    if (!block || !block.text) return
-    enqueuePdfBlock(block)
+function requestPdfBlocks(ids) {
+    pdfVisibleBlocks = Array.isArray(ids) ? ids.slice() : []
+    pdfVisiblePage = 0
+    for (const id of pdfVisibleBlocks) {
+        const block = pdfTransBlockById.value[id]
+        if (block?.page) {
+            pdfVisiblePage = Number(block.page)
+            break
+        }
+    }
+    // 翻失败过的块：滚走（不在眼前了）就撤销「别再试」的标记，滚回来会再试一次。
+    for (const id of [...pdfFailedIds]) {
+        if (!pdfVisibleBlocks.includes(id)) pdfFailedIds.delete(id)
+    }
+    pdfTransFailed.value = pdfFailedIds.size
+    pumpPdfTranslate()
 }
 
 /** 译文栏滚到了某页：图片页（还没认过字）这时才去认。 */
@@ -897,25 +923,102 @@ function requestPdfPage(pageNum) {
     }
 }
 
-function enqueuePdfBlock(block) {
-    const id = block.id
-    if (!id) return
-    if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
-    if (pdfTranslateQueue.some((item) => item.id === id)) return
-    // 图片页（整页无块）：先交给认字，认出文字后它自己按块翻。
-    pdfTranslateQueue.push({ id, block, seq: pdfSeq })
-    void pumpPdfTranslateQueue()
+/**
+ * 眼下能开始翻的块，按「用户现在看的顺序」排：
+ * 1. 眼前这一屏里还没翻、没在翻、没失败过的块（最近的那块在最前）；
+ * 2. 眼前翻完了，就沿当前页往外扩：往下 PDF_TRANSLATE_LOOKAHEAD_PAGES 页、
+ *    往上同样的页数，翻完就停，不再往后找。
+ */
+const PDF_TRANSLATE_CONCURRENCY = 2
+/** 续翻范围：当前页往下/往上各几页。先写死，将来要调再挪进配置。 */
+const PDF_TRANSLATE_LOOKAHEAD_PAGES = 3
+let pdfTranslateActive = 0
+/** 眼前看得见的块 id，按离视口中心由近到远。 */
+let pdfVisibleBlocks = []
+/** 当前可见区所在的页（用来定续翻范围的起点）。 */
+let pdfVisiblePage = 0
+/** 翻失败过的块：不自动重发，滚走再滚回来才重试。 */
+const pdfFailedIds = new Set()
+
+/** 一块值不值得现在去翻（有原文、没译文、没在翻、没失败过）。 */
+function pdfBlockTranslatable(block) {
+    if (!block || !block.text) return false
+    if (pdfTransMap.value[block.id] || pdfTransPending.value[block.id]) return false
+    return !pdfFailedIds.has(block.id)
+}
+/** 眼前这一屏的待翻块，按离视口中心由近到远。 */
+function visibleTranslatableBlocks() {
+    const byId = pdfTransBlockById.value
+    const out = []
+    for (const id of pdfVisibleBlocks) {
+        const block = byId[id]
+        if (pdfBlockTranslatable(block)) out.push(block)
+    }
+    return out
 }
 
-async function pumpPdfTranslateQueue() {
-    while (pdfTranslateActive < PDF_TRANSLATE_CONCURRENCY && pdfTranslateQueue.length) {
-        const item = pdfTranslateQueue.shift()
-        if (item.seq !== pdfSeq) continue
-        pdfTranslateActive++
-        void translatePdfBlock(item.id, item.block, item.seq).finally(() => {
-            pdfTranslateActive--
-            void pumpPdfTranslateQueue()
-        })
+/**
+ * 续翻范围里的待翻块：当前页往下/往上各 N 页，页内按文档顺序。
+ *
+ * 起点页只用「用户眼前正在看的页」——一屏都没看到（文档刚打开，还没滚动）就
+ * 什么都不翻，否则打开一份 PDF 就会立刻把第 1 页送去翻。
+ */
+function lookaheadTranslatableBlocks() {
+    const pages = pdfTransPages.value
+    if (!pages.length) return []
+    const anchor = pdfVisiblePage
+    if (!anchor) return []
+    const out = []
+    for (const page of pages) {
+        const n = page.page
+        if (n < anchor - PDF_TRANSLATE_LOOKAHEAD_PAGES || n > anchor + PDF_TRANSLATE_LOOKAHEAD_PAGES) continue
+        for (const block of page.blocks || []) {
+            if (pdfBlockTranslatable(block)) out.push(block)
+        }
+    }
+    return out
+}
+
+/**
+ * 挑下一批要翻的块：先把眼前这一屏翻完（包括等正在翻的那几段），眼前没活了
+ * 才顺着当前页上下各 N 页续翻。只挑还没在翻的；并发满了就等，翻完一段再问
+ * 一次「现在该翻谁」。
+ */
+function nextPdfBlocks(limit = PDF_TRANSLATE_CONCURRENCY) {
+    const visible = visibleTranslatableBlocks()
+    if (!visible.length && pdfVisibleBusy()) return []
+    const pool = visible.length ? visible : lookaheadTranslatableBlocks()
+    const out = []
+    for (const block of pool) {
+        if (pdfTransPending.value[block.id] || pdfTransInflight.has(block.id)) continue
+        if (out.some((b) => b.id === block.id)) continue
+        out.push(block)
+        if (out.length >= limit) break
+    }
+    return out
+}
+
+/** 眼前这一屏里还有段在翻（等它们落地再决定下一段，别抢跑去看别处）。 */
+function pdfVisibleBusy() {
+    return pdfVisibleBlocks.some((id) => pdfTransPending.value[id] || pdfTransInflight.has(id))
+}
+
+/**
+ * 推进翻译：并发有坑就挑下一批。每翻完一段（成功或失败）都会再调一次，
+ * 所以用户滚到哪儿，下一段就先翻哪儿 —— 没有队列，滚过的段不留记录。
+ */
+function pumpPdfTranslate() {
+    if (!pdfTransOpen.value) return
+    while (pdfTranslateActive < PDF_TRANSLATE_CONCURRENCY) {
+        const next = nextPdfBlocks(PDF_TRANSLATE_CONCURRENCY - pdfTranslateActive)
+        if (!next.length) return
+        for (const block of next) {
+            pdfTranslateActive++
+            void translatePdfBlock(block.id, block, pdfSeq).finally(() => {
+                pdfTranslateActive--
+                pumpPdfTranslate()
+            })
+        }
     }
 }
 
@@ -936,11 +1039,19 @@ async function translatePdfBlock(id, block, enqueuedSeq = pdfSeq) {
         }, { timeoutMs: TRANSLATE_TIMEOUT_MS, signal: controller.signal })
         if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         const zh = stripModelPreamble(res?.translation?.text ?? res?.translation ?? '')
-        if (!zh) return
+        if (!zh) {
+            pdfFailedIds.add(id)
+            pdfTransFailed.value = pdfFailedIds.size
+            return
+        }
+        pdfFailedIds.delete(id)
+        pdfTransFailed.value = pdfFailedIds.size
         pdfTransMap.value = { ...pdfTransMap.value, [id]: zh }
     } catch (e) {
         if (seq !== pdfSeq || controller.signal.aborted) return
         appLog.w('FileViewer', 'pdf block translation failed', e)
+        pdfFailedIds.add(id)
+        pdfTransFailed.value = pdfFailedIds.size
     } finally {
         if (pdfTransInflight.get(id) === controller) pdfTransInflight.delete(id)
         if (seq === pdfSeq) {
@@ -955,6 +1066,20 @@ async function translatePdfBlock(id, block, enqueuedSeq = pdfSeq) {
 function pickPdfBlock(block) {
     pdfTransSelected.value = block.id
     pdfPreviewRef.value?.highlightBlock?.(block)
+}
+
+/**
+ * 点左边 PDF 上的一段原文 → 右边译文栏滚到对应的那一段，同时在页面上框出
+ * 这一段（和点右边译文时的那个半透明蓝框一样）。
+ *
+ * 框只画、不滚：用户刚点的就是那儿，再滚一遍反而把页面拽走。
+ */
+function pickPdfBlockFromPage(block) {
+    if (!block?.id) return
+    pdfTransSelected.value = block.id
+    // 同一段连点两次也要能滚回去：selectedId 没变，靠序号加一通知译文栏。
+    pdfTransPickSeq.value++
+    pdfPreviewRef.value?.highlightBlock?.(block, { scroll: false })
 }
 
 /**

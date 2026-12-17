@@ -31,35 +31,98 @@ func withMCPTestState(t *testing.T, servers []MCPServer, agents ...*Agent) {
 	})
 }
 
+// Normalized 只保留勾选清单（picked / unpicked）：旧格式字段在保存时丢掉。
 func TestMCPServerPolicyNormalized(t *testing.T) {
-	// The zero value MUST mean "all". Reading it as "none" would strip MCP from
-	// every agent whenever a row predates the column or an unmarshal fails.
-	require.Equal(t, MCPPolicyAll, MCPServerPolicy{}.Normalized().Mode)
-	require.Equal(t, MCPPolicyAll, MCPServerPolicy{Mode: ""}.Normalized().Mode)
-	require.Equal(t, MCPPolicyAll, MCPServerPolicy{Mode: "garbage"}.Normalized().Mode)
-	require.Equal(t, MCPPolicyNone, MCPServerPolicy{Mode: MCPPolicyNone}.Normalized().Mode)
-	require.Equal(t, MCPPolicySelected, MCPServerPolicy{Mode: MCPPolicySelected}.Normalized().Mode)
+	p := MCPServerPolicy{
+		Mode: MCPPolicySelected, Names: []string{"a"}, BuiltinDisabled: true,
+		Picked: []string{" b ", "b", ""}, Unpicked: []string{"c", "c"},
+	}
+	got := p.Normalized()
+	require.Equal(t, []string{"b"}, got.Picked)
+	require.Equal(t, []string{"c"}, got.Unpicked)
+	require.Empty(t, got.Mode, "旧格式字段不进新行")
+	require.Empty(t, got.Names)
+	require.False(t, got.BuiltinDisabled)
 }
 
-func TestResolveMCPServers_PolicyModes(t *testing.T) {
+// 勾选规则：显式勾 → 勾；显式取消 → 不勾；两边都没写 → 按默认表（用户配的全局
+// 服务是「主动加的」，默认勾上；ClawBench 内置服务也是默认勾上）。
+func TestServerPicked(t *testing.T) {
+	// 新行（三份旧字段全空）：默认勾。
+	require.True(t, ServerPicked(MCPServerPolicy{}, "anything"))
+	require.True(t, ServerPicked(MCPServerPolicy{}, BuiltinMCPServerName))
+
+	// 显式取消 → 不勾；显式勾 → 勾（即使不在任何名单里）。
+	require.False(t, ServerPicked(MCPServerPolicy{Unpicked: []string{"a"}}, "a"))
+	require.True(t, ServerPicked(MCPServerPolicy{Picked: []string{"a"}}, "a"))
+
+	// 显式勾优先于显式取消（同名同时在两份名单里）。
+	require.True(t, ServerPicked(MCPServerPolicy{Picked: []string{"a"}, Unpicked: []string{"a"}}, "a"))
+
+	// 老格式换算：all = 全勾；none = 全不勾；selected = 只勾 names 里的。
+	require.True(t, ServerPicked(MCPServerPolicy{Mode: MCPPolicyAll}, "a"))
+	require.False(t, ServerPicked(MCPServerPolicy{Mode: MCPPolicyAll, BuiltinDisabled: true}, BuiltinMCPServerName))
+	require.False(t, ServerPicked(MCPServerPolicy{Mode: MCPPolicyNone}, "a"))
+	require.True(t, ServerPicked(MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"a"}}, "a"))
+	require.False(t, ServerPicked(MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"a"}}, "b"))
+}
+
+func TestResolveMCPServers_Checklist(t *testing.T) {
 	servers := []MCPServer{
 		{Name: "a", Transport: MCPTransportStdio, Command: "node"},
 		{Name: "b", Transport: MCPTransportStdio, Command: "node"},
 	}
 	caps := MCPCapabilities{}
 
-	t.Run("all returns every server", func(t *testing.T) {
-		withMCPTestState(t, servers, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+	t.Run("默认全勾", func(t *testing.T) {
+		withMCPTestState(t, servers, &Agent{ID: "ag", Backend: "claude"})
 		got := ResolveMCPServers("ag", caps)
 		require.Len(t, got, 2)
 	})
 
-	t.Run("none returns nothing", func(t *testing.T) {
+	t.Run("取消一个只少那一个", func(t *testing.T) {
+		withMCPTestState(t, servers, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Unpicked: []string{"b"}},
+		})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, "a", got[0].Name)
+	})
+
+	t.Run("全部取消就没有了", func(t *testing.T) {
+		withMCPTestState(t, servers, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Unpicked: []string{"a", "b"}},
+		})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+
+	t.Run("新加的服务自动勾上", func(t *testing.T) {
+		// 用户只取消过 b；c 是后来才加的，没写过任何记录，所以默认勾上。
+		withMCPTestState(t, []MCPServer{
+			{Name: "a", Transport: MCPTransportStdio, Command: "node"},
+			{Name: "b", Transport: MCPTransportStdio, Command: "node"},
+			{Name: "c", Transport: MCPTransportStdio, Command: "node"},
+		}, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Unpicked: []string{"b"}},
+		})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 2)
+	})
+
+	t.Run("老格式 all 全勾", func(t *testing.T) {
+		withMCPTestState(t, servers, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		require.Len(t, ResolveMCPServers("ag", caps), 2)
+	})
+
+	t.Run("老格式 none 全不勾", func(t *testing.T) {
 		withMCPTestState(t, servers, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
 		require.Empty(t, ResolveMCPServers("ag", caps))
 	})
 
-	t.Run("selected returns only the named ones", func(t *testing.T) {
+	t.Run("老格式 selected 只勾名单里的", func(t *testing.T) {
 		withMCPTestState(t, servers, &Agent{
 			ID: "ag", Backend: "claude",
 			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"b"}},
@@ -344,25 +407,24 @@ func withBuiltinProvider(t *testing.T, srv MCPServer, ok bool) {
 	t.Cleanup(func() { builtinServerProvider = orig })
 }
 
-// 内置虚拟服务：默认给每个非应用智能体都挂上，只有用户明确取消
-// （BuiltinDisabled）或策略为 none 才不挂；应用智能体由清单决定，不挂。
+// 内置虚拟服务：默认给每个智能体都挂上（应用智能体也一样——不再是特例），
+// 只有用户在清单里取消（Unpicked）才不挂。
 func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
 	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
 	withBuiltinProvider(t, builtin, true)
 
 	caps := MCPCapabilities{HTTP: true, SSE: true}
 
-	t.Run("all 含内置", func(t *testing.T) {
-		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+	t.Run("默认含内置", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy"})
 		got := ResolveMCPServers("ag", caps)
 		require.Len(t, got, 1)
 		require.Equal(t, BuiltinMCPServerName, got[0].Name)
 	})
-	t.Run("selected 也默认含内置", func(t *testing.T) {
-		// 只选了几个全局服务，内置服务仍然挂着——它是「默认都加」的。
+	t.Run("取消别的服务不影响内置", func(t *testing.T) {
 		withMCPTestState(t, nil, &Agent{
 			ID: "ag", Backend: "codebuddy",
-			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other"}},
+			MCPServers: MCPServerPolicy{Unpicked: []string{"other"}},
 		})
 		got := ResolveMCPServers("ag", caps)
 		require.Len(t, got, 1)
@@ -371,25 +433,26 @@ func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
 	t.Run("用户取消后不含", func(t *testing.T) {
 		withMCPTestState(t, nil, &Agent{
 			ID: "ag", Backend: "codebuddy",
-			MCPServers: MCPServerPolicy{Mode: MCPPolicyAll, BuiltinDisabled: true},
+			MCPServers: MCPServerPolicy{Unpicked: []string{BuiltinMCPServerName}},
 		})
 		require.Empty(t, ResolveMCPServers("ag", caps))
 	})
-	t.Run("应用智能体不含", func(t *testing.T) {
-		// 应用智能体的 MCP 由应用清单决定，清单没点名就不给。
+	t.Run("应用智能体也默认含内置", func(t *testing.T) {
+		// 应用智能体不再特殊：跟普通智能体同一套清单规则。
 		withMCPTestState(t, nil, &Agent{
 			ID: "ag", Backend: "codebuddy", SourceApp: "todo-app",
-			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"todo"}},
 		})
-		require.Empty(t, ResolveMCPServers("ag", caps))
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, BuiltinMCPServerName, got[0].Name)
 	})
-	t.Run("none 不含", func(t *testing.T) {
+	t.Run("老格式 none 不含", func(t *testing.T) {
 		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
 		require.Empty(t, ResolveMCPServers("ag", caps))
 	})
 	t.Run("provider 未注册时不出现", func(t *testing.T) {
 		withBuiltinProvider(t, MCPServer{}, false)
-		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy"})
 		require.Empty(t, ResolveMCPServers("ag", caps))
 	})
 }
@@ -399,14 +462,11 @@ func TestMCPPolicyVersion_BuiltinToggleChangesVersion(t *testing.T) {
 	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
 	withBuiltinProvider(t, builtin, true)
 
-	withMCPTestState(t, nil, &Agent{
-		ID: "ag", Backend: "codebuddy",
-		MCPServers: MCPServerPolicy{Mode: MCPPolicyAll},
-	})
+	withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy"})
 	withBuiltin := MCPPolicyVersion("ag")
 
 	agentsMu.Lock()
-	Agents["ag"].MCPServers = MCPServerPolicy{Mode: MCPPolicyAll, BuiltinDisabled: true}
+	Agents["ag"].MCPServers = MCPServerPolicy{Unpicked: []string{BuiltinMCPServerName}}
 	agentsMu.Unlock()
 	without := MCPPolicyVersion("ag")
 
@@ -435,21 +495,26 @@ func TestResolveMCPServers_AppServers(t *testing.T) {
 		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{}))
 	})
 
-	t.Run("none wins over app servers", func(t *testing.T) {
-		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
-		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{HTTP: true}))
-	})
-
-	t.Run("selected still gets app servers", func(t *testing.T) {
-		// 应用服务不在用户勾选的名单里；装应用就是"对所有智能体生效"，
-		// 要求再勾一次等于让这个承诺落空。
-		withMCPTestState(t, nil, &Agent{
-			ID: "ag", Backend: "claude",
-			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"something-else"}},
-		})
+	t.Run("app servers are on by default", func(t *testing.T) {
+		// 老应用（没声明 agents）的服务对所有智能体默认勾上——装应用就是「主动加的」。
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude"})
 		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
 		require.Len(t, got, 1)
 		require.Equal(t, "app-http", got[0].Name)
+	})
+
+	t.Run("app servers can be unticked", func(t *testing.T) {
+		// 取消就真的不给了（不再是强制生效的例外）。
+		withMCPTestState(t, nil, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Unpicked: []string{"app-http"}},
+		})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{HTTP: true}))
+	})
+
+	t.Run("old none mode hides app servers too", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{HTTP: true}))
 	})
 
 	t.Run("a user-configured server wins on a name collision", func(t *testing.T) {
@@ -478,7 +543,8 @@ func TestResolveMCPServers_AppScoping(t *testing.T) {
 	}
 	t.Cleanup(func() { appServerProvider = old })
 
-	withMCPTestState(t, nil,
+	withMCPTestState(
+		t, nil,
 		&Agent{ID: "normal", Backend: "x"},
 		&Agent{
 			ID:         "app-agent",
@@ -513,10 +579,11 @@ func TestResolveMCPServers_AppAgentCollision(t *testing.T) {
 	}
 	t.Cleanup(func() { appServerProvider = old })
 
-	withMCPTestState(t, []MCPServer{
-		{Name: "todo", Transport: MCPTransportStdio, Command: "user-todo"},
-		{Name: "user-only", Transport: MCPTransportStdio, Command: "user-only"},
-	},
+	withMCPTestState(
+		t, []MCPServer{
+			{Name: "todo", Transport: MCPTransportStdio, Command: "user-todo"},
+			{Name: "user-only", Transport: MCPTransportStdio, Command: "user-only"},
+		},
 		&Agent{
 			ID:         "app-agent",
 			Backend:    "x",
@@ -565,7 +632,8 @@ func TestMCPPolicyVersion_AppServers(t *testing.T) {
 	old := appServerProvider
 	t.Cleanup(func() { appServerProvider = old })
 
-	withMCPTestState(t, nil,
+	withMCPTestState(
+		t, nil,
 		&Agent{ID: "normal", Backend: "x"},
 		&Agent{
 			ID:         "app-agent",
@@ -619,4 +687,68 @@ func TestMCPPolicyVersion_AppServers(t *testing.T) {
 	}
 	require.Equal(t, legacyOnly, MCPPolicyVersion("normal"),
 		"app-scoped servers must not enter an ordinary agent's version")
+}
+
+// 普通智能体取消一个「老应用」带来的服务后，版本号必须变——否则已经在跑的
+// 会话不会重连，那一轮仍然带着被取消的服务。
+func TestMCPPolicyVersion_UntickingLegacyAppServerChangesVersion(t *testing.T) {
+	old := appServerProvider
+	t.Cleanup(func() { appServerProvider = old })
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{{Name: "legacy", Transport: MCPTransportStdio, AppID: "old-app", Command: "legacy"}}
+	}
+
+	withMCPTestState(t, nil, &Agent{ID: "normal", Backend: "x"})
+	before := MCPPolicyVersion("normal")
+	require.NotEmpty(t, before, "老应用的服务默认勾上，进版本号")
+
+	agentsMu.Lock()
+	Agents["normal"].MCPServers = MCPServerPolicy{Unpicked: []string{"legacy"}}
+	agentsMu.Unlock()
+	after := MCPPolicyVersion("normal")
+
+	require.NotEqual(t, before, after, "取消后版本号必须变，否则会话不重连")
+	require.Empty(t, after, "只剩这一个服务，取消后没有任何服务")
+}
+
+// 老格式策略经一次整行保存后语义必须不变：mode=none 不能变成「全勾」。
+func TestMCPServerPolicy_ToChecklistKeepsLegacySemantics(t *testing.T) {
+	servers := []MCPServer{
+		{Name: "a", Transport: MCPTransportStdio, Command: "node"},
+		{Name: "b", Transport: MCPTransportStdio, Command: "node"},
+	}
+	withMCPTestState(t, servers, &Agent{ID: "ag", Backend: "claude"})
+
+	t.Run("none 换算成全部取消", func(t *testing.T) {
+		got := MCPServerPolicy{Mode: MCPPolicyNone}.ToChecklist()
+		require.Empty(t, got.Picked)
+		require.ElementsMatch(t, []string{"a", "b", BuiltinMCPServerName}, got.Unpicked)
+		// 换算后的新清单语义必须与老格式一致。
+		for _, n := range []string{"a", "b", BuiltinMCPServerName} {
+			require.False(t, ServerPicked(got, n), "%s 换算后仍应是取消", n)
+		}
+	})
+
+	t.Run("selected 换算成只勾名单里的加内置", func(t *testing.T) {
+		got := MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"a"}}.ToChecklist()
+		require.ElementsMatch(t, []string{"a", BuiltinMCPServerName}, got.Picked)
+		require.ElementsMatch(t, []string{"b"}, got.Unpicked)
+	})
+
+	t.Run("selected 且 builtinDisabled", func(t *testing.T) {
+		got := MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"a"}, BuiltinDisabled: true}.ToChecklist()
+		require.Equal(t, []string{"a"}, got.Picked)
+		require.ElementsMatch(t, []string{"b", BuiltinMCPServerName}, got.Unpicked)
+	})
+
+	t.Run("all 且 builtinDisabled", func(t *testing.T) {
+		got := MCPServerPolicy{Mode: MCPPolicyAll, BuiltinDisabled: true}.ToChecklist()
+		require.ElementsMatch(t, []string{"a", "b"}, got.Picked)
+		require.Equal(t, []string{BuiltinMCPServerName}, got.Unpicked)
+	})
+
+	t.Run("新格式原样通过", func(t *testing.T) {
+		in := MCPServerPolicy{Picked: []string{"a"}, Unpicked: []string{"b"}}
+		require.Equal(t, in, in.ToChecklist())
+	})
 }

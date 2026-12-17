@@ -64,7 +64,7 @@ describe('i18n sessionShare keys completeness', () => {
       'fileMissing', 'sessionArchived', 'meetingRunning',
       'meetingPrivate', 'meetingPrivateHint', 'meetingSharedHint',
       'openPage', 'openFile', 'openDir', 'openSession', 'openMeeting',
-      'copy', 'copied', 'shareTo', 'copyInstead',
+      'copy', 'copied', 'shareTo',
       'mail', 'mailSubject', 'mailBody',
       'revoke', 'revoked', 'confirmRevoke',
       'confirmRevokeMeeting', 'revokedMeeting',

@@ -90,6 +90,15 @@ func allowSkills(t *testing.T, names ...string) {
 	Global().Invalidate()
 }
 
+// unpickSkills marks skills as explicitly unticked on the test agent.
+func unpickSkills(t *testing.T, names ...string) {
+	t.Helper()
+	model.UpdateAgent("me", func(a *model.Agent) {
+		a.SkillUnpicked = append([]string(nil), names...)
+	})
+	Global().Invalidate()
+}
+
 // setSpecs installs the two fake backend specs used by these tests.
 func setSpecs(ownDir, otherDir string, ownAutoLoads bool) {
 	// Force the lazy once to fire first: assigning BackendRegistry before the
@@ -226,7 +235,8 @@ func TestInjectedFor_GitBeatsOtherNativeButLosesToUserDir(t *testing.T) {
 	assert.Equal(t, SourceUserDir, byName["shared"].Source.Kind)
 }
 
-func TestInjectedFor_EmptyWhitelistInjectsNothing(t *testing.T) {
+// 用户自己配的目录（skills.dirs）是「你主动加的」→ 默认勾上，不用逐个勾。
+func TestInjectedFor_UserDirSkillsAreOnByDefault(t *testing.T) {
 	_, _, reg := setupRegistry(t)
 	userDir := filepath.Join(model.DataDir, "user")
 	require.NoError(t, os.MkdirAll(userDir, 0o755))
@@ -235,7 +245,25 @@ func TestInjectedFor_EmptyWhitelistInjectsNothing(t *testing.T) {
 	writeSkill(t, userDir, "mine", "---\nname: mine\ndescription: user\n---\n")
 	reg.ScanAll()
 
-	assert.Empty(t, reg.InjectedFor("me"), "a zero-value whitelist must inject nothing")
+	names := map[string]bool{}
+	for _, s := range reg.InjectedFor("me") {
+		names[s.Name] = true
+	}
+	assert.True(t, names["mine"], "你主动加的技能默认勾上")
+}
+
+// 取消之后就不注入了（清单里显式取消的那份）。
+func TestInjectedFor_UntickedSkillIsNotInjected(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+
+	writeSkill(t, userDir, "mine", "---\nname: mine\ndescription: user\n---\n")
+	unpickSkills(t, "mine")
+	reg.ScanAll()
+
+	assert.Empty(t, reg.InjectedFor("me"), "显式取消的技能不注入")
 }
 
 func TestInjectedFor_DeterministicOrder(t *testing.T) {
@@ -922,10 +950,11 @@ func TestResolveForProject_IgnoresWhitelist(t *testing.T) {
 	writeSkill(t, userDir, "manual-only", "---\nname: manual-only\ndescription: m\n---\n")
 	reg.ScanAll()
 
-	assert.Empty(t, reg.InjectedForProject("me", ""), "a skill outside the whitelist is not injected automatically")
+	unpickSkills(t, "manual-only")
+	assert.Empty(t, reg.InjectedForProject("me", ""), "取消之后不自动注入")
 
 	s, ok := reg.ResolveForProject("manual-only", "")
-	require.True(t, ok, "an explicit reference must resolve even when not whitelisted")
+	require.True(t, ok, "an explicit reference must resolve even when unticked")
 	assert.Equal(t, "manual-only", s.Name)
 }
 
@@ -941,8 +970,9 @@ func TestInjectedFor_WhitelistFiltersSkills(t *testing.T) {
 	writeSkill(t, userDir, "noisy", "---\nname: noisy\ndescription: n\n---\n")
 	writeSkill(t, userDir, "keep", "---\nname: keep\ndescription: k\n---\n")
 
+	// 用户自己配的目录默认勾上；显式取消一个之后只少那一个。
 	// Names are canonicalized before comparison; a slash/case variant must match.
-	allowSkills(t, "/Keep")
+	unpickSkills(t, "/Noisy")
 	reg.ScanAll()
 
 	names := map[string]bool{}
@@ -1141,16 +1171,19 @@ func TestInjectedForProject_ProjectRepoRequiresWhitelist(t *testing.T) {
 	writeSkill(t, RepoDirFor(repo), "from-repo", "---\nname: from-repo\ndescription: Repo\n---\nBody")
 	reg.ScanAll()
 
-	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
-
-	allowSkills(t, "from-repo")
-	injected := reg.InjectedForProject("me", proj)
-	names := make([]string, 0, len(injected))
-	for _, s := range injected {
-		names = append(names, s.Name)
+	// 项目工作树里的技能是「扫描发现的」→ 默认不勾；项目仓库是你配的 → 默认勾上。
+	names := func() []string {
+		out := make([]string, 0, 2)
+		for _, s := range reg.InjectedForProject("me", proj) {
+			out = append(out, s.Name)
+		}
+		return out
 	}
-	assert.Contains(t, names, "from-repo", "a ticked project-repo skill is injected")
-	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
+	assert.Contains(t, names(), "from-repo", "项目仓库默认勾上")
+	assert.NotContains(t, names(), "from-tree", "项目工作树里的默认不勾")
+
+	allowSkills(t, "from-tree")
+	assert.Contains(t, names(), "from-tree", "勾上就注入")
 }
 
 // TestAllForProject_ProjectDirIsScoped pins the directory twin of the repo
@@ -1207,16 +1240,19 @@ func TestInjectedForProject_ProjectDirRequiresWhitelist(t *testing.T) {
 		"---\nname: from-tree\ndescription: Tree\n---\nBody")
 	reg.ScanAll()
 
-	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
-
-	allowSkills(t, "from-dir")
-	injected := reg.InjectedForProject("me", proj)
-	names := make([]string, 0, len(injected))
-	for _, s := range injected {
-		names = append(names, s.Name)
+	// 你配的项目目录默认勾上；项目工作树里的默认不勾。
+	names := func() []string {
+		out := make([]string, 0, 2)
+		for _, s := range reg.InjectedForProject("me", proj) {
+			out = append(out, s.Name)
+		}
+		return out
 	}
-	assert.Contains(t, names, "from-dir", "a ticked project-directory skill is injected")
-	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
+	assert.Contains(t, names(), "from-dir", "项目目录默认勾上")
+	assert.NotContains(t, names(), "from-tree", "项目工作树里的默认不勾")
+
+	allowSkills(t, "from-tree")
+	assert.Contains(t, names(), "from-tree", "勾上就注入")
 }
 
 // TestAppSkillsInjectedWithoutAllow pins the promise an app install makes:
@@ -1262,10 +1298,9 @@ func TestAppSkillLosesToUserSkill(t *testing.T) {
 	require.Equal(t, SourceUserDir, got[0].Source.Kind)
 }
 
-// TestFilterByAllow_AppScope pins the two app-skill modes:
-//   - a legacy app (no agents) still reaches every agent;
-//   - an app that declares agents only reaches the agents whose whitelist
-//     names the skill.
+// TestFilterByAllow_AppScope pins the app-ownership rule: an app that declares
+// agents only reaches its own agents; a legacy app (no agents) reaches every
+// agent. 默认勾选规则下，应用自带的技能默认勾上（装应用就是「主动加的」）。
 func TestFilterByAllow_AppScope(t *testing.T) {
 	old := appAgentScopeFn
 	RegisterAppAgentScope(func(id string) bool { return id == "scoped" })
@@ -1274,15 +1309,29 @@ func TestFilterByAllow_AppScope(t *testing.T) {
 	skills := []Skill{
 		{Name: "legacy-skill", Source: Source{Kind: SourceApp, AppID: "legacy"}},
 		{Name: "scoped-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
-		{Name: "other-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
 		{Name: "user-skill", Source: Source{Kind: SourceUserDir}},
 	}
-	got := filterByAllow(skills, map[string]bool{"scoped-skill": true, "user-skill": true}, &model.Agent{ID: "a"})
+	// 普通智能体：老应用的技能给（默认勾上）；声明了 agents 的应用的技能不给。
+	got := filterByAllow(skills, nil, &model.Agent{ID: "a"})
 	names := make([]string, 0, len(got))
 	for _, s := range got {
 		names = append(names, s.Name)
 	}
-	require.Equal(t, []string{"legacy-skill", "scoped-skill", "user-skill"}, names)
+	require.ElementsMatch(t, []string{"legacy-skill", "user-skill"}, names)
+
+	// 那个应用自己的智能体：拿到自己应用的技能（默认勾上），也能取消。
+	own := &model.Agent{ID: "app-agent", SourceApp: "scoped"}
+	got = filterByAllow(skills, nil, own)
+	names = names[:0]
+	for _, s := range got {
+		names = append(names, s.Name)
+	}
+	require.ElementsMatch(t, []string{"scoped-skill", "user-skill"}, names)
+
+	got = filterByAllow(skills, nil, &model.Agent{ID: "app-agent", SourceApp: "scoped", SkillUnpicked: []string{"scoped-skill"}})
+	for _, s := range got {
+		require.NotEqual(t, "scoped-skill", s.Name, "取消后不注入")
+	}
 }
 
 // TestAppAgentSkillCollision pins the app-agent rule: the app's own built-in
@@ -1418,15 +1467,19 @@ func TestMarketSkillsAreScanned(t *testing.T) {
 	}
 }
 
-// Managed skills (the self-improvement loop's own tree) are injected without
-// the per-agent whitelist: a rule the user just approved must apply, and asking
-// them to also tick it per agent would make the approval a no-op.
-func TestFilterByAllow_ManagedBypassesWhitelist(t *testing.T) {
+// 托管技能与别的技能一视同仁：默认勾上（ClawBench 自带），也能取消——不再有
+// 「强制生效」的例外。
+func TestManagedSkillIsOnByDefaultAndCanBeUnticked(t *testing.T) {
 	skills := []Skill{
 		{Name: "managed-rule", Source: Source{Kind: SourceUserDir, Label: "self-improve", Managed: true}},
 		{Name: "user-rule", Source: Source{Kind: SourceUserDir, Label: "user dir"}},
 	}
-	got := filterByAllow(skills, map[string]bool{}, &model.Agent{ID: "a"})
-	require.Len(t, got, 1)
-	assert.Equal(t, "managed-rule", got[0].Name)
+	// 没写过任何清单：两条都是「主动加的 / ClawBench 自带」→ 都勾上。
+	got := filterByAllow(skills, nil, &model.Agent{ID: "a"})
+	require.Len(t, got, 2)
+
+	// 取消托管的这条 → 它不注入了。
+	off := filterByAllow(skills, nil, &model.Agent{ID: "a", SkillUnpicked: []string{"managed-rule"}})
+	require.Len(t, off, 1)
+	assert.Equal(t, "user-rule", off[0].Name)
 }

@@ -20,9 +20,11 @@ import (
 type configToolEnv struct {
 	gw *Gateway
 
-	mu       sync.Mutex
-	config   map[string]any // 当前「已保存」的完整配置
-	agents   []map[string]any
+	mu     sync.Mutex
+	config map[string]any // 当前「已保存」的完整配置
+	agents []map[string]any
+	// apps 是 GET /api/apps 的响应体；nil 时该路径 404（既有用例不关心它）。
+	apps     []map[string]any
 	patched  []map[string]any // 每次 PATCH /api/config 的请求体原文
 	agentPat []map[string]any // 每次 PATCH /api/agents 的请求体原文
 }
@@ -60,6 +62,8 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 			_ = json.NewEncoder(w).Encode(map[string]any{"needs_restart": false})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"agents": env.agents})
+		case r.URL.Path == "/api/apps" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"apps": env.apps})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodPatch:
 			// 修改智能体只有这一个端点，id 在 body 里；路径必须是精确的
 			// /api/agents，写错成 /api/agents/{id} 时下面的 default 分支会 404。
@@ -477,8 +481,9 @@ func TestUpdateMCPServersFailsBeforeWriteOnGetError(t *testing.T) {
 
 func sampleAgents() []map[string]any {
 	return []map[string]any{
-		{"id": "claude", "name": "Claude", "backend": "claude", "mcpServers": map[string]any{"mode": "all", "names": []any{}}},
-		{"id": "builtin", "name": "内置", "backend": "builtin", "mcpServers": map[string]any{"mode": "none"}},
+		// 一张勾选清单：没写任何名单 = 按默认表（用户配的服务 + 内置服务都勾上）。
+		{"id": "claude", "name": "Claude", "backend": "claude", "mcpServers": map[string]any{}},
+		{"id": "builtin", "name": "内置", "backend": "builtin", "mcpServers": map[string]any{"unpicked": []any{"fs", "remote"}}},
 	}
 }
 
@@ -487,7 +492,6 @@ func TestGetAgentMCPPolicyResolvesAllowed(t *testing.T) {
 
 	out, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
 	require.False(t, res.IsError)
-	require.Equal(t, "all", out["policy"].(map[string]any)["mode"])
 	// 内置 clawbench 默认开启，所以也算进实际可用的服务名里。
 	require.ElementsMatch(t, []any{"fs", "remote", "clawbench"}, out["allowed_servers"])
 	require.Equal(t, "supported", out["backend_mcp_support"])
@@ -499,26 +503,26 @@ func TestGetAgentMCPPolicyResolvesAllowed(t *testing.T) {
 }
 
 // 用户取消了内置服务 → allowed_servers 里不该再有它。
-func TestGetAgentMCPPolicyBuiltinDisabled(t *testing.T) {
+func TestGetAgentMCPPolicyBuiltinUnpicked(t *testing.T) {
 	agents := sampleAgents()
-	agents[0]["mcpServers"] = map[string]any{"mode": "all", "names": []any{}, "builtinDisabled": true}
+	agents[0]["mcpServers"] = map[string]any{"unpicked": []any{"clawbench"}}
 	env := newConfigToolEnv(t, sampleConfig(), agents)
 
 	out, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
 	require.False(t, res.IsError)
 	require.ElementsMatch(t, []any{"fs", "remote"}, out["allowed_servers"])
-	require.Equal(t, true, out["policy"].(map[string]any)["builtinDisabled"])
+	require.Equal(t, []any{"clawbench"}, out["policy"].(map[string]any)["unpicked"])
 }
 
-// 应用自带的智能体不挂内置服务（它的 MCP 由应用清单决定）。
-func TestGetAgentMCPPolicyAppAgentHasNoBuiltin(t *testing.T) {
+// 应用自带的智能体不再是特例：它也默认含内置服务，跟普通智能体一样。
+func TestGetAgentMCPPolicyAppAgentHasBuiltinToo(t *testing.T) {
 	agents := sampleAgents()
 	agents[0]["sourceApp"] = "todo-app"
 	env := newConfigToolEnv(t, sampleConfig(), agents)
 
 	out, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
 	require.False(t, res.IsError)
-	require.ElementsMatch(t, []any{"fs", "remote"}, out["allowed_servers"])
+	require.ElementsMatch(t, []any{"fs", "remote", "clawbench"}, out["allowed_servers"])
 }
 
 func TestGetAgentMCPPolicyUnknownAgent(t *testing.T) {
@@ -535,7 +539,7 @@ func TestUpdateAgentMCPPolicySelected(t *testing.T) {
 
 	out, res := callConfigTool(t, env.gw, "update_agent_mcp_policy", map[string]any{
 		"agent_id": "claude",
-		"policy":   map[string]any{"mode": "selected", "names": []any{"remote", "remote"}},
+		"policy":   map[string]any{"picked": []any{"remote", "remote"}, "unpicked": []any{"fs"}},
 	})
 	require.False(t, res.IsError)
 	require.ElementsMatch(t, []any{"remote", "clawbench"}, out["allowed_servers"])
@@ -545,28 +549,27 @@ func TestUpdateAgentMCPPolicySelected(t *testing.T) {
 	require.Len(t, env.agentPat, 1)
 	require.Equal(t, "claude", env.agentPat[0]["id"])
 	policy := env.agentPat[0]["mcp_servers"].(map[string]any)
-	require.Equal(t, "selected", policy["mode"])
-	require.Equal(t, []any{"remote"}, policy["names"], "names 须去重")
+	require.Equal(t, []any{"remote"}, policy["picked"], "picked 须去重")
+	require.Equal(t, []any{"fs"}, policy["unpicked"])
 }
 
-// 模型改策略时必须把 builtinDisabled 原样带回去，否则会顺手把用户取消掉的
-// 内置服务又打开。
-func TestUpdateAgentMCPPolicyPreservesBuiltinDisabled(t *testing.T) {
+// 模型改清单时必须把取消的名单原样带回去，否则会顺手把用户取消掉的服务又打开。
+func TestUpdateAgentMCPPolicyPreservesUnpicked(t *testing.T) {
 	agents := sampleAgents()
-	agents[0]["mcpServers"] = map[string]any{"mode": "all", "names": []any{}, "builtinDisabled": true}
+	agents[0]["mcpServers"] = map[string]any{"unpicked": []any{"clawbench"}}
 	env := newConfigToolEnv(t, sampleConfig(), agents)
 
 	out, res := callConfigTool(t, env.gw, "update_agent_mcp_policy", map[string]any{
 		"agent_id": "claude",
-		"policy":   map[string]any{"mode": "selected", "names": []any{"remote"}, "builtinDisabled": true},
+		"policy":   map[string]any{"picked": []any{"remote"}, "unpicked": []any{"clawbench"}},
 	})
 	require.False(t, res.IsError)
-	require.ElementsMatch(t, []any{"remote"}, out["allowed_servers"], "取消了内置服务就不该再列出来")
+	require.ElementsMatch(t, []any{"fs", "remote"}, out["allowed_servers"], "取消了内置服务就不该再列出来")
 
 	env.mu.Lock()
 	defer env.mu.Unlock()
 	policy := env.agentPat[0]["mcp_servers"].(map[string]any)
-	require.Equal(t, true, policy["builtinDisabled"])
+	require.Equal(t, []any{"clawbench"}, policy["unpicked"])
 }
 
 func TestUpdateAgentMCPPolicyRejectsUnknownName(t *testing.T) {
@@ -574,7 +577,7 @@ func TestUpdateAgentMCPPolicyRejectsUnknownName(t *testing.T) {
 
 	_, res := callConfigTool(t, env.gw, "update_agent_mcp_policy", map[string]any{
 		"agent_id": "claude",
-		"policy":   map[string]any{"mode": "selected", "names": []any{"ghost"}},
+		"policy":   map[string]any{"picked": []any{"ghost"}},
 	})
 	require.True(t, res.IsError, "引用不存在的服务必须在本地拒绝")
 	env.mu.Lock()
@@ -612,4 +615,100 @@ func keysOf(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestGetAgentMCPPolicyCountsAppServers pins that an app-provided server shows
+// up in allowed_servers for the agent that can actually reach it.
+//
+// Without it the tool told the model "this agent has no todo server" while the
+// agent was in fact attached to one — and the model then answered the user from
+// that wrong list.
+func TestGetAgentMCPPolicyCountsAppServers(t *testing.T) {
+	agents := sampleAgents()
+	agents[0]["sourceApp"] = "todo-app"
+	env := newConfigToolEnv(t, sampleConfig(), agents)
+	// The fake host serves the app list the tool reads.
+	env.apps = []map[string]any{{
+		"id":     "todo-app",
+		"name":   "Todo",
+		"mcp":    []map[string]any{{"name": "todo", "transport": "stdio"}},
+		"agents": []map[string]any{{"id": "helper"}},
+	}}
+
+	out, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
+	require.False(t, res.IsError)
+	require.ElementsMatch(t, []any{"fs", "remote", "clawbench", "todo"}, out["allowed_servers"])
+
+	// Another agent (no sourceApp) does not get a scoped app's servers: they
+	// belong to that app's agents only.
+	agents[1]["sourceApp"] = ""
+	env2 := newConfigToolEnv(t, sampleConfig(), sampleAgents())
+	env2.apps = env.apps
+	out2, res2 := callConfigTool(t, env2.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "claude"})
+	require.False(t, res2.IsError)
+	require.ElementsMatch(t, []any{"fs", "remote", "clawbench"}, out2["allowed_servers"],
+		"a plain agent must not see an app-scoped server")
+}
+
+// TestMCPPolicyToChecklistExpandsLegacyModes 钉住老格式（mode / names /
+// builtinDisabled）换算成勾选清单的规则：老智能体行里没有 picked/unpicked，
+// 不换算就会让 get_agent_mcp_policy 报出与主进程相反的可用清单。
+func TestMCPPolicyToChecklistExpandsLegacyModes(t *testing.T) {
+	known := []string{"fs", "remote", BuiltinServerName}
+
+	t.Run("all：全部勾上", func(t *testing.T) {
+		got := mcpPolicy{Mode: "all"}.toChecklist(known)
+		require.ElementsMatch(t, known, got.Picked)
+		require.Empty(t, got.Unpicked)
+	})
+
+	t.Run("none：全部取消", func(t *testing.T) {
+		got := mcpPolicy{Mode: "none"}.toChecklist(known)
+		require.Empty(t, got.Picked)
+		require.ElementsMatch(t, known, got.Unpicked)
+	})
+
+	t.Run("selected：只勾名单里的 + 内置（除非显式关掉）", func(t *testing.T) {
+		got := mcpPolicy{Mode: "selected", Names: []string{"remote"}}.toChecklist(known)
+		require.ElementsMatch(t, []string{"remote", BuiltinServerName}, got.Picked)
+		require.ElementsMatch(t, []string{"fs"}, got.Unpicked)
+	})
+
+	t.Run("selected + builtinDisabled：内置也不勾", func(t *testing.T) {
+		got := mcpPolicy{Mode: "selected", Names: []string{"remote"}, BuiltinDisabled: true}.toChecklist(known)
+		require.ElementsMatch(t, []string{"remote"}, got.Picked)
+		require.ElementsMatch(t, []string{"fs", BuiltinServerName}, got.Unpicked)
+	})
+
+	t.Run("all + builtinDisabled：只关内置", func(t *testing.T) {
+		got := mcpPolicy{Mode: "all", BuiltinDisabled: true}.toChecklist(known)
+		require.ElementsMatch(t, []string{"fs", "remote"}, got.Picked)
+		require.ElementsMatch(t, []string{BuiltinServerName}, got.Unpicked)
+	})
+
+	t.Run("清单形态原样保留（只去重去空白）", func(t *testing.T) {
+		got := mcpPolicy{Picked: []string{" fs ", "fs"}, Unpicked: []string{"remote", " "}}.toChecklist(known)
+		require.Equal(t, []string{"fs"}, got.Picked)
+		require.Equal(t, []string{"remote"}, got.Unpicked)
+	})
+
+	t.Run("老格式里 names 出现但 known 里没有的名字也参与换算", func(t *testing.T) {
+		// 老行可能记着当时存在、现在已删掉的服务名：换算不能把它悄悄变成「取消」。
+		got := mcpPolicy{Mode: "selected", Names: []string{"gone"}}.toChecklist([]string{"fs"})
+		require.ElementsMatch(t, []string{"gone"}, got.Picked)
+		require.ElementsMatch(t, []string{"fs"}, got.Unpicked)
+	})
+}
+
+// TestLegacyPickedRules 直接钉 legacyPicked 的判定（与主进程 ServerPicked 同口径）。
+func TestLegacyPickedRules(t *testing.T) {
+	require.False(t, legacyPicked(mcpPolicy{Mode: "none"}, "fs"))
+	require.False(t, legacyPicked(mcpPolicy{Mode: "selected", Names: []string{"fs"}}, "remote"))
+	require.True(t, legacyPicked(mcpPolicy{Mode: "selected", Names: []string{"fs"}}, "fs"))
+	require.True(t, legacyPicked(mcpPolicy{Mode: "selected"}, BuiltinServerName))
+	require.False(t, legacyPicked(mcpPolicy{Mode: "selected", BuiltinDisabled: true}, BuiltinServerName))
+	require.False(t, legacyPicked(mcpPolicy{Mode: "all", BuiltinDisabled: true}, BuiltinServerName))
+	require.True(t, legacyPicked(mcpPolicy{Mode: "all"}, "fs"))
+	require.True(t, legacyPicked(mcpPolicy{Mode: ""}, "fs"), "空 mode 按 all 处理")
+	require.True(t, legacyPicked(mcpPolicy{Mode: "everything"}, "fs"), "未知 mode 按 all 处理")
 }

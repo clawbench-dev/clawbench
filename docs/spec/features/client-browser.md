@@ -1,0 +1,111 @@
+# 内嵌浏览器（客户端页签 + AI 通过 MCP 驱动）
+
+客户端左栏的「浏览器」页签：网页在客户端里渲染（桌面端是 Electron 的 `<webview>`，安卓端是原生盖上去的一块 WebView），AI 通过内置 MCP 的 `browser_*` 工具驱动它，用户能在页签里看着每一步。**浏览器只在客户端跑，服务端只做中转**——认领、转发、把结果交回去。完整设计见 [`docs/plans/2026-12-17-client-browser-design.md`](../../plans/2026-12-17-client-browser-design.md)。
+
+## 流程图
+
+### 一次工具调用的完整链路
+
+```mermaid
+sequenceDiagram
+    participant AI as 智能体
+    participant MCP as clawbench --mcp-server
+    participant S as 服务端（internal/plugin/browser）
+    participant W as 渲染层（页签里的 <webview>）
+    participant P as 浏览器页面
+
+    AI->>MCP: browser_click {ref: "r7"}
+    MCP->>S: POST /api/browser/exec（MCP 令牌）
+    S->>S: 找主人 → 排进串行队列 → 推 WS 事件
+    S->>W: browser_command {id, name, args}
+    W->>P: executeJavaScript（注入的点击脚本）
+    P-->>W: 结果
+    W->>P: 再取一次快照
+    W-->>S: POST /api/browser/result {id, ok, text}
+    S-->>MCP: 200 {text}
+    MCP-->>AI: 工具结果
+```
+
+结果走 HTTP 回、不走 WS 回：与危险动作确认（`internal/confirm`）、缺凭证申请（`internal/secretrequest`）同一个形状。命令走 WS 且**不缓冲**（`ws.Manager.SendToClientEphemeral`）——命令被重放等于再点一次。
+
+### 谁算「浏览器主人」
+
+```mermaid
+flowchart TD
+    A[AI 调 browser_* 工具] --> B{有客户端认领?}
+    B -->|是| D{认领的设备在线?}
+    D -->|是| G[推 browser_command<br/>等结果或超时]
+    D -->|否| K
+    B -->|否| K{有客户端连着 WS?}
+    K -->|否| C[409 BrowserNoClient<br/>没有在线的客户端]
+    K -->|是| L[请一台开浏览器页签<br/>browser_open_tab]
+    L --> M{等它认领（最多 8 秒）}
+    M -->|认领了| G
+    M -->|没等到| C
+    G --> H{交回结果?}
+    H -->|是| I[200 交还给模型]
+    H -->|超时| J[409 BrowserTimeout<br/>文案写明「可能已经执行了」]
+```
+
+## 功能与设计要点
+
+### 功能清单
+
+- **左栏「浏览器」页签**（`order: 45`，在 git 历史与自动化任务之间）：**标签条在最上面**（恒显示，含「+」），第二行是工具条（后退 / 前进 / 刷新 / 地址栏），下面是网页区。AI 状态只在真的在操作时出现，平时不显示——常驻的「AI 待命」是个要用户自己解释的奇怪状态。**没有「暂停 AI」按钮**：要中止就在对话里停（AI 的命令是一条一条来的，停了就不会有下一条）。
+- **两个客户端，同一份页签界面，两套「网页」**：桌面端用 Electron 的 `<webview>` 元素（要主窗口打开 `webviewTag` 开关）；安卓端用原生盖在页签上的一块 WebView——安卓的 WebView 里放不了另一个 WebView，位置由前端量好网页区再报给原生（`browserShow(tabId, {x,y,w,h,dpr})`）。页签界面（标签条、工具条、空状态）两边是同一份代码，`useBrowserPanel` 也只认同一组方法（`web/src/utils/androidBrowserBridge.ts` 把原生桥包成 `<webview>` 的形状）。纯浏览器里页签消失（`available()` 判桌面壳或安卓壳）。
+- **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
+- **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
+- **17 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`，加上 `browser_hover`（悬停展开的菜单）/ `browser_select`（下拉框按值或文字选）/ `browser_find`（按文字找元素，返回一个 ref）/ `browser_wait`（等文字出现、消失、元素出现，或等一段时间）/ `browser_dialog`（回答 alert / confirm / prompt 弹窗）/ `browser_tabs`（列出所有标签：编号、标题、网址、哪个是当前）/ `browser_tab`（按编号切标签，返回那一页的快照）/ `browser_new_tab`（新开标签，可带网址）/ `browser_close_tab`（按编号关标签，返回新当前标签的快照）。标签动作只认当前标签：AI 点了 `target="_blank"` 的链接之后页面在**新标签**里，`browser_click` 的返回会写明「新开了标签 N，当前已切过去」，AI 用 `browser_tabs` 看编号、`browser_tab` 切回去。动作类工具把最新页面快照一起带回来（省一个来回）。**`browser_wait` 不是多余的**：每个动作只等「页面停稳」，异步渲染的页面（点完等接口回来才出表格）停稳时旧页面还在，模型会对着一张旧快照反复重试。`browser_navigate` 给回环地址时服务端自动建端口映射并改写地址，见下文。
+- **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
+- **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
+- **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
+
+### 设计要点
+
+- **点击/输入走 DOM 事件，不走 `sendInputEvent`**：后者要求 webContents 拿到焦点，AI 一操作就把用户正在打字的输入框焦点抢走。填输入框用**原生 value setter + input/change 事件**——React/Vue 的受控输入只认这个，直接改 `.value` 会被框架改回去。
+- **命令串行**：同一时刻只有一条在飞，后来的排队（两个会话同时点同一个页面，结果谁也说不清是哪一步造成的）。
+- **没人开着页签时自动开**：AI 一调浏览器工具，只要有一台设备连着 WS，服务端就请它把页签打开（`browser_open_tab`）并等它认领（最多 8 秒，`browser.ClaimWait`），然后再发命令。用户不必先去点那个页签。只请一台——请多台会让所有设备的页签都弹出来并互相接管。连一台设备都没有才报 `BrowserNoClient`。
+- **命令到达时等网页视图就绪**：刚被叫起来的页签，命令可能比 `<webview>` 的 ref 回调来得早，前端先等它挂上（最多 2 秒）再跑，别把「还没准备好」当执行失败。
+- **认领还在但设备离线**：按「没有客户端」处理——与确认通道「人不在线就直接拒绝」同一条规则。
+- **超时文案必须写「可能已经执行了」**：一次点击超时多半是页面没停下来而不是没点出去；写成「超时，没执行」会让模型放心重试，同一处被点两遍。
+- **失败一律 409 而不是 403**：403 会被模型读成「我没权限」于是不再尝试，用户也看不到该做的那一步（去开页签）。
+- **安卓端的网页是原生的**：安卓的 WebView 没有「独立存储分区」API（桌面端靠它把浏览器和主界面隔开），所以安卓上浏览器页签与主界面共用 Cookie/存储；原生网页视图永远盖在主界面之上，所以切走页签 / 标签还是空白时必须把它藏起来（`hideAndroidBrowser`），否则一块网页会浮在别的界面上。返回键先退网页（原生 `onBackPressed` 处理），网页没有历史可退时走统一返回状态机。
+- **`<webview>` 开关的连带风险**：开关一开，页面里任何脚本都能造 `<webview>`——托管应用页面与主界面同页执行，写几行代码就能拿到它。主进程拦不住（`will-attach-webview` 分不出是谁创建的）。兜底是**强制改写每个 webview 的 webPreferences**（关 node、开隔离与沙箱、剥 preload）+ **按分区装规则**（权限全拒、只允许 http/https、下载拦截），不是堵住。见 `desktop/src/main/browser.ts`。
+- **`about:blank` 必须放行**：新标签的 `<webview>` 创建时 src 就是 `about:blank`。白名单只认 http/https 会把这次挂载直接拒掉（`will-attach-webview` 里 `preventDefault()`），容器没挂上之后 `loadURL` 一律抛错——「地址栏回车没反应」「新标签永远是空白」都是这个原因。`isAllowedBrowserSrc` 在 http/https 之外放行 `about:blank`（它是个本地空文档，不取网络也不读文件），其余 `about:` 仍然拒。
+- **`target="_blank"` 开新标签而不是丢给系统浏览器**：主进程的 `setWindowOpenHandler` 一律 `deny` 弹窗，但把网址经 `clawbench-open-browser-tab`（带 `newTab: true`）转回渲染层，由面板新开一个标签。`<webview>` 必须带 `allowpopups`——不开时新窗口请求连主进程都到不了（实测 `setWindowOpenHandler` 根本不触发）。它不代表会弹窗：处理器永远 deny。
+- **分区独立（`persist:clawbench-browser`）**：拿不到 ClawBench 自己的会话 cookie；规则装在分区上而不是某一个标签上，否则应用自己造的 webview 换个 partition 就绕过去了。
+- **不需要新增桌面桥成员**：`<webview>` 的接口全在渲染层，主进程只改配置——不碰协议号那条发布守卫。
+- **服务端本机地址自动走端口映射**（`internal/plugin/browser/loopback.go`）：浏览器跑在客户端里，`127.0.0.1` 指的是**用户那台电脑**，所以 AI 说「打开服务端 3000 端口的页面」时直接开必然连不上。`browser_navigate` 的地址若是回环地址（`127.0.0.1` / `localhost` / `::1`，且带端口），服务端先登记一条 forward 端口映射，再把地址改写成 `http://localhost:<客户端本地端口>` 发下去——与端口映射面板的「沙箱打开」同一条路。三条边界：**两端在同一台机器时不改写**（按 WS 订阅时记下的远端地址 `ws.Manager.ClientRemoteAddr` 判断，同机时 127.0.0.1 本来就是那台机器，建映射是多此一举）；**没有端口的不猜**（`http://localhost/` 通常是服务端自己那个网页服务）；**端口映射不出来时给一句能行动的话**（409 + 「端口 N 没法映射到客户端…请换一个端口，或让用户在端口映射里放开它」），而不是让模型拿到「拒绝连接」去猜。端口映射注册表没起来时原样交出地址，让客户端把真实的失败报回来。还有一条：**没有在线客户端时不建映射**（`Broker.HasLiveOwner`）——没人开着页签时建的那条会留在注册表里，而用户从来没要过它。**改写只是第一步**：客户端本地那个监听要由前端调原生桥来建（`usePortForward().ensureLocalListener`，浏览器面板在 navigate 前调它），注册表里有记录不等于这台机器上有人在听；没有这一步，地址改成 `localhost:<端口>` 之后浏览器打开仍是「拒绝连接」。
+
+### 二期（已实现）
+
+- **端口映射接进来**：端口映射面板的「沙箱打开」不再开一个裸窗口，而是让浏览器页签打开那个地址（`clawbench-open-browser-tab` 深链 → 面板导航）。深链先「停放」网址（`useBrowserOpen`），所以页签还没挂载也能用；面板已挂载时靠 watch 接住。桌面端原来那个 `openSandboxWindow` 已删。
+- **多标签**：每个标签一个 `<webview>`（`v-show` 保留，切标签不丢页面状态），共用同一个存储分区（标签之间共享登录态，就是一个普通浏览器的行为）。**标签条恒显示、贴在最上面**（跟普通浏览器一致），「+」在标签条上——早先标签条在只有一个标签时隐藏，关掉两个里的一个会让条整条消失，看起来像「两个都关了」；空白标签的标题用「新标签页」而不是跟加号提示语同词的「新建标签」（同词时点一次加号会看到两个一模一样的条目，像开重了）。上限 8 个标签，关掉最后一个会留一个空白标签。
+- **操作可见**：`browser_click` / `browser_type` 在动作前先在目标元素上闪一个高亮框（`highlightScript`，`position: fixed` 的空心框，1.2 秒后自己摘掉，**不改元素自身样式**——改 outline 会被站点样式覆盖，动画结束后还会残留）。
+- **页面错误回传**：页面里装一个错误收集器（`error` + `unhandledrejection`，只留最近 10 条、每条 300 字），每次取快照时顺手读走并附在快照末尾（`page_errors:`）。没有它，页面报错时快照与上一张一模一样，模型只会反复重试同一个动作。收集器用 `window.__clawbenchErrors` 做幂等标记，只装一次。
+
+### 四期（已实现）：桌面端执行层换成 CDP
+
+桌面端把动作交给**主进程**执行（`desktop/src/main/browserDriver.ts`），渲染层只保留
+两件事——取快照（在页面里读 DOM）与把结果交回服务端。安卓端仍在页面里跑注入
+脚本，两条路按 `ClawBenchNative.browserAction` 在不在选。
+
+换来的：点击是**真实输入事件**（`isTrusted` 为真，网页分得出真假）；**点击前检查
+遮挡**（`elementFromPoint` 问出是谁挡着，挡住就拒绝并说出是谁）；**页面弹窗能收
+能答**（`browser_dialog`）；**等待**有真的语义（`browser_wait`）；**下拉框**按值或
+文字选（`browser_select`）；**按文字找元素**（`browser_find`）；**悬停**（`browser_hover`）。
+
+四条实测得来的、不要按直觉改回去的：
+
+1. **attach 时必须发 `Page.enable`**——不发就收不到任何 `Page.*` 事件（弹窗弹着
+   我们也不知道，动作挂到 30 秒超时）。
+2. **弹窗是模态的**：`mouseReleased` 要等到弹窗被回答才返回。所以动作必须和弹窗
+   事件**赛跑**（`Promise.race`）：弹窗一出现就把动作提前结束，把「页面弹了 X」
+   交回给模型。
+3. **绝不替模型按确认**：`confirm("确定删除吗")` 自动答 accept 就是替用户做了决定。
+   弹窗只由显式的 `browser_dialog` 回答。
+4. **只连 `<webview>`**（`wc.getType() === 'webview'`）：渲染层传的是一个 webContents
+   编号，不校验就等于让渲染层能用 CDP 驱动应用自己的页面。
+
+桌面桥新增 `browserAction` / `browserAttach` / `browserDetach` / `browserDialog`
+四个**可选**成员（老壳没有，前端按 undefined 走回老路），不改协议号。

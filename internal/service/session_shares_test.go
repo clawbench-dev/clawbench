@@ -28,6 +28,8 @@ func setupTestDBForSessionShares(t *testing.T) *sql.DB {
 
 	_, err = db.Exec(service.SessionSharesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(service.ShareViewsDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS projects (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

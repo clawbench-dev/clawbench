@@ -3328,6 +3328,43 @@ describe('ChatInputBar', () => {
     mockSupportsACP.mockReturnValue(false)
   })
 
+  // The built-in agent has no ACP channel to advertise commands, so "/compact"
+  // has to come from the frontend's own list — without it the menu showed only
+  // /btw and the command the engine supports could not be discovered.
+  it('offers /compact in the slash menu for the built-in agent', async () => {
+    mockIsBuiltin.mockReturnValue(true)
+    mockSupportsACP.mockReturnValue(false)
+    const wrapper = mountBar()
+    wrapper.vm.inputText = '/'
+    await wrapper.vm.$nextTick()
+    try {
+      const labels = wrapper.findAll('.completion-item').map(i => i.find('.completion-label').text())
+      expect(labels.some(l => l === '/compact')).toBe(true)
+    } finally {
+      wrapper.unmount()
+      mockIsBuiltin.mockReturnValue(false)
+    }
+  })
+
+  // An ACP agent advertises its own /compact: seeding ours would shadow the
+  // agent's copy (which may handle arguments differently).
+  it('does not seed /compact for an ACP agent', async () => {
+    mockIsBuiltin.mockReturnValue(false)
+    mockSupportsACP.mockReturnValue(true)
+    mockAvailableCommands.value = []
+    const wrapper = mountBar()
+    wrapper.vm.inputText = '/'
+    await wrapper.vm.$nextTick()
+    try {
+      const labels = wrapper.findAll('.completion-item').map(i => i.find('.completion-label').text())
+      expect(labels.some(l => l === '/compact')).toBe(false)
+    } finally {
+      wrapper.unmount()
+      mockAvailableCommands.value = []
+      mockSupportsACP.mockReturnValue(false)
+    }
+  })
+
   it('command menu dedupes agent commands that differ only by slash prefix', async () => {
     mockSupportsACP.mockReturnValue(true)
     // Same skill reported slashless by CodeBuddy ACP and slash-prefixed by the
@@ -4367,16 +4404,18 @@ describe('ChatInputBar', () => {
       expect(wrapper.emitted('send')![0]).toEqual(['/compact'])
     })
 
-    // The built-in agent compacts inside the engine; "/compact" is an ACP slash
-    // command, so offering it here would send that text to the model as prose.
-    it('hides the compact action for the built-in agent', async () => {
+    // The built-in agent handles "/compact" in its own engine now
+    // (ai.ChatRequest.ForceCompact), so the action is offered for it too.
+    it('offers the compact action for the built-in agent', async () => {
       mockContextUsed.value = 80000
       mockContextSize.value = 100000
       mockIsBuiltin.mockReturnValue(true)
       const wrapper = mountBar({ currentModelName: 'gpt-4' })
       await wrapper.find('.session-info-usage').trigger('click')
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('.usage-popup-compact-btn').exists()).toBe(false)
+      const btn = wrapper.find('.usage-popup-compact-btn')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('disabled')).toBeUndefined()
     })
   })
 

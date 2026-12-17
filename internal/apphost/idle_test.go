@@ -130,8 +130,11 @@ func TestReclaimer_RunExitsOnCancel(t *testing.T) {
 	// 等它真的进了循环再取消：用"sleep 20ms"是在赌调度，机器忙的时候可能
 	// 一次都没跑到，取消就变成了测"从未启动"。观测点选"回收器已经就绪"，有
 	// 超时上限，不依赖某一次睡眠的长度。
-	r.ready.Store(false)
-	waitFor(t, 2*time.Second, func() bool { return r.ready.Load() })
+	//
+	// 不要在这里再 Store(false)：新建的回收器 ready 本来就是 false，而这一行
+	// 跑在 goroutine 已经启动之后——它可能在 goroutine 置位 true 之后才执行，
+	// 把刚点亮的标志又抹掉，于是 waitFor 永远等不到（Windows runner 上偶发）。
+	waitFor(t, 10*time.Second, func() bool { return r.ready.Load() })
 	cancel()
 
 	select {

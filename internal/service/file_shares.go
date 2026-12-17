@@ -61,6 +61,13 @@ func GenerateShareToken() (string, error) {
 // same reason root is: the list is project-scoped and a row left on the 0
 // sentinel would be invisible in every project.
 func UpsertFileShare(path, name, root, projectPath string) (token string, created bool, err error) {
+	return UpsertFileShareWithSecurity(path, name, root, projectPath, "", shareLinkExpiry())
+}
+
+// UpsertFileShareWithSecurity is UpsertFileShare with a caller-chosen access
+// password hash and expiry. An empty passwordHash means no password; expiresAt
+// nil means the link never expires.
+func UpsertFileShareWithSecurity(path, name, root, projectPath, passwordHash string, expiresAt any) (token string, created bool, err error) {
 	projectID, idErr := store.ProjectIDForPath(projectPath)
 	if idErr != nil {
 		return "", false, idErr
@@ -83,8 +90,8 @@ func UpsertFileShare(path, name, root, projectPath string) (token string, create
 		}
 	}
 	if _, err := store.WriteExec(
-		"INSERT INTO file_shares (token, path, name, root, project_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-		token, path, name, root, projectID, shareLinkExpiry(),
+		"INSERT INTO file_shares (token, path, name, root, project_id, expires_at, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		token, path, name, root, projectID, expiresAt, passwordHash,
 	); err != nil {
 		return "", false, fmt.Errorf("insert share: %w", err)
 	}
@@ -245,10 +252,14 @@ func DeleteAllFileShares(projectPath string) error {
 
 // FileShare describes one active share link (list view item).
 type FileShare struct {
-	Token     string `json:"token"`
-	Path      string `json:"path"` // absolute path of the shared file
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
+	Token        string `json:"token"`
+	Path         string `json:"path"` // absolute path of the shared file
+	Name         string `json:"name"`
+	CreatedAt    string `json:"createdAt"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	HasPassword  bool   `json:"hasPassword"`
+	ViewCount    int    `json:"viewCount,omitempty"`
+	LastViewedAt string `json:"lastViewedAt,omitempty"`
 }
 
 // ListFileShares returns the active shares created from projectPath, newest
@@ -263,7 +274,8 @@ func ListFileShares(projectPath string) ([]FileShare, error) {
 		return nil, idErr
 	}
 	rows, err := store.ReadDB().Query(
-		`SELECT token, path, name, created_at FROM file_shares
+		`SELECT token, path, name, created_at, COALESCE(expires_at, ''), password_hash != ''
+		   FROM file_shares
 		  WHERE project_id = ? AND (expires_at IS NULL OR expires_at > datetime('now'))
 		  ORDER BY rowid DESC`,
 		projectID,
@@ -276,10 +288,28 @@ func ListFileShares(projectPath string) ([]FileShare, error) {
 	shares := make([]FileShare, 0)
 	for rows.Next() {
 		var s FileShare
-		if err := rows.Scan(&s.Token, &s.Path, &s.Name, &s.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan file share: %w", err)
+		if scanErr := rows.Scan(&s.Token, &s.Path, &s.Name, &s.CreatedAt, &s.ExpiresAt, &s.HasPassword); scanErr != nil {
+			return nil, fmt.Errorf("scan file share: %w", scanErr)
 		}
+		s.ExpiresAt = FormatShareTime(s.ExpiresAt)
 		shares = append(shares, s)
 	}
-	return shares, rows.Err()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
+	}
+	tokens := make([]string, len(shares))
+	for i := range shares {
+		tokens[i] = shares[i].Token
+	}
+	views, err := ShareViewSummaries(ShareKindFile, tokens)
+	if err != nil {
+		return nil, err
+	}
+	for i := range shares {
+		if v, ok := views[shares[i].Token]; ok {
+			shares[i].ViewCount = v.Count
+			shares[i].LastViewedAt = v.LastViewedAt
+		}
+	}
+	return shares, nil
 }

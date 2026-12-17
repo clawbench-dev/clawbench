@@ -379,14 +379,17 @@ describe('HostAppFrame chat.inject', () => {
   /**
    * 应用把文字与图片交给宿主、由宿主放进待发送区。
    *
-   * 同页渲染之后不再经 postMessage：SDK 直接调 `window.__clawbenchHostApp.injectChat`。
+   * 同页渲染之后不再经 postMessage：SDK 直接调**它自己那份** `window` 替身上的
+   * `__clawbenchHostApp.injectChat`（见 `utils/appScope.ts`）。
    * 那条路径没有"窗口身份"可校验了，但**附件路径仍然要在这里挡一次**——应用不能
    * 把项目里的任意文件塞进待发送区（用户只看到"应用要发消息"，看不到夹带了什么）。
    */
   function hostBridge() {
     return (window as unknown as {
-      __clawbenchHostApp: { injectChat: (p: { text?: string; files?: unknown }) => void }
-    }).__clawbenchHostApp
+      __clawbenchScopes: Record<string, {
+        window: { __clawbenchHostApp: { injectChat: (p: { text?: string; files?: unknown }) => void } }
+      }>
+    }).__clawbenchScopes.demo.window.__clawbenchHostApp
   }
 
   it('把文字转交出去', async () => {
@@ -456,8 +459,10 @@ describe('HostAppFrame openFile', () => {
    */
   function hostBridge() {
     return (window as unknown as {
-      __clawbenchHostApp: { openFile: (p: { path?: unknown }) => void }
-    }).__clawbenchHostApp
+      __clawbenchScopes: Record<string, {
+        window: { __clawbenchHostApp: { openFile: (p: { path?: unknown }) => void } }
+      }>
+    }).__clawbenchScopes.demo.window.__clawbenchHostApp
   }
 
   it('把路径原样转交出去', async () => {
@@ -648,35 +653,109 @@ describe('HostAppFrame 样式作用域', () => {
 })
 
 /**
- * 同页渲染下页面脚本与 SDK 都是全局的：两个应用同时挂在文档里，后挂的
- * `window.clawbench` 会盖掉前挂的，调用会串到另一个应用的后端。
+ * 同页渲染下页面脚本与 SDK 原本都是全局的：两个应用同时挂在文档里，后挂的
+ * `window.clawbench` 会盖掉前挂的。现在每个应用有一份自己的 `window` / `document`
+ * 替身（`utils/appScope.ts`），所以两个应用能同时活着。
  *
- * 这里钉两件事：挂载时把 app id 告诉 SDK（它从地址栏拿不到），切走时把注入的
- * 节点和全局 id 一起收掉。
+ * 这里钉三件事：挂载时把 app id 告诉**它自己那份** window（SDK 从地址栏拿不到）；
+ * 切走时页面留在原地不拆；卸载时把替身收掉。
  */
 describe('HostAppFrame 同页挂载边界', () => {
-  it('挂载时把应用 id 告诉页面，切走时收干净', async () => {
+  function scopeWindow(appId: string) {
+    return (window as unknown as {
+      __clawbenchScopes: Record<string, { window: Record<string, unknown> }>
+    }).__clawbenchScopes[appId]?.window
+  }
+
+  it('挂载时把应用 id 写进它自己那份 window，不碰主界面的', async () => {
     const wrapper = mountFrame({})
     await flush()
-    expect((window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId).toBe('demo')
-    expect(wrapper.find('.host-app-page').exists()).toBe(true)
+
+    expect(scopeWindow('demo')?.__clawbenchAppId).toBe('demo')
+    // 主界面的 window 上不该出现这个字段：两个应用会互相覆盖。
+    expect((window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('切走时页面留在原地（不拆页面、不收回注入的样式）', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    const before = wrapper.find('.host-app-page').element
 
     await wrapper.setProps({ active: false })
     await flush()
 
-    expect(wrapper.find('.host-app-page').exists()).toBe(false)
-    expect((window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId).toBeUndefined()
+    // 切回来要看到原来那一份：容器还是同一个节点，页面没被重建。
+    expect(wrapper.find('.host-app-page').exists()).toBe(true)
+    expect(wrapper.find('.host-app-page').element).toBe(before)
+    expect(scopeWindow('demo')?.__clawbenchAppId).toBe('demo')
     wrapper.unmount()
+  })
+
+  it('卸载时把替身收掉，注册表里不留这一条', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    expect(scopeWindow('demo')).toBeTruthy()
+
+    wrapper.unmount()
+
+    expect(scopeWindow('demo')).toBeUndefined()
+  })
+
+  it('应用被停掉后容器卸载，替身也跟着收掉', async () => {
+    // 停掉（闲置回收 / 手动停止）会让页面容器整个消失。那时候替身不能留在
+    // 注册表里：它指向的容器已经不在文档里了，下一次挂载会换新的。
+    const wrapper = mountFrame({})
+    await flush()
+    expect(scopeWindow('demo')).toBeTruthy()
+
+    await wrapper.setProps({
+      app: {
+        id: 'demo', name: 'Demo', kind: 'hosted',
+        runtime: { appId: 'demo', state: 'stopped' },
+        capabilities: [],
+      } as never,
+    })
+    await flush()
+
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
+    expect(scopeWindow('demo')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('两个应用同时活着时各认各的 id 与宿主接口', async () => {
+    const first = mountFrame({})
+    await flush()
+    const second = mount(HostAppFrame, {
+      props: {
+        app: {
+          id: 'other', name: 'Other', kind: 'hosted',
+          runtime: { appId: 'other', state: 'running' },
+          capabilities: [],
+        } as never,
+        active: false,
+      },
+      global: { plugins: [i18n] },
+    })
+    await flush()
+
+    expect(scopeWindow('demo')?.__clawbenchAppId).toBe('demo')
+    expect(scopeWindow('other')?.__clawbenchAppId).toBe('other')
+    // 两个应用的宿主接口是两个对象：一个应用报的"数据变了"只会算到它自己头上。
+    expect(scopeWindow('demo')?.__clawbenchHostApp).not.toBe(scopeWindow('other')?.__clawbenchHostApp)
+
+    first.unmount()
+    second.unmount()
   })
 })
 
 /**
- * 页面会被反复挂载（切走卸载、切回重挂），脚本也要重新执行。顶层 `const` /
+ * 页面会被反复挂载（重试、重建），脚本也要重新执行。顶层 `const` /
  * `let` 第二次执行会报"已声明"，整个脚本不跑（待办的数据空、主题没设就是这么
  * 来的）。平台把脚本包进函数作用域，重复执行才安全。
  */
 describe('HostAppFrame 脚本重复执行', () => {
-  it('注入的脚本包了函数作用域', async () => {
+  it('注入的脚本包了函数作用域，并换上这个应用自己的 window / document', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
       '<html><body><div class="app"></div><script>const x = 1</script></body></html>',
       { status: 200 },
@@ -686,8 +765,32 @@ describe('HostAppFrame 脚本重复执行', () => {
 
     const scripts = wrapper.findAll('.host-app-page script')
     expect(scripts.length).toBe(1)
-    expect(scripts[0].text()).toContain('(function')
-    expect(scripts[0].text()).toContain('const x = 1')
+    const text = scripts[0].text()
+    expect(text).toContain('(function')
+    expect(text).toContain('const x = 1')
+    // 脚本拿到的 window / document 是它自己那份替身，按应用 id 找。
+    expect(text).toContain('__clawbenchScopes')
+    expect(text).toContain('"demo"')
+    expect(text).toContain('__cbScope.document')
+    wrapper.unmount()
+  })
+
+  it('模块脚本不包函数，改用同名常量遮蔽全局名字', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '<html><body><div class="app"></div><script type="module">export const a = 1</script></body></html>',
+      { status: 200 },
+    )))
+    const wrapper = mountFrame({})
+    await flush()
+
+    const scripts = wrapper.findAll('.host-app-page script')
+    expect(scripts.length).toBe(1)
+    const text = scripts[0].text()
+    // 模块自带作用域，包函数会让 export 变成语法错误。
+    expect(text).not.toContain('(function')
+    expect(text).toContain('const window = __cbScope.window;')
+    expect(text).toContain('const document = __cbScope.document;')
+    expect(text).toContain('export const a = 1')
     wrapper.unmount()
   })
 })

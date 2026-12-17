@@ -16,13 +16,6 @@ import (
 // 模型密钥……一个通用「改配置」工具等于把这些钥匙一起交给模型。
 // 后续任何人想「顺手」把它扩成通用工具，请先回去读那段注释。
 
-// MCP 启用策略的三种取值（与主进程 MCPServerPolicy.Mode 同口径）。
-const (
-	mcpModeAll      = "all"
-	mcpModeNone     = "none"
-	mcpModeSelected = "selected"
-)
-
 func init() {
 	register(toolsConfig)
 	register(toolsAgentMCPPolicy)
@@ -262,17 +255,81 @@ func mergeSecretMap(incoming, prev map[string]string) map[string]string {
 
 // ── 单个智能体的 MCP 策略 ─────────────────────────────────────────
 
-// mcpPolicy 与 model.MCPServerPolicy 一致。mode 省略时主进程按 all 处理，
-// 这里显式回报归一化后的值，免得模型以为「空 mode = 关闭」。
+// mcpPolicy 与 model.MCPServerPolicy 一致：一张勾选清单。
 //
-// BuiltinDisabled 是「用户把这个智能体的内置 clawbench 服务取消了」的标记。
-// 内置服务默认给每个智能体都挂上，只有它是 true 才不挂；主进程 PATCH 时按
-// 原值写回，所以模型改策略时必须把读到的这个值原样传回来，否则会顺手把
-// 用户取消掉的又打开。
+// 一个服务勾没勾 = 在 picked 里 / 在 unpicked 里 / 两边都没写时按默认表（ClawBench
+// 内置、应用自带、用户自己配的默认勾上）。所以模型改清单时必须把没动过的那些
+// 名字原样保留在两份名单里，否则用户取消掉的服务会被顺手又勾上。
 type mcpPolicy struct {
-	Mode            string   `json:"mode" jsonschema:"all = 全部全局服务，none = 关闭 MCP，selected = 只用 names 里的服务"`
-	Names           []string `json:"names,omitempty" jsonschema:"仅 mode=selected 时有效，名字须在全局列表里存在"`
-	BuiltinDisabled bool     `json:"builtinDisabled,omitempty" jsonschema:"是否取消了内置 clawbench 服务（默认不取消，即内置服务默认开启）"`
+	Picked   []string `json:"picked,omitempty" jsonschema:"显式勾上的服务名；名字须在全局列表里存在"`
+	Unpicked []string `json:"unpicked,omitempty" jsonschema:"显式取消的服务名"`
+
+	// 旧格式字段：只在读到老数据时用于换算（与主进程 ServerPicked 同一套规则），
+	// 写回时一律不带（见 toChecklist）。
+	Mode            string   `json:"mode,omitempty"`
+	Names           []string `json:"names,omitempty"`
+	BuiltinDisabled bool     `json:"builtinDisabled,omitempty"`
+}
+
+// hasLegacyFields reports whether this row predates the checklist shape.
+func (p mcpPolicy) hasLegacyFields() bool {
+	return p.Mode != "" || len(p.Names) > 0 || p.BuiltinDisabled
+}
+
+// toChecklist expands the legacy mode fields into explicit picked / unpicked
+// entries, using the same rule as the main process (model.ServerPicked).
+//
+// known 是这个智能体此刻可能拿到的服务名（全局列表 + 它所属应用带来的 +
+// 内置 clawbench）：换算需要知道「当时有哪些服务」才能把 mode=selected /
+// mode=none 展开成名单。
+func (p mcpPolicy) toChecklist(known []string) mcpPolicy {
+	if !p.hasLegacyFields() {
+		return normalizePolicy(p)
+	}
+	picked, unpicked := make([]string, 0, len(known)), make([]string, 0, len(known))
+	names := append([]string{}, known...)
+	names = append(names, p.Names...)
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		if legacyPicked(p, n) {
+			picked = append(picked, n)
+		} else {
+			unpicked = append(unpicked, n)
+		}
+	}
+	return mcpPolicy{Picked: picked, Unpicked: unpicked}
+}
+
+// legacyPicked is the old ServerPicked rule: all = on (built-in per
+// builtinDisabled), none = off, selected = only the names listed.
+func legacyPicked(p mcpPolicy, name string) bool {
+	mode := p.Mode
+	if mode != "none" && mode != "selected" {
+		mode = "all"
+	}
+	switch mode {
+	case "none":
+		return false
+	case "selected":
+		if name == BuiltinServerName {
+			return !p.BuiltinDisabled
+		}
+		for _, n := range p.Names {
+			if n == name {
+				return true
+			}
+		}
+		return false
+	default:
+		if name == BuiltinServerName && p.BuiltinDisabled {
+			return false
+		}
+		return true
+	}
 }
 
 // getAgentMCPPolicyArgs 是 get_agent_mcp_policy 的参数。
@@ -284,10 +341,10 @@ type getAgentMCPPolicyArgs struct {
 type agentMCPPolicyResult struct {
 	AgentID   string    `json:"agent_id" jsonschema:"智能体 id"`
 	AgentName string    `json:"agent_name" jsonschema:"智能体名称"`
-	Policy    mcpPolicy `json:"policy" jsonschema:"当前的 MCP 启用策略"`
-	// AllowedServers 按当前策略与全局列表算出该智能体实际能用的服务名，
-	// 比让模型自己套 all/selected 规则更不容易出错。
-	AllowedServers []string `json:"allowed_servers" jsonschema:"按当前策略该智能体实际可用的全局服务名；all 模式下是全部"`
+	Policy    mcpPolicy `json:"policy" jsonschema:"当前的 MCP 勾选清单：picked（显式勾上）/ unpicked（显式取消）"`
+	// AllowedServers 按当前清单与全局列表算出该智能体实际能用的服务名，
+	// 比让模型自己套默认表更不容易出错。
+	AllowedServers []string `json:"allowed_servers" jsonschema:"按当前清单该智能体实际可用的服务名（含内置 clawbench）"`
 	// BackendMCPSupport 提示该后端是否支持 MCP（进程内智能体不接 MCP）。
 	BackendMCPSupport string `json:"backend_mcp_support" jsonschema:"supported 或 unsupported；unsupported 时改策略不产生效果"`
 }
@@ -295,13 +352,14 @@ type agentMCPPolicyResult struct {
 // updateAgentMCPPolicyArgs 是 update_agent_mcp_policy 的参数。
 type updateAgentMCPPolicyArgs struct {
 	AgentID string     `json:"agent_id" jsonschema:"智能体 id（不是名字）"`
-	Policy  *mcpPolicy `json:"policy" jsonschema:"新的 MCP 启用策略；mode 取 all、none 或 selected"`
+	Policy  *mcpPolicy `json:"policy" jsonschema:"新的 MCP 勾选清单：picked（显式勾上）/ unpicked（显式取消）"`
 }
 
 func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
-		Name:        "get_agent_mcp_policy",
-		Description: "Show which global MCP servers an agent may use (mode all/none/selected + resolved names).",
+		Name: "get_agent_mcp_policy",
+		Description: "Show which MCP servers an agent may use: its checklist (picked / unpicked) plus the " +
+			"resolved list of servers it actually gets (global, app-provided and the built-in clawbench).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args getAgentMCPPolicyArgs) (*mcp.CallToolResult, any, error) {
 		agent, err := fetchAgentByID(ctx, gw, args.AgentID)
 		if err != nil {
@@ -311,26 +369,30 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(buildAgentMCPPolicyResult(agent, serverNames(all)))
+		res, err := textResult(buildAgentMCPPolicyResult(agent, serverNames(all), appServerNamesForAgent(ctx, gw, agent.SourceApp)))
 		return res, nil, err
 	})
 
 	addTool(srv, &mcp.Tool{
 		Name: "update_agent_mcp_policy",
-		Description: "Change which global MCP servers an agent may use (per-agent policy only). Takes effect next turn; " +
-			"builtin agents do not support MCP." +
+		Description: "Change which MCP servers an agent may use: pass the full checklist (picked = explicitly on, " +
+			"unpicked = explicitly off; a server in neither follows the default: ClawBench built-in, app-provided and " +
+			"user-configured servers are on, scanned ones are off). Read get_agent_mcp_policy first and pass the " +
+			"unchanged names back in the same list they were in. Takes effect next turn; builtin agents do not support MCP." +
 			"Requires UI confirmation (403 = declined, 409 = timed out/away; blocks up to ~2 min).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateAgentMCPPolicyArgs) (*mcp.CallToolResult, any, error) {
 		if args.Policy == nil {
-			return nil, nil, fmt.Errorf("缺少 policy：需要 {mode: all|none|selected, names: [...]}")
+			return nil, nil, fmt.Errorf("缺少 policy：需要 {picked: [...], unpicked: [...]}")
 		}
-		normalized, err := normalizePolicy(*args.Policy)
-		if err != nil {
-			return nil, nil, err
+		// 旧形状（mode / names / builtinDisabled）已删除：模型若照老习惯传，会
+		// 被静默当成「什么都没写 = 全勾」，方向反了（用户刚取消的会被重新打开）。
+		if args.Policy.hasLegacyFields() {
+			return nil, nil, fmt.Errorf("policy 只用 picked / unpicked 两份名单（mode / names / builtinDisabled 已删除）；先 get_agent_mcp_policy 读当前清单再改")
 		}
+		normalized := normalizePolicy(*args.Policy)
 
 		// 先核对智能体存在，否则主进程的 404 文本对模型不够直观。
-		if _, err = fetchAgentByID(ctx, gw, args.AgentID); err != nil {
+		if _, err := fetchAgentByID(ctx, gw, args.AgentID); err != nil {
 			return nil, nil, err
 		}
 		all, err := fetchMCPServers(ctx, gw)
@@ -342,14 +404,20 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		for _, n := range names {
 			known[n] = true
 		}
-		if normalized.Mode == mcpModeSelected {
-			if len(normalized.Names) == 0 {
-				return nil, nil, fmt.Errorf("mode=selected 时 names 不能为空；要关闭 MCP 请用 mode=none")
+		known[BuiltinServerName] = true
+		// 应用带来的服务不在全局列表里，但模型照着 get_agent_mcp_policy 读到的
+		// 清单原样传回时必须放行——否则「把没动过的名字原样传回」这条要求做不到。
+		for _, n := range appProvidedServerNames(ctx, gw) {
+			known[n] = true
+		}
+		for _, n := range normalized.Picked {
+			if !known[n] {
+				return nil, nil, fmt.Errorf("服务 %q 不在全局列表里（现有：%s），请先 update_mcp_servers 添加，或改选已有服务", n, strings.Join(names, ", "))
 			}
-			for _, n := range normalized.Names {
-				if !known[n] {
-					return nil, nil, fmt.Errorf("服务 %q 不在全局列表里（现有：%s），请先 update_mcp_servers 添加，或改选已有服务", n, strings.Join(names, ", "))
-				}
+		}
+		for _, n := range normalized.Unpicked {
+			if !known[n] {
+				return nil, nil, fmt.Errorf("服务 %q 不在全局列表里（现有：%s）", n, strings.Join(names, ", "))
 			}
 		}
 
@@ -363,9 +431,76 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		if patchErr := gw.Patch(ctx, "/api/agents", body, &resp); patchErr != nil {
 			return nil, nil, patchErr
 		}
-		res, err := textResult(buildAgentMCPPolicyResult(resp, names))
+		res, err := textResult(buildAgentMCPPolicyResult(resp, names, appServerNamesForAgent(ctx, gw, resp.SourceApp)))
 		return res, nil, err
 	})
+}
+
+// appProvidedServerNames 取已安装应用声明的 MCP 服务名（GET /api/apps 的摘要）。
+//
+// 读失败返回空：名字白名单少了它们只会让「原样传回」被拒，不至于把工具弄坏；
+// 但为了不误拒，这里按应用摘要里的 mcp[] 收集。
+func appProvidedServerNames(ctx context.Context, gw *Gateway) []string {
+	var resp struct {
+		Apps []struct {
+			MCP []struct {
+				Name string `json:"name"`
+			} `json:"mcp"`
+		} `json:"apps"`
+	}
+	if err := gw.Get(ctx, "/api/apps", &resp); err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range resp.Apps {
+		for _, m := range a.MCP {
+			if m.Name != "" {
+				out = append(out, m.Name)
+			}
+		}
+	}
+	return out
+}
+
+// appServerNamesForAgent 取一个智能体能拿到的应用自带 MCP 服务名。
+//
+// 归属规则与主进程一致（appagents 的 appAgentServers）：
+//   - 应用自带的智能体只拿自己应用的服务；
+//   - 声明了 agents 的应用，它的服务不给普通智能体；
+//   - 没声明 agents 的老应用，服务对所有智能体可用。
+//
+// sourceApp 为空表示普通智能体。
+func appServerNamesForAgent(ctx context.Context, gw *Gateway, sourceApp string) []string {
+	var resp struct {
+		Apps []struct {
+			ID  string `json:"id"`
+			MCP []struct {
+				Name string `json:"name"`
+			} `json:"mcp"`
+			Agents []struct {
+				ID string `json:"id"`
+			} `json:"agents"`
+		} `json:"apps"`
+	}
+	if err := gw.Get(ctx, "/api/apps", &resp); err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range resp.Apps {
+		if sourceApp != "" {
+			if a.ID != sourceApp {
+				continue
+			}
+		} else if len(a.Agents) > 0 {
+			continue
+		}
+		for _, m := range a.MCP {
+			if m.Name != "" {
+				out = append(out, m.Name)
+			}
+		}
+	}
+	return out
 }
 
 // serverNames 取全局服务名（保持列表顺序）。
@@ -377,43 +512,62 @@ func serverNames(defs []mcpServerDef) []string {
 	return names
 }
 
-// normalizePolicy 校验并归一化策略。
-func normalizePolicy(p mcpPolicy) (mcpPolicy, error) {
-	switch p.Mode {
-	case "", mcpModeAll:
-		return mcpPolicy{Mode: mcpModeAll, BuiltinDisabled: p.BuiltinDisabled}, nil
-	case mcpModeNone:
-		return mcpPolicy{Mode: mcpModeNone, BuiltinDisabled: p.BuiltinDisabled}, nil
-	case mcpModeSelected:
-		// 去重 + 去空白，顺序按调用方给的顺序。
-		seen := make(map[string]bool, len(p.Names))
-		names := make([]string, 0, len(p.Names))
-		for _, n := range p.Names {
-			n = strings.TrimSpace(n)
-			if n == "" || seen[n] {
-				continue
-			}
-			seen[n] = true
-			names = append(names, n)
-		}
-		return mcpPolicy{Mode: mcpModeSelected, Names: names, BuiltinDisabled: p.BuiltinDisabled}, nil
-	default:
-		return mcpPolicy{}, fmt.Errorf("policy.mode 必须是 all、none 或 selected，收到 %q", p.Mode)
+// normalizePolicy 去重 + 去空白，顺序按调用方给的顺序。
+//
+// 同一个名字同时出现在两份名单里时按「勾上」算（与主进程 ServerPicked 的判定
+// 顺序一致：先看 picked）。
+func normalizePolicy(p mcpPolicy) mcpPolicy {
+	picked := cleanNameList(p.Picked)
+	inPicked := make(map[string]bool, len(picked))
+	for _, n := range picked {
+		inPicked[n] = true
 	}
+	off := make([]string, 0, len(p.Unpicked))
+	for _, n := range cleanNameList(p.Unpicked) {
+		if !inPicked[n] {
+			off = append(off, n)
+		}
+	}
+	return mcpPolicy{Picked: picked, Unpicked: off}
 }
 
-// buildAgentMCPPolicyResult 组装返回值，顺带把策略展开成实际可用服务名。
-func buildAgentMCPPolicyResult(agent agentRecord, globalNames []string) agentMCPPolicyResult {
-	policy := normalizeOrAll(agent.MCPServers)
+// cleanNameList trims, drops empties and dedupes, preserving order.
+func cleanNameList(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, n := range in {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+// buildAgentMCPPolicyResult 组装返回值，顺带把清单展开成实际可用的服务名。
+//
+// appNames 是该智能体能拿到的应用自带服务名（只算它自己的应用或没声明
+// agents 的老应用，与主进程的归属规则一致）。它们跟全局服务一样是「主动加
+// 的」，默认勾上，只有出现在 unpicked 里才排除。
+func buildAgentMCPPolicyResult(agent agentRecord, globalNames, appNames []string) agentMCPPolicyResult {
+	// agent.MCPServers 是主进程的原样 JSON：老格式（mode / names /
+	// builtinDisabled）要先按同一套规则换算成清单，否则老行的 allowed_servers
+	// 会与主进程实际给的相反（mode=none 的老智能体这里会报「全都可用」）。
+	known := append([]string{}, globalNames...)
+	known = append(known, appNames...)
+	known = append(known, BuiltinServerName)
+	policy := agent.MCPServers.toChecklist(known)
 	support := "supported"
 	// 进程内智能体（backend=builtin）没有 mcpServers 参数，策略对它不生效。
 	if agent.Backend == "builtin" {
 		support = "unsupported"
 	}
 	allowed := resolveAllowedServers(policy, globalNames)
-	// 内置服务默认开启（应用智能体除外，mode=none 时整体关闭），把它也算进
-	// 「实际可用」，否则模型会告诉用户「你没有可用服务」而实际上内置工具是挂着的。
-	if support == "supported" && policy.Mode != mcpModeNone && agent.SourceApp == "" && !policy.BuiltinDisabled {
+	allowed = append(allowed, resolveAllowedServers(policy, appNames)...)
+	// 内置服务：按勾选状态（没被取消就在可用列表里）。
+	if support == "supported" && !containsName(policy.Unpicked, BuiltinServerName) {
 		allowed = append(allowed, BuiltinServerName)
 	}
 	return agentMCPPolicyResult{
@@ -425,39 +579,33 @@ func buildAgentMCPPolicyResult(agent agentRecord, globalNames []string) agentMCP
 	}
 }
 
-// normalizeOrAll 把读到的不合法 / 空 mode 归一为 all，与主进程
-// MCPServerPolicy.Normalized 同口径（零值不能等于 none）。
-func normalizeOrAll(p mcpPolicy) mcpPolicy {
-	switch p.Mode {
-	case mcpModeNone:
-		return mcpPolicy{Mode: mcpModeNone, BuiltinDisabled: p.BuiltinDisabled}
-	case mcpModeSelected:
-		return mcpPolicy{Mode: mcpModeSelected, Names: p.Names, BuiltinDisabled: p.BuiltinDisabled}
-	default:
-		return mcpPolicy{Mode: mcpModeAll, BuiltinDisabled: p.BuiltinDisabled}
+// resolveAllowedServers 按清单过滤全局服务名（保持全局列表顺序）。
+//
+// 全局列表里的都是用户自己配的服务（「主动加的」），所以默认勾上：只有出现在
+// unpicked 里的才排除。
+func resolveAllowedServers(policy mcpPolicy, globalNames []string) []string {
+	off := make(map[string]bool, len(policy.Unpicked))
+	for _, n := range policy.Unpicked {
+		off[n] = true
 	}
+	out := make([]string, 0, len(globalNames))
+	for _, n := range globalNames {
+		if off[n] {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
-// resolveAllowedServers 按策略过滤全局服务名（保持全局列表顺序）。
-func resolveAllowedServers(policy mcpPolicy, globalNames []string) []string {
-	switch policy.Mode {
-	case mcpModeNone:
-		return []string{}
-	case mcpModeSelected:
-		selected := make(map[string]bool, len(policy.Names))
-		for _, n := range policy.Names {
-			selected[n] = true
+// containsName reports whether list contains name.
+func containsName(list []string, name string) bool {
+	for _, n := range list {
+		if n == name {
+			return true
 		}
-		out := make([]string, 0, len(policy.Names))
-		for _, n := range globalNames {
-			if selected[n] {
-				out = append(out, n)
-			}
-		}
-		return out
-	default:
-		return append([]string{}, globalNames...)
 	}
+	return false
 }
 
 // ── 打码 ──────────────────────────────────────────────────────────

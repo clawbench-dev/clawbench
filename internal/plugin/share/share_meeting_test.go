@@ -100,6 +100,8 @@ func TestShareMeta_RecordOutlivesRoom(t *testing.T) {
 	// need their tables to exist.
 	_, err := db.Exec(service.SessionSharesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(service.ShareViewsDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(service.FileSharesDDL)
 	require.NoError(t, err)
 	resetLiveRegistry(t)

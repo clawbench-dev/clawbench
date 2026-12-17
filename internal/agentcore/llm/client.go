@@ -272,6 +272,32 @@ type Usage struct {
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// PromptTotal is the whole prompt the provider measured for this request:
+	// fresh input PLUS whatever it served from (or wrote to) its prompt cache.
+	//
+	// It is set by each client because only the client knows its protocol's
+	// convention — OpenAI-style prompt_tokens already includes the cached part,
+	// Anthropic's input_tokens does not. This is the number that agrees with the
+	// window the provider will actually enforce, so it is what the engine uses
+	// to know how full the context is.
+	PromptTotal int
+}
+
+// PromptSize returns the measured size of the request's prompt in tokens.
+//
+// PromptTotal is the authoritative value. The fallback covers a Usage built
+// without it (older callers, tests): InputTokens is the fresh part, and
+// comparing it against the cache counters is how the two protocols can be told
+// apart — OpenAI-style input already contains the cached tokens, Anthropic's
+// never does.
+func (u Usage) PromptSize() int {
+	if u.PromptTotal > 0 {
+		return u.PromptTotal
+	}
+	if u.InputTokens >= u.CacheReadTokens+u.CacheWriteTokens {
+		return u.InputTokens
+	}
+	return u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 }
 
 // Client is one model endpoint.

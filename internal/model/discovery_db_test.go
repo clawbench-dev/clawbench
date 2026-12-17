@@ -39,7 +39,6 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			preferred_mode TEXT NOT NULL DEFAULT '',
 			preferred_model TEXT NOT NULL DEFAULT '',
 			preferred_thinking_effort TEXT NOT NULL DEFAULT '',
-			thinking_effort_by_model TEXT NOT NULL DEFAULT '{}',
 			preferred_config_options TEXT NOT NULL DEFAULT '{}',
 			system_prompt TEXT NOT NULL DEFAULT '',
 			custom_system_prompt TEXT NOT NULL DEFAULT '',
@@ -65,6 +64,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',
 			tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',
 			skill_allow TEXT NOT NULL DEFAULT '[]',
+			skill_unpicked TEXT NOT NULL DEFAULT '[]',
 			source_app TEXT NOT NULL DEFAULT '',
 			source_key TEXT NOT NULL DEFAULT '',
 			tool_policy_custom INTEGER NOT NULL DEFAULT 0,
@@ -1183,14 +1183,14 @@ func TestStartModelDiscoveryAsync_UsesInjectedLock(t *testing.T) {
 func TestLoadAgentsFromDBRows_MCPServersRoundTrip(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	policy := MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"websearch", "browser"}}
+	policy := MCPServerPolicy{Picked: []string{"websearch"}, Unpicked: []string{"browser"}}
 	require.NoError(t, saveAgentToDB(db, &Agent{ID: "a1", Name: "A1", Backend: "claude", MCPServers: policy}))
 
 	agents, err := loadAgentsFromDBRows(db)
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.Equal(t, MCPPolicySelected, agents[0].MCPServers.Mode)
-	assert.Equal(t, []string{"websearch", "browser"}, agents[0].MCPServers.Names)
+	assert.Equal(t, []string{"websearch"}, agents[0].MCPServers.Picked)
+	assert.Equal(t, []string{"browser"}, agents[0].MCPServers.Unpicked)
 }
 
 // TestLoadAgentsFromDBRows_MCPServersDefaultIsAll pins the default for a row
@@ -1203,8 +1203,8 @@ func TestLoadAgentsFromDBRows_MCPServersDefaultIsAll(t *testing.T) {
 	agents, err := loadAgentsFromDBRows(db)
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.Equal(t, MCPPolicyAll, agents[0].MCPServers.Normalized().Mode,
-		"a fresh agent must default to 'all', not 'none'")
+	assert.True(t, ServerPicked(agents[0].MCPServers, "anything"),
+		"a fresh agent's checklist defaults to all-on, not none")
 }
 
 // TestLoadAgentsFromDBRows_MalformedMCPPolicyFallsBackToAll pins that a corrupt
@@ -1220,7 +1220,8 @@ func TestLoadAgentsFromDBRows_MalformedMCPPolicyFallsBackToAll(t *testing.T) {
 	agents, err := loadAgentsFromDBRows(db)
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.Equal(t, MCPPolicyAll, agents[0].MCPServers.Normalized().Mode)
+	assert.True(t, ServerPicked(agents[0].MCPServers, "anything"),
+		"a corrupt column degrades to the default (all on), never to none")
 }
 
 // A path that exists but cannot be listed (a file where the directory should

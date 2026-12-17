@@ -1316,37 +1316,34 @@ describe('FileHeader — project-external badge', () => {
 })
 
 describe('FileHeader — overlay close button', () => {
-  // jsdom does not apply SFC <style>, so both geometry facts are asserted
-  // against the source. They are deliberately separate: a filled block with a
-  // square corner reads as a UI slab rather than a button, and an un-nudged
-  // block sits 0.5px above the bar's true middle (the bar's 1px bottom border
-  // is inside its border-box, so flex centring happens in a 35px content box).
-  // Bare 14px glyphs hide that half-pixel; a 26px red block does not.
+  // jsdom does not apply SFC <style>, so the geometry fact is asserted against
+  // the source. ONE close button serves both layouts: the wide-screen neutral
+  // header-size square is what a narrow screen gets too, instead of the filled
+  // red 26px block it used to swap in.
   const src = readFileSync(resolve(__dirname, '../../../components/file/FileHeader.vue'), 'utf8')
 
-  it('uses the smallest radius token rather than square corners', () => {
+  it('sizes the close square like a header button, scaled by the UI', () => {
     const rule = src.match(/\.overlay-close-btn\s*\{([^}]*)\}/)
     expect(rule, '.overlay-close-btn rule must exist').not.toBeNull()
-    expect(rule![1]).toMatch(/border-radius:\s*var\(--radius-xs\)/)
-    expect(rule![1]).not.toMatch(/border-radius:\s*0\b/)
+    expect(rule![1]).toMatch(/width:\s*calc\(32 \* var\(--dp\)\)/)
+    expect(rule![1]).toMatch(/height:\s*calc\(32 \* var\(--dp\)\)/)
+    expect(rule![1]).toMatch(/border-radius:\s*var\(--radius-sm\)/)
   })
 
-  it('nudges the block back onto the bar centre', () => {
+  it('leaves the red to the shared is-danger recipe, not a literal fill', () => {
     const rule = src.match(/\.overlay-close-btn\s*\{([^}]*)\}/)
     expect(rule, '.overlay-close-btn rule must exist').not.toBeNull()
-    // 0.5px is half of the bar's literal 1px border — not a --dp-derived value,
-    // because the border stays 1px at every UI scale.
-    expect(rule![1]).toMatch(/position:\s*relative/)
-    expect(rule![1]).toMatch(/top:\s*0\.5px/)
+    expect(rule![1]).not.toMatch(/background:/)
+    expect(rule![1]).not.toMatch(/color:/)
+    expect(src).not.toContain('overlay-close-btn--inline')
   })
 })
 
 describe('FileHeader — close placement follows the layout', () => {
-  // The close button used to be the same filled red 26px block on BOTH layouts,
-  // sitting inside the caption area next to the shared panel window controls.
-  // On a wide screen the overlay is just another panel, so that block read as
-  // "close the window" — and it broke the OS order, where the destructive
-  // action is the outermost control.
+  // The close button used to differ per layout: a filled red 26px block on a
+  // narrow screen, a neutral header-size square on a wide one — the same exit
+  // looked like two different controls. Now both get the wide-screen square, so
+  // it reads as "close this document", not as window chrome.
   function mountHeader() {
     return mount(FileHeader, {
       props: {
@@ -1369,8 +1366,6 @@ describe('FileHeader — close placement follows the layout', () => {
     mockIsWideScreen.value = true
     const wrapper = mountHeader()
     await nextTick()
-    const block = wrapper.find('.overlay-nav .overlay-close-btn')
-    expect(block.exists()).toBe(false)
     const close = wrapper.find('.overlay-nav [data-toolbar-id="closeOverlay"]')
     expect(close.exists()).toBe(true)
     expect(close.classes()).toContain('is-danger')
@@ -1382,15 +1377,15 @@ describe('FileHeader — close placement follows the layout', () => {
     wrapper.unmount()
   })
 
-  it('keeps the filled caption block on narrow screens, where it is the only exit', async () => {
+  it('keeps that same button on narrow screens', async () => {
     mockIsWideScreen.value = false
     const wrapper = mountHeader()
     await nextTick()
-    expect(wrapper.find('[data-toolbar-id="closeOverlay"]').exists()).toBe(false)
-    const block = wrapper.find('.overlay-nav .overlay-close-btn')
-    expect(block.exists()).toBe(true)
-    expect(block.classes()).not.toContain('is-danger')
-    await block.trigger('click')
+    const close = wrapper.find('.overlay-nav [data-toolbar-id="closeOverlay"]')
+    expect(close.exists()).toBe(true)
+    expect(close.classes()).toContain('overlay-close-btn')
+    expect(close.classes()).toContain('is-danger')
+    await close.trigger('click')
     expect(wrapper.emitted('overlayClose')).toHaveLength(1)
     wrapper.unmount()
   })

@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { patchAgentField } from '@/composables/useSettingsConfig'
+import { patchAgentFields } from '@/composables/useSettingsConfig'
 import { canonicalSkillName } from '@/composables/useSkillsState'
 import { appLog } from '@/utils/appLog'
 
@@ -8,7 +8,7 @@ export interface AgentSkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'user' | 'project' | 'git' | 'market' | 'other' | 'app'
+  source_kind: 'own' | 'user' | 'project' | 'git' | 'market' | 'other' | 'app' | 'shipped'
   source_label: string
   shared?: boolean
   selected?: boolean
@@ -17,18 +17,19 @@ export interface AgentSkillRow {
 
 export interface AgentSkillOwner {
   id: string
+  /** Names explicitly ticked (canonical). */
   skillAllow?: string[]
+  /** Names explicitly unticked (canonical). */
+  skillUnpicked?: string[]
 }
 
 /**
  * The per-agent skill catalogue, owned once by the detail page.
  *
- * It used to live inside the inline skills card, which fetched on mount. The
- * card is now a drawer opened on demand, but the summary row still needs the
- * total ("已启用 3 / 12"), so the fetch stays on the page and the drawer only
- * renders it. One owner also means one source of truth for the tick state: it
- * is read from the AGENT, not from the fetched rows, because a save re-fetches
- * the agent list and the server canonicalizes the names.
+ * The server returns each row's tick state (`selected`) using the one decision
+ * rule (skill.SkillPicked): explicit tick → on, explicit untick → off, neither
+ * → default by source. The drawer and the summary therefore read the same
+ * field, and saving writes both lists (skill_allow / skill_unpicked).
  */
 export function useAgentSkills(agent: Ref<AgentSkillOwner | null | undefined>) {
   const builtin = ref<AgentSkillRow[]>([])
@@ -39,18 +40,7 @@ export function useAgentSkills(agent: Ref<AgentSkillOwner | null | undefined>) {
   const saving = ref(false)
   const error = ref('')
 
-  const allowSet = computed(() => new Set((agent.value?.skillAllow ?? []).map(canonicalSkillName)))
-
-  const rows = computed<AgentSkillRow[]>(() =>
-    others.value.map((s) =>
-      // App skills are injected regardless of the whitelist and cannot be
-      // switched off per agent. Re-deriving `selected` from the whitelist would
-      // paint them as off while they are on.
-      s.source_kind === 'app'
-        ? { ...s, selected: true, locked: true }
-        : { ...s, selected: allowSet.value.has(canonicalSkillName(s.name)) },
-    ),
-  )
+  const rows = computed<AgentSkillRow[]>(() => others.value)
 
   const selectedCount = computed(() => rows.value.filter((s) => s.selected).length)
 
@@ -84,22 +74,48 @@ export function useAgentSkills(agent: Ref<AgentSkillOwner | null | undefined>) {
     }
   }
 
-  async function toggle(name: string, checked: boolean): Promise<void> {
+  /** Apply a tick / untick to the two explicit lists and persist both. */
+  async function apply(names: string[], checked: boolean): Promise<void> {
     const id = agent.value?.id
-    if (!id || saving.value) return
-    const key = canonicalSkillName(name)
-    const next = (agent.value?.skillAllow ?? []).map(canonicalSkillName)
-    const updated = checked ? [...new Set([...next, key])] : next.filter((n) => n !== key)
+    if (!id || saving.value || names.length === 0) return
+    const picked = new Set((agent.value?.skillAllow ?? []).map(canonicalSkillName))
+    const unpicked = new Set((agent.value?.skillUnpicked ?? []).map(canonicalSkillName))
+    for (const name of names) {
+      const key = canonicalSkillName(name)
+      if (!key) continue
+      if (checked) {
+        picked.add(key)
+        unpicked.delete(key)
+      } else {
+        unpicked.add(key)
+        picked.delete(key)
+      }
+    }
     saving.value = true
     error.value = ''
     try {
-      await patchAgentField(id, 'skill_allow', updated)
+      await patchAgentFields(id, {
+        skill_allow: [...picked].sort(),
+        skill_unpicked: [...unpicked].sort(),
+      })
+      await load()
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
       appLog.w('useAgentSkills', 'save failed', error.value)
+      // The checkbox already flipped in the DOM. Re-read so the row shows what
+      // the server actually stores instead of a tick that was never saved.
+      await load()
     } finally {
       saving.value = false
     }
+  }
+
+  function toggle(name: string, checked: boolean): Promise<void> {
+    return apply([name], checked)
+  }
+
+  function bulk(names: string[], checked: boolean): Promise<void> {
+    return apply(names, checked)
   }
 
   // Reload on agent switch; an in-flight result for a previous agent must not
@@ -128,5 +144,6 @@ export function useAgentSkills(agent: Ref<AgentSkillOwner | null | undefined>) {
     selectedCount,
     load,
     toggle,
+    bulk,
   }
 }

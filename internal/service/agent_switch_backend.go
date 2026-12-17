@@ -84,7 +84,7 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 			backend = ?, acp_command = ?, provider_id = ?,
 			models = '[]', preferred_model = '',
 			thinking_effort = '', preferred_thinking_effort = '', thinking_effort_levels = '[]',
-			thinking_effort_by_model = '{}', preferred_config_options = '{}', preferred_mode = '',
+			preferred_config_options = '{}', preferred_mode = '',
 			acp_initialized = 0,
 			acp_available_modes = '[]', acp_thinking_efforts_by_model = '{}',
 			acp_available_commands = '[]', acp_available_models = '[]',
@@ -140,7 +140,6 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		a.ThinkingEffort = ""
 		a.ThinkingEffortLevels = nil
 		a.PreferredThinkingEffort = ""
-		a.ThinkingEffortByModel = nil
 		a.PreferredConfigOptions = nil
 		a.PreferredMode = ""
 		a.ACPInitialized = false

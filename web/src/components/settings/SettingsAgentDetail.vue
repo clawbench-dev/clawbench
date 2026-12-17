@@ -15,8 +15,9 @@
     </button>
   </div>
   <div v-else class="settings-agent-detail">
-    <!-- App-provided agent: its persona/skills/MCP are owned by the app, so the
-         page says where they come from and which fields the user still owns. -->
+    <!-- App-provided agent: its persona is owned by the app, so the page says
+         where it comes from. Skills and MCP are editable like any other agent
+         (the app manifest overwrites them on upgrade). -->
     <div v-if="isAppAgent" class="settings-agent-detail__app-banner">
       <AppWindow :size="18" class="settings-agent-detail__app-banner-icon" />
       <div class="settings-agent-detail__app-banner-text">
@@ -193,8 +194,10 @@
       :saving="skillsSaving"
       :error="skillsError"
       :selected-count="skillsSelectedCount"
+      :app-agent="isAppAgent"
       @close="skillsDrawerOpen = false"
       @toggle="toggleSkill"
+      @bulk="bulkSkills"
     />
 
     <!-- Copy / install / disable / delete on the same row. This page only ever
@@ -400,8 +403,7 @@ import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composab
 import { useAgentSkills } from '@/composables/useAgentSkills'
 import {
   enabledMcpCount,
-  mcpServerRows,
-  normalizeMcpMode,
+  mcpServersWithApps,
 } from '@/utils/agentCapabilities'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
 import { apiGet, apiPatch, apiPost } from '@/utils/api'
@@ -543,21 +545,22 @@ function openCapabilityRow(key: string) {
   else if (key === 'skills_policy') skillsDrawerOpen.value = true
 }
 
-const mcpServers = computed(() => mcpServerRows(getServerValue('mcp.servers')))
+const mcpServers = computed(() =>
+  mcpServersWithApps(
+    getServerValue('mcp.servers'),
+    hostApps.apps.value ?? [],
+    agent.value?.sourceApp,
+  ),
+)
 
 /** One line that answers "what is on" without opening the drawer. */
 const mcpSummary = computed(() => {
   const a = agent.value
   if (!a) return ''
   if (a.mcpUnsupportedBackend === true) return t('settings.items.agentCapabilityMcpUnsupported')
-  if (a.sourceApp) return t('settings.items.agentCapabilityMcpApp')
-  const total = mcpServers.value.length
-  const mode = normalizeMcpMode(a.mcpServers?.mode)
-  if (mode === 'all') return t('settings.items.agentCapabilityMcpAll', { count: total })
-  if (mode === 'none') return t('settings.items.agentCapabilityMcpNone', { count: total })
-  return t('settings.items.agentCapabilityMcpSelected', {
-    count: enabledMcpCount(a, mcpServers.value),
-    total,
+  return t('settings.items.mcpAgentCount', {
+    enabled: enabledMcpCount(a, mcpServers.value),
+    total: mcpServers.value.length,
   })
 })
 
@@ -575,6 +578,7 @@ const {
   error: skillsError,
   selectedCount: skillsSelectedCount,
   toggle: toggleSkill,
+  bulk: bulkSkills,
 } = useAgentSkills(agent)
 
 const skillsSummary = computed(() => {
@@ -977,9 +981,7 @@ const items = computed<AgentItem[]>(() => {
     label: t('settings.items.mcpAgentSection'),
     description: agent.value?.mcpUnsupportedBackend === true
       ? t('settings.items.mcpAgentUnsupported')
-      : agent.value?.sourceApp
-        ? t('settings.items.agentCapabilityMcpAppDesc', { app: sourceAppName.value })
-        : t('settings.items.agentCapabilityMcpDesc'),
+      : t('settings.items.agentCapabilityMcpDesc'),
     type: 'mcp-policy',
     value: mcpSummary.value,
     disabled: agent.value?.mcpUnsupportedBackend === true,

@@ -111,7 +111,8 @@ test.describe('MCP management API', () => {
         const r = await fetch('/api/agents', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, mcp_servers: { mode: 'none', names: [] } }),
+          // 勾选清单：内置服务放进 unpicked，其余不变（两边都没写的按默认表勾上）。
+          body: JSON.stringify({ id, mcp_servers: { picked: [], unpicked: ['clawbench'] } }),
         })
         return r.status
       }, target.id)
@@ -122,13 +123,13 @@ test.describe('MCP management API', () => {
         const j = await r.json()
         return (j.agents ?? []).find((a: any) => a.id === id)
       }, target.id)
-      expect(after.mcpServers.mode).toBe('none')
+      expect(after.mcpServers.unpicked).toContain('clawbench')
     } finally {
       await page.evaluate(async ({ id, orig }) => {
         await fetch('/api/agents', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, mcp_servers: orig === 'null' ? { mode: 'all', names: [] } : JSON.parse(orig) }),
+          body: JSON.stringify({ id, mcp_servers: orig === 'null' ? { picked: [], unpicked: [] } : JSON.parse(orig) }),
         })
       }, { id: target.id, orig: original })
     }

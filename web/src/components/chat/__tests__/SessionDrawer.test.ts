@@ -1326,9 +1326,9 @@ describe('SessionDrawer', () => {
       }
     })
 
-    // A built-in agent has no slash-command channel: its compaction happens
-    // inside the engine, so offering "/compact" would send prose to the model.
-    it('does not offer compaction for the built-in agent', async () => {
+    // The built-in agent handles "/compact" in its own engine now
+    // (ai.ChatRequest.ForceCompact), so compaction is offered for it too.
+    it('offers compaction for the built-in agent', async () => {
       mockAgents.agents.value.push({
         ...mockAgents.agents.value[0],
         id: 'tmp-builtin',
@@ -1342,7 +1342,7 @@ describe('SessionDrawer', () => {
         await nextTick()
         const detail = wrapper.findComponent({ name: 'ContextUsageDetail' })
         expect(detail.exists()).toBe(true)
-        expect(detail.props('showCompact')).toBe(false)
+        expect(detail.props('showCompact')).toBe(true)
       } finally {
         mockAgents.agents.value = mockAgents.agents.value.filter(a => a.id !== 'tmp-builtin')
       }

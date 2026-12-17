@@ -100,8 +100,11 @@ func TestSyncApp_CreatesAndUpdates(t *testing.T) {
 	assert.Equal(t, "glm-5", agent.PreferredModel)
 	assert.Equal(t, "todo", agent.SourceApp)
 	assert.Equal(t, "helper", agent.SourceKey)
-	assert.Equal(t, model.MCPPolicySelected, agent.MCPServers.Mode)
-	assert.Equal(t, []string{"todo"}, agent.MCPServers.Names)
+	// 清单 mcp[] 点名的服务勾上（picked），同一个应用里没点名的取消（unpicked）。
+	assert.Equal(t, []string{"todo"}, agent.MCPServers.Picked)
+	assert.Empty(t, agent.MCPServers.Unpicked)
+	// 技能清单同理：点名的勾上。
+	assert.Equal(t, []string{"summarize"}, agent.SkillAllow)
 	assert.True(t, agent.ToolPolicy.Has(model.CapFSWrite), "write: true grants write")
 	assert.Equal(t, 7, agent.ToolPolicy.MaxRounds, "budgets survive the merge")
 	assert.Equal(t, []string{"summarize"}, agent.SkillAllow)

@@ -491,6 +491,14 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// so a long session compacts once instead of re-summarizing the same
 		// history on every turn.
 		PriorSummary: req.PriorSummary,
+		// The context size the previous turn was measured at. See
+		// ai.ChatRequest.PriorContextTokens: the engine has no measurement of
+		// its own until its first round returns, and the local estimate read
+		// less than half the real prompt.
+		PriorContextTokens: req.PriorContextTokens,
+		// A user-issued "/compact": compact before the first model call, even
+		// when the size gate would say the conversation still fits.
+		ForceCompact: req.ForceCompact,
 		Summarize:    summarizer(client, window),
 	}, nil
 }

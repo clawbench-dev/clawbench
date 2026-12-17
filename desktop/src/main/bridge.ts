@@ -18,7 +18,7 @@ import { addForwardedPort, removeForwardedPort as rmFwd, addReverseForwardedPort
   getForwardedPorts, isTunnelConnected, getTunnelError, getTunnelErrorType, testPortReachable, reconnectTunnel,
   getTransportPreference, getActiveTransport, initTransportPreference, persistTransportPreference } from './tunnel'
 import {
-  getMainWindow, createMainWindow, openSandboxWindow, showLoginPage,
+  getMainWindow, createMainWindow, showLoginPage,
   showSplashFor, dismissSplash, cancelSplash,
   checkVersionGateFor, continueVersionGate, downloadVersionFromGate,
   minimizeMainWindow, toggleMaximizeMainWindow, closeMainWindow, isMainWindowMaximized,
@@ -322,8 +322,15 @@ export function registerBridge(): void {
       void shell.openExternal(url)
     }
   })
-  ipcMain.handle('native:open-in-sandbox', (_e, port: number, protocol: string, host: string, p: string, _sessionId?: string) => {
-    openSandboxWindow(port, protocol, host, p)
+  // A forwarded port used to open a bare BrowserWindow of its own. It now opens
+  // in the left dock's 「浏览器」 tab: the user sees the same page, and the AI
+  // can drive it (browser_* MCP tools) because that tab is the browser.
+  ipcMain.handle('native:open-in-sandbox', (_e, port: number, protocol: string, _host: string, p: string, _sessionId?: string) => {
+    const url = `${protocol}://localhost:${port}${p || '/'}`
+    const win = getMainWindow()
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('clawbench-open-browser-tab', { url })
+    }
   })
 
   // Read side of the clipboard, which the renderer cannot do on its own here:

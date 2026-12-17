@@ -1,0 +1,1238 @@
+<template>
+  <div class="browser-panel">
+    <!-- 顶部：标签条 + 工具条，跟普通浏览器一样「标签在上面、地址栏跟着当前标签」 -->
+    <div class="browser-chrome">
+      <!-- 标签条恒显示：关掉只剩一个标签时条一消失，看起来就像「两个标签都
+           没了」。空白标签的标题用「新标签页」，不能跟加号按钮的提示语同词，
+           否则点一次加号会看到两个一模一样的「新建标签」。 -->
+      <div class="browser-tabs browser-header" role="tablist">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          class="browser-tab"
+          :class="{ 'browser-tab--active': tab.id === activeTabId }"
+          :aria-selected="tab.id === activeTabId"
+          :title="tab.url || t('browser.blankTabTitle')"
+          :data-tab-id="tab.id"
+          @click="selectTab(tab.id)"
+        >
+          <!-- 网页图标（favicon）：跟正经浏览器一样，标题前面一个小小的站点
+               图标。还没有图标时用个地球兜底，不占位也不留白。 -->
+          <img
+            v-if="tab.favicon"
+            class="browser-tab-icon"
+            :src="tab.favicon"
+            alt=""
+            aria-hidden="true"
+            @error="onFaviconError(tab.id)"
+          />
+          <Globe v-else :size="12" class="browser-tab-icon browser-tab-icon--fallback" aria-hidden="true" />
+          <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
+          <!-- 正在加载的小圈：标签多了以后只有当前标签能看见网页，转圈让
+               别的标签也在说「我在加载」。 -->
+          <Loader2 v-if="tab.loading" :size="12" class="browser-tab-loading" aria-hidden="true" />
+          <!-- 关闭按钮在触屏上必须一直看得见：手机上没法悬停，靠 :hover 显出来
+               的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。
+
+               只用一个标签时也留着：关掉它就是关掉当前这一页、回到刚打开的
+               空白状态（关完会自动补一个新的空白标签），跟普通浏览器的最后一个
+               标签一样——按钮突然消失才是反直觉。 -->
+          <span
+            class="browser-tab-close"
+            role="button"
+            :aria-label="t('browser.closeTab')"
+            data-action="close-tab"
+            @click.stop="closeTab(tab.id)"
+          >×</span>
+        </button>
+        <button
+          class="browser-tab-add"
+          type="button"
+          :title="t('browser.newTab')"
+          :aria-label="t('browser.newTab')"
+          data-action="new-tab"
+          @click="newTab()"
+        >
+          <Plus :size="14" />
+        </button>
+      </div>
+
+      <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / 暂停 -->
+      <div class="browser-toolbar">
+        <button
+          class="browser-tool-btn"
+          :disabled="!canGoBack"
+          :title="t('browser.back')"
+          data-action="back"
+          @click="goBack"
+        >
+          <ArrowLeft :size="14" />
+        </button>
+        <button
+          class="browser-tool-btn"
+          :disabled="!canGoForward"
+          :title="t('browser.forward')"
+          data-action="forward"
+          @click="goForward"
+        >
+          <ArrowRight :size="14" />
+        </button>
+        <!-- 正在加载时刷新变「停止」，跟普通浏览器一样：点一下就不等了。 -->
+        <button
+          v-if="loading"
+          class="browser-tool-btn"
+          :title="t('browser.stop')"
+          data-action="stop"
+          @click="stopLoading"
+        >
+          <X :size="14" />
+        </button>
+        <button v-else class="browser-tool-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
+          <RotateCw :size="14" />
+        </button>
+        <input
+          v-model="address"
+          class="browser-address"
+          type="text"
+          spellcheck="false"
+          :placeholder="t('browser.addressPlaceholder')"
+          data-role="browser-address"
+          @keydown.enter="navigateFromAddress"
+        />
+        <!-- AI 只在真的在操作时才露面；平时不显示，更不常驻「AI 待命」。
+             没有「暂停 AI」按钮：要中止就在对话里停（命令是一条一条来的，
+             停了就不会有下一条）。 -->
+        <span
+          v-if="busy"
+          class="browser-ai-state browser-ai-state--busy"
+          :title="aiStateLabel"
+          data-role="browser-ai-state"
+        >
+          <Loader2 :size="12" class="browser-ai-spinner" />
+          <span>{{ aiStateLabel }}</span>
+        </span>
+      </div>
+      <!-- 页内查找（Ctrl+F）。条子放在工具条下面，不抢网页的键盘焦点：
+           输入框由本组件拿着，回车/上下一路找下去。 -->
+      <div v-if="findOpen" class="browser-find" data-role="browser-find">
+        <Search :size="14" class="browser-find-icon" aria-hidden="true" />
+        <input
+          v-model="findQuery"
+          class="browser-find-input"
+          type="text"
+          spellcheck="false"
+          :placeholder="t('browser.findPlaceholder')"
+          data-role="browser-find-input"
+          @keydown.enter.prevent="findNext(($event as KeyboardEvent).shiftKey)"
+          @keydown.escape="closeFind"
+        />
+        <span v-if="findCount" class="browser-find-count">{{ findCount }}</span>
+        <button class="browser-tool-btn" :title="t('browser.findPrev')" data-action="find-prev" @click="findNext(true)">
+          <ArrowLeft :size="14" />
+        </button>
+        <button class="browser-tool-btn" :title="t('browser.findNext')" data-action="find-next" @click="findNext(false)">
+          <ArrowRight :size="14" />
+        </button>
+        <button class="browser-tool-btn" :title="t('browser.findClose')" data-action="find-close" @click="closeFind">
+          <X :size="14" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 提示条：认领失败 / 被接管 / 地址栏输入不合法 -->
+    <div v-if="lastError" class="browser-error" role="status">
+      {{ lastError }}
+    </div>
+
+    <!-- 网页本身。
+
+         桌面端：每个标签一个 <webview>，用 v-show 保留（切标签不丢页面状态）。
+         共用同一个存储分区，所以标签之间共享登录态。
+
+         安卓端：安卓的 WebView 里放不了另一个 WebView，所以网页是原生盖在
+         这块区域上的一块视图，位置由这里量好再报过去（`reportViewRect`）。
+         这一层（标签条、工具条、空状态）两边是同一份代码。
+
+         `allowpopups`：没有它，网页里 `target="_blank"` 的链接和 window.open
+         连请求都到不了主进程（实测：不开时 setWindowOpenHandler 根本不触发，
+         新窗口请求被 Electron 直接吞掉）。它不代表会弹窗——主进程的
+         setWindowOpenHandler 一律 deny，只是把网址转回这个页签新开一个标签
+         （见 desktop/src/main/browser.ts）。 -->
+    <div ref="viewHostRef" class="browser-view-host">
+      <template v-if="!nativeBrowser">
+        <webview
+          v-for="tab in tabs"
+          :key="tab.id"
+          :ref="(el: unknown) => setWebviewRef(tab.id, el)"
+          v-show="tab.id === activeTabId"
+          class="browser-view"
+          :class="{ 'browser-view--hidden': !tabHasPage(tab) }"
+          :partition="BROWSER_PARTITION"
+          :src="tab.src"
+          allowpopups
+          data-role="browser-webview"
+          :data-tab-id="tab.id"
+        ></webview>
+      </template>
+      <!-- 安卓上这块是透明的：原生网页视图就盖在它上面，所以它自己不画内容，
+           只用来量「网页区有多大、在哪儿」。 -->
+      <div v-else class="browser-native-slot" data-role="browser-native-slot"></div>
+
+      <!-- 空状态：当前标签还没打开任何网页时，页面上居中放一块跟其他页签一样
+           的空状态，而不是一片没有解释的空白。盖在 <webview> 上面：它是个
+           透明叠层，页面一加载就撤掉（`tabHasPage`）。 -->
+      <EmptyState
+        v-if="showEmptyState"
+        class="browser-empty"
+        :icon="Globe"
+        :title="t('browser.empty.title')"
+        :desc="t('browser.empty.desc')"
+      />
+
+      <!-- 加载失败：页面上给一句话，而不是让用户对着空白页猜。 -->
+      <div v-if="activeTabError" class="browser-load-error" role="alert" data-role="browser-load-error">
+        <Globe :size="28" class="browser-load-error-icon" />
+        <span class="browser-load-error-title">{{ activeTabError }}</span>
+        <span class="browser-load-error-url">{{ activeTab()?.url }}</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ArrowLeft, ArrowRight, Globe, Loader2, Plus, RotateCw, Search, X } from 'lucide-vue-next'
+import EmptyState from '@/components/common/EmptyState.vue'
+import { useGlobalEvents } from '@/composables/useGlobalEvents'
+import {
+  claimBrowser,
+  installBrowserListeners,
+  refreshState,
+  registerTabBridge,
+  registerWebview,
+  releaseBrowser,
+  useBrowserPanel,
+  type WebviewElement,
+} from '@/composables/useBrowserPanel'
+import { BROWSER_PARTITION } from '@/utils/browserPartition'
+import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
+import { browserErrorReason, normalizeAddressInput } from '@/utils/browserAddress'
+import {
+  createAndroidBrowserView,
+  hideAndroidBrowser,
+  installAndroidBrowserResultHook,
+  isAndroidBrowserHost,
+  type AndroidBrowserTabView,
+} from '@/utils/androidBrowserBridge'
+import { appLog } from '@/utils/appLog'
+
+/**
+ * 浏览器页签：标签条 + 工具条 + 网页区。
+ *
+ * 两个平台各有一套「网页」，页签的界面是同一份：
+ *  - 桌面端：Electron 的 `<webview>` 元素（长得像 iframe，但里面是一整页独立
+ *    网页、独立存储分区）。要主窗口打开 `webviewTag` 开关才能用；
+ *  - 安卓端：安卓的 WebView 里放不了另一个 WebView，所以网页是原生盖在这块
+ *    区域上的一块视图，位置由本组件量好再报过去（`reportViewRect`）。
+ *
+ * 命令由服务端经 WS 推过来（`browser_command`），本组件只负责把命令交给
+ * useBrowserPanel 跑，再把结果交回去——动作本身在页面里执行。
+ */
+const props = defineProps<{ active?: boolean }>()
+const { t } = useI18n()
+const { busy, lastError } = useBrowserPanel()
+const { onEvent } = useGlobalEvents()
+
+const address = ref('')
+const canGoBack = ref(false)
+const canGoForward = ref(false)
+
+/** 当前标签是不是正在加载（决定刷新按钮显示成「停止」还是「刷新」）。 */
+const loading = computed(() => activeTab()?.loading === true)
+
+/** 页内查找（Ctrl+F）：条子开在工具条下面，不抢网页的键盘焦点。 */
+const findOpen = ref(false)
+const findQuery = ref('')
+const findCount = ref('')
+
+const TAG = 'BrowserPanel'
+
+/**
+ * 安卓上网页是原生盖上去的，不是 `<webview>` 元素。
+ *
+ * 一次性判定（宿主不会中途变）：真机上是安卓就一路走原生，测试里没这个桥
+ * 就走 `<webview>` 那条路（jsdom 里 `<webview>` 只是个未知标签，够测了）。
+ */
+const nativeBrowser = isAndroidBrowserHost()
+/** 安卓上每个标签对应的原生视图（tab id → 视图）。 */
+const androidViews = new Map<string, AndroidBrowserTabView>()
+/** 量网页区位置用的容器（安卓上把原生视图摆到这里）。 */
+const viewHostRef = ref<HTMLElement | null>(null)
+
+/**
+ * 多标签：每个标签一个网页，共用同一份存储（安卓没有独立分区 API）。
+ *
+ * 标签的 `src` 只写一次（创建时是 about:blank，之后由用户或 AI 导航改写）
+ * ——不给它绑一个会随每次输入变化的值，否则地址栏里敲一个字就会触发一次
+ * 导航。
+ */
+interface BrowserTab {
+  id: string
+  src: string
+  url: string
+  title: string
+  /** 加载失败的原因（空串 = 没失败）。失败时页面上给一块提示而不是空白。 */
+  error: string
+  /** 这一页正在加载（标签上转圈、刷新按钮变停止）。 */
+  loading: boolean
+  /** 网页图标（favicon 的 URL）；空 = 还没有，用地球兜底。 */
+  favicon: string
+}
+
+const MAX_TABS = 8
+const tabs = ref<BrowserTab[]>([])
+const activeTabId = ref('')
+/** tab id → <webview> 元素。多标签时每个标签一个，按 id 取。 */
+const webviews = new Map<string, WebviewElement>()
+
+let tabSeq = 0
+function nextTabId(): string {
+  tabSeq += 1
+  return `tab-${tabSeq}`
+}
+
+function activeTab(): BrowserTab | undefined {
+  return tabs.value.find((t) => t.id === activeTabId.value)
+}
+
+/** 当前标签的网页（桌面是 `<webview>`，安卓是原生视图的包装）：AI 的命令与工具条按钮都作用在它上面。 */
+function activeWebview(): WebviewElement | null {
+  if (nativeBrowser) {
+    return (androidViews.get(activeTabId.value) as unknown as WebviewElement) ?? null
+  }
+  return webviews.get(activeTabId.value) ?? null
+}
+
+/** 这个标签是不是已经打开过网页（有真实网址，不是空白页）。 */
+function tabHasPage(tab: BrowserTab): boolean {
+  return !!tab.url && tab.url !== 'about:blank'
+}
+
+/** 当前标签还是空白：这时盖一块空状态。 */
+const showEmptyState = computed(() => {
+  const tab = activeTab()
+  return !!tab && !tabHasPage(tab)
+})
+
+/** 当前标签的加载失败文案（空串 = 没失败）。 */
+const activeTabError = computed(() => activeTab()?.error ?? '')
+
+/** `<webview>` 的 ref 回调：按标签 id 记下来，并绑定它的事件。 */
+function setWebviewRef(tabId: string, el: unknown): void {
+  const view = (el as WebviewElement | null) ?? null
+  if (!view) {
+    webviews.delete(tabId)
+    return
+  }
+  if (webviews.get(tabId) === view) return
+  webviews.set(tabId, view)
+  bindTabWebview(tabId, view)
+  if (tabId === activeTabId.value) registerWebview(view)
+}
+
+/** 新建一个空白标签并切过去。 */
+function newTab(url = ''): void {
+  if (tabs.value.length >= MAX_TABS) {
+    appLog.w(TAG, `tab limit reached (${MAX_TABS}), ignoring newTab`)
+    return
+  }
+  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false, favicon: '' }
+  tabs.value.push(tab)
+  if (nativeBrowser) ensureAndroidView(tab.id)
+  selectTab(tab.id)
+}
+
+/**
+ * 安卓上给一个标签建原生视图（幂等）。
+ *
+ * 建好之后把它的状态接到标签上：网址、标题、能否前进后退、失败原因——跟
+ * 桌面端 `bindTabWebview` 里那几件事一一对应。
+ */
+function ensureAndroidView(tabId: string): AndroidBrowserTabView {
+  const existing = androidViews.get(tabId)
+  if (existing) return existing
+  const view = createAndroidBrowserView(tabId)
+  androidViews.set(tabId, view)
+  view.onState((state) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    if (state.url && state.url !== 'about:blank') current.url = state.url
+    if (state.title) current.title = state.title
+    if (state.favicon !== undefined) current.favicon = state.favicon
+    current.loading = state.loading
+    if (state.findCount !== undefined) {
+      if (state.findCount === '') findCount.value = ''
+      else if (state.findCount === '0') findCount.value = t('browser.findNoResult')
+      else {
+        const parts = state.findCount.split('/')
+        findCount.value = t('browser.findCount', { active: parts[0], total: parts[1] })
+      }
+    }
+    if (state.error) current.error = t(`browser.loadError.${browserErrorReasonByCode(state.error)}`)
+    else if (!state.loading) current.error = ''
+    if (tabId === activeTabId.value) {
+      if (state.url && state.url !== 'about:blank') address.value = state.url
+      canGoBack.value = state.canGoBack
+      canGoForward.value = state.canGoForward
+    }
+  })
+  return view
+}
+
+/** 原生报来的错误码 → `browserErrorReason` 的分类（原生只给几个粗类）。 */
+function browserErrorReasonByCode(code: string): ReturnType<typeof browserErrorReason> {
+  if (code === 'schemeNotAllowed') return 'refused'
+  return 'unknown'
+}
+
+/**
+ * 把网页区的位置报给原生（安卓上原生网页视图按这个摆）。
+ *
+ * 量的是 `.browser-view-host` 这块：原生视图会盖在它上面，所以坐标取它相对
+ * 视口的位置，尺寸取它自己的。还要判断「这块现在是不是真在屏幕上」——切到
+ * 别的页签、被弹层盖住时它不显示，那就该把原生视图藏起来，否则一块网页会
+ * 浮在别的界面上。
+ */
+function reportViewRect(): void {
+  if (!nativeBrowser) return
+  const host = viewHostRef.value
+  const tab = activeTab()
+  if (!host || !tab || !tabHasPage(tab) || !props.active) {
+    hideAndroidBrowser()
+    return
+  }
+  const r = host.getBoundingClientRect()
+  if (r.width <= 0 || r.height <= 0) {
+    hideAndroidBrowser()
+    return
+  }
+  const view = androidViews.get(activeTabId.value)
+  if (!view) return
+  view.show({
+    x: Math.round(r.left),
+    y: Math.round(r.top),
+    w: Math.round(r.width),
+    h: Math.round(r.height),
+    dpr: window.devicePixelRatio || 1,
+  })
+}
+
+/** 网页区尺寸/位置变了（转屏、软键盘、分屏）就重新报一次。 */
+let viewHostObserver: ResizeObserver | null = null
+
+/** 关掉一个标签；关掉当前标签时切到邻居（没有邻居就留一个空白标签）。 */
+function closeTab(tabId: string): void {
+  const idx = tabs.value.findIndex((t) => t.id === tabId)
+  if (idx === -1) return
+  detachTabWebview(tabId)
+  const av = androidViews.get(tabId)
+  if (av) {
+    av.close()
+    androidViews.delete(tabId)
+  }
+  tabs.value.splice(idx, 1)
+  if (tabs.value.length === 0) {
+    newTab()
+    return
+  }
+  if (tabId === activeTabId.value) {
+    const next = tabs.value[Math.min(idx, tabs.value.length - 1)]
+    selectTab(next.id)
+  }
+}
+
+/** 切到一个标签：地址栏与工具条状态跟着它走，AI 的命令也作用在它上面。 */
+function selectTab(tabId: string): void {
+  activeTabId.value = tabId
+  const tab = tabs.value.find((t) => t.id === tabId)
+  address.value = tab?.url || ''
+  if (nativeBrowser) {
+    const av = ensureAndroidView(tabId)
+    registerWebview(av as unknown as WebviewElement)
+    const st = av.readState()
+    canGoBack.value = st?.canGoBack === true
+    canGoForward.value = st?.canGoForward === true
+    // 空白标签没有网页可看：把原生视图藏掉，让前端的空状态露出来。
+    if (tab && tabHasPage(tab)) reportViewRect()
+    else hideAndroidBrowser()
+    return
+  }
+  const view = webviews.get(tabId) ?? null
+  registerWebview(view)
+  canGoBack.value = !!view?.canGoBack?.()
+  canGoForward.value = !!view?.canGoForward?.()
+}
+
+/** 给一个标签的 <webview> 绑导航事件（地址栏 / 前进后退 / 标题 / 失败）。 */
+function bindTabWebview(tabId: string, el: WebviewElement): void {
+  const tab = tabs.value.find((t) => t.id === tabId)
+  if (!tab) return
+  const update = (url?: string) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    const resolved = url || el.getURL?.() || ''
+    if (resolved && resolved !== 'about:blank') current.url = resolved
+    current.title = el.getTitle?.() || current.title
+    if (tabId === activeTabId.value) {
+      if (resolved && resolved !== 'about:blank') address.value = resolved
+      canGoBack.value = !!el.canGoBack?.()
+      canGoForward.value = !!el.canGoForward?.()
+    }
+  }
+  const onNavigate = (ev: Event) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (current) current.error = ''
+    update((ev as unknown as { url?: string }).url)
+  }
+  const onTitle = () => update()
+  const onFavicon = (ev: Event) => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    const list = (ev as unknown as { favicons?: string[] }).favicons
+    const icon = Array.isArray(list) ? list[0] : ''
+    if (icon) current.favicon = icon
+  }
+  const onStart = () => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    current.error = ''
+    current.loading = true
+  }
+  const onStop = () => {
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (current) current.loading = false
+  }
+  const onFail = (ev: Event) => {
+    const e = ev as unknown as { errorCode?: number; isMainFrame?: boolean }
+    // 子框架（广告、嵌入的播放器）失败不算这一页打不开，忽略。
+    if (e.isMainFrame === false) return
+    const current = tabs.value.find((t) => t.id === tabId)
+    if (!current) return
+    current.loading = false
+    current.error = t(`browser.loadError.${browserErrorReason(e.errorCode ?? 0)}`)
+  }
+  const events: Array<[string, (ev: Event) => void]> = [
+    ['did-navigate', onNavigate],
+    ['did-navigate-in-page', onNavigate],
+    ['page-title-updated', onTitle],
+    ['page-favicon-updated', onFavicon],
+    ['did-start-loading', onStart],
+    ['did-stop-loading', onStop],
+    ['did-fail-load', onFail],
+    ['found-in-page', onFoundInPage],
+  ]
+  for (const [type, fn] of events) {
+    el.addEventListener(type, fn)
+    tabListeners.set(`${tabId}:${type}`, fn)
+  }
+}
+
+/** 摘掉一个标签的 <webview> 上挂的监听（关标签时调，否则监听留在已删元素上）。 */
+function detachTabWebview(tabId: string): void {
+  for (const [key, fn] of tabListeners) {
+    const [id, type] = key.split(':')
+    if (id !== tabId) continue
+    webviews.get(tabId)?.removeEventListener(type, fn)
+    tabListeners.delete(key)
+  }
+  webviews.delete(tabId)
+}
+
+/** tabId:event → listener，卸载时按这个表逐个摘掉。 */
+const tabListeners = new Map<string, (ev: Event) => void>()
+
+/** 状态灯上的一句话：只在 AI 真的在操作时才有内容。 */
+const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
+
+/**
+ * 地址栏回车。
+ *
+ * 这里做的三件事都不能省：把输入补成网址（`天气` → 搜索，`localhost:3000`
+ * → http://localhost:3000）；导航失败要看得见——`loadURL` 会抛错，吞掉它
+ * 就变成「回车毫无反应」；成功时地址栏写成规范化后的网址。
+ */
+function navigateFromAddress(): void {
+  const url = normalizeAddressInput(address.value)
+  if (!url) return
+  address.value = url
+  const tab = activeTab()
+  if (tab) {
+    tab.src = url
+    tab.url = url
+    tab.title = ''
+    tab.error = ''
+    tab.loading = true
+    tab.favicon = ''
+  }
+  const view = activeWebview()
+  if (view && typeof view.loadURL === 'function') {
+    view.loadURL(url).catch((err: unknown) => {
+      const tabNow = activeTab()
+      if (tabNow) tabNow.error = t('browser.loadError.unknown')
+      appLog.w(TAG, 'loadURL failed', err)
+    })
+  }
+  // 安卓上原生视图在「这个标签有网页了」之前是藏着的：地址栏一按回车就得
+  // 把它摆出来，否则页面加载了但用户看不到。
+  if (nativeBrowser) reportViewRect()
+}
+
+function goBack(): void {
+  activeWebview()?.goBack()
+}
+
+function goForward(): void {
+  activeWebview()?.goForward()
+}
+
+function reload(): void {
+  activeWebview()?.reload()
+}
+
+/**
+ * 页内查找：Ctrl+F 打开条子，回车/Shift+回车在匹配之间跳。
+ *
+ * 桌面端的 `<webview>` 自带 `findInPage` / `stopFindInPage`（返回请求号，
+ * 结果经 `found-in-page` 事件回来）；安卓的原生视图没有查找接口，所以安卓上
+ * 这个条子会给出「搜不到」的提示而不是假装成功。
+ */
+function openFind(): void {
+  findOpen.value = true
+  findCount.value = ''
+  // 打开后焦点落在输入框（nextTick 让 v-if 先渲染出来）。
+  void nextTick(() => {
+    const el = viewHostRef.value?.parentElement?.querySelector<HTMLInputElement>('[data-role="browser-find-input"]')
+    el?.focus()
+    el?.select()
+  })
+}
+
+function closeFind(): void {
+  findOpen.value = false
+  findCount.value = ''
+  if (nativeBrowser) {
+    androidViews.get(activeTabId.value)?.findInPage('')
+    return
+  }
+  const view = activeWebview() as (WebviewElement & { stopFindInPage?: (action: string) => void }) | null
+  if (typeof view?.stopFindInPage === 'function') view.stopFindInPage('clearSelection')
+}
+
+function findNext(backwards = false): void {
+  const query = findQuery.value
+  if (!query) return
+  if (nativeBrowser) {
+    const av = androidViews.get(activeTabId.value)
+    if (!av) return
+    av.findInPage(query)
+    return
+  }
+  const view = activeWebview() as (WebviewElement & {
+    findInPage?: (text: string, options?: { forward?: boolean; findNext?: boolean }) => number
+  }) | null
+  if (!view || typeof view.findInPage !== 'function') {
+    findCount.value = t('browser.findUnsupported')
+    return
+  }
+  view.findInPage(query, { forward: !backwards, findNext: true })
+}
+
+/** `<webview>` 的 `found-in-page` 事件：把「第几个 / 共几个」写进条子。 */
+function onFoundInPage(ev: Event): void {
+  const e = ev as unknown as { result?: { activeMatchOrdinal?: number; matches?: number } }
+  const active = e.result?.activeMatchOrdinal ?? 0
+  const total = e.result?.matches ?? 0
+  findCount.value = total > 0
+    ? t('browser.findCount', { active, total })
+    : t('browser.findNoResult')
+}
+
+/** 键盘：Ctrl+F 开查找、Esc 关掉（只在浏览器页签激活时接管）。 */
+function onPanelKeydown(e: KeyboardEvent): void {
+  if (!props.active) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    openFind()
+    return
+  }
+  if (e.key === 'Escape' && findOpen.value) {
+    e.preventDefault()
+    closeFind()
+  }
+}
+
+/** 图标加载失败（有的站点给的 favicon 地址打不开）：退回地球，别留个碎图。 */
+function onFaviconError(tabId: string): void {
+  const tab = tabs.value.find((t) => t.id === tabId)
+  if (tab) tab.favicon = ''
+}
+
+/** 停止加载：点一下就不等了（加载慢的站、点错了链接时用）。 */
+function stopLoading(): void {
+  const view = activeWebview() as (WebviewElement & { stop?: () => void }) | null
+  if (typeof view?.stop === 'function') {
+    view.stop()
+  } else {
+    // 安卓的原生视图没有 stop：用 about:blank 之外的办法没有，先记一条日志。
+    appLog.d(TAG, 'stopLoading: view has no stop()')
+  }
+  const tab = activeTab()
+  if (tab) tab.loading = false
+}
+
+let uninstallListeners: (() => void) | null = null
+
+let uninstallAndroidResultHook: (() => void) | null = null
+let unregisterOpenTabClaim: (() => void) | null = null
+
+onMounted(() => {
+  document.addEventListener('keydown', onPanelKeydown)
+  if (nativeBrowser) uninstallAndroidResultHook = installAndroidBrowserResultHook()
+  // 至少一个标签：页面一打开就有一块能用的网页。
+  newTab()
+  uninstallListeners = installBrowserListeners(onEvent)
+  registerTabBridge({
+    list: () => tabs.value.map((t) => ({
+      id: t.id,
+      title: t.title,
+      url: t.url,
+      active: t.id === activeTabId.value,
+    })),
+    switchTo: (tabId) => {
+      if (!tabs.value.some((t) => t.id === tabId)) return false
+      selectTab(tabId)
+      return true
+    },
+    open: (url) => {
+      if (tabs.value.length >= MAX_TABS) {
+        return { ok: false, error: `标签已经到上限（${MAX_TABS} 个），先关掉一个再开` }
+      }
+      const before = activeTabId.value
+      newTab(url ?? '')
+      const tab = activeTab()
+      if (!tab || tab.id === before) return { ok: false, error: '新开标签失败' }
+      if (url) {
+        tab.src = url
+        tab.url = url
+        tab.title = ''
+        tab.error = ''
+        tab.loading = true
+        tab.favicon = ''
+        address.value = url
+        const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
+        if (typeof view?.loadURL === 'function') {
+          view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'new tab loadURL failed', err))
+        }
+        if (nativeBrowser) reportViewRect()
+      }
+      return { ok: true, tabId: tab.id }
+    },
+    close: (tabId) => {
+      if (!tabs.value.some((t) => t.id === tabId)) return false
+      closeTab(tabId)
+      return true
+    },
+  })
+  void refreshState()
+  void claimBrowser()
+  // 服务端请这台客户端开页签时（AI 调浏览器工具而页签没开着）重新认领一次：
+  // 面板可能早就挂载着（切页签只是 v-show），但当时的认领可能被另一台设备
+  // 接管过，光切过来不够——要再 claim 一次才算数。
+  unregisterOpenTabClaim = onEvent((event) => {
+    if (event === 'browser_open_tab') void claimBrowser()
+  })
+  openParkedUrl()
+  // 网页区一动（转屏、软键盘弹出、侧栏折叠）就重新量一次位置给原生。
+  if (nativeBrowser && typeof ResizeObserver !== 'undefined' && viewHostRef.value) {
+    viewHostObserver = new ResizeObserver(() => reportViewRect())
+    viewHostObserver.observe(viewHostRef.value)
+  }
+})
+
+/**
+ * 取走端口映射停放的网址（「沙箱打开」）或网页里「新窗口打开」的链接。
+ *
+ * 面板是按需加载的，所以那条请求可能在本组件挂载之前就到了——深链处理器
+ * 把它停了起来（useBrowserOpen），这里取走并导航。`newTab` 的请求新开一个
+ * 标签，否则复用当前的空白标签（没有空白标签时也新开一个）。
+ */
+function openParkedUrl(): void {
+  const req = takeBrowserRequest()
+  if (!req) return
+  const { url, newTab: wantsNewTab } = req
+  let tab = activeTab()
+  if (wantsNewTab || !tab || tabHasPage(tab)) {
+    const before = tab?.id
+    newTab()
+    tab = activeTab()
+    // 标签上限已满时 newTab() 什么都没做，当前标签也就没换——这时别再往它上面
+    // 硬导航，当作这条请求没被受理。
+    if (tab && tab.id === before) return
+  }
+  if (tab) {
+    tab.src = url
+    tab.url = url
+    tab.title = ''
+    tab.error = ''
+    tab.loading = true
+    tab.favicon = ''
+    address.value = url
+  }
+  const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
+  // `loadURL` only exists on a real Electron <webview>; in a plain browser
+  // (and in tests) the element is an unknown tag with no such method. Setting
+  // `src` above is what actually navigates in that case.
+  if (typeof view?.loadURL === 'function') {
+    view.loadURL(url).catch((err: unknown) => appLog.w(TAG, 'open parked url failed', err))
+  }
+  if (nativeBrowser) reportViewRect()
+}
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onPanelKeydown)
+  for (const [key, fn] of tabListeners) {
+    const [tabId, type] = key.split(':')
+    webviews.get(tabId)?.removeEventListener(type, fn)
+  }
+  tabListeners.clear()
+  webviews.clear()
+  if (viewHostObserver) {
+    viewHostObserver.disconnect()
+    viewHostObserver = null
+  }
+  for (const view of androidViews.values()) view.close()
+  androidViews.clear()
+  if (nativeBrowser) hideAndroidBrowser()
+  uninstallAndroidResultHook?.()
+  uninstallAndroidResultHook = null
+  unregisterOpenTabClaim?.()
+  unregisterOpenTabClaim = null
+  uninstallListeners?.()
+  uninstallListeners = null
+  registerWebview(null)
+  registerTabBridge(null)
+  void releaseBrowser()
+})
+
+// 页签从别的 tab 切回来时重新绑定一次（<webview> 可能刚挂载）。
+watch(
+  () => props.active,
+  (isActive) => {
+    if (isActive) registerWebview(activeWebview())
+    // 安卓上切走页签要把原生网页视图藏掉——它盖在所有界面上面，不藏的话
+    // 用户切到别的页签还看得见它。
+    if (nativeBrowser) {
+      if (isActive) reportViewRect()
+      else hideAndroidBrowser()
+    }
+  },
+)
+
+// 端口映射的「沙箱打开」与网页里的「新窗口打开」：面板可能早就挂载着（切页签
+// 只是 v-show），所以除了挂载时取一次，还要 watch 停放的请求——值一变就去
+// 导航。
+const { pending: pendingBrowserUrl } = browserOpenSignal()
+watch(pendingBrowserUrl, (req) => {
+  if (req) openParkedUrl()
+})
+</script>
+
+<style scoped>
+.browser-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--panel-page-bg);
+}
+
+.browser-chrome {
+  flex-shrink: 0;
+  /* 底色与分隔线由标签条那一行（`.browser-header`，共享页头规则）给；
+     工具条那一行跟它同底色，自己补一条下边线。 */
+  background: var(--bg-secondary);
+}
+
+/* ── 标签条（页头那一行） ───────────────────────────────────────────────
+   这一行就是面板的页头：共享规则（css/components.css 的 .col-left .tab-panel
+   规则）给它统一的高度、底色与左右内边距，宽屏下还会在右侧给窗口控制按钮
+   留出位置。以前它不在那份名单里，标签一多就铺到最右边、被最小化/最大化
+   按钮压住。
+
+   标签是**固定宽度**、不按内容伸缩的：一行放不下就横向滚动。早先写的是
+   `flex: 0 1 auto` + `min-width: 0`，一行挤不下时所有标签一起被压缩，而
+   压缩按内容长度来——标题长的被挤成一条缝，刚打开的「新标签页」反而几乎
+   不缩，看起来就是「中间几个特别窄、最右边还挺宽」。 */
+.browser-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.browser-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  /* 宽度跟着标题走（不留一块固定的空档），但封顶：
+     - 短标题就短，不占多余地方；
+     - 撑到上限就不再长，放不下时整条标签栏横向滚动。 */
+  flex: 0 1 auto;
+  min-width: calc(56 * var(--dp));
+  max-width: calc(160 * var(--dp));
+  height: calc(26 * var(--dp));
+  padding: 0 var(--space-2) 0 var(--space-5);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (hover: hover) {
+  .browser-tab:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+.browser-tab--active,
+.browser-tab--active:hover {
+  background: var(--panel-page-bg);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 标签上那个小小的站点图标（favicon）。固定尺寸、不缩放：favicon 原图有
+   16 也有 32，缩小到同一个尺寸看起来才齐。 */
+.browser-tab-icon {
+  flex: 0 0 auto;
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+  border-radius: 2px;
+  object-fit: contain;
+  color: var(--text-muted);
+}
+
+.browser-tab-icon--fallback {
+  color: var(--text-muted);
+}
+
+.browser-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 加载中的小圈：标签多了以后只有当前标签能看见网页，转圈让别的标签也在说
+   「我在加载」。 */
+.browser-tab-loading {
+  flex: 0 0 auto;
+  color: var(--accent-color);
+  animation: browser-ai-spin 1s linear infinite;
+}
+
+.browser-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  flex: 0 0 auto;
+  border-radius: var(--radius-xs);
+  font-size: calc(14 * var(--dp));
+  line-height: 1;
+  color: var(--text-muted);
+  /* 桌面上悬停/选中才显现（省地方）；触屏上没有悬停，必须一直看得见——
+     否则手机上根本关不掉标签（写 `opacity: 0` + `:hover` 显出来，触屏
+     设备永远等不到那个 hover）。 */
+  opacity: 1;
+  transition: opacity var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .browser-tab-close {
+    opacity: 0;
+  }
+
+  .browser-tab--active .browser-tab-close,
+  .browser-tab:hover .browser-tab-close {
+    opacity: 1;
+  }
+}
+
+@media (hover: hover) {
+  .browser-tab-close:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+/* 「+」跟标签同一行，一直在（标签条恒显示，所以永远点得到）。 */
+.browser-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  flex: 0 0 auto;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .browser-tab-add:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+/* ── 工具条（第二行） ───────────────────────────────────────────────────
+   后退 / 前进 / 刷新 与地址栏、暂停同一行。按钮尺寸与共享的 ActionBar
+   header 行一致（28dp 方形），形状/颜色也走同一套 token，只是这行里有一个
+   输入框，ActionBar 管不了它（它只认图标按钮），所以自己排。 */
+.browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.browser-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .browser-tool-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.browser-tool-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+
+.browser-tool-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.browser-tool-btn.is-on {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+
+.browser-address {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  outline: none;
+  transition: border-color var(--duration-slow) ease, background var(--duration-slow) ease;
+}
+
+.browser-address:focus {
+  background: var(--bg-primary);
+  border-color: var(--accent-color);
+}
+
+.browser-address::placeholder {
+  color: var(--text-muted);
+}
+
+.browser-ai-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.browser-ai-state--busy {
+  color: var(--accent-color);
+}
+
+.browser-ai-spinner {
+  animation: browser-ai-spin 1s linear infinite;
+}
+
+@keyframes browser-ai-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── 页内查找条 ──────────────────────────────────────────────────────── */
+.browser-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.browser-find-icon {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.browser-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(26 * var(--dp));
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.browser-find-input:focus {
+  background: var(--bg-primary);
+  border-color: var(--accent-color);
+}
+
+.browser-find-count {
+  flex: 0 0 auto;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.browser-error {
+  flex-shrink: 0;
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--font-size-xs);
+  color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 8%, transparent);
+  border-bottom: 1px solid var(--border-color);
+}
+
+/* ── 网页区 ─────────────────────────────────────────────────────────── */
+.browser-view-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
+
+/* 安卓上这块只用来量位置（原生网页视图盖在它上面），自己什么都不画。 */
+.browser-native-slot {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  background: var(--panel-page-bg);
+}
+
+.browser-view {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: flex;
+}
+
+/* 空白标签的 <webview> 先藏起来：它里面是 about:blank 的白页，会把空状态
+   底下的背景盖成一片白。`v-show` 控制的是标签切换（标签 id），这个类控制的
+   是「这个标签还没打开网页」，两件事。 */
+.browser-view--hidden {
+  visibility: hidden;
+}
+
+/* 空状态盖在网页区上（它是透明叠层，不拦点击——空白标签也没有可点的）。
+   EmptyState 自带 `flex: 1` 与居中，这里只负责定位。 */
+.browser-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 加载失败：盖在网页区上（失败时页面是 Chromium 的错误页/上一页残影，不该
+   让用户对着它猜）。 */
+.browser-load-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-8);
+  text-align: center;
+  background: var(--panel-page-bg);
+  color: var(--text-muted);
+}
+
+.browser-load-error-icon {
+  color: var(--text-muted);
+}
+
+.browser-load-error-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.browser-load-error-url {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+}
+</style>

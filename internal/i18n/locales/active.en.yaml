@@ -402,7 +402,6 @@ NothingToRewind: Nothing to rewind — this is the last message in the session
 InvalidAgentID: Invalid agent ID
 Session: Untitled Session
 SearchQueryRequired: Search query is required
-UserGuideNotAvailable: User guide is not available on this instance
 InvalidRegex: 'Invalid regular expression: {{.Error}}'
 UpgradeInProgress: Upgrade already in progress
 ManagedByEmbedder: This server was started by the desktop app and is updated together with it. Use the desktop app's update flow.
@@ -439,6 +438,16 @@ BuiltinMaxRoundsNotice: "This turn reached its limit of {{.Rounds}} model rounds
 BuiltinMaxToolCallsNotice: "This turn reached its limit of {{.ToolCalls}} tool calls, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinTruncatedNotice: "This reply hit the model's output limit, so it may be incomplete. Reply \"continue\" to have it carry on."
 BuiltinOutputLimitNotice: "This turn hit the model's output limit several times in a row, so its tool calls did not run. Try again with the work split into smaller steps — for example, one sub-agent at a time."
+# System row after the built-in agent compacts the context. Same class as the
+# budget notices above: written in the active locale and persisted. With a known
+# window it states how full the context now is — "it forgot" and "it
+# summarized" look identical from the outside, and only one of them is a
+# problem.
+BuiltinCompactedNotice: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded; context is now about {{.Pct}}% full)."
+BuiltinCompactedNoticeNoWindow: "Earlier messages were summarized to fit the context window ({{.Dropped}} messages folded)."
+# A /compact that found nothing to fold: the conversation already fits the keep
+# budget.
+BuiltinNothingToCompactNotice: "This conversation does not need compacting yet, so nothing was folded."
 # Group-timeline system rows. These are WRITTEN (not rendered) in the active
 # locale: the text is persisted to chat_history and ALSO injected into every
 # member's context as "[系统] <text>" (group_inject.go), so it must be a
@@ -520,6 +529,10 @@ ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
 PdfTransDisabled: PDF translation is disabled
+BrowserDisabled: the browser feature is disabled
+BrowserNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
+BrowserTimeout: timed out waiting for the browser. The step may already have run — call browser_snapshot first to see the current page before retrying
+BrowserShuttingDown: the server is shutting down; the action was cancelled
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
@@ -537,6 +550,10 @@ SelfImproveNoModel: No model is available — pick one in Settings → Models �
 SelfImproveNothingToSummarize: This conversation has nothing to summarize yet
 SelfImproveSummaryFailed: 'Could not summarize this conversation: {{.Error}}'
 ShareFilesDisabled: file sharing is disabled
+SharePasswordInvalid: password must be 4-64 characters
+SharePasswordWrong: incorrect access password
+SharePasswordRequired: this share requires an access password
+ShareUnlockTooMany: too many password attempts, please try again later
 ShareSessionsDisabled: conversation sharing is disabled
 ShareMeetingsDisabled: meeting sharing is disabled
 ShareDownloadDisabled: downloads are disabled for shared files

@@ -2157,6 +2157,22 @@ func loadPublicLiveNoteShots(token string) []service.LiveNoteShot {
 // `?full=1` is the record view: it adds the proofread text and the archived
 // chat. The live poll deliberately omits them (it runs every few seconds and
 // must not re-transfer a growing message list on each tick).
+// liveNoteShareUnlocked enforces the optional access password on public
+// meeting endpoints. Missing row means no password was ever set.
+func liveNoteShareUnlocked(w http.ResponseWriter, r *http.Request, token string) bool {
+	hash, _, err := service.GetLiveNoteSharePasswordHash(token)
+	if err != nil {
+		slog.Error("live notes: share password lookup failed", "err", err)
+		model.WriteError(w, model.Internal(err))
+		return false
+	}
+	if sharecore.HasUnlockCookie(r, token, hash) {
+		return true
+	}
+	httpx.WriteLocalizedErrorf(w, r, http.StatusUnauthorized, "SharePasswordRequired")
+	return false
+}
+
 func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
@@ -2189,6 +2205,9 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	if !live && !exists {
 		http.NotFound(w, r)
+		return
+	}
+	if !liveNoteShareUnlocked(w, r, token) {
 		return
 	}
 	full := r.URL.Query().Get("full") != ""
@@ -2318,6 +2337,9 @@ func ServeShareLiveNoteShotImage(w http.ResponseWriter, r *http.Request, token s
 			http.NotFound(w, r)
 			return
 		}
+	}
+	if !liveNoteShareUnlocked(w, r, token) {
+		return
 	}
 	serveLiveNoteShotImage(w, r, token)
 }

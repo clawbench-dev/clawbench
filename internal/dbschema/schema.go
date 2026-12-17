@@ -13,10 +13,25 @@ CREATE TABLE IF NOT EXISTS file_shares (
 	root TEXT NOT NULL DEFAULT '',
 	project_id INTEGER NOT NULL DEFAULT 0,
 	expires_at DATETIME,
+	password_hash TEXT NOT NULL DEFAULT '',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
 CREATE INDEX IF NOT EXISTS idx_file_shares_project ON file_shares(project_id);
+`
+
+// ShareViewsDDL records public visits to a share link (file / session /
+// meeting). kind is one of file/session/meeting; token is the share token.
+const ShareViewsDDL = `
+CREATE TABLE IF NOT EXISTS share_views (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	ip TEXT NOT NULL DEFAULT '',
+	user_agent TEXT NOT NULL DEFAULT '',
+	viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_share_views_token ON share_views(token, kind, viewed_at);
 `
 
 const ForgeItemsDDL = `
@@ -138,6 +153,12 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	-- NULL means "no expiry" (the default, and every row created before the
 	-- setting existed).
 	share_expires_at DATETIME,
+	-- share_expiry_explicit marks an expiry the owner chose explicitly (per-link
+	-- ttlDays) so publishing later does not overwrite it with the global default.
+	share_expiry_explicit INTEGER NOT NULL DEFAULT 0,
+	-- share_password_hash is the optional access password (bcrypt) for the
+	-- meeting link. Empty means the link needs no password.
+	share_password_hash TEXT NOT NULL DEFAULT '',
 	-- diarize_enabled asks the server to split each channel by speaker once the
 	-- meeting ends. Off by default: a channel is one participant's microphone,
 	-- and most of the time that is already the correct answer.
@@ -456,6 +477,7 @@ CREATE TABLE IF NOT EXISTS session_shares (
 	session_id TEXT NOT NULL,
 	message_ids TEXT NOT NULL DEFAULT '[]',
 	expires_at DATETIME,
+	password_hash TEXT NOT NULL DEFAULT '',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);
@@ -487,8 +509,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	preferred_mode TEXT NOT NULL DEFAULT '',
 	preferred_model TEXT NOT NULL DEFAULT '',
 	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_by_model TEXT NOT NULL DEFAULT '{}',
-	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option picks (issue #746)
+	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option DEFAULTS (issue #746)
 	custom_system_prompt TEXT NOT NULL DEFAULT '',
 	avatar TEXT NOT NULL DEFAULT '',
 	avatar_style TEXT NOT NULL DEFAULT '',
@@ -520,7 +541,8 @@ CREATE TABLE IF NOT EXISTS agents (
 	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
 	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
-	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill whitelist (canonical names); empty = inject no cross-agent skills
+	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user ticked (canonical)
+	skill_unpicked TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user unticked
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
 	source_app TEXT NOT NULL DEFAULT '',  -- installed app id; empty = ordinary agent
 	source_key TEXT NOT NULL DEFAULT '',  -- agent id inside that app's manifest

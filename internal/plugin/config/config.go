@@ -84,6 +84,7 @@ var all = []*Feature{
 	WebDAV,
 	SelfImprove,
 	PdfTrans,
+	Browser,
 }
 
 // All 返回全部功能的配置声明，顺序与 all 一致。

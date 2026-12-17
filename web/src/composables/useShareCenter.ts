@@ -61,6 +61,13 @@ export interface ShareItem {
   shareEnabled: boolean | null
   /** Meetings only: the room is still live. */
   running: boolean
+  /** Expiry instant (RFC3339), or '' when the link never expires. */
+  expiresAt: string
+  /** Whether the link has an access password. */
+  hasPassword: boolean
+  /** Public visit count and most recent visit time. */
+  viewCount: number
+  lastViewedAt: string
 }
 
 /** Which of the three lists failed, so the panel can say so without hiding the rest. */
@@ -75,6 +82,10 @@ interface FileShareRow {
   name?: string
   path?: string
   createdAt?: string
+  expiresAt?: string
+  hasPassword?: boolean
+  viewCount?: number
+  lastViewedAt?: string
   exists?: boolean
   isDir?: boolean
 }
@@ -85,6 +96,10 @@ interface SessionShareRow {
   title?: string
   messageCount?: number
   createdAt?: string
+  expiresAt?: string
+  hasPassword?: boolean
+  viewCount?: number
+  lastViewedAt?: string
   archived?: boolean
 }
 
@@ -94,6 +109,10 @@ interface MeetingRow {
   startedAt?: number
   endedAt?: number
   shareEnabled?: boolean
+  expiresAt?: string
+  hasPassword?: boolean
+  viewCount?: number
+  lastViewedAt?: string
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -167,6 +186,10 @@ export function useShareCenter() {
         goneLabelKey: exists ? '' : 'shareCenter.fileMissing',
         shareEnabled: null,
         running: false,
+        expiresAt: s.expiresAt || '',
+        hasPassword: s.hasPassword === true,
+        viewCount: s.viewCount ?? 0,
+        lastViewedAt: s.lastViewedAt || '',
       })
     }
 
@@ -187,6 +210,10 @@ export function useShareCenter() {
         goneLabelKey: archived ? 'shareCenter.sessionArchived' : '',
         shareEnabled: null,
         running: false,
+        expiresAt: s.expiresAt || '',
+        hasPassword: s.hasPassword === true,
+        viewCount: s.viewCount ?? 0,
+        lastViewedAt: s.lastViewedAt || '',
       })
     }
 
@@ -213,6 +240,10 @@ export function useShareCenter() {
         goneLabelKey: '',
         shareEnabled: enabled,
         running,
+        expiresAt: m.expiresAt || '',
+        hasPassword: m.hasPassword === true,
+        viewCount: m.viewCount ?? 0,
+        lastViewedAt: m.lastViewedAt || '',
       })
     }
 

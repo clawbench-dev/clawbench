@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -1041,15 +1042,18 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		return
 	}
 
-	// An app-provided agent's persona, skills and MCP bindings are owned by the
-	// app: the next manifest sync would overwrite them, so accepting the edit
-	// would be a lie. Backend/model/provider/effort/tools/auto-approve/disabled
-	// remain the user's. The app's own page never sends these fields; this
-	// guard is for the API.
+	// An app-provided agent's PERSONA is owned by the app: the next manifest
+	// sync would overwrite it, so accepting the edit would be a lie.
+	// Backend/model/provider/effort/tools/auto-approve/disabled remain the
+	// user's. The app's own page never sends these fields; this guard is for
+	// the API.
+	//
+	// 技能清单与 MCP 清单**不在此列**：它们跟普通智能体一样可改（应用清单里的
+	// skills / mcp 只是初始勾选，应用升级时按清单覆盖用户的选择）。
 	if agent.SourceApp != "" {
 		for _, field := range []string{
 			"name", "specialty", "custom_system_prompt", "avatar", "avatar_style", "avatar_seed",
-			"skill_allow", "mcp_servers", "acp_command",
+			"acp_command",
 		} {
 			if _, exists := patch[field]; exists {
 				writeJSON(w, http.StatusConflict, map[string]string{
@@ -1366,9 +1370,10 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		ap.SkipProjectContext = &skip
 	}
 
-	// MCP enablement policy. The payload is the policy object itself:
-	//   {"mode":"all"|"none"|"selected","names":["a","b"],"builtinDisabled":false}
-	// Only the policy is stored; the server definitions live in config.yaml.
+	// MCP checklist. The payload is the checklist itself:
+	//   {"picked":["a","b"],"unpicked":["c"]}
+	// Only the checklist is stored; the server definitions live in config.yaml.
+	// 一个服务勾没勾 = 在 picked 里 / 在 unpicked 里 / 两边都没写时按默认表。
 	//
 	// No connection teardown is needed: ACPConn compares a policy hash before
 	// each turn and reconnects with the new list, so the change lands on the
@@ -1379,28 +1384,12 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
-		policy := model.MCPServerPolicy{}
-		if mode, ok := raw["mode"].(string); ok {
-			policy.Mode = model.MCPPolicyMode(mode)
-		}
-		if names, ok := raw["names"].([]any); ok {
-			for _, n := range names {
-				if s, ok := n.(string); ok {
-					policy.Names = append(policy.Names, s)
-				}
-			}
-		}
-		if off, ok := raw["builtinDisabled"].(bool); ok {
-			policy.BuiltinDisabled = off
-		}
-		switch policy.Normalized().Mode {
-		case model.MCPPolicyAll, model.MCPPolicyNone, model.MCPPolicySelected:
-		default:
+		policy, err := decodeMCPChecklist(raw)
+		if err != nil {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
-		normalized := policy.Normalized()
-		ap.MCPServers = &normalized
+		ap.MCPServers = &policy
 	}
 
 	// Tool grant (built-in backend only). Decoded from the same raw JSON the
@@ -1437,29 +1426,34 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 	}
 
-	// Skill whitelist: the names this agent may have injected automatically.
-	// Names are canonicalized and sorted on write so the stored value is stable.
-	// An empty array means "inject no cross-agent skills" — the safe default,
-	// because a skill's description is copied verbatim into every system prompt.
-	// Built-in (the agent's own) skills never need an entry and are never
-	// injected by ClawBench.
+	// Skill checklist: the names this agent explicitly TICKED (skill_allow) and
+	// UNTICKED (skill_unpicked). Names are canonicalized and sorted on write so
+	// the stored value is stable.
+	//
+	// 勾没勾的判据只有一条（skill.SkillPicked）：显式勾 → 勾；显式取消 → 不勾；
+	// 两边都没写 → 按来源的默认表（ClawBench 自带、应用自带、你主动加的默认勾
+	// 上；扫描发现的默认不勾）。所以 skill_allow 不再是一张「空 = 全不注入」的
+	// 白名单，而是「我明确勾了这些」。
+	//
+	// The agent's own native skills never need an entry and are never injected
+	// by ClawBench.
 	if v, exists := patch["skill_allow"]; exists {
-		raw, ok := v.([]any)
+		names, ok := decodeStringArray(v)
 		if !ok {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
-		names := make([]string, 0, len(raw))
-		for _, item := range raw {
-			name, ok := item.(string)
-			if !ok {
-				writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
-				return
-			}
-			names = append(names, name)
-		}
 		normalized := model.NormalizeSkillNames(names)
 		ap.SkillAllow = &normalized
+	}
+	if v, exists := patch["skill_unpicked"]; exists {
+		names, ok := decodeStringArray(v)
+		if !ok {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		normalized := model.NormalizeSkillNames(names)
+		ap.SkillUnpicked = &normalized
 	}
 
 	// Validate and apply project_scope (仅当前项目). true binds the agent to the
@@ -1680,7 +1674,8 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			// closure, and readers of the published agent must never share
 			// backing storage with it.
 			policy := *ap.MCPServers
-			policy.Names = append([]string(nil), policy.Names...)
+			policy.Picked = append([]string(nil), policy.Picked...)
+			policy.Unpicked = append([]string(nil), policy.Unpicked...)
 			agent.MCPServers = policy
 		}
 		if ap.ToolPolicy != nil {
@@ -1693,6 +1688,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			// Copy: the caller's slice must not be shared with the published
 			// agent (same reasoning as the MCP/tool policies above).
 			agent.SkillAllow = append([]string(nil), (*ap.SkillAllow)...)
+		}
+		if ap.SkillUnpicked != nil {
+			agent.SkillUnpicked = append([]string(nil), (*ap.SkillUnpicked)...)
 		}
 		if ap.ClearProjectID {
 			agent.ProjectID = nil
@@ -1717,10 +1715,10 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		return
 	}
 
-	// The per-agent skill whitelist changed, so its cached injection table is
+	// The per-agent skill checklist changed, so its cached injection table is
 	// stale. Cheap: this only drops the per-agent cache, and the next turn
 	// rebuilds it.
-	if ap.SkillAllow != nil {
+	if ap.SkillAllow != nil || ap.SkillUnpicked != nil {
 		skill.Global().Invalidate()
 	}
 
@@ -2867,4 +2865,62 @@ func providerBoundAfterPatch(stored *model.Agent, patch map[string]any) bool {
 	}
 	num, ok := patch["provider_id"].(float64)
 	return ok && num > 0
+}
+
+// decodeMCPChecklist parses the MCP checklist payload of PATCH /api/agents.
+//
+// 形状：{"picked":["a"],"unpicked":["b"]}。两个字段都是字符串数组，缺省等于空。
+// 三种模式（mode / names / builtinDisabled）已删除，旧形状直接 400，不再静默换算。
+func decodeMCPChecklist(raw map[string]any) (model.MCPServerPolicy, error) {
+	for key := range raw {
+		if key != "picked" && key != "unpicked" {
+			return model.MCPServerPolicy{}, fmt.Errorf("unknown field %q", key)
+		}
+	}
+	policy := model.MCPServerPolicy{}
+	var err error
+	if policy.Picked, err = stringListField(raw["picked"]); err != nil {
+		return model.MCPServerPolicy{}, err
+	}
+	if policy.Unpicked, err = stringListField(raw["unpicked"]); err != nil {
+		return model.MCPServerPolicy{}, err
+	}
+	return policy.Normalized(), nil
+}
+
+// stringListField reads a JSON array of strings, rejecting any other shape.
+func stringListField(v any) ([]string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected an array of strings")
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("expected an array of strings")
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// decodeStringArray reads a JSON array of strings. Anything else is rejected.
+func decodeStringArray(v any) ([]string, bool) {
+	raw, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
 }

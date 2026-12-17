@@ -940,7 +940,7 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	modelSwitchDeferred := selection.modelSwitchDeferred
 	effectiveEffort := selection.effectiveEffort
-	effortAccepted, effortRemembered := selection.effortAccepted, selection.effortRemembered
+	effortAccepted := selection.effortAccepted
 
 	resp := map[string]interface{}{"ok": true, "modelSwitchDeferred": modelSwitchDeferred}
 	attachConfigOptionsAfterModelSwitch(resp, sessionID, req.ModelID)
@@ -965,12 +965,6 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 		// for the rest of the session.
 		resp["thinkingEffortRejected"] = true
 	}
-	if !effortRemembered {
-		// The level is live for this session but was NOT written to the agent:
-		// it will disappear on restart / in a new session. The client shows a
-		// non-blocking hint so the user is not left guessing later.
-		resp["thinkingEffortNotRemembered"] = true
-	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -980,7 +974,6 @@ type sessionSelectionResult struct {
 	modelSwitchDeferred bool
 	effectiveEffort     string
 	effortAccepted      bool
-	effortRemembered    bool
 }
 
 // applySessionSelection applies the model and then the effort pick that belongs
@@ -1004,7 +997,7 @@ func applySessionSelection(w http.ResponseWriter, r *http.Request, sessionID str
 
 	// Validate against the live list only when the agent is really on the target
 	// model. A deferred switch leaves the registry describing the previous one.
-	result.effortAccepted, result.effortRemembered = applySessionConfigSelections(
+	result.effortAccepted = applySessionConfigSelections(
 		sessionID, req.ModeID, req.ThinkingEffort, req.ModelID, !result.modelSwitchDeferred,
 	)
 	if req.ModelID != "" && req.ThinkingEffort == "" {
@@ -1082,9 +1075,9 @@ func (req *sessionUpdateRequest) applyNonModelFields(sessionID string) error {
 // the user's choice and make them re-pick, which is the complaint in issue #552
 // wearing a different hat.
 //
-// The value returned is what the new model will actually run (remembered pick >
-// supported global default), or empty for "let the agent keep its own default";
-// the caller omits it from the response in that case.
+// The value returned is what the new model will actually run (the agent's
+// supported default), or empty for "let the agent keep its own default"; the
+// caller omits it from the response in that case.
 //
 // deferred=true means the agent is still running the PREVIOUS model (busy /
 // timed out): the DB is updated, but pushing the new level now would change the
@@ -1141,7 +1134,7 @@ func switchSessionEffortToModel(sessionID, modelID string, deferred bool) string
 				}
 			}
 			if !valid {
-				slog.Info("remembered effort not offered by this model, clearing it",
+				slog.Info("default effort not offered by this model, clearing it",
 					"session_id", sessionID, "agent_id", agent.ID, "model", modelID, "level", effort,
 					"available", len(levels.AvailableLevels))
 				persistContextStateThinkingEffortChange(sessionID, "", modelID)
@@ -1294,8 +1287,11 @@ func attachConfigOptionsAfterModelSwitch(resp map[string]any, sessionID, modelID
 // or busy connection made the click vanish without a trace: the user saw no
 // error and the value was gone on the next reload. Storing it in the session's
 // context_state is what lets the next turn apply it (see
-// ai.ChatRequest.ConfigOptions), and it is also how a new session on the same
-// model inherits the choice (the pick is remembered on the agent per model).
+// ai.ChatRequest.ConfigOptions).
+//
+// It is stored ONLY for this session. Writing it to the agent would make it the
+// default for every other conversation on the same model — the agent-level
+// default is configured in Settings instead.
 func applyExtraConfigOptions(sessionID string, opts map[string]string) {
 	if len(opts) == 0 {
 		return
@@ -1321,7 +1317,6 @@ func applyExtraConfigOptions(sessionID string, opts map[string]string) {
 		return
 	}
 	service.PersistConfigOptionPicks(sessionID, accepted)
-	rememberConfigOptionPicks(sessionID, accepted)
 	if conn == nil {
 		// Stored, not lost: the next turn applies it (see acp Prompt).
 		slog.Info("session update: config options stored without a live connection",
@@ -1406,60 +1401,6 @@ func isDedicatedConfigID(id string) bool {
 		return true
 	}
 	return false
-}
-
-// rememberConfigOptionPicks stores the pick on the agent, keyed by the model it
-// was made under (issue #746).
-//
-// This is what makes a NEW session start with the user's last choice on that
-// model: the session itself has no context_state yet. It is the same "last pick
-// is the default" rule ThinkingEffortByModel follows, and the settings page
-// edits the same map for the agent's default model.
-func rememberConfigOptionPicks(sessionID string, picks map[string]string) {
-	agentID := service.GetSessionAgentID(sessionID)
-	agent := model.GetAgent(agentID)
-	if agent == nil {
-		return
-	}
-	modelID := service.GetSessionModel(sessionID)
-	if modelID == "" {
-		modelID = agent.DefaultModelID()
-	}
-	current := agent.ConfigOptionsForModel(modelID)
-	merged := make(map[string]string, len(current)+len(picks))
-	for id, value := range current {
-		merged[id] = value
-	}
-	for id, value := range picks {
-		merged[id] = value
-	}
-	if mapsEqualString(merged, current) {
-		return
-	}
-	if err := service.PatchAgentFields(agentID, service.AgentPatch{
-		ConfigOptionsForModel: &service.ConfigOptionsModelPatch{ModelID: modelID, Picks: merged},
-	}); err != nil {
-		slog.Warn("failed to remember config options for model (kept in memory only)",
-			"session_id", sessionID, "agent_id", agentID, "model", modelID, "error", err)
-	}
-	// Publish to in-memory readers (copy-on-write, same as the effort memory):
-	// runs even when the DB write failed so this process still behaves.
-	model.UpdateAgent(agentID, func(a *model.Agent) {
-		a.SetConfigOptionsForModel(modelID, merged)
-	})
-}
-
-// mapsEqualString reports whether two string maps hold the same entries.
-func mapsEqualString(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // forwardSessionConfigOption pushes a config-option change to the session's ACP
@@ -1575,46 +1516,58 @@ func applySessionModel(ctx context.Context, sessionID, modelID string) (deferred
 // Reports whether the effort was accepted. A rejected level is NOT persisted,
 // so the client must be told — otherwise it keeps showing (and re-sending) a
 // pick the server discarded.
-func applySessionConfigSelections(sessionID, modeID, thinkingEffort, modelKey string, validate bool) (effortAccepted, effortRemembered bool) {
+//
+// The pick is stored ONLY in this session's context_state. It is deliberately
+// NOT written to the agent: that would make it the default for every other
+// conversation on the same model (the reported "I changed one chat and all my
+// other chats changed too"). The agent-level default is configured in Settings.
+func applySessionConfigSelections(sessionID, modeID, thinkingEffort, modelKey string, validate bool) (effortAccepted bool) {
 	if modeID != "" {
 		// Persist to DB context_state so it survives restarts.
 		persistContextStateModeChange(sessionID, modeID)
 		forwardSessionConfigOption(sessionID, "mode", modeID)
 	}
 	if thinkingEffort == "" {
-		return true, true
+		return true
 	}
-	{
-		modelID := modelKey
-		if modelID == "" {
-			modelID = currentEffortModelKey(sessionID)
-		}
-		// Validate BEFORE persisting: a level the agent does not advertise must
-		// not become a stored user pick. The ACP layer no longer records a
-		// rejected value (so it stays retryable), which means a persisted
-		// invalid pick would be re-sent on EVERY turn and shown by GET as the
-		// user's choice, with no way for them to notice.
-		//
-		// `validate` is false exactly when the registry describes a model other
-		// than the one the pick belongs to: either the same request switches
-		// models (the registry still holds the previous list) or the switch was
-		// deferred because the agent was busy. Validating there is wrong in BOTH
-		// directions — a level only the new model offers gets cleared, and a
-		// level only the old model offers gets kept and rejected forever.
-		accepted, remembered := rememberEffortForModel(sessionID, modelID, thinkingEffort, validate)
-		if !accepted {
-			slog.Info("thinking effort not accepted for this agent/model, not persisting the pick",
-				"session_id", sessionID, "model", modelID, "level", thinkingEffort)
-			return false, false
-		}
-		persistContextStateThinkingEffortChange(sessionID, thinkingEffort, modelID)
-		// Forward unconditionally: callers apply effort only when the agent is
-		// already on the model this pick belongs to (see ServeAISessionUpdate,
-		// which switches the model FIRST). Pushing a level at the previous model
-		// is what used to make a legitimate pick look like a rejection.
-		forwardSessionConfigOption(sessionID, "thought_level", thinkingEffort)
-		return true, remembered
+	modelID := modelKey
+	if modelID == "" {
+		modelID = currentEffortModelKey(sessionID)
 	}
+	// Validate BEFORE persisting: a level the agent does not advertise must not
+	// become a stored user pick. The ACP layer no longer records a rejected
+	// value (so it stays retryable), which means a persisted invalid pick would
+	// be re-sent on EVERY turn and shown by GET as the user's choice, with no
+	// way for them to notice.
+	//
+	// `validate` is false exactly when the registry describes a model other than
+	// the one the pick belongs to: either the same request switches models (the
+	// registry still holds the previous list) or the switch was deferred because
+	// the agent was busy. Validating there is wrong in BOTH directions — a level
+	// only the new model offers gets cleared, and a level only the old model
+	// offers gets kept and rejected forever.
+	if validate && !effortAcceptedForSession(sessionID, thinkingEffort) {
+		slog.Info("thinking effort not accepted for this agent/model, not persisting the pick",
+			"session_id", sessionID, "model", modelID, "level", thinkingEffort)
+		return false
+	}
+	persistContextStateThinkingEffortChange(sessionID, thinkingEffort, modelID)
+	// Forward unconditionally: callers apply effort only when the agent is
+	// already on the model this pick belongs to (see ServeAISessionUpdate, which
+	// switches the model FIRST). Pushing a level at the previous model is what
+	// used to make a legitimate pick look like a rejection.
+	forwardSessionConfigOption(sessionID, "thought_level", thinkingEffort)
+	return true
+}
+
+// effortAcceptedForSession reports whether the agent offers this level for the
+// model the session runs. An unknown agent (deleted) never blocks the click.
+func effortAcceptedForSession(sessionID, level string) bool {
+	agent := model.GetAgent(service.GetSessionAgentID(sessionID))
+	if agent == nil {
+		return true
+	}
+	return isValidThinkingEffort(agent, level, sessionID)
 }
 
 // currentEffortModelKey resolves which model a pick made right now belongs to.
@@ -1633,63 +1586,6 @@ func currentEffortModelKey(sessionID string) string {
 		return ""
 	}
 	return agent.DefaultModelID()
-}
-
-// rememberEffortForModel stores the pick on the agent, keyed by model, so new
-// sessions and future switches back to that model restore it. It reports
-// whether the level is acceptable, so the caller can avoid persisting a pick
-// the agent would refuse, and whether the memory was actually WRITTEN.
-//
-// A storage failure must not block the user's click, so the in-memory copy is
-// still updated (this session and every later one on this process behave
-// correctly). But it must not be reported as success either: the pick dies with
-// the process, and the user's only symptom would be "I picked max last time,
-// why is it back to the default?" with nothing anywhere to explain it. The
-// caller turns remembered=false into a response flag the client can surface.
-//
-// validate is false when the same request also switches models: the ACP
-// registry still advertises the PREVIOUS model's levels at that point (the
-// model is applied last), and those differ per model — OpenCode offers
-// low/high/max for glm-5.3 but only high/max for deepseek-v4-pro. Validating
-// there would silently drop a legitimate pick (e.g. "low" while switching to a
-// model that supports it). The agent itself is authoritative and rejects a
-// level it cannot run, which the ACP layer now reports instead of recording.
-func rememberEffortForModel(sessionID, modelID, level string, validate bool) (accepted, remembered bool) {
-	if modelID == "" {
-		return true, true
-	}
-	agentID := service.GetSessionAgentID(sessionID)
-	agent := model.GetAgent(agentID)
-	if agent == nil {
-		return true, true
-	}
-	if validate && !isValidThinkingEffort(agent, level, sessionID) {
-		slog.Info("thinking effort pick not valid for agent, skipping per-model memory",
-			"session_id", sessionID, "agent_id", agentID, "model", modelID, "level", level)
-		return false, false
-	}
-	// Already remembered: skip the write. This is the picker's click path, so it
-	// is not hot, but a no-op save would still take the process-global write
-	// mutex and republish the agent pointer for nothing.
-	if agent.ThinkingEffortByModel[modelID] == level {
-		return true, true
-	}
-	remembered = true
-	if err := service.PatchAgentFields(agentID, service.AgentPatch{
-		ThinkingEffortForModel: &service.ThinkingEffortModelPatch{ModelID: modelID, Level: &level},
-	}); err != nil {
-		slog.Warn("failed to remember thinking effort for model (kept in memory only)",
-			"session_id", sessionID, "agent_id", agentID, "model", modelID, "error", err)
-		remembered = false
-	}
-	// Publish the change to in-memory readers (copy-on-write, same as the
-	// settings PATCH path — readers hold the previous *Agent without a lock).
-	// Runs even when the DB write failed: the user's choice must take effect for
-	// this session regardless, and the caller reports the durability gap.
-	model.UpdateAgent(agentID, func(a *model.Agent) {
-		a.SetThinkingEffortForModel(modelID, level)
-	})
-	return true, remembered
 }
 
 // applyAndPersistSessionModel applies a model selection at CLICK time and

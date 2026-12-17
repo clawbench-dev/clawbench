@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
@@ -42,6 +42,21 @@ vi.mock('@/composables/useHostApps', () => ({
   useHostApps: () => ({ apps: mockApps, reload: mockReloadApps }),
 }))
 
+// 内置工具那一行只在后端报出工具数之后才出现；这里直接给一份统计，测试关注的是
+// 抽屉跟页签的绑定，不是这次 GET。
+const mockMcpTools = {
+  tools: { value: [] as Array<Record<string, unknown>> },
+  enabledCount: { value: 1 },
+  totalCount: { value: 0 },
+  loading: { value: false },
+  loadError: { value: '' },
+  load: vi.fn(async () => true),
+  save: vi.fn(async () => {}),
+}
+vi.mock('@/composables/useMcpTools', () => ({
+  useMcpTools: () => mockMcpTools,
+}))
+
 import MCPSetting from '@/components/settings/MCPSetting.vue'
 
 const i18n = createI18n({
@@ -49,6 +64,7 @@ const i18n = createI18n({
   locale: 'zh',
   messages: {
     zh: {
+      common: { cancel: '取消', close: '关闭' },
       settings: {
         items: {
           mcpDesc: '全局 MCP 服务',
@@ -83,6 +99,11 @@ const i18n = createI18n({
           mcpTestHint: '真实连接一次',
           mcpFromAppBadge: '来自应用',
           mcpFromAppSummary: '由「{app}」提供',
+          mcpSearchPlaceholder: '搜索服务名称…',
+          mcpNoneMatch: '没有匹配「{query}」的服务。',
+          mcpBuiltIn: '内置',
+          mcpBuiltInSummary: '已启用 {enabled}/{total} 个工具',
+          mcpToolsConfigure: '配置工具',
         },
       },
     },
@@ -99,17 +120,61 @@ function mountSetting(servers: unknown[]) {
   })
 }
 
+/**
+ * 打开「添加服务」抽屉。
+ *
+ * 添加表单现在住在 BottomSheet 里（原先常驻页面底部，占小半屏），不点开
+ * 按钮的话表单根本不在 DOM 里 —— 所以每条用到表单的用例都得先走这一步。
+ */
+async function openAddDrawer(wrapper: ReturnType<typeof mountSetting>) {
+  await wrapper.find('[data-mcp-add]').trigger('click')
+  await wrapper.vm.$nextTick()
+}
+
+/** 抽屉底部那个提交按钮（标题里也有「添加服务」四个字，按位置取最后一个是提交）。 */
+function addSubmit(wrapper: ReturnType<typeof mountSetting>) {
+  const buttons = wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))
+  return buttons[buttons.length - 1]
+}
+
 describe('MCPSetting', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     mockApps.value = []
     mockSetServerValue.mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
+    // 添加抽屉绑定的是「设置」页签（useTabDrawer）：不把当前页签切到设置，
+    // effectiveOpen 恒为 false，抽屉里的表单不会渲染。jsdom 的 innerWidth 会让
+    // isWideScreen 为 true（那样看的是左栏页签），所以先压到窄屏。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    onTabSwitch('settings')
   })
 
   it('renders the empty hint when nothing is configured', () => {
     const wrapper = mountSetting([])
     expect(wrapper.text()).toContain('还没有配置')
     expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+  })
+
+  // The global list had no search box while the per-agent drawer did, so
+  // finding one server in a long list meant reading every row.
+  it('narrows the list by server name', async () => {
+    const wrapper = mountSetting([
+      { name: 'websearch', transport: 'stdio', command: 'node' },
+      { name: 'remote', transport: 'http', url: 'https://x/mcp' },
+    ])
+    await wrapper.find('.search-pill input').setValue('web')
+    const rows = wrapper.findAll('.mcp-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('websearch')
+  })
+
+  it('says so when nothing matches the search', async () => {
+    const wrapper = mountSetting([{ name: 'websearch', transport: 'stdio', command: 'node' }])
+    await wrapper.find('.search-pill input').setValue('zzz')
+    expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有匹配「zzz」的服务。')
   })
 
   // These servers are not in config.yaml, so without this section the user has
@@ -168,11 +233,12 @@ describe('MCPSetting', () => {
 
   it('adds a stdio server with parsed args and env', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('node')
     await wrapper.find('input[placeholder="参数"]').setValue('a.js  --flag')
     await wrapper.find('textarea').setValue('KEY=v1\nOTHER=v2\n')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       {
@@ -187,11 +253,12 @@ describe('MCPSetting', () => {
 
   it('adds an http server with parsed headers and no command fields', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('remote')
     await wrapper.find('select').setValue('http')
     await wrapper.find('input[placeholder="地址"]').setValue('https://x/mcp')
     await wrapper.find('textarea').setValue('Authorization=Bearer t')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       {
@@ -205,9 +272,10 @@ describe('MCPSetting', () => {
 
   it('omits an empty args list rather than sending []', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('node')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
 
     const arg = mockSetServerValue.mock.calls[0][1] as unknown[]
     expect(Object.prototype.hasOwnProperty.call(arg[0], 'args')).toBe(false)
@@ -236,9 +304,10 @@ describe('MCPSetting', () => {
     // draft on failure would force the user to retype it.
     mockSetServerValue.mockRejectedValueOnce(new Error('mcp.servers[0].command "nope" not found in PATH'))
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="名称"]').setValue('srv')
     await wrapper.find('input[placeholder="命令"]').setValue('nope')
-    await wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0].trigger('click')
+    await addSubmit(wrapper).trigger('click')
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain('not found in PATH')
@@ -247,9 +316,9 @@ describe('MCPSetting', () => {
 
   it('does not submit without a name', async () => {
     const wrapper = mountSetting([])
+    await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="命令"]').setValue('node')
-    const addBtn = wrapper.findAll('button').filter((b) => b.text().includes('添加服务'))[0]
-    expect(addBtn.attributes('disabled')).toBeDefined()
+    expect(addSubmit(wrapper).attributes('disabled')).toBeDefined()
   })
 
   // Import path: the pasted list is merged into the stored one and saved in a
@@ -447,8 +516,8 @@ describe('MCPSetting test button', () => {
     expect(list.exists()).toBe(true)
     expect(list.classes()).toContain('settings-scroll-list')
     expect(list.findAll('.mcp-row')).toHaveLength(2)
-    // The add form stays visible below the scroll area.
-    expect(wrapper.find('.mcp-add').element.contains(list.element)).toBe(false)
+    // 添加表单已经收进抽屉，不再占着列表下面那块地方。
+    expect(wrapper.find('.mcp-add').exists()).toBe(false)
   })
 
   it('drops the stored result when the server is removed', async () => {
@@ -475,5 +544,64 @@ describe('MCPSetting test button', () => {
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       { name: 'beta', transport: 'stdio', command: 'node' },
     ])
+  })
+})
+
+// ── 工具抽屉跟随设置页签 ──────────────────────────────────────────────────
+//
+// BottomSheet 是 teleport 到 body 的，所以它不受页签 v-show 的隐藏影响：不绑
+// 页签的话，从设置里点开工具抽屉再切到聊天，抽屉还浮在聊天页上。设置里其它
+// 抽屉（选择器、主题选择）都走 useTabDrawer('settings')，这里钉住同一个行为。
+describe('MCPSetting tools drawer tab binding', () => {
+  /** 模拟用户切到某个页签：窄屏只动 currentTab，宽屏还要动左栏页签。 */
+  async function goToTab(tab: string) {
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    const { switchLeftTab } = await import('@/composables/useWideScreenLayout')
+    onTabSwitch(tab)
+    if (tab !== 'chat') switchLeftTab(tab)
+    await flushPromises()
+  }
+
+  function openToolsDrawer(wrapper: ReturnType<typeof mountSetting>) {
+    const btn = wrapper.find('.mcp-row--builtin').findAll('button')[0]
+    expect(btn, '内置行必须有配置工具按钮').toBeTruthy()
+    return btn.trigger('click')
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mockApps.value = []
+    // 内置行只在后端报出工具数之后才出现（其它用例不关心它，保持 0）。
+    mockMcpTools.totalCount.value = 3
+    // 这条行为是窄屏（单列）的：宽屏下切到聊天并不隐藏左栏，设置面板还在屏上，
+    // 抽屉本来就该留着。jsdom 的 innerWidth 会让 isWideScreen 为 true，所以显式压到窄屏。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    await goToTab('settings')
+  })
+
+  afterEach(async () => {
+    mockMcpTools.totalCount.value = 0
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(true)
+  })
+
+  it('切到聊天页签时抽屉关掉，不会浮在聊天页上', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+    await openToolsDrawer(wrapper)
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(true)
+
+    await goToTab('chat')
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(false)
+  })
+
+  it('切回设置页签时不自动弹回来（autoRestore: false）', async () => {
+    const wrapper = mountSetting([])
+    await flushPromises()
+    await openToolsDrawer(wrapper)
+    await goToTab('chat')
+    await goToTab('settings')
+    expect(wrapper.findComponent({ name: 'McpToolsDialog' }).props('open')).toBe(false)
   })
 })

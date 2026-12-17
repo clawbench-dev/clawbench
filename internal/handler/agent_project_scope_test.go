@@ -527,8 +527,8 @@ func TestServeAgentsPatch_MCPServersRoundTrip(t *testing.T) {
 	body := map[string]any{
 		"id": "claude",
 		"mcp_servers": map[string]any{
-			"mode":  "selected",
-			"names": []any{"websearch", "browser"},
+			"picked":   []any{"websearch", "browser"},
+			"unpicked": []any{"other"},
 		},
 	}
 	req := newRequest(t, http.MethodPatch, "/api/agents", body)
@@ -537,14 +537,12 @@ func TestServeAgentsPatch_MCPServersRoundTrip(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	got := model.GetAgent("claude").MCPServers
-	assert.Equal(t, model.MCPPolicySelected, got.Mode)
-	assert.Equal(t, []string{"websearch", "browser"}, got.Names)
+	assert.Equal(t, []string{"websearch", "browser"}, got.Picked)
+	assert.Equal(t, []string{"other"}, got.Unpicked)
 }
 
-// TestServeAgentsPatch_MCPServersOmittedModeDefaultsToAll pins the zero-value
-// semantics: an omitted mode must mean "all", never "none". Reading it as
-// "none" would silently strip MCP from the agent.
-func TestServeAgentsPatch_MCPServersOmittedModeDefaultsToAll(t *testing.T) {
+// 空清单 = 什么都没写 = 按默认表全部勾上，绝不是「一个都不勾」。
+func TestServeAgentsPatch_MCPServersEmptyChecklistMeansAllOn(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
@@ -555,7 +553,10 @@ func TestServeAgentsPatch_MCPServersOmittedModeDefaultsToAll(t *testing.T) {
 	w := callHandler(ServeAgents, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	assert.Equal(t, model.MCPPolicyAll, model.GetAgent("claude").MCPServers.Normalized().Mode)
+	got := model.GetAgent("claude").MCPServers
+	assert.Empty(t, got.Picked)
+	assert.Empty(t, got.Unpicked)
+	assert.True(t, model.ServerPicked(got, "anything"), "空清单 = 默认全勾")
 }
 
 // TestServeAgentsPatch_MCPServersRejectsNonObject pins that a malformed payload
@@ -572,39 +573,28 @@ func TestServeAgentsPatch_MCPServersRejectsNonObject(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// TestServeAgentsPatch_MCPServersBuiltinDisabledRoundTrip pins the per-agent
-// 「用户取消了内置 clawbench 服务」 flag: it is part of the same policy object
-// and must survive the round trip (the built-in server is on by default, so
-// this flag is the only way to turn it off).
-func TestServeAgentsPatch_MCPServersBuiltinDisabledRoundTrip(t *testing.T) {
+// 取消内置服务就是把它放进 unpicked；再勾回来就是移出 unpicked。
+func TestServeAgentsPatch_MCPServersBuiltinToggleRoundTrip(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
-		"id": "claude",
-		"mcp_servers": map[string]any{
-			"mode":            "all",
-			"names":           []any{},
-			"builtinDisabled": true,
-		},
+		"id":          "claude",
+		"mcp_servers": map[string]any{"unpicked": []any{model.BuiltinMCPServerName}},
 	})
 	req = withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgents, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	got := model.GetAgent("claude").MCPServers
-	assert.True(t, got.BuiltinDisabled)
+	assert.False(t, model.ServerPicked(got, model.BuiltinMCPServerName), "取消后内置服务不挂")
 
-	// 再改回开启：同一个字段写 false 即可。
+	// 再勾回来：从 unpicked 里拿掉。
 	req = newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
-		"id": "claude",
-		"mcp_servers": map[string]any{
-			"mode":            "all",
-			"names":           []any{},
-			"builtinDisabled": false,
-		},
+		"id":          "claude",
+		"mcp_servers": map[string]any{"picked": []any{model.BuiltinMCPServerName}},
 	})
 	req = withAuthCookie(req, model.SessionToken)
 	w = callHandler(ServeAgents, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.False(t, model.GetAgent("claude").MCPServers.BuiltinDisabled)
+	assert.True(t, model.ServerPicked(model.GetAgent("claude").MCPServers, model.BuiltinMCPServerName))
 }

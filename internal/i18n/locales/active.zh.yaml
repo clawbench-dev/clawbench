@@ -395,7 +395,6 @@ NothingToRewind: 没有可回溯的内容 — 这是会话中的最后一条消�
 InvalidAgentID: 无效的智能体 ID
 Session: 会话
 SearchQueryRequired: 请输入搜索关键词
-UserGuideNotAvailable: 本实例的用户手册不可用
 InvalidRegex: '正则表达式无效：{{.Error}}'
 UpgradeInProgress: 升级正在进行中
 ManagedByEmbedder: 服务端由桌面端启动，随桌面端一起更新。请使用桌面端的更新方式。
@@ -431,6 +430,13 @@ BuiltinMaxRoundsNotice: '本轮已达到 {{.Rounds}} 轮模型往返上限，智
 BuiltinMaxToolCallsNotice: '本轮已达到 {{.ToolCalls}} 次工具调用上限，智能体已提前收尾。回复「继续」可接着做。'
 BuiltinTruncatedNotice: '这条回复达到模型单次输出上限，内容可能不完整。回复「继续」可以让它接着写。'
 BuiltinOutputLimitNotice: '这轮回复连续多次达到模型的单次输出上限，工具调用没有执行。请把任务拆小一些重试，比如一次只派一个子智能体。'
+# 内置智能体压缩上下文后的系统行。与上面的预算提示同一类：写入时按当前语言
+# 本地化并持久化。有窗口时带上「现在满了多少」——只说他被压缩了，用户分不清
+# 「它忘了」和「它总结了」。
+BuiltinCompactedNotice: '为适应上下文窗口，早先的对话已压缩为摘要（折叠了 {{.Dropped}} 条消息；当前上下文约占 {{.Pct}}%）。'
+BuiltinCompactedNoticeNoWindow: '为适应上下文窗口，早先的对话已压缩为摘要（折叠了 {{.Dropped}} 条消息）。'
+# /compact 跑完但没有可折叠的内容（对话本来就在保留预算之内）。
+BuiltinNothingToCompactNotice: '当前对话还不需要压缩，没有内容被折叠。'
 # 群时间线的系统行。这些文案是「写入时」按当前语言本地化并持久化到 chat_history，
 # 同时还会以 "[系统] <文案>" 注入每个成员的上下文（group_inject.go），因此必须是
 # 可读句子、绝不能是键名。切换语言不会追溯翻译历史（与决策 96b 一致）。
@@ -507,6 +513,10 @@ ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
 PdfTransDisabled: PDF 译文功能已关闭
+BrowserDisabled: 浏览器功能已关闭
+BrowserNoClient: 没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试
+BrowserTimeout: 等待浏览器执行超时。这一步可能已经执行了，请先用 browser_snapshot 看一眼当前页面再决定要不要重试
+BrowserShuttingDown: 服务端正在退出，操作已取消
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称
@@ -524,6 +534,10 @@ SelfImproveNoModel: 没有可用的模型——请在设置 → 模型 → 辅�
 SelfImproveNothingToSummarize: 这段对话还没有可总结的内容
 SelfImproveSummaryFailed: 总结失败：{{.Error}}
 ShareFilesDisabled: 文件分享已关闭
+SharePasswordInvalid: 密码长度需为 4–64 个字符
+SharePasswordWrong: 访问密码不正确
+SharePasswordRequired: 该分享需要输入访问密码
+ShareUnlockTooMany: 密码尝试次数过多，请稍后再试
 ShareSessionsDisabled: 会话分享已关闭
 ShareMeetingsDisabled: 会议分享已关闭
 ShareDownloadDisabled: 文件下载已关闭

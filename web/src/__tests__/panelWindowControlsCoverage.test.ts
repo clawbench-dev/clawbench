@@ -38,6 +38,9 @@ const HEADERS = [
   '.stats-tab-bar',
   '.terminal-tab-bar',
   '.terminal-empty-header',
+  // The browser tab's strip is its panel header: it must reserve the controls'
+  // corner too, or a row of tabs slides under the minimise / maximise buttons.
+  '.browser-header',
 ]
 
 const PANEL_VIEWS = [

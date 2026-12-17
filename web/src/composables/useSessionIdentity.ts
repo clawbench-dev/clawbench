@@ -365,23 +365,25 @@ async function saveThinkingPref(agentId: string, _level: string) {
 }
 
 // loadThinkingPref is the fallback used when the server has no current effort
-// for the session (see useSelectState.syncAndFallback). It resolves, in order,
-// the user's pick for the CURRENT model, then the model-independent default
-// (issue #552) — so switching back to a model restores what was chosen for it
-// instead of landing on the agent's own "low" default.
+// for the session (see useSelectState.syncAndFallback). It resolves the agent's
+// configured DEFAULT (Settings / the drawer's star).
+//
+// A pick made inside one conversation is deliberately NOT consulted: it belongs
+// to its own session, and applying it here would make every other conversation
+// on the same model show it.
 function loadThinkingPref(agentId: string, modelId?: string): string | null {
   if (!agentId) return null
   return loadThinkingPrefForModel(agentId, modelId || currentModelId.value)
 }
 
 /**
- * Resolve the effort to pre-select for one agent+model pair (issue #552).
+ * Resolve the effort to pre-select for an agent (issue #552).
  *
- * Mirrors the server's model.Agent.ThinkingEffortForModel: the user's per-model
- * pick wins, then the model-independent default. Returns null when neither is
- * configured, leaving the agent's own reported default in place.
+ * Mirrors the server's model.Agent.EffectiveThinkingEffort: the agent's
+ * configured default only. Returns null when nothing is configured, leaving the
+ * agent's own reported default in place.
  */
-export function loadThinkingPrefForModel(agentId: string, modelId: string): string | null {
+export function loadThinkingPrefForModel(agentId: string, modelId?: string): string | null {
   if (!agentId) return null
   const { getEffectiveThinkingEffortForModel } = useAgents()
   return getEffectiveThinkingEffortForModel(agentId, modelId) || null
@@ -436,25 +438,27 @@ export function updateThinkingEffortState(currentId: string, levels: SelectOptio
 }
 
 /**
- * Reconcile the effort shown for a session with what the user actually chose
- * for the CURRENT model (issue #552).
+ * Reconcile the effort shown for a session (issue #552).
  *
  * The server reports two different things in the same shape:
  *   - a level the USER picked for this session (userPicked=true), and
  *   - the level the AGENT reports for itself (userPicked=false) — its per-model
  *     default, "low" for most OpenCode models.
  *
- * Only the first is authoritative. For the second, the user's remembered pick
- * for this model wins, because that is what the next turn will run: showing the
- * agent default would make the chip disagree with reality in the opposite
- * direction. When there is no remembered pick, the agent's value is shown
- * as-is (it IS what the model will run).
+ * Only the first is authoritative for this conversation. For the second the
+ * agent's configured DEFAULT (Settings / the drawer's star) wins, because that
+ * is what the next turn will run: showing the agent's own default would make
+ * the chip disagree with reality in the opposite direction. When nothing is
+ * configured, the agent's value is shown as-is (it IS what the model will run).
  *
- * The remembered pick is only honoured when the level list says the model
- * offers it. A global Settings default is not model-aware ("low" is valid for
- * glm-5.3 but not for deepseek-v4-pro, which offers high/max/default), and the
- * backend now drops such a default instead of sending it — showing it here
- * would reintroduce exactly the mismatch this function exists to remove.
+ * A pick made in ANOTHER conversation is not consulted here — it belongs to that
+ * session only.
+ *
+ * The default is only honoured when the level list says the model offers it. It
+ * is not model-aware ("low" is valid for glm-5.3 but not for deepseek-v4-pro,
+ * which offers high/max/default), and the backend drops such a default instead
+ * of sending it — showing it here would reintroduce exactly the mismatch this
+ * function exists to remove.
  */
 export function reconcileThinkingEffort(serverId: string, levels: SelectOption[], agentId: string, modelId: string, userPicked: boolean) {
   if (userPicked) {
@@ -467,9 +471,9 @@ export function reconcileThinkingEffort(serverId: string, levels: SelectOption[]
   thinkingEffortState.currentId.value = ''
   thinkingEffortState.currentName.value = ''
   thinkingEffortState.updateAvailable(levels)
-  const remembered = loadThinkingPrefForModel(agentId, modelId)
-  const rememberedOffered = !remembered || levels.length === 0 || levels.some(l => l.id === remembered)
-  const effective = (rememberedOffered ? remembered : '') || serverId
+  const fallback = loadThinkingPrefForModel(agentId, modelId)
+  const fallbackOffered = !fallback || levels.length === 0 || levels.some(l => l.id === fallback)
+  const effective = (fallbackOffered ? fallback : '') || serverId
   if (effective) {
     thinkingEffortState.currentId.value = effective
     thinkingEffortState.currentName.value = levels.find(l => l.id === effective)?.name || effective

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,6 +21,8 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
+	"clawbench/internal/service"
+	"clawbench/internal/store"
 )
 
 // shellDoc is a minimal stand-in for share.html: the pieces the injector looks
@@ -463,4 +466,43 @@ func TestShareDiscoveryFor_LiveRoomHasBlock(t *testing.T) {
 	assert.Equal(t, shareKindLive, d.Kind)
 	assert.Equal(t, "Standup", d.Title)
 	assert.Equal(t, "live-project", d.ProjectName)
+}
+
+// shareProjectNameForMeeting：归档会议的来源项目名同样受 show_project_name 开关控制，
+// 查不到的 token / 已删项目回空串而不是报错。
+func TestShareProjectNameForMeeting(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	orig := model.FeaturePolicy.ShareShowProjectName
+	t.Cleanup(func() { model.FeaturePolicy.ShareShowProjectName = orig })
+
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	require.NoError(t, service.StartLiveNote("tok-name-meet", projectID, "会议", 1_700_000_000_000))
+
+	model.FeaturePolicy.ShareShowProjectName = true
+	assert.Equal(t, filepath.Base(env.ProjectDir), shareProjectNameForMeeting("tok-name-meet"))
+
+	// 开关关掉：不泄露项目目录名。
+	model.FeaturePolicy.ShareShowProjectName = false
+	assert.Empty(t, shareProjectNameForMeeting("tok-name-meet"))
+
+	// 未知 token / 空 token：空串（装饰性字段，不报错）。
+	model.FeaturePolicy.ShareShowProjectName = true
+	assert.Empty(t, shareProjectNameForMeeting("no-such-token"))
+	assert.Empty(t, shareProjectNameForMeeting(""))
+}
+
+// shareProjectName 的路径边界：空路径、根目录、"."
+func TestShareProjectName_EdgePaths(t *testing.T) {
+	orig := model.FeaturePolicy.ShareShowProjectName
+	t.Cleanup(func() { model.FeaturePolicy.ShareShowProjectName = orig })
+	model.FeaturePolicy.ShareShowProjectName = true
+
+	assert.Empty(t, shareProjectName(""))
+	assert.Empty(t, shareProjectName("/"))
+	assert.Equal(t, "proj", shareProjectName("/home/u/proj/"))
+	assert.Equal(t, "proj", shareProjectName("/home/u/proj"))
 }

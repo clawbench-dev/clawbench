@@ -49,7 +49,7 @@ export type TabId = 'chat' | DockTabId
 export type DockGroup = 'workspace' | 'project' | 'personal' | 'system'
 
 /** A condition the host/environment must satisfy before the tab is usable. */
-export type DockCapability = 'terminal' | 'portForward'
+export type DockCapability = 'terminal' | 'portForward' | 'browser'
 
 /**
  * A server-side master switch. Turning one of these off stops the server's

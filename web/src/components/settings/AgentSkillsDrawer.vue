@@ -1,12 +1,14 @@
 <template>
-  <!-- Per-agent skill whitelist.
+  <!-- Per-agent skill checklist.
 
        Two groups, deliberately shaped differently:
-         - Built-in: the agent's OWN skills. Shown read-only, with a lock, and
-           never injected — the agent already has them.
-         - Other: every other global source. Ticked = injected into this agent's
-           system prompt. Nothing is ticked by default, because a skill's
-           description is copied verbatim into the prompt on every turn.
+         - Native: the agent's OWN skills (its dot-directory). Shown read-only,
+           with a lock, and never injected — the agent already has them.
+         - Others: every other source. Ticked = injected into this agent's
+           system prompt. ClawBench's own skills (self-improve managed, shipped),
+           app skills and the ones you added yourself are ticked by default;
+           scanned ones (another agent's directory, the project working tree)
+           are not.
 
        A ticked entry in the shared directory the agent reads itself is locked:
        the agent loads it without ClawBench, so the checkbox would be a lie. -->
@@ -19,25 +21,23 @@
     @close="emit('close')"
   >
     <template #toolbar>
-      <div class="seg" role="group" :aria-label="t('settings.items.skillsAgentSection')">
-        <button
-          v-for="opt in filterOptions"
-          :key="opt.value"
-          type="button"
-          class="seg-btn"
-          :class="{ active: filter === opt.value }"
-          :aria-pressed="filter === opt.value"
-          :data-filter="opt.value"
-          @click="filter = opt.value"
-        >{{ opt.label }}</button>
-      </div>
-      <div class="cap-drawer__search">
-        <SearchInput v-model="query" :placeholder="t('settings.items.skillsAgentSearchPlaceholder')" />
-      </div>
+      <CapabilityFilterBar
+        v-model="filter"
+        :chips="chips"
+        :visible-count="selectableOthers.length"
+        :saving="saving"
+        @select="setVisible"
+      >
+        <template #search>
+          <SearchInput v-model="query" :placeholder="t('settings.items.skillsAgentSearchPlaceholder')" />
+        </template>
+      </CapabilityFilterBar>
     </template>
 
     <template #banner>
-      <p class="skills-drawer__hint">{{ t('settings.items.skillsAgentGlobalOffDesc') }}</p>
+      <div v-if="isAppAgent" class="skills-drawer__hint">
+        {{ t('settings.items.skillsAgentAppOverwriteHint') }}
+      </div>
       <p v-if="loaded && !projectPath" class="skills-drawer__hint">
         {{ t('settings.items.skillsAgentNoProjectHint') }}
       </p>
@@ -54,64 +54,40 @@
       <template v-if="visibleBuiltin.length">
         <div class="skills-drawer__group">
           <span class="skills-drawer__group-title">
-            {{ t('settings.items.skillsAgentBuiltin', { count: visibleBuiltin.length }) }}
+            {{ t('settings.items.skillsAgentNative', { count: visibleBuiltin.length }) }}
           </span>
-          <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentBuiltinHint') }}</span>
+          <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentNativeHint') }}</span>
         </div>
-        <div
+        <CapabilityRow
           v-for="s in visibleBuiltin"
           :key="s.path"
-          class="skills-drawer__row skills-drawer__row--static"
+          :name="s.name"
+          mark="lock"
+          :chip="sourceLabel(s)"
+          :badge="t('settings.items.skillsAgentLocked')"
+          :description="s.description"
+          :path="s.path"
         >
-          <span class="skills-drawer__mark">
+          <template #mark>
             <Lock :size="13" />
-          </span>
-          <div class="skills-drawer__body">
-            <div class="skills-drawer__name-line">
-              <span class="skills-drawer__name">{{ s.name }}</span>
-              <span class="skills-drawer__chip">{{ sourceLabel(s) }}</span>
-              <span class="skills-drawer__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
-            </div>
-            <div class="skills-drawer__desc">{{ s.description }}</div>
-            <div class="skills-drawer__path">{{ s.path }}</div>
-          </div>
-        </div>
+          </template>
+        </CapabilityRow>
       </template>
 
-      <template v-if="visibleOthers.length">
-        <div class="skills-drawer__group">
-          <span class="skills-drawer__group-title">
-            {{ t('settings.items.skillsAgentOthers', { count: visibleOthers.length }) }}
-          </span>
-          <span class="skills-drawer__group-hint">{{ t('settings.items.skillsAgentOthersHint') }}</span>
-        </div>
-        <label
-          v-for="s in visibleOthers"
-          :key="s.path"
-          class="skills-drawer__row"
-          :class="{ 'skills-drawer__row--off': !s.selected && s.locked }"
-          :title="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
-        >
-          <span class="skills-drawer__mark">
-            <input
-              type="checkbox"
-              class="settings-item__choice"
-              :checked="s.selected"
-              :disabled="s.locked || saving"
-              @change="emit('toggle', s.name, ($event.target as HTMLInputElement).checked)"
-            />
-          </span>
-          <div class="skills-drawer__body">
-            <div class="skills-drawer__name-line">
-              <span class="skills-drawer__name">{{ s.name }}</span>
-              <span class="skills-drawer__chip">{{ sourceLabel(s) }}</span>
-              <span v-if="s.locked" class="skills-drawer__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
-            </div>
-            <div class="skills-drawer__desc">{{ s.description }}</div>
-            <div class="skills-drawer__path">{{ s.path }}</div>
-          </div>
-        </label>
-      </template>
+      <CapabilityRow
+        v-for="s in visibleOthers"
+        :key="s.path"
+        :name="s.name"
+        :checked="s.selected === true"
+        :disabled="s.locked === true || saving"
+        :dimmed="s.locked === true && s.selected !== true"
+        :chip="sourceLabel(s)"
+        :badge="s.locked ? t('settings.items.skillsAgentLocked') : ''"
+        :description="s.description"
+        :path="s.path"
+        :tooltip="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
+        @toggle="emit('toggle', s.name, $event)"
+      />
 
       <div v-if="!builtin.length && !others.length" class="skills-drawer__empty">
         {{ t('settings.items.skillsAgentEmpty') }}
@@ -129,16 +105,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Lock, Sparkles } from 'lucide-vue-next'
 import AgentCapabilityDrawer from './AgentCapabilityDrawer.vue'
+import CapabilityFilterBar from './CapabilityFilterBar.vue'
+import CapabilityRow from './CapabilityRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import type { AgentSkillRow } from '@/composables/useAgentSkills'
+import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
+import { skillSourceLabel } from '@/composables/useSkillsState'
 
 const props = defineProps<{
   open: boolean
+  /** The agent's own skills (its native directory): read-only. */
   builtin: AgentSkillRow[]
   /** "Other" skills, already merged with the agent's tick state. */
   others: AgentSkillRow[]
@@ -148,24 +129,59 @@ const props = defineProps<{
   saving: boolean
   error: string
   selectedCount: number
+  /** True when this agent is provided by an installed app (shows the overwrite hint). */
+  appAgent?: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   toggle: [name: string, checked: boolean]
+  /** Bulk tick / untick of a set of names (the currently filtered rows). */
+  bulk: [names: string[], checked: boolean]
 }>()
 
 const { t } = useI18n()
 
-type SkillFilter = 'all' | 'on' | 'off'
-const filter = ref<SkillFilter>('all')
-const query = ref('')
+const isAppAgent = computed(() => props.appAgent === true)
 
-const filterOptions = computed<{ value: SkillFilter; label: string }[]>(() => [
-  { value: 'all', label: t('settings.items.skillsAgentFilterAll') },
-  { value: 'on', label: t('settings.items.skillsAgentFilterOn') },
-  { value: 'off', label: t('settings.items.skillsAgentFilterOff') },
+/** 技能来源分组（过滤用）：ClawBench 自带 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他智能体。 */
+function kindOf(s: AgentSkillRow): string {
+  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'builtin'
+  if (s.source_kind === 'shipped') return 'builtin'
+  if (s.source_kind === 'app') return 'app'
+  if (s.source_kind === 'user') return 'dir'
+  if (s.source_kind === 'git') return 'git'
+  if (s.source_kind === 'market') return 'market'
+  if (s.source_kind === 'project') return 'project'
+  if (s.source_kind === 'other') return 'other'
+  return 'other'
+}
+
+const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
+  { id: 'app', label: t('settings.items.capFilterApp') },
+  { id: 'dir', label: t('settings.items.capFilterMyDir') },
+  { id: 'git', label: t('settings.items.capFilterGit') },
+  { id: 'market', label: t('settings.items.capFilterMarket') },
+  { id: 'project', label: t('settings.items.capFilterProject') },
+  { id: 'other', label: t('settings.items.capFilterOtherAgent') },
 ])
+
+const {
+  query,
+  filter,
+  needle,
+  chips,
+  filtered: visibleOthers,
+  selectable: selectableOthers,
+} = useCapabilityFilter<AgentSkillRow>({
+  rows: () => props.others,
+  kindOf,
+  kinds: () => kinds.value,
+  allLabel: () => t('settings.items.capFilterAll'),
+  searchText: (s) => `${s.name} ${s.description ?? ''}`,
+  selectable: (s) => s.locked !== true,
+})
 
 const countText = computed(() =>
   props.loading
@@ -176,59 +192,31 @@ const countText = computed(() =>
       }),
 )
 
-// The ref is named `searchNeedle` rather than `needle`: the bare-ref guard
-// (noBareRefOperand) scans by identifier, so a ref sharing its name with the
-// string parameter below reads as "`needle` tested for truthiness without
-// .value" and fails the guard. Naming them apart keeps the guard armed.
-function matches(s: AgentSkillRow, needle: string): boolean {
-  if (!needle) return true
-  return s.name.toLowerCase().includes(needle) || (s.description ?? '').toLowerCase().includes(needle)
+/** Native skills are shown only under the "all" filter and only when the query matches. */
+const visibleBuiltin = computed(() => {
+  if (filter.value !== 'all') return []
+  const q = needle.value
+  if (!q) return props.builtin
+  return props.builtin.filter(
+    (s) => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q),
+  )
+})
+
+/** 全选 / 取消全选：只对当前过滤出来的那批生效（锁定的行跳过）。 */
+function setVisible(on: boolean) {
+  const names = selectableOthers.value.map((s) => s.name)
+  if (names.length === 0) return
+  emit('bulk', names, on)
 }
 
-const searchNeedle = computed(() => query.value.trim().toLowerCase())
-
-const visibleBuiltin = computed(() =>
-  filter.value === 'all' ? props.builtin.filter((s) => matches(s, searchNeedle.value)) : [],
-)
-
-const visibleOthers = computed(() =>
-  props.others
-    .filter((s) => matches(s, searchNeedle.value))
-    .filter((s) => filter.value !== 'on' || s.selected)
-    .filter((s) => filter.value !== 'off' || !s.selected),
-)
-
-/** Same origin wording as the global skills page (shared directory = generic). */
+/** Same origin wording as the global skills page — one function, so the two
+ *  cannot disagree about what a source is called. */
 function sourceLabel(s: AgentSkillRow): string {
-  if (s.shared) return t('settings.items.skillsSourceShared')
-  switch (s.source_kind) {
-    case 'own':
-      return t('settings.items.skillsSourceOwn')
-    case 'user':
-      return t('settings.items.skillsSourceUser')
-    case 'project':
-      return t('settings.items.skillsSourceProject')
-    case 'git':
-      return t('settings.items.skillsSourceGit', { name: s.source_label })
-    case 'market':
-      return t('settings.items.skillsSourceMarket')
-    case 'app':
-      return t('settings.items.skillsSourceApp', { name: s.source_label })
-    case 'other':
-      return t('settings.items.skillsSourceOther', { agent: s.source_label })
-    default:
-      return s.source_label
-  }
+  return skillSourceLabel(s, t)
 }
 </script>
 
 <style scoped>
-/* Takes the remaining width next to the filter control. Declared here, not in
-   the shell: the wrapper is this component's own element. */
-.cap-drawer__search {
-  flex: 1;
-  min-width: calc(140 * var(--dp));
-}
 .skills-drawer__hint {
   margin: 0 0 var(--space-2);
   color: var(--text-muted);
@@ -256,94 +244,10 @@ function sourceLabel(s: AgentSkillRow): string {
   font-size: var(--font-size-xs);
   color: var(--text-hint);
 }
-.skills-drawer__row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-7);
-  cursor: pointer;
-  position: relative;
-}
-.skills-drawer__row + .skills-drawer__row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: calc(42 * var(--dp));
-  right: 0;
-  height: 0.5px;
-  background: var(--border-color);
-}
-/* Built-in rows are not a control; the shared "off" tone marks the difference. */
-.skills-drawer__row--static {
-  cursor: default;
-}
-.skills-drawer__row--off {
-  cursor: default;
-}
-.skills-drawer__mark {
-  display: flex;
-  justify-content: center;
-  width: calc(18 * var(--dp));
-  flex: none;
-  color: var(--text-muted);
-  padding-top: calc(1 * var(--dp));
-}
-.skills-drawer__body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.skills-drawer__name-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.skills-drawer__name {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-.skills-drawer__chip {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
-}
-.skills-drawer__badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-color);
-}
-.skills-drawer__desc {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  line-height: var(--line-height-normal);
-}
-.skills-drawer__path {
-  align-self: flex-start;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--text-muted) 8%, transparent);
-}
 .skills-drawer__empty {
   padding: var(--space-8) var(--space-7);
   text-align: center;
-  color: var(--text-muted);
   font-size: var(--font-size-md);
+  color: var(--text-muted);
 }
 </style>

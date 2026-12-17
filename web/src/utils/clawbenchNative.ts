@@ -68,6 +68,25 @@ export interface ClawBenchNative {
   }): Promise<{ ok: boolean; supported: boolean } | boolean> | void
   /** Opens a share link in a dedicated client window (desktop only). */
   openShareLink?(url: string): Promise<boolean> | boolean
+  /**
+   * 内嵌浏览器的动作执行（桌面端，CDP）。
+   *
+   * 渲染层收到服务端的 `browser_command` 后把它交给主进程：点击是真实的输入
+   * 事件、弹窗能收能答、请求能看到。四个成员都**可选**——老壳没有它们时前端
+   * 回退到「页面里跑注入脚本」那条路（安卓端至今仍是那条路）。
+   */
+  browserAction?(req: { guestId: number; action: unknown }): Promise<{
+    ok: boolean
+    text: string
+    error: string
+    image?: string
+  }>
+  /** 连上某个浏览器页签的调试接口（幂等）。 */
+  browserAttach?(guestId: number): Promise<boolean>
+  /** 断开调试接口（一个页签同一时刻只能被一方连着）。 */
+  browserDetach?(guestId: number): Promise<boolean>
+  /** 页面上正等着的弹窗（没有则 null）。 */
+  browserDialog?(guestId: number): Promise<{ type: string; message: string } | null>
   /** Whether this client can inject input at all. */
   remoteControlSupported?(): Promise<boolean> | boolean
   /**

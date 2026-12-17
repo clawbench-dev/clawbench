@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"clawbench/internal/store"
@@ -86,8 +85,8 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected,
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
-			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context, acp_initialized,
+			provider_id, preferred_config_options, mcp_servers, tool_policy,
+			skill_allow, skill_unpicked, skip_project_context, acp_initialized,
 			source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id
 	`)
@@ -99,7 +98,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON string
+		var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON string
 		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
@@ -110,8 +109,8 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.CustomSystemPrompt, &a.Avatar, &a.AvatarStyle, &a.AvatarSeed, &modelsJSON, &modelsAutoDetected,
 			&a.SortOrder,
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
-			&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-			&skillAllowJSON, &skipProjectContext, &acpInitialized,
+			&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
+			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
 			&a.SourceApp, &a.SourceKey, &toolPolicyCustom,
 		)
 		if err != nil {
@@ -134,9 +133,9 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			a.ProviderID = &id
 		}
 
-		parseAgentJSONColumns(a, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON)
-		// Unreadable policy keeps the zero value, which Normalized() reads as
-		// "all" — the same default a fresh row gets.
+		parseAgentJSONColumns(a, modelsJSON, levelsJSON, configOptionsJSON)
+		// Unreadable policy keeps the zero value (empty checklist), which by the
+		// default table means "everything on" — the same default a fresh row gets.
 		if mcpServersJSON != "" && mcpServersJSON != jsonNull {
 			var policy model.MCPServerPolicy
 			if err := json.Unmarshal([]byte(mcpServersJSON), &policy); err == nil {
@@ -153,6 +152,12 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 				a.SkillAllow = model.NormalizeSkillNames(names)
 			}
 		}
+		if skillUnpickedJSON != "" && skillUnpickedJSON != jsonNull {
+			var names []string
+			if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
+				a.SkillUnpicked = model.NormalizeSkillNames(names)
+			}
+		}
 
 		agents = append(agents, a)
 	}
@@ -163,7 +168,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 // parseAgentJSONColumns decodes the three JSON-encoded agent columns into the
 // model. Unreadable values are left at their zero value rather than aborting
 // the load: they only degrade a default, and refusing to start would be worse.
-func parseAgentJSONColumns(a *model.Agent, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON string) {
+func parseAgentJSONColumns(a *model.Agent, modelsJSON, levelsJSON, configOptionsJSON string) {
 	// Parse models JSON
 	if modelsJSON != "" && modelsJSON != "[]" {
 		var models []model.AgentModel
@@ -180,19 +185,11 @@ func parseAgentJSONColumns(a *model.Agent, modelsJSON, levelsJSON, effortByModel
 		}
 	}
 
-	// Parse the per-model effort picks (issue #552).
-	if effortByModelJSON != "" && effortByModelJSON != "{}" && effortByModelJSON != jsonNull {
-		var byModel map[string]string
-		if err := json.Unmarshal([]byte(effortByModelJSON), &byModel); err == nil && len(byModel) > 0 {
-			a.ThinkingEffortByModel = byModel
-		}
-	}
-
 	parseConfigOptionPicks(a, configOptionsJSON)
 }
 
-// parseConfigOptionPicks decodes the per-model config-option picks (issue #746).
-// An unparseable column yields nil, which reads as "nothing remembered".
+// parseConfigOptionPicks decodes the per-model config-option defaults
+// (issue #746). An unparseable column yields nil, which reads as "none set".
 func parseConfigOptionPicks(a *model.Agent, raw string) {
 	if raw == "" || raw == "{}" || raw == jsonNull {
 		return
@@ -224,8 +221,8 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected,
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
-			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context, source_app, source_key, tool_policy_custom)
+			provider_id, preferred_config_options, mcp_servers, tool_policy,
+			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
@@ -248,11 +245,11 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			disabled = excluded.disabled,
 			project_id = excluded.project_id,
 			provider_id = excluded.provider_id,
-			thinking_effort_by_model = excluded.thinking_effort_by_model,
 			preferred_config_options = excluded.preferred_config_options,
 			mcp_servers = excluded.mcp_servers,
 			tool_policy = excluded.tool_policy,
 			skill_allow = excluded.skill_allow,
+			skill_unpicked = excluded.skill_unpicked,
 			skip_project_context = excluded.skip_project_context,
 			source_app = excluded.source_app,
 			source_key = excluded.source_key,
@@ -271,7 +268,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 // user changed them while an app was being synced. This narrow UPDATE is the
 // sync's only write path for an existing row: persona, skills, MCP and (when
 // the user has not touched them) the three tool grants.
-func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow []string, mcp model.MCPServerPolicy) error {
+func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow, skillUnpicked []string, mcp model.MCPServerPolicy) error {
 	if err := ensureAgentNameFree(id, name); err != nil {
 		return err
 	}
@@ -283,12 +280,16 @@ func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow
 	if err != nil {
 		return fmt.Errorf("marshal skill_allow: %w", err)
 	}
+	skillOffJSON, err := json.Marshal(model.NormalizeSkillNames(skillUnpicked))
+	if err != nil {
+		return fmt.Errorf("marshal skill_unpicked: %w", err)
+	}
 
 	sets := []string{
 		"name = ?", "specialty = ?", "custom_system_prompt = ?", "avatar = ?",
-		"skill_allow = ?", "mcp_servers = ?", "updated_at = CURRENT_TIMESTAMP",
+		"skill_allow = ?", "skill_unpicked = ?", "mcp_servers = ?", "updated_at = CURRENT_TIMESTAMP",
 	}
-	args := []any{name, specialty, prompt, avatar, string(skillJSON), mcpJSON, id}
+	args := []any{name, specialty, prompt, avatar, string(skillJSON), string(skillOffJSON), mcpJSON, id}
 
 	if _, err := store.WriteExec("UPDATE agents SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 		return fmt.Errorf("update app agent %s: %w", id, err)
@@ -335,6 +336,7 @@ type AppAgentFields struct {
 	CustomPrompt     string
 	Avatar           string
 	SkillAllow       []string
+	SkillUnpicked    []string
 	MCPServers       model.MCPServerPolicy
 	ToolPolicy       model.ToolPolicy
 	ToolPolicyCustom bool
@@ -353,8 +355,14 @@ func (f AppAgentFields) Matches(a *model.Agent) bool {
 	if !sameStrings(a.SkillAllow, f.SkillAllow) {
 		return false
 	}
-	if a.MCPServers.Normalized().Mode != f.MCPServers.Normalized().Mode ||
-		!sameStrings(a.MCPServers.Normalized().Names, f.MCPServers.Normalized().Names) {
+	if !sameStrings(a.SkillUnpicked, f.SkillUnpicked) {
+		return false
+	}
+	// ToChecklist on BOTH sides: a legacy row (mode=selected …) must not compare
+	// equal to an empty checklist, or the sync would skip the write and leave the
+	// old policy in place forever.
+	if !sameStrings(a.MCPServers.ToChecklist().Picked, f.MCPServers.ToChecklist().Picked) ||
+		!sameStrings(a.MCPServers.ToChecklist().Unpicked, f.MCPServers.ToChecklist().Unpicked) {
 		return false
 	}
 	// Only the three allow bits are app-owned. Budgets and the work-dir
@@ -381,11 +389,11 @@ func sameStrings(a, b []string) bool {
 type agentJSONColumns struct {
 	models        string
 	levels        string
-	effortByModel string
 	configOptions string
 	mcpServers    string
 	toolPolicy    string
 	skillAllow    string
+	skillUnpicked string
 }
 
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
@@ -406,13 +414,6 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 		return agentJSONColumns{}, fmt.Errorf("marshal thinking_effort_levels: %w", err)
 	}
 	// Normalize nil to "{}" so the column never holds the string "null".
-	effortByModelJSON, err := json.Marshal(agent.ThinkingEffortByModel)
-	if err != nil {
-		return agentJSONColumns{}, fmt.Errorf("marshal thinking_effort_by_model: %w", err)
-	}
-	if string(effortByModelJSON) == jsonNull {
-		effortByModelJSON = []byte("{}")
-	}
 	configOptionsJSON, err := json.Marshal(agent.PreferredConfigOptions)
 	if err != nil {
 		return agentJSONColumns{}, fmt.Errorf("marshal preferred_config_options: %w", err)
@@ -440,15 +441,19 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	if err != nil {
 		return agentJSONColumns{}, fmt.Errorf("marshal skill_allow: %w", err)
 	}
+	skillUnpicked, err := json.Marshal(model.NormalizeSkillNames(agent.SkillUnpicked))
+	if err != nil {
+		return agentJSONColumns{}, fmt.Errorf("marshal skill_unpicked: %w", err)
+	}
 
 	return agentJSONColumns{
 		models:        string(modelsJSON),
 		levels:        string(levelsJSON),
-		effortByModel: string(effortByModelJSON),
 		configOptions: string(configOptionsJSON),
 		mcpServers:    mcpServers,
 		toolPolicy:    toolPolicy,
 		skillAllow:    string(skillAllow),
+		skillUnpicked: string(skillUnpicked),
 	}, nil
 }
 
@@ -461,8 +466,8 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed, cols.models, boolToInt(agent.ModelsAutoDetected),
 		agent.SortOrder,
 		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
-		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.effortByModel, cols.configOptions,
-		cols.mcpServers, cols.toolPolicy, cols.skillAllow, boolToInt(agent.SkipProjectContext),
+		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.configOptions,
+		cols.mcpServers, cols.toolPolicy, cols.skillAllow, cols.skillUnpicked, boolToInt(agent.SkipProjectContext),
 		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom),
 	}
 }
@@ -657,15 +662,12 @@ type AgentPatch struct {
 	PreferredMode           *string
 	PreferredModel          *string
 	PreferredThinkingEffort *string
-	// ConfigOptionsForModel replaces ONE model's picks among the agent's own
-	// config options (issue #746). Per-model like ThinkingEffortForModel: the
-	// read-modify-write runs in its own transaction, so two sessions of the same
-	// agent changing different models cannot overwrite each other.
+	// ConfigOptionsForModel replaces ONE model's DEFAULT picks among the agent's
+	// own config options (issue #746). The read-modify-write runs in its own
+	// transaction, so two concurrent edits cannot overwrite each other.
+	// Only the settings page writes this — a pick made inside a session stays in
+	// that session's context_state.
 	ConfigOptionsForModel *ConfigOptionsModelPatch
-	// ThinkingEffortForModel sets (non-nil level) or clears (nil level) the
-	// user's effort pick for ONE model. Separate from PreferredThinkingEffort
-	// so a per-model pick never overwrites the model-independent default.
-	ThinkingEffortForModel *ThinkingEffortModelPatch
 	// AcpCommand overrides the ACP spawn command. A non-empty value is what
 	// makes SupportsACP() true, and the spawn path reads it straight from the
 	// agent (issue #557). The transport is derived from it, so a command can
@@ -693,9 +695,12 @@ type AgentPatch struct {
 	// The handler sets it only when the fs.read/fs.write/exec set changes;
 	// work-dir restrictions and budgets are user-owned and never affect it.
 	ToolPolicyCustom *bool
-	// SkillAllow replaces the agent's skill whitelist (canonical names). Nil
-	// leaves it untouched; an empty slice clears it (inject nothing).
+	// SkillAllow replaces the agent's skill checklist: the names explicitly
+	// TICKED (canonical names). Nil leaves it untouched; an empty slice clears
+	// it (nothing explicitly ticked).
 	SkillAllow *[]string
+	// SkillUnpicked replaces the names explicitly UNTICKED. See SkillAllow.
+	SkillUnpicked *[]string
 	// SkipProjectContext turns AGENTS.md / CLAUDE.md injection off (or back on)
 	// for this agent. Built-in backend only — external backends read those
 	// files themselves.
@@ -713,14 +718,6 @@ type AgentPatch struct {
 	ClearProviderID bool
 }
 
-// ThinkingEffortModelPatch is a per-model effort write: ModelID is required;
-// a nil Level REMOVES the entry (falls back to the global default), a non-nil
-// empty Level does the same explicitly.
-type ThinkingEffortModelPatch struct {
-	ModelID string
-	Level   *string
-}
-
 // PatchAgentFields updates only the non-nil fields in the AgentPatch struct.
 // Returns nil even if the agent doesn't exist (no rows affected).
 func PatchAgentFields(id string, patch AgentPatch) error {
@@ -729,18 +726,11 @@ func PatchAgentFields(id string, patch AgentPatch) error {
 		return err
 	}
 
-	// The per-model effort map is a JSON object, so it cannot be expressed as a
-	// simple column assignment: read-modify-write it first, in its own
-	// transaction (the write mutex cannot be held across the UPDATE below).
-	// Failing here aborts before any other field is written, which is the
-	// stricter order: the caller sees an error and no partial edit.
-	if patch.ThinkingEffortForModel != nil {
-		if err := patchThinkingEffortForModel(id, patch.ThinkingEffortForModel); err != nil {
-			return err
-		}
-	}
-	// Same reason as the effort map above: a nested JSON object cannot be
-	// expressed as a plain column assignment (issue #746).
+	// A nested JSON object cannot be expressed as a plain column assignment, so
+	// the per-model config-option defaults are read-modify-written first, in
+	// their own transaction (the write mutex cannot be held across the UPDATE
+	// below). Failing here aborts before any other field is written, which is
+	// the stricter order: the caller sees an error and no partial edit.
 	if patch.ConfigOptionsForModel != nil {
 		if err := patchConfigOptionsForModel(id, patch.ConfigOptionsForModel); err != nil {
 			return err
@@ -836,6 +826,13 @@ func agentPolicySetClauses(patch AgentPatch) ([]string, []any, error) {
 		}
 		addSet("skill_allow", string(encoded))
 	}
+	if patch.SkillUnpicked != nil {
+		encoded, err := json.Marshal(model.NormalizeSkillNames(*patch.SkillUnpicked))
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal skill_unpicked: %w", err)
+		}
+		addSet("skill_unpicked", string(encoded))
+	}
 	if patch.ToolPolicy != nil {
 		if err := model.ValidateToolPolicy(*patch.ToolPolicy); err != nil {
 			return nil, nil, err
@@ -875,17 +872,13 @@ func plainStringAgentFields(patch AgentPatch) []agentStringField {
 	}
 }
 
-// encodeMCPPolicy renders a per-agent MCP policy for storage.
+// encodeMCPPolicy renders a per-agent MCP checklist for storage.
 //
-// Normalized so a row never stores an empty mode (which would read back as
-// "none" through a future code path that forgets Normalized()), and Names is
-// forced non-nil so the stored JSON always carries the field.
+// ToChecklist (not Normalized): a legacy row's mode fields are EXPANDED into
+// the checklist before they are dropped, otherwise one unrelated save would
+// turn a mode=none agent into "everything on".
 func encodeMCPPolicy(policy model.MCPServerPolicy) (string, error) {
-	policy = policy.Normalized()
-	if policy.Names == nil {
-		policy.Names = []string{}
-	}
-	encoded, err := json.Marshal(policy)
+	encoded, err := json.Marshal(policy.ToChecklist())
 	if err != nil {
 		return "", fmt.Errorf("encode mcp policy: %w", err)
 	}
@@ -902,10 +895,8 @@ type ConfigOptionsModelPatch struct {
 
 // patchConfigOptionsForModel applies one model's config-option picks.
 //
-// Same read-modify-write-in-a-transaction shape as patchThinkingEffortForModel:
-// two sessions of the same agent saving different models cannot lose each
-// other's entries, because the whole column is never written from a stale
-// in-memory copy.
+// Two concurrent edits cannot lose each other's entries, because the whole
+// column is never written from a stale in-memory copy.
 func patchConfigOptionsForModel(id string, p *ConfigOptionsModelPatch) error {
 	if p.ModelID == "" {
 		return nil
@@ -915,8 +906,7 @@ func patchConfigOptionsForModel(id string, p *ConfigOptionsModelPatch) error {
 		return fmt.Errorf("patch agent %s config options by model: %w", id, err)
 	}
 	// Defers run LIFO: Unlock is registered first so it runs LAST, keeping the
-	// write mutex held while the transaction is rolled back on an early return
-	// (same reasoning as patchThinkingEffortForModel).
+	// write mutex held while the transaction is rolled back on an early return.
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 
@@ -955,9 +945,9 @@ func patchConfigOptionsForModel(id string, p *ConfigOptionsModelPatch) error {
 	return nil
 }
 
-// readConfigOptionsByModel loads one agent's per-model picks for a
+// readConfigOptionsByModel loads one agent's per-model defaults for a
 // read-modify-write inside an open transaction. A missing row is an error on
-// purpose (see readEffortByModel).
+// purpose: committing would report a successful save of nothing.
 func readConfigOptionsByModel(tx *sql.Tx, id string) (map[string]map[string]string, error) {
 	var raw string
 	if err := tx.QueryRowContext(context.Background(),
@@ -984,89 +974,6 @@ func decodeConfigOptionsByModelLenient(raw string) map[string]map[string]string 
 		return make(map[string]map[string]string)
 	}
 	return out
-}
-
-// patchThinkingEffortForModel applies one per-model effort write.
-//
-// Read-modify-write inside a single transaction under the store write mutex,
-// so two concurrent clicks (or two tabs) cannot lose each other's entries.
-func patchThinkingEffortForModel(id string, p *ThinkingEffortModelPatch) error {
-	if p.ModelID == "" {
-		return nil
-	}
-	tx, err := store.WriteBegin()
-	if err != nil {
-		return fmt.Errorf("patch agent %s effort by model: %w", id, err)
-	}
-	// Source order matters: defers run LIFO, so Unlock is registered FIRST and
-	// therefore runs LAST. That keeps the write mutex held while the transaction
-	// is rolled back on an early return; releasing the mutex first would let a
-	// concurrent writer grab another pooled connection and stall on SQLite's
-	// write lock for the whole busy_timeout. Rolling back an already-committed
-	// tx is a no-op, so every return path — including the missing-row one — is
-	// covered.
-	defer store.WriteUnlock()
-	defer func() { _ = tx.Rollback() }()
-
-	byModel, err := readEffortByModel(tx, id)
-	if err != nil {
-		return err
-	}
-	if p.Level == nil || *p.Level == "" {
-		delete(byModel, p.ModelID)
-	} else {
-		byModel[p.ModelID] = *p.Level
-	}
-	encoded, err := json.Marshal(byModel)
-	if err != nil {
-		return fmt.Errorf("patch agent %s effort by model: marshal: %w", id, err)
-	}
-	res, err := tx.ExecContext(
-		context.Background(),
-		"UPDATE agents SET thinking_effort_by_model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-		string(encoded), id,
-	)
-	if err != nil {
-		return fmt.Errorf("patch agent %s effort by model: write: %w", id, err)
-	}
-	// The UPDATE above matches nothing when the row vanished between the read
-	// and the write; committing would then report a successful save of nothing.
-	if n, raErr := res.RowsAffected(); raErr == nil && n == 0 {
-		return fmt.Errorf("patch agent %s effort by model: %w", id, sql.ErrNoRows)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("patch agent %s effort by model: commit: %w", id, err)
-	}
-	return nil
-}
-
-// readEffortByModel loads one agent's per-model effort map for a read-modify-
-// write inside an open transaction.
-//
-// A missing agent row is returned as sql.ErrNoRows ON PURPOSE: the caller would
-// otherwise commit a successful save of nothing, telling the user their pick was
-// remembered when it was not (they would only find out after a restart).
-func readEffortByModel(tx *sql.Tx, id string) (map[string]string, error) {
-	var raw string
-	if err := tx.QueryRowContext(context.Background(),
-		"SELECT COALESCE(thinking_effort_by_model, '{}') FROM agents WHERE id = ?", id).Scan(&raw); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("patch agent %s effort by model: %w", id, sql.ErrNoRows)
-		}
-		return nil, fmt.Errorf("patch agent %s effort by model: read: %w", id, err)
-	}
-	byModel := map[string]string{}
-	if raw == "" || raw == jsonNull || raw == "{}" {
-		return byModel, nil
-	}
-	if err := json.Unmarshal([]byte(raw), &byModel); err != nil {
-		// A corrupt value must not permanently block the feature: the map only
-		// ever holds user picks, so rebuilding it loses at most those picks,
-		// while refusing to write would make the control dead.
-		slog.Warn("agent effort by model: stored value unreadable, rebuilding", "agent", id, "err", err)
-		byModel = map[string]string{}
-	}
-	return byModel, nil
 }
 
 // NextSortOrder exposes the append position to callers outside this package
@@ -1247,31 +1154,22 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		// The skill whitelist IS copied: it describes which skills this
 		// backend+agent may use, and a duplicate is meant to behave like the
 		// original (same reasoning as the per-model effort picks below).
-		SkillAllow: append([]string(nil), source.SkillAllow...),
-		// The MCP policy and tool grant describe the same backend+persona, so
-		// the copy keeps them. SourceApp/SourceKey are deliberately NOT copied:
-		// a duplicate is an ordinary agent the user owns outright.
+		SkillAllow:    append([]string(nil), source.SkillAllow...),
+		SkillUnpicked: append([]string(nil), source.SkillUnpicked...),
+		// The MCP checklist and tool grant describe the same backend+persona,
+		// so the copy keeps them. SourceApp/SourceKey are deliberately NOT
+		// copied: a duplicate is an ordinary agent the user owns outright.
 		MCPServers:         source.MCPServers,
 		ToolPolicy:         source.ToolPolicy,
 		SkipProjectContext: source.SkipProjectContext,
 	}
 	copy(clone.ThinkingEffortLevels, source.ThinkingEffortLevels)
-	// Per-model effort picks ARE copied: they describe this backend+model pair
-	// (the models are the same for the clone), so dropping them would make the
-	// copy start from the agent's own per-model defaults — the exact behavior
-	// issue #552 removes. Unlike Disabled, this is not a usability flag.
-	if len(source.ThinkingEffortByModel) > 0 {
-		clone.ThinkingEffortByModel = make(map[string]string, len(source.ThinkingEffortByModel))
-		for m, lvl := range source.ThinkingEffortByModel {
-			clone.ThinkingEffortByModel[m] = lvl
-		}
-	}
-	// Per-model generic config-option picks (issue #746) ARE copied for the same
-	// reason as the effort picks above: the clone runs the same backend and
-	// models, and the options are advertised by the BACKEND, so the choices
-	// describe the same thing. Dropping them made a duplicated agent start on
-	// the agent's own defaults (e.g. CodeBuddy's sandbox ON) even though the
-	// user had configured the original — the "高级" tab looked reset.
+	// Per-model generic config-option defaults (issue #746) ARE copied: the
+	// clone runs the same backend and models, and the options are advertised by
+	// the BACKEND, so the choices describe the same thing. Dropping them made a
+	// duplicated agent start on the agent's own defaults (e.g. CodeBuddy's
+	// sandbox ON) even though the user had configured the original — the "高级"
+	// tab looked reset.
 	if len(source.PreferredConfigOptions) > 0 {
 		clone.PreferredConfigOptions = make(map[string]map[string]string, len(source.PreferredConfigOptions))
 		for modelID, picks := range source.PreferredConfigOptions {

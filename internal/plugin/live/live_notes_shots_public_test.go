@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/service"
+	"clawbench/internal/sharecore"
+	"clawbench/internal/store"
 )
 
 // realPNG encodes a decodable image: the upload path only sniffs magic bytes,
@@ -296,4 +298,140 @@ func TestServeLiveNoteShotImage_RejectsWithoutProjectScope(t *testing.T) {
 	ServeLiveNoteShotImage(rec, req)
 
 	assert.NotEqual(t, http.StatusOK, rec.Code, "a request with no project scope must not read a frame")
+}
+
+// 归档记录的公开端点：先看「是否公开」的开关，再看访问密码。
+// 会议房间关了之后（归档状态）不公开就 404，公开了没解锁就 401，解锁才给内容。
+func TestServeShareLiveNoteShotImage_ArchivedRecordGate(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+	token := createShotMeeting(t, project)
+	shot := uploadShot(t, project, token, realPNG(t, 4, 3))
+	// 会议结束：房间销毁，只剩归档记录。
+	LiveRegistry.Delete(token)
+	require.Nil(t, LiveRegistry.Get(token))
+
+	shotURL := "/api/share/" + token + "/notes/shot?id=" + strconv.FormatInt(shot.ID, 10)
+
+	// 没公开 → 404（不泄露「这个记录存在」）。
+	rec := httptest.NewRecorder()
+	ServeShareLiveNoteShotImage(rec, httptest.NewRequest(http.MethodGet, shotURL, http.NoBody), token)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	// 公开但设了密码：没解锁 → 401。
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, service.SetMeetingShareEnabled(projectID, token, true))
+	hash, err := sharecore.HashPassword("meet-pass")
+	require.NoError(t, err)
+	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	ServeShareLiveNoteShotImage(rec, httptest.NewRequest(http.MethodGet, shotURL, http.NoBody), token)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// 带上解锁 cookie → 200 出图。
+	req := httptest.NewRequest(http.MethodGet, shotURL, http.NoBody)
+	req.AddCookie(&http.Cookie{
+		Name:  sharecore.UnlockCookieName,
+		Value: sharecore.UnlockCookieValue(token, hash),
+	})
+	rec = httptest.NewRecorder()
+	ServeShareLiveNoteShotImage(rec, req, token)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "image/jpeg", rec.Header().Get("Content-Type"))
+
+	// 非法 token → 404（连库都不查）。
+	rec = httptest.NewRecorder()
+	ServeShareLiveNoteShotImage(rec, httptest.NewRequest(http.MethodGet, shotURL, http.NoBody), "bad token!")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// 归档会议的 notes 端点同样过「公开 → 密码」两道门。
+func TestServeShareLiveNotes_ArchivedRecordGate(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+	token := createShotMeeting(t, project)
+	LiveRegistry.Delete(token)
+
+	notesURL := "/api/share/" + token + "/notes?since=0"
+
+	rec := httptest.NewRecorder()
+	ServeShareLiveNotes(rec, httptest.NewRequest(http.MethodGet, notesURL, http.NoBody), token)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "没公开的归档记录不能被读")
+
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, service.SetMeetingShareEnabled(projectID, token, true))
+	hash, err := sharecore.HashPassword("meet-pass")
+	require.NoError(t, err)
+	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	ServeShareLiveNotes(rec, httptest.NewRequest(http.MethodGet, notesURL, http.NoBody), token)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "设了密码就必须先解锁")
+
+	req := httptest.NewRequest(http.MethodGet, notesURL, http.NoBody)
+	req.AddCookie(&http.Cookie{
+		Name:  sharecore.UnlockCookieName,
+		Value: sharecore.UnlockCookieValue(token, hash),
+	})
+	rec = httptest.NewRecorder()
+	ServeShareLiveNotes(rec, req, token)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// 发布者不在的「孤儿房间」：观众不能挂上去（没人在发布，挂上去只会等到黑屏）。
+// 这个守卫在密码检查之前，所以即使没设密码也必须 404。
+func TestServeLiveShareSignal_OrphanRoomIsNotFound(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+
+	room, err := LiveRegistry.Create(projPath(project), "孤儿房间")
+	require.NoError(t, err)
+	// 故意不挂发布者。
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/live-share/signal?token="+room.Token()+"&name=观众", http.NoBody)
+	LiveShareSignalWS(rec, req)
+
+	assert.Equal(t, http.StatusNotFound, rec.Code, "没有发布者的房间不该让观众接入")
+}
+
+// 观众接入（/api/live-share/signal）也要过访问密码：设了密码没解锁就是 401。
+// 发布者在线（房间是活的）也要拦——密码是给观众的，不是给发布者的。
+func TestLiveShareSignal_ViewerBlockedByPassword(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+	room, err := LiveRegistry.Create(projPath(project), "有密码的会议")
+	require.NoError(t, err)
+	token := room.Token()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, service.StartLiveNote(token, projectID, "有密码的会议", 1_700_000_000_000))
+	// 发布者在线，房间是活的（否则会先在 404 那一步返回）。
+	room.SetPublisher(&recordingSink{})
+
+	hash, err := sharecore.HashPassword("meet-pass")
+	require.NoError(t, err)
+	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	require.NoError(t, err)
+
+	// 没带解锁 cookie：观众被拦在 401。
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/share/"+token+"/signal?name=观众", http.NoBody)
+	LiveShareSignalWS(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "设了密码就必须先解锁才能接入")
 }

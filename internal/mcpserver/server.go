@@ -9,7 +9,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	userguide "clawbench/docs/user-guide"
 	"clawbench/internal/version"
 )
 
@@ -26,15 +25,6 @@ func Run(ctx context.Context, dataDir string) error {
 		return fmt.Errorf("启动 MCP 服务端失败：%w", err)
 	}
 
-	// 手册目录：主进程启动时已提取到 {dataDir}/user-guide/<version>/，
-	// 子进程只定位、不提取（Extract 会删目录重写，与主进程同时跑会互删）。
-	// 定位失败不致命：只有 read_user_guide 会因此报「未提取」，其余工具照常。
-	if dir, locErr := userguide.Locate(dataDir, version.Get()); locErr != nil {
-		slog.Warn("mcp-server: 用户手册不可用", "err", locErr)
-	} else {
-		userguide.SetDir(dir)
-	}
-
 	// 工具级开关：只注册启用的工具，没启用的对模型完全不存在。
 	// 文件不存在时按默认值（全部启用）创建；读失败直接报错，
 	// 不悄悄退回默认值。
@@ -45,10 +35,10 @@ func Run(ctx context.Context, dataDir string) error {
 
 	gw := NewGateway(tf.BaseURL, dataDir)
 
-	srv := mcp.NewServer(&mcp.Implementation{
+	srv := newServer(&mcp.Implementation{
 		Name:    "clawbench",
 		Version: version.Get(),
-	}, nil)
+	})
 	registerAll(srv, gw, enabled)
 
 	slog.Info("mcp-server: 已启动", "base_url", tf.BaseURL, "project", gw.Project(), "tools", len(enabled))

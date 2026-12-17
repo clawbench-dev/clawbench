@@ -1504,6 +1504,38 @@ export function usePortForward() {
   }
 
   /**
+   * Make sure a mapping the SERVER created has a local listener on this device.
+   *
+   * 服务端能自己登记一条端口映射（`browser_navigate` 打开服务端本机地址时
+   * 会这么做），但客户端本地那个监听端口只能由前端调原生桥来建——注册表里
+   * 有记录不等于这台机器上有人在听。没有这一步，地址被改写成
+   * `localhost:<端口>` 之后浏览器打开就是「拒绝连接」，跟没改写一样。
+   *
+   * 只建「当前没在听」的：先问原生桥这个端口通不通（一次桥调用，比盲建便宜，
+   * 也避免把用户手工建的监听覆盖掉）。`syncToNative()` 是同一件事的整表版本
+   * （启动、回前台时跑），这里只针对一条，因为它是在一条 AI 命令的执行路径
+   * 上——不能把整张端口表重新绑一遍。
+   *
+   * 不抛错：建不起来时浏览器那边会自己报「拒绝连接」，那是更准确的失败原因。
+   */
+  async function ensureLocalListener(localPort: number): Promise<boolean> {
+    if (!isAppMode.value) return false
+    const native = getNative()
+    if (!native) return false
+    if (typeof native.testPortReachable === 'function') {
+      try {
+        if ((await native.testPortReachable(localPort)) === true) return true
+      } catch {
+        // 探测失败就继续往下建：建不起来时浏览器会报出真实原因。
+      }
+    }
+    const mapping = ports.value.find(p => p.localPort === localPort && !isReversePort(p))
+    if (!mapping) return false
+    const bound = await addNativeForward(mapping.localPort, mapping.port, mapping.host || '', mapping.direction)
+    return bound !== null
+  }
+
+  /**
    * Ensure a port is registered for forwarding, registering it if needed.
    * Returns the localPort that was assigned (may differ from target port).
    * Idempotent: if already registered with the same (port, host), returns existing localPort.
@@ -1568,5 +1600,6 @@ export function usePortForward() {
     openInExternalBrowser,
     reconnectPort,
     ensurePortRegistered,
+    ensureLocalListener,
   }
 }

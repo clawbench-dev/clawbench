@@ -46,37 +46,29 @@ type AgentModelSources struct {
 }
 
 type Agent struct {
-	ID                      string       `json:"id"`
-	Name                    string       `json:"name"`
-	Specialty               string       `json:"specialty"`
-	Backend                 string       `json:"backend"`
-	Models                  []AgentModel `json:"models"`
-	ThinkingEffort          string       `json:"thinkingEffort"`          // agent's default thinking effort; not modified by user preference
-	ThinkingEffortLevels    []string     `json:"thinkingEffortLevels"`    // valid levels for this backend, e.g. ["low","medium","high","xhigh"]
-	PreferredMode           string       `json:"preferredMode"`           // user's preferred ACP mode; empty = use agent's default
-	PreferredModel          string       `json:"preferredModel"`          // user's preferred model; empty = use BaseModelID()
-	PreferredThinkingEffort string       `json:"preferredThinkingEffort"` // user's preferred thinking effort; empty = use ThinkingEffort
-	// ThinkingEffortByModel remembers the effort the USER picked per model
-	// (key = the model id the agent was running at the time). Issue #552: ACP
-	// agents report their own default effort per model, and OpenCode reports
-	// "low" for most of them. Without this map every new session and every
-	// model switch silently landed on that agent default, and a user who had
-	// explicitly chosen "max" for a model had to re-pick it every time.
-	//
-	// Kept separate from PreferredThinkingEffort (the model-independent
-	// default configured in Settings) so the two can coexist: the per-model
-	// pick wins, the global default is the fallback.
-	ThinkingEffortByModel map[string]string `json:"thinkingEffortByModel,omitempty"`
-	// PreferredConfigOptions remembers, per model, the values the USER picked
-	// among the agent's own generic config options (issue #746). Key = model id,
-	// inner key = the wire config id the agent advertised (e.g. "fast-mode"),
-	// value = the wire value ("on", "true", …).
+	ID                   string       `json:"id"`
+	Name                 string       `json:"name"`
+	Specialty            string       `json:"specialty"`
+	Backend              string       `json:"backend"`
+	Models               []AgentModel `json:"models"`
+	ThinkingEffort       string       `json:"thinkingEffort"`       // agent's default thinking effort; not modified by user preference
+	ThinkingEffortLevels []string     `json:"thinkingEffortLevels"` // valid levels for this backend, e.g. ["low","medium","high","xhigh"]
+	PreferredMode        string       `json:"preferredMode"`        // user's preferred ACP mode; empty = use agent's default
+	PreferredModel       string       `json:"preferredModel"`       // user's preferred model; empty = use BaseModelID()
+	// PreferredThinkingEffort is the user's DEFAULT thinking effort, configured
+	// in Settings or by the drawer's star button. It applies to every session
+	// that has no pick of its own — nothing in a chat session ever writes it.
+	PreferredThinkingEffort string `json:"preferredThinkingEffort"` // user's preferred thinking effort; empty = use ThinkingEffort
+	// PreferredConfigOptions holds the values the user configured as the
+	// agent's DEFAULT for its own generic config options (issue #746). Key =
+	// model id, inner key = the wire config id the agent advertised (e.g.
+	// "fast-mode"), value = the wire value ("on", "true", …).
 	//
 	// Keyed by model because the option LIST is model-scoped: codex only
-	// advertises "Fast mode" for models with a fast tier, so a pick made under
-	// one model must not leak to another. Written both by the settings default
-	// and by every session-level pick (the last pick is the default for the next
-	// session on that model), which mirrors ThinkingEffortByModel.
+	// advertises "Fast mode" for models with a fast tier. Written ONLY by the
+	// settings page (the agent's default model). A pick made in a chat session
+	// stays in that session's context_state and never lands here — otherwise
+	// every other conversation on the same model would inherit it.
 	PreferredConfigOptions map[string]map[string]string `json:"preferredConfigOptions,omitempty"`
 	// RuntimeSystemPrompt is the fully composed prompt (shared prefix + the
 	// user's own text). It is a RUNTIME-ONLY value: composed on every load by
@@ -345,31 +337,37 @@ type Agent struct {
 	// load time so the client never has to reconstruct a path it does not own.
 	ProviderConfigPath string `json:"providerConfigPath,omitempty"`
 
-	// MCPServers is this agent's MCP enablement policy — which of the global
-	// servers (config.yaml `mcp.servers`) it may use.
+	// MCPServers is this agent's MCP checklist — which servers it gets.
 	//
-	// Only the POLICY lives here, never the definitions: a definition carries
+	// Only the CHECKLIST lives here, never the definitions: a definition carries
 	// API keys, and storing a copy per agent would scatter them and require the
 	// user to edit N records to rotate one key.
 	//
-	// Zero value means MCPPolicyAll (see MCPServerPolicy.Normalized): an empty
-	// global list makes that a no-op, so the default is safe and adding a
-	// server does not require ticking every agent.
+	// Zero value = nothing explicitly picked or unpicked, which by the default
+	// table means every server is on (see ServerPicked): adding a server does
+	// not require ticking every agent.
 	MCPServers MCPServerPolicy `json:"mcpServers"`
 
-	// SkillAllow is this agent's whitelist of skill names it may have injected
-	// into its system prompt automatically.
+	// SkillAllow is the set of skills this agent explicitly TICKED (canonical
+	// names). It is the "勾上" half of the per-agent skill checklist; the other
+	// half is SkillUnpicked.
 	//
-	// Only names the user explicitly ticked are here; the zero value (nil) means
-	// NO cross-agent skill is injected, which is the safe default: a skill's
-	// description is copied verbatim into the prompt on every turn. The agent's
-	// own native skills are never injected and never need an entry — see
-	// internal/skill.InjectedForProject.
+	// 勾没勾的判定（见 skill 包的 picked）：在 SkillAllow 里 → 勾；在
+	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（ClawBench 自带、应用自带、
+	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何智能体
+	// 记录就自动勾上，扫描发现的那一类要手动勾。
+	//
+	// The agent's own native skills are never injected and never need an entry —
+	// see internal/skill.InjectedForProject.
 	//
 	// Stored as canonical names (model.CanonicalSkillName). An entry whose skill
 	// disappears is harmless and is kept, so a skill that comes back (a repo
 	// re-cloned, a directory restored) resumes without being re-ticked.
 	SkillAllow []string `json:"skillAllow"`
+
+	// SkillUnpicked is the set of skills this agent explicitly UNTICKED. See
+	// SkillAllow for the decision rule.
+	SkillUnpicked []string `json:"skillUnpicked,omitempty"`
 
 	// ToolPolicy is the tool grant for backends whose tools ClawBench itself
 	// implements (the built-in agent). It is ignored by every external backend:
@@ -411,14 +409,29 @@ type Agent struct {
 	ToolPolicyCustom bool `json:"-"`
 }
 
-// SkillAllowSet returns the canonical names in this agent's skill whitelist as
-// a set, for the injection filter. Nil means nothing is allowed.
+// SkillAllowSet returns the canonical names this agent explicitly ticked, as a
+// set for the injection filter. Nil means nothing was ticked.
 func (a *Agent) SkillAllowSet() map[string]bool {
-	if a == nil || len(a.SkillAllow) == 0 {
+	if a == nil {
 		return nil
 	}
-	out := make(map[string]bool, len(a.SkillAllow))
-	for _, name := range a.SkillAllow {
+	return canonicalSkillSet(a.SkillAllow)
+}
+
+// SkillUnpickedSet returns the canonical names this agent explicitly unticked.
+func (a *Agent) SkillUnpickedSet() map[string]bool {
+	if a == nil {
+		return nil
+	}
+	return canonicalSkillSet(a.SkillUnpicked)
+}
+
+func canonicalSkillSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
 		if key := CanonicalSkillName(name); key != "" {
 			out[key] = true
 		}
@@ -588,52 +601,12 @@ func (a *Agent) EffectiveThinkingEffort() string {
 	return a.ThinkingEffort
 }
 
-// ThinkingEffortForModel returns the effort to start a turn with for modelID.
+// ConfigOptionsForModel returns the agent-level DEFAULT values for its own
+// generic config options, keyed by model, or nil when none were configured.
 //
-// Priority (issue #552):
-//  1. the user's own pick for THIS model (ThinkingEffortByModel),
-//  2. the model-independent default configured in Settings
-//     (EffectiveThinkingEffort: PreferredThinkingEffort > ThinkingEffort).
-//
-// An empty modelID (no explicit choice yet — the agent picks at session/new)
-// skips the per-model lookup: the key would be "" and would match nothing
-// meaningful.
-func (a *Agent) ThinkingEffortForModel(modelID string) string {
-	if modelID != "" && a.ThinkingEffortByModel != nil {
-		if v := a.ThinkingEffortByModel[modelID]; v != "" {
-			return v
-		}
-	}
-	return a.EffectiveThinkingEffort()
-}
-
-// SetThinkingEffortForModel records a user's explicit effort pick for a model.
-// An empty level REMOVES the entry (the user cleared their choice, so the
-// global default should apply again) rather than storing a blank override.
-//
-// Copy-on-write: the map is REPLACED, never mutated in place. UpdateAgent
-// publishes a shallow copy of the Agent, so mutating the shared map header
-// would race every reader that holds the previous *Agent (they read without
-// holding agentsMu — that is their documented contract). A replaced map leaves
-// old readers with a frozen snapshot.
-func (a *Agent) SetThinkingEffortForModel(modelID, level string) {
-	if modelID == "" {
-		return
-	}
-	next := make(map[string]string, len(a.ThinkingEffortByModel)+1)
-	for k, v := range a.ThinkingEffortByModel {
-		next[k] = v
-	}
-	if level == "" {
-		delete(next, modelID)
-	} else {
-		next[modelID] = level
-	}
-	a.ThinkingEffortByModel = next
-}
-
-// ConfigOptionsForModel returns the user's remembered picks among the agent's
-// generic config options for modelID, or nil when nothing was ever picked.
+// Only the settings page writes these (it edits the agent's default model). A
+// pick made inside a chat session lives in that session's context_state and
+// never becomes another conversation's default.
 //
 // An empty modelID is a legitimate key: some ACP agents advertise config
 // options without any model option at all (OpenClaw), so their picks are
@@ -653,11 +626,10 @@ func (a *Agent) ConfigOptionsForModel(modelID string) map[string]string {
 	return out
 }
 
-// SetConfigOptionsForModel records the user's picks for one model.
+// SetConfigOptionsForModel records the agent-level DEFAULT picks for one model.
 //
-// Copy-on-write like SetThinkingEffortForModel: readers hold a *Agent without
-// the agents lock, so mutating a shared map in place would race them. An empty
-// map removes the entry entirely.
+// Copy-on-write: readers hold a *Agent without the agents lock, so mutating a
+// shared map in place would race them. An empty map removes the entry entirely.
 func (a *Agent) SetConfigOptionsForModel(modelID string, picks map[string]string) {
 	if a == nil {
 		return

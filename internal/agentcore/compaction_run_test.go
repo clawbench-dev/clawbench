@@ -89,6 +89,14 @@ func (c *summaryClient) summaryCount() int {
 	return len(c.summaryInputs)
 }
 
+// roundCount reports how many ordinary model rounds were requested (summary
+// calls excluded), so a test can pin the retry bound.
+func (c *summaryClient) roundCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.roundRequests)
+}
+
 // withSummary wires a client's own summary path as the run's summarizer.
 //
 // Without it the engine falls back to DigestSummary (a deterministic digest

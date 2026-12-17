@@ -574,22 +574,61 @@ func TestForward_GivesUpOnAConsumerThatStopsReading(t *testing.T) {
 
 // TestCompactionNotice pins the two message shapes: with a window it names the
 // scale, without one it must not print a meaningless percentage.
+//
+// It also pins the localization: the notice is persisted into the transcript,
+// so a hardcoded English line showed up verbatim in a Chinese UI (that was a
+// reported bug — this was the one notice in the file that skipped t.localize).
 func TestCompactionNotice(t *testing.T) {
-	withWindow := compactionNotice(12, 40_000, 100_000)
+	en := &translator{locale: "en"}
+	withWindow := en.compactionNotice(12, 40_000, 100_000)
 	if !strings.Contains(withWindow, "12 messages folded") || !strings.Contains(withWindow, "40% full") {
 		t.Fatalf("got %q", withWindow)
 	}
-	withoutWindow := compactionNotice(12, 40_000, 0)
+	withoutWindow := en.compactionNotice(12, 40_000, 0)
 	if !strings.Contains(withoutWindow, "12 messages folded") {
 		t.Fatalf("got %q", withoutWindow)
 	}
 	if strings.Contains(withoutWindow, "%") {
 		t.Fatalf("an unknown window must not produce a percentage, got %q", withoutWindow)
 	}
+
+	// The Chinese locale must render Chinese, not the English sentence.
+	zh := &translator{locale: "zh"}
+	zhNotice := zh.compactionNotice(12, 40_000, 100_000)
+	if zhNotice == withWindow {
+		t.Fatalf("the notice must be localized, got the English text in a zh UI: %q", zhNotice)
+	}
+	if !strings.Contains(zhNotice, "12") || !strings.Contains(zhNotice, "40") {
+		t.Fatalf("the numbers must survive localization, got %q", zhNotice)
+	}
+	zhNoWindow := zh.compactionNotice(12, 40_000, 0)
+	if strings.Contains(zhNoWindow, "%") {
+		t.Fatalf("an unknown window must not produce a percentage, got %q", zhNoWindow)
+	}
+
+	// dropped == 0 is the "nothing to fold" case: a /compact whose conversation
+	// already fits the keep budget. It still needs a line, or the turn ends with
+	// an empty bubble (the reported defect: "压缩完毕以后，输出数据没输出").
+	zhNothing := zh.compactionNotice(0, 146_448, 1_000_000)
+	if strings.TrimSpace(zhNothing) == "" {
+		t.Fatal("a /compact with nothing to fold must still produce a notice")
+	}
+	if strings.Contains(zhNothing, "0 条") || strings.Contains(zhNothing, "折叠了 0") {
+		t.Fatalf("the notice must not say zero messages were folded, got %q", zhNothing)
+	}
+	if en.compactionNotice(0, 146_448, 1_000_000) == zhNothing {
+		t.Fatalf("the nothing-to-fold notice must be localized too, got %q", zhNothing)
+	}
 }
 
 // TestTranslate_CompactedCarriesTheBoundary pins that both boundaries travel:
 // the executor records exactly which stored turns the summary stands for.
+//
+// It also pins the NOTICE's channel: it rides as content (the assistant
+// bubble's text), not as a timeline system row. A /compact turn runs no model
+// round, so a system-row notice left the bubble empty — the executor stamped
+// "AI returned no content" on it and auto-continue resumed the agent, which
+// then read the literal "/compact" as its task and started working.
 func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	tr := &translator{locale: "en"}
 	got := tr.translate(agentcore.Event{
@@ -601,8 +640,8 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 		SummaryTokens:             1000,
 		WindowTokens:              4000,
 	})
-	if len(got) != 1 || got[0].Type != "compacted" {
-		t.Fatalf("expected one compacted event, got %+v", got)
+	if len(got) != 2 || got[0].Type != "compacted" || got[1].Type != "content" {
+		t.Fatalf("expected the compacted signal then the notice as content, got %+v", got)
 	}
 	if got[0].Summary != "the dense summary" {
 		t.Fatalf("the summary must travel, got %q", got[0].Summary)
@@ -610,17 +649,47 @@ func TestTranslate_CompactedCarriesTheBoundary(t *testing.T) {
 	if got[0].CompactedThroughHistory != 4 || got[0].CompactedThroughMessageID != 987 {
 		t.Fatalf("both boundaries must travel, got %+v", got[0])
 	}
-	if got[0].SystemMessage == nil || !strings.Contains(got[0].SystemMessage.Content, "4 messages folded") {
-		t.Fatalf("the notice must state the scale, got %+v", got[0].SystemMessage)
+	if got[0].SystemMessage != nil {
+		t.Fatalf("the notice must NOT be a system row: that leaves the bubble empty, got %+v", got[0].SystemMessage)
 	}
-	if strings.Contains(got[0].SystemMessage.Content, "the dense summary") {
+	if !strings.Contains(got[1].Content, "4 messages folded") {
+		t.Fatalf("the notice must state the scale, got %q", got[1].Content)
+	}
+	if strings.Contains(got[1].Content, "the dense summary") {
 		t.Fatal("the summary itself must not be shown as the notice")
 	}
 }
 
-// TestTranslate_UsageIsNotForwarded pins the deliberate omission: a per-round
+// TestTranslate_NothingToCompactStillEmitsContent pins the other shape of the
+// same event: Dropped == 0 (the conversation already fit the keep budget).
+//
+// No summary is produced then, so the event carries neither Summary nor a
+// boundary — but the notice must still be emitted, or the /compact turn ends
+// with an empty bubble (the reported defect).
+func TestTranslate_NothingToCompactStillEmitsContent(t *testing.T) {
+	tr := &translator{locale: "zh"}
+	got := tr.translate(agentcore.Event{
+		Kind:          agentcore.EventCompacted,
+		Dropped:       0,
+		SummaryTokens: 146_448,
+		WindowTokens:  1_000_000,
+	})
+	if len(got) != 2 || got[0].Type != "compacted" || got[1].Type != "content" {
+		t.Fatalf("expected the compacted signal then the notice as content, got %+v", got)
+	}
+	if strings.TrimSpace(got[1].Content) == "" {
+		t.Fatal("a /compact with nothing to fold must still produce content")
+	}
+	if got[1].SystemMessage != nil {
+		t.Fatalf("the notice must NOT be a system row, got %+v", got[1].SystemMessage)
+	}
+}
+
+// TestTranslate_UsageIsNotForwarded pins the no-window case: a per-round
 // metadata frame REPLACES the previous one in the executor, which understated
-// usage on every multi-round turn.
+// usage on every multi-round turn — so the token totals stay on the terminal
+// frame only. An event carrying no window has nothing to report, so no frame at
+// all is emitted (a 0/0 frame would render as an empty bar).
 func TestTranslate_UsageIsNotForwarded(t *testing.T) {
 	tr := &translator{}
 	if got := tr.translate(agentcore.Event{Kind: agentcore.EventUsage}); len(got) != 0 {

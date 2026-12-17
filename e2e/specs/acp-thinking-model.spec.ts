@@ -91,11 +91,13 @@ test.describe.serial('ACP Thinking Effort & Model List', () => {
     // Open the thinking tab
     await chat.openThinkingTab()
 
-    // For a new session, thinking effort comes from the agent's
-    // preferred_thinking_effort (saved via PATCH /api/agents when user selects).
-    // The "Low" selection from the previous session should be the agent default now.
+    // For a new session, thinking effort comes from the agent's configured
+    // default (Settings / the drawer's star button) — NOT from the previous
+    // session's pick. A pick made in one conversation stays in that conversation,
+    // so this brand-new session does not inherit "Low".
     const lowItem = chat.sessionSettingDrawer.locator('.thinking-item').filter({ hasText: /low/i })
     await expect(lowItem).toBeVisible()
+    await expect(lowItem).not.toHaveClass(/current/, { timeout: 5000 })
 
     // Verify the thinking effort is reflected in the chat API response
     const chatData = await page.evaluate(async () => {

@@ -158,6 +158,34 @@ type Spec struct {
 	// unknown, which disables compaction entirely (guessing a small window
 	// would compact conversations that fit).
 	ContextWindow int
+	// PriorContextTokens is the context size the PREVIOUS turn ended with, as
+	// the provider measured it. Zero means "no prior measurement".
+	//
+	// It exists because the engine has no measurement of its own until its
+	// first round returns: at the start of a turn the conversation is rebuilt
+	// from stored history, and the only local number is the character-based
+	// estimate, which under-counts a tool-heavy transcript by more than half
+	// (measured: 452k estimated for a 1,049,910-token prompt). Without this the
+	// turn-start compaction gate reads 45% and lets the very first request
+	// overflow. The stored size is a FLOOR for that gate only; the first round
+	// replaces it with a fresh measurement.
+	PriorContextTokens int
+	// ForceCompact asks the run to compact the conversation BEFORE its first
+	// model call, whatever the size gate says.
+	//
+	// It exists for the user-issued "/compact" command. The gate above is a
+	// THRESHOLD (75% of the window), and a session can sit under it forever
+	// while still being too big for the endpoint — measured: a tool-heavy
+	// session estimated at 662,619 against a 1,000,000 window, where the
+	// provider was already rejecting the prompt at 1,049,382 tokens. There was
+	// no way for the user to say "compact anyway": the command only existed for
+	// ACP agents, and for the built-in one the text reached the model as prose.
+	//
+	// With this set, the turn performs one compaction pass (or more, while the
+	// conversation still shrinks) and then answers the user's prompt as usual.
+	// The gate is bypassed, not weakened: a session that really fits is still
+	// left alone by every other turn.
+	ForceCompact bool
 	// PriorSummary is a summary from an earlier compaction, carried in from the
 	// stored session so it survives a turn boundary. When non-empty it replaces
 	// the oldest history rather than being appended to it.
@@ -196,6 +224,16 @@ const (
 	// EventToolEnd reports a finished tool call.
 	EventToolEnd EventKind = "tool_end"
 	// EventUsage reports token accounting for one model round.
+	//
+	// ContextTokens and WindowTokens ride along so the caller can persist how
+	// full the context is AFTER EACH ROUND rather than only when the turn ends.
+	// That matters because a turn can end abnormally (the provider rejects an
+	// over-long prompt, the server restarts) and the terminal event is then the
+	// only place the number would ever have been written — leaving the next
+	// turn with no measurement at all and a compaction gate that reads the
+	// character estimate. Measured on a real session: a turn ran 4.4 hours and
+	// was interrupted by a restart, so its usage rows were all zero and the next
+	// turn's gate saw 52% for a 1,049,015-token prompt.
 	EventUsage EventKind = "usage"
 	// EventCompacted reports that the conversation was rewritten into a summary.
 	// It is user-visible: silently forgetting earlier turns reads as the agent
@@ -296,11 +334,14 @@ type Event struct {
 	// the context is. WindowTokens is also set on EventDone (see ContextTokens).
 	SummaryTokens int
 	WindowTokens  int
-	// ContextTokens is set on EventDone: the estimated size of the conversation
-	// that will be replayed on the next turn (system prompt + summary + history
-	// + this turn). It is the same estimate compaction uses, so the usage panel
-	// and the compaction threshold agree on what "used" means. Zero when the
-	// window is unknown — without a window there is no percentage to show.
+	// ContextTokens is set on EventDone: the size of the conversation that will
+	// be replayed on the next turn (system prompt + summary + history + this
+	// turn), as the provider measured it — its own count for the last request,
+	// plus a local estimate of only what was appended since (see
+	// runner.contextTokens). It is the same number the compaction threshold
+	// reads, so the usage panel and the threshold agree on what "used" means.
+	// Zero when the window is unknown — without a window there is no
+	// percentage to show.
 	ContextTokens int
 
 	// StopReason is set on EventDone: why the run ended (see the Stop*
@@ -451,6 +492,32 @@ type runner struct {
 	// skill). One per run: a mark from another turn must not count.
 	skillReadMarks *tools.SkillReadMarks
 	usage          llm.Usage
+	// measured is the prompt size the provider reported for the last model
+	// round, and measuredAt is how many messages r.messages held when that
+	// round was sent. Together they are the anchor the context size is computed
+	// from: measured for everything the provider actually counted, plus a local
+	// estimate of only what has been appended since.
+	//
+	// This replaced an estimate of the WHOLE conversation, which was wrong by
+	// more than 2x on a tool-heavy session (JSON, paths, punctuation cost far
+	// more tokens per character than prose): the panel showed 45% of a
+	// 1,000,000-token window while the provider answered "prompt is too long:
+	// 1049910 tokens". Compaction gated on the same number, so it never fired.
+	measured   int
+	measuredAt int
+	// prior is the context size the PREVIOUS turn ended with (Spec.
+	// PriorContextTokens), scaled by any rewrite this run performed. It is a
+	// FLOOR for the turn-start gate only: see contextTokens.
+	prior int
+	// overflowRecoveryAttempted records that the provider already refused this
+	// run's prompt as too long and the conversation was folded once to recover.
+	// One attempt only: a second refusal means folding cannot help, and
+	// retrying would spend another summarizer call to fail the same way.
+	overflowRecoveryAttempted bool
+	// overflowFold marks the single compaction pass that runs while recovering
+	// from an overflow refusal: the window number is not trustworthy then, so
+	// the budget comes from the conversation itself (see compactionBudget).
+	overflowFold bool
 	// system is the prompt built for this run, kept so the terminal event can
 	// report how much of the window the conversation occupies. Compaction uses
 	// the same string, so the number the UI shows is the number that triggers
@@ -557,43 +624,29 @@ func (r *runner) run(ctx context.Context) {
 	}
 
 	r.buildTools()
-
-	// The conversation starts from the stored history plus this turn's prompt.
-	// The history is NOT copied on purpose: compaction identifies the replayed
-	// messages by their position at the front of the conversation (see
-	// historyBoundary). Every step below REPLACES r.messages instead of writing
-	// into it, so the caller's slice is never mutated; the defensive copy at the
-	// top of foldToolResults covers the one helper that does slice its input.
-	r.messages = r.spec.History
-	// A summary from an earlier compaction replaces the turns it stood for.
-	// It goes FIRST: everything after it is either recent (kept verbatim) or
-	// this turn.
-	if r.spec.PriorSummary != "" {
-		r.messages = append([]llm.Message{compaction.SummaryMessage(r.spec.PriorSummary)}, r.messages...)
-	}
-	promptMsg := llm.TextMessage(llm.RoleUser, r.spec.Prompt)
-	if len(r.spec.PromptParts) > 0 {
-		promptMsg.Parts = append(promptMsg.Parts, r.spec.PromptParts...)
-	}
-	r.messages = append(r.messages, promptMsg)
-
-	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes)
-	r.system = system
-
-	env := tools.Env{
-		Root:              r.spec.WorkDir,
-		AllowedPaths:      r.spec.AllowedPaths,
-		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
-		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
-		Ctx:               runCtx,
-		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
-		SessionID: r.spec.ClawbenchSessionID,
-		AgentID:   r.spec.AgentID,
-	}
+	system := r.prepareConversation()
+	env := r.toolEnv(runCtx)
 
 	// Compact once up front if the replayed history already overflows. Doing it
 	// here (rather than only inside the loop) means the FIRST model call of the
 	// turn is already sized correctly, instead of failing and being retried.
+	//
+	// A user-issued "/compact" (Spec.ForceCompact) takes the forced path
+	// instead: it runs even when the size gate would say "it fits", because the
+	// gate is a threshold and a session can sit below it while the endpoint is
+	// already refusing the prompt.
+	//
+	// The forced path ENDS the turn. The command is the whole request — the
+	// user asked for a compaction, not for work — and running a model round
+	// afterwards made the agent read the literal text "/compact" as its task
+	// and start doing things (observed: a user sent /compact and got 800 tool
+	// calls in reply). ACP agents behave the same way: their /compact is a
+	// command, not a prompt.
+	if r.spec.ForceCompact {
+		r.compactForced(runCtx, system)
+		r.finish(StopComplete, 0)
+		return
+	}
 	r.compactIfNeeded(runCtx, system)
 
 	for {
@@ -604,6 +657,15 @@ func (r *runner) run(ctx context.Context) {
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
+			// A refusal for an over-long prompt is recoverable: fold the
+			// conversation and try the same round again. Without this the turn
+			// dies on the spot — and auto-continue then re-sends the very same
+			// prompt, so the user sees the same error twice and nothing was
+			// gained (observed: a session whose every turn ended this way, with
+			// all five usage rows zero and no compaction ever attempted).
+			if r.recoverFromOverflow(runCtx, system, err) {
+				continue
+			}
 			r.endRoundWithError(runCtx, err)
 			return
 		}
@@ -657,6 +719,51 @@ func (r *runner) run(ctx context.Context) {
 	}
 }
 
+// prepareConversation seeds r.messages with the stored history, an earlier
+// compaction's summary (first), and this turn's prompt; returns the system
+// prompt for the round. Split out of run() so its branch count stays readable.
+func (r *runner) prepareConversation() string {
+	// The conversation starts from the stored history plus this turn's prompt.
+	// The history is NOT copied on purpose: compaction identifies the replayed
+	// messages by their position at the front of the conversation (see
+	// historyBoundary). Every step below REPLACES r.messages instead of writing
+	// into it, so the caller's slice is never mutated; the defensive copy at the
+	// top of foldToolResults covers the one helper that does slice its input.
+	r.messages = r.spec.History
+	// A summary from an earlier compaction replaces the turns it stood for.
+	// It goes FIRST: everything after it is either recent (kept verbatim) or
+	// this turn.
+	if r.spec.PriorSummary != "" {
+		r.messages = append([]llm.Message{compaction.SummaryMessage(r.spec.PriorSummary)}, r.messages...)
+	}
+	promptMsg := llm.TextMessage(llm.RoleUser, r.spec.Prompt)
+	if len(r.spec.PromptParts) > 0 {
+		promptMsg.Parts = append(promptMsg.Parts, r.spec.PromptParts...)
+	}
+	r.messages = append(r.messages, promptMsg)
+	// The size the previous turn was measured at, kept as a floor for the gate
+	// that runs before this turn's first request (see contextTokens).
+	r.prior = r.spec.PriorContextTokens
+
+	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes)
+	r.system = system
+	return system
+}
+
+// toolEnv is the tool-execution environment for one run.
+func (r *runner) toolEnv(ctx context.Context) tools.Env {
+	return tools.Env{
+		Root:              r.spec.WorkDir,
+		AllowedPaths:      r.spec.AllowedPaths,
+		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
+		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
+		Ctx:               ctx,
+		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
+		SessionID: r.spec.ClawbenchSessionID,
+		AgentID:   r.spec.AgentID,
+	}
+}
+
 // endRoundWithError ends the turn after a failed model round: a cancelled
 // context is reported as a cancellation, anything else as a failure.
 func (r *runner) endRoundWithError(ctx context.Context, err error) {
@@ -665,6 +772,52 @@ func (r *runner) endRoundWithError(ctx context.Context, err error) {
 		return
 	}
 	r.fail(err)
+}
+
+// recoverFromOverflow tries to rescue a round the provider refused for being
+// too long. It reports whether the loop should run another round.
+//
+// It fires at most once per run. The reasoning is pi's, which shipped this
+// first: one retry is enough to tell "the conversation was too big and folding
+// it helped" from "folding cannot help" (a single enormous message, or a model
+// whose real window is smaller than the catalog claims), and a second attempt
+// would just spend another summarizer call to fail the same way.
+//
+// It does not need a known window: the provider's refusal IS the measurement.
+// That is the point — on a session where the local estimate reads 52% for a
+// prompt the provider counts at 1,049,015 tokens, the size gate never fires,
+// so this is the only path that can still recover.
+func (r *runner) recoverFromOverflow(ctx context.Context, system string, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if r.overflowRecoveryAttempted {
+		slog.Warn("agentcore: prompt still too long after compacting once, giving up",
+			"err", err)
+		return false
+	}
+	if !llm.IsContextOverflow(err) {
+		return false
+	}
+	r.overflowRecoveryAttempted = true
+	slog.Warn("agentcore: prompt rejected as too long, compacting and retrying once",
+		"window", r.spec.ContextWindow,
+		"messages", len(r.messages),
+		"measured", r.measured,
+		"err", err)
+	// The window is NOT trustworthy on this path — the provider just refused a
+	// prompt our numbers said fits, so the "excess over the window" the normal
+	// budget computes is zero and compaction would fold nothing. Fold on a
+	// fixed share of the conversation instead (see compactionBudget).
+	r.overflowFold = true
+	folded := r.compactOnce(ctx, system)
+	r.overflowFold = false
+	if !folded {
+		slog.Warn("agentcore: nothing to fold after the overflow refusal",
+			"messages", len(r.messages))
+		return false
+	}
+	return true
 }
 
 // stopReason reports why the loop must stop before the next tool round, or ""
@@ -794,6 +947,107 @@ func (r *runner) continueTruncated(out roundOutput) bool {
 		"round", r.spec.Budget.Rounds(), "continuation", r.truncations)
 	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, truncationNudge))
 	return true
+}
+
+// recordMeasured stores the provider's own count for the request it just
+// answered, together with how many messages that request carried.
+//
+// The count is the WHOLE prompt as the provider measured it, which is the only
+// number that agrees with the window it enforces: system prompt, tool
+// declarations and every replayed message included.
+func (r *runner) recordMeasured(promptTokens int) {
+	if promptTokens <= 0 {
+		return
+	}
+	r.measured = promptTokens
+	r.measuredAt = len(r.messages)
+}
+
+// forgetMeasured drops the measurement anchor.
+//
+// Called whenever r.messages is REWRITTEN rather than appended to: the anchor
+// indexes into the old slice, so keeping it would make the delta cover a
+// different set of messages than the provider counted.
+func (r *runner) forgetMeasured() {
+	r.measured = 0
+	r.measuredAt = 0
+}
+
+// rebaseContext carries the context size across a REWRITE of r.messages.
+//
+// Both the provider's measurement and the inherited floor describe the
+// conversation as it was BEFORE the rewrite, and the anchor indexes into the
+// slice that was replaced. The local estimates of the two versions bracket the
+// same change, so their RATIO is the scale factor: a conversation that shrank
+// to a tenth of its estimated size is taken to have shrunk to a tenth of its
+// measured size too.
+//
+// Subtracting the estimated difference instead would mix the two scales — the
+// measurement is often twice the estimate, so removing "20k estimated" from a
+// "900k measured" conversation leaves a number that is still far over the
+// window and compaction would keep firing on a conversation that now fits.
+func (r *runner) rebaseContext(beforeEstimate, afterEstimate int) {
+	if beforeEstimate <= 0 || afterEstimate <= 0 {
+		r.forgetMeasured()
+		r.prior = 0
+		return
+	}
+	scale := float64(afterEstimate) / float64(beforeEstimate)
+	if r.measured > 0 {
+		r.measured = int(float64(r.measured) * scale)
+		r.measuredAt = len(r.messages)
+	}
+	if r.prior > 0 {
+		r.prior = int(float64(r.prior) * scale)
+	}
+}
+
+// contextTokens reports how large the conversation is, in tokens.
+//
+// Two sources, in order of trust:
+//
+//   - The provider's measurement of the last request (measured), plus a local
+//     estimate of ONLY the messages appended since then. The delta is small —
+//     a tool round or two — so the estimate's error stays small too, while the
+//     bulk of the conversation is counted exactly.
+//   - With no measurement yet, the inherited floor (prior: the size the previous
+//     turn was measured at) when it is larger than the local estimate, else the
+//     estimate itself. The floor exists because the estimate under-counts a
+//     tool-heavy transcript by more than half: it read 452,035 for a prompt the
+//     provider measured at 1,049,910.
+//
+// The floor is only ever a FLOOR. History may have been replayed with less than
+// the previous turn held (a compaction boundary), so a value that replaced the
+// estimate outright would report a size the conversation no longer has.
+func (r *runner) contextTokens(system string) int {
+	if r.measured > 0 {
+		if r.measuredAt > len(r.messages) {
+			// The anchor indexes past the slice: the messages were rewritten
+			// without going through rebaseContext. Fall back rather than
+			// reporting a negative delta.
+			return compaction.ConversationTokens(system, r.messages)
+		}
+		delta := 0
+		for _, m := range r.messages[r.measuredAt:] {
+			delta += compaction.MessageTokens(m)
+		}
+		return r.measured + delta
+	}
+	estimate := compaction.ConversationTokens(system, r.messages)
+	if r.prior > estimate {
+		return r.prior
+	}
+	return estimate
+}
+
+// shouldCompact reports whether the conversation has reached the compaction
+// threshold, and returns the size it measured.
+func (r *runner) shouldCompact(system string) (int, bool) {
+	used := r.contextTokens(system)
+	if r.spec.ContextWindow <= 0 || len(r.messages) == 0 {
+		return used, false
+	}
+	return used, float64(used) >= float64(r.spec.ContextWindow)*compaction.TriggerRatio
 }
 
 // recordAssistantTurn appends the model's reply to the conversation.
@@ -1117,7 +1371,19 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 			r.usage.OutputTokens += ev.Usage.OutputTokens
 			r.usage.CacheReadTokens += ev.Usage.CacheReadTokens
 			r.usage.CacheWriteTokens += ev.Usage.CacheWriteTokens
-			r.emit(Event{Kind: EventUsage, Usage: ev.Usage})
+			// The provider's own count for THIS request: the anchor every later
+			// context-size number is computed from. Recorded before the turn's
+			// reply is appended, so the anchor indexes the messages the provider
+			// actually saw.
+			r.recordMeasured(ev.Usage.PromptSize())
+			// The size AFTER this round, so the caller can persist it right now
+			// instead of waiting for a terminal event that may never come.
+			r.emit(Event{
+				Kind:          EventUsage,
+				Usage:         ev.Usage,
+				ContextTokens: r.contextTokens(r.system),
+				WindowTokens:  r.spec.ContextWindow,
+			})
 		}
 
 	case llm.KindError:
@@ -1249,7 +1515,10 @@ func (r *runner) compactIfNeeded(ctx context.Context, system string) {
 	before := compaction.ConversationTokens(system, r.messages)
 	const maxPasses = 4
 	for pass := range maxPasses {
-		if !compaction.ShouldCompact(system, r.messages, r.spec.ContextWindow) {
+		// The gate reads the same number the panel shows: the provider's own
+		// measurement plus the delta since. Compaction that gates on a local
+		// estimate fires on the wrong conversation — see contextTokens.
+		if _, over := r.shouldCompact(system); !over {
 			return
 		}
 		if !r.compactOnce(ctx, system) {
@@ -1276,6 +1545,101 @@ func (r *runner) compactIfNeeded(ctx context.Context, system string) {
 	}
 }
 
+// compactForced runs compaction even when the size gate would not.
+//
+// Called once before the turn's first model call when the user asked for it
+// (Spec.ForceCompact). Unlike compactIfNeeded it always makes at least one
+// attempt: the whole point is that the gate's judgement is what the user is
+// overriding.
+//
+// A conversation that fits is NOT summarized away: SplitPointWithWindow keeps
+// the recent exchanges verbatim within the keep budget, so an early /compact
+// costs one summary call and folds only what would have gone anyway.
+func (r *runner) compactForced(ctx context.Context, system string) {
+	if r.spec.ContextWindow <= 0 {
+		// An unknown window means no compaction is possible at all. Report it
+		// instead of ending the turn silently: a /compact turn runs no model
+		// round, so with no event the assistant bubble stays empty and the
+		// executor classifies the turn as empty.
+		slog.Info("agentcore: forced compaction skipped, unknown window",
+			"messages", len(r.messages))
+		r.emitNothingToCompact(system)
+		return
+	}
+	if !r.compactOnce(ctx, system) {
+		slog.Info("agentcore: forced compaction folded nothing",
+			"messages", len(r.messages), "window", r.spec.ContextWindow)
+		r.emitNothingToCompact(system)
+	}
+}
+
+// emitNothingToCompact reports that a /compact found nothing to fold.
+//
+// That happens whenever the conversation fits the keep budget (40% of the
+// window): there is no older part to summarize, so no summary is produced and
+// nothing is rewritten. The turn still needs CONTENT — a /compact turn runs no
+// model round, so without a notice the bubble stays empty and the executor
+// stamps "AI returned no content" on it (the reported defect: "压缩完毕以后，
+// 输出数据没输出").
+//
+// Dropped == 0 is what marks this case; compactOnce only reports true after it
+// folded at least one message.
+func (r *runner) emitNothingToCompact(system string) {
+	used, window := 0, 0
+	if r.spec.ContextWindow > 0 {
+		used = r.contextTokens(system)
+		window = r.spec.ContextWindow
+	}
+	r.emit(Event{
+		Kind:          EventCompacted,
+		Dropped:       0,
+		SummaryTokens: used,
+		WindowTokens:  window,
+	})
+}
+
+// compactionBudget returns the two numbers SplitPointWithWindow needs, in the
+// ESTIMATE scale that it measures message sizes in.
+//
+// The gate runs on the measured number (see contextTokens), which on a
+// tool-heavy transcript is more than twice the estimate. Mixing the two scales
+// inside one decision is what makes it unsatisfiable: an excess of 890k
+// measured against 4k of estimated folding reads as "folding gains nothing",
+// and compaction reports nothing to fold on a conversation that is far over the
+// window. Converting both numbers by the ratio between the scales keeps every
+// comparison inside one scale.
+func (r *runner) compactionBudget(system string) (keepBudget, excess int) {
+	// Recovering from a provider's overflow refusal: the window number is not
+	// trustworthy (the refusal proves the prompt did not fit a window our
+	// catalog said was larger), so the normal "how far over the window are we"
+	// arithmetic yields zero and nothing would be folded. Keep a recent share
+	// of the conversation and fold the rest, with any gain counting as
+	// progress — the retry after it is the real test.
+	if r.overflowFold {
+		estimate := compaction.ConversationTokens(system, r.messages)
+		if estimate <= 0 {
+			return 0, 0
+		}
+		return estimate / 5, 1
+	}
+	window := r.spec.ContextWindow
+	if window <= 0 {
+		return 0, 0
+	}
+	keepBudget = compaction.KeepBudget(window)
+	measured := r.contextTokens(system)
+	over := measured - window
+	if over <= 0 {
+		return keepBudget, 0
+	}
+	estimate := compaction.ConversationTokens(system, r.messages)
+	if estimate <= 0 || measured <= estimate {
+		return keepBudget, over
+	}
+	scale := float64(estimate) / float64(measured)
+	return int(float64(keepBudget) * scale), int(float64(over) * scale)
+}
+
 // compactOnce performs one compaction pass. It reports whether anything was
 // folded.
 func (r *runner) compactOnce(ctx context.Context, system string) bool {
@@ -1285,9 +1649,8 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	historySnapshot := r.historyPrefix()
 
 	before := compaction.ConversationTokens(system, r.messages)
-	split := compaction.SplitPointWithWindow(r.messages,
-		compaction.KeepBudget(r.spec.ContextWindow),
-		before-r.spec.ContextWindow)
+	keepBudget, excess := r.compactionBudget(system)
+	split := compaction.SplitPointWithWindow(r.messages, keepBudget, excess)
 	var (
 		older  []llm.Message
 		recent []llm.Message
@@ -1379,6 +1742,10 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	r.summary = summary
 
 	after := compaction.ConversationTokens(system, r.messages)
+	// The anchor indexed into the pre-rewrite slice: re-base it onto the new
+	// conversation so the next gate and the panel keep using the provider's
+	// number instead of falling back to the estimate.
+	r.rebaseContext(before, after)
 	slog.Info("agentcore: compacted conversation",
 		"dropped", dropped, "kept", len(recent),
 		"tokens_before", before, "tokens_after", after,
@@ -1956,9 +2323,14 @@ func (r *runner) finish(reason string, limit int) {
 	// Only a known window can be a percentage. Reporting used tokens against
 	// size 0 would render an empty bar at 0% instead of "no data", so both
 	// fields stay zero when the catalog has no window for this model.
+	//
+	// The number is the provider's own measurement plus the local delta since
+	// (see contextTokens), NOT a character-based estimate of the whole
+	// conversation: the estimate read 45% of a 1,000,000-token window on a
+	// session the provider was already rejecting at 1,049,910 tokens.
 	used, window := 0, 0
 	if r.spec.ContextWindow > 0 {
-		used = compaction.ConversationTokens(r.system, r.messages)
+		used = r.contextTokens(r.system)
 		window = r.spec.ContextWindow
 	}
 	r.emit(Event{

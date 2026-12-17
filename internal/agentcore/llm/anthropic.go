@@ -701,6 +701,9 @@ func (st *anStreamState) messageDelta(ctx context.Context, ch chan<- Event, ev a
 			OutputTokens:     ev.Usage.OutputTokens,
 			CacheReadTokens:  st.cacheReadTokens,
 			CacheWriteTokens: st.cacheWriteTokens,
+			// Anthropic's input_tokens excludes the cache counters, so the
+			// prompt is all three added up.
+			PromptTotal: st.inputTokens + st.cacheReadTokens + st.cacheWriteTokens,
 		}})
 	}
 }

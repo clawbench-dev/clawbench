@@ -7,10 +7,9 @@ import "clawbench/internal/agentstore"
 // keep the service.Xxx names the handlers and main already use.
 
 type (
-	AgentUsageCounts         = agentstore.AgentUsageCounts
-	AgentPatch               = agentstore.AgentPatch
-	ThinkingEffortModelPatch = agentstore.ThinkingEffortModelPatch
-	ConfigOptionsModelPatch  = agentstore.ConfigOptionsModelPatch
+	AgentUsageCounts        = agentstore.AgentUsageCounts
+	AgentPatch              = agentstore.AgentPatch
+	ConfigOptionsModelPatch = agentstore.ConfigOptionsModelPatch
 )
 
 var (

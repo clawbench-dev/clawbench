@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			UNIQUE(think_id, message_id, seq)
 		)`,
 		SessionSharesDDL,
+		ShareViewsDDL,
 	} {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err)

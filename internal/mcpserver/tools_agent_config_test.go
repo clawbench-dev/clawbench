@@ -67,15 +67,17 @@ func TestUpdateAgent_NewFieldsReachPatch(t *testing.T) {
 	session := newAgentSession(t, host)
 
 	callOK(t, session, "update_agent", map[string]any{
-		"agent_id":    "codebuddy",
-		"skill_allow": []any{},
-		"provider_id": 0,
-		"avatar":      "",
+		"agent_id":       "codebuddy",
+		"skill_allow":    []any{},
+		"skill_unpicked": []any{"scanned-skill"},
+		"provider_id":    0,
+		"avatar":         "",
 	})
 	calls := host.callsFor(http.MethodPatch, "/api/agents")
 	require.Len(t, calls, 1)
 	body := calls[0].Body
-	require.Equal(t, []any{}, body["skill_allow"], "空数组是合法值（不带任何技能）")
+	require.Equal(t, []any{}, body["skill_allow"], "空数组是合法值（什么都没显式勾）")
+	require.Equal(t, []any{"scanned-skill"}, body["skill_unpicked"], "显式取消的技能名也要透传")
 	require.Contains(t, body, "provider_id", "解绑也要显式发 null")
 	require.Nil(t, body["provider_id"])
 	require.Equal(t, "", body["avatar"])

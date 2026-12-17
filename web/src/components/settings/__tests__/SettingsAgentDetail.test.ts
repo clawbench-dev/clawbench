@@ -107,12 +107,8 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentCapabilitiesBuiltin': 'Built-in agent has none',
         'settings.items.agentSectionCapability': 'Capabilities',
         'settings.items.agentCapabilityMcpDesc': 'Which global MCP services this agent may use',
-        'settings.items.agentCapabilityMcpAppDesc': 'Provided by the app "{app}"',
         'settings.items.agentCapabilityMcpUnsupported': 'Not supported',
-        'settings.items.agentCapabilityMcpApp': 'Managed by the app',
-        'settings.items.agentCapabilityMcpAll': `All · ${params?.count ?? 0}`,
-        'settings.items.agentCapabilityMcpNone': `None · ${params?.count ?? 0}`,
-        'settings.items.agentCapabilityMcpSelected': `Selected ${params?.count ?? 0} of ${params?.total ?? 0}`,
+        'settings.items.mcpAgentCount': `${params?.enabled ?? 0} of ${params?.total ?? 0} services enabled`,
         'settings.items.agentCapabilitySkillsDesc': 'Ticked skills are written into the prompt',
         'settings.items.agentCapabilitySkills': `${params?.selected ?? 0} of ${params?.total ?? 0} enabled`,
         'settings.items.agentCapabilitySkillsLoading': 'Loading…',
@@ -421,20 +417,20 @@ describe('SettingsAgentDetail', () => {
       json: async () => ({
         builtin: [],
         others: [
-          { name: 'a', description: '', path: '/a', source_kind: 'user', source_label: 'u' },
-          { name: 'b', description: '', path: '/b', source_kind: 'user', source_label: 'u' },
+          { name: 'a', description: '', path: '/a', source_kind: 'user', source_label: 'u', selected: true },
+          { name: 'b', description: '', path: '/b', source_kind: 'user', source_label: 'u', selected: false },
         ],
         project_path: '',
       }),
     })))
     const wrapper = mountDetail({
-      mcpServers: { mode: 'selected', names: ['x'] },
+      mcpServers: { picked: ['x'] },
       skillAllow: ['a'],
     })
     await flushPromises()
 
-    // x + built-in clawbench: the built-in one is on by default, so both count.
-    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('Selected 2 of 2')
+    // x + built-in clawbench: both on under the default table.
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('2 of 2 services enabled')
     expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
 
     await wrapper.find('[data-action="mcp_policy"]').trigger('click')

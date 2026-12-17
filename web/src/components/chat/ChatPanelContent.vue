@@ -2459,41 +2459,22 @@ function handleSwitchThinkingEffort(level) {
   const levelName = effortDisplayName(levelObj || { id: level })
   identity.thinkingEffortState.currentName.value = levelName
   // Persist thinking effort selection immediately so it survives page reload.
-  // The server also remembers it per model, but that write is invisible to the
-  // cached agent list — without the local mirror the next new chat would read
-  // the stale default and send it as an explicit override (issue #552).
-  agentsComposable.setThinkingEffortForModelLocal(
-    identity.currentAgentId.value,
-    identity.currentModelId.value,
-    level,
-  )
+  // It is stored for THIS session only — the agent's default (Settings) is a
+  // separate thing and is never touched from here, or every other conversation
+  // on the same model would pick this level up.
   persistSessionUpdate({ thinkingEffort: level }).then((res) => {
     if (res?.saveFailed) {
       toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { icon: 'warning', type: 'error' })
       return
     }
-    if (res?.thinkingEffortNotRemembered) {
-      // Applied for this session, but the durable per-model write failed: the
-      // pick will vanish on restart / in a new session. Say so now — otherwise
-      // the user only finds out later, with nothing to explain it.
-      toast.show(
-        t('chat.thinkingEffortSwitcher.notRemembered', { effort: levelName }),
-        { icon: 'warning', type: 'info' },
-      )
-    }
     if (!res?.thinkingEffortRejected) return
     // The agent does not offer this level, so the server discarded it. Undo the
     // optimistic update — otherwise the chip keeps showing a level the next
-    // turn will not run, and the local mirror would re-send it as an explicit
-    // override (which the POST path does not validate).
+    // turn will not run, and the chip would disagree with the agent for the
+    // rest of the session.
     if (identity.thinkingEffortState.currentId.value !== level) return // user already moved on
     identity.thinkingEffortState.currentId.value = previous
     identity.thinkingEffortState.currentName.value = previousName
-    agentsComposable.setThinkingEffortForModelLocal(
-      identity.currentAgentId.value,
-      identity.currentModelId.value,
-      previous,
-    )
     toast.show(
       t('chat.thinkingEffortSwitcher.rejected', { effort: levelName }),
       { icon: 'warning', type: 'error' },
@@ -2747,9 +2728,8 @@ async function handleRewindFromMessage(msg) {
  *  setting silently reverted, with nothing to explain it. Callers that need to
  *  undo their optimistic change check this flag.
  *
- *  The response carries the server's verdicts: `thinkingEffortRejected` (the
- *  level is not offered, nothing persisted) and `thinkingEffortNotRemembered`
- *  (applied now, but the durable per-model write failed). */
+ *  The response carries the server's verdict: `thinkingEffortRejected` (the
+ *  level is not offered, nothing persisted). */
 function persistSessionUpdate(fields) {
   const sid = identity.currentSessionId.value
   if (!sid) return Promise.resolve(null)

@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 
-const patchAgentField = vi.fn(async () => {})
+const patchAgentFields = vi.fn(async () => {})
 vi.mock('@/composables/useSettingsConfig', () => ({
-  patchAgentField: (...a: unknown[]) => patchAgentField(...(a as [])),
+  patchAgentFields: (...a: unknown[]) => patchAgentFields(...(a as [])),
 }))
 vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
@@ -31,13 +31,13 @@ function catalog(builtin: unknown[], others: unknown[], projectPath = '') {
 describe('useAgentSkills', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    patchAgentField.mockResolvedValue(undefined)
+    patchAgentFields.mockResolvedValue(undefined)
   })
 
   it('loads the catalogue for the current agent', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => catalog(
       [row({ name: 'builtin-one', source_kind: 'own' })],
-      [row({ name: 'user-skill' })],
+      [row({ name: 'user-skill', selected: true })],
       '/home/me/project',
     )))
     const agent = ref({ id: 'me', skillAllow: [] })
@@ -48,51 +48,83 @@ describe('useAgentSkills', () => {
     expect(skills.rows.value).toHaveLength(1)
     expect(skills.projectPath.value).toBe('/home/me/project')
     expect(skills.loaded.value).toBe(true)
+    expect(skills.selectedCount.value).toBe(1)
     expect(fetch).toHaveBeenCalledWith('/api/agents/me/skills')
   })
 
-  it('reads the tick state from the agent, canonicalized', async () => {
-    // The server canonicalizes names on save, so the agent (not the fetched
-    // row) is the one source of truth for what is ticked.
-    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill' })])))
-    const agent = ref({ id: 'me', skillAllow: ['/User-Skill'] })
+  it('trusts the server tick state (including app skills, which are not forced)', async () => {
+    // The server computes `selected` with the one decision rule; an app skill
+    // is simply default-on, so the user can untick it.
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [
+      row({ name: 'todo-guide', source_kind: 'app', source_label: '待办', selected: true }),
+      row({ name: 'scanned', source_kind: 'other', source_label: 'claude', selected: false }),
+    ])))
+    const agent = ref({ id: 'me', skillAllow: [], skillUnpicked: [] })
     const skills = useAgentSkills(agent)
     await flushPromises()
 
     expect(skills.rows.value[0].selected).toBe(true)
+    expect(skills.rows.value[0].locked).toBeUndefined()
+    expect(skills.rows.value[1].selected).toBe(false)
     expect(skills.selectedCount.value).toBe(1)
   })
 
-  it('forces app skills on and locked', async () => {
-    // App skills are injected regardless of the whitelist; an unchecked box
-    // would claim the skill is off while it is on.
-    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'todo-guide', source_kind: 'app' })])))
-    const agent = ref({ id: 'me', skillAllow: [] })
+  it('sends both lists on toggle, canonicalized, then reloads the catalogue', async () => {
+    const fetchMock = vi.fn(async () => catalog([], [row({ name: 'user-skill', selected: true })]))
+    vi.stubGlobal('fetch', fetchMock)
+    const agent = ref({ id: 'me', skillAllow: ['existing'], skillUnpicked: [] })
     const skills = useAgentSkills(agent)
     await flushPromises()
-
-    expect(skills.rows.value[0].selected).toBe(true)
-    expect(skills.rows.value[0].locked).toBe(true)
-  })
-
-  it('sends the whole whitelist on toggle, canonicalized', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill' })])))
-    const agent = ref({ id: 'me', skillAllow: ['/existing'] })
-    const skills = useAgentSkills(agent)
-    await flushPromises()
+    fetchMock.mockClear()
 
     await skills.toggle('User-Skill', true)
-    expect(patchAgentField).toHaveBeenCalledWith('me', 'skill_allow', ['existing', 'user-skill'])
+    expect(patchAgentFields).toHaveBeenCalledWith('me', {
+      skill_allow: ['existing', 'user-skill'],
+      skill_unpicked: [],
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('removes a name when unticked', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill' })])))
-    const agent = ref({ id: 'me', skillAllow: ['existing', 'user-skill'] })
+  it('moves an unticked name into skill_unpicked and out of skill_allow', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill', selected: true })])))
+    const agent = ref({ id: 'me', skillAllow: ['existing', 'user-skill'], skillUnpicked: [] })
     const skills = useAgentSkills(agent)
     await flushPromises()
 
     await skills.toggle('user-skill', false)
-    expect(patchAgentField).toHaveBeenCalledWith('me', 'skill_allow', ['existing'])
+    expect(patchAgentFields).toHaveBeenCalledWith('me', {
+      skill_allow: ['existing'],
+      skill_unpicked: ['user-skill'],
+    })
+  })
+
+  it('re-ticking a previously unpicked name clears it from skill_unpicked', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill', selected: false })])))
+    const agent = ref({ id: 'me', skillAllow: [], skillUnpicked: ['user-skill'] })
+    const skills = useAgentSkills(agent)
+    await flushPromises()
+
+    await skills.toggle('user-skill', true)
+    expect(patchAgentFields).toHaveBeenCalledWith('me', {
+      skill_allow: ['user-skill'],
+      skill_unpicked: [],
+    })
+  })
+
+  it('bulk-ticks the given names in one patch', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [
+      row({ name: 'a' }),
+      row({ name: 'b' }),
+    ])))
+    const agent = ref({ id: 'me', skillAllow: [], skillUnpicked: ['b'] })
+    const skills = useAgentSkills(agent)
+    await flushPromises()
+
+    await skills.bulk(['A', 'b'], true)
+    expect(patchAgentFields).toHaveBeenCalledWith('me', {
+      skill_allow: ['a', 'b'],
+      skill_unpicked: [],
+    })
   })
 
   it('surfaces a load failure instead of an empty catalogue', async () => {

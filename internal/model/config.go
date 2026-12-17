@@ -91,6 +91,13 @@ const (
 	// into EVERY agent system prompt, so an unbounded value would be a
 	// per-turn cost the user cannot see. 4000 runes is a few paragraphs.
 	MaxUserProfileRunes = 4000
+	// MaxMemoryContentRunes bounds one self-improvement memory sentence. A
+	// memory is injected into every prompt, so one entry stays one short
+	// statement. Shared by the learning agent's memory_write tool, the MCP
+	// memory_write tool and the HTTP endpoint so the three cannot drift.
+	MaxMemoryContentRunes = 80
+	// MaxMemorySubjectRunes bounds the memory's topic phrase.
+	MaxMemorySubjectRunes = 40
 	// MaxMeetingAttendeeRunes bounds 参会称呼, the meeting display name. Same
 	// length as the account nickname so nothing a user already typed becomes
 	// invalid, but the two values are validated separately: this one is only
@@ -319,6 +326,9 @@ type Config struct {
 	// Defaults to ON (see plugin/config/pdftrans.go) — unlike most features,
 	// its absence from an old config.yaml must mean "on", not "off".
 	PdfTrans PdfTransConfig `yaml:"pdftrans"`
+	// Browser 是客户端内嵌浏览器页签的总开关（AI 通过内置 MCP 的
+	// browser_* 工具驱动它）。默认开，见 internal/plugin/config/browser.go。
+	Browser BrowserConfig `yaml:"browser"`
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -344,6 +354,19 @@ type Config struct {
 type PdfTransConfig struct {
 	// Enabled is the master switch. Defaults to TRUE (via the config
 	// defaults, not the zero value).
+	Enabled bool `yaml:"enabled"`
+}
+
+// BrowserConfig is the client-embedded browser tab (AI drives it through the
+// built-in MCP server's browser_* tools).
+//
+// It has one field on purpose: the browser itself runs in the desktop client,
+// so the server has nothing to tune — the only question is whether the feature
+// exists at all. Zero value is "off"; a config that never wrote this block
+// reads as ON via internal/plugin/config/browser.go.
+type BrowserConfig struct {
+	// Enabled is the master switch. Defaults to TRUE (via the config defaults,
+	// not the zero value).
 	Enabled bool `yaml:"enabled"`
 }
 

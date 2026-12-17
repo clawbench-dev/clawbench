@@ -77,6 +77,12 @@ func EventsHandler(w http.ResponseWriter, r *http.Request) {
 		// Subscription rejected (e.g. limit reached) — conn already closed by Subscribe
 		return
 	}
+	// Remember where this device connected from. `browser_navigate` reads it to
+	// tell 「browser tab and server are the same machine」 from 「the tab is on
+	// another computer」 — the difference decides whether a 127.0.0.1 URL has to
+	// be port-forwarded before it can be opened. Recorded after Subscribe (not
+	// passed into it) so the signature and its test call sites stay as they are.
+	mgr.SetClientRemoteAddr(clientID, r.RemoteAddr)
 	defer func() {
 		// Connection-replace race guard: when this client reconnected, Subscribe
 		// replaced sub.conn with the NEW connection and closed this (old) one.

@@ -67,12 +67,15 @@ type agentRecord struct {
 	Default    bool   `json:"-"`
 	ProjectID  *int64 `json:"projectId"`
 	ProviderID *int64 `json:"providerId"`
-	// SourceApp 非空表示这是应用自带的智能体：它的 MCP 由应用清单决定，
-	// 内置 clawbench 服务不挂（见 model.builtinEnabledFor）。
+	// SourceApp 非空表示这是应用自带的智能体：应用清单里的 skills / mcp 只是
+	// 它的初始勾选；之后跟普通智能体一样按同一张清单判断（见 model.ServerPicked）。
 	SourceApp  string    `json:"sourceApp"`
 	MCPServers mcpPolicy `json:"mcpServers"`
-	// SkillAllow 是这个智能体自动带上（注入系统提示词）的技能名。
-	SkillAllow []string `json:"skillAllow"`
+	// SkillAllow 是这个智能体显式勾上的技能名；SkillUnpicked 是显式取消的。
+	// 两边都没写的技能按来源默认表判断（ClawBench 自带、应用自带、用户主动加
+	// 的默认勾上；扫描发现的默认不勾）。
+	SkillAllow    []string `json:"skillAllow"`
+	SkillUnpicked []string `json:"skillUnpicked"`
 	// ToolPolicy 是内置智能体的工具授权；外部 CLI 忽略它。
 	ToolPolicy ToolPolicyView `json:"toolPolicy"`
 	// AvatarStyle 只用来告诉模型「头像是什么风格」；头像原始 SVG 不返回。
@@ -224,7 +227,8 @@ type AgentDetail struct {
 	Default                 bool           `json:"default" jsonschema:"是否为默认智能体（默认智能体不能删除、不能停用、不能限定项目）"`
 	ProjectScoped           bool           `json:"projectScoped" jsonschema:"是否只在本项目可见"`
 	ProviderID              *int64         `json:"providerId,omitempty" jsonschema:"绑定的模型提供商 ID；空表示不绑定"`
-	SkillAllow              []string       `json:"skillAllow" jsonschema:"自动带上（注入系统提示词）的技能名"`
+	SkillAllow              []string       `json:"skillAllow" jsonschema:"显式勾上的技能名（注入系统提示词）"`
+	SkillUnpicked           []string       `json:"skillUnpicked" jsonschema:"显式取消的技能名"`
 	ToolPolicy              ToolPolicyView `json:"toolPolicy" jsonschema:"内置智能体的工具授权；外部 CLI 忽略"`
 	AvatarStyle             string         `json:"avatarStyle,omitempty" jsonschema:"头像风格；空表示默认"`
 	HasAvatar               bool           `json:"hasAvatar" jsonschema:"是否设置过头像（原始图片不返回）"`
@@ -250,6 +254,7 @@ func agentDetail(r agentRecord) AgentDetail {
 		ProjectScoped:           r.ProjectID != nil,
 		ProviderID:              r.ProviderID,
 		SkillAllow:              r.SkillAllow,
+		SkillUnpicked:           r.SkillUnpicked,
 		ToolPolicy:              r.ToolPolicy,
 		AvatarStyle:             r.AvatarStyle,
 		HasAvatar:               r.Avatar != "",
@@ -313,7 +318,8 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 		acpCommand := strings.TrimSpace(args.AcpCommand)
 		if (sourceID == "") == (acpCommand == "") {
 			return nil, nil, fmt.Errorf(
-				"必须且只能选择一种创建方式：克隆已有智能体传 source_id，创建自定义 ACP 智能体传 acp_command")
+				"必须且只能选择一种创建方式：克隆已有智能体传 source_id，创建自定义 ACP 智能体传 acp_command",
+			)
 		}
 
 		body := map[string]string{"name": name}
@@ -364,7 +370,8 @@ type UpdateAgentArgs struct {
 	AutoApprove             *bool            `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
 	ProjectScope            *bool            `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认智能体不能限定"`
 	SortOrder               *int             `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
-	SkillAllow              *[]string        `json:"skill_allow,omitempty" jsonschema:"自动带上的技能名（完整替换，不是增量）；空数组表示不带任何跨智能体技能"`
+	SkillAllow              *[]string        `json:"skill_allow,omitempty" jsonschema:"显式勾上的技能名（完整替换）；未在两份名单里的按来源默认表"`
+	SkillUnpicked           *[]string        `json:"skill_unpicked,omitempty" jsonschema:"显式取消的技能名（完整替换）"`
 	ToolPolicy              *ToolPolicyPatch `json:"tool_policy,omitempty" jsonschema:"内置智能体的工具授权；只改传了的字段，其余保持当前值"`
 	ProviderID              *int64           `json:"provider_id,omitempty" jsonschema:"绑定的模型提供商 ID（先用 list_model_providers 查）；0 表示解绑"`
 	Avatar                  *string          `json:"avatar,omitempty" jsonschema:"头像原始 SVG 或 data:image URI；一般让用户在设置页挑选，不要自己画"`
@@ -419,8 +426,11 @@ func buildAgentPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) (ma
 		return nil, err
 	}
 	if args.SkillAllow != nil {
-		// 空数组是合法值（不带任何跨智能体技能），不能当成「没传」。
+		// 空数组是合法值（什么都没显式勾），不能当成「没传」。
 		body["skill_allow"] = *args.SkillAllow
+	}
+	if args.SkillUnpicked != nil {
+		body["skill_unpicked"] = *args.SkillUnpicked
 	}
 	if err := applyToolPolicyPatch(ctx, gw, body, args); err != nil {
 		return nil, err

@@ -24,7 +24,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 
-	"clawbench/docs/user-guide"
 	"clawbench/internal/ai"
 	// Registers every backend sub-package for its init() side effect.
 	// Generated: add a backend by creating its directory, then
@@ -1188,15 +1187,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	slog.SetDefault(slog.New(multiHandler))
 	slog.Info("server starting")
 
-	// Materialize the embedded user manual under the data directory, versioned
-	// so a new build replaces the old copy. This backs the /cb-user-guide
-	// built-in command, which points the AI at these files. Failure is
-	// non-fatal: the command reports "not available" instead of injecting a
-	// prompt that references files which were never written.
-	if dir, ugErr := userguide.Extract(model.DataDir, version.Get()); ugErr != nil {
-		slog.Warn("failed to extract user guide", "error", ugErr)
+	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/<版本>/。
+	// 用户手册也是从这里出去的：它在编译前被生成成一个出厂技能（见
+	// internal/cmd/genshippedskills），不再有单独的手册解压逻辑。
+	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
+		slog.Warn("failed to extract shipped skills", "error", ssErr)
 	} else {
-		slog.Info("user guide extracted", "dir", dir)
+		slog.Info("shipped skills extracted", "dir", dir)
 	}
 
 	// Ensure $SHELL reflects the user's login shell (from /etc/passwd).

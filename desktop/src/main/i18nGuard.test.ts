@@ -21,6 +21,11 @@ import { join, relative, resolve } from 'node:path'
 const ALLOWED: Record<string, string> = {
   'main/labels.ts': 'native dialog label table (en/zh), resolved by resolveNativeLanguage',
   'main/contextMenu.ts': 'context-menu label table (en/zh)',
+  // 浏览器页签的 CDP 执行层：这里的字符串是 browser_* 工具交回给模型的结果与
+  // 报错（快照、找不到元素、被挡住…），受众是模型，不是原生界面——与
+  // internal/mcpserver 的工具描述同一类。界面自己的文案走渲染层 i18n。
+  'main/browserDriver.ts': 'browser tool results/errors fed to the model (same audience as internal/mcpserver)',
+  'main/browserDriverPolicy.ts': 'browser tool results/errors fed to the model (same audience as internal/mcpserver)',
 }
 
 const CJK = /[\u4e00-\u9fff]/

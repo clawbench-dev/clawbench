@@ -8,18 +8,27 @@
 
     <!-- Which markets are connected, and the door into them. The manual form
          below stays: the market only fills the same fields for you. -->
-    <MarketSourceBar
-      ref="sourceBar"
+    <MarketSection
+      ref="market"
       kind="mcp"
-      @open="openMarket"
-      @manage="openMarketSources"
-      @updates="marketUpdates = $event"
+      :installed-names="installedNames"
+      @installed="onMarketInstalled"
     />
 
     <div class="mcp-toolbar">
-      <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
-        <Store :size="14" />
-        {{ t('settings.items.marketOpen') }}
+      <SearchInput v-model="query" :placeholder="t('settings.items.mcpSearchPlaceholder')" />
+      <!-- 添加表单收进抽屉：原先整块表单常驻在页面底部，占掉小半屏，
+           而大多数人打开这一页是来看已配好的服务。 -->
+      <button class="fbtn fbtn-primary" :disabled="saving" data-mcp-add @click="openAdd">
+        <Plus :size="14" />
+        {{ t('settings.items.mcpAdd') }}
+      </button>
+      <!-- Migration path: pasting a config from another tool is faster and
+           less error-prone than retyping every field, and it is the reason
+           most people open this page in the first place. -->
+      <button class="fbtn" :disabled="saving" @click="openImport">
+        <FileJson :size="14" />
+        {{ t('settings.items.mcpImport') }}
       </button>
     </div>
 
@@ -27,15 +36,18 @@
       <div v-if="servers.length === 0 && !builtinReady && appServers.length === 0" class="mcp-empty">
         {{ t('settings.items.mcpEmpty') }}
       </div>
+      <div v-else-if="!hasAnyMatch" class="mcp-empty">
+        {{ t('settings.items.mcpNoneMatch', { query }) }}
+      </div>
 
       <!-- ClawBench 内置的 MCP 服务：进程内实现，不能删除也不能测试，
            只能挑选哪些工具对模型可见。 -->
-      <div v-if="builtinReady" class="mcp-row mcp-row--builtin">
+      <div v-if="builtinReady && builtinMatches" class="mcp-row mcp-row--builtin">
         <div class="mcp-row-head">
           <span class="mcp-name">ClawBench</span>
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
           <span class="mcp-transport">stdio</span>
-          <button class="fbtn" @click="toolsOpen = true">
+          <button class="fbtn" @click="toolsDrawer.open()">
             <ListChecks :size="14" />
             {{ t('settings.items.mcpToolsConfigure') }}
           </button>
@@ -50,7 +62,7 @@
 
       <!-- 应用自带的 MCP：定义不在 config.yaml 里，改不了也删不掉，
            只能展示"来自哪个应用"。卸载应用后这一行自然消失。 -->
-      <div v-for="srv in appServers" :key="srv.appId + '/' + srv.name" class="mcp-row mcp-row--app">
+      <div v-for="srv in filteredAppServers" :key="srv.appId + '/' + srv.name" class="mcp-row mcp-row--app">
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-badge">{{ t('settings.items.mcpFromAppBadge') }}</span>
@@ -61,20 +73,20 @@
         </div>
       </div>
 
-      <div v-for="(srv, idx) in servers" :key="srv.name + idx" class="mcp-row">
+      <div v-for="srv in filteredServers" :key="srv.name" class="mcp-row">
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-transport">{{ srv.transport }}</span>
-          <span v-if="rowUpdate(srv.name)" class="mcp-update-badge" data-mcp-update>
+          <span v-if="updateOf(srv.name)" class="mcp-update-badge" data-mcp-update>
             <CircleArrowUp :size="12" />
-            {{ rowUpdate(srv.name)
-              ? t('settings.items.marketUpdateAvailable', { version: rowUpdate(srv.name) })
+            {{ updateOf(srv.name)
+              ? t('settings.items.marketUpdateAvailable', { version: updateOf(srv.name) })
               : t('settings.items.marketUpdateAvailableNoVersion') }}
           </span>
           <!-- Only the server that a market source installed can be updated;
                the ledger is what knows where it came from. -->
           <button
-            v-if="rowUpdate(srv.name)"
+            v-if="updateOf(srv.name)"
             class="fbtn mcp-update-btn"
             :disabled="updatingName !== null"
             data-mcp-update-action
@@ -95,7 +107,7 @@
             <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
             {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
           </button>
-          <button class="fbtn" @click="removeServer(idx)">
+          <button class="fbtn" @click="removeServer(srv)">
             <Trash2 :size="14" />
             {{ t('settings.items.mcpRemove') }}
           </button>
@@ -112,54 +124,66 @@
       </div>
     </div>
 
-    <div class="mcp-add">
-      <div class="mcp-add-grid">
-        <input v-model="draft.name" class="mcp-input" :placeholder="t('settings.items.mcpName')" />
-        <select v-model="draft.transport" class="mcp-input mcp-select">
-          <option value="stdio">stdio</option>
-          <option value="http">http</option>
-          <option value="sse">sse</option>
-        </select>
-      </div>
-
-      <template v-if="draft.transport === 'stdio'">
-        <input v-model="draft.command" class="mcp-input" :placeholder="t('settings.items.mcpCommand')" />
-        <input v-model="draft.args" class="mcp-input" :placeholder="t('settings.items.mcpArgs')" />
-        <textarea
-          v-model="draft.env"
-          class="mcp-input mcp-textarea"
-          rows="2"
-          :placeholder="t('settings.items.mcpEnv')"
-        />
-      </template>
-      <template v-else>
-        <input v-model="draft.url" class="mcp-input" :placeholder="t('settings.items.mcpUrl')" />
-        <textarea
-          v-model="draft.headers"
-          class="mcp-input mcp-textarea"
-          rows="2"
-          :placeholder="t('settings.items.mcpHeaders')"
-        />
-      </template>
-
-      <div class="mcp-add-actions">
-        <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
-          {{ t('settings.items.mcpAdd') }}
-        </button>
-        <!-- Migration path: pasting a config from another tool is faster and
-             less error-prone than retyping every field, and it is the reason
-             most people open this page in the first place. -->
-        <button class="fbtn" :disabled="saving" @click="openImport">
-          <FileJson :size="14" />
-          {{ t('settings.items.mcpImport') }}
-        </button>
-      </div>
-    </div>
-
     <div v-if="error" class="mcp-error">
       <CircleAlert :size="13" />
       <span>{{ error }}</span>
     </div>
+
+    <!-- 添加表单收进抽屉：原先整块表单常驻页面底部，占掉小半屏，而这一页的
+         主要用途是看已经配好的服务。抽屉跟设置页签绑定，切走即关。 -->
+    <BottomSheet
+      :open="addDrawer.effectiveOpen.value"
+      auto
+      @close="addDrawer.close()"
+    >
+      <template #header>
+        <Plus :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.mcpAdd') }}</span>
+      </template>
+
+      <div class="mcp-add">
+        <div class="mcp-add-grid">
+          <input v-model="draft.name" class="mcp-input" :placeholder="t('settings.items.mcpName')" />
+          <select v-model="draft.transport" class="mcp-input mcp-select">
+            <option value="stdio">stdio</option>
+            <option value="http">http</option>
+            <option value="sse">sse</option>
+          </select>
+        </div>
+
+        <template v-if="draft.transport === 'stdio'">
+          <input v-model="draft.command" class="mcp-input" :placeholder="t('settings.items.mcpCommand')" />
+          <input v-model="draft.args" class="mcp-input" :placeholder="t('settings.items.mcpArgs')" />
+          <textarea
+            v-model="draft.env"
+            class="mcp-input mcp-textarea"
+            rows="2"
+            :placeholder="t('settings.items.mcpEnv')"
+          />
+        </template>
+        <template v-else>
+          <input v-model="draft.url" class="mcp-input" :placeholder="t('settings.items.mcpUrl')" />
+          <textarea
+            v-model="draft.headers"
+            class="mcp-input mcp-textarea"
+            rows="2"
+            :placeholder="t('settings.items.mcpHeaders')"
+          />
+        </template>
+
+        <div v-if="error" class="mcp-error">
+          <CircleAlert :size="13" />
+          <span>{{ error }}</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <button class="fbtn" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
+          {{ t('settings.items.mcpAdd') }}
+        </button>
+      </template>
+    </BottomSheet>
 
     <McpImportDialog
       :open="importOpen"
@@ -171,21 +195,9 @@
     />
 
     <McpToolsDialog
-      :open="toolsOpen"
-      @close="toolsOpen = false"
+      :open="toolsDrawer.effectiveOpen.value"
+      @close="toolsDrawer.close()"
       @saved="onToolsSaved"
-    />
-
-    <MarketSheet
-      :open="marketOpen"
-      :initial-source="marketInitialSource"
-      kind="mcp"
-      :installed-names="installedNames"
-      :updates="marketUpdates"
-      @close="marketOpen = false"
-      :start-view="marketStartView"
-      @installed="onMarketInstalled"
-      @sources-changed="sourceBar?.reload()"
     />
   </div>
 </template>
@@ -193,17 +205,19 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Store, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
-import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
-import MarketSheet from '@/components/market/MarketSheet.vue'
-import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import MarketSection from '@/components/settings/MarketSection.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
 import type { McpImportServer } from '@/utils/mcpImport'
 import { appLog } from '@/utils/appLog'
@@ -255,6 +269,19 @@ const appServers = computed(() =>
   ),
 )
 
+/**
+ * 搜索框：只按名字过滤，和智能体抽屉里的搜索一致。
+ *
+ * 全局页原先没有搜索，一百来个服务只能靠眼睛找；现在三处列表用同一套
+ * "输入即缩小范围"的行为（见 useCapabilityFilter 的同名约定）。
+ */
+const query = ref('')
+const needle = computed(() => query.value.trim().toLowerCase())
+const matchesName = (name: string) => !needle.value || name.toLowerCase().includes(needle.value)
+
+const filteredServers = computed(() => servers.value.filter((s) => matchesName(s.name)))
+const filteredAppServers = computed(() => appServers.value.filter((s) => matchesName(s.name)))
+
 const draft = reactive({
   name: '',
   transport: 'stdio',
@@ -264,6 +291,18 @@ const draft = reactive({
   env: '',
   headers: '',
 })
+
+/**
+ * 添加表单的抽屉。跟设置页签绑定（useTabDrawer），切到别的页签就关掉——
+ * 否则抽屉是 teleport 到 body 的，会浮在聊天页上。autoRestore: false 与设置
+ * 页里其它抽屉一致：切回来不自动弹。
+ */
+const addDrawer = useTabDrawer('settings', { autoRestore: false })
+
+function openAdd() {
+  error.value = ''
+  addDrawer.open()
+}
 
 /** parseKV reads "K=V" lines into a map. Blank lines and lines without "=" are
  *  dropped rather than rejected: pasting a multi-line env block often carries a
@@ -333,13 +372,15 @@ async function addServer() {
     draft.url = ''
     draft.env = ''
     draft.headers = ''
+    // 成功了就收起来：用户回到列表，看见新加的那一行。失败则留在抽屉里，
+    // 错误就显示在表单下方（服务端会点名是哪一个字段）。
+    addDrawer.close()
   }
 }
 
-async function removeServer(idx: number) {
-  const removed = servers.value[idx]?.name
-  await save(servers.value.filter((_, i) => i !== idx))
-  if (removed) delete testResults.value[removed]
+async function removeServer(srv: McpServer) {
+  await save(servers.value.filter((s) => s.name !== srv.name))
+  delete testResults.value[srv.name]
 }
 
 // ── Market ──
@@ -347,37 +388,22 @@ async function removeServer(idx: number) {
 // The market only fills in a definition; what it writes is the same
 // mcp.servers list this page edits, which is why a successful install reloads
 // the config instead of appending locally (the server resolved name clashes).
-const marketOpen = ref(false)
-const marketInitialSource = ref<string>()
-const marketUpdates = ref<MarketUpdate[]>([])
-const marketStartView = ref<'browse' | 'sources'>('browse')
+// The bar / sheet / update bookkeeping lives in MarketSection; what stays here
+// is how a row acts on an available update (toast + inline error).
+const market = ref<InstanceType<typeof MarketSection> | null>(null)
 const updatingName = ref<string | null>(null)
-const sourceBar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
 const toast = useToast()
 
 /** Names the sheet compares against, so an installed server shows as such. */
 const installedNames = computed(() => servers.value.map((s) => s.name))
-
-function openMarket(sourceId?: string) {
-  marketInitialSource.value = sourceId
-  marketStartView.value = 'browse'
-  marketOpen.value = true
-}
-
-function openMarketSources() {
-  marketInitialSource.value = undefined
-  marketStartView.value = 'sources'
-  marketOpen.value = true
-}
 
 async function onMarketInstalled() {
   await loadConfig()
 }
 
 /** The update row for a server name, from the last 检查更新. */
-function rowUpdate(name: string): string {
-  const u = marketUpdates.value.find((x) => x.kind === 'mcp' && x.local_key.toLowerCase() === name.toLowerCase())
-  return u?.latest_version ?? ''
+function updateOf(name: string): string {
+  return market.value?.findUpdate(name)?.latest_version ?? ''
 }
 
 async function updateServer(srv: McpServer) {
@@ -392,8 +418,7 @@ async function updateServer(srv: McpServer) {
     })
     // Drop the resolved badge (and the bar's counter): the ledger now holds
     // the new version.
-    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== srv.name.toLowerCase())
-    sourceBar.value?.markUpdated(srv.name)
+    market.value?.markUpdated(srv.name)
     await loadConfig()
   } catch (err) {
     // Verbatim: "item disappeared from the source" (404) is a different fix
@@ -412,14 +437,28 @@ const importError = ref('')
 /*
  * ClawBench 内置 MCP 服务：一行是否展示取决于后端是否就绪。拉失败（接口还没上）
  * 时整行不出现，也不打扰用户——这是内置能力，不是用户配置错误。
+ *
+ * 工具抽屉跟设置页签绑定（useTabDrawer）：BottomSheet 是 teleport 到 body 的，
+ * 不绑的话切到聊天页签它还浮在上面。autoRestore: false —— 切走就关掉，切回来
+ * 不自动弹出来，与设置页里其它选择器抽屉一致。
  */
-const toolsOpen = ref(false)
+const toolsDrawer = useTabDrawer('settings', { autoRestore: false })
 const { enabledCount, totalCount, load: loadTools } = useMcpTools()
 const builtinReady = ref(false)
 const builtinRatio = computed(() => {
   if (totalCount.value <= 0) return '0%'
   return `${Math.round((enabledCount.value / totalCount.value) * 100)}%`
 })
+
+/** 内置行也走搜索框：搜「claw」时它留下，搜别的就一起藏起来。 */
+const builtinMatches = computed(() => matchesName('ClawBench'))
+/** 搜完一个都没剩时给一句「没有匹配」而不是一片空白。 */
+const hasAnyMatch = computed(
+  () =>
+    filteredServers.value.length > 0 ||
+    filteredAppServers.value.length > 0 ||
+    (builtinReady.value && builtinMatches.value),
+)
 
 async function refreshTools() {
   await loadTools()
@@ -531,12 +570,13 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-4);
 }
-/* Market toolbar: the market entry sits above the list, next to the source bar
-   it belongs to, and never replaces the manual form below. */
+/* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。
+   这一行也是正文里的动作行：按设置页统一规则换行、16px 行距（见
+   settingsButtonLanguage.css.test.ts 的 ACTION_ROWS）。 */
 .mcp-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 .mcp-toolbar .fbtn {
   display: inline-flex;
@@ -656,18 +696,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-color);
+  /* BottomSheet 的 body 没有内边距（见 BottomSheet），抽屉里的表单得自己补。 */
+  padding: var(--space-5) var(--space-7) var(--space-6);
 }
 .mcp-add-grid {
   display: flex;
   gap: var(--space-3);
-}
-/* Add + import sit side by side; the form fields above stay full width. */
-.mcp-add-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
 }
 /* Input geometry follows the settings-panel convention (30px control height).
  *

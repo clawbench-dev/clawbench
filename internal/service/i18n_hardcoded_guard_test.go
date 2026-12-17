@@ -178,6 +178,18 @@ var allowedCJKFiles = map[string]string{
 	// silently passed; localizing the marker is a separate change.
 	"internal/secretredact/secretredact.go": "credential redaction placeholder (fixed wire marker, no locale context — see note)",
 	"internal/secrettools/secrettools.go":   "the same placeholder quoted in the secret_run tool description sent to the model",
+
+	// 浏览器页签（服务端中转层）：broker 的错误文本、端口映射失败说明都是
+	// 交给 MCP 工具结果里的模型文字（与 internal/mcpserver 同一类，那里整包
+	// 免检），由 browser_* 工具原样转述给模型；用户看到的是工具结果的展示，
+	// 不是这里的字面量。本地化与 mcpserver 一起作为独立事项待定。
+	"internal/plugin/browser/broker.go":   "browser command error text shown to the model (same audience as internal/mcpserver)",
+	"internal/plugin/browser/loopback.go": "browser loopback port-mapping failure text shown to the model",
+	"internal/plugin/browser/routes.go":   "browser route log lines (slog, operator-facing)",
+	// 出厂技能生成器：SKILL.md 的 frontmatter（名字、描述）与尾部说明是写给
+	// 模型看的技能元数据（决定它何时读手册），不渲染给用户；手册正文本身
+	// 来自 docs/user-guide，随手册本地化。
+	"internal/cmd/genshippedskills/main.go": "shipped-skill metadata read by the model (description + how-to-read tail)",
 }
 
 // repoRoot walks up until it finds go.mod.
@@ -511,6 +523,14 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// (。！？；… ，,、). It is the set the stream segmenter splits on — the
 		// model's own output is matched against it, nothing here is rendered.
 		"utils/streamSpeech.ts": "sentence-boundary punctuation set for the stream segmenter (matched, never rendered)",
+		// 浏览器页签的「执行结果」文案：这些字符串是 browser_* 工具交回给模型
+		// 的结果与报错（快照、找不到元素、标签到上限…），与 internal/mcpserver
+		// 的工具描述同一受众。界面自己的文案（标签条、工具条、空状态）走
+		// i18n 的 browser.* 键，不在这里。
+		"components/browser/BrowserPanel.vue": "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
+		"composables/useBrowserPanel.ts":      "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
+		"utils/browserScripts.ts":             "injected page-script results/errors fed to the model (same audience as internal/mcpserver)",
+		"utils/androidBrowserBridge.ts":       "Android browser bridge error text fed to the model (same audience as internal/mcpserver)",
 	}
 
 	var offenders []string

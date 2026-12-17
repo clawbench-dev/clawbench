@@ -43,6 +43,7 @@ auth.enterprise.oidc.client_secret
 auth.enterprise.oidc.issuer
 auth.enterprise.oidc.redirect_url
 auth.enterprise.oidc.scopes
+browser.enabled
 chat.auto_continue_enabled
 chat.auto_continue_max_retries
 chat.auto_rename_enabled

@@ -494,12 +494,14 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // Cross-agent skill discovery, split into one card per concern. Each entry
     // below carries no rendered row — it opens a section (and therefore a card)
     // whose body is the `cardBody` component named next to it.
+    //   skillsDiscovered → the read-only result listing (SkillsDiscoveredSetting)
     //   skillsDirs       → local directories (SkillsDirsSetting)
     //   skillsRepos      → git repositories + sync (SkillsReposSetting)
-    //   skillsDiscovered → the read-only result listing (SkillsDiscoveredSetting)
+    // 已发现的技能排最前：这一页大多数人来看的是「现在有哪些技能」，
+    // 目录和仓库是配置来源用的，放最底部（跟其它页的「配置项」一样靠后）。
+    { type: 'item', spec: { labelKey: 'settings.items.skillsDiscoveredSection', key: 'skillsDiscovered', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDiscoveredSection', cardBody: { load: () => import('./SkillsDiscoveredSetting.vue') } } },
     { type: 'item', spec: { labelKey: 'settings.items.skillsDirs', key: 'skillsDirs', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDirs', cardBody: { load: () => import('./SkillsDirsSetting.vue') } } },
     { type: 'item', spec: { labelKey: 'settings.items.skillsRepos', key: 'skillsRepos', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsRepos', cardBody: { load: () => import('./SkillsReposSetting.vue') } } },
-    { type: 'item', spec: { labelKey: 'settings.items.skillsDiscoveredSection', key: 'skillsDiscovered', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDiscoveredSection', cardBody: { load: () => import('./SkillsDiscoveredSetting.vue') } } },
   ],
   mcp: [
     // Global MCP server list. The card body is MCPSetting; this entry only

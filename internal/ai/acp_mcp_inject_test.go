@@ -158,12 +158,12 @@ func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
 	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll}
 	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "all 策略含内置服务")
 
-	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"other"}}
-	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 也默认含内置服务")
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Unpicked: []string{"other"}}
+	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "取消别的服务不影响内置")
 
-	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll, BuiltinDisabled: true}
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Unpicked: []string{model.BuiltinMCPServerName}}
 	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "用户取消后不含")
 
 	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyNone}
-	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "none 不含")
+	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "老格式 none 不含")
 }

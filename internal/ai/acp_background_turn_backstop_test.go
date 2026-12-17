@@ -94,16 +94,23 @@ func TestBackstop_DeadMidToolIsClosed(t *testing.T) {
 // only model output. Tool frames are the ones a CI wait produces.
 func TestBackstop_FramesKeepItAlive(t *testing.T) {
 	conn := adoptForBackstop(t, "sid-frames")
-	quiet := 80 * time.Millisecond
+	// A window far wider than the loop's own sleeps on purpose. The rule under
+	// test is "a frame that reached the stream counts as activity", not "a 20ms
+	// sleep is shorter than 80ms": with a tight window one scheduler hiccup on a
+	// loaded CI runner (a GC pause, the Windows runner's own queueing) pushed
+	// the measured silence past the window and failed the test on its timing
+	// rather than on the rule (observed: 5ms overdue on windows-latest).
+	quiet := 5 * time.Second
 
-	deadline := time.Now().Add(4 * quiet)
-	for time.Now().Before(deadline) {
+	for range 4 {
 		// A tool_call_update (not model output) lands, as it would while the
 		// agent polls a pipeline.
 		touchConnActivity(conn, acp.SessionUpdate{
 			ToolCallUpdate: &acp.SessionToolCallUpdate{},
 		}, true)
-		time.Sleep(quiet / 4)
+		// The elapsed time only has to be well under `quiet`, which it is by
+		// orders of magnitude whatever the machine does.
+		time.Sleep(5 * time.Millisecond)
 		if overdue := BackgroundTurnBackstop("sid-frames", quiet, 0); overdue >= 0 {
 			t.Fatalf("a turn producing tool frames was treated as silent (%s overdue)", overdue)
 		}

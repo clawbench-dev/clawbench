@@ -166,12 +166,12 @@ describe('DockPluginSetting', () => {
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(15)
+    expect(DOCK_TABS).toHaveLength(16)
     // 应用中心 has no tab any more: its settings page is the only way in.
     // PDF 译文 is a switch on the PDF preview, not a page, so it has no tab
     // either — but it still owns a server master switch.
     expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'pdftrans', 'appcenter'])
-    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(18)
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(19)
   })
 
   // A settings-search hit hands over the plugin ids to narrow to (issue #691:
@@ -438,6 +438,7 @@ describe('DockPluginSetting', () => {
     await vi.waitFor(() => expect(mocks.patchConfig).toHaveBeenCalledTimes(1))
     expect(confirmMock).toHaveBeenCalledTimes(1)
     expect(mocks.patchConfig).toHaveBeenCalledWith({
+      browser: { enabled: true },
       forge: { enabled: false },
       mail: { enabled: true },
       terminal: { enabled: false },
@@ -447,6 +448,7 @@ describe('DockPluginSetting', () => {
       // webdav declares a master switch, so the preset writes it too. It is not
       // in `disableFeatures`, so the standard preset leaves it ON — unlike
       // forge/terminal, sharing files is not a developer-only concern.
+      pdftrans: { enabled: true },
       webdav: { enabled: true },
       // pdftrans is a backend-only feature with its own master switch; the
       // standard preset leaves it on like webdav.

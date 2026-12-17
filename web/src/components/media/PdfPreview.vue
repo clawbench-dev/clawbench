@@ -9,6 +9,8 @@
           class="pdf-page-wrapper"
           :data-page="page"
           :style="pageStyle(page)"
+          @pointerdown="onPagePointerDown"
+          @click="onPageClick($event, page)"
         >
           <canvas :ref="el => setCanvasRef(page, el)" class="pdf-page-canvas" width="0" height="0" />
           <div class="pdf-detail-layer" aria-hidden="true" />
@@ -94,6 +96,7 @@ import {
   pinchPreviewTransform,
   visiblePdfRegion,
 } from '@/utils/pdfRenderBudget.ts'
+import { blockAtPoint, blockBoxPercent, blockHasBox } from '@/utils/pdfBlockBox.ts'
 
 const MIN_SCALE = 0.25
 const MAX_SCALE = 5.0
@@ -131,8 +134,14 @@ const props = defineProps({
   /** Inline find bar open state (owned by the file overlay, like the
       markdown/HTML previews). */
   searchOpen: Boolean,
+  /**
+   * 当前文档的段落（/api/fs/pdf-text 的块，各带 page 与坐标）。
+   * 译文栏打开时由父组件传进来：在页面上单击某一段 → 右边译文栏跳到对应那段。
+   * 栏没开时是空数组，页面上单击就什么都不做。
+   */
+  blocks: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['closeSearch'])
+const emit = defineEmits(['closeSearch', 'pick-block'])
 
 // PDF outline (bookmarks) for TOC
 const outline = ref([])
@@ -1259,58 +1268,55 @@ async function pageImageBlob(pageNum) {
 }
 
 /**
- * Map a server-side block box (PDF points, y UP, the page's UNROTATED user
- * space) to percentages of the displayed page box (viewer top-left origin,
- * after the page's /Rotate has been applied).
+ * 点一下页面，点中的是哪一段原文（没点中就 null）。
  *
- * pdf.js's viewport.transform encodes exactly that mapping; we apply it by
- * hand so the geometry stays pure and testable. For rotation 0 this reduces
- * to the plain `x / width`, `(height - y2) / height` formula.
+ * 几何计算在 utils/pdfBlockBox.ts，和画高亮框用的是同一份换算。
  */
-function blockBoxPercent(block, vp, rotationDeg) {
-  const rotation = ((rotationDeg % 360) + 360) % 360
-  // Displayed viewport size: rotation 90/270 swaps the page's width and height.
-  // The viewport passed in (page.getViewport({scale:1})) already carries the
-  // rotated dimensions, so derive the unrotated page size from the rotation:
-  // for 90/270 the viewport's width IS the page height.
-  const swapped = rotation === 90 || rotation === 270
-  const displayW = vp.width || 1
-  const displayH = vp.height || 1
-  const pageW = swapped ? displayH : displayW
-  const pageH = swapped ? displayW : displayH
-  const { x, x2, y, y2 } = block
-  let left, top, width, height
-  switch (rotation) {
-    case 90:
-      // pdf.js PageViewport transform for rotation 90 (v = pageH - y):
-      // u = v, v' = pageW - x; the displayed box is pageH wide, pageW tall.
-      left = (pageH - y2) / displayW
-      width = (y2 - y) / displayW
-      top = (pageW - x2) / displayH
-      height = (x2 - x) / displayH
-      break
-    case 180:
-      // u = pageW - x, v' = v.
-      left = (pageW - x2) / displayW
-      width = (x2 - x) / displayW
-      top = (pageH - y2) / displayH
-      height = (y2 - y) / displayH
-      break
-    case 270:
-      // u = pageH - v = y, v' = x; the displayed box is pageH wide, pageW tall.
-      left = y / displayW
-      width = (y2 - y) / displayW
-      top = x / displayH
-      height = (x2 - x) / displayH
-      break
-    default:
-      left = x / displayW
-      width = (x2 - x) / displayW
-      top = (pageH - y2) / displayH
-      height = (y2 - y) / displayH
-      break
+function blockAtPagePoint(pageNum, clientX, clientY) {
+  const wrap = scrollRef.value?.querySelector(`[data-page="${pageNum}"]`)
+  const vp = pageViewports.value[pageNum - 1]
+  if (!wrap || !vp) return null
+  const rect = wrap.getBoundingClientRect()
+  if (!(rect.width > 0) || !(rect.height > 0)) return null
+  const xPct = ((clientX - rect.left) / rect.width) * 100
+  const yPct = ((clientY - rect.top) / rect.height) * 100
+  const blocks = (props.blocks || []).filter((b) => b && b.page === pageNum)
+  return blockAtPoint(blocks, vp, pageRotations.value[pageNum - 1] || 0, xPct, yPct)
+}
+
+/**
+ * 按下指针时的位置。用来区分「单击」和「划词」：按下到松开之间指针移动
+ * 超过阈值，或者这次拖出了选区，就只当划词，不当跳转。
+ */
+let downAt = null
+/** 指针移动超过这个像素数就算拖动（不是单击）。 */
+const CLICK_SLOP_PX = 4
+
+function onPagePointerDown(e) {
+  if (e.button !== undefined && e.button !== 0) {
+    downAt = null
+    return
   }
-  return { left: left * 100, top: top * 100, width: width * 100, height: height * 100 }
+  downAt = { x: e.clientX, y: e.clientY }
+}
+
+/**
+ * 单击页面某一段 → 让译文栏跳到对应译文段（emit pick-block）。
+ *
+ * 和划词的关系（用户定的交互）：点一下算跳，按住拖动仍算划词。
+ * - 拖动过（位移超阈值）→ 是划词，不跳；
+ * - 这次确实留下了选区（正在拖选或者上一次选中的文字还在）→ 不跳；
+ *   否则「想选这段」的第一次点击会被当成跳转，选区就没了；
+ * - 页面没在译文栏里（blocks 为空）→ 不跳。
+ */
+function onPageClick(e, pageNum) {
+  const down = downAt
+  downAt = null
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP_PX) return
+  const sel = typeof window.getSelection === 'function' ? window.getSelection() : null
+  if (sel && !sel.isCollapsed && String(sel).trim()) return
+  const block = blockAtPagePoint(pageNum, e.clientX, e.clientY)
+  if (block) emit('pick-block', block)
 }
 
 /**
@@ -1318,13 +1324,16 @@ function blockBoxPercent(block, vp, rotationDeg) {
  *
  * block 是 /api/fs/pdf-text 给的一块：page + x/x2/y/y2（PDF 坐标）。
  * 「一跳 + 一闪」：先滚到那一页，再画框——框在视口外时画了也看不见。
+ *
+ * `scroll: false` 用于「用户在页面上自己点的这一段」：他刚点的就是那儿，
+ * 框照画、一闪照做，但不再把页面滚到中间（那会把刚看的位置拽走）。
  */
-function highlightBlock(block) {
+function highlightBlock(block, { scroll = true } = {}) {
   if (!block || !block.page) return
   const wrap = scrollRef.value?.querySelector(`[data-page="${block.page}"]`)
   if (!wrap) return
   // 图片页识别出来的整页文字没有段落坐标，只跳回那一页。
-  const hasBox = ['x', 'x2', 'y', 'y2'].every((k) => typeof block[k] === 'number' && Number.isFinite(block[k]))
+  const hasBox = blockHasBox(block)
   if (!hasBox) {
     scrollToPage(block.page)
     return
@@ -1354,7 +1363,7 @@ function highlightBlock(block) {
   // had not been painted yet, so the smooth scroll had nothing to land on and
   // the view stayed put. Only the PDF's own scroller moves (see
   // scrollTargetIntoView): scrollIntoView also scrolled the translation rail.
-  scrollTargetIntoView(scrollRef.value, hlEl, { align: 'center' })
+  if (scroll) scrollTargetIntoView(scrollRef.value, hlEl, { align: 'center' })
 
   // A page far from the viewport may not be painted yet — make sure it is,
   // otherwise the box is drawn on an empty canvas and the user sees nothing.

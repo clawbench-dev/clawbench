@@ -1234,6 +1234,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			root TEXT NOT NULL DEFAULT '',
 			project_id INTEGER NOT NULL DEFAULT 0,
 			expires_at DATETIME,
+			password_hash TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
@@ -1270,11 +1271,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.SessionSharesDDL); err != nil {
 		return fmt.Errorf("failed to create session_shares table: %w", err)
 	}
+	// Share access password (bcrypt hash). Empty means no password.
+	if _, err := store.WriteExec(dbschema.ShareViewsDDL); err != nil {
+		return fmt.Errorf("failed to create share_views table: %w", err)
+	}
 	// Link expiry (share.link_ttl_days). NULL means "never expires", which is
 	// the right value for every row created before the setting existed.
 	for _, m := range []struct{ table, col, stmt string }{
 		{"file_shares", "expires_at", "ALTER TABLE file_shares ADD COLUMN expires_at DATETIME"},
 		{"session_shares", "expires_at", "ALTER TABLE session_shares ADD COLUMN expires_at DATETIME"},
+		{"file_shares", "password_hash", "ALTER TABLE file_shares ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"},
+		{"session_shares", "password_hash", "ALTER TABLE session_shares ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"},
 	} {
 		var present int
 		_ = store.ReadDB().QueryRow(
@@ -1361,6 +1368,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// existing row: those links were created under "never expire" and must
 		// not be retroactively killed.
 		"share_expires_at": "ALTER TABLE live_notes ADD COLUMN share_expires_at DATETIME",
+		// Optional access password (bcrypt) for the meeting link.
+		"share_password_hash": "ALTER TABLE live_notes ADD COLUMN share_password_hash TEXT NOT NULL DEFAULT ''",
+		// Whether share_expires_at was set explicitly by the owner; publishing
+		// must not overwrite an explicit expiry with the global default.
+		"share_expiry_explicit": "ALTER TABLE live_notes ADD COLUMN share_expiry_explicit INTEGER NOT NULL DEFAULT 0",
 		// Per-meeting switch for splitting a channel that carries several
 		// people. Existing meetings default to off: their transcripts already
 		// carry the participant label and re-running diarization is a choice.
@@ -2567,18 +2579,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: per-model thinking-effort picks (issue #552). A JSON object
-	// keyed by model id; '{}' means "no per-model pick", so the agent's
-	// model-independent default still applies. Additive and nullable-by-default,
-	// so existing agents keep their current behavior after the upgrade.
-	var hasEffortByModel int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='thinking_effort_by_model'").Scan(&hasEffortByModel)
-	if hasEffortByModel == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN thinking_effort_by_model TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add thinking_effort_by_model column to agents: %w", err)
-		}
-	}
-
 	// Migrate: persist the agent's advertised MCP transports alongside the other
 	// capability columns. Without these, http/sse would be re-learned from
 	// scratch on every restart and the first session after a restart would send
@@ -2682,6 +2682,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasAgentSkillAllow == 0 {
 		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN skill_allow TEXT NOT NULL DEFAULT '[]'`); err != nil {
 			return fmt.Errorf("failed to add skill_allow column to agents: %w", err)
+		}
+	}
+
+	// Migrate: the "unticked" half of the per-agent skill checklist. Default
+	// '[]' means "nothing explicitly unticked", so every row written before the
+	// column existed reads exactly as it did before (the whitelist in
+	// skill_allow still decides).
+	var hasAgentSkillUnpicked int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='skill_unpicked'").Scan(&hasAgentSkillUnpicked)
+	if hasAgentSkillUnpicked == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN skill_unpicked TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add skill_unpicked column to agents: %w", err)
 		}
 	}
 
@@ -2902,6 +2914,13 @@ var retiredColumns = []retiredColumn{
 	{"agents", "command"},
 	{"agents", "transport"},
 	{"agents", "acp_available_thinking_efforts"},
+	// agents.thinking_effort_by_model: a per-model effort memory that chat
+	// sessions wrote on every pick. It made one conversation's choice the
+	// default for every other conversation on the same model ("I changed one
+	// chat and all of them changed"). The agent's default effort is
+	// preferred_thinking_effort, configured in Settings; a session's own pick
+	// lives in that session's context_state.
+	{"agents", "thinking_effort_by_model"},
 	// chat_sessions: transport was never populated (0 of 2375 rows) and the
 	// path is derived from the agent's acp_command; title_renamed was replaced
 	// by title_source.

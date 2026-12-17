@@ -145,6 +145,22 @@ public class MainActivity extends AppCompatActivity {
     private SharedPreferences prefs;
 
     /**
+     * 左栏「浏览器」页签里的网页视图（原生，盖在页签的网页区上）。
+     *
+     * 安卓的 WebView 里放不了另一个 WebView，所以页签的界面还是前端那一套，
+     * 网页由这个视图盖在上面，位置由前端量好空白区再报过来。懒创建：不用
+     * 这个页签的人不该多一个 WebView 占内存。见 {@link EmbeddedBrowser}。
+     */
+    EmbeddedBrowser embeddedBrowser;
+
+    /** 根布局（网页视图要加到这里，位置按前端报来的空白区设）。 */
+    FrameLayout browserRootContainer() {
+        View root = findViewById(android.R.id.content);
+        if (root instanceof FrameLayout) return (FrameLayout) root;
+        return null;
+    }
+
+    /**
      * Phone-side read-aloud engine. Created once per Activity and driven from
      * the WebView bridge; null until onCreate so a destroyed Activity can never
      * be called back into.
@@ -2908,6 +2924,12 @@ public class MainActivity extends AppCompatActivity {
                 && ((ClawBenchWebView) webView).dismissSelectionMenu()) {
             return;
         }
+        // 浏览器页签的网页视图能后退时，返回键先退网页——跟普通浏览器一样。
+        // 它盖在主界面上面，用户按返回想的肯定是「回到上一页」。
+        if (embeddedBrowser != null && embeddedBrowser.isVisible() && embeddedBrowser.canGoBack()) {
+            embeddedBrowser.back();
+            return;
+        }
         // If in fullscreen video mode, exit fullscreen first
         if (customView != null) {
             WebChromeClient client = webView.getWebChromeClient();
@@ -3005,6 +3027,12 @@ public class MainActivity extends AppCompatActivity {
      * {@code evaluateJavascript()} cannot land on a destroyed instance.
      */
     void destroyWebView() {
+        // 嵌入的浏览器视图跟主 WebView 同生共死：主界面销毁时它也得释放，
+        // 否则下一个实例会拿到一块已经死掉的网页视图。
+        if (embeddedBrowser != null) {
+            embeddedBrowser.destroy();
+            embeddedBrowser = null;
+        }
         WebView view = webView;
         if (view == null) return;
         webView = null;
@@ -3052,6 +3080,7 @@ public class MainActivity extends AppCompatActivity {
         // that completes in the background must NOT be auto-marked read.
         notifyFrontendAppForeground(false);
         pauseWebView();
+        if (embeddedBrowser != null) embeddedBrowser.pause();
         // App going to background — start native WS so we still get
         // notifications when Android kills the WebView process. Also needed
         // when only the floating window or the Live Updates chip is enabled
@@ -3070,6 +3099,7 @@ public class MainActivity extends AppCompatActivity {
         AppLog.i(TAG, "MainActivity: onResume — isForeground=true, webViewConnected="
                 + webViewConnected);
         resumeWebView();
+        if (embeddedBrowser != null) embeddedBrowser.resume();
         notifyFrontendAppForeground(true);
         // Unconditional resume signal. notifyFrontendAppForeground(true) above
         // is a STATE report and is a no-op in the frontend when it still
@@ -3192,6 +3222,79 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             AppLog.w(TAG, "MainActivity: dispatchSelectionAction failed", e);
         }
+    }
+
+    /**
+     * 把嵌入浏览器的状态推给前端。
+     *
+     * 前端监听的是一组 window 事件（与桌面端同一套名字）：`browser_state`
+     * 带网址/标题/能否前进后退/加载中。网页视图在原生这边，只有这里能知道
+     * 它现在在哪儿，所以状态由这里往外推，而不是前端去问。
+     */
+    void dispatchBrowserState(String stateJson) {
+        if (stateJson == null) stateJson = "{}";
+        final String detail = stateJson;
+        runOnUiThread(() -> {
+            WebView wv = webView;
+            if (wv == null || isFinishing() || isDestroyed()) return;
+            try {
+                wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('browser_state', { detail: " + detail + " }))",
+                        null);
+            } catch (Exception e) {
+                AppLog.d(TAG, "dispatchBrowserState failed", e);
+            }
+        });
+    }
+
+    /**
+     * 把一次异步请求（执行脚本 / 截图）的结果交回前端。
+     *
+     * 前端按 reqId 找到那个还在等的 Promise：原生到 JS 只有 `evaluateJavascript`
+     * 这一条路，没法直接 resolve 一个 Promise，所以约定一个全局函数
+     * `window.__clawbenchBrowserResult(reqId, payload)`，由前端建好。
+     */
+    void dispatchBrowserResult(String reqId, String payloadJson) {
+        if (reqId == null) return;
+        final String id = jsString(reqId);
+        final String payload = payloadJson == null ? "{}" : payloadJson;
+        runOnUiThread(() -> {
+            WebView wv = webView;
+            if (wv == null || isFinishing() || isDestroyed()) return;
+            try {
+                wv.evaluateJavascript(
+                        "if (typeof window.__clawbenchBrowserResult === 'function')"
+                                + " window.__clawbenchBrowserResult(" + id + ", " + payload + ")",
+                        null);
+            } catch (Exception e) {
+                AppLog.d(TAG, "dispatchBrowserResult failed", e);
+            }
+        });
+    }
+
+    /** 把一个字符串写成 JS 字面量（转义引号与反斜杠，别让网址把脚本拼坏）。 */
+    static String jsString(String s) {
+        if (s == null) return "''";
+        StringBuilder b = new StringBuilder("'");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\'': b.append("\\'"); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '<': b.append("\\u003c"); break;
+                case '>': b.append("\\u003e"); break;
+                default: b.append(c);
+            }
+        }
+        return b.append('\'').toString();
+    }
+
+    /** 拿嵌入浏览器的实例，没有就建一个（懒创建）。包级可见：单测要调。 */
+    EmbeddedBrowser browser() {
+        if (embeddedBrowser == null) embeddedBrowser = new EmbeddedBrowser(this);
+        return embeddedBrowser;
     }
 
     /**
@@ -4486,6 +4589,103 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public String getServerUrl() {
             return activity.prefs.getString(KEY_SERVER_URL, "");
+        }
+
+        // ── 内嵌浏览器页签（左栏「浏览器」）───────────────────────────────
+        //
+        // 安卓的 WebView 里放不了另一个 WebView，所以页签的界面还是前端那一套
+        // （标签条、工具条、地址栏、空状态），网页本身由原生视图盖在页签的
+        // 网页区上，位置由前端量好空白区再报过来（`browserShow`）。
+        //
+        // 这些方法都是同步的（@JavascriptInterface 不能返回 Promise），异步的
+        // 两件事（执行脚本、截图）走 `window.__clawbenchBrowserResult(reqId, …)`
+        // 回调；状态变化走 `browser_state` 事件。
+
+        /** 显示某个标签的网页视图；rectJson = {x,y,w,h,dpr}（CSS 像素）。 */
+        @JavascriptInterface
+        public void browserShow(String tabId, String rectJson) {
+            activity.runOnUiThread(() -> activity.browser().show(tabId, rectJson));
+        }
+
+        /** 藏起来（切走页签、关掉页签）。 */
+        @JavascriptInterface
+        public void browserHide() {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.hide();
+            });
+        }
+
+        /** 关掉一个标签（释放它的网页视图）。 */
+        @JavascriptInterface
+        public void browserCloseTab(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.closeTab(tabId);
+            });
+        }
+
+        /** 载入一个网址（只认 http/https）。 */
+        @JavascriptInterface
+        public void browserLoad(String tabId, String url) {
+            activity.runOnUiThread(() -> activity.browser().load(tabId, url));
+        }
+
+        /** 停止加载（刷新按钮在加载中变成「停止」）。 */
+        @JavascriptInterface
+        public void browserStop(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
+            });
+        }
+
+        /** 页内查找（结果写回状态，前端从 browser_state 里读 findCount）。 */
+        @JavascriptInterface
+        public void browserFind(String tabId, String query) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
+            });
+        }
+
+        /** 刷新。 */
+        @JavascriptInterface
+        public void browserReload(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.reload(tabId);
+            });
+        }
+
+        /** 后退。 */
+        @JavascriptInterface
+        public void browserGoBack(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.goBack(tabId);
+            });
+        }
+
+        /** 前进。 */
+        @JavascriptInterface
+        public void browserGoForward(String tabId) {
+            activity.runOnUiThread(() -> {
+                if (activity.embeddedBrowser != null) activity.embeddedBrowser.forward(tabId);
+            });
+        }
+
+        /** 读一次某个标签的当前状态（JSON），给前端对齐用。 */
+        @JavascriptInterface
+        public String browserState(String tabId) {
+            EmbeddedBrowser b = activity.embeddedBrowser;
+            return b == null ? "{}" : b.stateJson(tabId);
+        }
+
+        /** 在某个标签的网页里跑一段脚本；结果经 `__clawbenchBrowserResult` 交回。 */
+        @JavascriptInterface
+        public void browserEval(String tabId, String reqId, String code) {
+            activity.runOnUiThread(() -> activity.browser().eval(tabId, reqId, code));
+        }
+
+        /** 截一张某个标签网页的图（JPEG base64）；结果同上。 */
+        @JavascriptInterface
+        public void browserCapture(String tabId, String reqId) {
+            activity.runOnUiThread(() -> activity.browser().capture(tabId, reqId));
         }
 
         /**

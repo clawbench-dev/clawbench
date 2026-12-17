@@ -50,16 +50,17 @@ test.describe.serial('Todo sample: app-provided agent', () => {
         name: string
         sourceApp?: string
         sourceKey?: string
-        mcpServers?: { mode?: string; names?: string[] }
+        mcpServers?: { picked?: string[]; unpicked?: string[] }
         skillAllow?: string[]
       }>
     }
     const butler = body.agents.find(a => a.sourceApp === 'todo-app' && a.sourceKey === 'butler')
     expect(butler).toBeTruthy()
     expect(butler!.name).toBe('待办管家')
-    // The app's MCP and skill are scoped to this agent only.
-    expect(butler!.mcpServers?.mode).toBe('selected')
-    expect(butler!.mcpServers?.names).toEqual(['todo'])
+    // The app's MCP and skill are scoped to this agent only: the manifest's
+    // mcp[] / skills are its initial checklist (picked), the rest of the app's
+    // resources are unpicked.
+    expect(butler!.mcpServers?.picked).toContain('todo')
     expect(butler!.skillAllow).toContain('todo-tasks')
   })
 

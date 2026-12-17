@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"clawbench/internal/agentcore"
@@ -153,38 +152,11 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 
 	case agentcore.EventUsage:
-		// Deliberately NOT forwarded as a `metadata` frame.
-		//
-		// One metadata frame per model round is a REPLACEMENT in the executor
-		// (e.responseMetadata = event.Meta), and the terminal `done` frame only
-		// fills fields that are still empty. So a turn with tool calls — several
-		// rounds — recorded the LAST round's tokens, and the `done` total was
-		// ignored: usage and cost were understated on every multi-round turn.
-		// The per-round figure has no consumer here (the UI shows the turn's
-		// total, which the `done` frame below carries), and a single-round turn
-		// is unaffected — done reports the same numbers this frame used to.
-		return nil
+		out = append(out, usageEvents(ev)...)
+		return out
 
 	case agentcore.EventCompacted:
-		// Two things ride this event: the summary (persisted by the executor so
-		// the next turn starts compacted) and a user-visible notice.
-		//
-		// The notice is deliberately NOT the summary itself. A summary is
-		// written for the model — dense, factual, and often long — so showing it
-		// in the transcript would read as an unprompted essay. The user needs to
-		// know THAT it happened and at what scale.
-		out = append(out, ai.StreamEvent{
-			Type:    "compacted",
-			Summary: ev.Summary,
-			// The boundary the executor records. Without it the executor had to
-			// write its own newest message id, which marked the turns the engine
-			// kept verbatim as "already summarized".
-			CompactedThroughHistory:   ev.CompactedThroughHistory,
-			CompactedThroughMessageID: ev.CompactedThroughMessageID,
-			SystemMessage: &ai.SystemMessageData{
-				Content: compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens),
-			},
-		})
+		out = append(out, t.compactedEvents(ev)...)
 
 	case agentcore.EventDone:
 		out = append(out, t.doneEvents(ev)...)
@@ -195,6 +167,76 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 			Error:  errorText(ev.Err),
 			Reason: reasonFor(ev.Err),
 		})
+	}
+	return out
+}
+
+// usageEvents is the EventUsage branch of translate.
+//
+// The per-round token totals are NOT forwarded as a `metadata` frame.
+//
+// One metadata frame per model round is a REPLACEMENT in the executor
+// (e.responseMetadata = event.Meta), and the terminal `done` frame only fills
+// fields that are still empty. So a turn with tool calls — several rounds —
+// recorded the LAST round's tokens, and the `done` total was ignored: usage
+// and cost were understated on every multi-round turn.
+//
+// The CONTEXT SIZE is different and IS forwarded: it is a snapshot of how full
+// the window is right now, which only gets better with more frequent updates.
+// Persisting it per round is what keeps the next turn from starting with no
+// measurement at all — a turn that ends abnormally (an over-long prompt
+// rejected by the provider, a server restart) never emits the terminal frame,
+// so the number would otherwise be lost and the next turn's compaction gate
+// would read the character estimate instead (measured: 52% reported for a
+// 1,049,015-token prompt).
+//
+// Only used/size travel here. The token totals stay turn-scoped so this frame
+// cannot overwrite the running total with one round's figure.
+func usageEvents(ev agentcore.Event) []ai.StreamEvent {
+	if ev.WindowTokens <= 0 {
+		return nil
+	}
+	return []ai.StreamEvent{{
+		Type: "usage_update",
+		Usage: &ai.UsageState{
+			Used: ev.ContextTokens,
+			Size: ev.WindowTokens,
+		},
+	}}
+}
+
+// compactedEvents is the EventCompacted branch of translate, split out for the
+// same reason toolStatus was: the switch there was one branch over the gocyclo
+// limit with it inline.
+//
+// Two things ride this event: the summary (persisted by the executor so the
+// next turn starts compacted) and a user-visible notice.
+//
+// The notice is deliberately NOT the summary itself. A summary is written for
+// the model — dense, factual, and often long — so showing it in the transcript
+// would read as an unprompted essay. The user needs to know THAT it happened
+// and at what scale.
+//
+// The notice travels as CONTENT (the assistant bubble's text), not as a
+// timeline system row. A /compact turn runs no model round, so the bubble had
+// nothing in it at all: the executor classified the turn as empty and stamped
+// a "AI returned no content" warning on it, and auto-continue then treated
+// that as an abnormally ended turn and resumed the agent — which read the
+// literal "/compact" text as its task and started working. Putting the notice
+// in the bubble fixes both: the turn has content, and the user sees what
+// happened where the reply would have been.
+func (t *translator) compactedEvents(ev agentcore.Event) []ai.StreamEvent {
+	out := []ai.StreamEvent{{
+		Type:    "compacted",
+		Summary: ev.Summary,
+		// The boundary the executor records. Without it the executor had to
+		// write its own newest message id, which marked the turns the engine
+		// kept verbatim as "already summarized".
+		CompactedThroughHistory:   ev.CompactedThroughHistory,
+		CompactedThroughMessageID: ev.CompactedThroughMessageID,
+	}}
+	if notice := t.compactionNotice(ev.Dropped, ev.SummaryTokens, ev.WindowTokens); notice != "" {
+		out = append(out, ai.StreamEvent{Type: "content", Content: notice})
 	}
 	return out
 }
@@ -340,13 +382,24 @@ func (t *translator) localize(id string, data ...map[string]any) string {
 // It names the scale (how many messages were folded away and how full the
 // context now is) because "it forgot" and "it summarized" look identical from
 // the outside, and only one of them is a problem.
-func compactionNotice(dropped, afterTokens, windowTokens int) string {
+//
+// Localized like every other notice this backend writes: the text is persisted
+// to the transcript in the active locale, so a hardcoded English line read as a
+// bug to a Chinese UI (and did — this was the only notice in the file that
+// skipped t.localize).
+//
+// dropped == 0 is the "nothing to fold" case: a /compact whose conversation
+// already fits the keep budget. It still needs a line, or the turn ends with an
+// empty bubble (the reported defect).
+func (t *translator) compactionNotice(dropped, afterTokens, windowTokens int) string {
+	if dropped == 0 {
+		return t.localize("BuiltinNothingToCompactNotice")
+	}
 	if windowTokens <= 0 {
-		return fmt.Sprintf("Earlier messages were summarized to fit the context window (%d messages folded).", dropped)
+		return t.localize("BuiltinCompactedNoticeNoWindow", map[string]any{"Dropped": dropped})
 	}
 	pct := afterTokens * 100 / windowTokens
-	return fmt.Sprintf("Earlier messages were summarized to fit the context window "+
-		"(%d messages folded; context is now about %d%% full).", dropped, pct)
+	return t.localize("BuiltinCompactedNotice", map[string]any{"Dropped": dropped, "Pct": pct})
 }
 
 // errorText renders a terminal error for the transcript.

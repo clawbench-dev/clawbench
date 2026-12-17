@@ -29,6 +29,19 @@
             <span class="share-notice-warning">{{ t('shareDialog.securityHint') }}</span>
           </div>
         </div>
+
+        <ShareSecurityFields
+          v-if="!linkUrl"
+          v-model:password="password"
+          v-model:ttl-days="ttlDays"
+          mode="create"
+          :default-ttl-days="defaultTtlDays"
+        />
+        <div v-else-if="hasPassword || expiresAt" class="share-dialog-security-status">
+          <Lock v-if="hasPassword" :size="12" />
+          <span v-if="hasPassword">{{ t('shareSecurity.statusPasswordSet') }}</span>
+          <span v-if="expiresAt">{{ t('shareSecurity.statusExpires', { time: formatExpiry(expiresAt) }) }}</span>
+        </div>
       </template>
 
       <!-- Link bar -->
@@ -89,7 +102,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ExternalLink, Info, Link2, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { ExternalLink, Info, Link2, Lock, RefreshCw, Trash2 } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
@@ -103,7 +116,9 @@ import { openExternalUrl } from '@/utils/externalLink'
 // dialogs load it; see the file header for why it cannot be scoped.
 import '@/assets/share-dialog.css'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import { buildShareLinks } from '@/composables/useShareLinks'
+import { serverConfig } from '@/composables/useSettingsConfig'
 
 const props = defineProps({
   open: Boolean,
@@ -124,6 +139,17 @@ const errorMsg = ref('')
 const linkUrl = ref('')
 /** Every address this share can be opened on; linkUrl is the primary. */
 const shareLinks = ref([])
+const password = ref('')
+const ttlDays = ref('')
+const hasPassword = ref(false)
+const expiresAt = ref('')
+
+const defaultTtlDays = computed(() => Number(serverConfig.value['share.link_ttl_days'] ?? 0) || 0)
+
+function formatExpiry(iso) {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
+}
 
 /** The notice under the file identity: wording depends on whether this link
  *  opens a file preview or a browsable folder. */
@@ -153,11 +179,17 @@ async function loadStatus() {
   busy.value = true
   errorMsg.value = ''
   linkUrl.value = ''
+  password.value = ''
+  ttlDays.value = ''
+  hasPassword.value = false
+  expiresAt.value = ''
   try {
     const resp = await fetch(`/api/share?path=${encodeURIComponent(props.file.path)}`)
     if (!resp.ok) throw new Error(resp.statusText)
     const data = await resp.json()
     if (data.path) {
+      hasPassword.value = data.hasPassword === true
+      expiresAt.value = typeof data.expiresAt === 'string' ? data.expiresAt : ''
       await setLinksForPath(data.path)
       markShared(props.file.path)
     } else {
@@ -171,19 +203,29 @@ async function loadStatus() {
 }
 
 async function createLink() {
-  creating.value = true
   errorMsg.value = ''
+  const ttlRaw = ttlDays.value.trim()
+  if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
+    errorMsg.value = t('shareSecurity.ttlInvalid')
+    return
+  }
+  const body = { path: props.file.path }
+  if (password.value) body.password = password.value
+  if (ttlRaw !== '') body.ttlDays = Number(ttlRaw)
+  creating.value = true
   try {
     const resp = await fetch('/api/share', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: props.file.path }),
+      body: JSON.stringify(body),
     })
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}))
       throw new Error(err.error || resp.statusText)
     }
     const data = await resp.json()
+    hasPassword.value = data.hasPassword === true
+    expiresAt.value = typeof data.expiresAt === 'string' ? data.expiresAt : ''
     await setLinksForPath(data.path)
     markShared(props.file.path)
     // Covers both "create" and "regenerate" (which calls this): either way the
@@ -215,6 +257,10 @@ async function revokeLink() {
     const resp = await fetch(`/api/share?path=${encodeURIComponent(props.file.path)}`, { method: 'DELETE' })
     if (!resp.ok) throw new Error(resp.statusText)
     linkUrl.value = ''
+    password.value = ''
+    ttlDays.value = ''
+    hasPassword.value = false
+    expiresAt.value = ''
     markUnshared(props.file.path)
     emitShareChanged('file')
     toast.show(t('shareDialog.revoked'), { icon: 'link', type: 'success', duration: 2000 })
@@ -256,6 +302,15 @@ async function revokeLink() {
 /* First load: preview the summary blocks instead of a one-line "loading". */
 .share-dialog-skeleton {
   padding: var(--space-2) 0;
+}
+
+.share-dialog-security-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 4px);
+  flex-wrap: wrap;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-secondary);
 }
 
 </style>

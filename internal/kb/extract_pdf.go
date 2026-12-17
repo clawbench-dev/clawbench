@@ -1,7 +1,9 @@
 package kb
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/ledongthuc/pdf"
@@ -25,7 +27,7 @@ func extractPDF(path string) (blocks []Block, err error) {
 
 	f, r, err := pdf.Open(path)
 	if err != nil {
-		return nil, &FileError{Reason: ReasonPDFEncrypted, Err: err}
+		return nil, &FileError{Reason: pdfOpenReason(err), Err: err}
 	}
 	defer func() { _ = f.Close() }()
 
@@ -48,6 +50,35 @@ func extractPDF(path string) (blocks []Block, err error) {
 		return nil, &FileError{Reason: ReasonPDFNoText, Err: ErrNoText}
 	}
 	return blocks, nil
+}
+
+// pdfOpenReason classifies a failure from pdf.Open.
+//
+// It used to be a flat "encrypted" for every failure, which is what the panel
+// then showed the user: a truncated download ("not a PDF file: missing %EOF")
+// or a missing file came back as "this PDF is encrypted", and the advice that
+// goes with that code — remove the password — cannot fix either of them.
+//
+// The other direction matters too: an encrypted file does not always fail with
+// the library's password error. The library rejects encryption it cannot handle
+// outright (AES-256, an unknown filter, a missing O/U entry) with its own
+// message, and those ARE encryption problems — the user's fix is still "remove
+// the password", not "download the file again". So the check is on the message
+// as well as the sentinel.
+func pdfOpenReason(err error) string {
+	if errors.Is(err, pdf.ErrInvalidPassword) {
+		return ReasonPDFEncrypted
+	}
+	// A file that is not there, or cannot be opened at all, is not an
+	// encryption problem — and its error text carries the PATH, which may well
+	// contain the word "encrypt". Check it before the message match.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		return ReasonPDFMalformed
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "encrypt") {
+		return ReasonPDFEncrypted
+	}
+	return ReasonPDFMalformed
 }
 
 func pdfPageText(r *pdf.Reader, pageNum int) (text string, err error) {

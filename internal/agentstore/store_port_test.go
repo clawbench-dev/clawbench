@@ -291,7 +291,6 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		"id": true, "name": true, "specialty": true, "backend": true,
 		"thinking_effort": true, "thinking_effort_levels": true,
 		"preferred_mode": true, "preferred_model": true, "preferred_thinking_effort": true,
-		"thinking_effort_by_model": true,
 		// Per-model picks among the agent's own config options (issue #746).
 		"preferred_config_options": true,
 		"custom_system_prompt":     true, "avatar": true,
@@ -325,9 +324,11 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// Per-agent tool grant (JSON) for the built-in backend. Only that
 		// backend reads it; an external CLI's tools live in its own process.
 		"tool_policy": true,
-		// Per-agent skill whitelist (JSON array of canonical names). Empty means
-		// no cross-agent skill is injected into this agent's prompt.
-		"skill_allow": true,
+		// Per-agent skill checklist (JSON arrays of canonical names): the names
+		// explicitly ticked (skill_allow) and explicitly unticked
+		// (skill_unpicked). A name in neither follows the source default.
+		"skill_allow":    true,
+		"skill_unpicked": true,
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,
@@ -1505,7 +1506,8 @@ func TestUpdateAppAgentFields(t *testing.T) {
 	err := agentstore.UpdateAppAgentFields("app.demo.writer", "Writer 2", "copywriter",
 		"write things", "avatar.png",
 		[]string{"summarize", "translate"},
-		model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}})
+		[]string{"other-skill"},
+		model.MCPServerPolicy{Picked: []string{"todo"}, Unpicked: []string{"search"}})
 	require.NoError(t, err)
 
 	loaded, err := agentstore.LoadAgentsFromDB()
@@ -1517,8 +1519,9 @@ func TestUpdateAppAgentFields(t *testing.T) {
 	assert.Equal(t, "write things", got.CustomSystemPrompt)
 	assert.Equal(t, "avatar.png", got.Avatar)
 	assert.Equal(t, []string{"summarize", "translate"}, got.SkillAllow)
-	assert.Equal(t, model.MCPPolicySelected, got.MCPServers.Mode)
-	assert.Equal(t, []string{"todo"}, got.MCPServers.Names)
+	assert.Equal(t, []string{"other-skill"}, got.SkillUnpicked)
+	assert.Equal(t, []string{"todo"}, got.MCPServers.Picked)
+	assert.Equal(t, []string{"search"}, got.MCPServers.Unpicked)
 	assert.Equal(t, "codex", got.Backend, "backend is not app-owned")
 	assert.Equal(t, "gpt-5", got.PreferredModel, "model choice is not app-owned")
 
@@ -1582,7 +1585,7 @@ func TestAppAgentFields_Matches(t *testing.T) {
 		CustomPrompt:     "write",
 		Avatar:           "a.png",
 		SkillAllow:       []string{"summarize"},
-		MCPServers:       model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}},
+		MCPServers:       model.MCPServerPolicy{Picked: []string{"todo"}, Unpicked: []string{"search"}},
 		ToolPolicy:       model.ToolPolicy{Allow: []string{model.CapFSRead}},
 		ToolPolicyCustom: false,
 	}
@@ -1593,7 +1596,7 @@ func TestAppAgentFields_Matches(t *testing.T) {
 			CustomSystemPrompt: "write",
 			Avatar:             "a.png",
 			SkillAllow:         []string{"summarize"},
-			MCPServers:         model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}},
+			MCPServers:         model.MCPServerPolicy{Picked: []string{"todo"}, Unpicked: []string{"search"}},
 			ToolPolicy:         model.ToolPolicy{Allow: []string{model.CapFSRead}, MaxRounds: 9, RestrictToWorkDir: true},
 		}
 	}
@@ -1608,10 +1611,13 @@ func TestAppAgentFields_Matches(t *testing.T) {
 		"avatar":    func(a *model.Agent) { a.Avatar = "b.png" },
 		"skills":    func(a *model.Agent) { a.SkillAllow = []string{"translate"} },
 		"skill len": func(a *model.Agent) { a.SkillAllow = []string{"summarize", "translate"} },
-		"mcp mode":  func(a *model.Agent) { a.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll} },
-		"mcp names": func(a *model.Agent) {
-			a.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"search"}}
+		"mcp picked": func(a *model.Agent) {
+			a.MCPServers = model.MCPServerPolicy{Picked: []string{"other"}, Unpicked: []string{"search"}}
 		},
+		"mcp unpicked": func(a *model.Agent) {
+			a.MCPServers = model.MCPServerPolicy{Picked: []string{"todo"}, Unpicked: []string{"other"}}
+		},
+		"skill unpicked": func(a *model.Agent) { a.SkillUnpicked = []string{"summarize"} },
 		"grants": func(a *model.Agent) {
 			a.ToolPolicy = model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}}
 		},

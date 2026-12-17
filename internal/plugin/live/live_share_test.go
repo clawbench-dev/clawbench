@@ -2688,3 +2688,206 @@ func TestLiveWS_KickingTheScreenSharerBroadcastsTheScreenState(t *testing.T) {
 	assert.Equal(t, liveshare.MsgScreenState, after.Type)
 	assert.False(t, after.Sharing, "the kicked sharer's slot must be reported empty")
 }
+
+func TestLiveShareCreate_StoresLinkSecurityForTheMeetingRow(t *testing.T) {
+	resetLiveRegistry(t)
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sec"), map[string]any{
+		"title":    "安全会议",
+		"password": "pass-1234",
+		"ttlDays":  7,
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	t.Cleanup(func() { pendingShareSecurity.Delete(resp.Token) })
+
+	v, ok := pendingShareSecurity.Load(resp.Token)
+	require.True(t, ok, "create must hand the security choice to the meeting row")
+	sec := v.(pendingShareSecurityValue)
+	assert.NotEmpty(t, sec.passwordHash)
+	assert.True(t, sec.expiresSet)
+	assert.NotNil(t, sec.expiresAt)
+
+	// A too-short password is rejected before any room is created.
+	resetLiveRegistry(t)
+	w = httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/bad"), map[string]any{
+		"password": "abc",
+	}))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, 0, liveShareRoomCountForTest())
+}
+
+// 建会时的校验与中继分支：ttlDays 越界直接拒（不建房间）、要中继但没配
+// 中继也拒（不能悄悄降级成 8 人 p2p 会议）。
+func TestLiveShareCreate_RejectsBadTTLAndMissingRelay(t *testing.T) {
+	resetLiveRegistry(t)
+
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/ttl"), map[string]any{
+		"ttlDays": -1,
+	}))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, 0, liveShareRoomCountForTest(), "校验失败不能留下房间")
+
+	resetLiveRegistry(t)
+	withLiveSFUTestDB(t)
+	w = httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/relay"), map[string]any{
+		"useRelay": true,
+	}))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "LiveShareRelayNotConfigured")
+	assert.Equal(t, 0, liveShareRoomCountForTest(), "中继没配就不该建房间")
+}
+
+// 会议进行中（已有发布者）时第二次 POST 只回当前状态，不改房间开关：
+// 否则另一台设备的创建表单会把正在开会的人的麦克风/共享屏全关掉。
+func TestLiveShareCreate_SecondPostDuringMeetingDoesNotRewriteState(t *testing.T) {
+	resetLiveRegistry(t)
+
+	var first liveShareManageResponse
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/live"), map[string]any{
+		"title":     "进行中的会议",
+		"allowTalk": true,
+		"notes":     true,
+		"screen":    true,
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &first))
+
+	room := LiveRegistry.Get(first.Token)
+	require.NotNil(t, room)
+	// 模拟发布者已接入：房间进入「进行中」。
+	require.True(t, room.ReservePublisher(), "测试夹具：占住发布者槽位")
+
+	// 另一台设备 POST 了一个空表单（所有开关默认 false）。
+	w2 := httptest.NewRecorder()
+	ServeLiveShareManage(w2, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/live"), nil))
+	require.Equal(t, http.StatusOK, w2.Code)
+
+	assert.True(t, room.TalkEnabled(), "进行中的会议不能被第二次 POST 关掉麦克风")
+	assert.True(t, room.NotesEnabled(), "进行中的会议不能被第二次 POST 关掉听记")
+	assert.True(t, room.HostScreen(), "进行中的会议不能被第二次 POST 关掉共享屏")
+}
+
+// 只有「起始状态」才收下密码与过期时间：会议进行中再来一次 POST 不能重新
+// 装上用户已经关掉的密码。
+func TestLiveShareCreate_PendingSecurityOnlyOnStartingRoom(t *testing.T) {
+	resetLiveRegistry(t)
+
+	var first liveShareManageResponse
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sec2"), nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &first))
+
+	room := LiveRegistry.Get(first.Token)
+	require.NotNil(t, room)
+	require.True(t, room.ReservePublisher(), "测试夹具：占住发布者槽位")
+
+	w2 := httptest.NewRecorder()
+	ServeLiveShareManage(w2, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sec2"), map[string]any{
+		"password": "pass-1234",
+		"ttlDays":  3,
+	}))
+	require.Equal(t, http.StatusOK, w2.Code)
+
+	_, ok := pendingShareSecurity.Load(first.Token)
+	assert.False(t, ok, "进行中的会议不能再挂上新的密码/过期时间")
+}
+
+// 发布者接入时才建会议记录行：这时把建会表单选的「分人」与「链接密码/过期」
+// 落到行上。这是 pending* 跨请求传递的落点，走漏了会议记录就丢了设置。
+func TestStartLiveMeetingRecord_AppliesPendingDiarizeAndSecurity(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+
+	room, err := LiveRegistry.Create(projPath(project), "带设置的会议")
+	require.NoError(t, err)
+	token := room.Token()
+
+	pendingDiarize.Store(token, true)
+	pendingShareSecurity.Store(token, pendingShareSecurityValue{
+		passwordHash: "hashed-pass",
+		expiresSet:   true,
+		expiresAt:    service.ShareExpiryForDays(3),
+	})
+	t.Cleanup(func() { pendingShareSecurity.Delete(token) })
+
+	pid := startLiveMeetingRecord(token, project, room)
+	require.Positive(t, pid)
+
+	// 会议记录行已建出来。
+	_, exists, err := service.GetLiveNote(token)
+	require.NoError(t, err)
+	require.True(t, exists, "会议记录行必须已建出")
+
+	// 分人开关与密码都落到了行上（建会表单的选择不会因为跨请求而丢）。
+	var diarize int
+	require.NoError(t, db.QueryRow(`SELECT diarize_enabled FROM live_notes WHERE token = ?`, token).Scan(&diarize))
+	assert.Equal(t, 1, diarize)
+
+	hash, found, err := service.GetLiveNoteSharePasswordHash(token)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "hashed-pass", hash)
+
+	// pending 已被取走：下一次接入不会重复应用（也就不会把用户后来关掉的
+	// 密码又装回去）。
+	_, stillPending := pendingShareSecurity.Load(token)
+	assert.False(t, stillPending)
+	_, diarizeStillPending := pendingDiarize.Load(token)
+	assert.False(t, diarizeStillPending)
+}
+
+// 没有挂任何 pending 设置时，会议记录行照常建出来（不 panic、不带密码）。
+func TestStartLiveMeetingRecord_NoPendingSettings(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	project := t.TempDir()
+
+	room, err := LiveRegistry.Create(projPath(project), "普通会议")
+	require.NoError(t, err)
+	pid := startLiveMeetingRecord(room.Token(), project, room)
+	require.Positive(t, pid)
+
+	hash, _, err := service.GetLiveNoteSharePasswordHash(room.Token())
+	require.NoError(t, err)
+	assert.Empty(t, hash, "没设密码时哈希为空")
+}
+
+// 建会要中继且中继已配好：房间进 SFU 模式，响应里带 relay 信息。
+// 这条覆盖 liveShareRelayConfig 的成功路径与 applyLiveShareStartingState 的
+// useRelay 分支。
+func TestLiveShareCreate_WithConfiguredRelayUsesSFU(t *testing.T) {
+	withLiveSFUTestDB(t)
+	resetLiveRegistry(t)
+
+	key, secret := "lk-key", "lk-secret"
+	_, err := service.SaveLiveSFUConfig(service.LiveSFUPatch{
+		URL: "ws://127.0.0.1:7880", APIKey: &key, APISecret: &secret,
+	})
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	ServeLiveShareManage(w, liveReq(t, http.MethodPost, "/api/live-share", projPath("/proj/sfu"), map[string]any{
+		"useRelay": true,
+		"title":    "中继会议",
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp liveShareManageResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, liveshare.ModeSFU, resp.Mode, "配好中继就要真的走 SFU")
+	require.NotNil(t, resp.Relay, "SFU 响应必须带 relay 信息")
+	assert.NotEmpty(t, resp.Relay.Token, "要给发布者签一个 host token")
+	room := LiveRegistry.Get(resp.Token)
+	require.NotNil(t, room)
+	assert.True(t, room.UseRelay())
+}

@@ -69,6 +69,33 @@
           <span>{{ shareEnabled ? t('meeting.detail.sharePublicDesc') : t('meeting.detail.sharePrivateDesc') }}</span>
         </div>
 
+        <div class="res-share-security" data-role="meeting-share-security">
+          <ShareSecurityFields
+            v-model:password="editPassword"
+            v-model:ttl-days="editTtlDays"
+            v-model:clear-password="editClearPassword"
+            mode="edit"
+            :has-password="shareHasPassword === true"
+          />
+          <div v-if="shareHasPassword || shareExpiresAt" class="res-share-security-status">
+            <span v-if="shareHasPassword">{{ t('shareSecurity.statusPasswordSet') }}</span>
+            <span v-if="shareExpiresAt">
+              {{ t('shareSecurity.statusExpires', { time: formatExpiry(shareExpiresAt) }) }}
+            </span>
+          </div>
+          <div class="res-share-security-foot">
+            <button
+              class="fbtn"
+              type="button"
+              data-role="meeting-share-save-security"
+              :disabled="savingSecurity"
+              @click="saveShareSecurity"
+            >
+              {{ savingSecurity ? t('common.loading') : t('shareCenter.saveSettings') }}
+            </button>
+          </div>
+        </div>
+
         <div class="res-share-foot">
           <button
             class="fbtn"
@@ -220,7 +247,7 @@
  * row exactly like a file-manager row; the paperclip is the touch fallback
  * (the chat column is not visible in the narrow layout).
  */
-import { computed, reactive, toRefs, watch } from 'vue'
+import { computed, reactive, ref, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AudioLines,
@@ -243,6 +270,7 @@ import {
 import FileIcon from '@/components/common/FileIcon.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ShareAddressList from '@/components/common/ShareAddressList.vue'
+import ShareSecurityFields from '@/components/share/ShareSecurityFields.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 // The publish action wears the shared pill. A component that uses `.fbtn`
 // without going through ModalDialog loads the sheet itself — an ancestor
@@ -281,9 +309,13 @@ const props = defineProps<{
   shareEnabled?: boolean
   /** A toggle is in flight — the checkbox is disabled until the server agrees. */
   shareSaving?: boolean
+  /** Whether the meeting link has an access password. */
+  shareHasPassword?: boolean
+  /** Link expiry (RFC3339), empty when permanent. */
+  shareExpiresAt?: string
 }>()
 
-const emit = defineEmits<{ reload: []; 'update:shareEnabled': [value: boolean] }>()
+const emit = defineEmits<{ reload: []; 'update:shareEnabled': [value: boolean]; 'security-saved': [] }>()
 
 // Attaching a resource by dragging it onto the chat is a wide-screen gesture —
 // on a narrow layout the chat column is never on screen next to this list.
@@ -300,6 +332,56 @@ const { openFilePath } = useFilePathAnnotation()
 const { groups, loading, error, total } = toRefs(props)
 const reload = () => emit('reload')
 const shareLinks = computed(() => props.links ?? [])
+
+const editPassword = ref('')
+const editTtlDays = ref('')
+const editClearPassword = ref(false)
+const savingSecurity = ref(false)
+
+function formatExpiry(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString()
+}
+
+async function saveShareSecurity(): Promise<void> {
+  if (!props.shareToken) return
+  const ttlRaw = editTtlDays.value.trim()
+  if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
+    toast.show(t('shareSecurity.ttlInvalid'), { icon: 'warning', type: 'error', duration: 2500 })
+    return
+  }
+  const body: Record<string, unknown> = { kind: 'meeting', token: props.shareToken }
+  if (editClearPassword.value) body.password = ''
+  else if (editPassword.value) body.password = editPassword.value
+  if (ttlRaw !== '') body.ttlDays = Number(ttlRaw)
+  if (!('password' in body) && !('ttlDays' in body)) {
+    toast.show(t('shareCenter.nothingToSave'), { icon: 'info', type: 'info', duration: 1800 })
+    return
+  }
+  savingSecurity.value = true
+  try {
+    const resp = await fetch('/api/share/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    })
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}))
+      throw new Error(err.error || resp.statusText)
+    }
+    editPassword.value = ''
+    editTtlDays.value = ''
+    editClearPassword.value = false
+    toast.show(t('shareCenter.settingsSaved'), { icon: 'link', type: 'success', duration: 2000 })
+    emit('security-saved')
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    savingSecurity.value = false
+  }
+}
 
 /**
  * Whether meeting links may be published right now (功能编排 → 分享, and its
@@ -731,5 +813,28 @@ function metaFor(item: MeetingResourceItem): string {
    way to attach. */
 @media (hover: none), (max-width: 960px) {
   .res-actions { opacity: 1; transform: none; }
+}
+
+.res-share-security {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.res-share-security-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 4px);
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-secondary);
+}
+
+.res-share-security-foot {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

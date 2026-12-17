@@ -214,7 +214,16 @@ const frontendPort = parseInt(process.env.VITE_FRONTEND_PORT || '20001', 10)
 
 export default defineConfig({
   plugins: [
-    vue(),
+    // `webview` is Electron's page element (the left dock's 「浏览器」 tab): a
+    // real DOM tag, not a Vue component. Without this the compiler warns
+    // "Failed to resolve component: webview" and tries to look one up.
+    vue({
+      template: {
+        compilerOptions: {
+          isCustomElement: (tag) => tag === 'webview',
+        },
+      },
+    }),
     VueI18nPlugin({
       include: resolve(__dirname, 'web/src/i18n/locales/**'),
       strictMessage: false,

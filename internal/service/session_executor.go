@@ -761,24 +761,15 @@ func (e *SessionExecutor) handleNonTerminalEvent(event ai.StreamEvent) {
 			SetBuiltinSummary(e.cfg.SessionID,
 				builtinSummaryFromCompaction(event, e.cfg.ChatRequest.History))
 		}
-		// Forward as a system_message so it lands in the transcript as a
-		// timeline note. The "compacted" type is an internal signal: the
-		// frontend has no renderer for it, and an unhandled type would be
-		// dropped (the notice would silently never appear).
-		notice := ""
-		if event.SystemMessage != nil {
-			notice = event.SystemMessage.Content
-		}
-		if notice != "" {
-			if id, err := AddSystemMessage(e.cfg.ProjectPath, e.timelineSID(), notice); err != nil {
-				slog.Warn("compaction notice: persist failed", "err", err, "sid", e.cfg.SessionID)
-			} else {
-				ws.EmitToSession(e.timelineSID(), ai.StreamEvent{
-					Type:          eventTypeSystemMessage,
-					SystemMessage: &ai.SystemMessageData{MessageID: id, Content: notice},
-				})
-			}
-		}
+		// The "compacted" type is an internal signal and is swallowed here.
+		//
+		// The user-visible notice is NOT carried on this event: the backend
+		// emits it as ordinary content, so it lands in the assistant bubble.
+		// That is the fix for a /compact turn ending with an empty reply — a
+		// system-row notice left the bubble with no content, the executor
+		// stamped "AI returned no content" on it, and auto-continue treated
+		// that as an abnormally ended turn and resumed the agent (which then
+		// read the literal "/compact" text as its task and started working).
 		return
 	}
 

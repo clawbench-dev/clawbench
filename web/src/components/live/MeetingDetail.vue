@@ -339,7 +339,10 @@
               :share-token="record?.token || ''"
               :share-enabled="record?.shareEnabled === true"
               :share-saving="shareSaving"
+              :share-has-password="record?.hasPassword === true"
+              :share-expires-at="record?.expiresAt || ''"
               @reload="reloadResources"
+              @security-saved="onShareSecuritySaved"
               @update:share-enabled="setShareEnabled"
             />
           </template>
@@ -1221,6 +1224,10 @@ async function confirmRegenerate(): Promise<void> {
  * was instead of showing a state that did not persist.
  */
 const shareSaving = ref(false)
+
+function onShareSecuritySaved(): void {
+  void load(true)
+}
 
 async function setShareEnabled(enabled: boolean): Promise<void> {
   const current = record.value

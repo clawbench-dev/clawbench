@@ -9,7 +9,7 @@ export interface SkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'project' | 'user' | 'git' | 'market' | 'other' | 'app'
+  source_kind: 'own' | 'project' | 'user' | 'git' | 'market' | 'other' | 'app' | 'shipped'
   source_label: string
   agent_id?: string
   /**
@@ -141,6 +141,12 @@ export function canonicalSkillName(name: string): string {
  * A shared (.agents/skills) skill is labelled "generic" rather than by agent:
  * the directory is read by several backends, so naming whichever one happens to
  * be installed would be misleading.
+ *
+ * One function for every list (global page + per-agent drawer). They used to
+ * keep two copies and disagreed: a self-improvement-managed skill
+ * (`user` + label `self-improve`, see internal/skill/registry.go) showed as
+ * "ClawBench built-in" in the drawer and "user directory" on the global page.
+ * The drawer was right — it is ClawBench's own, not a file the user wrote.
  */
 export function skillSourceLabel(
   s: Pick<SkillRow, 'shared' | 'source_kind' | 'source_label' | 'agent_id'>,
@@ -153,7 +159,9 @@ export function skillSourceLabel(
     case 'project':
       return t('settings.items.skillsSourceProject')
     case 'user':
-      return t('settings.items.skillsSourceUser')
+      return s.source_label === 'self-improve'
+        ? t('settings.items.skillsSourceBuiltin')
+        : t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
     case 'market':
@@ -164,6 +172,8 @@ export function skillSourceLabel(
       // The server already resolved the app id to its display name; without
       // one (app removed or broken) the label is the bare id.
       return t('settings.items.skillsSourceApp', { name: s.source_label })
+    case 'shipped':
+      return t('settings.items.skillsSourceShipped')
     case 'other':
       // No agent id (a shared source, or a directory no agent declared) — fall
       // back to the server's label rather than rendering an empty "Agent ".
@@ -401,6 +411,10 @@ export const SOURCE_KIND_PRIORITY: SkillRow['source_kind'][] = [
   'market',
   'other',
   'app',
+  // Mirrors the backend's SourceShipped = 7 (lowest of all): factory content
+  // loses to anything the user installed or wrote. Listed explicitly so a new
+  // kind added later cannot silently shift it.
+  'shipped',
 ]
 
 function sourceRank(kind: SkillRow['source_kind']): number {

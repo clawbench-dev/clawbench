@@ -459,6 +459,129 @@ describe('PdfPreview', () => {
     expect(after.style.width).toBe('40%')
     expect(after.style.height).toBe('20%')
   })
+
+  /**
+   * 在页面上点中的那一段，框和点译文画出来的是同一个（同位置、同样式），
+   * 只是不再把页面滚到中间——用户刚点的就是那儿。
+   */
+  it('frames a block without scrolling the page when the click came from the page itself', async () => {
+    const wrapper = await mountWithPages([['Hello']])
+    const vm = wrapper.vm as any
+    const scroller = wrapper.find('.pdf-pages-scroll').element as HTMLElement
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 })
+    let scrolled = 0
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrolled,
+      set: (v: number) => { scrolled = v },
+    })
+
+    vm.highlightBlock({ page: 1, x: 10, x2: 50, y: 60, y2: 80 }, { scroll: false })
+    const hl = wrapper.find('.pdf-hl').element as HTMLElement
+    expect(hl.style.left).toBe('10%')
+    expect(hl.style.top).toBe('20%')
+    expect(hl.style.width).toBe('40%')
+    expect(hl.style.height).toBe('20%')
+    expect(scrolled).toBe(0)
+
+    // 反向（点译文）时照旧滚到中间：给元素一个真值的盒子，jsdom 不做布局。
+    const rect = (top: number) => ({
+      top, left: 0, right: 400, bottom: top + 20, width: 400, height: 20, x: 0, y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+    scroller.getBoundingClientRect = () => rect(0)
+    const origRect = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = () => rect(1000)
+    try {
+      vm.highlightBlock({ page: 1, x: 10, x2: 50, y: 60, y2: 80 })
+      expect(scrolled).toBeGreaterThan(0)
+    } finally {
+      Element.prototype.getBoundingClientRect = origRect
+    }
+  })
+
+  /**
+   * 反向联动：在页面某一段上单击 → 通知父组件（译文栏据此滚到对应译文段）。
+   * 划词必须照旧：拖动过、或者页面上有选区时，都不算「点了一段」。
+   */
+  describe('clicking a paragraph on the page', () => {
+    /** 页 1 上一段文字：y∈[60,80] 的页高 100 → 页面上 top 20%..40% */
+    const BLOCKS = [{ id: 'p1-0', page: 1, text: 'Hello', x: 10, x2: 90, y: 60, y2: 80 }]
+
+    async function mountWithBlocks() {
+      const wrapper = await mountWithPages([['Hello']], { blocks: BLOCKS })
+      const pageEl = wrapper.find('[data-page="1"]').element as HTMLElement
+      // jsdom 没有布局：给页面一个真值的盒子，点击坐标才有意义。
+      pageEl.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100, x: 0, y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+      return wrapper
+    }
+
+    /** 在页面某处按一下再松开（click 带同样的坐标）。 */
+    async function clickAt(wrapper: ReturnType<typeof mountPdf>, x: number, y: number) {
+      const pageEl = wrapper.find('[data-page="1"]').element as HTMLElement
+      pageEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: x, clientY: y }))
+      pageEl.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }))
+      await flushPromises()
+    }
+
+    it('emits pick-block with the paragraph under the pointer', async () => {
+      const wrapper = await mountWithBlocks()
+      await clickAt(wrapper, 50, 30)
+      const emitted = wrapper.emitted('pick-block')
+      expect(emitted).toBeTruthy()
+      expect(emitted![0][0]).toMatchObject({ id: 'p1-0', page: 1 })
+    })
+
+    it('does not emit when the click is in empty space on the page', async () => {
+      const wrapper = await mountWithBlocks()
+      // 页面底部（y=90%）离那一段很远
+      await clickAt(wrapper, 50, 90)
+      expect(wrapper.emitted('pick-block')).toBeFalsy()
+    })
+
+    it('does not emit when nothing was selected for translation (blocks empty)', async () => {
+      const wrapper = await mountWithPages([['Hello']])
+      const pageEl = wrapper.find('[data-page="1"]').element as HTMLElement
+      pageEl.getBoundingClientRect = () => ({
+        left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100, x: 0, y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+      await clickAt(wrapper, 50, 30)
+      expect(wrapper.emitted('pick-block')).toBeFalsy()
+    })
+
+    it('does not emit when the pointer moved (that was a drag to select text)', async () => {
+      const wrapper = await mountWithBlocks()
+      const pageEl = wrapper.find('[data-page="1"]').element as HTMLElement
+      pageEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 30 }))
+      pageEl.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 30 }))
+      await flushPromises()
+      expect(wrapper.emitted('pick-block')).toBeFalsy()
+    })
+
+    it('does not emit while text is selected (the click belongs to the selection)', async () => {
+      const wrapper = await mountWithBlocks()
+      const span = document.createElement('span')
+      span.textContent = 'Hello'
+      document.body.append(span)
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      const sel = window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+      try {
+        await clickAt(wrapper, 50, 30)
+        expect(wrapper.emitted('pick-block')).toBeFalsy()
+      } finally {
+        sel.removeAllRanges()
+        span.remove()
+      }
+    })
+  })
 })
 
 // ── Render budget: drag and pinch on touch hosts ─────────────────────────────
