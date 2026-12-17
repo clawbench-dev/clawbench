@@ -1308,11 +1308,17 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("acp: stderr pipe: %w", err)
 	}
-	// Expose the locking ring buffer as cmd.Stderr so stderrTailOf (which
-	// reads cmd.Stderr) finds it and Close unblocks the drain goroutine on
-	// teardown.
+	// Do NOT assign cmd.Stderr here. StderrPipe() has already set it to the
+	// write end of the pipe we drain; overwriting it with the ring buffer makes
+	// os/exec create a SECOND pipe and feed the buffer from its own io.Copy
+	// goroutine — while our Drain reads the first pipe and gets EOF immediately.
+	// WaitDrained then answers "drained" before anything was copied, so the tail
+	// read below is a race (it lost on a macOS runner: the quoted stderr came
+	// back empty and the failure lost its only explanation).
+	//
+	// The ring buffer is read through stderrCapture.tail() at the call sites
+	// that already hold it, not by looking at cmd.Stderr.
 	stderrCapture.SetPipe(stderrPipe)
-	cmd.Stderr = stderrCapture
 
 	spawnStart := time.Now()
 	slog.Info("acp conn: spawning agent process",
@@ -1382,7 +1388,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 			_ = stderrCapture.Close()
 			stderrCapture.WaitDrained(stderrDrainAfterClose)
 		}
-		stderrTail := stderrTailOf(cmd)
+		stderrTail := stderrCapture.tail()
 		if stderrTail != "" {
 			err = fmt.Errorf("%w (agent stderr: %s)", err, stderrTail)
 		}

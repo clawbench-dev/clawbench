@@ -151,9 +151,17 @@ func (c *ACPConn) collectCrashDiagnostics() crashDiagnostics {
 		}
 	}
 
-	// Extract stderr from the strings.Builder
+	// Read the captured stderr from the ring buffer first. It used to go
+	// through stderrTailOf(c.cmd), i.e. cmd.Stderr — but the spawn path no
+	// longer assigns cmd.Stderr (StderrPipe owns it; overwriting it made
+	// os/exec wire a second, unread pipe and the tail came back empty).
+	// stderrTailOf stays as the fallback for a test that installs its own
+	// cmd.Stderr directly.
 	c.mu.Lock()
-	diag.StderrTail = stderrTailOf(c.cmd)
+	diag.StderrTail = c.stderrCapture.tail()
+	if diag.StderrTail == "" {
+		diag.StderrTail = stderrTailOf(c.cmd)
+	}
 	c.mu.Unlock()
 
 	return diag
