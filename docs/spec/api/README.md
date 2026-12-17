@@ -44,21 +44,9 @@ Auth、System、Config、Theme、Projects、Chat、Sessions、Queue、Scheduled�
 - 注册了但规格未记录的 `/api/` 路由 → 测试失败
 - 鉴权标注与路由的 `middleware.Auth` 包裹不一致 → 测试失败
 
-## 内置斜杠命令的接口注入
+## 对话内配置的入口
 
-内置斜杠命令的提示词片段由 `internal/api` 从规格渲染，**按 operationId 精确选取**（而非按 tag —— tag 过粗，会把删 agent、重建索引等破坏性操作一并注入）：
-
-| 命令 | 注入的 operationId |
-|------|-------------------|
-| `/cb-chatsearch` | `conversationProjectsList`、`ragSearch`、`ragMessage`、`ragSession`、`ragSessionSearch` |
-| `/cb-task` | `tasksList`、`tasksCreate`、`taskGet`、`taskUpdate`、`taskDelete`、`taskExecutions`、`agentsList`、`forgeBindingGet` |
-| `/cb-usage` | `conversationProjectsList`、`usageStats` |
-| `/cb-agent` | `agentsList`、`agentsCreate`、`agentsUpdate`、`agentsDelete`、`agentsSelfTest`、`agentsSelfTestDeep` |
-| `/cb-mcp` | `getConfig`、`patchConfig`、`agentsList`、`agentsUpdate` |
-
-`conversationProjectsList`（`GET /api/conversation-projects`）在两个命令里都排首位：它是 AI 解析"用户点名的另一个项目"的**唯一**手段——拿到确切路径后写进项目 Cookie，搜索与用量接口本身无需为跨项目做任何改动。它列出所有有对话历史的项目（含目录已删除的，`exists=false`），以便历史仍可检索。
-
-选取列表见 `internal/api/render.go` 的 `commandOperations`；`internal/api/render_test.go` 断言每个 operationId 存在且仍带预期 tag。
+原来的 `/cb-*` 内置斜杠命令（检索历史、管理任务、查用量、管智能体、配 MCP、查手册）已下线，`internal/api` 里从 OpenAPI 渲染命令提示词的那套逻辑一并删除。这些能力现在由内置 MCP 服务（`internal/mcpserver`）的**普通工具**提供，工具定义在代码里，各自调用 `/api/*` 端点——例如 `search_conversations` / `query_usage`、`create_task` 等任务工具、`list_agents` / `create_agent` 等智能体工具、`list_mcp_servers` / `update_mcp_servers`。AI 拿到的是工具 schema，不再是用注入模板拼出来的一段端点说明。
 
 ## 维护
 
