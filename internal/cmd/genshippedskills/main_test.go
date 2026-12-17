@@ -82,3 +82,104 @@ func TestGenerate_RequiresIndex(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "README.md")
 }
+
+// 源目录不存在时必须报错而不是悄悄生成一个空技能。
+func TestGenerate_MissingSourceDir(t *testing.T) {
+	_, err := generate(filepath.Join(t.TempDir(), "nope"), filepath.Join(t.TempDir(), "out"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "读取手册目录")
+}
+
+// 目录里只有 README.md 时也能生成（0 个章节），SKILL.md 仍然带 frontmatter。
+func TestGenerate_IndexOnly(t *testing.T) {
+	src := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.WriteFile(filepath.Join(src, "README.md"), []byte("# 手册\n"), 0o644))
+
+	n, err := generate(src, out)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	body, err := os.ReadFile(filepath.Join(out, "SKILL.md"))
+	require.NoError(t, err)
+	text := string(body)
+	assert.Contains(t, text, "name: "+manualSkillName)
+	assert.Contains(t, text, manualSkillDescription, "frontmatter 里的描述必须完整写入")
+	assert.Contains(t, text, manualSkillTail, "尾部说明必须补上")
+}
+
+// README.md 是个目录（读不出来）时必须报错，而不是生成一个没有正文的技能。
+func TestGenerate_IndexUnreadable(t *testing.T) {
+	src := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.Mkdir(filepath.Join(src, "README.md"), 0o755))
+
+	_, err := generate(src, out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "README.md", "同名目录不算索引，要报「没有 README.md」")
+}
+
+// 章节排序固定（生成物字节稳定，才能让"有没有变"的检查有意义）。
+func TestGenerate_SortsChapters(t *testing.T) {
+	src := t.TempDir()
+	out := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.WriteFile(filepath.Join(src, "README.md"), []byte("# 手册\n"), 0o644))
+	for _, name := range []string{"z.md", "a.md", "m.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(src, name), []byte("# "+name+"\n"), 0o644))
+	}
+	n, err := generate(src, out)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	for _, name := range []string{"z.md", "a.md", "m.md"} {
+		_, statErr := os.Stat(filepath.Join(out, name))
+		assert.NoError(t, statErr, name)
+	}
+}
+
+// 写不出文件（权限不足）时必须报错，而不是当成生成成功。
+// 用 chmod 0500 把父目录锁成只读：非 root 下必然失败。
+func TestGenerate_WriteFailures(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受目录权限限制")
+	}
+
+	t.Run("父目录只读：建不出输出目录", func(t *testing.T) {
+		src := t.TempDir()
+		parent := filepath.Join(t.TempDir(), "ro")
+		require.NoError(t, os.Mkdir(parent, 0o755))
+		require.NoError(t, os.Chmod(parent, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+		require.NoError(t, os.WriteFile(filepath.Join(src, "README.md"), []byte("# 手册\n"), 0o644))
+
+		_, err := generate(src, filepath.Join(parent, "out"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "创建")
+	})
+
+	t.Run("父目录只读：清不掉旧输出目录", func(t *testing.T) {
+		src := t.TempDir()
+		parent := filepath.Join(t.TempDir(), "ro2")
+		out := filepath.Join(parent, "out")
+		require.NoError(t, os.MkdirAll(out, 0o755))
+		require.NoError(t, os.Chmod(parent, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+		require.NoError(t, os.WriteFile(filepath.Join(src, "README.md"), []byte("# 手册\n"), 0o644))
+
+		_, err := generate(src, out)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "清理旧目录")
+	})
+
+	t.Run("章节读不到", func(t *testing.T) {
+		src := t.TempDir()
+		out := filepath.Join(t.TempDir(), "out")
+		require.NoError(t, os.WriteFile(filepath.Join(src, "README.md"), []byte("# 手册\n"), 0o644))
+		chapter := filepath.Join(src, "chat.md")
+		require.NoError(t, os.WriteFile(chapter, []byte("# 对话\n"), 0o644))
+		require.NoError(t, os.Chmod(chapter, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(chapter, 0o644) })
+
+		_, err := generate(src, out)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "读取")
+	})
+}

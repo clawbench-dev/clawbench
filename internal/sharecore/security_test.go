@@ -61,3 +61,21 @@ func TestHasUnlockCookie(t *testing.T) {
 	// Same cookie does not unlock another token.
 	assert.False(t, HasUnlockCookie(req, "other", hash))
 }
+
+// HashPassword 先过 ValidatePassword：不合规的密码不该进 bcrypt（那样既慢
+// 又给了一个绕过长度规则的哈希）。
+func TestHashPassword_RejectsInvalid(t *testing.T) {
+	_, err := HashPassword("abc")
+	require.ErrorIs(t, err, ErrPasswordInvalid)
+
+	_, err = HashPassword(string(make([]rune, 65)))
+	require.ErrorIs(t, err, ErrPasswordInvalid)
+
+	// 72 字节以上的多字节密码：bcrypt 会截断，所以这里必须拒。
+	long := ""
+	for range 25 {
+		long += "密码密" // 9 字节 × 25 = 225 字节
+	}
+	_, err = HashPassword(long)
+	require.ErrorIs(t, err, ErrPasswordInvalid)
+}

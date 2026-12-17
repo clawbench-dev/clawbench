@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
@@ -663,4 +667,288 @@ func TestServeShareViews_AfterShareRevoked(t *testing.T) {
 	withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeShareViews, req)
 	assert.Equal(t, http.StatusNotFound, w.Code, "分享已撤销就不该再能看它的访问记录")
+}
+
+// 清空本项目全部会话分享：逐条撤销（不能一条 DELETE 把别的项目的也删了）。
+func TestServeSessionShareRevokeAll_ScopedToProject(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	for _, id := range []string{"sess-rev-a", "sess-rev-b"} {
+		_, err = store.WriteExec(
+			`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, 'claude', 'T')`, id, projectID)
+		require.NoError(t, err)
+		_, _, err = service.UpsertSessionShareWithSecurity(id, []int64{1}, "", nil)
+		require.NoError(t, err)
+	}
+	// 另一个项目的一条：清空本项目不能碰它。
+	otherPID, err := store.ProjectIDForPath("/proj/other")
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('sess-rev-other', ?, 'claude', 'T')`, otherPID)
+	require.NoError(t, err)
+	otherToken, _, err := service.UpsertSessionShareWithSecurity("sess-rev-other", []int64{1}, "", nil)
+	require.NoError(t, err)
+
+	// 走真实路由：DELETE /api/share/session/list?all=1（清空本项目）。
+	req := newRequest(t, http.MethodDelete, "/api/share/session/list?all=1", nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareList, req)
+	assertOK(t, w)
+
+	mine, err := service.ListSessionShares(env.ProjectDir)
+	require.NoError(t, err)
+	assert.Empty(t, mine, "本项目全部会话分享都应被撤销")
+
+	_, exists, err := service.GetSessionShareByToken(otherToken)
+	require.NoError(t, err)
+	assert.True(t, exists, "别的项目的分享不能被连带撤销")
+}
+
+// 归档会议记录的 meta 分支：房间没了、但记录已公开时，meta 要报
+// ended=true 并带起止时间（分享页据此打开记录页而不是去拨房间）。
+func TestShareMeta_ArchivedMeetingRecord(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	require.NoError(t, service.StartLiveNote("tok-meta-arch", projectID, "已归档的会议", 1_700_000_000_000))
+	require.NoError(t, service.SetMeetingShareEnabled(projectID, "tok-meta-arch", true))
+
+	w := httptest.NewRecorder()
+	serveShareMeta(w, newRequest(t, http.MethodGet, "/api/share/tok-meta-arch/meta", nil), "tok-meta-arch")
+	require.Equal(t, http.StatusOK, w.Code)
+	var meta shareMetaResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &meta))
+	assert.Equal(t, shareKindLive, meta.Kind)
+	assert.Equal(t, "已归档的会议", meta.Title)
+	assert.True(t, meta.Ended, "归档记录要报 ended=true")
+	assert.NotZero(t, meta.StartedAt)
+
+	// 设了密码但没解锁：只回 passwordRequired，不泄露标题。
+	hash, err := sharecore.HashPassword("meet-pass")
+	require.NoError(t, err)
+	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, "tok-meta-arch", &hash, false, nil)
+	require.NoError(t, err)
+
+	w = httptest.NewRecorder()
+	serveShareMeta(w, newRequest(t, http.MethodGet, "/api/share/tok-meta-arch/meta", nil), "tok-meta-arch")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"passwordRequired":true`)
+	assert.NotContains(t, w.Body.String(), "已归档的会议")
+}
+
+// 会话分享的 meta：要带消息数与项目名，并记一条访问。
+func TestShareMeta_SessionShareRecordsView(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	sessionID, _ := seedShareSession(t, env, "sess-meta-view")
+	token := createSessionShareViaAPI(t, env, sessionID, nil)
+
+	w := httptest.NewRecorder()
+	serveShareMeta(w, newRequest(t, http.MethodGet, "/api/share/"+token+"/meta", nil), token)
+	require.Equal(t, http.StatusOK, w.Code)
+	var meta shareMetaResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &meta))
+	assert.Equal(t, shareKindSession, meta.Kind)
+	assert.Positive(t, meta.MessageCount)
+
+	views, err := service.ListShareViews(service.ShareKindSession, token)
+	require.NoError(t, err)
+	assert.Len(t, views, 1, "打开 meta 就记一条访问")
+}
+
+// 单类开关（share.allow_files）关掉后，新建文件分享必须 409 而不是照发链接；
+// 已有的链接仍然能读（开关只拦新链接）。
+func TestShareCreate_BlockedWhenFilesSwitchOff(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	absPath := createShareTestFile(t, env, "docs/blocked.md", "body")
+	model.FeaturePolicy.ShareAllowFiles = false
+	t.Cleanup(func() { model.FeaturePolicy.ShareAllowFiles = true })
+
+	req := newRequest(t, http.MethodPost, "/api/share", map[string]any{"path": absPath})
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeShareManage, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "ShareFilesDisabled")
+}
+
+// 新建分享时的请求体校验：JSON 坏掉 / 缺 path / 非法密码 / 非法 ttlDays。
+func TestShareCreate_BadRequests(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	// 缺 path → 400。
+	req := newRequest(t, http.MethodPost, "/api/share", map[string]any{})
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "MissingPath")
+
+	absPath := createShareTestFile(t, env, "docs/badreq.md", "body")
+
+	// 太短的密码 → 400 SharePasswordInvalid。
+	req = newRequest(t, http.MethodPost, "/api/share", map[string]any{"path": absPath, "password": "ab"})
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "SharePasswordInvalid")
+
+	// 非法 ttlDays → 400。
+	req = newRequest(t, http.MethodPost, "/api/share", map[string]any{"path": absPath, "ttlDays": -5})
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// path 只在 query 上给也认。
+	req = newRequest(t, http.MethodPost, "/api/share?path="+url.QueryEscape(absPath), nil)
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeShareManage, req)
+	assertOK(t, w)
+}
+
+// 会话分享的单类开关与请求校验：allow_sessions 关掉 → 409；空选 / 未知消息 → 400。
+func TestSessionShareCreate_ValidationAndSwitch(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	sessionID, _ := seedShareSession(t, env, "sess-val")
+
+	// allow_sessions 关掉：409 ShareSessionsDisabled。
+	model.FeaturePolicy.ShareAllowSessions = false
+	req := newRequest(t, http.MethodPost, "/api/share/session", map[string]any{"sessionId": sessionID})
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareManage, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "ShareSessionsDisabled")
+	model.FeaturePolicy.ShareAllowSessions = true
+
+	// 缺 session_id → 400。
+	req = newRequest(t, http.MethodPost, "/api/share/session", map[string]any{})
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 选中的消息 id 不存在 → 400 ShareSessionInvalidSelection。
+	req = newRequest(t, http.MethodPost, "/api/share/session", map[string]any{
+		"sessionId": sessionID, "messageIds": []int{999999},
+	})
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 太短的密码 → 400 SharePasswordInvalid。
+	req = newRequest(t, http.MethodPost, "/api/share/session", map[string]any{
+		"sessionId": sessionID, "password": "ab",
+	})
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionShareManage, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "SharePasswordInvalid")
+}
+
+// 撤销单个会话分享：不存在的 token / 别的项目的 token 都回同一个 404。
+func TestSessionShareRevokeOne_NotFound(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	req := newRequest(t, http.MethodDelete, "/api/share/session/list?token="+strings.Repeat("c", 32), nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareList, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 既没 token 也没 all → 400。
+	req = newRequest(t, http.MethodDelete, "/api/share/session/list", nil)
+	withProjectCookie(req, env.ProjectDir)
+	w = callHandler(ServeSessionShareList, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// shareRequestPath 的坏请求：POST 的 JSON 坏掉 → 400；POST 只给 query 上的 path 也认。
+func TestShareRequestPath_BadJSONAndQueryFallback(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	// POST /api/share/status?path=... 走 shareRequestPath 的 query 分支。
+	absPath := createShareTestFile(t, env, "docs/reqpath.md", "body")
+	req := newRequest(t, http.MethodPost, "/api/share/status?path="+url.QueryEscape(absPath), nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeShareManage, req)
+	assertOK(t, w)
+
+	// POST 带坏 JSON → 400（DecodeJSON 的守卫）。
+	req = httptest.NewRequest(http.MethodPost, "/api/share/status", strings.NewReader("{not json"))
+	req.Header.Set("Content-Type", "application/json")
+	withProjectCookie(req, env.ProjectDir)
+	w = httptest.NewRecorder()
+	ServeShareManage(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// 未授权（没解锁）的分享页 HTML 不带 discovery 块：标题与 og 标签不能泄露。
+func TestServeSharePage_LockedLinkOmitsDiscovery(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	absPath := createShareTestFile(t, env, "docs/locked-discovery.md", "body")
+	token := createFileShareWithSecurity(t, env, absPath, "pass-1234", nil)
+
+	req := newRequest(t, http.MethodGet, "/share/"+token, nil)
+	w := callHandler(ServeSharePage, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), "locked-discovery.md", "没解锁不该把标题写进页面")
+}
+
+// 解锁接口的请求体坏掉时必须 400（不能当成"密码为空"往下走）。
+func TestServeShareUnlock_MalformedJSON(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	resetLiveRegistry(t)
+
+	absPath := createShareTestFile(t, env, "docs/unlock-json.md", "body")
+	token := createFileShareWithSecurity(t, env, absPath, "pass-1234", nil)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/share/"+token+"/unlock", strings.NewReader("{not json"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	ServeSharePublic(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// 分享目录里的符号链接：指向分享范围内的照常列出，悬空链接不列（避免列一个
+// 点进去就 404 的条目）。
+func TestSharePublic_ListSymlinksInsideShare(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	dir, token := setupSharedDir(t, env)
+	// 指向分享范围内真实文件的链接：应当被列出。
+	require.NoError(t, os.Symlink(filepath.Join(dir, "a.md"), filepath.Join(dir, "alias.md")))
+	// 悬空链接：不列。
+	require.NoError(t, os.Symlink(filepath.Join(dir, "no-such-file"), filepath.Join(dir, "dangling.md")))
+
+	req := newRequest(t, http.MethodGet, "/api/share/"+token+"/list", nil)
+	w := callHandler(ServeSharePublic, req)
+	assertOK(t, w)
+
+	var resp shareListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	names := shareEntryNames(resp.Entries)
+	assert.Contains(t, names, "alias.md", "指向分享范围内的链接应当列出")
+	assert.NotContains(t, names, "dangling.md", "悬空链接不列")
 }

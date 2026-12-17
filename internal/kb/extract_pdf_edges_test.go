@@ -1,6 +1,8 @@
 package kb
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
 	"github.com/ledongthuc/pdf"
@@ -96,4 +98,38 @@ func TestExtractPDF_WellFormedDocumentGetsPageLabels(t *testing.T) {
 	require.NotEmpty(t, blocks, "a well-formed PDF yields at least one page of text")
 	require.Equal(t, "page", blocks[0].Location.Kind)
 	require.Equal(t, "p.1", blocks[0].Location.Label())
+}
+
+// pdfOpenReason 归因：密码错 / 别的加密报错 / 文件不存在 / 权限 / 其他。
+//
+// 这里的顺序是刻意的：路径里带 "encrypt" 的普通「文件不存在」不能被当成
+// 加密文件（用户去删密码也修不好），所以 ErrNotExist 必须先于文案匹配。
+func TestPDFOpenReason(t *testing.T) {
+	require.Equal(t, ReasonPDFEncrypted, pdfOpenReason(pdf.ErrInvalidPassword))
+
+	// 库对无法处理的加密（AES-256 等）只给一句自己的话：也算加密。
+	require.Equal(t, ReasonPDFEncrypted,
+		pdfOpenReason(fmt.Errorf("pdf: unsupported encryption handler")))
+
+	// 文件不存在：哪怕路径里带 encrypt，也不能说成加密。
+	require.Equal(t, ReasonPDFMalformed,
+		pdfOpenReason(fmt.Errorf("open /tmp/encrypt-notes.pdf: %w", os.ErrNotExist)))
+	require.Equal(t, ReasonPDFMalformed,
+		pdfOpenReason(fmt.Errorf("open: %w", os.ErrPermission)))
+
+	require.Equal(t, ReasonPDFMalformed, pdfOpenReason(fmt.Errorf("malformed xref")))
+}
+
+// pdfPageText：页码不存在（空页）时返回空文本而不是报错，让其余页继续。
+func TestPDFPageText_OutOfRangePageIsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "one-page.pdf", minimalPDFForTest([]string{"Only page"}))
+
+	f, r, err := pdf.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+
+	text, err := pdfPageText(r, 99)
+	require.NoError(t, err)
+	require.Empty(t, text)
 }

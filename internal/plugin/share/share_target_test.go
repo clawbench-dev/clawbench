@@ -456,3 +456,37 @@ func TestShareTarget_AllFilesOversizedReportsSave(t *testing.T) {
 	params := shareTargetRedirectParams(t, w)
 	assert.Equal(t, "save", params.Get("share_target"))
 }
+
+// shareTargetFiles 在 MultipartForm 为空时返回空切片（不 panic）。
+func TestShareTargetFiles_NilFormIsEmpty(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	assert.Empty(t, shareTargetFiles(req))
+
+	// 两个字段都收（files 与 file），别漏掉安卓分享表发的单数键。
+	req2 := buildShareTargetRequest(t, "file", map[string]string{"a.png": "x"})
+	require.NoError(t, req2.ParseMultipartForm(1<<20))
+	assert.Len(t, shareTargetFiles(req2), 1)
+}
+
+// saveSharedFile 的错误路径：上传句柄打不开时报错，而不是写一个空文件。
+func TestSaveSharedFile_OpenError(t *testing.T) {
+	dir := t.TempDir()
+	// 造一个指向已删除临时文件的 FileHeader：Open 必然失败。
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormFile("files", "x.txt")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("hi"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	req := httptest.NewRequest(http.MethodPost, "/", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	require.NoError(t, req.ParseMultipartForm(1<<20))
+	fh := req.MultipartForm.File["files"][0]
+	// 关掉并清理临时文件，模拟 Open 失败。
+	require.NoError(t, req.MultipartForm.RemoveAll())
+
+	_, err = saveSharedFile(dir, fh)
+	require.Error(t, err)
+}
