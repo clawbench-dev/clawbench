@@ -44,9 +44,10 @@ type archiveListingKey struct {
 }
 
 type archiveListingEntry struct {
-	key       archiveListingKey
-	listing   *filex.ArchiveListing
-	checkedAt time.Time
+	key     archiveListingKey
+	listing *filex.ArchiveListing
+	// seq orders entries by last use; see archiveListingCache.seq.
+	seq uint64
 }
 
 // archiveListingCache remembers the last listing of each archive (at most max)
@@ -57,6 +58,12 @@ type archiveListingCache struct {
 	mu      sync.Mutex
 	entries map[string]*archiveListingEntry
 	max     int
+	// seq is a monotonic counter stamped on every put/get. Eviction compares
+	// it rather than a timestamp: time.Now() has ~15ms granularity on Windows,
+	// so three puts inside one tick all carried the SAME time and the "stalest
+	// entry" pick fell back to Go's randomized map iteration — the eviction
+	// test failed there, and in production the victim was arbitrary.
+	seq uint64
 }
 
 var archiveListings = &archiveListingCache{
@@ -81,7 +88,8 @@ func (c *archiveListingCache) get(archiveAbs string) (*filex.ArchiveListing, boo
 		delete(c.entries, archiveAbs)
 		return nil, false
 	}
-	entry.checkedAt = time.Now()
+	c.seq++
+	entry.seq = c.seq
 	return entry.listing, true
 }
 
@@ -95,7 +103,7 @@ func archiveListingFingerprint(archiveAbs string) (archiveListingKey, os.FileInf
 }
 
 // put stores listing under archiveAbs. When the cache is full the stalest entry
-// (oldest fingerprint check) is evicted.
+// (least recently used) is evicted.
 func (c *archiveListingCache) put(archiveAbs string, info os.FileInfo, listing *filex.ArchiveListing) {
 	if info == nil {
 		return
@@ -105,17 +113,18 @@ func (c *archiveListingCache) put(archiveAbs string, info os.FileInfo, listing *
 	defer c.mu.Unlock()
 	if _, exists := c.entries[archiveAbs]; !exists && len(c.entries) >= c.max {
 		var oldest string
-		var oldestAt time.Time
+		var oldestSeq uint64
 		for k, e := range c.entries {
-			if oldest == "" || e.checkedAt.Before(oldestAt) {
-				oldest, oldestAt = k, e.checkedAt
+			if oldest == "" || e.seq < oldestSeq {
+				oldest, oldestSeq = k, e.seq
 			}
 		}
 		if oldest != "" {
 			delete(c.entries, oldest)
 		}
 	}
-	c.entries[archiveAbs] = &archiveListingEntry{key: key, listing: listing, checkedAt: time.Now()}
+	c.seq++
+	c.entries[archiveAbs] = &archiveListingEntry{key: key, listing: listing, seq: c.seq}
 }
 
 // clear drops every cached listing (used by tests).
