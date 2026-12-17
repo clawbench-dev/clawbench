@@ -131,8 +131,10 @@ clawbench-test
 # TTS model files (downloaded, not tracked)
 /models/
 
-# Agent skills (local only)
-.agents/
+# Agent runtime state (local only). The skills directory is the team's shared
+# dev skills and IS tracked — see the negation below.
+.agents/*
+!.agents/skills/
 
 # Command Code runtime state, created in the project directory when `cmdc` runs
 # here (it writes a taste/ dir). Same class as .agents/ — local only.
