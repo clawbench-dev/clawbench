@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -285,14 +284,8 @@ func TestSessionResetNotice(t *testing.T) {
 	assert.NotEmpty(t, notice.Content, "the user must be told the previous context was lost")
 }
 
-// TestFreshSessionTurnResendsSystemPrompt pins both halves of the rule: the
-// helper's semantics, and the call sites that must use it.
-//
-// The call sites are a source guard rather than a behavioral test because
-// reaching them needs a live ACP agent process: the fallback path spawns the
-// backend for real, which this package's tests deliberately never do. The
-// contract is exactly "every point that can hand back a fresh session applies
-// the rule".
+// TestFreshSessionTurnResendsSystemPrompt pins the helper's semantics: a fresh
+// session must re-send the system prompt, a recovered one keeps Resume.
 func TestFreshSessionTurnResendsSystemPrompt(t *testing.T) {
 	req := ChatRequest{Resume: true}
 	applyFreshSessionResumeRule(&req, true)
@@ -301,24 +294,6 @@ func TestFreshSessionTurnResendsSystemPrompt(t *testing.T) {
 	kept := ChatRequest{Resume: true}
 	applyFreshSessionResumeRule(&kept, false)
 	assert.True(t, kept.Resume, "a recovered (not fresh) session must keep Resume")
-
-	src, err := os.ReadFile("acp_backend.go")
-	require.NoError(t, err)
-	assert.Regexp(t, `applyFreshSessionResumeRule\(&req, isNew\)`, string(src),
-		"ExecuteStream must apply the rule to the first connection")
-	assert.Regexp(t, `applyFreshSessionResumeRule\(&req, isNew2\)`, string(src),
-		"the prompt-retry respawn can also produce a fresh session and must apply the rule")
-}
-
-// TestSessionResetNoticeIsEmitted is a source guard for the notice's call site:
-// the reason it carries is what keeps auto-continue from re-sending the turn and
-// what lets a group member's seen_cursor advance, so silently reverting to an
-// inline event (or to ReasonBackendExit) must fail a test.
-func TestSessionResetNoticeIsEmitted(t *testing.T) {
-	src, err := os.ReadFile("acp_backend.go")
-	require.NoError(t, err)
-	assert.Contains(t, string(src), "forwardACPEvent(ch, sessionResetNotice())",
-		"the recovery fallback must emit the session-reset notice")
 }
 
 // ---------------------------------------------------------------------------

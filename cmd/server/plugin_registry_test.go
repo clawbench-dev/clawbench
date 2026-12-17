@@ -45,7 +45,6 @@ var nonPatchableByDesign = map[string]string{
 	"terminal.max_line_bytes": "内部防爆上限，不暴露给设置页",
 	"terminal.max_buffer_mb":  "内部内存上限，不暴露给设置页",
 	"webdav.password_auto":    "由服务端在自动生成密码时写入，设置页只回显，不直接 PATCH",
-	"webdav.username":         "用户名固定为 clawbench，patch 里带着也会被 applyWebDAV 覆盖",
 }
 
 func TestPluginRegistry_IDsAreUniqueAndLowercase(t *testing.T) {
@@ -293,7 +292,13 @@ func TestPluginRegistry_ConfigOwnershipMatchesFeatures(t *testing.T) {
 	}
 
 	for _, f := range config.All() {
-		p := byID[f.ID]
+		// A feature declares which plugin owns it; the registry ID and the
+		// config section differ for selfimprove (selfimprove / self_improve).
+		owner := f.ID
+		if f.Plugin != "" {
+			owner = f.Plugin
+		}
+		p := byID[owner]
 		require.NotNilf(t, p,
 			"config feature %q has no registered plugin — its fields are PATCHable but nobody owns them", f.ID)
 		assert.Equalf(t, f.ID, p.Section,

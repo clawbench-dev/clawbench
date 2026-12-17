@@ -475,51 +475,44 @@ func TestExpectedDigest_NewHasherSelectsAlgorithm(t *testing.T) {
 	assert.Equal(t, sha1.Size, expectedDigest{algorithm: "sha1"}.newHasher().Size())
 }
 
-// --- shortHash / truncateForLog ---
+// --- shortHash / truncateForLog / equalHashes ---
 
-func TestShortHash_TruncatesLongHash(t *testing.T) {
+func TestShortHash(t *testing.T) {
 	long := bytes.Repeat([]byte{0xAB}, 32)
-	assert.Equal(t, long[:8], shortHash(long))
-}
-
-func TestShortHash_KeepsShortInput(t *testing.T) {
 	short := []byte{1, 2, 3}
-	assert.Equal(t, short, shortHash(short))
+	for _, tc := range []struct {
+		name string
+		in   []byte
+		want []byte
+	}{
+		{"truncates long hash", long, long[:8]},
+		{"keeps short input", short, short},
+	} {
+		assert.Equal(t, tc.want, shortHash(tc.in), tc.name)
+	}
 }
 
-func TestTruncateForLog_TruncatesLongValue(t *testing.T) {
+func TestTruncateForLog(t *testing.T) {
 	long := strings.Repeat("a", 50)
-	got := truncateForLog(long)
-	assert.Equal(t, long[:20]+"...", got)
-	assert.Len(t, got, 23)
-}
-
-func TestTruncateForLog_KeepsShortValue(t *testing.T) {
+	assert.Equal(t, long[:20]+"...", truncateForLog(long))
 	assert.Equal(t, "sha256", truncateForLog("sha256"))
 }
 
-// --- equalHashes ---
-
-func TestEqualHashes_Equal(t *testing.T) {
-	a := []byte{1, 2, 3, 4}
-	b := []byte{1, 2, 3, 4}
-	assert.True(t, equalHashes(a, b))
-}
-
-func TestEqualHashes_DifferentLength(t *testing.T) {
-	a := []byte{1, 2, 3}
-	b := []byte{1, 2, 3, 4}
-	assert.False(t, equalHashes(a, b))
-}
-
-func TestEqualHashes_DifferentContent(t *testing.T) {
-	a := []byte{1, 2, 3, 4}
-	b := []byte{1, 2, 3, 5}
-	assert.False(t, equalHashes(a, b))
-}
-
-func TestEqualHashes_Empty(t *testing.T) {
-	assert.True(t, equalHashes([]byte{}, []byte{}))
+func TestEqualHashes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b []byte
+		want bool
+	}{
+		{"equal", []byte{1, 2, 3, 4}, []byte{1, 2, 3, 4}, true},
+		{"different length", []byte{1, 2, 3}, []byte{1, 2, 3, 4}, false},
+		{"different content", []byte{1, 2, 3, 4}, []byte{1, 2, 3, 5}, false},
+		{"empty", []byte{}, []byte{}, true},
+		{"single byte diff", []byte{0x00}, []byte{0x01}, false},
+		{"single byte same", []byte{0xFF}, []byte{0xFF}, true},
+	} {
+		assert.Equal(t, tc.want, equalHashes(tc.a, tc.b), tc.name)
+	}
 }
 
 // --- verification issues ---
@@ -701,39 +694,23 @@ func TestCopyFile_DestNotWritable(t *testing.T) {
 
 // --- isDocker ---
 
-func TestIsDocker_WithContainerEnvVar(t *testing.T) {
-	orig := os.Getenv("container")
-	defer os.Setenv("container", orig)
-
-	os.Setenv("container", "docker")
-	assert.True(t, IsDocker())
-}
-
-func TestIsDocker_WithDockerenvFile(t *testing.T) {
-	orig := os.Getenv("container")
-	defer os.Setenv("container", orig)
-	os.Unsetenv("container")
-
-	// If /.dockerenv exists on the host, this test is a true positive.
-	// We can't create /.dockerenv as non-root, so we test the env var path
-	// and the negative case.
-	_, _ = os.Stat("/.dockerenv")
-	// Just ensure it doesn't panic
-	_ = IsDocker()
-}
-
-func TestIsDocker_NeitherIndicator(t *testing.T) {
-	orig := os.Getenv("container")
-	defer os.Setenv("container", orig)
-	os.Unsetenv("container")
-
-	// If /.dockerenv exists, this will be true; that's OK.
-	// The test mainly ensures no panic and the env var path works.
-	result := IsDocker()
-	// On most CI, /.dockerenv may exist
-	if _, err := os.Stat("/.dockerenv"); os.IsNotExist(err) {
-		assert.False(t, result)
+func TestIsDocker(t *testing.T) {
+	hasMarker := false
+	for _, p := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(p); err == nil {
+			hasMarker = true
+		}
 	}
+
+	t.Run("container env var", func(t *testing.T) {
+		t.Setenv("container", "docker")
+		assert.True(t, IsDocker())
+	})
+
+	t.Run("no indicator", func(t *testing.T) {
+		t.Setenv("container", "")
+		assert.Equal(t, hasMarker, IsDocker())
+	})
 }
 
 // --- CleanStaleUpgradeTempDirs ---
@@ -1339,20 +1316,6 @@ func buildTarball(t *testing.T, binContent []byte) ([]byte, string) {
 	return buf.Bytes(), integrity
 }
 
-// --- equalHashes edge cases ---
-
-func TestEqualHashes_SingleByteDiff(t *testing.T) {
-	a := []byte{0x00}
-	b := []byte{0x01}
-	assert.False(t, equalHashes(a, b))
-}
-
-func TestEqualHashes_SingleByteSame(t *testing.T) {
-	a := []byte{0xFF}
-	b := []byte{0xFF}
-	assert.True(t, equalHashes(a, b))
-}
-
 // --- throttledProgress edge cases ---
 
 func TestThrottledProgress_NegativePercent(t *testing.T) {
@@ -1420,19 +1383,6 @@ func TestCopyFile_PreservesExecutablePermission(t *testing.T) {
 	dstInfo, err := os.Stat(dstPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o755), dstInfo.Mode().Perm())
-}
-
-// --- isDocker: env var with empty value should return false ---
-
-func TestIsDocker_EmptyContainerEnvVar(t *testing.T) {
-	orig := os.Getenv("container")
-	defer os.Setenv("container", orig)
-
-	os.Unsetenv("container")
-	// If /.dockerenv doesn't exist, result should be false
-	if _, err := os.Stat("/.dockerenv"); os.IsNotExist(err) {
-		assert.False(t, IsDocker())
-	}
 }
 
 // --- CleanStaleUpgradeTempDirs: non-dir files matching pattern are skipped ---

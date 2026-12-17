@@ -1199,17 +1199,6 @@ onUpdated(restoreAskStates)
   line-height: var(--line-height-normal);
 }
 
-/* Thinking content in overlay — plain text (legacy) */
-.tool-detail-body .thinking-overlay-text {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-md);
-  line-height: var(--line-height-relaxed);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  color: var(--text-secondary);
-}
-
 /* Localhost <a> links in tool output pre blocks */
 .tool-detail-body pre a[href] {
   color: var(--accent-color, #4a90d9);

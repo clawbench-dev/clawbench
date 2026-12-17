@@ -112,7 +112,7 @@ describe('DingTalkLoginPanel', () => {
     // claiming the user has not connected yet.
     serverConfig.value = {
       push_mode: 'dingtalk',
-      dingtalk: { enabled: true, app_key: 'ding-key-1', app_secret: 'ding-secret-1', agent_id: 42 },
+      dingtalk: { app_key: 'ding-key-1', app_secret: 'ding-secret-1', agent_id: 42 },
     }
 
     const wrapper = mountPanel()
@@ -130,7 +130,7 @@ describe('DingTalkLoginPanel', () => {
   it('stays idle when the saved credentials are incomplete or the mode is off', async () => {
     serverConfig.value = {
       push_mode: 'dingtalk',
-      dingtalk: { enabled: true, app_key: 'ding-key-1', app_secret: '' },
+      dingtalk: { app_key: 'ding-key-1', app_secret: '' },
     }
     const noSecret = mountPanel()
     await flushPromises()
@@ -138,19 +138,11 @@ describe('DingTalkLoginPanel', () => {
 
     serverConfig.value = {
       push_mode: 'native',
-      dingtalk: { enabled: true, app_key: 'ding-key-1', app_secret: 'ding-secret-1' },
+      dingtalk: { app_key: 'ding-key-1', app_secret: 'ding-secret-1' },
     }
     const otherMode = mountPanel()
     await flushPromises()
     expect(otherMode.text()).toContain(zh.settings.items.dingtalkLogin.notStarted)
-
-    serverConfig.value = {
-      push_mode: 'dingtalk',
-      dingtalk: { enabled: false, app_key: 'ding-key-1', app_secret: 'ding-secret-1' },
-    }
-    const disabled = mountPanel()
-    await flushPromises()
-    expect(disabled.text()).toContain(zh.settings.items.dingtalkLogin.notStarted)
   })
 
   it('loads the persisted config before deciding the state on a cold mount', async () => {
@@ -167,7 +159,7 @@ describe('DingTalkLoginPanel', () => {
 
     serverConfig.value = {
       push_mode: 'dingtalk',
-      dingtalk: { enabled: true, app_key: 'ding-key-2', app_secret: 'ding-secret-2' },
+      dingtalk: { app_key: 'ding-key-2', app_secret: 'ding-secret-2' },
     }
     resolveLoad()
     await flushPromises()
@@ -320,7 +312,7 @@ describe('DingTalkLoginPanel', () => {
     // restarted before the next poll — the session is gone, the login is not.
     serverConfig.value = {
       push_mode: 'dingtalk',
-      dingtalk: { enabled: true, app_key: 'ding-key-9', app_secret: 'ding-secret-9' },
+      dingtalk: { app_key: 'ding-key-9', app_secret: 'ding-secret-9' },
     }
     apiPost.mockResolvedValue(loginView())
     apiGet.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))

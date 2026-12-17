@@ -69,7 +69,7 @@ describe('mergeDockOrder', () => {
     // (`dockTab: false`), so it is not part of the order's vocabulary.
     const stored: DockTabId[] = [
       'settings', 'browse', 'view', 'history', 'forge', 'tasks', 'terminal',
-      'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'notifications',
+      'stats', 'mail', 'kb', 'selfimprove', 'live', 'share', 'proxy', 'notifications',
     ]
     expect(mergeDockOrder(stored)).toEqual(stored)
   })
@@ -87,7 +87,11 @@ describe('mergeDockOrder', () => {
     expect(merged.at(-2)).toBe('notifications')
     expect(merged.at(-1)).toBe('settings')
     // The nine movable ids keep their slots but take the stored sequence.
-    expect(merged.slice(3, 12)).toEqual(legacy)
+    // selfimprove is not in the legacy order, so it keeps its default slot.
+    // selfimprove is not in the legacy order, so it keeps its default slot
+    // (after kb) instead of being appended at the end.
+    expect(merged.slice(3, 13).filter((id) => id !== 'selfimprove')).toEqual(legacy)
+    expect(merged.indexOf('selfimprove')).toBe(merged.indexOf('kb') + 1)
     expect(merged).toHaveLength(dockTabIdsInDefaultOrder().length)
   })
 
@@ -158,7 +162,7 @@ describe('dockTabs gates', () => {
 
   it('declares every server-switch plugin, tabs and backend-only alike', () => {
     expect(new Set(DOCK_FEATURE_PLUGINS)).toEqual(
-      new Set(['forge', 'mail', 'terminal', 'kb', 'tasks', 'share', 'webdav']),
+      new Set(['forge', 'mail', 'terminal', 'kb', 'selfimprove', 'tasks', 'share', 'webdav', 'pdftrans']),
     )
   })
 

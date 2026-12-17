@@ -1007,6 +1007,7 @@ func TestResolveTimeout(t *testing.T) {
 		{"both unset falls back to 120", 0, 0, 120},
 		{"a negative env is treated as unset", 0, -5, 120},
 		{"a zero env with a per-call value still honors the call", 7, 0, 7},
+		{"a huge per-call value is capped", 1 << 40, 0, maxCommandTimeoutSec},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

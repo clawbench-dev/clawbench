@@ -14,6 +14,7 @@ import { ref, watch } from 'vue'
  *   project        anything in the current project (every finished AI turn)
  *   files          files in the project
  *   tasks          scheduled tasks
+ *   selfimprove    the self-improvement queue (a summary run adds suggestions)
  *   app:<id>       one hosted app's own data
  *
  * A refetch triggered by this bus must be cheap and idempotent: it runs after
@@ -28,7 +29,7 @@ import { ref, watch } from 'vue'
 const revisions = ref<Record<string, number>>({})
 
 /** Scope name. Known ones are listed for autocomplete; `app:<id>` is open-ended. */
-export type DataScope = 'project' | 'files' | 'tasks' | (string & {})
+export type DataScope = 'project' | 'files' | 'tasks' | 'selfimprove' | (string & {})
 
 /** Marks one or more scopes as changed. Empty names are ignored. */
 export function bumpDataRevision(...scopes: Array<DataScope | '' | null | undefined>): void {

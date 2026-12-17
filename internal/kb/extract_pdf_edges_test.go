@@ -3,6 +3,7 @@ package kb
 import (
 	"testing"
 
+	"github.com/ledongthuc/pdf"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,19 +68,32 @@ func TestExtractPDF_MalformedPageTreeIsRefused(t *testing.T) {
 		"an unreadable page tree is one of the documented PDF verdicts, never a panic")
 }
 
-// pdfPageText is where a single damaged page is neutralized: a page object that
-// is present but has no content stream yields no text and no error, so the other
-// pages still contribute.
+// pdfPageText neutralizes a damaged page: a page with no content stream yields
+// no text and no error, so the other pages still contribute.
 func TestPDFPageText_EmptyStreamIsNotAnError(t *testing.T) {
+	dir := t.TempDir()
+	// minimalPDFWithEmptyPage (pdf_blocks_test.go): one page, empty content stream.
+	path := writeFile(t, dir, "empty-stream.pdf", minimalPDFWithEmptyPage())
+
+	f, r, err := pdf.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+
+	text, err := pdfPageText(r, 1)
+	require.NoError(t, err, "a page without a content stream is not a damaged page")
+	require.Empty(t, text)
+}
+
+// A well-formed PDF goes through extractPDF end to end and labels its block
+// with a page location, not a paragraph one: that is what the panel shows in a
+// PDF citation.
+func TestExtractPDF_WellFormedDocumentGetsPageLabels(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, dir, "two-pages.pdf", minimalPDFForTest([]string{"First page", "Second page"}))
 
 	blocks, err := extractPDF(path)
 	require.NoError(t, err)
 	require.NotEmpty(t, blocks, "a well-formed PDF yields at least one page of text")
-
-	// The location is a page label, not a paragraph one: that is what the panel
-	// shows in a citation for a PDF.
 	require.Equal(t, "page", blocks[0].Location.Kind)
 	require.Equal(t, "p.1", blocks[0].Location.Label())
 }

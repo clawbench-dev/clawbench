@@ -14,17 +14,6 @@ import (
 // (?s) flag keeps a multi-line payload intact.
 var SessionCmdRe = regexp.MustCompile(`(?s)^@([0-9a-fA-F]{8,})(?:\s|$)(.*)`)
 
-// ParseSessionCommand parses the retired "@<hex> message" form. It is kept so
-// tests and diagnostics can recognize the old shape; it is not an addressing
-// path. Returns (id, message, true) if matched, or ("", "", false) if not.
-func ParseSessionCommand(text string) (string, string, bool) {
-	m := SessionCmdRe.FindStringSubmatch(strings.TrimSpace(text))
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], strings.TrimSpace(m[2]), true
-}
-
 // Session list / reply / stop / new / help commands. Only these exact words are
 // commands; everything else is ordinary text for the AI.
 const (

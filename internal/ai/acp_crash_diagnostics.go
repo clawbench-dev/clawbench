@@ -151,9 +151,17 @@ func (c *ACPConn) collectCrashDiagnostics() crashDiagnostics {
 		}
 	}
 
-	// Extract stderr from the strings.Builder
+	// Read the captured stderr from the ring buffer first. It used to go
+	// through stderrTailOf(c.cmd), i.e. cmd.Stderr — but the spawn path no
+	// longer assigns cmd.Stderr (StderrPipe owns it; overwriting it made
+	// os/exec wire a second, unread pipe and the tail came back empty).
+	// stderrTailOf stays as the fallback for a test that installs its own
+	// cmd.Stderr directly.
 	c.mu.Lock()
-	diag.StderrTail = stderrTailOf(c.cmd)
+	diag.StderrTail = c.stderrCapture.tail()
+	if diag.StderrTail == "" {
+		diag.StderrTail = stderrTailOf(c.cmd)
+	}
 	c.mu.Unlock()
 
 	return diag
@@ -167,7 +175,7 @@ func (c *ACPConn) collectCrashDiagnostics() crashDiagnostics {
 const stderrTailLimit = 2048
 
 // stderrTailOf returns the tail of cmd's captured stderr, or "" when the
-// child's stderr is not backed by the strings.Builder spawnLocked installs.
+// child's stderr is not backed by the stderrTailBuffer spawnLocked installs.
 //
 // Both the dead-process log and the failed-Initialize error read it through
 // here so the two reports can never drift apart: an agent that exits during
@@ -175,24 +183,26 @@ const stderrTailLimit = 2048
 // watch goroutine starts after a successful Initialize), so without this the
 // child's own explanation would be collected and thrown away.
 //
-// No lock is needed around cmd.Stderr: spawnLocked assigns the builder before
-// cmd.Start, and the bytes in it are written by the child's own process (or by
-// os/exec's copy goroutine when the writer is not an *os.File), never by Go
-// code racing this read. Callers that compare it across goroutines do so under
-// their own lock.
+// The buffer is self-synchronizing (its own mutex), so this is safe to call
+// from any goroutine at any time — while the copy goroutine is still writing,
+// right after cmd.Process.Kill(), or from watchProcessDeath after the process
+// exited.
 func stderrTailOf(cmd *exec.Cmd) string {
 	if cmd == nil {
 		return ""
 	}
-	sb, ok := cmd.Stderr.(*strings.Builder)
-	if !ok {
-		return ""
+	switch w := cmd.Stderr.(type) {
+	case *stderrTailBuffer:
+		return w.tail()
+	case *strings.Builder:
+		// Tests may install a plain builder; it has no lock of its own.
+		stderr := strings.TrimSpace(w.String())
+		if len(stderr) > stderrTailLimit {
+			stderr = "..." + stderr[len(stderr)-stderrTailLimit:]
+		}
+		return stderr
 	}
-	stderr := strings.TrimSpace(sb.String())
-	if len(stderr) > stderrTailLimit {
-		stderr = "..." + stderr[len(stderr)-stderrTailLimit:]
-	}
-	return stderr
+	return ""
 }
 
 // waitProcessExitOnce calls cmd.Process.Wait() exactly once (via cmdWaitOnce)

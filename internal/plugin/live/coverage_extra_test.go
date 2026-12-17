@@ -56,9 +56,6 @@ func TestServeLiveNotesClear_JobLookupFailureSkipsEveryRow(t *testing.T) {
 
 // The list itself failing is a 500 with no body beyond the standard error: the
 // caller must not be told "deleted: 0" when nothing was even read.
-
-// The list itself failing is a 500 with no body beyond the standard error: the
-// caller must not be told "deleted: 0" when nothing was even read.
 func TestServeLiveNotesClear_ListFailureIsInternalError(t *testing.T) {
 	db := setupLiveNotesDB(t)
 	defer func() { _ = db.Close() }()

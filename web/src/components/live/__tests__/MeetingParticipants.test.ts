@@ -102,6 +102,21 @@ describe('MeetingParticipants', () => {
     expect(w.emitted('stop-screen')).toEqual([['v1']])
   })
 
+  it('shows the actual media path a viewer reported, and marks a fallback', () => {
+    const w = mountList({
+      viewers: [
+        viewer({ id: 'v1', transport: 'tcp', relayed: true, fallback: false }),
+        viewer({ id: 'v2', transport: 'udp', relayed: false, fallback: true }),
+      ],
+    })
+    const chips = w.findAll('[data-role="chip-transport"]')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].text()).toContain('TCP relay')
+    expect(chips[1].text()).toContain('UDP direct')
+    expect(chips[1].text()).toContain('Fallback')
+    expect(chips[1].classes()).toContain('mp-chip--transport-fallback')
+  })
+
   it('marks a viewer whose page is hidden as away', () => {
     const w = mountList({ viewers: [viewer({ id: 'v1' })], presence: { v1: false } })
     expect(w.find('[data-role="chip-away"]').exists()).toBe(true)

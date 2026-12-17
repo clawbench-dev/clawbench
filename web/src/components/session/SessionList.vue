@@ -288,7 +288,7 @@
         <div class="context-menu-divider" />
         <div class="context-menu-item danger" @click.stop="destroyFromMenu(contextMenu.sessionId)">
           <Trash2 :size="14" />
-          {{ t('common.remove') }}
+          {{ t('chat.actions.destroySession') }}
         </div>
       </div>
       <!-- Full-viewport click-catcher: one tap/click anywhere dismisses the menu. -->
@@ -1079,7 +1079,7 @@ async function destroyFromMenu(sessionId) {
   const isRunning = props.runningSessionIds.has(sessionId)
   const confirmed = await dialog.confirm(
     t(isRunning ? 'session.confirmDestroyRunning' : 'session.confirmDestroy', { title }),
-    { confirmText: t('common.remove'), title: t('common.remove'), dangerous: true }
+    { confirmText: t('chat.actions.destroySession'), title: t('chat.actions.destroySession'), dangerous: true }
   )
   if (confirmed) emit('destroy', sessionId)
 }
@@ -1185,7 +1185,8 @@ const listNav = useListNav({
     const row = visibleRows.value[idx]
     if (row) selectSession(row.session.id, row.session.backend)
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.session-item',
+  scrollContainer: () => listRef.value,
 })
 // Keyboard navigation covers the project rows only. The other-project strip is
 // deliberately outside useListNav (click/tap only) — its rows are not part of
@@ -1198,12 +1199,6 @@ useListKeys({
   isOpen: () => props.isActive && (!tabsMode.value || props.activeTab === 'project'),
   nav: listNav,
 })
-
-function scrollActiveIntoView(index) {
-  const items = listRef.value?.querySelectorAll('.session-item') || []
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-}
 
 watch(visibleRows, () => listNav.reset())
 

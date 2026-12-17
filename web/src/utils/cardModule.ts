@@ -103,8 +103,6 @@ export interface WelcomeContext {
   }
 }
 
-export type WelcomeModule = MountableModule<WelcomeContext>
-
 const cache = new Map<string, Promise<unknown>>()
 
 /**

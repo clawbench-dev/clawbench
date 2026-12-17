@@ -685,12 +685,27 @@ func isUniqueConstraint(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unique constraint")
 }
 
-// summaryUsesProvider reports whether the shared AI-summary model is bound to
-// the provider. The binding lives in config.yaml, so the check reads the
-// in-memory config rather than a table.
+// summaryUsesProvider reports whether any auxiliary model is bound to the
+// provider: the 通用辅助模型 itself, or one of the scenes that named its own.
+//
+// The scene bindings have to be checked too — a provider a scene points at is
+// just as load-bearing as the general one. Deleting it would leave that scene
+// pointing at a row that no longer exists (SummaryEndpoint reads that as "not
+// configured"), so the feature would silently stop working.
+//
+// The bindings live in config.yaml, so the check reads the in-memory config
+// rather than a table. The 自我提升模型 is one of those scenes now, so it needs
+// no branch of its own.
 func summaryUsesProvider(id int64) bool {
-	pid := model.ConfigInstance.AISummary.ProviderID
-	return pid != nil && *pid == id
+	if pid := model.ConfigInstance.HelperModel.ProviderID; pid != nil && *pid == id {
+		return true
+	}
+	for _, task := range model.SummaryTaskOrder() {
+		if pid := model.TaskBinding(task.ID).ProviderID; pid != nil && *pid == id {
+			return true
+		}
+	}
+	return false
 }
 
 // encodeModelIDs stores the curated model list as JSON. The column is TEXT so

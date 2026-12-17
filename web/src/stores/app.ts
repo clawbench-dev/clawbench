@@ -13,6 +13,7 @@ import { resetForgeBindingState } from '@/composables/useForgeBinding'
 import { clearMediaWatchState } from '@/composables/useMediaWatch.ts'
 import { clearAllBaselines } from '@/composables/useFileChangeBaseline.ts'
 import { resetSkillsCache } from '@/composables/useSkillsState'
+import { getFileType } from '@/utils/fileType'
 
 const TAG = 'Store'
 
@@ -104,6 +105,10 @@ interface DirEntry {
      *  excluded directory). Advisory only: the entry stays fully operable, the
      *  UI just dims it. Absent outside a git repository. */
     ignored?: boolean
+    /** Archive container listed as a directory so it can be browsed into. */
+    archive?: boolean
+    /** Entry that lives inside an archive, not on disk. */
+    virtual?: boolean
 }
 
 interface CurrentFile {
@@ -125,6 +130,7 @@ interface CurrentFile {
     isOffice?: boolean
     isExcalidraw?: boolean
     isDrawio?: boolean
+    isArchive?: boolean
     isBinary?: boolean
     tooLarge?: boolean
     truncated?: boolean
@@ -260,14 +266,19 @@ const state = reactive<AppState>({
 
 async function loadProject(): Promise<void> {
     try {
-        try {
-            const wd = await apiGet<{ roots: string[]; uploadMaxSizeMB: number; uploadMaxFiles: number; chatInitialMessages?: number; chatPageSize?: number; sessionMaxCount?: number; recentProjectsMaxCount?: number }>('/api/roots')
+        // The two requests are independent — issue them together so a weak
+        // network pays one round trip instead of two.
+        const rootsPromise = apiGet<{ roots: string[]; uploadMaxSizeMB: number; uploadMaxFiles: number; chatInitialMessages?: number; chatPageSize?: number; sessionMaxCount?: number; recentProjectsMaxCount?: number }>('/api/roots')
+            .catch((error) => {
+                appLog.e(TAG, '[loadProject] roots failed:', error)
+                return null
+            })
+        const projectPromise = apiGet<{ path: string; homeDir?: string }>('/api/project')
+        const [wd, data] = await Promise.all([rootsPromise, projectPromise])
+        if (wd) {
             state.rootPaths = wd.roots || []
             applyServerLimits(wd)
-        } catch (error) {
-            appLog.e(TAG, '[loadProject] roots failed:', error)
         }
-        const data = await apiGet<{ path: string; homeDir?: string }>('/api/project')
         if (!data.path) return
         state.projectRoot = data.path
         state.projectName = baseName(data.path)
@@ -508,6 +519,11 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
     if (isOffice) {
         const fileName = baseName(path)
         state.currentFile = { name: fileName, path, content: null, isOffice: true }
+        saveOpenFile(); return true
+    }
+    if (getFileType(path).isArchive) {
+        const fileName = baseName(path)
+        state.currentFile = { name: fileName, path, content: null, isArchive: true }
         saveOpenFile(); return true
     }
     // .excalidraw files need their JSON content (the scene), so they go

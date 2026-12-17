@@ -17,7 +17,7 @@
       让出右边那 52dp。这里只写这一行自己的排布，不重述几何——一旦重述，窄屏和
       宽屏迟早会长得不一样。
     -->
-    <ActionBar class="list-header host-app-header" mode="menu" size="header">
+    <ActionBar class="list-header host-app-header" mode="menu" size="header" v-tip>
       <div class="host-app-heading" data-role="host-app-heading">
         <img
           v-if="app.icon"

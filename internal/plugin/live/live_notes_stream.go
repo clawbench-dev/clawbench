@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/httpx"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
@@ -151,7 +153,7 @@ func LiveNotesStreamWS(w http.ResponseWriter, r *http.Request) {
 		token:     token,
 		projectID: projectID,
 		channel:   channel,
-		speaker:   truncateRunes(strings.TrimSpace(r.URL.Query().Get("speaker")), liveNoteSpeakerMaxRunes),
+		speaker:   textutil.TruncateRunes(strings.TrimSpace(r.URL.Query().Get("speaker")), liveNoteSpeakerMaxRunes, "…"),
 	}
 	// The meeting row is created before this socket attaches and already carries
 	// the "区分说话人" choice, so nothing is seeded here. A `diarize=1` query
@@ -452,7 +454,7 @@ func (n *notesStreamRelay) storeLine(ctx context.Context, text string, startedAt
 		Speaker:    n.speaker,
 		StartedAt:  startedAt.UnixMilli(),
 		DurationMS: capInt64(duration, liveNoteSegmentMaxDurationMS),
-		Text:       truncateRunes(text, liveNoteTextMaxRunes),
+		Text:       textutil.TruncateRunes(text, liveNoteTextMaxRunes, "…"),
 	}
 	id, err := service.AppendLiveNoteSegment(ctx, n.token, n.projectID, seg)
 	if err != nil {

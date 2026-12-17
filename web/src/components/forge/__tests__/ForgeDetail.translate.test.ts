@@ -154,11 +154,11 @@ describe('ForgeDetail translation', () => {
     const translateBtn = w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')
     expect(translateBtn).toBeTruthy()
     await translateBtn!.trigger('click')
-
-    const langs = w.findAll('.forge-lang-item')
-    expect(langs.map((l) => l.text())).toEqual(['简体中文', 'English'])
-    await langs[0].trigger('click')
     await nextTick()
+
+    // No language picker: the target is the interface language (this test's
+    // i18n locale is `zh`).
+    expect(w.findAll('.forge-lang-item')).toHaveLength(0)
 
     // A foreign issue is unreadable from the title alone, so both go together.
     expect(apiPost).toHaveBeenCalledWith('/api/ai/translate', {
@@ -185,7 +185,6 @@ describe('ForgeDetail translation', () => {
     const w = mountDetail()
     await nextTick()
     await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
-    await w.findAll('.forge-lang-item')[0].trigger('click')
     await nextTick()
 
     expect(apiPost).toHaveBeenCalledTimes(1)
@@ -224,7 +223,6 @@ describe('ForgeDetail translation', () => {
     const w = mountDetail()
     await nextTick()
     await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
-    await w.findAll('.forge-lang-item')[0].trigger('click')
     await nextTick()
 
     // Title + body, and no call for the comment.
@@ -239,7 +237,6 @@ describe('ForgeDetail translation', () => {
     const w = mountDetail()
     await nextTick()
     await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
-    await w.findAll('.forge-lang-item')[0].trigger('click')
     await nextTick()
 
     expect(toastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })

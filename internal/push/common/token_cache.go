@@ -1,7 +1,12 @@
 package common
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -104,4 +109,65 @@ func (c *TokenCache) Expiry() time.Time {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.exp
+}
+
+// TokenRequest describes one provider token endpoint call.
+//
+// The request shape (method, URL, body, headers) and the response parsing
+// differ per channel; the HTTP plumbing around them — context, body read,
+// parse error wrapping — is the same everywhere.
+type TokenRequest struct {
+	Channel string
+	Method  string
+	URL     string
+	Body    []byte
+	Headers map[string]string
+	// Result, when set, is decoded from the raw response before Parse runs so
+	// a malformed body is reported as "<channel>: token parse: …".
+	Result any
+	// Parse reads the decoded response into the token and its TTL in seconds.
+	// Non-zero business codes are returned as errors here.
+	Parse func(body []byte) (token string, ttlSeconds int, err error)
+}
+
+// FetchAccessToken performs one token request and returns the token and its
+// TTL. Callers wrap the result in TokenCache (via TokenFetch), which owns the
+// caching and refresh window.
+func FetchAccessToken(ctx context.Context, client *http.Client, req TokenRequest) (string, time.Duration, error) {
+	var body io.Reader = http.NoBody
+	if req.Body != nil {
+		body = bytes.NewReader(req.Body)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s: token request: %w", req.Channel, err)
+	}
+	for k, v := range req.Headers {
+		httpReq.Header.Set(k, v)
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s: token fetch: %w", req.Channel, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", 0, fmt.Errorf("%s: token read: %w", req.Channel, err)
+	}
+	decoded := req.Result
+	if decoded == nil {
+		decoded = new(json.RawMessage)
+	}
+	if err = json.Unmarshal(raw, decoded); err != nil {
+		return "", 0, fmt.Errorf("%s: token parse: %w", req.Channel, err)
+	}
+	token, ttlSeconds, err := req.Parse(raw)
+	if err != nil {
+		return "", 0, err
+	}
+	return token, time.Duration(ttlSeconds) * time.Second, nil
 }

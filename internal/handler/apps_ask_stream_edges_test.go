@@ -95,9 +95,9 @@ func TestServeAskStream_NoFlusher(t *testing.T) {
 // No summary model configured: the answer is a typed error the page can act on,
 // not an empty string that looks like a model that had nothing to say.
 func TestAskOnceStream_WithoutSummaryModel(t *testing.T) {
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	_, _, _, err := askOnceStream(context.Background(), "hi", nil)
 	if !errors.Is(err, service.ErrSummaryModelNotConfigured) {

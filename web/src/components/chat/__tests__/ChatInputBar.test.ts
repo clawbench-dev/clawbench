@@ -13,7 +13,7 @@ import { createI18n } from 'vue-i18n'
 import ChatInputBar from '../ChatInputBar.vue'
 import ChatStopMenu from '../ChatStopMenu.vue'
 import ScheduleSendPopover from '../ScheduleSendPopover.vue'
-import { apiGet } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { _setPlatformForTest, _resetPlatformForTest } from '@/composables/usePlatformDetect'
 import { localConfig } from '@/composables/useSettingsConfig'
 import enLocale from '@/i18n/locales/en'
@@ -35,6 +35,9 @@ vi.mock('@/composables/usePlatformDetect', async (importOriginal) => ({
 
 vi.mock('@/utils/api', () => ({
   apiGet: vi.fn().mockResolvedValue(undefined),
+  apiPost: vi.fn().mockResolvedValue({}),
+  apiPatch: vi.fn().mockResolvedValue({}),
+  apiDelete: vi.fn().mockResolvedValue({}),
 }))
 
 const i18n = createI18n({
@@ -390,10 +393,12 @@ vi.mock('@/composables/useDialog.ts', () => ({
 }))
 
 // Mock useChatKeyboard
+const mockKeyboardActivate = vi.fn()
+const mockKeyboardDeactivate = vi.fn()
 vi.mock('@/composables/useChatKeyboard', () => ({
   useChatKeyboard: () => ({
-    activate: vi.fn(),
-    debounceDeactivate: vi.fn(),
+    activate: mockKeyboardActivate,
+    debounceDeactivate: mockKeyboardDeactivate,
   }),
 }))
 
@@ -419,10 +424,14 @@ const mockContextCacheHitTokens = ref(0)
 const mockContextCacheMissTokens = ref(0)
 const mockContextCredit = ref(0)
 const mockContextUsageByCategory = ref<Record<string, number> | undefined>(undefined)
+const mockAvailableThinkingEfforts = ref<Array<{ id: string; name: string; level?: string }>>([])
+const mockCurrentThinkingEffort = ref('')
 vi.mock('@/composables/useSessionIdentity', () => ({
   useSessionIdentity: () => ({
     availableCommands: mockAvailableCommands,
     availableModes: mockAvailableModes,
+    availableThinkingEfforts: mockAvailableThinkingEfforts,
+    currentThinkingEffort: mockCurrentThinkingEffort,
     autoApprove: mockAutoApprove,
     toggleAutoApprove: mockToggleAutoApprove,
     cruise: mockCruise,
@@ -950,6 +959,43 @@ describe('ChatInputBar', () => {
   it('exposes injectToInput method', () => {
     const wrapper = mountBar()
     expect(typeof wrapper.vm.injectToInput).toBe('function')
+  })
+
+  it('renders multiple staged quote chips in order', async () => {
+    const wrapper = mountBar({
+      quotes: [
+        { id: 'q1', text: 'one', filePath: '/a.ts', language: 'ts', startLine: 1, endLine: 2, note: '' },
+        { id: 'q2', text: 'two', filePath: '/b.ts', language: 'ts', startLine: 8, endLine: 8, note: 'check this' },
+      ],
+    })
+    await nextTick()
+
+    const chips = wrapper.findAll('.attachment-quote')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].text()).toContain('a.ts:1-2')
+    expect(chips[1].text()).toContain('b.ts:8')
+    expect(chips[1].attributes('title')).toBe('check this')
+  })
+
+  it('removes and navigates a specific staged quote', async () => {
+    const quote = { id: 'q2', text: 'two', filePath: '/b.ts', language: 'ts', startLine: 8, endLine: 8, note: '' }
+    const wrapper = mountBar({ quotes: [quote] })
+    await nextTick()
+
+    await wrapper.find('.attachment-quote').trigger('click')
+    await wrapper.find('.attachment-close-btn').trigger('click')
+
+    expect(wrapper.emitted('quote-click')![0]).toEqual([quote])
+    expect(wrapper.emitted('remove-quote')![0]).toEqual(['q2'])
+  })
+
+  it('sends staged quotes without requiring input text', async () => {
+    const wrapper = mountBar({
+      quotes: [{ id: 'q1', text: 'one', filePath: '/a.ts', language: 'ts', startLine: 1, endLine: 1, note: '' }],
+    })
+    expect(wrapper.vm.hasInputContent).toBeTruthy()
+    await wrapper.find('.chat-send-btn').trigger('click')
+    expect(wrapper.emitted('send')![0]).toEqual([''])
   })
 
   it('clearInput resets inputText', async () => {
@@ -1874,13 +1920,20 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.session-info-model-warn').exists()).toBe(false)
   })
 
-  it('textarea focus and blur events', async () => {
+  it('focus switches the placeholder to the plain hint and activates the keyboard; blur restores the rotating hints', async () => {
     const wrapper = mountBar()
     const textarea = wrapper.find('.chat-textarea')
+    expect(textarea.attributes('placeholder')).not.toBe('Type a message...')
+
+    mockKeyboardActivate.mockClear()
+    mockKeyboardDeactivate.mockClear()
     await textarea.trigger('focus')
+    expect(mockKeyboardActivate).toHaveBeenCalledTimes(1)
+    expect(textarea.attributes('placeholder')).toBe('Type a message...')
+
     await textarea.trigger('blur')
-    // No assertion needed — just covering the event handlers
-    expect(true).toBe(true)
+    expect(mockKeyboardDeactivate).toHaveBeenCalledTimes(1)
+    expect(textarea.attributes('placeholder')).not.toBe('Type a message...')
   })
 
   it('user-msg-index button emits open-user-msg-index', async () => {
@@ -1903,17 +1956,15 @@ describe('ChatInputBar', () => {
     expect(wrapper.emitted('open-session-search')).toBeTruthy()
   })
 
-  it('exposes deleteDraft method', async () => {
+  it('exposes deleteDraft method that clears the persisted draft for the session', async () => {
     const wrapper = mountBar({ currentSessionId: 'sess-1' })
     // Write a draft by setting inputText and switching session
     wrapper.vm.inputText = 'my draft'
     await wrapper.vm.$nextTick()
-    // deleteDraft is exposed
-    expect(typeof wrapper.vm.deleteDraft).toBe('function')
+    wrapper.vm.saveDraft()
+    expect(wrapper.vm.hasDraft('sess-1')).toBe(true)
     wrapper.vm.deleteDraft('sess-1')
-    // Verify the draft is deleted by checking inputText after switching back
-    // (draftCache is internal, so we just verify no crash)
-    expect(true).toBe(true)
+    expect(wrapper.vm.hasDraft('sess-1')).toBe(false)
   })
 
   it('toggleAttachMenu calls drawer toggle', async () => {
@@ -2041,14 +2092,13 @@ describe('ChatInputBar', () => {
 
   it('opening quick menu closes other menus (mutual exclusion)', async () => {
     const wrapper = mountBar()
+    mockDrawerClose.mockClear()
     // The send button with empty input opens the quick menu
-    // Click the send button (empty input → toggleQuickMenu)
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    // The quick menu watcher (line 776) should close other menus
-    // We can't directly verify internal refs, but the watcher code is executed
-    // Just verify no crash and the menu opens
-    expect(true).toBe(true)
+    expect(wrapper.vm.showQuickMenu).toBe(true)
+    // Opening it closes the attach / settings drawers (one popup at a time).
+    expect(mockDrawerClose).toHaveBeenCalled()
   })
 
   it('command menu shows the /btw built-in when input starts with /', async () => {
@@ -3311,17 +3361,15 @@ describe('ChatInputBar', () => {
     }
   })
 
-  it('quick menu opening triggers menu exclusion watcher', async () => {
+  it('clicking send again with empty input toggles the quick menu closed', async () => {
     const wrapper = mountBar()
-    // First open the quick menu by clicking send with empty input
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    // The showQuickMenu watcher (line 776) should have called attachDrawer.close()
-    // and settingsDrawer.close()
-    // Now close it by clicking send again
+    expect(wrapper.vm.showQuickMenu).toBe(true)
     await wrapper.find('.chat-send-btn').trigger('click')
     await wrapper.vm.$nextTick()
-    expect(true).toBe(true)
+    expect(wrapper.vm.showQuickMenu).toBe(false)
+    expect(wrapper.emitted('send')).toBeFalsy()
   })
 
   describe('session info bar (group gating)', () => {
@@ -3461,6 +3509,64 @@ describe('ChatInputBar', () => {
       expect(btn.exists()).toBe(true)
       // During sync the button shows a spinner instead of the sync icon.
       expect(btn.find('.li-spinner').exists()).toBe(true)
+      wrapper.unmount()
+    })
+  })
+
+  // 思考强度的小标签：放在模式后面、自动巡航前面，点它开抽屉的「思考」页签。
+  describe('thinking effort chip', () => {
+    afterEach(() => {
+      mockCurrentThinkingEffort.value = ''
+      mockAvailableThinkingEfforts.value = []
+      mockDrawerOpen.mockClear()
+    })
+
+    it('sits between the mode chip and the cruise chip', () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      const bar = wrapper.find('.chat-session-info')
+      const order = Array.from(bar.element.children).map(el => el.className)
+      const modeAt = order.findIndex(c => c.includes('session-info-mode'))
+      const effortAt = order.findIndex(c => c.includes('session-info-effort'))
+      const cruiseAt = order.findIndex(c => c.includes('session-info-cruise'))
+      expect(effortAt).toBeGreaterThan(modeAt)
+      expect(effortAt).toBeLessThan(cruiseAt)
+      wrapper.unmount()
+    })
+
+    it('names the level in the UI language, not by the agent id', () => {
+      mockCurrentThinkingEffort.value = 'xhigh'
+      mockAvailableThinkingEfforts.value = [{ id: 'xhigh', name: 'XHigh', level: 'xhigh' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      const chip = wrapper.find('.session-info-effort')
+      expect(chip.exists()).toBe(true)
+      expect(chip.text()).not.toContain('XHigh')
+      wrapper.unmount()
+    })
+
+    it('opens the thinking tab of the session settings drawer', async () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude' })
+      await wrapper.find('.session-info-effort').trigger('click')
+      expect(mockDrawerOpen).toHaveBeenCalled()
+      expect(wrapper.findComponent({ name: 'SessionDrawer' }).props('initialTab')).toBe('thinking')
+      wrapper.unmount()
+    })
+
+    it('stays hidden when the agent offers no levels and nothing is selected', () => {
+      // 一个只有模型、没有强度选择的智能体：这个标签不该凭空出现。
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'kimi' })
+      expect(wrapper.find('.session-info-effort').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('is hidden for a group session, like the other per-agent chips', () => {
+      mockCurrentThinkingEffort.value = 'high'
+      mockAvailableThinkingEfforts.value = [{ id: 'high', name: 'High', level: 'high' }]
+      const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'claude', isGroupSession: true })
+      expect(wrapper.find('.session-info-effort').exists()).toBe(false)
       wrapper.unmount()
     })
   })
@@ -5240,4 +5346,188 @@ describe('ChatInputBar', () => {
     })
   })
 
+  // ── 总结经验 (summarize this conversation) ──────────────────────────────────
+  //
+  // The button is gated on the feature being able to run at all: an action that
+  // can only fail has no place on the everyday row (the dock TAB keeps its
+  // "not enabled, go to settings" banner — different surface, different job).
+  describe('ChatInputBar — 总结经验', () => {
+    // The component reads the module-level self-improvement store, which owns the
+    // only copy of the switch/model state. Drive it through the real store so the
+    // gating rule is exercised as shipped, not as a mocked boolean.
+    //
+    // That store is a module singleton (`status`, `statusLoaded`, `projectRoot`,
+    // `inFlight`), so every case here resets it first — otherwise a case that
+    // runs while a previous `refreshStatus()` is still in flight joins THAT
+    // in-flight promise and asserts against another case's answer.
+    let si: typeof import('@/plugins/selfimprove/store')
+    beforeEach(async () => {
+      si = await import('@/plugins/selfimprove/store')
+      si._resetSelfImproveStore()
+    })
+
+    it('hides the button when the feature is off or no model is bound', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+
+      // Disabled.
+      apiMock.mockResolvedValue({ enabled: false, modelConfigured: true })
+      await si.refreshStatus()
+      let wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+      wrapper.unmount()
+
+      // Enabled but nothing to call it with.
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: false })
+      await si.refreshStatus()
+      wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+      wrapper.unmount()
+
+      // Able to run: visible.
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('is disabled without a session but stays visible', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      const wrapper = mountBar({ currentSessionId: '' })
+      const btn = wrapper.find('[data-action="summarize-session"]')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('disabled')).toBeDefined()
+    })
+
+    it('separates the short label from the long hover explanation', async () => {
+      // The button's own wording (`title` / `aria-label`) is what the ActionBar
+      // prints when the row folds it into the "more" menu, so it has to stay
+      // short; the sentence that explains the feature rides on `data-tip`,
+      // which the shared tooltip chip shows on hover.
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      const btn = wrapper.find('[data-action="summarize-session"]')
+
+      const label = btn.attributes('title') ?? ''
+      const hint = btn.attributes('data-tip') ?? ''
+      // This spec's i18n table carries no `chat.actions.summarize*` keys, so the
+      // values are the raw key paths — assert WHICH keys were chosen, not the
+      // sentence (the real wording lives in the locale files).
+      expect(label).toBe('chat.actions.summarizeSession')
+      expect(hint).toBe('chat.actions.summarizeSessionHint')
+      // The short name is also the accessible name.
+      expect(btn.attributes('aria-label')).toBe(label)
+      expect(hint).not.toBe(label)
+    })
+
+    it('summarizes the CURRENT session and reports the count without navigating', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+
+      const postMock = vi.fn().mockResolvedValue({ suggestions: 2, skills: 1, memory: 1, confirmed: 0 })
+      vi.mocked(apiPost).mockImplementation(postMock as never)
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-42' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(postMock).toHaveBeenCalledTimes(1)
+      expect(postMock.mock.calls[0][0]).toBe('/api/self-improve/sessions/sess-42/summary')
+      // The scope rides along as `projectPath`. The SERVER ignores it (it reads
+      // the owning project off the session row), but every other self-improve
+      // endpoint takes the scope this way and dropping it here would silently
+      // make this call the odd one out.
+      expect(postMock.mock.calls[0][1]).toMatchObject({ projectPath: expect.any(String) })
+      // The toast is the only feedback — the button deliberately does not
+      // switch tabs, so this is where the count has to show up. This file's
+      // i18n table has no entry for it, so the message stays an i18n key; what
+      // the assertion must pin is WHICH message was chosen (the counted one,
+      // not "nothing new").
+      expect(mockToastShow).toHaveBeenCalled()
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('chat.actions.summarizeAdded')
+      expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'success' })
+      // Nothing navigated away from the conversation.
+      expect(wrapper.emitted('open-session-tab')).toBeUndefined()
+    })
+
+    it('picks its own wording from the server msgKey instead of echoing the server text', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      // The server localizes too, but its Accept-Language is not necessarily the
+      // one the interface is showing: what it ships must NOT be printed as-is.
+      vi.mocked(apiPost).mockRejectedValue(
+        Object.assign(new Error('这段对话还没有可总结的内容'), { msgKey: 'SelfImproveNothingToSummarize' }),
+      )
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-43' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('selfImprove.summarize.nothing')
+      expect(String(mockToastShow.mock.calls[0][0])).not.toContain('这段对话还没有')
+      // The button must be usable again after a refusal.
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('falls back to the server sentence when the failure carries no msgKey', async () => {
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      // A dropped connection / a proxy error page: nothing classified to key off.
+      vi.mocked(apiPost).mockRejectedValue(new Error('Failed to fetch'))
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-44' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+
+      expect(String(mockToastShow.mock.calls[0][0])).toBe('Failed to fetch')
+    })
+
+    it('总结进行中再点一次被忽略：只发一次请求，结束后按钮恢复', async () => {
+      const apiMock = vi.mocked(apiGet)
+      apiMock.mockReset()
+      apiMock.mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      let release: (v: unknown) => void = () => {}
+      const postMock = vi.fn(() => new Promise((r) => { release = r }))
+      vi.mocked(apiPost).mockImplementation(postMock as never)
+      mockToastShow.mockClear()
+
+      const wrapper = mountBar({ currentSessionId: 'sess-45' })
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      // In flight: the button is disabled and a second click must not post again.
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeDefined()
+      await wrapper.find('[data-action="summarize-session"]').trigger('click')
+      await flushPromises()
+      expect(postMock).toHaveBeenCalledTimes(1)
+
+      release({ suggestions: 1, skills: 1, memory: 0, confirmed: 0 })
+      await flushPromises()
+      expect(postMock).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-action="summarize-session"]').attributes('disabled')).toBeUndefined()
+    })
+
+    // statusLoaded is part of the gate: `status` starts at DEFAULT_STATUS with
+    // `enabled: false`, so gating on `enabled` alone would leave the button out
+    // of the first paint on a page where the feature IS on, and then pop it in.
+    // Before any status has landed the button stays hidden — the direction that
+    // cannot offer an action with nothing behind it.
+    it('stays hidden until the status has actually landed', async () => {
+      // No refreshStatus() here: the store is at its default, unloaded state.
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(false)
+
+      vi.mocked(apiGet).mockResolvedValue({ enabled: true, modelConfigured: true })
+      await si.refreshStatus()
+      await flushPromises()
+      expect(wrapper.find('[data-action="summarize-session"]').exists()).toBe(true)
+    })
+  })
 })

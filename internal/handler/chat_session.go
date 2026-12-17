@@ -590,6 +590,12 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 // purges RAG chunks, hard-deletes the DB records, and writes the response. The
 // empty-session path always terminates the request, so the caller returns
 // immediately after invoking it.
+//
+// This is the ONE deliberate exception to "delete is a soft delete": a session
+// with no content has nothing to keep for a retention window, and leaving an
+// invisible row behind would only hold a slot in the session limit. Only the
+// archive entry point reaches here — the delete endpoint (DestroySession) always
+// goes through service.DeleteSession.
 func archiveEmptySessionHardDelete(w http.ResponseWriter, r *http.Request, projectPath, sessionID, agentID string) {
 	slog.Info("archiving empty session → hard-delete", "session_id", sessionID)
 
@@ -631,10 +637,13 @@ func archiveEmptySessionHardDelete(w http.ResponseWriter, r *http.Request, proje
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
 }
 
-// DestroySession handles DELETE for physically removing a session and all its data.
-// Unlike ArchiveSession, this irreversibly removes the session
-// from the database — chat_history, tool_calls, raw_responses, task_executions, and
-// the session record itself.
+// DestroySession handles DELETE for deleting a session. Delete is a soft
+// delete: the conversation disappears from the list, from search and cannot be
+// resumed, but its rows stay in the database until the cleanup worker removes
+// them after the retention period (default 7 days). The agent connection and
+// its native transcript are torn down immediately — the user asked for the
+// conversation to be gone, and the retention window is only a grace period
+// before the database rows are physically purged.
 func DestroySession(w http.ResponseWriter, r *http.Request) {
 	projectPath, ok := requireProject(w, r)
 	if !ok {
@@ -655,29 +664,72 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	// edit every task before they may delete a conversation — but the caller
 	// must first learn which tasks will be switched back to "one new session
 	// per run". The client re-sends with force=1 after confirming.
-	if r.URL.Query().Get("force") != "1" {
-		if names, err := service.TaskNamesBoundToSession(sessionID); err != nil {
-			slog.Warn("failed to check task bindings before destroying session",
-				slog.String("session_id", sessionID), slog.String("err", err.Error()))
-		} else if len(names) > 0 {
-			writeJSON(w, http.StatusConflict, map[string]any{
-				"ok":        false,
-				"code":      "SessionUsedByTasks",
-				"taskNames": names,
-				"error":     "session is the execution target of scheduled tasks",
-			})
-			return
-		}
+	if r.URL.Query().Get("force") != "1" && refuseIfBoundToTasks(w, sessionID) {
+		return
 	}
 
-	// Capture the owning project before the row is deleted (see ArchiveSession).
-	// The cookie is only a fallback: the session's own project is what receivers
-	// must be told about.
+	// Capture the owning project and agent BEFORE the row is deleted (see
+	// ArchiveSession): GetSessionAgentID only sees active rows, and after the
+	// UPDATE the row is archived=1. The cookie is only a fallback: the
+	// session's own project is what receivers must be told about.
 	removedProject := service.GetSessionProjectPathIncludeArchived(sessionID)
 	if removedProject == "" {
 		removedProject = projectPath
 	}
+	agentID := service.GetSessionAgentID(sessionID)
 
+	// Claim the row first: DeleteSession's UPDATE is guarded by
+	// deleted_at IS NULL, so a second delete (or a concurrent one) gets
+	// ErrSessionNotDeleted and stops before repeating the side effects below.
+	if err := service.DeleteSession(removedProject, sessionID); err != nil {
+		if errors.Is(err, service.ErrSessionNotDeleted) {
+			sessionCount, _ := service.GetSessionCount(projectPath)
+			writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": ""})
+			return
+		}
+		model.WriteError(w, model.Internal(fmt.Errorf("failed to delete session")))
+		return
+	}
+
+	teardownDestroyedSession(sessionID, agentID)
+
+	// Tell other devices the session is gone (see ArchiveSession). If it was the
+	// project's last session, the server has already created the replacement.
+	replacement := backfillSessionAfterRemoval(r, removedProject)
+	service.BroadcastSessionRemoved(sessionID, removedProject, replacement)
+
+	sessionCount, _ := service.GetSessionCount(projectPath)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
+}
+
+// refuseIfBoundToTasks answers 409 and reports true when scheduled tasks point
+// at this session, so the client can ask the user before the delete lands. A
+// lookup failure is logged and treated as "not bound": refusing the delete
+// because the check itself broke would be worse than letting it through.
+func refuseIfBoundToTasks(w http.ResponseWriter, sessionID string) bool {
+	names, err := service.TaskNamesBoundToSession(sessionID)
+	if err != nil {
+		slog.Warn("failed to check task bindings before destroying session",
+			slog.String("session_id", sessionID), slog.String("err", err.Error()))
+		return false
+	}
+	if len(names) == 0 {
+		return false
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"ok":        false,
+		"code":      "SessionUsedByTasks",
+		"taskNames": names,
+		"error":     "session is the execution target of scheduled tasks",
+	})
+	return true
+}
+
+// teardownDestroyedSession does the side effects of a session delete: stop the
+// running turn, tear down the agent connection (and its native transcript when
+// the setting says so), and drop the RAG chunks so the conversation leaves
+// search immediately rather than at purge time.
+func teardownDestroyedSession(sessionID, agentID string) {
 	// Cancel the running session before destroying to kill the CLI process.
 	if service.IsSessionRunning(sessionID) {
 		slog.Info("cancelling running session before destroy", "session_id", sessionID)
@@ -690,7 +742,6 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	// permanently removed. The call is best-effort: an agent without
 	// session/delete, or a failing call, is silently ignored (see
 	// ACPConn.deleteACPSession).
-	agentID := service.GetSessionAgentID(sessionID)
 	deleteNative := model.ConfigInstance.Session.DeleteACPOnDestroy
 	if agentID != "" {
 		if agent := model.GetAgent(agentID); agent != nil && agent.SupportsACP() {
@@ -701,26 +752,15 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 	}
 	teardownGroupMemberConns(sessionID, deleteNative)
 
-	// Delete RAG chunks for this session before hard-deleting session data.
+	// Delete RAG chunks for this session now, not at purge time: the user
+	// expects a deleted conversation to vanish from search immediately. The
+	// cleanup worker only removes the remaining database rows later.
 	// Best-effort — if RAG is not initialized, this is a no-op.
 	if chunksDeleted, err := service.PurgeRAGChunksBySessionIDs([]string{sessionID}); err != nil {
-		slog.Warn("failed to delete RAG chunks for destroyed session", "session_id", sessionID, "err", err)
+		slog.Warn("failed to delete RAG chunks for deleted session", "session_id", sessionID, "err", err)
 	} else if chunksDeleted > 0 {
-		slog.Info("deleted RAG chunks for destroyed session", "session_id", sessionID, "chunks", chunksDeleted)
+		slog.Info("deleted RAG chunks for deleted session", "session_id", sessionID, "chunks", chunksDeleted)
 	}
-
-	if err := service.HardDeleteSession(sessionID); err != nil {
-		model.WriteError(w, model.Internal(fmt.Errorf("failed to destroy session")))
-		return
-	}
-
-	// Tell other devices the session is gone (see ArchiveSession). If it was the
-	// project's last session, the server has already created the replacement.
-	replacement := backfillSessionAfterRemoval(r, removedProject)
-	service.BroadcastSessionRemoved(sessionID, removedProject, replacement)
-
-	sessionCount, _ := service.GetSessionCount(projectPath)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": true, "sessionCount": sessionCount, "replacementSessionId": replacement})
 }
 
 // closeGroupMemberConns closes the ACP connection of every member of a group.
@@ -2077,6 +2117,11 @@ func writeForkError(w http.ResponseWriter, r *http.Request, err error) {
 		writeLocalizedErrorf(w, r, http.StatusConflict, "GroupMemberLimitReached", map[string]any{jsonMaxCount: service.MaxGroupMembers})
 	case errors.Is(err, service.ErrFreeGroupNeedsTwoMembers):
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+	case strings.Contains(errMsg, "does not belong to project"):
+		// The source session lives in another project: a permission failure,
+		// matching session rewind's ownership gate (403 AccessDenied), not a
+		// server error.
+		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 	case strings.Contains(errMsg, "group member"):
 		// A member row is a hidden connection carrier with no timeline of its
 		// own; it is not a forkable conversation.

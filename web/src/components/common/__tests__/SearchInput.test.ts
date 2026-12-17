@@ -90,12 +90,53 @@ describe('SearchInput', () => {
     expect(wrapper.emitted('up')).toBeTruthy()
   })
 
-  it('exposes focus method', () => {
+  it('exposes focus method, inputRef and focused flag', () => {
     const wrapper = mount(SearchInput, {
       props: { modelValue: '' },
       global: { stubs },
     })
     expect(typeof wrapper.vm.focus).toBe('function')
+    expect(wrapper.vm.inputRef).toBeDefined()
+    expect(wrapper.vm.focused).toBe(false)
+  })
+
+  it('shows the default translated placeholder when none is provided', () => {
+    const wrapper = mount(SearchInput, {
+      props: { modelValue: '' },
+      global: { stubs },
+    })
+    expect(wrapper.find('input').attributes('placeholder')).toBe('search.defaultPlaceholder')
+  })
+
+  it('clears the input when the clear button is clicked', async () => {
+    const wrapper = mount(SearchInput, {
+      props: { modelValue: 'test' },
+      global: { stubs },
+    })
+    await wrapper.find('.search-pill-clear').trigger('click')
+    expect(wrapper.emitted('update:modelValue')![0]).toEqual([''])
+  })
+
+  it('selects existing content when focus() is called with a non-empty value', () => {
+    const wrapper = mount(SearchInput, {
+      props: { modelValue: 'hello' },
+      global: { stubs },
+    })
+    const el = wrapper.find('input').element as HTMLInputElement
+    const select = vi.spyOn(el, 'select')
+    wrapper.vm.focus()
+    expect(select).toHaveBeenCalled()
+  })
+
+  it('does not select content when focus() is called with an empty value', () => {
+    const wrapper = mount(SearchInput, {
+      props: { modelValue: '' },
+      global: { stubs },
+    })
+    const el = wrapper.find('input').element as HTMLInputElement
+    const select = vi.spyOn(el, 'select')
+    wrapper.vm.focus()
+    expect(select).not.toHaveBeenCalled()
   })
 
   it('adds focused class on focus', async () => {

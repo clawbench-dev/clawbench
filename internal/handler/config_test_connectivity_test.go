@@ -236,11 +236,16 @@ func TestTestSummarizeVoice_AnthropicSuccess(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Use /v1/messages suffix so auto-detection identifies this as Anthropic format
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolAnthropic,
+		BaseURL: srv.URL + "/v1/messages", APIKey: "test-key", AuthMode: model.ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
 	result := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.api.base_url": srv.URL + "/v1/messages",
-		"ai_summary.api.key":      "test-key",
-		"ai_summary.model":        "claude-3-haiku",
+		"helper_model.provider_id": float64(pid),
+		"helper_model.model":       "claude-3-haiku",
 	})
 	assert.True(t, result.Success)
 	assert.Contains(t, result.Message, "anthropic")
@@ -256,11 +261,17 @@ func TestTestSummarizeVoice_NotTTSBackend(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "test-key", AuthMode: model.ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
 	result := testSummarizeVoice(context.Background(), map[string]any{
-		"summarize.tts_backend":   "simple",
-		"ai_summary.api.base_url": srv.URL,
-		"ai_summary.api.key":      "test-key",
-		"ai_summary.model":        "gpt-4o-mini",
+		"summarize.tts_backend":    "simple",
+		"helper_model.provider_id": float64(pid),
+		"helper_model.model":       "gpt-4o-mini",
 	})
 	assert.True(t, result.Success)
 }
@@ -782,7 +793,7 @@ func TestTestPortForward_SshWinsWhenBothAvailable(t *testing.T) {
 	defer ln.Close()
 
 	port := ln.Addr().(*net.TCPAddr).Port
-	sshServerRef = ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test-password", nil)
+	sshServerRef = ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "test-password", nil)
 	service.ProxyService = &service.ProxyRegistry{}
 	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
 
@@ -798,7 +809,7 @@ func TestTestPortForward_ServerListening(t *testing.T) {
 	defer ln.Close()
 
 	port := ln.Addr().(*net.TCPAddr).Port
-	srv := ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "test-password", nil)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "test-password", nil)
 	sshServerRef = srv
 	defer func() { sshServerRef = origSSH }()
 
@@ -811,7 +822,7 @@ func TestTestPortForward_ServerListening(t *testing.T) {
 
 func TestTestSummarizeVoice_EmptyURL(t *testing.T) {
 	result := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.api.base_url": "",
+		"helper_model.api.base_url": "",
 	})
 	assert.False(t, result.Success)
 	assert.Contains(t, result.Message, "required")
@@ -824,9 +835,15 @@ func TestTestSummarizeVoice_DefaultModel(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "test-key", AuthMode: model.ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
 	result := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.api.base_url": srv.URL,
-		"ai_summary.api.key":      "test-key",
+		"helper_model.provider_id": float64(pid),
 		// No model provided — should default to "gpt-4o-mini"
 	})
 	assert.True(t, result.Success)

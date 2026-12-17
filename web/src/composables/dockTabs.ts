@@ -90,6 +90,12 @@ export interface DockTabDescriptor {
    * Absent ⇒ the switch only hides the entry locally.
    */
   feature?: DockFeature
+  /**
+   * Keep the tab when that server switch is off. Only for a feature whose panel
+   * explains how to turn it back on (自我提升). Must agree with the backend's
+   * KeepVisibleWhenDisabled; the contract test in cmd/server enforces it.
+   */
+  keepVisibleWhenDisabled?: boolean
   /** Host/environment capability. When it is missing the entry is hidden and
    *  the manager greys the switch out with a reason. */
   capability?: DockCapability

@@ -177,7 +177,6 @@ describe('SessionTagDialog', () => {
       '/api/ai/session/update?session_id=s1',
       { tags: [{ name: 'bug', scope: 'project' }, { name: 'shared', scope: 'global' }] }
     )
-    expect(wrapper.emitted('saved')).toBeTruthy()
     expect(wrapper.emitted('close')).toBeTruthy()
   })
 

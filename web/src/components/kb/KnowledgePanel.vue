@@ -14,7 +14,7 @@
         <span class="kb-title">{{ t('nav.knowledgeBase') }}</span>
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>
-      <ActionBar class="kb-header-actions" mode="menu" align="end" size="header">
+      <ActionBar class="kb-header-actions" mode="menu" align="end" size="header" v-tip>
         <button class="header-btn is-primary" type="button" data-action="kb-new" :title="t('kb.newCollection')" @click="openCreate">
           <Plus :size="15" />
         </button>
@@ -250,7 +250,7 @@
                   </div>
                 </div>
 
-                <ActionBar v-if="!selectMode" class="kb-main-actions" mode="menu" align="start" size="bar">
+                <ActionBar v-if="!selectMode" class="kb-main-actions" mode="menu" align="start" size="bar" v-tip>
                   <button class="header-btn is-primary" type="button" data-action="kb-add" :title="t('kb.addFile')" @click="openAdd">
                     <Plus :size="15" />
                   </button>
@@ -274,7 +274,7 @@
                   </button>
                 </ActionBar>
 
-                <ActionBar v-else class="kb-main-actions" mode="menu" align="start" size="bar">
+                <ActionBar v-else class="kb-main-actions" mode="menu" align="start" size="bar" v-tip>
                   <button class="header-btn" type="button" data-action="kb-select-all" :title="t('kb.selectAll')" @click="toggleSelectAll">
                     <ListChecks :size="14" />
                   </button>

@@ -38,6 +38,21 @@ func ListDir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if archiveAbs, inner, isVirtual := resolveProjectVirtualArchive(basePath, relPath); isVirtual {
+		items, listErr := listArchiveDirEntries(archiveAbs, inner, maxArchiveDirEntries)
+		if listErr != nil {
+			writeArchiveVirtualDirError(w, r, listErr)
+			return
+		}
+		cleanRel := path.Clean(strings.TrimPrefix(filepath.ToSlash(relPath), "/"))
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"path":   cleanRel,
+			"parent": virtualDirParentRel(cleanRel),
+			"items":  items,
+		})
+		return
+	}
+
 	absPath, ok := validateAndResolveReadPath(w, r, basePath, relPath)
 	if !ok {
 		return
@@ -116,13 +131,18 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	relPath := strings.TrimPrefix(r.URL.Query().Get("path"), "/")
-	absPath, ok := validateAndResolveReadPath(w, r, basePath, relPath)
-	if !ok {
-		return
-	}
-	if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
-		return
+	virtualArchive, virtualInner, isVirtual := resolveProjectVirtualArchive(basePath, relPath)
+	var absPath string
+	if !isVirtual {
+		var ok bool
+		absPath, ok = validateAndResolveReadPath(w, r, basePath, relPath)
+		if !ok {
+			return
+		}
+		if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
+			return
+		}
 	}
 
 	maxEntries := defaultDirTreeMax
@@ -135,8 +155,13 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 
 	budget := maxEntries
 	truncated := false
-	within := func(abs string) bool { return isPathUnderBase(abs, basePath) }
-	items := buildDirTree(absPath, within, showHidden, &budget, &truncated)
+	var items []DirTreeNode
+	if isVirtual {
+		items = buildArchiveDirTree(virtualArchive, virtualInner, showHidden, &budget, &truncated)
+	} else {
+		within := func(abs string) bool { return isPathUnderBase(abs, basePath) }
+		items = buildDirTree(absPath, within, showHidden, &budget, &truncated)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"items":     items,
@@ -148,6 +173,9 @@ func ServeDirTree(w http.ResponseWriter, r *http.Request) {
 // buildDirTree walks one directory level and recurses into real directories,
 // stopping as soon as the shared budget runs out.
 func buildDirTree(absDir string, within func(string) bool, showHidden bool, budget *int, truncated *bool) []DirTreeNode {
+	if archiveAbs, inner, isVirtual := splitVirtualArchivePath(absDir); isVirtual {
+		return buildArchiveDirTree(archiveAbs, inner, showHidden, budget, truncated)
+	}
 	entries, err := os.ReadDir(absDir)
 	if err != nil {
 		// Best effort, same as /api/file/list-tree: one unreadable folder must
@@ -439,6 +467,11 @@ func GetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if m.virtualArchive != "" {
+		writeArchiveVirtualFileResponse(w, r, m)
+		return
+	}
+
 	isText := model.IsTextFile(m.info.Name())
 	forceText := r.URL.Query().Get("forceText") == "1"
 
@@ -488,6 +521,15 @@ func resolveGetFileTarget(w http.ResponseWriter, r *http.Request, enforceSizeLim
 	projectPath, ok := requireProject(w, r)
 	if !ok {
 		return fileResponseMeta{}, false
+	}
+
+	if archiveAbs, inner, isExternal, isVirtual := virtualGetFilePath(r, projectPath); isVirtual {
+		return fileResponseMeta{
+			projectPath:    projectPath,
+			isExternal:     isExternal,
+			virtualArchive: archiveAbs,
+			virtualInner:   inner,
+		}, true
 	}
 
 	absPath, isExternal, ok := resolveFilePath(w, r, projectPath)
@@ -562,10 +604,12 @@ func isYAMLSpec(name string) bool {
 // fileResponseMeta carries the resolved path and stat info shared by GetFile's
 // response branches, so each branch does not re-derive the response path.
 type fileResponseMeta struct {
-	absPath     string
-	projectPath string
-	isExternal  bool
-	info        os.FileInfo
+	absPath        string
+	projectPath    string
+	isExternal     bool
+	info           os.FileInfo
+	virtualArchive string
+	virtualInner   string
 }
 
 // writeBinaryFileResponse answers a binary file: metadata plus isBinary=true and
@@ -746,6 +790,11 @@ func ServeLocalFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if archiveAbs, inner, isVirtual := virtualRawFilePath(r, projectPath); isVirtual {
+		serveVirtualArchiveRaw(w, r, archiveAbs, inner)
+		return
+	}
+
 	absPath, ok := resolveLocalFilePath(w, r, projectPath)
 	if !ok {
 		return
@@ -851,6 +900,20 @@ func ServeProjects(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo //
 		return
 	}
 
+	if archiveAbs, inner, isVirtual := resolveAnyVirtualArchive(absPath); isVirtual {
+		items, listErr := listArchiveDirEntries(archiveAbs, inner, maxArchiveDirEntries)
+		if listErr != nil {
+			writeArchiveVirtualDirError(w, r, listErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"path":   filepath.ToSlash(absPath),
+			"parent": virtualDirParent(archiveAbs, inner),
+			"items":  items,
+		})
+		return
+	}
+
 	if !isPathUnderAnyRoot(absPath) {
 		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 		return
@@ -941,42 +1004,70 @@ func ServeFileBatchExists(w http.ResponseWriter, r *http.Request) {
 
 	results := make(map[string]string, len(req.Paths))
 	for _, p := range req.Paths {
-		// Short-circuit glob patterns and template variables
-		if containsGlobChars(p) {
-			results[p] = "none"
-			continue
-		}
-		// Expand ~ to home directory so paths like ~/.bashrc resolve correctly
-		p = platform.ExpandTilde(p)
-		var absPath string
-		if strings.HasPrefix(p, "/") || filepath.IsAbs(p) {
-			// Absolute path — stat directly without project scoping
-			var err error
-			absPath, err = filepath.Abs(p)
-			if err != nil {
-				results[p] = "none"
-				continue
-			}
-		} else {
-			// Relative path — resolve against project root
-			var ok bool
-			absPath, ok = resolveReadPath(baseAbs, p)
-			if !ok {
-				results[p] = "none"
-				continue
-			}
-		}
-		info, err := os.Stat(absPath)
-		if err != nil {
-			results[p] = "none"
-		} else if info.IsDir() {
-			results[p] = "dir"
-		} else {
-			results[p] = "file"
-		}
+		results[p] = pathKindFor(baseAbs, p)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{"results": results})
+}
+
+// pathKindFor answers the existence endpoint's question for ONE path:
+// "file" / "dir" / "none". Split out of the handler so the endpoint's own
+// branch count stays readable — the archive fallback alone adds three.
+//
+// A path inside an archive has no os.Stat entry (the archive is the file), so
+// after the on-disk attempt fails the archive listing is asked instead. That
+// keeps "open containing folder" and the chat annotation chips working for
+// archive entries. An absolute path is checked against the configured roots
+// rather than the project, because the file manager browses the whole machine.
+func pathKindFor(baseAbs, raw string) string {
+	// Short-circuit glob patterns and template variables
+	if containsGlobChars(raw) {
+		return kindNone
+	}
+	// Expand ~ to home directory so paths like ~/.bashrc resolve correctly
+	p := platform.ExpandTilde(raw)
+
+	var absPath string
+	absolute := strings.HasPrefix(p, "/") || filepath.IsAbs(p)
+	if absolute {
+		// Absolute path — stat directly without project scoping
+		resolved, err := filepath.Abs(p)
+		if err != nil {
+			return kindNone
+		}
+		absPath = resolved
+	} else {
+		resolved, ok := resolveReadPath(baseAbs, p)
+		if !ok {
+			// The resolver refuses a path inside an archive (there is nothing
+			// on disk to validate), so ask the archive listing about it.
+			return virtualKindOrNone(baseAbs, filepath.Join(baseAbs, filepath.FromSlash(p)))
+		}
+		absPath = resolved
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil {
+		scope := baseAbs
+		if absolute {
+			scope = ""
+		}
+		return virtualKindOrNone(scope, absPath)
+	}
+	if info.IsDir() {
+		return entryTypeDir
+	}
+	return entryTypeFile
+}
+
+// virtualKindOrNone answers "file"/"dir"/"none" for a path that is not on
+// disk. "none" is returned both for a genuinely missing entry and for a path
+// that is not inside an archive at all.
+func virtualKindOrNone(scope, absPath string) string {
+	if kind, isVirtual := virtualPathKind(scope, absPath); isVirtual {
+		return kind
+	}
+	return kindNone
 }
 
 // imageBase64Exts is the set of image extensions allowed in the batch-base64 endpoint.
@@ -1080,12 +1171,32 @@ func batchBase64ProcessOne(p, baseAbs string, maxFileSize, totalBase64, maxTotal
 		return nil, &batchBase64Skip{Path: p, Reason: "not an image file"}, 0
 	}
 
+	// An image inside an archive has no file on disk: read the entry's bytes
+	// straight from the archive so "export HTML" can inline it like any other.
+	// Checked BEFORE the on-disk resolver, which rejects the path outright
+	// (there is no such file to validate).
+	if archiveAbs, inner, isVirtual := resolveProjectVirtualArchive(baseAbs, p); isVirtual && inner != "" {
+		entry, readErr := readVirtualArchiveFile(archiveAbs, inner, int64(maxFileSize))
+		if readErr != nil {
+			reason := "read error"
+			if errors.Is(readErr, errVirtualTooLarge) {
+				reason = "exceeds 2MB limit"
+			} else if errors.Is(readErr, filex.ErrArchiveEntryNotFound) {
+				reason = "file not found"
+			}
+			return nil, &batchBase64Skip{Path: p, Reason: reason}, 0
+		}
+		return batchBase64ResultFor(p, ext, entry, maxFileSize, totalBase64, maxTotalBase64)
+	}
+
 	absPath, ok := batchBase64ResolvePath(p, baseAbs)
 	if !ok {
 		return nil, &batchBase64Skip{Path: p, Reason: "access denied"}, 0
 	}
 
-	data, err := os.ReadFile(absPath)
+	var data []byte
+	var err error
+	data, err = os.ReadFile(absPath)
 	if err != nil {
 		reason := "read error"
 		if errors.Is(err, os.ErrNotExist) {
@@ -1093,21 +1204,23 @@ func batchBase64ProcessOne(p, baseAbs string, maxFileSize, totalBase64, maxTotal
 		}
 		return nil, &batchBase64Skip{Path: p, Reason: reason}, 0
 	}
+	return batchBase64ResultFor(p, ext, data, maxFileSize, totalBase64, maxTotalBase64)
+}
 
+// batchBase64ResultFor encodes already-read image bytes under the same limits
+// the on-disk branch applies, so an archive entry and a real file behave alike.
+func batchBase64ResultFor(p, ext string, data []byte, maxFileSize, totalBase64, maxTotalBase64 int) (*batchBase64Result, *batchBase64Skip, int) {
 	if len(data) > maxFileSize {
 		return nil, &batchBase64Skip{Path: p, Reason: "exceeds 2MB limit"}, 0
 	}
-
 	encodedSize := base64.StdEncoding.EncodedLen(len(data))
 	if totalBase64+encodedSize > maxTotalBase64 {
 		return nil, &batchBase64Skip{Path: p, Reason: "total size exceeded"}, 0
 	}
-
 	mime := mimeTypes[ext]
 	if mime == "" {
 		mime = mimeOctetStream
 	}
-
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return &batchBase64Result{Mime: mime, Data: b64}, nil, len(b64)
 }
@@ -1191,6 +1304,15 @@ func buildDirEntries(parentDir string, entries []os.DirEntry, within func(absPat
 					Ignored: isIgnored(ign, parentDir, name, true),
 				})
 			} else {
+				if filex.ArchiveFormat(name) != "" {
+					items = append(items, DirEntry{
+						Name:    name,
+						Type:    "dir",
+						Archive: true,
+						Ignored: isIgnored(ign, parentDir, name, false),
+					})
+					continue
+				}
 				entryType := "file"
 				if model.IsImageFile(name) {
 					entryType = "image"
@@ -1213,6 +1335,17 @@ func buildDirEntries(parentDir string, entries []os.DirEntry, within func(absPat
 				Ignored:  isIgnored(ign, parentDir, name, true),
 			})
 		} else {
+			if filex.ArchiveFormat(name) != "" {
+				items = append(items, DirEntry{
+					Name:     name,
+					Type:     "dir",
+					Modified: info.ModTime().Format(time.RFC3339),
+					Size:     info.Size(),
+					Archive:  true,
+					Ignored:  isIgnored(ign, parentDir, name, false),
+				})
+				continue
+			}
 			entryType := "file"
 			if model.IsImageFile(name) {
 				entryType = "image"

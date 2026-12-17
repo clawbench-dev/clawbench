@@ -38,6 +38,20 @@ import {
   sendRelayData,
 } from '@/composables/useLiveRelay'
 import type { Room, Track } from 'livekit-client'
+import {
+  TRANSPORT_ATTEMPT_TIMEOUT_MS,
+  actualTransportFromStats,
+  connectionAttempts,
+  hasNextAttempt,
+  normalizePriority,
+  normalizeTransportPref,
+  type ActualTransport,
+  type AttemptConfig,
+  type QualityPriority,
+  type StatsReportLike,
+  type TransportPref,
+  type TurnInfo,
+} from '@/utils/liveTransport'
 
 const TAG = 'LiveViewer'
 
@@ -96,6 +110,11 @@ interface ServerMessage {
   sdp?: string
   candidate?: RTCIceCandidateInit
   iceServers?: RTCIceServer[]
+  /** Room transport preference and quality/latency priority. */
+  transport?: string
+  priority?: string
+  /** Ephemeral TCP relay account; absent when the relay is unavailable. */
+  turn?: TurnInfo
   talkEnabled?: boolean
   /** Whether the publisher is running AI 听记 for this share. */
   notesEnabled?: boolean
@@ -199,6 +218,10 @@ export interface LiveViewerCallbacks {
   onJoined?: (viewerId: string) => void
   /** The full participant list, on join and on every change. */
   onRoster?: (roster: RosterMember[]) => void
+  /** The actual media path this viewer settled on (and updates after fallback). */
+  onTransport?: (status: ActualTransport | null) => void
+  /** The room's quality/latency priority, from the `joined` frame. */
+  onPriority?: (priority: QualityPriority) => void
 }
 
 export interface LiveViewerOptions {
@@ -212,6 +235,8 @@ export interface LiveViewerOptions {
   pcFactory?: (config: RTCConfiguration) => RTCPeerConnection
   /** Injected for tests; defaults to getUserMedia. */
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>
+  /** How long one transport attempt may take before falling back (tests shorten it). */
+  attemptTimeoutMs?: number
 }
 
 /** ws(s):// URL for the signalling socket of a share token. */
@@ -236,6 +261,18 @@ export class LiveViewer {
 
   private ws: WebSocket | null = null
   private pc: RTCPeerConnection | null = null
+  /** Meeting parameters from `joined`: transport preference, priority, relay account. */
+  private turn: TurnInfo | null = null
+  private transportPref: TransportPref = 'tcp'
+  private priorityPref: QualityPriority = 'latency'
+  private baseIceServers: RTCIceServer[] = []
+  /** Ordered attempts for this connection and which one is in flight. */
+  private attempts: AttemptConfig[] = []
+  private attemptIndex = 0
+  private currentAttemptLabel: 'tcp' | 'udp' = 'udp'
+  private attemptTimer: ReturnType<typeof setTimeout> | null = null
+  private peerConnected = false
+  private actualTransport: ActualTransport | null = null
   /** The audio transceiver reserved for our own speech (sendrecv, track=null). */
   private talkTx: RTCRtpTransceiver | null = null
   private micTrack: MediaStreamTrack | null = null
@@ -418,6 +455,21 @@ export class LiveViewer {
   /** The participant list as the server last reported it. */
   get roster(): RosterMember[] {
     return this._roster
+  }
+
+  /** The room's quality/latency priority. */
+  get priority(): QualityPriority {
+    return this.priorityPref
+  }
+
+  /** The room's transport preference. */
+  get transportPreference(): TransportPref {
+    return this.transportPref
+  }
+
+  /** The actual media path this viewer is using (null until connected). */
+  get transportStatus(): ActualTransport | null {
+    return this.actualTransport
   }
 
   /**
@@ -645,6 +697,12 @@ export class LiveViewer {
     this.cb.onScreenSharer?.(this._screenSharer)
     if (msg.title) this.cb.onTitle?.(msg.title)
 
+    this.turn = msg.turn ?? null
+    this.transportPref = normalizeTransportPref(msg.transport)
+    this.priorityPref = normalizePriority(msg.priority)
+    this.baseIceServers = msg.iceServers ?? []
+    this.cb.onPriority?.(this.priorityPref)
+
     if (msg.mode === 'sfu' && msg.relay) {
       // Relayed room: media and the control bus live in LiveKit. Everything
       // below belongs to the peer-to-peer path (offer, transceivers, data
@@ -654,10 +712,36 @@ export class LiveViewer {
       return
     }
 
+    this.attempts = connectionAttempts(
+      this.transportPref,
+      this.turn,
+      typeof window !== 'undefined' ? window.location.hostname : '',
+      this.baseIceServers,
+    )
+    this.attemptIndex = 0
+    this.startPeerAttempt(false)
+  }
+
+  /**
+   * Build (or rebuild) the peer-to-peer connection for the current attempt.
+   *
+   * The viewer is the offerer and therefore drives the attempt sequence. A
+   * restart sends a fresh offer with `restart: true` so the publisher rebuilds
+   * its side with matching candidates instead of applying a second offer to a
+   * connection whose transport cannot change.
+   */
+  private startPeerAttempt(restart: boolean): void {
+    const attempt = this.attempts[this.attemptIndex] ?? this.attempts[0]
+    if (!attempt) {
+      this.setState('failed', { reason: 'ice' })
+      return
+    }
+    this.currentAttemptLabel = attempt.label
+    this.peerConnected = false
     const pcFactory =
       this.opts.pcFactory ??
       ((config: RTCConfiguration) => new RTCPeerConnection(config))
-    const pc = pcFactory({ iceServers: msg.iceServers ?? [] })
+    const pc = pcFactory(attempt.rtcConfig)
     this.pc = pc
 
     // Control bus. The OFFERER creates it: an answer may not introduce an
@@ -687,6 +771,7 @@ export class LiveViewer {
     }
 
     pc.ontrack = (ev) => {
+      if (this.pc !== pc) return
       // Two video m-lines arrive here: the host's picture (with the mixed
       // audio, one stream) and — only while somebody is presenting — another
       // viewer's screen forwarded by the host. They are told apart by the
@@ -722,16 +807,20 @@ export class LiveViewer {
       }
     }
     pc.onicecandidate = (ev) => {
+      if (this.pc !== pc) return
       if (ev.candidate) this.send({ type: 'ice', candidate: ev.candidate.toJSON() })
     }
     pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return
+      if (pc.connectionState === 'connected') {
+        this.peerConnected = true
+        this.clearAttemptTimer()
+        void this.reportActualTransport(pc, attempt.label)
+        return
+      }
       if (pc.connectionState === 'failed') {
         appLog.w(TAG, 'peer connection failed')
-        // Tear down, not just flag it: if the viewer was speaking, its
-        // microphone would otherwise stay live (and the OS mic indicator on)
-        // after the connection is already dead.
-        this.teardown()
-        this.setState('failed', { reason: 'ice' })
+        this.fallbackAttempt('ice')
       }
     }
 
@@ -752,7 +841,100 @@ export class LiveViewer {
     // publisher simply ignores the extra line.
     this.cameraRxTx = pc.addTransceiver('video', { direction: 'recvonly' })
 
-    void this.sendOffer()
+    // A rebuilt connection starts with empty senders; put our own live tracks
+    // back so a fallback does not silently stop our microphone or screen.
+    if (restart) {
+      if (this._talking && this.micTrack) {
+        void this.talkTx.sender.replaceTrack(this.micTrack).catch((e: unknown) => {
+          appLog.w(TAG, 'restore microphone after transport fallback failed', e)
+        })
+      }
+      if (this.screenTrack) {
+        void this.screenTx.sender
+          .replaceTrack(this.screenTrack)
+          .then(() => applyEncodeBudget(this.screenTx!.sender, guestScreenBudget(), this.priorityPref))
+          .catch((e: unknown) => {
+            appLog.w(TAG, 'restore screen after transport fallback failed', e)
+          })
+      }
+    }
+
+    this.armAttemptTimer(pc)
+    void this.sendOffer(restart ? attempt.label : undefined)
+  }
+
+  private clearAttemptTimer(): void {
+    if (this.attemptTimer !== null) {
+      clearTimeout(this.attemptTimer)
+      this.attemptTimer = null
+    }
+  }
+
+  private armAttemptTimer(pc: RTCPeerConnection): void {
+    this.clearAttemptTimer()
+    // The last attempt has nowhere to fall back to; let ICE finish on its own.
+    if (!hasNextAttempt(this.attempts, this.attemptIndex)) return
+    const timeout = this.opts.attemptTimeoutMs ?? TRANSPORT_ATTEMPT_TIMEOUT_MS
+    this.attemptTimer = setTimeout(() => {
+      this.attemptTimer = null
+      if (this.pc !== pc || this.peerConnected) return
+      if (this._state === 'failed' || this._state === 'ended' || this._state === 'idle') return
+      appLog.w(TAG, `transport attempt ${this.currentAttemptLabel} timed out`)
+      this.fallbackAttempt('timeout')
+    }, timeout)
+  }
+
+  private fallbackAttempt(reason: string): void {
+    if (!hasNextAttempt(this.attempts, this.attemptIndex)) {
+      this.teardown()
+      this.setState('failed', { reason: 'ice' })
+      return
+    }
+    const next = this.attempts[this.attemptIndex + 1]
+    appLog.w(TAG, `transport ${this.currentAttemptLabel} failed (${reason}), falling back to ${next.label}`)
+    this.attemptIndex += 1
+    this.clearAttemptTimer()
+    const old = this.pc
+    this.pc = null
+    this.dc = null
+    if (old) {
+      try {
+        old.close()
+      } catch {
+        /* already closed */
+      }
+    }
+    this.startPeerAttempt(true)
+  }
+
+  private async reportActualTransport(pc: RTCPeerConnection, attemptLabel: 'tcp' | 'udp'): Promise<void> {
+    let detected: { protocol: 'tcp' | 'udp' | 'unknown'; relayed: boolean } = {
+      protocol: 'unknown',
+      relayed: false,
+    }
+    try {
+      if (typeof pc.getStats === 'function') {
+        const report = await pc.getStats()
+        detected = actualTransportFromStats(report as unknown as StatsReportLike)
+      }
+    } catch (e) {
+      appLog.d(TAG, 'transport stats unavailable', e)
+    }
+    const protocol = detected.protocol !== 'unknown' ? detected.protocol : attemptLabel
+    const status: ActualTransport = {
+      protocol,
+      relayed: protocol === 'tcp' ? true : detected.relayed,
+      fallback: protocol !== this.transportPref,
+      preferred: this.transportPref,
+    }
+    this.actualTransport = status
+    this.cb.onTransport?.(status)
+    this.send({
+      type: 'transport',
+      transport: status.protocol,
+      relayed: status.relayed,
+      fallback: status.fallback,
+    })
   }
 
   // ── Relay (SFU) mode ──────────────────────────────────────────────────────
@@ -769,13 +951,35 @@ export class LiveViewer {
     // never handed to us must not be able to fail the session.
     let room: Room | null = null
     try {
-      room = await openRelay(relayConnectURL(), relay.token, {
-        onTrack: (track, source, identity) => this.onRelayTrack(track, source, identity),
-        onTrackGone: (track) => this.onRelayTrackGone(track),
-        onData: (payload) => this.onRelayData(payload),
-        onActiveSpeakers: (identities) => this.onRelaySpeakers(identities),
-        onDisconnected: (reason) => this.onRelayDisconnected(room, reason),
-      })
+      room = await openRelay(
+        relayConnectURL(),
+        relay.token,
+        {
+          onTrack: (track, source, identity) => this.onRelayTrack(track, source, identity),
+          onTrackGone: (track) => this.onRelayTrackGone(track),
+          onData: (payload) => this.onRelayData(payload),
+          onActiveSpeakers: (identities) => this.onRelaySpeakers(identities),
+          onDisconnected: (reason) => this.onRelayDisconnected(room, reason),
+          onTransport: (status) => {
+            this.actualTransport = status
+            this.cb.onTransport?.(status)
+            this.send({
+              type: 'transport',
+              transport: status.protocol,
+              relayed: status.relayed,
+              fallback: status.fallback,
+            })
+          },
+        },
+        {
+          pref: this.transportPref,
+          turn: this.turn,
+          hostFallback: typeof window !== 'undefined' ? window.location.hostname : '',
+          baseIceServers: this.baseIceServers,
+          attemptTimeoutMs: this.opts.attemptTimeoutMs,
+          priority: this.priorityPref,
+        },
+      )
     } catch (e) {
       appLog.e(TAG, 'relay connect failed', e)
       this.setState('failed', { reason: 'relay' })
@@ -923,15 +1127,24 @@ export class LiveViewer {
     this.setState('failed', { reason: 'relay' })
   }
 
-  private async sendOffer(): Promise<void> {
+  private async sendOffer(attemptLabel?: 'tcp' | 'udp'): Promise<void> {
     if (!this.pc) return
     try {
       const offer = await this.pc.createOffer()
       await this.pc.setLocalDescription(offer)
-      this.send({ type: 'offer', sdp: offer.sdp ?? '' })
+      const payload: Record<string, unknown> = { type: 'offer', sdp: offer.sdp ?? '' }
+      // The first offer carries no attempt: the publisher derives the same
+      // first attempt from the room parameters. A fallback names the attempt
+      // and asks the publisher to rebuild its side.
+      if (attemptLabel) {
+        payload.attempt = attemptLabel
+        payload.restart = true
+      }
+      this.send(payload)
       this.setState('negotiating')
     } catch (e) {
       appLog.e(TAG, 'createOffer failed', e)
+      this.clearAttemptTimer()
       this.setState('failed', { reason: 'offer' })
     }
   }
@@ -1061,7 +1274,7 @@ export class LiveViewer {
         // Relay mode: publish the capture; the SFU owns the encoder and the
         // per-viewer fan-out, so the p2p uplink budget below does not apply.
         try {
-          await publishVideo(this.relayRoom, track, SOURCE_SCREEN)
+          await publishVideo(this.relayRoom, track, SOURCE_SCREEN, { priority: this.priorityPref })
         } catch (e) {
           appLog.w(TAG, 'publish screen failed', e)
           this.releaseScreenTrack()
@@ -1072,7 +1285,7 @@ export class LiveViewer {
         // The host re-encodes this, so the uplink has to be bounded on the side
         // that owns the encoder. Best effort: a rejected budget still leaves a
         // working share.
-        void applyEncodeBudget(this.screenTx!.sender, guest)
+        void applyEncodeBudget(this.screenTx!.sender, guest, this.priorityPref)
       }
       // The browser's own "stop sharing" bar ends the track without telling us
       // through a socket, so it has to be handled here.
@@ -1256,7 +1469,7 @@ export class LiveViewer {
   private async detachScreen(): Promise<void> {
     if (this.relayRoom) {
       try {
-        await publishVideo(this.relayRoom, null, SOURCE_SCREEN)
+        await publishVideo(this.relayRoom, null, SOURCE_SCREEN, { priority: this.priorityPref })
       } catch (e) {
         appLog.d(TAG, 'unpublish screen failed', e)
       }
@@ -1338,6 +1551,12 @@ export class LiveViewer {
 
   private teardown(): void {
     navigator.mediaDevices?.removeEventListener?.('devicechange', this.onDeviceChange)
+    this.clearAttemptTimer()
+    this.attempts = []
+    this.attemptIndex = 0
+    this.peerConnected = false
+    this.actualTransport = null
+    this.cb.onTransport?.(null)
     // A frame still queued belongs to the session that is ending; sending it
     // into the next one would look like a message from a stranger.
     this.pendingControl = []

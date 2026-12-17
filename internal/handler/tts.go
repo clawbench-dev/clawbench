@@ -106,6 +106,15 @@ type ttsGenerateRequest struct {
 	// aloud). Without this flag that client would have to pay for a cloud
 	// synthesis whose audio it never plays.
 	SummarizeOnly bool `json:"summarizeOnly"`
+	// SkipSummary 直接朗读 text，不做 AI 摘要（只用非 AI 的保守清理）。
+	//
+	// 这是「输出过程中朗读」模式的唯一服务端改动：回复还在流式输出，前端已经把
+	// 干净的小段切出来送过来，等一次模型摘要就等于把「边输出边读」的意义抵消掉。
+	// 清理仍然由 summarize.NewSimple 做（围栏代码块、表格、公式、链接照样剥掉），
+	// 所以「跳过摘要」不等于「把 Markdown 念出来」。
+	//
+	// 与 SummarizeOnly 无关：那是「只返回文本不合成音频」（手机系统朗读）。
+	SkipSummary bool `json:"skipSummary"`
 }
 
 // ttsSynthesizeFunc is the signature for TTS synthesis operations (streaming or non-streaming).
@@ -184,7 +193,7 @@ func ttsRunJob(
 		defer job.Cancel()
 
 		// Phase 1: Summarize
-		summary, ok := ttsSummarize(ctx, curSummarizer, cacheKey, req.Text, req.Language, req.MessageID, errSummarizeFailed, isStreaming)
+		summary, ok := ttsSummarize(ctx, curSummarizer, cacheKey, req.Text, req.Language, req.MessageID, errSummarizeFailed, isStreaming, req.SkipSummary)
 		if !ok {
 			// The summarize failure already emitted a terminal result event.
 			// Close AudioCh so the WS handler's drain loop can exit; otherwise it
@@ -285,7 +294,13 @@ func TTSGenerate(w http.ResponseWriter, r *http.Request) {
 	// content blocks instead of using the raw full text from the frontend.
 	// This uses ExtractLastAnswerFromBlocks (same logic as chat summary) to
 	// capture only the AI's final answer, skipping intermediate step commentary.
-	ttsApplyConclusion(&req)
+	//
+	// skipSummary（输出过程中朗读）刻意跳过这一步：流式送来的每一小段是原文，
+	// 用数据库里的整篇「最终结论」覆盖它，边输出边读就变成了整篇重读（而且这一轮
+	// 在流式期间还没落库，查也查不到）。客户端那边也不带 messageId。
+	if !req.SkipSummary {
+		ttsApplyConclusion(&req)
+	}
 
 	if summarize.MaxTextRunes > 0 && len([]rune(req.Text)) > summarize.MaxTextRunes {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "TextTooLong", map[string]any{"MaxChars": summarize.MaxTextRunes})
@@ -480,7 +495,27 @@ func ttsSummarizeOnlyResponse(w http.ResponseWriter, r *http.Request, req ttsGen
 // ttsSummarize performs the summarize phase for TTS generation.
 // Returns (summary, true) on success, or ("", false) if summarization failed
 // and a result event has already been sent.
-func ttsSummarize(ctx context.Context, curSummarizer summarize.Summarizer, cacheKey, text, language string, messageID int64, errSummarizeFailed string, streaming bool) (string, bool) {
+//
+// skipSummary 为真时不做任何摘要，只用非 AI 的保守清理（StripMarkdown）——
+// 「输出过程中朗读」模式送来的每一小段都是流式切出来的，等模型摘要等于把边
+// 输出边读的意义抵消掉。这条路径不读也不写摘要缓存：它读的是原文，缓存下来
+// 会让之后整篇朗读命中一个「原文片段」的摘要。
+func ttsSummarize(ctx context.Context, curSummarizer summarize.Summarizer, cacheKey, text, language string, messageID int64, errSummarizeFailed string, streaming bool, skipSummary bool) (string, bool) {
+	if skipSummary {
+		cleaned := summarize.StripMarkdown(text)
+		if cleaned == "" {
+			// 这一段全是标记（代码/表格/公式），清理后什么都不剩：不合成一段空音频，
+			// 也不报错——按「失败」走同一条 result 事件，前端跳过这一段继续下一段。
+			service.SendTTSEvent(cacheKey, service.TTSEvent{
+				Type:             "result",
+				SynthesizeFailed: true,
+				SynthesizeError:  errSummarizeFailed,
+				Streaming:        streaming,
+			})
+			return "", false
+		}
+		return cleaned, true
+	}
 	summary, err := ttsComputeSummary(ctx, curSummarizer, text, language, messageID, func() {
 		service.SendTTSEvent(cacheKey, service.TTSEvent{Type: "phase", Phase: "summarizing", Streaming: streaming})
 	})

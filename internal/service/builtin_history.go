@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
@@ -299,10 +301,10 @@ func builtinToolCalls(messages []model.ChatMessage, capPayloads bool) (map[int64
 			IsError: strings.EqualFold(r.Status, "error"),
 		}
 		if capPayloads {
-			call.Input = truncateRunes(call.Input, builtinToolInputMaxRunes)
+			call.Input = textutil.TruncateRunes(call.Input, builtinToolInputMaxRunes, "...(truncated)")
 			// A task call's output is the child's report — the deliverable,
 			// not a file body — so it keeps the larger cap.
-			call.Output = truncateRunes(call.Output, builtinOutputCap(call.Name))
+			call.Output = textutil.TruncateRunes(call.Output, builtinOutputCap(call.Name), "...(truncated)")
 		}
 		out[r.MessageID][r.ToolID] = call
 	}
@@ -546,12 +548,12 @@ func truncateTurnText(t *builtinTurn, budgetTokens int) {
 		return
 	}
 	if t.role != roleAssistant {
-		t.text = truncateRunes(t.text, budgetTokens)
+		t.text = textutil.TruncateRunes(t.text, budgetTokens, "...(truncated)")
 		return
 	}
 	remaining := budgetTokens
 	for i := range t.segments {
-		t.segments[i].Text = truncateRunes(t.segments[i].Text, remaining)
+		t.segments[i].Text = textutil.TruncateRunes(t.segments[i].Text, remaining, "...(truncated)")
 		remaining -= compaction.EstimateTokens(t.segments[i].Text)
 		if remaining <= 0 {
 			for j := i + 1; j < len(t.segments); j++ {

@@ -311,11 +311,11 @@ describe('MailReader', () => {
     vi.unstubAllGlobals()
   })
 
-  it('translates the body and switches back to the original', async () => {
+  it('translates the body into the interface language in one click', async () => {
     apiGet.mockResolvedValue({ message: detail })
     apiPost.mockClear()
     apiPost.mockResolvedValue({
-      translation: { messageId: 5, targetLang: 'zh', body: '第一行译文\n第二行译文', model: 'm', createdAt: 1 },
+      translation: { messageId: 5, targetLang: 'en', body: 'First line\nSecond line', model: 'm', createdAt: 1 },
     })
 
     const wrapper = mountReader()
@@ -324,19 +324,16 @@ describe('MailReader', () => {
     const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
     expect(translateBtn).toBeTruthy()
     await translateBtn!.trigger('click')
-    await nextTick()
-
-    const languages = wrapper.findAll('.mail-lang-item')
-    // Only the languages the UI ships with are offered.
-    expect(languages.map((l) => l.text())).toEqual(['简体中文', 'English'])
-    await languages[0].trigger('click')
     await flushPromises()
 
-    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'zh', refresh: false }, { timeoutMs: 1_800_000 })
-    expect(wrapper.find('.mail-reader__text').text()).toContain('第一行译文')
+    // No language picker: the target is the interface language (the test's i18n
+    // locale is `en`), which the reader is already reading.
+    expect(wrapper.findAll('.mail-lang-item')).toHaveLength(0)
+    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'en', refresh: false }, { timeoutMs: 1_800_000 })
+    expect(wrapper.find('.mail-reader__text').text()).toContain('First line')
 
     // The bar says which language is on screen and can go back to the source.
-    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('简体中文')
+    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('English')
     const chips = wrapper.findAll('.mail-reader__translate-bar .mail-chip')
     await chips[0].trigger('click')
     expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
@@ -352,8 +349,6 @@ describe('MailReader', () => {
     await flushPromises()
     const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
     await translateBtn!.trigger('click')
-    await nextTick()
-    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
     await flushPromises()
 
     expect(toastShow).toHaveBeenCalledWith(
@@ -418,8 +413,6 @@ describe('MailReader', () => {
 
     const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
     await translateBtn!.trigger('click')
-    await nextTick()
-    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
     await flushPromises()
     expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)
 

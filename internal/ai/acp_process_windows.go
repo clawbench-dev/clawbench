@@ -6,12 +6,16 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+
+	"clawbench/internal/platform"
 )
 
 // setProcessGroup is a no-op on Windows. POSIX process groups don't exist;
 // taskkill /T is used instead to kill the entire process tree.
+//
+// 顺带把子进程的控制台窗口藏掉——理由见 platform.HideWindow。
 func setProcessGroup(cmd *exec.Cmd) {
-	// Windows: no POSIX process groups
+	platform.HideWindow(cmd)
 }
 
 // killProcessGroup kills the entire process tree rooted at the given process.
@@ -23,7 +27,9 @@ func killProcessGroup(proc *os.Process) {
 	if proc.Pid > 0 {
 		// taskkill /T: kill the specified process and all child processes
 		// taskkill /F: force terminate
-		_ = exec.Command("taskkill", "/PID", strconv.Itoa(proc.Pid), "/T", "/F").Run()
+		cmd := exec.Command("taskkill", "/PID", strconv.Itoa(proc.Pid), "/T", "/F")
+		platform.HideWindow(cmd)
+		_ = cmd.Run()
 	}
 	_ = proc.Kill()
 }

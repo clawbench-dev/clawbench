@@ -35,7 +35,8 @@ test.describe('AI group chat', () => {
     }
   })
 
-  test('create, add member, list, settings, disable and enable', async ({ page }) => {
+  test('create, add member, list, settings, disable and enable', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pure HTTP contract — one browser is enough')
     const result = await page.evaluate(async () => {
       const post = async (url: string, body: unknown) =>
         (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
@@ -119,7 +120,8 @@ test.describe('AI group chat', () => {
     expect(result.groupRow.groupMembers.length).toBe(2)
   })
 
-  test('sending to a group is delegated to the orchestrator', async ({ page }) => {
+  test('sending to a group is delegated to the orchestrator', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pure HTTP contract — one browser is enough')
     const resp = await page.evaluate(async () => {
       const created = await (await fetch('/api/group/create', {
         method: 'POST',

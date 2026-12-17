@@ -24,6 +24,8 @@ export interface DirPreviewEntry {
   /** Absolute path to enter a symlink-to-directory whose target escapes the
    *  browsed base (see handler.DirEntry.Target). Absent otherwise. */
   target?: string
+  archive?: boolean
+  virtual?: boolean
 }
 
 export interface UseDirPreviewOptions {

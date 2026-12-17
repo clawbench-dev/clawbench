@@ -3610,7 +3610,7 @@ describe('switchSession', () => {
     expect(mockUpdateUsageState).not.toHaveBeenCalled()
   })
 
-  it('does not call updateUsageState when usageState.size is 0', async () => {
+  it('switchSession: does not call updateUsageState when usageState.size is 0', async () => {
     mockUpdateUsageState.mockClear()
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce({
@@ -5957,7 +5957,7 @@ describe('handleWsReconnect', () => {
     vi.restoreAllMocks()
   })
 
-  it('calls onRenderUpdate(true) after loadHistory resolves to re-render Mermaid on final DOM (#387)', async () => {
+  it('calls onRenderUpdate(true) after handleWsReconnect re-syncs the current session (#387)', async () => {
     const loading = ref(true)
     const onDisconnectStream = vi.fn()
     const onRenderUpdate = vi.fn()
@@ -6734,7 +6734,7 @@ describe('syncUsageFromData', () => {
     expect(mockUpdateUsageState).not.toHaveBeenCalled()
   })
 
-  it('does not call updateUsageState when usageState.size is 0', async () => {
+  it('syncUsageFromData: does not call updateUsageState when usageState.size is 0', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: () => Promise.resolve({

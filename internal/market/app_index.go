@@ -140,8 +140,8 @@ func ResolveAppArchive(src Source, id string) (entry AppIndexEntry, zipURL strin
 	if err != nil || raw.Host == "" {
 		return AppIndexEntry{}, "", newErr(ErrSource, src.ID, "app %q has an invalid zipUrl %q", id, entry.ZipURL)
 	}
-	if raw.Scheme != "https" && !isLoopbackURL(raw) {
-		return AppIndexEntry{}, "", newErr(ErrSource, src.ID, "app %q must use an https zipUrl", id)
+	if !archiveURLAllowed(raw.String(), src.URL) {
+		return AppIndexEntry{}, "", newErr(ErrSource, src.ID, "app %q must use an https zipUrl (or the same http origin as the source)", id)
 	}
 	return entry, raw.String(), nil
 }

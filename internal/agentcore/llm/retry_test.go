@@ -237,20 +237,6 @@ func TestRetryAfterFromHeader(t *testing.T) {
 	}
 }
 
-func TestNew_WrapsWithRetry(t *testing.T) {
-	c, err := New(Config{Protocol: ProtocolOpenAI, BaseURL: "http://example.invalid"})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	rc, ok := c.(*retryClient)
-	if !ok {
-		t.Fatalf("New returned %T, want *retryClient", c)
-	}
-	if rc.attempts != defaultAttempts {
-		t.Fatalf("attempts = %d, want %d", rc.attempts, defaultAttempts)
-	}
-}
-
 // A negative attempt count is a configuration mistake; it must clamp to one
 // attempt instead of looping forever (attempt >= attempts is never true).
 func TestNewRetryClient_AttemptsFloor(t *testing.T) {

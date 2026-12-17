@@ -37,7 +37,7 @@
     </div>
 
     <!-- Region 2: Toolbar (ResizeObserver target) -->
-    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu">
+    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu" v-tip>
       <!-- Refresh button — first in the toolbar, and the last to collapse.
            Office binaries carry no `content` (they are rendered from their raw
            URL), so they are admitted by type: the reload they need re-fetches
@@ -78,7 +78,7 @@
            the chat input. -->
       <!-- Translate the previewed document. Read-only views only: an editor's
            content must not be swapped under the user's cursor. -->
-      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="translateOpen = true" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
+      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="emit('translate')" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
         <LoadingIndicator v-if="translateBusy" size="sm" inline />
         <Languages v-else :size="14" />
       </button>
@@ -194,10 +194,6 @@
       </template>
     </ActionBar>
 
-    <PopupMenu v-model:show="translateOpen" :target-element="translateBtnRef" :menu-items-count="SUPPORTED_LOCALES.length">
-      <div v-for="lang in SUPPORTED_LOCALES" :key="lang.code" class="file-lang-item" @click="pickTranslateLang(lang.code)">{{ lang.label }}</div>
-    </PopupMenu>
-
     <!-- Region 3: Overlay nav (close only, always present, fixed size).
          Narrow: the overlay is the whole page and this filled block is its only
          way out — the red is the signal that it matters.
@@ -233,13 +229,12 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
-import PopupMenu from '@/components/common/PopupMenu.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 import { useI18n } from 'vue-i18n'
 import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch, Languages} from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
 import { fileSupportsToc } from '@/utils/tocSupport.ts'
+import { isInsideArchive } from '@/utils/archivePreview'
 import { useAppMode } from '@/composables/useAppMode.ts'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download.ts'
 import { navToFileInManager } from '@/composables/useFilePathAnnotation.ts'
@@ -279,7 +274,7 @@ const props = defineProps({
     /** A translation is in flight. */
     translateBusy: Boolean,
 })
-const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate'])
+const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate'])
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()
@@ -306,6 +301,13 @@ const isExternalFile = computed(() => isAbsolutePath(props.file?.path || ''))
  * offered as a button that would fail.
  */
 const isUntitled = computed(() => !!props.file?.untitled)
+/**
+ * A file inside an archive is a read-only preview: it has no path of its own on
+ * disk, so anything that would write to it (edit, save, delete) is hidden.
+ * Everything else — download, quote in chat, mail, translate, share-external —
+ * acts on the entry's bytes and stays available.
+ */
+const isReadOnlyArchiveEntry = computed(() => isInsideArchive(props.file?.path || ''))
 
 /** Header label: the real filename, or the localized placeholder until saved. */
 const displayName = computed(() => (isUntitled.value ? t('file.untitled') : props.file?.name || ''))
@@ -324,21 +326,17 @@ watch(() => props.file?.path, (path) => {
 const attachBtnRef = ref(null)
 const translateBtnRef = ref(null)
 const actionsRef = ref(null)
-const translateOpen = ref(false)
-
-function pickTranslateLang(code) {
-  translateOpen.value = false
-  emit('translate', code)
-}
 
 /**
- * When the translate button is folded into the "more" menu, its row opens the
- * language list as a second level — the button's own popup is anchored to a
- * hidden element and would land nowhere.
+ * When the translate button is folded into the "more" menu, its row must still
+ * translate in one click. There is no language to pick any more — the target is
+ * the interface language — so the row acts directly, and the submenu is `null`
+ * for it (a `null` return means "no second level", ActionBar's contract for
+ * every other folded row).
  */
 function translateSubmenu(el) {
   if (el.getAttribute('data-toolbar-id') !== 'translate') return null
-  return SUPPORTED_LOCALES.map((l) => ({ label: l.label, run: () => emit('translate', l.code) }))
+  return null
 }
 
 /** The More menu belongs to ActionBar; outside-click, Escape and positioning are
@@ -378,7 +376,7 @@ const isMarkdownRendered = computed(() => (isMarkdown.value || isHtml.value || i
 const effectiveViewMode = computed(() => (isMarkdownRendered.value) ? 'rendered' : 'raw')
 const isMediaFile = computed(() => {
     const ft = fileType.value
-    return ft?.isImage || ft?.isAudio || ft?.isVideo || ft?.isPdf || ft?.isExcalidraw || ft?.isDrawio || false
+    return ft?.isImage || ft?.isAudio || ft?.isVideo || ft?.isPdf || ft?.isExcalidraw || ft?.isDrawio || Boolean(props.file?.isArchive) || false
 })
 // File has usable text content for code-specific features.
 // An empty (but loaded) file has content === '' and must still be editable;
@@ -405,7 +403,7 @@ const isWallpaperSource = computed(() => {
 // would only offer to drop it back to a read-only view of a file that does not
 // exist. Its exit affordance is the close button / Back.
 const isEditable = computed(() => {
-    if (isUntitled.value) return false
+    if (isUntitled.value || isReadOnlyArchiveEntry.value) return false
     if (!hasTextContent.value || isMediaFile.value) return false
     return true
 })
@@ -422,6 +420,7 @@ const canWysiwygEdit = computed(
   () =>
     isMarkdown.value &&
     !isUntitled.value &&
+    !isReadOnlyArchiveEntry.value &&
     !props.editing &&
     hasTextContent.value &&
     !isMediaFile.value &&
@@ -439,7 +438,7 @@ const canWysiwygEdit = computed(
 const hasSearch = computed(() => {
     if (!props.file) return false
     if (props.file.isPdf) return true
-    if (props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio) return false
+    if (props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isArchive) return false
     return hasTextContent.value
 })
 
@@ -465,8 +464,14 @@ const permanentMenuIds = computed(() => {
   if (!isUntitled.value) {
     ids.push('details')
     ids.push('openDirectory')
-    ids.push('gitHistory')
-    if (!props.editing) ids.push('shareLink')
+    // These two need a real file on disk: git tracks paths, and the public
+    // share reader stats the target. A path inside an archive has neither, so
+    // the entries could only fail. Everything else here works on the entry's
+    // own bytes and stays available.
+    if (!isReadOnlyArchiveEntry.value) {
+      ids.push('gitHistory')
+      if (!props.editing) ids.push('shareLink')
+    }
     if (props.file?.isBinary) ids.push('openAsText')
     if (isMarkdown.value && effectiveViewMode.value === 'rendered') ids.push('exportHtml')
     // drawio keeps the export entry visible: the editor's own menu is disabled
@@ -479,7 +484,7 @@ const permanentMenuIds = computed(() => {
     ids.push('lineNumbers')
     ids.push('stickyScroll')
   }
-  if (!isUntitled.value) ids.push('delete')
+  if (!isUntitled.value && !isReadOnlyArchiveEntry.value) ids.push('delete')
   return ids
 })
 
@@ -666,17 +671,6 @@ function handleFileNameDragEnd() {
 </script>
 
 <style scoped>
-.file-lang-item {
-  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
-  font-size: var(--font-size-sm, 12px);
-  color: var(--text-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.file-lang-item:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
-}
-
 .file-header-bar {
     display: flex;
     align-items: center;

@@ -264,9 +264,15 @@ func mergeSecretMap(incoming, prev map[string]string) map[string]string {
 
 // mcpPolicy 与 model.MCPServerPolicy 一致。mode 省略时主进程按 all 处理，
 // 这里显式回报归一化后的值，免得模型以为「空 mode = 关闭」。
+//
+// BuiltinDisabled 是「用户把这个智能体的内置 clawbench 服务取消了」的标记。
+// 内置服务默认给每个智能体都挂上，只有它是 true 才不挂；主进程 PATCH 时按
+// 原值写回，所以模型改策略时必须把读到的这个值原样传回来，否则会顺手把
+// 用户取消掉的又打开。
 type mcpPolicy struct {
-	Mode  string   `json:"mode" jsonschema:"all = 全部全局服务，none = 关闭 MCP，selected = 只用 names 里的服务"`
-	Names []string `json:"names,omitempty" jsonschema:"仅 mode=selected 时有效，名字须在全局列表里存在"`
+	Mode            string   `json:"mode" jsonschema:"all = 全部全局服务，none = 关闭 MCP，selected = 只用 names 里的服务"`
+	Names           []string `json:"names,omitempty" jsonschema:"仅 mode=selected 时有效，名字须在全局列表里存在"`
+	BuiltinDisabled bool     `json:"builtinDisabled,omitempty" jsonschema:"是否取消了内置 clawbench 服务（默认不取消，即内置服务默认开启）"`
 }
 
 // getAgentMCPPolicyArgs 是 get_agent_mcp_policy 的参数。
@@ -375,9 +381,9 @@ func serverNames(defs []mcpServerDef) []string {
 func normalizePolicy(p mcpPolicy) (mcpPolicy, error) {
 	switch p.Mode {
 	case "", mcpModeAll:
-		return mcpPolicy{Mode: mcpModeAll}, nil
+		return mcpPolicy{Mode: mcpModeAll, BuiltinDisabled: p.BuiltinDisabled}, nil
 	case mcpModeNone:
-		return mcpPolicy{Mode: mcpModeNone}, nil
+		return mcpPolicy{Mode: mcpModeNone, BuiltinDisabled: p.BuiltinDisabled}, nil
 	case mcpModeSelected:
 		// 去重 + 去空白，顺序按调用方给的顺序。
 		seen := make(map[string]bool, len(p.Names))
@@ -390,7 +396,7 @@ func normalizePolicy(p mcpPolicy) (mcpPolicy, error) {
 			seen[n] = true
 			names = append(names, n)
 		}
-		return mcpPolicy{Mode: mcpModeSelected, Names: names}, nil
+		return mcpPolicy{Mode: mcpModeSelected, Names: names, BuiltinDisabled: p.BuiltinDisabled}, nil
 	default:
 		return mcpPolicy{}, fmt.Errorf("policy.mode 必须是 all、none 或 selected，收到 %q", p.Mode)
 	}
@@ -404,11 +410,17 @@ func buildAgentMCPPolicyResult(agent agentRecord, globalNames []string) agentMCP
 	if agent.Backend == "builtin" {
 		support = "unsupported"
 	}
+	allowed := resolveAllowedServers(policy, globalNames)
+	// 内置服务默认开启（应用智能体除外，mode=none 时整体关闭），把它也算进
+	// 「实际可用」，否则模型会告诉用户「你没有可用服务」而实际上内置工具是挂着的。
+	if support == "supported" && policy.Mode != mcpModeNone && agent.SourceApp == "" && !policy.BuiltinDisabled {
+		allowed = append(allowed, BuiltinServerName)
+	}
 	return agentMCPPolicyResult{
 		AgentID:           agent.ID,
 		AgentName:         agent.Name,
 		Policy:            policy,
-		AllowedServers:    resolveAllowedServers(policy, globalNames),
+		AllowedServers:    allowed,
 		BackendMCPSupport: support,
 	}
 }
@@ -418,11 +430,11 @@ func buildAgentMCPPolicyResult(agent agentRecord, globalNames []string) agentMCP
 func normalizeOrAll(p mcpPolicy) mcpPolicy {
 	switch p.Mode {
 	case mcpModeNone:
-		return mcpPolicy{Mode: mcpModeNone}
+		return mcpPolicy{Mode: mcpModeNone, BuiltinDisabled: p.BuiltinDisabled}
 	case mcpModeSelected:
-		return mcpPolicy{Mode: mcpModeSelected, Names: p.Names}
+		return mcpPolicy{Mode: mcpModeSelected, Names: p.Names, BuiltinDisabled: p.BuiltinDisabled}
 	default:
-		return mcpPolicy{Mode: mcpModeAll}
+		return mcpPolicy{Mode: mcpModeAll, BuiltinDisabled: p.BuiltinDisabled}
 	}
 }
 

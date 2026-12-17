@@ -111,7 +111,7 @@
                 ref="wideOverflowBtnRef"
                 class="dock-btn dock-overflow-btn"
                 :class="{ active: isWideOverflowTabActive }"
-                v-dock-tip="wideOverflowButtonTitle"
+                v-tip:right="wideOverflowButtonTitle"
                 :aria-label="wideOverflowButtonTitle"
                 :aria-expanded="wideOverflowMenuOpen"
                 aria-haspopup="menu"
@@ -617,6 +617,7 @@
           @close="quoteQuestion.closeSheet()"
           @pin="quoteQuestion.pinBar()"
           @unpin="quoteQuestion.unpinBar()"
+          @translate="onQuoteBarTranslate"
         />
       </Teleport>
 
@@ -633,8 +634,21 @@
         @close="cancelTarget()"
       />
 
+      <!-- Translation result sheet. Shared by the desktop floating toolbar's
+           翻译 button and the Android native selection menu (whose menu
+           dismisses before the reply arrives and cannot host content).
+           Removing the text closes the request. -->
+      <TranslateSheet
+        :open="!!quoteQuestion.nativeTranslateText.value"
+        :text="quoteQuestion.nativeTranslateText.value"
+        @close="quoteQuestion.nativeTranslateText.value = ''"
+      />
+
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
       <McpToolConfirmDialog />
+
+      <!-- AI 索要缺失凭证：打码输入，值直接进凭证库 -->
+      <SecretRequestDialog />
 
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
@@ -894,8 +908,11 @@ import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
 import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge.ts'
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
+import TranslateSheet from './components/common/TranslateSheet.vue'
 import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
+import SecretRequestDialog from './components/SecretRequestDialog.vue'
 import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
+import { parseSecretRequest, useSecretRequest } from './composables/useSecretRequest'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -933,6 +950,7 @@ import { usePortForward } from './composables/usePortForward.ts'
 import { useMeetingHistory } from './composables/useMeetingHistory.ts'
 import { useTerminalStatus } from './composables/useTerminalStatus.ts'
 import { useFileWatch } from './composables/useFileWatch.ts'
+import { archiveWatchDir, isArchiveVirtualPath } from '@/utils/archivePreview'
 import { useFileNavStack } from './composables/useFileNavStack'
 import { useMeetingFileVisibility } from './composables/useMeetingFileVisibility'
 import { useFileEditor } from './composables/useFileEditor'
@@ -1065,6 +1083,9 @@ import './assets/code-viewer.css'
 import './assets/mono-icon-colors.css'
 import './assets/refresh-spin.css'
 import './assets/chat-actions.css'
+// The shared tooltip chip (`v-tip`, directives/tip.ts). Global because the chip
+// is teleported to <body>: a scoped rule would never match it.
+import './assets/tooltip.css'
 // Dock button/badge primitives are global (shared between this file and the
 // DockTabButton component) — see the file header for why scoped rules cannot.
 import './assets/dock.css'
@@ -2430,8 +2451,14 @@ watch(
 
 useFileWatch({
   fileManagerOpen: computed(() => leftPanelActive.value === 'browse' || leftPanelActive.value === 'view'),
-  currentDir: computed(() => store.state.currentDir),
-  currentFile: computed(() => store.state.currentFile),
+  // Archive paths are virtual (not real directories); watch the archive's
+  // parent directory instead so the watcher stays valid and archive changes
+  // still trigger a refresh.
+  currentDir: computed(() => archiveWatchDir(store.state.currentDir)),
+  currentFile: computed(() => {
+    const f = store.state.currentFile
+    return f && !isArchiveVirtualPath(f.path || '') ? f : null
+  }),
 })
 
 const fileNav = useFileNavStack()
@@ -2559,6 +2586,18 @@ const removeMcpConfirmHandler = onEvent((event, data) => {
     if (event !== 'mcp_tool_confirm') return
     const req = parseConfirmRequest(data)
     if (req) useMcpConfirm().enqueue(req)
+})
+
+// AI 索要缺失凭证：后端推 secret_request，界面弹打码输入卡片。
+const removeSecretRequestHandler = onEvent((event, data) => {
+    if (event !== 'secret_request') return
+    const d = (data || {}) as Record<string, unknown>
+    if (d.expired === true) {
+        useSecretRequest().close(typeof d.id === 'string' ? d.id : '')
+        return
+    }
+    const req = parseSecretRequest(data)
+    if (req) useSecretRequest().enqueue(req)
 })
 
 const removeDataChangedHandler = onEvent((event, data) => {
@@ -2944,6 +2983,18 @@ function onQuoteBarAdd(note: string, opts?: { pickTarget?: boolean }) {
 }
 function onQuoteBarSend(text: string, opts?: { pickTarget?: boolean }) {
   quoteQuestion.sendMessage(text, opts)
+}
+
+/**
+ * 桌面端点「翻译」：走和手机端同一个底部弹窗（TranslateSheet）。
+ *
+ * 译文不再长在工具条里 —— 工具条长高一截会连带把位置算乱。这里的做法是塞上
+ * 选区文字，弹窗一打开就自己发请求；清掉文字就关闭。先收起工具条，同一段
+ * 选区在下一趟检查里会被认出来并跳过，不会把条又弹回来。
+ */
+function onQuoteBarTranslate(text: string) {
+  quoteQuestion.nativeTranslateText.value = text
+  quoteQuestion.hideBar()
 }
 // Android's own text-selection menu (see ClawBenchWebView.java) calls this when
 // the user taps 引用 / 评论. Installed here rather than inside the composable so
@@ -3481,7 +3532,6 @@ async function initializeApp() {
   store.loadGitBranch().catch(() => {})
   // Restore last browsed directory + last opened file (per-project), falling
   // back to the project root if the saved dir/file no longer exists.
-  await restoreProjectWorkspace()
   // The remembered panel may be a runtime app (`app:<id>`), and the app list is
   // project-scoped data that startup used to fetch only after `isAuthenticated`
   // flipped. Await it here instead — the call after the flip stays and joins
@@ -3489,7 +3539,9 @@ async function initializeApp() {
   // such an id. Without the list the id is unknown, the restore falls back to
   // 'browse', and since the result is written back, the user's choice is gone
   // for good rather than just for this start.
-  await loadHostApps()
+  // Both are independent, so fetch them together: cold start waits for the
+  // slower one instead of the sum of both.
+  await Promise.all([restoreProjectWorkspace(), loadHostApps()])
   // Then restore the panel this project was last on. Done as state (not via a
   // component ref) because the app subtree is not mounted yet — isAuthenticated
   // only flips after this function resolves, so the dock/file manager do not
@@ -3658,7 +3710,7 @@ const isCodeMirrorFileView = computed(() => {
     // content === '' (new empty file) still renders CodeMirror; only
     // null/undefined (media/binary/not-loaded) excludes it.
     if (!f || typeof f.content !== 'string' || f.isExcalidraw) return false
-    if (f.isImage || f.isAudio || f.isVideo || f.isPdf || f.isOffice) return false
+    if (f.isImage || f.isAudio || f.isVideo || f.isPdf || f.isOffice || f.isArchive) return false
     if (f.isBinary || f.tooLarge || f.error) return false
     const ft = getFileType(f.name || '')
     if (ft.isMarkdown) {
@@ -5600,6 +5652,7 @@ onUnmounted(() => {
     removeTaskHandler()
     removeDataChangedHandler()
     removeMcpConfirmHandler()
+    removeSecretRequestHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()

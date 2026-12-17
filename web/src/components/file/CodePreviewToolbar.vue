@@ -12,6 +12,7 @@
     mode="scroll"
     size="bar"
     @pointerdown="onRowPointerDown"
+    v-tip
   >
     <!-- The line/size summary is a fixed item: ActionBar pins it to its natural
          width while measuring, so "does it fit" is answered about the tools. -->
@@ -28,9 +29,6 @@
       :aria-pressed="isRenderedView"
       :title="isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView')"
       :aria-label="isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView')"
-      :data-tooltip="isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView')"
-      @pointerenter="showTooltip($event, isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView'))"
-      @pointerleave="hideTooltip()"
       @click="onToggleRenderView"
     >
       <Eye :size="12" />
@@ -45,9 +43,6 @@
       :aria-pressed="isInspecting"
       :title="t('file.header.inspectElement')"
       :aria-label="t('file.header.inspectElement')"
-      :data-tooltip="t('file.header.inspectElement')"
-      @pointerenter="showTooltip($event, t('file.header.inspectElement'))"
-      @pointerleave="hideTooltip()"
       @click="onToggleInspect"
     >
       <ScanSearch :size="12" />
@@ -60,9 +55,6 @@
       :class="{ active: isSearchOpen }"
       :title="t('file.codePreview.findInPreview')"
       :aria-label="t('file.codePreview.findInPreview')"
-      :data-tooltip="t('file.codePreview.findInPreview')"
-      @pointerenter="showTooltip($event, t('file.codePreview.findInPreview'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('toggle-search')"
     >
       <Search :size="12" />
@@ -74,9 +66,6 @@
       :title="isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap')"
       :aria-label="isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap')"
       :aria-pressed="isWordWrap"
-      :data-tooltip="isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap')"
-      @pointerenter="showTooltip($event, isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap'))"
-      @pointerleave="hideTooltip()"
       @click="onToggleWordWrap"
     >
       <TextWrap :size="12" />
@@ -88,9 +77,6 @@
       :aria-pressed="showLineNumbers"
       :title="t('file.header.lineNumbers')"
       :aria-label="t('file.header.lineNumbers')"
-      :data-tooltip="t('file.header.lineNumbers')"
-      @pointerenter="showTooltip($event, t('file.header.lineNumbers'))"
-      @pointerleave="hideTooltip()"
       @click="onToggleLineNumbers"
     >
       <Hash :size="12" />
@@ -99,9 +85,6 @@
       class="code-preview-btn"
       :title="t('file.codePreview.refresh')"
       :aria-label="t('file.codePreview.refresh')"
-      :data-tooltip="t('file.codePreview.refresh')"
-      @pointerenter="showTooltip($event, t('file.codePreview.refresh'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('refresh')"
     >
       <RefreshCw :size="12" />
@@ -117,9 +100,6 @@
       class="code-preview-btn"
       :title="t('file.codePreview.quoteToChat')"
       :aria-label="t('file.codePreview.quoteToChat')"
-      :data-tooltip="t('file.codePreview.quoteToChat')"
-      @pointerenter="showTooltip($event, t('file.codePreview.quoteToChat'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('quote')"
     >
       <MessageSquare :size="12" />
@@ -131,9 +111,6 @@
       title-key="file.codePreview.copy"
       copied-key="file.codePreview.copied"
       class="code-preview-btn"
-      :data-tooltip="copied ? t('file.codePreview.copied') : t('file.codePreview.copy')"
-      @pointerenter="showTooltip($event, copied ? t('file.codePreview.copied') : t('file.codePreview.copy'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('copy')"
     />
 
@@ -144,9 +121,6 @@
       title-key="file.codePreview.copyPath"
       copied-key="file.codePreview.pathCopied"
       class="code-preview-btn copy-path-btn"
-      :data-tooltip="isPathCopied ? t('file.codePreview.pathCopied') : t('file.codePreview.copyPath')"
-      @pointerenter="showTooltip($event, isPathCopied ? t('file.codePreview.pathCopied') : t('file.codePreview.copyPath'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('copy-path')"
     ><template #icon><Link :size="12" /></template></CopyButton>
     <!-- Open Directory (reveal in tree) -->
@@ -154,9 +128,6 @@
       class="code-preview-btn"
       :title="t('file.codePreview.revealInTree')"
       :aria-label="t('file.codePreview.revealInTree')"
-      :data-tooltip="t('file.codePreview.revealInTree')"
-      @pointerenter="showTooltip($event, t('file.codePreview.revealInTree'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('reveal')"
     >
       <Folder :size="12" />
@@ -174,9 +145,6 @@
       class="code-preview-btn"
       :title="tooLarge ? t('file.codePreview.viewDetails') : t('file.codePreview.openFull')"
       :aria-label="tooLarge ? t('file.codePreview.viewDetails') : t('file.codePreview.openFull')"
-      :data-tooltip="tooLarge ? t('file.codePreview.viewDetails') : t('file.codePreview.openFull')"
-      @pointerenter="showTooltip($event, tooLarge ? t('file.codePreview.viewDetails') : t('file.codePreview.openFull'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('open-full')"
     >
       <ExternalLink :size="12" />
@@ -189,9 +157,6 @@
       class="code-preview-btn"
       :title="t('file.codePreview.openLightbox')"
       :aria-label="t('file.codePreview.openLightbox')"
-      :data-tooltip="t('file.codePreview.openLightbox')"
-      @pointerenter="showTooltip($event, t('file.codePreview.openLightbox'))"
-      @pointerleave="hideTooltip()"
       @click="$emit('view-lightbox')"
     >
       <Maximize2 :size="12" />
@@ -235,8 +200,6 @@ const props = withDefaults(defineProps<{
   onRowPointerDown?: (e: PointerEvent) => void
   /** Custom fast-tooltip hooks. The sheet passes no-ops: it has no card
    *  element to anchor the tooltip to, so it relies on native `title`. */
-  showTooltip?: (e: Event, text: string) => void
-  hideTooltip?: () => void
 }>(), {
   metaText: '',
   showTextTools: false,
@@ -253,8 +216,6 @@ const props = withDefaults(defineProps<{
   copied: false,
   isPathCopied: false,
   onRowPointerDown: () => {},
-  showTooltip: () => {},
-  hideTooltip: () => {},
 })
 
 const emit = defineEmits<{

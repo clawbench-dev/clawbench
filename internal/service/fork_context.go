@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
 )
@@ -538,7 +540,7 @@ func forkTruncateBody(body string, bodyRoom int) string {
 	if limit < 1 {
 		limit = 1
 	}
-	return truncateRunes(body, limit)
+	return textutil.TruncateRunes(body, limit, "...(truncated)")
 }
 
 // forkOmissionNotice tells the model that earlier history was compressed, so it

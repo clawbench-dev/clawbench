@@ -310,6 +310,18 @@ describe('getFileInfo', () => {
     expect(getFileInfo(span)).toEqual({ filePath: '/docs/manual.pdf', language: '' })
   })
 
+  // The PDF translation rail is a SECOND quotable region on the same file: a
+  // selection inside it must carry the same file path as the text layer, or
+  // the quote card would show no file name at all.
+  it('returns filePath from the PDF translation rail', () => {
+    const body = document.createElement('div')
+    body.classList.add('pdf-trans-body')
+    body.setAttribute('data-file-path', '/docs/manual.pdf')
+    const block = document.createElement('p')
+    body.appendChild(block)
+    expect(getFileInfo(block)).toEqual({ filePath: '/docs/manual.pdf', language: '' })
+  })
+
   it('defaults to empty string when data-file-path is missing on .office-preview-body', () => {
     const wrapper = document.createElement('div')
     wrapper.classList.add('office-preview-body')

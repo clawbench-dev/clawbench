@@ -323,6 +323,7 @@ func runShellEnv(ctx context.Context, shell, mode string, nulSeparated bool) ([]
 	}
 
 	cmd := exec.CommandContext(ctx, shell, mode, cmdline)
+	HideWindow(cmd)
 	// Startup files may print banners or prompts; keep that noise away from the
 	// caller and never let a shell block waiting for input.
 	cmd.Stdin = nil

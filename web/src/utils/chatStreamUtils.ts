@@ -823,6 +823,19 @@ export type ChatMessageAction =
   // see rebuildFromDb.
   | { type: 'db_load'; dbMessages: ChatMessage[]; sessionRunning?: boolean }
 
+/**
+ * Adopt a late-arriving Agent Team attribution onto an existing block.
+ *
+ * Mirrors the backend's `fillMemberAttribution`: empty fields are filled, a
+ * known value is never overwritten (a block's member never changes, and frames
+ * for different members interleave on the wire).
+ */
+function fillMemberAttribution(block: ContentBlock, member?: string, color?: string): void {
+  if (!block) return
+  if (!block.member_name && member) block.member_name = member
+  if (!block.member_color && color) block.member_color = color
+}
+
 function findBlockByTypeBackward(blocks: ContentBlock[], type: string, parent?: string): ContentBlock | undefined {
   const wantParent = parent || ''
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -940,6 +953,10 @@ export function appendThinkingDelta(
     // Backfill identity if this block never got one. Never overwrite a
     // different id — that would merge two blocks' prefixes under one key.
     if (thinkId && !target.think_id) target.think_id = thinkId
+    // Late member attribution (see the ws_content case): the block can open on
+    // a frame that lost the member name, and a later delta of the same block
+    // brings it.
+    fillMemberAttribution(target, extra?.member_name as string | undefined, extra?.member_color as string | undefined)
     return
   }
   // Nothing to merge into, so this delta would OPEN a block — and a
@@ -2151,8 +2168,15 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       // AccumulateBlock's guard (and ws_thinking's below).
       if (!action.text) return state
       const existingText = findBlockByTypeBackward(blocks, 'text', parent)
-      if (existingText) existingText.text += action.text
-      else blocks.push({
+      if (existingText) {
+        existingText.text += action.text
+        // Late member attribution, mirroring the backend's AccumulateBlock: a
+        // member's text block can open on a frame that lost the member name and
+        // only a LATER delta of the same block carries it. Without this the live
+        // block stays unattributed while the reloaded (DB) one is attributed, so
+        // the narration renders flat in the lead's timeline.
+        fillMemberAttribution(existingText, action.memberName, action.memberColor)
+      } else blocks.push({
         type: 'text',
         text: action.text,
         ...(parent ? { parent_tool_call_id: parent } : {}),

@@ -14,6 +14,10 @@ import (
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 )
 
+// channelName is this backend's channel name in logs, sticky targets and the
+// per-recipient fan-out args. One constant so a rename cannot drift apart.
+const channelName = "feishu"
+
 var db common.PushDB
 
 // ConnectedClientChecker checks whether any client is currently connected.
@@ -113,8 +117,10 @@ func (m *Manager) Reconfigure(cfg *model.FeishuConfig) ReconfigureResult {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 
-	// Credentials or enabled changed — these require full restart
-	if m.cfg.AppID != cfg.AppID || m.cfg.AppSecret != cfg.AppSecret || m.cfg.Enabled != cfg.Enabled {
+	// Credentials changed — these require full restart. Whether the channel is
+	// on at all is decided by push_mode (hotReloadFeishu starts/stops the
+	// manager), not by a stored bool.
+	if m.cfg.AppID != cfg.AppID || m.cfg.AppSecret != cfg.AppSecret {
 		return ReconfigureResult{NeedsRestart: true}
 	}
 

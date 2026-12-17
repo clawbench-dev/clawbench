@@ -24,11 +24,9 @@ A: 可以。将 `summarize.tts_backend` 设为 `"api"` 并配置 Ollama 的 Open
 summarize:
   tts_backend: "api"
 
-ai_summary:
+helper_model:
+  provider_id: 1
   model: "gemma3:270m"
-  format: "openai"
-  api:
-    base_url: "http://localhost:11434/v1/chat/completions"
 ```
 
 **Q: 可以同时运行多个 ClawBench 实例吗？**

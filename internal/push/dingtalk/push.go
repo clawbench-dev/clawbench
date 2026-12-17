@@ -127,8 +127,8 @@ func sendToAllSubscribers(title string, render func(userID string) string) bool 
 	// common.FanOut so all three channels behave identically (see the note
 	// there about deliberate over-suppression on desktop).
 	return common.FanOut(context.Background(), common.FanOutArgs{
-		Channel:     "dingtalk",
-		Mode:        "dingtalk",
+		Channel:     channelName,
+		Mode:        channelName,
 		Title:       title,
 		Clients:     clientChecker,
 		Subscribers: db,

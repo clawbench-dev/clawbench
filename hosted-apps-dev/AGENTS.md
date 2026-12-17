@@ -2,9 +2,7 @@
 
 这份文件是给**写应用的人和 AI** 看的：动手之前先读它，能省掉大部分返工。
 
-比它更细的说明在 [`docs/app-dev/`](../docs/app-dev/README.md)；比它更权威的定义在
-[`docs/spec/features/hosted-apps.md`](../docs/spec/features/hosted-apps.md)。
-本文与那两份冲突时，以 spec 为准，并且本文要改过来。
+比它更细的说明在 [`docs/`](docs/README.md)。两者冲突时以那份为准，并且本文要改过来。
 
 ---
 
@@ -149,14 +147,16 @@ await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
 |---|---|---|
 | `app.self` | 我是谁：当前用户、项目 | 可以 |
 | `file.read` / `file.list` | 读、列项目里的文件 | 可以 |
+| `file.write` | 写项目里的文件（父目录必须已存在） | 可以 |
+| `file.upload` | 传一张图，拿到路径 | 可以（走 `/_upload`） |
 | `ai.ask` | 问 AI 一句话（不建会话、不写历史） | 可以 |
 | `notify.write` | 写一条通知 | 可以 |
 | `chat.inject` | 把文字放进聊天输入框（不发送） | 可以 |
-| `file.upload` | 传一张图，拿到路径 | 可以（走 `/_upload`） |
+| `card.read` | 读一张卡片背后的数据 | 可以 |
 | `net.fetch` | 按清单声明的地址访问外部服务 | 可以 |
+| `task.write` | 注册定时任务（只能跑脚本） | 可以（没有私有目录会被拒） |
 | `share.link` | 给自己的文件生成免登录链接 | **要**（没有私有目录） |
 | `script.run` | 在自己的目录里跑一小段命令 | **要** |
-| `file.write` | 预留，目前没有任何通道能调 | — |
 
 **只声明用得到的。** 多声明不会让它更好用，只会让审查的人多看一眼。
 
@@ -167,7 +167,8 @@ await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
 ### 1. 复制脚手架
 
 ```bash
-cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
+cd hosted-apps-dev
+cp -r scaffold ~/.clawbench/apps/my-app
 ```
 
 （`~/.clawbench` 是默认数据目录，不确定就看「设置 → 配置手册」。）
@@ -197,7 +198,7 @@ cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
 |---|---|
 | `icon` | 想在左栏显示自己的图标（`svg/png/jpg/webp/gif`，≤64KB） |
 | `outbound` | 要调外部服务（见规矩 4） |
-| `card` | 要在聊天里显示卡片（见第七节） |
+| `cards` | 要在聊天里显示卡片（见第七节） |
 | `hidden` | 不进左栏（卡片专用应用用） |
 | `command` / `workingDir` / `env` / `healthPath` | 要一个自己的进程 |
 
@@ -250,7 +251,7 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
 要点：
 
 - 卡片模块是一个 `.js` 文件，导出 `mount(el, ctx)`，返回清理函数；
-- 它和聊天**同页运行**，所以**第七节那三条规矩同样适用**（样式别外泄、别挂 window）；
+- 它和聊天**同页运行**，所以**第三节那几条规矩同样适用**（样式别外泄、别挂 window）；
 - 卡片默认折叠：一条历史消息里几十张卡，用户点开之前一个模块都不会加载。**这是这套
   方案能用的前提**，别在模块顶层做重活；
 - 卡片模块的 `mount(el, ctx)` 收到一个 `ctx`，里面有两套东西：
@@ -258,7 +259,7 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
   - `ctx.host.*` —— **只有卡片才有**：`readCard()` 按 id 取数据、`open()` 请求跳转、
     `onTheme()` 订阅主题。页面里没有 `host`，用的是 `window.clawbench`。
 
-细节见 [`docs/app-dev/cards.md`](../docs/app-dev/cards.md)。
+细节见 [`docs/cards.md`](docs/cards.md)。
 
 ---
 
@@ -281,8 +282,8 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
 就必须有后端和自己的目录。
 
 **5. 页面上写的东西在左栏看不到。**
-检查 `hidden` 是不是写了 `true`，以及它有没有同时声明 `card`（`hidden` 而不声明
-`card` 的应用是不可达的，这会被判成清单错误）。
+检查 `hidden` 是不是写了 `true`，以及它有没有同时声明 `cards`（`hidden` 而不声明
+`cards` 的应用是不可达的，这会被判成清单错误）。
 
 **6. 切走再切回，页面像刚打开一样。**
 平台切走时会卸载页面、切回时重新加载——这是有意的：两个应用的页面同时挂在文档里
@@ -310,5 +311,5 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
 - 清单字段变了 → 改第五节那张表；
 - 出现新的坑 → 加进第八节，不要只加在 FAQ 里。
 
-**本文里的每一条规矩，都应当在 spec 里有对应的说明。** 如果某条规矩只在本文出现，
+**本文里的每一条规矩，都应当在平台侧有对应的实现。** 如果某条规矩只在本文出现，
 说明它还没被真正落实，要小心。

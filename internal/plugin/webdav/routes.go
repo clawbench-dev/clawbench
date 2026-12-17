@@ -3,8 +3,8 @@ package webdav
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
+	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 )
 
@@ -64,10 +64,10 @@ func serveStatus(w http.ResponseWriter, r *http.Request) {
 		Root:         WebDAVRoot(),
 		ReadOnly:     cfg.ReadOnly,
 		URLPath:      davPrefix,
-		Username:     cfg.Username,
+		Username:     model.DefaultWebDAVUsername,
 		Password:     cfg.Password,
 		PasswordAuto: cfg.PasswordAuto,
-		HasPassword:  strings.TrimSpace(cfg.Username) != "" && cfg.Password != "",
+		HasPassword:  cfg.Password != "",
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

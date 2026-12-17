@@ -39,7 +39,7 @@
       </button>
     </PopupMenu>
 
-    <div class="qc-content">
+    <div class="item-list-shell__content">
       <!-- Two lists in one drawer: saved commands are hand-picked, history is
            collected automatically. Splitting them into two drawers would make
            the user remember which one holds a given command. -->
@@ -55,78 +55,72 @@
       </div>
 
       <template v-if="activeTab === 'saved'">
-        <div v-if="commands.length > 0" class="qc-list">
-          <VueDraggable
-            v-model="localCommands"
-            handle=".drag-handle"
-            @end="onDragEnd"
-          >
-            <div v-for="cmd in localCommands" :key="cmd.id" class="qc-item-wrapper">
-              <div class="qc-row" :class="{ 'qc-hidden': cmd.hidden }">
+        <ItemListShell v-if="commands.length > 0" v-model:items="localCommands" @end="onDragEnd">
+            <div v-for="cmd in localCommands" :key="cmd.id" class="item-list-shell__item">
+              <div class="item-list-shell__row" :class="{ 'qc-hidden': cmd.hidden }">
                 <span class="drag-handle">≡</span>
-                <span class="qc-label">
+                <span class="item-list-shell__label">
                   <ZapIcon v-if="cmd.auto_execute" :size="12" class="qc-badge-auto" />
                   <EyeOffIcon v-if="cmd.hidden" :size="12" class="qc-badge-dim" />
                   {{ cmd.label }}
                 </span>
-                <span class="qc-cmd" :title="cmd.command">{{ cmd.command }}</span>
-                <button class="qc-action" @click="editCommand(cmd)" :title="t('terminal.editCommand')">
+                <span class="item-list-shell__cmd" :title="cmd.command">{{ cmd.command }}</span>
+                <button class="item-list-shell__action" @click="editCommand(cmd)" :title="t('terminal.editCommand')">
                   <PencilIcon :size="14" />
                 </button>
-                <button class="qc-action danger" @click="toggleDeleteConfirm(cmd.id)" :title="t('terminal.deleteCommand')">
+                <button class="item-list-shell__action danger" @click="toggleDeleteConfirm(cmd.id)" :title="t('terminal.deleteCommand')">
                   <Trash2Icon :size="14" />
                 </button>
               </div>
               <!-- Inline delete confirmation -->
-              <div v-if="deleteConfirmId === cmd.id" class="qc-delete-confirm">
+              <div v-if="deleteConfirmId === cmd.id" class="item-list-shell__delete-confirm">
                 <span>{{ t('terminal.deleteConfirm') }}</span>
-                <button class="qc-confirm-btn delete" @click="doDelete(cmd.id)">{{ t('common.confirm') }}</button>
-                <button class="qc-confirm-btn cancel" @click="deleteConfirmId = null">{{ t('common.cancel') }}</button>
+                <button class="item-list-shell__confirm-btn delete" @click="doDelete(cmd.id)">{{ t('common.confirm') }}</button>
+                <button class="item-list-shell__confirm-btn cancel" @click="deleteConfirmId = null">{{ t('common.cancel') }}</button>
               </div>
             </div>
-          </VueDraggable>
-        </div>
-        <div v-else class="qc-empty">
+        </ItemListShell>
+        <div v-else class="item-list-shell__empty">
           <ZapIcon class="qc-empty-icon empty-state__icon" />
           <span>{{ t('terminal.quickCommandsEmpty') }}</span>
         </div>
       </template>
 
       <template v-else>
-        <div v-if="!historyEnabled" class="qc-empty">
+        <div v-if="!historyEnabled" class="item-list-shell__empty">
           <HistoryIcon class="qc-empty-icon empty-state__icon" />
           <span>{{ t('terminal.historyDisabled') }}</span>
-          <span class="qc-empty-hint">{{ t('terminal.historyDisabledHint') }}</span>
+          <span class="item-list-shell__empty-hint">{{ t('terminal.historyDisabledHint') }}</span>
         </div>
-        <div v-else-if="historyLoading && history.length === 0" class="qc-empty">
+        <div v-else-if="historyLoading && history.length === 0" class="item-list-shell__empty">
           <LoadingIndicator size="sm" />
         </div>
-        <div v-else-if="history.length > 0" class="qc-list">
-          <div v-for="cmd in history" :key="cmd.id" class="qc-item-wrapper">
-            <div class="qc-row qc-history-row" @click="insertCommand(cmd.command)">
+        <div v-else-if="history.length > 0" class="item-list-shell__list">
+          <div v-for="cmd in history" :key="cmd.id" class="item-list-shell__item">
+            <div class="item-list-shell__row qc-history-row" @click="insertCommand(cmd.command)">
               <span class="qc-cmd qc-cmd-lead" :title="cmd.command">{{ cmd.command }}</span>
               <span v-if="cmd.use_count > 1" class="qc-count" :title="t('terminal.historyUseCount', { n: cmd.use_count })">
                 {{ cmd.use_count }}
               </span>
               <button
                 v-if="!isPinned(cmd.command)"
-                class="qc-action"
+                class="item-list-shell__action"
                 @click.stop="pinCommand(cmd.command)"
                 :title="t('terminal.historyPin')"
               >
                 <PinIcon :size="14" />
               </button>
               <span v-else class="qc-pinned">{{ t('terminal.historyPinned') }}</span>
-              <button class="qc-action danger" @click.stop="removeHistory(cmd.id)" :title="t('terminal.historyDelete')">
+              <button class="item-list-shell__action danger" @click.stop="removeHistory(cmd.id)" :title="t('terminal.historyDelete')">
                 <Trash2Icon :size="14" />
               </button>
             </div>
           </div>
         </div>
-        <div v-else class="qc-empty">
+        <div v-else class="item-list-shell__empty">
           <HistoryIcon class="qc-empty-icon empty-state__icon" />
           <span>{{ t('terminal.historyEmpty') }}</span>
-          <span class="qc-empty-hint">{{ t('terminal.historyEmptyHint') }}</span>
+          <span class="item-list-shell__empty-hint">{{ t('terminal.historyEmptyHint') }}</span>
         </div>
       </template>
     </div>
@@ -144,10 +138,10 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VueDraggable } from 'vue-draggable-plus'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import ItemListShell from '@/components/common/ItemListShell.vue'
 import QuickCommandEditModal from './QuickCommandEditModal.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import {
@@ -361,50 +355,13 @@ async function onDragEnd() {
 </script>
 
 <style>
-.qc-content {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-}
-
 .qc-tabs {
   flex-shrink: 0;
   padding: var(--space-3) var(--space-5) 0;
 }
 
-.qc-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-2) 0;
-}
-
-.qc-item-wrapper {
-  border-bottom: 1px solid var(--border-color, #e5e5e5);
-}
-
-.qc-item-wrapper:last-child {
-  border-bottom: none;
-}
-
-.qc-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  transition: background var(--duration-base);
-}
-
-.qc-row.qc-hidden {
+.item-list-shell__row.qc-hidden {
   opacity: var(--opacity-muted);
-}
-
-@media (hover: hover) {
-  .qc-row:hover {
-    background: var(--bg-tertiary, #f5f5f5);
-  }
 }
 
 /* History rows are tappable as a whole (insert the command), so they get the
@@ -443,31 +400,6 @@ async function onDragEnd() {
   white-space: nowrap;
 }
 
-.drag-handle {
-  cursor: grab;
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-2xl);
-  line-height: 1;
-  user-select: none;
-  padding: 0 var(--space-1);
-}
-
-.drag-handle:active {
-  cursor: grabbing;
-}
-
-.qc-label {
-  flex-shrink: 0;
-  font-weight: var(--font-weight-medium);
-  max-width: calc(100 * var(--dp));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: calc(3 * var(--dp));
-}
-
 .qc-badge-auto {
   color: var(--accent-color, #0066cc);
   flex-shrink: 0;
@@ -478,141 +410,10 @@ async function onDragEnd() {
   flex-shrink: 0;
 }
 
-.qc-cmd {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-muted, #999);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qc-action {
-  background: none;
-  border: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  padding: var(--space-2);
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .qc-action:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary);
-  }
-
-  .qc-action.danger:hover {
-    color: #e53e3e;
-  }
-}
-
-.qc-delete-confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-5) var(--space-3) calc(28 * var(--dp));
-  background: color-mix(in srgb, #e53e3e 8%, transparent);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary, #666);
-}
-
-.qc-confirm-btn {
-  padding: calc(3 * var(--dp)) var(--space-5);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-xs);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-}
-
-.qc-confirm-btn.delete {
-  background: #e53e3e;
-  color: #fff;
-  border-color: #e53e3e;
-}
-
-.qc-confirm-btn.cancel {
-  color: var(--text-muted, #999);
-}
-
-.bs-header-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.create-btn {
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--accent-color, #0066cc);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-.create-btn.danger {
-  color: #e53e3e;
-}
-
-@media (hover: hover) {
-  .create-btn:hover {
-    background: rgba(0, 102, 204, 0.1);
-  }
-
-  .create-btn.danger:hover {
-    background: color-mix(in srgb, #e53e3e 12%, transparent);
-  }
-}
-
-.qc-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-8);
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-md);
-}
-
-.qc-empty-hint {
-  font-size: var(--font-size-sm);
-  text-align: center;
+.qc-empty-icon {
+  width: calc(40 * var(--dp));
+  height: calc(40 * var(--dp));
   opacity: var(--opacity-muted);
 }
 
-/* PopupMenu teleports to body — these styles must be unscoped */
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  width: 100%;
-  padding: var(--space-4) var(--space-6);
-  border: none;
-  background: none;
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
-
-@media (hover: hover) {
-  .menu-item:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-  }
-}
 </style>

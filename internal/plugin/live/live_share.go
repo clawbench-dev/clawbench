@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/httpx"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
@@ -97,6 +99,12 @@ type liveShareManageResponse struct {
 	// Relay is the publisher's own LiveKit credential. Only present in sfu
 	// mode; the browser connects to URL directly and never comes back here.
 	Relay *liveshare.RelayInfo `json:"relay,omitempty"`
+	// Transport and Priority echo the meeting parameters chosen at creation.
+	Transport string `json:"transport,omitempty"`
+	Priority  string `json:"priority,omitempty"`
+	// Turn is the publisher's ephemeral TCP relay account. Absent when the
+	// relay is disabled or failed to start; the client then goes straight to UDP.
+	Turn *liveshare.TURNInfo `json:"turn,omitempty"`
 }
 
 // liveShareStatusResponse is the GET payload.
@@ -148,6 +156,10 @@ type liveShareCreateOptions struct {
 	useRelay bool
 	// diarize asks for the after-meeting speaker split.
 	diarize bool
+	// transport is the preferred media path ("tcp" or "udp").
+	transport string
+	// priority is the quality/latency trade-off ("latency" or "quality").
+	priority string
 }
 
 // liveShareCreateBody derives the share title, the capture flags and the
@@ -179,6 +191,10 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// Diarize asks for the after-meeting speaker split. It is stored on the
 		// meeting row at creation; the audio stream never has to carry it.
 		Diarize bool `json:"diarize"`
+		// Transport and Priority are the two meeting parameters. Absent values
+		// take the defaults (TCP first, latency first).
+		Transport string `json:"transport"`
+		Priority  string `json:"priority"`
 	}
 	opts := liveShareCreateOptions{video: true}
 	if r.Body != nil {
@@ -201,9 +217,11 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.allowMemberScreen = body.AllowMemberScreen != nil && *body.AllowMemberScreen
 	opts.useRelay = body.UseRelay != nil && *body.UseRelay
 	opts.diarize = body.Diarize
+	opts.transport = liveshare.NormalizeTransport(body.Transport)
+	opts.priority = liveshare.NormalizePriority(body.Priority)
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
-		opts.title = truncateRunes(opts.title, 80)
+		opts.title = textutil.TruncateRunes(opts.title, 80, "…")
 	} else {
 		// Unnamed. The project's own name used to stand in here, which made
 		// every meeting in a project carry the identical title and told the
@@ -255,6 +273,9 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		model.WriteError(w, model.Internal(err))
 		return
 	}
+	// The TCP relay is a meeting-time listener: bind it now (if not already up
+	// for another meeting) and release it when the last room goes away.
+	ensureLiveTransport()
 	// Everything below is a STARTING state, not a command: a room that already
 	// has a publisher (or an audience) is a meeting in progress, and the same
 	// POST that the publisher uses to start one is also what a retry, a second
@@ -282,6 +303,8 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 			mode = liveshare.ModeSFU
 		}
 		room.SetMode(mode, relayCfg, liveshare.DefaultMaxViewers)
+		room.SetTransport(opts.transport)
+		room.SetPriority(opts.priority)
 		room.SetNotesEnabled(opts.notes)
 		room.SetVideoEnabled(opts.video)
 		room.SetCameraEnabled(opts.camera)
@@ -309,6 +332,9 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		// as off while the room has them on.
 		TalkEnabled:   room.TalkEnabled(),
 		ScreenEnabled: room.ScreenEnabled(),
+		Transport:     room.Transport(),
+		Priority:      room.Priority(),
+		Turn:          turnInfoForRoom(room),
 	}
 	if room.UseRelay() {
 		cfg := room.LiveKit()
@@ -412,6 +438,7 @@ func serveLiveShareEnd(w http.ResponseWriter, r *http.Request, projectPath strin
 	// the share" rather than a bare socket close.
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	LiveRegistry.Delete(token)
+	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 	if projectID, err := store.ProjectIDForPath(projectPath); err == nil {
 		finalizeLiveNotes(token, projectID, projectPath)
@@ -631,6 +658,7 @@ func endPublisherSession(room *liveshare.Room, token string, projectID int64, pr
 	// known. Best effort: losing the archive must not keep the meeting open.
 	finalizeLiveNotes(token, projectID, projectPath)
 	LiveRegistry.Delete(token)
+	stopLiveTransportIfIdle()
 	dropLiveNoteRecordingSessions(token)
 }
 
@@ -980,6 +1008,9 @@ func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (livesh
 		// Publisher capability, not a room switch: whether the host can accept
 		// a remote-control request at all (injector + whole-screen picture).
 		ControlEnabled: room.ControlEnabled(),
+		Transport:      room.Transport(),
+		Priority:       room.Priority(),
+		Turn:           turnInfoForRoom(room),
 		// The roster rides the `joined` frame: the new viewer needs its own id
 		// before it can mark "you" in the list, and a second frame would only
 		// be a race to see which arrives first.
@@ -1027,11 +1058,7 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		// Informational: the join already happened when the socket attached.
 
 	case liveshare.CtrlOffer:
-		room.SendToPublisher(liveshare.PublisherMessage{
-			Type:     liveshare.MsgOffer,
-			ViewerID: viewer.ID,
-			SDP:      ctl.SDP,
-		})
+		applyViewerOffer(room, viewer, ctl)
 
 	case liveshare.CtrlICE:
 		room.SendToPublisher(liveshare.PublisherMessage{
@@ -1041,26 +1068,7 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		})
 
 	case liveshare.CtrlTalkStart:
-		if err := room.SetTalking(viewer.ID, true); err != nil {
-			// Rejected loudly: a client that turns its mic on with the room
-			// switch off has a bug, and silence would turn it into "the toggle
-			// does nothing". The two reasons are kept apart on the wire: a
-			// per-viewer mute must not take the microphone switch away, since
-			// the viewer may speak again the moment the host unmutes.
-			if errors.Is(err, liveshare.ErrTalkMuted) {
-				room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
-					Type:   liveshare.MsgTalkRevoked,
-					Reason: liveshare.ReasonHostMuted,
-				})
-				return
-			}
-			room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
-				Type:   liveshare.MsgTalkDisabled,
-				Reason: liveshare.ReasonDisabled,
-			})
-			return
-		}
-		notifyTalkState(room, viewer.ID, true)
+		applyViewerTalkStart(room, viewer)
 
 	case liveshare.CtrlTalkEnd:
 		if err := room.SetTalking(viewer.ID, false); err != nil {
@@ -1069,21 +1077,7 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		notifyTalkState(room, viewer.ID, false)
 
 	case liveshare.CtrlScreenStart:
-		if err := room.ClaimScreen(viewer.ID); err != nil {
-			reason := liveshare.ReasonDisabled
-			if errors.Is(err, liveshare.ErrScreenBusy) {
-				reason = liveshare.ReasonBusy
-			}
-			// Denied loudly: the viewer is already capturing locally, so it has
-			// to know to stop and release the camera/microphone indicator.
-			room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
-				Type:   liveshare.MsgScreenDenied,
-				Reason: reason,
-			})
-			return
-		}
-		notifyMeeting(room, service.MeetingEventScreenShare, viewer)
-		broadcastScreenState(room)
+		applyViewerScreenStart(room, viewer)
 
 	case liveshare.CtrlScreenStop:
 		if room.ReleaseScreen(viewer.ID) {
@@ -1096,7 +1090,88 @@ func handleViewerControl(room *liveshare.Room, viewer *liveshare.Viewer, ctl liv
 		// not on the meeting page. No room state changes, so a duplicate or a
 		// request while control is disabled is harmless.
 		notifyMeeting(room, service.MeetingEventControlRequest, viewer)
+
+	case liveshare.CtrlTransport:
+		applyViewerTransport(room, viewer, ctl)
 	}
+}
+
+// applyViewerOffer relays an offer to the publisher, normalizing the transport
+// attempt. An unknown attempt is dropped rather than forwarded: the publisher
+// would otherwise try to connect over a transport nobody offered, and a restart
+// with no attempt named is not a restart.
+func applyViewerOffer(room *liveshare.Room, viewer *liveshare.Viewer, ctl liveshare.ViewerControl) {
+	attempt := strings.ToLower(strings.TrimSpace(ctl.Attempt))
+	if attempt != liveshare.TransportTCP && attempt != liveshare.TransportUDP {
+		attempt = ""
+	}
+	room.SendToPublisher(liveshare.PublisherMessage{
+		Type:     liveshare.MsgOffer,
+		ViewerID: viewer.ID,
+		SDP:      ctl.SDP,
+		Attempt:  attempt,
+		Restart:  ctl.Restart && attempt != "",
+	})
+}
+
+// applyViewerTalkStart turns the viewer's mic on, refusing loudly when the room
+// will not allow it. The two refusals stay apart on the wire: a per-viewer mute
+// must not take the microphone switch away, since the viewer may speak again the
+// moment the host unmutes.
+func applyViewerTalkStart(room *liveshare.Room, viewer *liveshare.Viewer) {
+	if err := room.SetTalking(viewer.ID, true); err != nil {
+		if errors.Is(err, liveshare.ErrTalkMuted) {
+			room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
+				Type:   liveshare.MsgTalkRevoked,
+				Reason: liveshare.ReasonHostMuted,
+			})
+			return
+		}
+		room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
+			Type:   liveshare.MsgTalkDisabled,
+			Reason: liveshare.ReasonDisabled,
+		})
+		return
+	}
+	notifyTalkState(room, viewer.ID, true)
+}
+
+// applyViewerScreenStart grants the viewer the screen share, or tells it to
+// stop capturing. The denial is loud because the viewer is already capturing
+// locally and has to know to release the camera/microphone indicator.
+func applyViewerScreenStart(room *liveshare.Room, viewer *liveshare.Viewer) {
+	if err := room.ClaimScreen(viewer.ID); err != nil {
+		reason := liveshare.ReasonDisabled
+		if errors.Is(err, liveshare.ErrScreenBusy) {
+			reason = liveshare.ReasonBusy
+		}
+		room.SendToViewer(viewer.ID, liveshare.ViewerMessage{
+			Type:   liveshare.MsgScreenDenied,
+			Reason: reason,
+		})
+		return
+	}
+	notifyMeeting(room, service.MeetingEventScreenShare, viewer)
+	broadcastScreenState(room)
+}
+
+// applyViewerTransport records which transport the viewer is on and tells the
+// publisher. Only the TCP attempt goes through the relay; a UDP claim of
+// "relayed" would make the status chip say something that cannot happen.
+func applyViewerTransport(room *liveshare.Room, viewer *liveshare.Viewer, ctl liveshare.ViewerControl) {
+	mode := strings.ToLower(strings.TrimSpace(ctl.Transport))
+	if mode != liveshare.TransportTCP && mode != liveshare.TransportUDP {
+		return
+	}
+	relayed := mode == liveshare.TransportTCP
+	viewer.SetTransport(mode, relayed, ctl.Fallback)
+	room.SendToPublisher(liveshare.PublisherMessage{
+		Type:      liveshare.MsgViewerTransport,
+		ViewerID:  viewer.ID,
+		Transport: mode,
+		Relayed:   relayed,
+		Fallback:  ctl.Fallback,
+	})
 }
 
 // meetingNotifyKey identifies one occurrence of "who did what in which meeting".
@@ -1406,16 +1481,6 @@ func liveTokenFromSignalPath(urlPath string) string {
 	return token
 }
 
-// truncateRunes shortens s to at most n runes, appending an ellipsis when cut.
-// Rune-based so a multi-byte title is never split mid-character.
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
 // liveShareRoomCountForTest exposes the registry size to tests without
 // exporting the registry itself.
 func liveShareRoomCountForTest() int {
@@ -1576,7 +1641,8 @@ func StartLiveShareReaper() func() {
 			case <-stop:
 				return
 			case now := <-t.C:
-				for _, room := range LiveRegistry.Reap(now) {
+				reaped := LiveRegistry.Reap(now)
+				for _, room := range reaped {
 					// Tell any stragglers before the room disappears, so they see
 					// "share ended" rather than a bare socket close.
 					room.BroadcastToViewers(liveshare.ViewerMessage{
@@ -1585,6 +1651,9 @@ func StartLiveShareReaper() func() {
 					}, "")
 					room.SetPublisher(nil)
 					slog.Info("liveshare: reaped idle room", "token", room.Token())
+				}
+				if len(reaped) > 0 {
+					stopLiveTransportIfIdle()
 				}
 				if now.Sub(lastMeetingSweep) >= liveMeetingSweepInterval {
 					lastMeetingSweep = now

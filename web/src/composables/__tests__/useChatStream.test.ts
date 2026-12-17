@@ -3112,6 +3112,66 @@ describe('useChatStream', () => {
     })
   })
 
+  // ── 输出过程中朗读：文本增量透传 ──
+  //
+  // 「输出过程中朗读」不做摘要，只能靠流上的文本增量边输出边读。增量只在
+  // useChatStream 这里能拿到（messages 数组里是拼好的整段），所以它必须把每个
+  // 增量交给宿主；重放的增量不交（断线期间的内容，回来再念一遍是过期播报）。
+  describe('stream content deltas for during-output read-aloud', () => {
+    it('hands every live content delta to onStreamContent', () => {
+      const onStreamContent = vi.fn()
+      const options = createOptions({ onStreamContent })
+      useChatStream(options)
+
+      simulateWsEvent('stream_start', { message_id: 7001 })
+      simulateWsEvent('content', { content: '第一句。' }, 'test-session-1', 7001)
+      simulateWsEvent('content', { content: '第二句。' }, 'test-session-1', 7001)
+
+      expect(onStreamContent).toHaveBeenCalledTimes(2)
+      expect(onStreamContent).toHaveBeenNthCalledWith(1, '第一句。', 7001)
+      expect(onStreamContent).toHaveBeenNthCalledWith(2, '第二句。', 7001)
+    })
+
+    it('does NOT hand replayed deltas to onStreamContent', () => {
+      const onStreamContent = vi.fn()
+      const options = createOptions({ onStreamContent })
+      useChatStream(options)
+
+      mockIsReplayingEvents.value = true
+      simulateWsEvent('stream_start', { message_id: 7002 })
+      simulateWsEvent('content', { content: '断线期间的正文' }, 'test-session-1', 7002)
+
+      expect(onStreamContent).not.toHaveBeenCalled()
+    })
+
+    it('skips sub-agent narration (parent_tool_call_id set)', () => {
+      // 子智能体的旁白不是主回复：读出来会把主线的句子切碎。
+      const onStreamContent = vi.fn()
+      const options = createOptions({ onStreamContent })
+      useChatStream(options)
+
+      simulateWsEvent('stream_start', { message_id: 7003 })
+      simulateWsEvent('content', { content: '主线正文。' }, 'test-session-1', 7003)
+      simulateWsEvent('content', { content: '子智能体旁白', parent_tool_call_id: 'call_agent' }, 'test-session-1', 7003)
+
+      expect(onStreamContent).toHaveBeenCalledTimes(1)
+      expect(onStreamContent).toHaveBeenCalledWith('主线正文。', 7003)
+    })
+
+    it('tells the host when the reply was reset (retry)', () => {
+      // 重试会重发整段内容：流式朗读必须丢掉已攒的半段，否则两次尝试会接起来念。
+      const onStreamContentReset = vi.fn()
+      const options = createOptions({ onStreamContentReset })
+      useChatStream(options)
+
+      simulateWsEvent('stream_start', { message_id: 7004 })
+      simulateWsEvent('content', { content: '第一次尝试' }, 'test-session-1', 7004)
+      simulateWsEvent('content_reset', {}, 'test-session-1', 7004)
+
+      expect(onStreamContentReset).toHaveBeenCalledWith(7004)
+    })
+  })
+
   // ── Stream stall watchdog ──
   // A subscription can be silently lost server-side while the run continues, so
   // the UI sits on a spinner until a manual refresh reads the DB. The watchdog

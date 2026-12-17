@@ -148,7 +148,11 @@ func TestListProviders_ReturnsIndependentSlice(t *testing.T) {
 
 	first := ListProviders()
 	first[0] = nil
-	_ = append(first, &Provider{ID: 99, Name: "ghost"})
+	// Appending to the returned slice must not reach the snapshot either.
+	first = append(first, &Provider{ID: 99, Name: "ghost"})
+	if len(first) != 2 {
+		t.Fatalf("appending to the returned slice must grow it, got %d rows", len(first))
+	}
 
 	second := ListProviders()
 	if len(second) != 1 || second[0] == nil || second[0].ID != 1 {

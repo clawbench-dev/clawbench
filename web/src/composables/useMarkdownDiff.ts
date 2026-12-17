@@ -587,10 +587,14 @@ export function charDiffToLines(charDiff: CharDiff): DiffLine[] {
 }
 
 /**
- * Convert old/new text content directly to DiffLine[] using line-level diff.
- * Used when we have raw old/new content (e.g., code diff) rather than CharDiff.
+ * Line-level diff of two whole documents.
+ *
+ * Split out from `contentToDiffLines` because the (expensive — Myers, O(ND)) full
+ * document diff must be computed ONCE per file and then sliced per marker. See
+ * `computeCodeDiffMarkers`: it used to re-diff both whole files for every single
+ * changed block, which measured ~36 ms × hundreds of blocks on a 905-line file.
  */
-export function contentToDiffLines(oldContent: string, newContent: string): DiffLine[] {
+export function diffContentLines(oldContent: string, newContent: string): DiffLine[] {
     const oldLines = oldContent ? oldContent.split('\n') : []
     const newLines = newContent ? newContent.split('\n') : []
 
@@ -622,20 +626,36 @@ export function contentToDiffLines(oldContent: string, newContent: string): Diff
 }
 
 /**
+ * Convert old/new text content directly to DiffLine[] using line-level diff.
+ * Used when we have raw old/new content (e.g., code diff) rather than CharDiff.
+ */
+export function contentToDiffLines(oldContent: string, newContent: string): DiffLine[] {
+    return diffContentLines(oldContent, newContent)
+}
+
+/** Marks a range of `allLines` that must be kept; `from`/`to` are inclusive. */
+type KeepRange = readonly [number, number]
+
+/**
  * Like contentToDiffLines, but only returns a window around the specified
  * center lines with N lines of context. Collapses long context gaps into
  * a single ellipsis marker.
  *
  * @param centerNewLines  1-based new-file line numbers to center on
  * @param contextLines    number of unchanged context lines on each side (default 3)
+ * @param precomputed     the full-document diff, when the caller already has it.
+ *                        Passing it makes this O(lines in the window) instead of
+ *                        O(full Myers diff) — the reason `computeCodeDiffMarkers`
+ *                        can afford one marker per changed line.
  */
 export function contentToDiffLinesWithCtx(
     oldContent: string,
     newContent: string,
     centerNewLines: number[],
     contextLines: number = 3,
+    precomputed?: DiffLine[],
 ): DiffLine[] {
-    const allLines = contentToDiffLines(oldContent, newContent)
+    const allLines = precomputed ?? diffContentLines(oldContent, newContent)
     if (allLines.length === 0) return []
     if (centerNewLines.length === 0) return allLines
 
@@ -655,37 +675,38 @@ export function contentToDiffLinesWithCtx(
         return false
     })
 
-    // Find ranges to keep: center indices ± contextLines
-    const keep = new Set<number>()
+    // Find ranges to keep: center indices ± contextLines, merged
+    const ranges: KeepRange[] = []
     for (let i = 0; i < allLines.length; i++) {
-        if (isCenter[i]) {
-            const lo = Math.max(0, i - contextLines)
-            const hi = Math.min(allLines.length - 1, i + contextLines)
-            for (let j = lo; j <= hi; j++) keep.add(j)
+        if (!isCenter[i]) continue
+        const lo = Math.max(0, i - contextLines)
+        const hi = Math.min(allLines.length - 1, i + contextLines)
+        const last = ranges[ranges.length - 1]
+        if (last && lo <= last[1] + 1) {
+            ranges[ranges.length - 1] = [last[0], Math.max(last[1], hi)]
+        } else {
+            ranges.push([lo, hi])
         }
     }
 
     // Build result with ellipsis for gaps
     const result: DiffLine[] = []
-    const sortedKeep = [...keep].sort((a, b) => a - b)
 
     // Leading ellipsis if we're not starting from the beginning
-    if (sortedKeep.length > 0 && sortedKeep[0] > 0) {
+    if (ranges.length > 0 && ranges[0][0] > 0) {
         result.push({ type: 'ctx', content: '⋯', oldLine: null, newLine: null, isEllipsis: true })
     }
 
-    let lastKept = -1
-    for (const i of sortedKeep) {
-        if (lastKept >= 0 && i > lastKept + 1) {
+    ranges.forEach(([lo, hi], rangeIdx) => {
+        if (rangeIdx > 0) {
             // Insert ellipsis separator
             result.push({ type: 'ctx', content: '⋯', oldLine: null, newLine: null, isEllipsis: true })
         }
-        result.push(allLines[i])
-        lastKept = i
-    }
+        for (let i = lo; i <= hi; i++) result.push(allLines[i])
+    })
 
     // Trailing ellipsis if we're not ending at the last line
-    if (sortedKeep.length > 0 && sortedKeep[sortedKeep.length - 1] < allLines.length - 1) {
+    if (ranges.length > 0 && ranges[ranges.length - 1][1] < allLines.length - 1) {
         result.push({ type: 'ctx', content: '⋯', oldLine: null, newLine: null, isEllipsis: true })
     }
 
@@ -712,6 +733,13 @@ export function computeCodeDiffMarkers(
     const newLines = newContent.split('\n')
     const markers: DiffMarker[] = []
 
+    // The whole-file line diff — computed ONCE and reused by every marker.
+    // Recomputing it inside each marker's makeCodeMarker() call was the 7-second
+    // freeze: a rewritten 905-line file has hundreds of change blocks, and each
+    // one ran a full Myers diff of both whole files (~36 ms each) just to slice
+    // out ~10 lines around itself.
+    const allLines = diffContentLines(oldContent, newContent)
+
     // ── Modified lines ──
     // Use modifiedPairs (explicit old↔new pairing) instead of trying to
     // reconstruct the pairing from deletedChars/addedChars keys, which
@@ -726,7 +754,7 @@ export function computeCodeDiffMarkers(
         const oldLineNums = group.map(([ol]) => ol)
         const oldText = oldLineNums.map(ol => oldLines[ol - 1] || '').join('\n')
         const newText = newLineNums.map(nl => newLines[nl - 1] || '').join('\n')
-        markers.push(makeCodeMarker('modified', newLineNums, computeCharDiff(oldText, newText), oldContent, newContent))
+        markers.push(makeCodeMarker('modified', newLineNums, computeCharDiff(oldText, newText), oldContent, newContent, allLines))
     }
 
     // ── Pure added lines ──
@@ -740,13 +768,13 @@ export function computeCodeDiffMarkers(
             newText,
             changes: [{ value: newText, removed: false, added: true, count: 1 }],
         }
-        markers.push(makeCodeMarker('added', group, charDiff, oldContent, newContent))
+        markers.push(makeCodeMarker('added', group, charDiff, oldContent, newContent, allLines))
     }
 
     // ── Deleted lines ──
     // Anchored to the nearest surviving new-content line above the deletion.
     if (lineDiff.deletedInOld.length > 0) {
-        const anchors = buildDeletedAnchors(lineDiff.deletedInOld, oldContent, newContent)
+        const anchors = buildDeletedAnchors(lineDiff.deletedInOld, oldContent, newContent, allLines)
         // Group by anchor line
         const anchorGroups = new Map<number, number[]>()
         for (const { oldLine, anchorLine } of anchors) {
@@ -760,7 +788,7 @@ export function computeCodeDiffMarkers(
                 newText: '',
                 changes: [{ value: oldText, removed: true, added: false, count: 1 }],
             }
-            markers.push(makeCodeMarker('deleted', [anchorLine], charDiff, oldContent, newContent))
+            markers.push(makeCodeMarker('deleted', [anchorLine], charDiff, oldContent, newContent, allLines))
         }
     }
 
@@ -773,6 +801,7 @@ function makeCodeMarker(
     charDiff: CharDiff | null,
     oldContent: string,
     newContent: string,
+    precomputed?: DiffLine[],
 ): DiffMarker {
     const startLine = newLines[0]
     const endLine = newLines[newLines.length - 1]
@@ -781,7 +810,7 @@ function makeCodeMarker(
         type,
         lineNumbers: newLines,
         charDiff,
-        diffLines: contentToDiffLinesWithCtx(oldContent, newContent, newLines),
+        diffLines: contentToDiffLinesWithCtx(oldContent, newContent, newLines, 3, precomputed),
         ariaLabel: newLines.length === 1
             ? `${type} line ${startLine}`
             : `${type} lines ${startLine}-${endLine}`,
@@ -791,14 +820,19 @@ function makeCodeMarker(
 /**
  * For each pure-deleted old line, find the nearest surviving new line above it.
  * Walks diffArrays(old, new) to track old→new line correspondence.
+ *
+ * `precomputed` is the same whole-file diff the caller already built; walking it
+ * instead of re-diffing the two files costs O(changes) instead of another full
+ * Myers pass.
  */
 function buildDeletedAnchors(
     deletedInOld: number[],
     oldContent: string,
     newContent: string,
+    precomputed?: DiffLine[],
 ): Array<{ oldLine: number; anchorLine: number }> {
     const deletedSet = new Set(deletedInOld)
-    const changes = diffArrays(oldContent.split('\n'), newContent.split('\n'))
+    const allLines = precomputed ?? diffContentLines(oldContent, newContent)
 
     let oldLine = 1
     let newLine = 1
@@ -806,22 +840,41 @@ function buildDeletedAnchors(
 
     const result: Array<{ oldLine: number; anchorLine: number }> = []
 
-    for (const change of changes) {
-        if (!change.added && !change.removed) {
-            // Common lines
-            oldLine += change.count
-            lastNewLine = newLine + change.count - 1
-            newLine += change.count
-        } else if (change.removed) {
-            for (let i = 0; i < change.count; i++) {
-                if (deletedSet.has(oldLine + i)) {
-                    result.push({ oldLine: oldLine + i, anchorLine: lastNewLine > 0 ? lastNewLine : 1 })
+    // Rebuild the same walk from the flattened DiffLine[]: a run of 'del' lines
+    // advances oldLine only, a run of 'add' lines advances newLine only, and a
+    // 'ctx' line advances both. That is exactly the diffArrays walk below, so the
+    // anchors are unchanged.
+    for (let i = 0; i < allLines.length; ) {
+        const dl = allLines[i]
+        if (dl.type === 'ctx') {
+            let count = 0
+            while (i < allLines.length && allLines[i].type === 'ctx' && !allLines[i].isEllipsis) {
+                count++
+                i++
+            }
+            oldLine += count
+            lastNewLine = newLine + count - 1
+            newLine += count
+        } else if (dl.type === 'del') {
+            let count = 0
+            while (i < allLines.length && allLines[i].type === 'del') {
+                count++
+                i++
+            }
+            for (let k = 0; k < count; k++) {
+                if (deletedSet.has(oldLine + k)) {
+                    result.push({ oldLine: oldLine + k, anchorLine: lastNewLine > 0 ? lastNewLine : 1 })
                 }
             }
-            oldLine += change.count
-        } else if (change.added) {
-            lastNewLine = newLine + change.count - 1
-            newLine += change.count
+            oldLine += count
+        } else {
+            let count = 0
+            while (i < allLines.length && allLines[i].type === 'add') {
+                count++
+                i++
+            }
+            lastNewLine = newLine + count - 1
+            newLine += count
         }
     }
 

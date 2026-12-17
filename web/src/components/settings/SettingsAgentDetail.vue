@@ -393,7 +393,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { getBackendDisplayName } from '@/utils/backendNames'
-import { modeDisplayName } from '@/utils/modeDisplay'
+import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecord, type AcpState } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -853,7 +853,9 @@ const items = computed<AgentItem[]>(() => {
       // model that cannot reason rejects the parameter instead of ignoring it.
       description: a.builtinBackend ? t('settings.items.agentPreferredThinkingEffortDesc') : undefined,
       type: 'select',
-      options: a.thinkingEffortLevels.map((l: string) => ({ label: l, value: l })),
+      // 档位名而不是 agent 自己的英文名（xhigh / Extra high），与抽屉、
+      // 底部信息条用同一份规则；认不出档位的照旧显示原名。
+      options: a.thinkingEffortLevels.map((l: string) => ({ label: effortDisplayName({ id: l }), value: l })),
       patchField: 'preferred_thinking_effort',
     })
   }
@@ -871,7 +873,7 @@ const items = computed<AgentItem[]>(() => {
       type: 'select',
       // 档位名而不是 agent 自己的英文名（Accept Edits / Bypass permissions），
       // 与抽屉、输入栏小标签用同一份规则；认不出档位的照旧显示原名。
-      options: availableModes.map((m: { name?: string; id: string; tier?: number }) => ({ label: modeDisplayName(m), value: m.id })),
+      options: availableModes.map((m: { name?: string; id: string; level?: string }) => ({ label: modeDisplayName(m), value: m.id })),
       patchField: 'preferred_mode',
     })
   }

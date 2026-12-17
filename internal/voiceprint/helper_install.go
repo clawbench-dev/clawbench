@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/version"
 )
@@ -92,7 +93,9 @@ func helperRunning() string {
 	}
 	helperVerCache.mu.Unlock()
 
-	out, err := exec.CommandContext(context.Background(), path, "--version").Output()
+	cmd := exec.CommandContext(context.Background(), path, "--version")
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	version := ""
 	if err == nil {
 		version = strings.TrimSpace(string(out))

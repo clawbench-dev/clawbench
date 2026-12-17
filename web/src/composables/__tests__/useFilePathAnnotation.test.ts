@@ -1757,8 +1757,31 @@ describe('annotateFilePaths', () => {
 // --- clearVerifiedCache ---
 
 describe('clearVerifiedCache', () => {
-  it('does not throw when called', () => {
-    expect(() => clearVerifiedCache()).not.toThrow()
+  it('drops verified entries so a later pass asks the server again', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ results: { 'src/a.go': 'file' } }),
+    })
+    vi.stubGlobal('fetch', mockFetch)
+    if (typeof (globalThis as any).CSS === 'undefined') (globalThis as any).CSS = {}
+    if (typeof (globalThis as any).CSS.escape === 'undefined') {
+      ;(globalThis as any).CSS.escape = (s: string) => s.replace(/[!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~]/g, '\\$&')
+    }
+
+    const container = document.createElement('div')
+    container.innerHTML = '<span class="chat-file-path" data-file-path="src/a.go">src/a.go</span>'
+
+    await verifyFilePaths(['src/a.go'], container)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+
+    // Still cached: no second request.
+    await verifyFilePaths(['src/a.go'], container)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+
+    clearVerifiedCache()
+    await verifyFilePaths(['src/a.go'], container)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    vi.unstubAllGlobals()
   })
 })
 

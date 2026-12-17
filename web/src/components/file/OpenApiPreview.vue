@@ -111,8 +111,8 @@ async function attachBridgeToIframe() {
     // this callback, and it silently dropped `anchor` — so the bar fell back to
     // its pinned top position (the reported "menu pops up at the top") — and
     // `suppressBar`, so Android got both the system menu and the in-page bar.
-    show: makeIframeQuoteShowHandler(quoteQuestion.showBar),
-    hide: () => quoteQuestion.hideBar(),
+    show: makeIframeQuoteShowHandler(quoteQuestion.showBar, 'openapi'),
+    hide: () => quoteQuestion.hideBar('openapi'),
   })
   bridgeWin = win
 }

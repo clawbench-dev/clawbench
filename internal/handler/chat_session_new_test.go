@@ -427,8 +427,8 @@ func TestDestroySession_RunningSessionCancelledBeforeDestroy(t *testing.T) {
 	assert.Equal(t, true, result["ok"])
 	assert.Equal(t, true, result["destroyed"])
 
-	// Session and its messages are physically gone; the emptied project holds
-	// the replacement session the server created.
+	// The session is hidden (soft-deleted) and the emptied project holds the
+	// replacement session the server created.
 	count, err := service.GetSessionCount(env.ProjectDir)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
@@ -805,7 +805,7 @@ func TestServeSessionsOverview_EmptyResult(t *testing.T) {
 
 // ── DestroySession: DB removal + agent connection teardown ──
 
-func TestDestroySession_ClosesACPConnAndHardDeletes(t *testing.T) {
+func TestDestroySession_ClosesACPConnAndSoftDeletes(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -822,6 +822,8 @@ func TestDestroySession_ClosesACPConnAndHardDeletes(t *testing.T) {
 	}
 
 	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "destroy-me", "acp-test-agent", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "user", "hello", nil, false, "NewSession")
 	require.NoError(t, err)
 
 	mgr := ai.GetACPConnManager()
@@ -844,13 +846,17 @@ func TestDestroySession_ClosesACPConnAndHardDeletes(t *testing.T) {
 	// global config is the zero value, so this is the close path.
 	assert.Eventually(t, func() bool { return mgr.GetConn(sessionID) == nil }, 2*time.Second, 10*time.Millisecond, "ACP connection should be closed by DestroySession")
 
-	// DB records are gone (chat_sessions hard-deleted, no orphans in history).
-	var nSessions, nHistory int
+	// Delete is a soft delete: the row stays (archived=1, deleted_at set) until
+	// the cleanup worker's retention expires, so history is still there now.
+	var nSessions, nHistory, archived, deleted int
 	db := store.UnsafeDBForTest()
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", sessionID).Scan(&nSessions))
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", sessionID).Scan(&nHistory))
-	assert.Equal(t, 0, nSessions, "chat_sessions row should be hard-deleted")
-	assert.Equal(t, 0, nHistory, "chat_history rows should be removed")
+	require.NoError(t, db.QueryRow("SELECT archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?", sessionID).Scan(&archived, &deleted))
+	assert.Equal(t, 1, nSessions, "chat_sessions row must remain until retention expires")
+	assert.Equal(t, 1, nHistory, "chat_history rows must remain until retention expires")
+	assert.Equal(t, 1, archived, "deleted session must be hidden from lists (archived=1)")
+	assert.Equal(t, 1, deleted, "deleted_at must record the deletion time")
 }
 
 func TestDestroySession_NoSessionID(t *testing.T) {

@@ -36,16 +36,11 @@ function keysOf(locale: Dict): Set<string> {
 }
 
 describe('settings locale coverage', () => {
-  it('has every zh settings key in en', () => {
+  it('has the same settings key set in en and zh', () => {
     const enKeys = keysOf(en as unknown as Dict)
-    const missing = [...keysOf(zh as unknown as Dict)].filter((k) => !enKeys.has(k)).sort()
-    expect(missing, `en.ts is missing these settings keys:\n${missing.join('\n')}`).toEqual([])
-  })
-
-  it('has every en settings key in zh', () => {
     const zhKeys = keysOf(zh as unknown as Dict)
-    const missing = [...keysOf(en as unknown as Dict)].filter((k) => !zhKeys.has(k)).sort()
-    expect(missing, `zh.ts is missing these settings keys:\n${missing.join('\n')}`).toEqual([])
+    expect([...zhKeys].filter((k) => !enKeys.has(k)).sort(), 'en.ts missing zh settings keys').toEqual([])
+    expect([...enKeys].filter((k) => !zhKeys.has(k)).sort(), 'zh.ts missing en settings keys').toEqual([])
   })
 
   it('scans a namespace with real depth, so the check cannot pass vacuously', () => {

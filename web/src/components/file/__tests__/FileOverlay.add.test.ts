@@ -30,7 +30,7 @@ function setNarrowViewport() {
 const FileViewerStub = defineComponent({
   name: 'FileViewer',
   props: ['file', 'tocOpen', 'searchOpen', 'markdownViewMode', 'externalLoading'],
-  emits: ['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'navigateBack', 'navigateForward', 'shareExternal'],
+  emits: ['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'navigateBack', 'navigateForward'],
   template: '<div class="file-viewer-stub" />',
 })
 

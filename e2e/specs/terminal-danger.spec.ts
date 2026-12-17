@@ -33,9 +33,12 @@ test.describe('Terminal destructive command confirmation', () => {
     await projectApiFetch('/api/terminal/close', { method: 'POST' }).catch(() => {})
   })
 
-  const dialog = (page: import('@playwright/test').Page) => page.locator('.danger-command')
-  const cancelBtn = (page: import('@playwright/test').Page) => page.locator('[data-action="danger-cancel"]')
-  const runBtn = (page: import('@playwright/test').Page) => page.locator('[data-action="danger-run"]')
+  // The guard is the shared confirm dialog (DialogOverlay): its message is the
+  // exact line about to run, its confirm button is the red "run anyway" pill.
+  const dialog = (page: import('@playwright/test').Page) => page.locator('.dlg-box')
+  const dialogCommand = (page: import('@playwright/test').Page) => page.locator('.dlg-msg')
+  const cancelBtn = (page: import('@playwright/test').Page) => page.locator('.dlg-cancel')
+  const runBtn = (page: import('@playwright/test').Page) => page.locator('.dlg-ok')
 
   const rows = (page: import('@playwright/test').Page) =>
     page.evaluate(() => {
@@ -85,7 +88,7 @@ test.describe('Terminal destructive command confirmation', () => {
 
     // The dialog names the exact line that is about to run.
     await expect(dialog(page)).toBeVisible({ timeout: 5000 })
-    await expect(dialog(page)).toHaveText('git push --force')
+    await expect(dialogCommand(page)).toHaveText('git push --force')
 
     await cancelBtn(page).click()
     await expect(dialog(page)).toBeHidden({ timeout: 5000 })

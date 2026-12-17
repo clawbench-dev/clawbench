@@ -16,6 +16,7 @@
 package mcptools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -148,7 +149,7 @@ func (t *tool) Name() string { return t.name }
 
 func (t *tool) Snippet() string {
 	if s := firstLine(t.def.Description); s != "" {
-		return truncateRunes(s, maxSnippetRunes)
+		return truncateTrimmed(s, maxSnippetRunes)
 	}
 	return fmt.Sprintf("%q tool from the %q MCP server", t.def.Name, t.server)
 }
@@ -171,7 +172,7 @@ func (t *tool) description() string {
 	if d == "" {
 		d = fmt.Sprintf("MCP tool %q provided by the %q server.", t.def.Name, t.server)
 	}
-	return truncateRunes(d, maxDescriptionRunes)
+	return truncateTrimmed(d, maxDescriptionRunes)
 }
 
 func (t *tool) Run(env tools.Env, raw json.RawMessage) tools.Result {
@@ -179,6 +180,14 @@ func (t *tool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	// 把「哪一次对话在调这个工具」塞进参数里带给 MCP 服务端。
+	//
+	// 这是唯一能把调用方身份传给外部进程的路：MCP 协议只传工具名和参数，
+	// 而审计要记到具体哪一次对话。参数名带 clawbench_ 前缀，接收方读出来之后
+	// 自己摘掉再往下传，模型看不到也不需要知道。环境里没有这两项时不注入
+	// （后台回合、测试里直接构造的 Env），接收方必须容忍缺省。
+	raw = withCallerContext(raw, env.SessionID, env.AgentID)
 
 	res, err := t.srv.Call(ctx, t.def.Name, raw)
 	if err != nil {
@@ -218,6 +227,40 @@ func (t *tool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		IsError: res.IsError,
 		Display: t.server + " · " + t.def.Name,
 	}
+}
+
+// 调用方身份注入用的参数名。接收方（MCP 服务端）读完要自己摘掉。
+const (
+	callerSessionKey = "clawbench_session_id"
+	callerAgentKey   = "clawbench_agent_id"
+)
+
+// withCallerContext 把会话与智能体标识塞进工具参数。
+//
+// 两项都为空时原样返回（不解析、不重编码），免得给每一次普通工具调用都多一次
+// 序列化。参数不是合法 JSON 对象时也原样返回——那是模型给错了参数，让服务端
+// 照常报错比在这里吞掉更清楚。
+func withCallerContext(raw json.RawMessage, sessionID, agentID string) json.RawMessage {
+	if sessionID == "" && agentID == "" {
+		return raw
+	}
+	obj := map[string]any{}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+			return raw
+		}
+	}
+	if sessionID != "" {
+		obj[callerSessionKey] = sessionID
+	}
+	if agentID != "" {
+		obj[callerAgentKey] = agentID
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // uniqueName builds a provider-safe name and resolves collisions.
@@ -304,7 +347,9 @@ func firstLine(s string) string {
 	return ""
 }
 
-func truncateRunes(s string, limit int) string {
+// truncateTrimmed cuts s to limit runes and trims whitespace from the cut head,
+// so a snippet does not end on a half-word space before the ellipsis.
+func truncateTrimmed(s string, limit int) string {
 	runes := []rune(s)
 	if len(runes) <= limit {
 		return s

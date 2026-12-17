@@ -31,6 +31,14 @@ func TestContentDispositionAttachment(t *testing.T) {
 	assert.Contains(t, got, `filename="a_b.txt"`)
 }
 
+func TestContentDispositionInline(t *testing.T) {
+	got := ContentDispositionInline("活动图.png")
+	assert.Contains(t, got, `filename="活动图.png"`)
+	assert.Contains(t, got, "filename*=UTF-8''")
+	assert.Contains(t, got, "%E6%B4%BB", "the CJK name is percent-encoded")
+	assert.NotContains(t, got, "attachment")
+}
+
 func TestBodyETag(t *testing.T) {
 	a := BodyETag([]byte("hello"))
 	b := BodyETag([]byte("hello"))

@@ -1067,4 +1067,50 @@ describe('useVoiceInput', () => {
     await v.start()
     expect(ctor).toHaveBeenCalledWith(undefined)
   })
+
+  it('begin() stops read-aloud once the microphone is open (#778)', async () => {
+    const track = { stop: vi.fn() }
+    const stream = { getTracks: () => [track] }
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+    })
+    vi.stubGlobal('MediaRecorder', class {
+      state = 'inactive'
+      ondataavailable: unknown = null
+      onstop: (() => void) | null = null
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.onstop?.() }
+      static isTypeSupported = vi.fn(() => true)
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: '识别结果' }),
+    }))
+
+    const { serverConfig } = await import('./useSettingsConfig')
+    serverConfig.value = { stt: { provider: 'vllm' } }
+
+    // Spy on the real closure function by wrapping the module export before
+    // useVoiceInput binds to it.
+    vi.doMock('./useAutoSpeech', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./useAutoSpeech')>()
+      return {
+        ...actual,
+        useAutoSpeech: () => {
+          const real = actual.useAutoSpeech()
+          return { ...real, stopAudio: stopSpy }
+        },
+      }
+    })
+    const stopSpy = vi.fn()
+
+    const { useVoiceInput } = await import('./useVoiceInput')
+    const v = useVoiceInput()
+    await v.start()
+    expect(stopSpy, 'begin() must call autoSpeech.stopAudio()').toHaveBeenCalledTimes(1)
+    expect(v.isRecording.value).toBe(true)
+    v.stop()
+    await vi.waitFor(() => expect(v.state.value).toBe('idle'))
+    vi.doUnmock('./useAutoSpeech')
+  })
 })

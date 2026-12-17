@@ -20,7 +20,7 @@
       :html-inspect-active="htmlInspectActive"
       :can-translate="canTranslate"
       :translate-busy="translating"
-      @translate="translateTo"
+      @translate="translateTo()"
       @delete="handleDeleteRequest(file.path)"
       @toggle-view="handleToggleViewRequest"
       @toggle-edit="handleToggleEdit"
@@ -37,7 +37,6 @@
       @overlay-close="handleOverlayCloseRequest"
       @navigate-back="handleNavBack"
       @navigate-forward="handleNavForward"
-      @share-external="emit('shareExternal')"
       @share-link="emit('shareLink')"
       @export-html="handleExportHtml"
       @fit-width="handleFitWidth"
@@ -50,7 +49,7 @@
     <!-- Translation exists: switch between the original document and the
          translated one. The translation is cached server-side by content, so
          the bar never triggers a second model call unless asked to. -->
-    <div v-if="translateLang" class="file-translate-bar">
+    <div v-if="translateLang && !file?.isPdf" class="file-translate-bar">
       <button class="file-translate-chip" :class="{ 'is-active': !showingTranslation }" @click="showingTranslation = false">{{ t('file.translate.original') }}</button>
       <button class="file-translate-chip" :class="{ 'is-active': showingTranslation }" @click="showingTranslation = true">{{ t('file.translate.translation') }}</button>
       <span class="file-translate-lang">{{ translateLangLabel }}</span>
@@ -74,14 +73,37 @@
         <span>{{ file.error }}</span>
       </div>
 
-      <!-- PDF -->
-      <PdfPreview
-        v-else-if="file.isPdf"
-        ref="pdfPreviewRef"
-        :file="file"
-        :search-open="searchOpen"
-        @close-search="emit('closeSearch')"
-      />
+      <!-- PDF:原页 + 右侧译文栏（译文栏只在这份文件有译文时出现）。
+           中间的分隔条复用 SplitDivider（其他分栏页都在用同一个），
+           拖动调宽窄，默认宽窄与旧版 CSS 相同。 -->
+      <div v-else-if="file.isPdf" class="pdf-trans-split" :class="{ 'is-stacked': pdfSplitStacked }">
+        <PdfPreview
+          ref="pdfPreviewRef"
+          :file="file"
+          :search-open="searchOpen"
+          @close-search="emit('closeSearch')"
+        />
+        <template v-if="pdfTransOpen">
+          <SplitDivider
+            class="pdf-trans-divider"
+            :orientation="pdfSplitStacked ? 'vertical' : 'horizontal'"
+            @dragmove="onPdfSplitDrag"
+          />
+          <PdfTranslationPanel
+            :style="pdfTransStyle"
+            :pages="pdfTransPages"
+            :translations="pdfTransMap"
+            :pending="pdfTransPending"
+            :selected-id="pdfTransSelected"
+            :loading="pdfTransLoading"
+            :file-path="file.path"
+            @pick="pickPdfBlock"
+            @close="closePdfTranslation"
+            @need="requestPdfBlock"
+            @need-page="requestPdfPage"
+          />
+        </template>
+      </div>
 
       <!-- Image -->
       <ImagePreview
@@ -121,6 +143,12 @@
         ref="drawioViewerRef"
         :file="file"
         @request-close="handleDrawioRequestClose"
+      />
+
+      <!-- Archive container: list entries and preview text / images inside -->
+      <ArchivePreviewBody
+        v-else-if="isArchive"
+        :path="file.path"
       />
 
       <!-- Too large -->
@@ -367,15 +395,19 @@ import UnsupportedFileBody from './UnsupportedFileBody.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ImagePreview from '@/components/media/ImagePreview.vue'
 import PdfPreview from '@/components/media/PdfPreview.vue'
+import PdfTranslationPanel from '@/components/media/PdfTranslationPanel.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
 import AudioPreview from '@/components/media/AudioPreview.vue'
 import VideoPreview from '@/components/media/VideoPreview.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent.ts'
+import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 const OfficePreview = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('@/components/media/OfficePreview.vue') }))
 const ExcalidrawViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./ExcalidrawViewer.vue') }))
 const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./DrawioViewer.vue') }))
 import DrawioExportDialog from './DrawioExportDialog.vue'
 import MarkdownPreview from './MarkdownPreview.vue'
 import TablePreviewBody from './TablePreviewBody.vue'
+import ArchivePreviewBody from './ArchivePreviewBody.vue'
 import PreviewSearchBar from './PreviewSearchBar.vue'
 const CodeMirrorViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./CodeMirrorViewer.vue') }))
 const MilkdownEditor = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./MilkdownEditor.vue') }))
@@ -384,12 +416,12 @@ import DiffDrawer from './DiffDrawer.vue'
 import { useDiffDrawer } from '@/composables/useDiffDrawer.ts'
 import { diffDrawer } from '@/composables/useMarkdownDiff.ts'
 import { useFileScrollRestore } from '@/composables/useFileScrollRestore'
-import { refreshTick } from '@/composables/useFileRefresh.ts'
+import { refreshTick, readTickAnnouncement } from '@/composables/useFileRefresh.ts'
 import FileHeader from './FileHeader.vue'
 import TocDock from './TocDock.vue'
 import { getFileType } from '@/utils/fileType.ts'
 import { parseTable } from '@/utils/csvTable'
-import { apiPost } from '@/utils/api'
+import { apiPost, apiPostForm } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 import { highlightCode, languageVersion } from '@/utils/highlight'
@@ -402,10 +434,13 @@ import { exportMarkdownToHtml, imageIssueReasonKey } from '@/utils/exportMarkdow
 import { DRAWIO_EXPORT_FORMATS, downloadExport, exportedFileName, saveExportToProject } from '@/utils/drawioExport.ts'
 import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
 import { buildHtmlPreviewSrc, buildTranslatedHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
+import { stripModelPreamble } from '@/utils/translationCleanup.ts'
+import { guessTextLang } from '@/utils/textLanguage'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
 import { useToast } from '@/composables/useToast.ts'
+import { useFeatureFlags } from '@/composables/useFeatureFlags'
 import { useCodeEditorSave } from '@/composables/useCodeEditorSave.ts'
 import { wysiwygBlockReason } from '@/utils/markdownWysiwyg.ts'
 import { getNative } from '@/utils/clawbenchNative'
@@ -435,7 +470,7 @@ const props = defineProps({
      *  off — the same gate OpenApiPreview uses. */
     chatQuote: { type: Boolean, default: false },
 })
-const emit = defineEmits(['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'closeSearch', 'searchChange', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareExternal', 'shareLink', 'jump', 'jumpPage', 'setAsBackground', 'captureScroll', 'quoteInChat', 'openSearch'])
+const emit = defineEmits(['delete', 'showDetails', 'openGitHistory', 'toggleToc', 'closeToc', 'toggleSearch', 'closeSearch', 'searchChange', 'toggleView', 'refresh', 'openFile', 'overlayClose', 'closeUntitled', 'navigateBack', 'navigateForward', 'shareLink', 'jump', 'jumpPage', 'setAsBackground', 'captureScroll', 'quoteInChat', 'openSearch'])
 
 const fileNav = useFileNavStack()
 const fileType = computed(() => props.file ? getFileType(props.file.name) : null)
@@ -443,6 +478,7 @@ const rawFileLanguage = computed(() => getFileType(props.file?.name)?.lang || 'p
 const isMarkdown = computed(() => fileType.value?.isMarkdown || false)
 const isHtml = computed(() => fileType.value?.isHtml || false)
 const isOpenapi = computed(() => props.file?.subtype === 'openapi')
+const isArchive = computed(() => Boolean(props.file?.isArchive || fileType.value?.isArchive))
 // Delimited text (CSV/TSV) renders as a data table in the rendered view and
 // falls back to the plain-text editor for source view / editing.
 const isTableFile = computed(() => fileType.value?.isTable || false)
@@ -457,7 +493,7 @@ const isTableRenderedView = computed(
 // CodeMirror too. Media/binary/oversized/errored files never render CodeMirror.
 const isCodeMirrorView = computed(() => {
     if (!props.file || props.file.isExcalidraw || props.file.isDrawio) return false
-    if (props.file.isImage || props.file.isAudio || props.file.isVideo || props.file.isPdf || props.file.isOffice) return false
+    if (props.file.isImage || props.file.isAudio || props.file.isVideo || props.file.isPdf || props.file.isOffice || props.file.isArchive) return false
     if (props.file.isBinary || props.file.tooLarge || props.file.error) return false
     if (isMarkdown.value) return (editing.value && markdownEditMode.value === 'source') || (!editing.value && props.markdownViewMode !== 'rendered')
     if (isHtml.value || isOpenapi.value) return editing.value || props.markdownViewMode !== 'rendered'
@@ -543,11 +579,395 @@ const canTranslate = computed(() => {
     const f = props.file
     if (!f || editing.value || f.untitled || f.isBinary || f.tooLarge || f.error) return false
     if (isOpenapi.value) return false
+    // A PDF has no text `content` — the preview renders the raw file. Its
+    // translation is the reading rail beside the page, gated by the feature
+    // switch (see pdfTransOpen below).
+    if (f.isPdf) return pdfTransEnabled.value
     // The raw source of an HTML document is markup, not prose; only the
     // rendered page is worth translating.
     if (isHtml.value) return props.markdownViewMode === 'rendered'
     return !!f.content
 })
+
+// ── PDF 译文栏 ───────────────────────────────────────────────
+// 译文按段翻、按段缓存：译文以块 id 为键，与按内容哈希缓存的服务端译文
+// 配合使用。段落来自 /api/fs/pdf-text（每段带页内坐标），点某段回 PDF 框出
+// 对应原文——这就是「点哪看哪」收进整篇译文里的那一半功能。
+const { pdfTransEnabled } = useFeatureFlags()
+
+/** Whether the translation rail is showing. */
+const pdfTransOpen = ref(false)
+/** Parsed paragraphs per page, as returned by /api/fs/pdf-text. */
+const pdfTransPages = ref([])
+/** block.id -> 中文译文 */
+const pdfTransMap = ref({})
+/** 正在翻的块：block.id -> true */
+const pdfTransPending = ref({})
+/** 当前选中的块 id（画在 PDF 上的高亮跟着它走）。 */
+const pdfTransSelected = ref('')
+const pdfTransLoading = ref(false)
+const pdfTransBusy = ref(false)
+/**
+ * Generation of the PDF translation state. Bumped whenever the file changes,
+ * the feature is switched off or a new translation round starts, so a reply
+ * that lands afterwards (a block translation of the previous file, a late
+ * /pdf-text) is dropped instead of written into the new file's map.
+ */
+let pdfSeq = 0
+/**
+ * Blocks whose translation request is in flight (block id → AbortController).
+ * Kept apart from the reactive `pdfTransPending` so aborting is a plain map
+ * lookup; the reactive map mirrors it for the UI.
+ */
+const pdfTransInflight = new Map()
+/** Block ids of the current document: block id → block (for lazy requests). */
+const pdfTransBlockById = computed(() => {
+    const out = {}
+    for (const page of pdfTransPages.value) {
+        for (const block of page.blocks || []) out[block.id] = block
+    }
+    return out
+})
+/**
+ * 文档语言（页面原文的主要语言）：懒翻译是逐块翻的，语言不是整篇先取，
+ * 而是用第一块有信号的原文猜 —— 只用于「原文已是目标语言」的提示。
+ */
+const pdfTransDocLang = ref('')
+/** 图片页（认字）的请求控制器：page → AbortController，切文件 / 关功能时中止。 */
+const pdfOcrInflight = new Map()
+
+/**
+ * 译文栏宽度（px）。0 = 还没拖过，走 CSS 里的默认宽度
+ * `min(42%, 440px)`；一旦拖过就写死成 px，之后窗口怎么变都由
+ * CSS 的 min/max 收口（见 .pdf-trans-split 的样式）。
+ */
+const pdfTransWidth = ref(0)
+/** 译文栏高度（px），仅窄屏上下分栏时用。0 = 走 CSS 默认的 45%。 */
+const pdfTransHeight = ref(0)
+/** 译文栏可以拖到多窄：再窄就只看得到字头了。 */
+const PDF_TRANS_MIN_WIDTH = 240
+/** 原页至少留这么宽——公式和插图都在那边，不能被译文栏挤没。 */
+const PDF_PAGE_MIN_WIDTH = 280
+/** 窄屏上下分栏：译文栏最小高度、原页最小高度。 */
+const PDF_TRANS_MIN_HEIGHT = 140
+const PDF_PAGE_MIN_HEIGHT = 160
+/**
+ * 译文栏横向排版的容器最小宽度（设计像素）：原页 280 + 译文 240 + 留白。
+ * 和文件管理器一样按容器自身宽度决定横排还是竖排，不看设备类型。
+ */
+const PDF_SPLIT_COLUMN_MIN_WIDTH = 680
+const pdfSplitWidthDesignPx = ref(0)
+let pdfSplitResizeObserver = null
+
+function measurePdfSplitWidth() {
+    const el = contentRef.value
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const cssWidth = el.getBoundingClientRect().width
+    if (cssWidth > 0) pdfSplitWidthDesignPx.value = cssWidth / readAppliedUIScale()
+}
+
+function onPdfSplitScaleChange() {
+    measurePdfSplitWidth()
+}
+
+/** 容器宽度不够就上下排，够了就左右排——与文件管理器预览分栏同一套判断。 */
+const pdfSplitStacked = computed(() =>
+    pdfSplitWidthDesignPx.value > 0 && pdfSplitWidthDesignPx.value < PDF_SPLIT_COLUMN_MIN_WIDTH,
+)
+
+const pdfTransStyle = computed(() => {
+    if (pdfSplitStacked.value) {
+        return pdfTransHeight.value > 0 ? { height: `${pdfTransHeight.value}px` } : undefined
+    }
+    return pdfTransWidth.value > 0 ? { width: `${pdfTransWidth.value}px` } : undefined
+})
+
+/**
+ * 拖动分隔条：分隔条贴着译文栏靠原页的那条边，所以
+ * - 左右分栏时「窗口右边缘到指针的距离」是译文栏宽度；
+ * - 上下分栏时「窗口底边到指针的距离」是译文栏高度。
+ */
+function onPdfSplitDrag(clientPos) {
+    const rect = contentRef.value?.querySelector('.pdf-trans-split')?.getBoundingClientRect()
+        ?? contentRef.value?.getBoundingClientRect()
+    if (!rect) return
+    const scale = readAppliedUIScale()
+    if (pdfSplitStacked.value) {
+        const min = PDF_TRANS_MIN_HEIGHT * scale
+        const max = Math.max(min, rect.height - PDF_PAGE_MIN_HEIGHT * scale)
+        pdfTransHeight.value = Math.min(max, Math.max(min, rect.bottom - clientPos))
+        return
+    }
+    const min = PDF_TRANS_MIN_WIDTH * scale
+    const max = Math.max(min, rect.width - PDF_PAGE_MIN_WIDTH * scale)
+    pdfTransWidth.value = Math.min(max, Math.max(min, rect.right - clientPos))
+}
+
+/** 清空全部 PDF 译文栏状态，并中止所有在飞的请求（换文件 / 关功能 / 重开）。 */
+function resetPdfTranslation() {
+    pdfSeq++
+    // Drop queued blocks too: the queue ids belong to the previous document, and
+    // after reset the pump would read the NEW seq/path and write them there.
+    pdfTranslateQueue.length = 0
+    for (const controller of pdfTransInflight.values()) controller.abort()
+    pdfTransInflight.clear()
+    for (const controller of pdfOcrInflight.values()) controller.abort()
+    pdfOcrInflight.clear()
+    pdfTransOpen.value = false
+    pdfTransPages.value = []
+    pdfTransMap.value = {}
+    pdfTransPending.value = {}
+    pdfTransSelected.value = ''
+    pdfTransLoading.value = false
+    pdfTransBusy.value = false
+    pdfTransDocLang.value = ''
+}
+
+/**
+ * 目标语言：用户显式选过的优先，否则界面语言。若原文（第一块有语言的
+ * 文字）已经是这个语言，翻过去只会逐段原样返回 —— 改用 translationTargets
+ * 的规则（翻成其它支持的语言里的第一个），与划词工具条保持一致。
+ */
+
+/**
+ * 译文目标语言：用户显式选过的优先，否则界面语言。
+ *
+ * 原文的第一块文字语言若已经等于目标语言（典型：英文界面打开中文 PDF），
+ * 翻回去只会逐段原样返回 —— 这时改用另一个界面语言（zh ↔ en）。与划词工具条
+ * 的 translationTargets 规则一致。
+ */
+function pdfTargetLang() {
+    const ui = translateLang.value || uiLang()
+    const firstText = pdfTransPages.value.flatMap((p) => (p.blocks || []).map((b) => b.text || ''))[0] || ''
+    const src = guessTextLang(firstText)
+    // 源语言与界面语言不同 → 翻成界面语言；相同（如英文界面打开中文文档）→
+    // 换另一个界面语言（zh ↔ en），否则模型把原文原样返回。
+    if (src !== '' && src === ui) return ui === 'zh' ? 'en' : 'zh'
+    return ui
+}
+
+/**
+ * 译文栏打开（或重新请求）后：只预置服务端缓存的译文；逐块翻译交给
+ * 译文栏的可见性观察（懒翻译）—— 哪段滚到眼前才翻哪段。
+ * `targetLang` 取一次快照：中途界面语言变了也不会让同一次打开混两种语言。
+ */
+async function collectPdfTranslation() {
+    if (pdfTransBusy.value) return
+    const seq = ++pdfSeq
+    const startPath = props.file?.path ?? ''
+    pdfTransBusy.value = true
+    pdfTransLoading.value = true
+    try {
+        const targetLang = translateLang.value || uiLang()
+        const res = await apiPost('/api/fs/pdf-text', {
+            path: startPath,
+            targetLang,
+        }, {
+            timeoutMs: TRANSLATE_TIMEOUT_MS,
+        })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        const rawPages = Array.isArray(res?.pages) ? res.pages : []
+        // Every block carries its page number: 点某一段译文要知道跳回哪一页。
+        // 后端给的是「页 → 块」，这里摊平成块自己的字段，点击路径就只有一层。
+        const pages = rawPages.map((p) => ({
+            ...p,
+            blocks: (p.blocks ?? []).map((b) => ({ ...b, page: p.page })),
+        }))
+        pdfTransPages.value = pages
+        pdfTransOpen.value = true
+        pdfTransSelected.value = ''
+        pdfTransDocLang.value = ''
+        // 后端把已经翻过的段落译文一起带回来：先直接铺上，只翻没缓存的，
+        // 这样重新打开同一份 PDF 时计数不会又从 0 往上爬。
+        const cached = res?.translations && typeof res.translations === 'object' ? res.translations : {}
+        const prefilled = {}
+        for (const [id, text] of Object.entries(cached)) {
+            if (typeof text === 'string' && text) prefilled[id] = stripModelPreamble(text)
+        }
+        pdfTransMap.value = prefilled
+        pdfTransPending.value = {}
+        pdfTransDocLang.value = pdfDocLangOf(pages)
+        // 文字块由译文栏按可见性逐块要（requestPdfBlock），图片页在滚到那一页时
+        // 才认字（requestPdfPage）：打开一份文档不发任何模型请求。
+    } catch (e) {
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        appLog.w('FileViewer', 'pdf text extraction failed', e)
+        toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'error', icon: 'warning' })
+    } finally {
+        if (seq === pdfSeq) {
+            pdfTransBusy.value = false
+            pdfTransLoading.value = false
+        }
+    }
+}
+
+/** 整篇原文的粗猜语言：取前几块里第一段能猜出来的文字。 */
+function pdfDocLangOf(pages) {
+    for (const page of pages ?? []) {
+        for (const block of page.blocks ?? []) {
+            const guess = guessTextLang(block.text || '')
+            if (guess) return guess
+        }
+    }
+    return ''
+}
+
+/**
+ * 图片页不在这里主动认字：认字一次要把整页渲染成 PNG 发给视觉模型，
+ * 几十页扫描件一打开就全发是浪费。译文栏滚到那一页时 emit need-page，
+ * 由 requestPdfPage 按需发起（同一页只认一次，切文件/关功能时中止）。
+ */
+
+/**
+ * 图片页：把这一页渲染成图片发给后端，让能看图的模型认出原文，
+ * 认出来的文字当作这一页唯一的一块，后面照常翻译。
+ * 同一页只认一次（ocrRequested / ocrPending）；seq 变了（换文件 / 关功能）
+ * 迟到的结果直接丢弃。
+ */
+async function recognizePdfPage(page, seq = pdfSeq, startPath = props.file?.path ?? '') {
+    if (page.ocrPending || page.ocrRequested) return
+    page.ocrRequested = true
+    page.ocrPending = true
+    page.error = ''
+    const controller = new AbortController()
+    pdfOcrInflight.set(page.page, controller)
+    try {
+        const blob = await pdfPreviewRef.value?.pageImageBlob?.(page.page)
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        if (!blob) throw new Error(t('file.pdfTrans.failed'))
+        const form = new FormData()
+        form.append('page', String(page.page))
+        form.append('image', blob, `page-${page.page}.png`)
+        const res = await apiPostForm('/api/fs/pdf-page-text', form, { timeoutMs: TRANSLATE_TIMEOUT_MS, signal: controller.signal })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        const text = String(res?.text ?? '').trim()
+        if (!text) {
+            page.error = t('file.pdfTrans.noText')
+            return
+        }
+        page.blocks = [{ id: `p${page.page}-0`, text, page: page.page }]
+        page.error = ''
+    } catch (e) {
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        if (controller.signal.aborted) return
+        appLog.w('FileViewer', 'pdf page recognition failed', e)
+        page.error = pdfPageErrorText(e)
+    } finally {
+        if (pdfOcrInflight.get(page.page) === controller) pdfOcrInflight.delete(page.page)
+        if (seq === pdfSeq) page.ocrPending = false
+    }
+}
+
+/** 把识别接口的错误码翻成这一页下面那句提示。 */
+function pdfPageErrorText(e) {
+    const key = e && typeof e === 'object' ? e.msgKey : ''
+    if (key === 'PdfTransNeedVisionModel') return t('file.pdfTrans.needVisionModel')
+    if (key === 'TranslateNoModel') return t('file.pdfTrans.noModel')
+    if (e instanceof Error && e.message) return e.message
+    return t('file.pdfTrans.failed')
+}
+
+/**
+ * 译文栏要某一块的译文（懒翻译：滚到眼前才要）。
+ *
+ * 去重：已经译好、正在翻、或已在队列里的块不重发；每一块一个 HTTP 请求
+ *（后端只有单段接口），并发上限 PDF_TRANSLATE_CONCURRENCY，其余排队按
+ * 到达顺序发送。切文件 / 关功能 / 重开时通过 AbortController 中止在飞的
+ * 请求，迟到的结果按 seq 丢弃。
+ */
+const PDF_TRANSLATE_CONCURRENCY = 2
+let pdfTranslateActive = 0
+const pdfTranslateQueue = []
+
+function requestPdfBlock(blockOrId) {
+    if (!pdfTransOpen.value) return
+    const id = typeof blockOrId === 'string' ? blockOrId : blockOrId?.id
+    const block = (id && pdfTransBlockById.value[id]) || (typeof blockOrId === 'string' ? null : blockOrId)
+    if (!block || !block.text) return
+    enqueuePdfBlock(block)
+}
+
+/** 译文栏滚到了某页：图片页（还没认过字）这时才去认。 */
+function requestPdfPage(pageNum) {
+    if (!pdfTransOpen.value) return
+    const page = pdfTransPages.value.find((p) => p.page === pageNum)
+    if (!page) return
+    if (page.kind === 'image' && !page.blocks?.length && !page.error && !page.ocrRequested && !page.ocrPending) {
+        void recognizePdfPage(page, pdfSeq, props.file?.path ?? '')
+    }
+}
+
+function enqueuePdfBlock(block) {
+    const id = block.id
+    if (!id) return
+    if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
+    if (pdfTranslateQueue.some((item) => item.id === id)) return
+    // 图片页（整页无块）：先交给认字，认出文字后它自己按块翻。
+    pdfTranslateQueue.push({ id, block, seq: pdfSeq })
+    void pumpPdfTranslateQueue()
+}
+
+async function pumpPdfTranslateQueue() {
+    while (pdfTranslateActive < PDF_TRANSLATE_CONCURRENCY && pdfTranslateQueue.length) {
+        const item = pdfTranslateQueue.shift()
+        if (item.seq !== pdfSeq) continue
+        pdfTranslateActive++
+        void translatePdfBlock(item.id, item.block, item.seq).finally(() => {
+            pdfTranslateActive--
+            void pumpPdfTranslateQueue()
+        })
+    }
+}
+
+/** 翻一块（已在 pdfTransMap 或 pending 里的不重发）。 */
+async function translatePdfBlock(id, block, enqueuedSeq = pdfSeq) {
+    if (enqueuedSeq !== pdfSeq) return
+    if (pdfTransMap.value[id] || pdfTransPending.value[id]) return
+    const seq = pdfSeq
+    const startPath = props.file?.path ?? ''
+    const targetLang = pdfTargetLang()
+    const controller = new AbortController()
+    pdfTransInflight.set(id, controller)
+    pdfTransPending.value = { ...pdfTransPending.value, [id]: true }
+    try {
+        const res = await apiPost('/api/ai/translate', {
+            text: block.text,
+            targetLang,
+        }, { timeoutMs: TRANSLATE_TIMEOUT_MS, signal: controller.signal })
+        if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
+        const zh = stripModelPreamble(res?.translation?.text ?? res?.translation ?? '')
+        if (!zh) return
+        pdfTransMap.value = { ...pdfTransMap.value, [id]: zh }
+    } catch (e) {
+        if (seq !== pdfSeq || controller.signal.aborted) return
+        appLog.w('FileViewer', 'pdf block translation failed', e)
+    } finally {
+        if (pdfTransInflight.get(id) === controller) pdfTransInflight.delete(id)
+        if (seq === pdfSeq) {
+            const next = { ...pdfTransPending.value }
+            delete next[id]
+            pdfTransPending.value = next
+        }
+    }
+}
+
+/** 点右侧某一段译文 → 左边跳到那一页并框出对应原文。 */
+function pickPdfBlock(block) {
+    pdfTransSelected.value = block.id
+    pdfPreviewRef.value?.highlightBlock?.(block)
+}
+
+/**
+ * 关掉译文栏。
+ *
+ * 只把栏收起来，译文本身留着：重新点「翻译」时直接铺已缓存的译文，
+ * 不用再翻一遍。页面上那个框要跟着撤掉——它是点栏里某一段画的。
+ */
+function closePdfTranslation() {
+    pdfTransOpen.value = false
+    pdfTransSelected.value = ''
+    pdfPreviewRef.value?.clearHighlight?.()
+}
 
 /** The markdown preview reads the file it is given; swap in the translation. */
 const translatedMarkdownFile = computed(() => {
@@ -556,7 +976,19 @@ const translatedMarkdownFile = computed(() => {
     return { ...f, content: textTranslation.value }
 })
 
-async function translateTo(lang, refresh = false) {
+/**
+ * The target language of a translation: the interface's own language.
+ *
+ * There is no picker any more. The reader is already reading the interface
+ * language, so it is the only sensible target and asking would be a second
+ * click for the one possible answer. `SUPPORTED_LOCALES` bounds the value — the
+ * server rejects anything else.
+ */
+function uiLang() {
+    return String(locale.value || 'zh')
+}
+
+async function translateTo(lang = uiLang(), refresh = false) {
     const f = props.file
     if (!f || translating.value) return
     translating.value = true
@@ -568,6 +1000,14 @@ async function translateTo(lang, refresh = false) {
             showingTranslation.value = true
             htmlTranslateRefresh.value = refresh
             htmlTranslateTs.value = Date.now()
+            return
+        }
+        if (f.isPdf) {
+            // PDF: the translation is a rail beside the page, not a replacement
+            // for it — the page itself must stay readable (formulas and
+            // figures live there as vector content).
+            translateLang.value = lang
+            await collectPdfTranslation()
             return
         }
         if (isTableRenderedView.value) {
@@ -616,6 +1056,16 @@ watch(() => props.file?.path, () => {
     textTranslation.value = ''
     tableTranslation.value = null
     htmlTranslateRefresh.value = false
+    // The PDF translation rail belongs to the file that was open: leaving it
+    // up would show the previous document's paragraphs beside a new page.
+    resetPdfTranslation()
+    pdfPreviewRef.value?.clearHighlight?.()
+})
+
+// Turning the feature off must fold a rail that is already open (and stop the
+// per-block requests that would now be rejected with 409 anyway).
+watch(pdfTransEnabled, (enabled) => {
+    if (!enabled) resetPdfTranslation()
 })
 
 // HTML preview loads the document through /api/fs/raw/ rather than inlining it
@@ -723,8 +1173,8 @@ async function attachHtmlQuoteBridge() {
         // bar on Android where the system selection menu is the affordance.
         // Hand-written copies drifted — one of them silently dropped `anchor`,
         // which is exactly the "menu pops up at the top" defect.
-        show: makeIframeQuoteShowHandler(quoteQuestion.showBar),
-        hide: () => quoteQuestion.hideBar(),
+        show: makeIframeQuoteShowHandler(quoteQuestion.showBar, 'html'),
+        hide: () => quoteQuestion.hideBar('html'),
     })
 }
 
@@ -755,7 +1205,7 @@ function detachHtmlQuoteBridge() {
     disposeHtmlQuoteBridge()
     const staged = quoteQuestion.quoteData.value
     if (htmlQuoteBridgePath && staged?.filePath === htmlQuoteBridgePath) {
-        quoteQuestion.hideBar()
+        quoteQuestion.hideBar('html')
     }
     htmlQuoteBridgePath = ''
 }
@@ -1190,9 +1640,19 @@ const scrollRestore = useFileScrollRestore({
 
 onMounted(() => {
     scrollRestore.start()
+    measurePdfSplitWidth()
+    if (typeof ResizeObserver !== 'undefined' && contentRef.value) {
+        pdfSplitResizeObserver = new ResizeObserver(measurePdfSplitWidth)
+        pdfSplitResizeObserver.observe(contentRef.value)
+    }
+    window.addEventListener(UI_SCALE_EVENT, onPdfSplitScaleChange)
 })
 
 onBeforeUnmount(() => {
+    pdfSplitResizeObserver?.disconnect()
+    pdfSplitResizeObserver = null
+    window.removeEventListener(UI_SCALE_EVENT, onPdfSplitScaleChange)
+    resetPdfTranslation()
     scrollRestore.dispose()
     // The bridge lives in the previewed document; leaving it attached would
     // keep listeners alive on a document nothing can see.
@@ -1234,7 +1694,7 @@ watch(() => props.file, (f, oldF) => {
         scrollRestore.onFileChanged(null, false)
         return
     }
-    if (f.isImage || f.isPdf || f.isAudio || f.isVideo || f.isOffice || f.isExcalidraw || f.isDrawio || f.isBinary || f.tooLarge || f.error) {
+    if (f.isImage || f.isPdf || f.isAudio || f.isVideo || f.isOffice || f.isExcalidraw || f.isDrawio || f.isArchive || f.isBinary || f.tooLarge || f.error) {
         loading.value = false
     } else {
         loading.value = f.content == null
@@ -1255,7 +1715,7 @@ lastHtmlContent.value = props.file?.content ?? null
 
 watch(() => [props.file?.path, props.file?.content], ([path, content]) => {
     if (!props.file) return
-    if (props.file.isImage || props.file.isPdf || props.file.isAudio || props.file.isVideo || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isBinary || props.file.tooLarge || props.file.error) return
+    if (props.file.isImage || props.file.isPdf || props.file.isAudio || props.file.isVideo || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio || props.file.isArchive || props.file.isBinary || props.file.tooLarge || props.file.error) return
     loading.value = content == null
     // Content loaded, try restore or attach listener
     if (content != null) {
@@ -1298,6 +1758,12 @@ watch(() => [props.file?.path, props.file?.content], ([path, content]) => {
  * same millisecond still change the URL.
  */
 watch(refreshTick, () => {
+    // A refresh that rewrote the content already reloaded this preview via the
+    // content watcher above; reloading again would parse and run the document
+    // twice. Another file's refresh is none of our business.
+    const announcement = readTickAnnouncement()
+    if (announcement.contentChanged) return
+    if (announcement.path !== (props.file?.path || '')) return
     if (isHtml.value) htmlPreviewTimestamp.value += 1
 })
 
@@ -1439,6 +1905,8 @@ defineExpose({
     captureScroll,
     /** Test-only: how many times the HTML preview document was navigated. */
     _htmlPreviewReloads: () => htmlPreviewReloads,
+    /** Test-only: current cache-buster of the HTML preview URL. */
+    _htmlPreviewTimestamp: () => htmlPreviewTimestamp.value,
 })
 </script>
 
@@ -1517,6 +1985,47 @@ defineExpose({
     flex-direction: column;
     min-height: 0;
     min-width: 0;
+}
+
+/* PDF 译文栏：原页在左、译文在右。
+   The page keeps at least half the width — formulas and figures live there
+   and must stay readable while the translation is open. */
+.pdf-trans-split {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+/* 复用的分隔条：跟 TOC dock、会议侧栏同一条线（`resize-divider.css`）。 */
+.pdf-trans-divider {
+    flex: 0 0 auto;
+    margin: 0;
+}
+.pdf-trans-split > :first-child {
+    flex: 1;
+    min-width: 0;
+    /* 上下分栏时也必须有：否则原页按内容高度撑开，会把译文栏挤出可视区。 */
+    min-height: 0;
+}
+.pdf-trans-split > .pdf-trans-panel {
+    width: min(42%, 440px);
+    flex-shrink: 0;
+    min-width: calc(240 * var(--dp));
+    /* The inline width (from the divider drag) must win over the default above,
+       but the minimums still clamp it — a wide drag can never starve the page. */
+    max-width: calc(100% - calc(280 * var(--dp)));
+}
+/* 容器宽度不够时上下排（由 JS 按容器宽度加 .is-stacked，不看设备/视口）。 */
+.pdf-trans-split.is-stacked { flex-direction: column; }
+.pdf-trans-split.is-stacked > .pdf-trans-panel {
+    width: auto !important;
+    height: 45%;
+    /* 拖宽用的内联宽度是横向的，上下分栏时必须放掉。 */
+    max-width: none;
+    min-height: 0;
+    border-left: 0;
+    border-top: 1px solid var(--border-color);
 }
 
 /* TOC dock side: reorder the flex children so the dock renders on the left

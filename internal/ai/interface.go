@@ -362,6 +362,11 @@ const (
 // It is structurally identical to ModeDef, ThinkingEffortDef, and ConfigOptionValue —
 // all share {ID, Name} with the same JSON tags. SelectOptionDef serves as the unified
 // internal type; the domain-specific aliases are kept for JSON serialization compatibility.
+//
+// The shared LEVEL (model.ModeLevel* / model.EffortLevel*) is deliberately NOT
+// here: it is a property of a picker category, and the generic carrier must not
+// pretend every selectable option has one. It is applied on the way OUT, at the
+// points that build the JSON-facing states (see WithModeLevels / WithEffortLevels).
 type SelectOptionDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
@@ -407,17 +412,17 @@ func (s SelectState) ToModeState() *ModeState {
 	return ms
 }
 
-// ToModeStateWithTiers is ToModeState with the shared permission scale applied.
+// ToModeStateWithLevels is ToModeState with the shared level applied.
 // Config-option (ACP v2) mode lists travel through SelectState, which carries
-// only {id, name}; without this pass the mode_update events built from it
-// reach the client tier-less, and the UI falls back to the agent's English
-// names for every mode the special-name table does not cover.
-func (s SelectState) ToModeStateWithTiers(backendID string) *ModeState {
+// only {id, name}; without this pass the mode_update events built from it reach
+// the client level-less, and the UI falls back to the agent's own names for
+// every mode the fallback name table does not cover.
+func (s SelectState) ToModeStateWithLevels(backendID string) *ModeState {
 	ms := s.ToModeState()
 	if ms == nil {
 		return nil
 	}
-	ms.AvailableModes = WithModeTiers(backendID, ms.AvailableModes)
+	ms.AvailableModes = WithModeLevels(backendID, ms.AvailableModes)
 	return ms
 }
 
@@ -432,8 +437,21 @@ func (s SelectState) ToThinkingEffortState() *ThinkingEffortState {
 		AvailableLevels: make([]ThinkingEffortDef, len(s.Available)),
 	}
 	for i, opt := range s.Available {
-		tes.AvailableLevels[i] = ThinkingEffortDef(opt)
+		tes.AvailableLevels[i] = ThinkingEffortDef{ID: opt.ID, Name: opt.Name}
 	}
+	return tes
+}
+
+// ToThinkingEffortStateWithLevels is ToThinkingEffortState with the shared
+// level applied — the thinking-effort twin of ToModeStateWithLevels, for the
+// same reason: the config-option path drops everything but {id, name}, so
+// without this pass an agent's "xhigh" reaches the UI untranslated.
+func (s SelectState) ToThinkingEffortStateWithLevels(backendID string) *ThinkingEffortState {
+	tes := s.ToThinkingEffortState()
+	if tes == nil {
+		return nil
+	}
+	tes.AvailableLevels = WithEffortLevels(backendID, tes.AvailableLevels)
 	return tes
 }
 
@@ -464,7 +482,7 @@ func NewSelectStateFromThinkingEffort(tes *ThinkingEffortState) SelectState {
 		Category:  "thought_level",
 	}
 	for _, l := range tes.AvailableLevels {
-		sel.Available = append(sel.Available, SelectOptionDef(l))
+		sel.Available = append(sel.Available, SelectOptionDef{ID: l.ID, Name: l.Name})
 	}
 	return sel
 }
@@ -473,30 +491,31 @@ func NewSelectStateFromThinkingEffort(tes *ThinkingEffortState) SelectState {
 type ModeDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
-	// Tier places this mode on the shared four-level permission scale
-	// (model.TierReadOnly … model.TierFullAccess), or model.TierUnknown when
-	// the mode expresses something other than a permission grant.
+	// Level places this mode in the shared permission vocabulary
+	// (model.ModeLevelReadOnly … model.ModeLevelFullAccess, or one of the
+	// off-scale levels), and is empty (model.LevelUnknown) when the mode
+	// expresses something other than a permission grant.
 	//
-	// The host states the LEVEL here and nothing else: the wording of each
-	// level is the client's language file, so a Chinese and an English UI name
-	// the same rung without duplicating the mapping. `Name` keeps the agent's
-	// own label and is what the UI shows for TierUnknown modes.
-	Tier int `json:"tier,omitempty"`
+	// The host states the LEVEL here and nothing else: the wording of each level
+	// is the client's language file, so a Chinese and an English UI name the
+	// same rung without duplicating the mapping. `Name` keeps the agent's own
+	// label and is what the UI shows for an unknown level.
+	Level string `json:"level,omitempty"`
 }
 
-// WithModeTiers returns a copy of modes with each entry's Tier filled in from
-// the shared scale. Ids the scale does not know keep TierUnknown.
+// WithModeLevels returns a copy of modes with each entry's Level filled in from
+// the shared vocabulary. Modes it does not know keep LevelUnknown.
 //
 // Applied where a list is READ rather than where it is stored: the table lives
-// in code, so a newly tiered mode appears without rewriting every persisted
+// in code, so a newly classified mode appears without rewriting every persisted
 // capability snapshot.
-func WithModeTiers(backendID string, modes []ModeDef) []ModeDef {
+func WithModeLevels(backendID string, modes []ModeDef) []ModeDef {
 	if len(modes) == 0 {
 		return modes
 	}
 	out := make([]ModeDef, len(modes))
 	for i, m := range modes {
-		m.Tier = model.ModeTier(backendID, m.ID)
+		m.Level = model.ModeLevel(backendID, m.ID, m.Name)
 		out[i] = m
 	}
 	return out
@@ -512,6 +531,25 @@ type ModeState struct {
 type ThinkingEffortDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
+	// Level places this effort in the shared vocabulary (model.EffortLevelLow …
+	// model.EffortLevelMax), and is empty (model.LevelUnknown) for an id neither
+	// table knows. Same contract as ModeDef.Level: the host states the level, the
+	// client's language file supplies the wording.
+	Level string `json:"level,omitempty"`
+}
+
+// WithEffortLevels returns a copy of levels with each entry's Level filled in
+// from the shared vocabulary. Levels it does not know keep LevelUnknown.
+func WithEffortLevels(backendID string, levels []ThinkingEffortDef) []ThinkingEffortDef {
+	if len(levels) == 0 {
+		return levels
+	}
+	out := make([]ThinkingEffortDef, len(levels))
+	for i, l := range levels {
+		l.Level = model.EffortLevel(backendID, l.ID)
+		out[i] = l
+	}
+	return out
 }
 
 // ModelListState carries the current and available models from an ACP agent.

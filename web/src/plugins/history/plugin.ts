@@ -1,4 +1,4 @@
-import { GitBranch, History } from 'lucide-vue-next'
+import { GitBranch } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
 import { category as settingsCategory } from './settings'
@@ -15,7 +15,7 @@ export default {
   icon: GitBranch,
   settingsPage: {
     group: 'dockModules',
-    icon: History,
+    icon: GitBranch,
     kind: 'flat',
   },
   badge: () => ({ count: store.state.gitWorkingTreeChangeCount }),

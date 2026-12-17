@@ -250,16 +250,23 @@ describe('GitManageContent', () => {
       expect(store.loadGitBranch).toHaveBeenCalled()
     })
 
-    it('shows dirty checkout modal on dirty_worktree error', async () => {
+    it('asks through the shared confirm dialog on dirty_worktree', async () => {
       mockApiPost.mockResolvedValue({ success: false, error: 'dirty_worktree', untrackedCount: 3 })
+      mockDialogConfirm.mockResolvedValueOnce(false)
 
       const wrapper = mountContent()
       await flushPromises()
 
       await wrapper.vm.onSwitchBranch({ name: 'feature' })
+      await flushPromises()
 
-      expect(wrapper.vm.showDirtyModal).toBe(true)
-      expect(wrapper.vm.dirtyCount).toBe(3)
+      expect(mockDialogConfirm).toHaveBeenCalledTimes(1)
+      const [message, opts] = mockDialogConfirm.mock.calls[0]
+      expect(message).toBe('git.manage.dirty')
+      expect(opts).toEqual(expect.objectContaining({ confirmText: 'git.manage.stashSwitch' }))
+      expect(opts.extraText).toBe('git.manage.forceSwitch')
+      // Cancelled: no second checkout call.
+      expect(mockApiPost).toHaveBeenCalledTimes(1)
     })
 
     it('shows alert on checkout error', async () => {
@@ -285,15 +292,17 @@ describe('GitManageContent', () => {
       expect(mockApiPost).toHaveBeenCalledWith('/api/git/checkout', { branch: 'v1.0' })
     })
 
-    it('shows dirty checkout modal on dirty_worktree error', async () => {
+    it('asks through the shared confirm dialog on dirty_worktree', async () => {
       mockApiPost.mockResolvedValue({ success: false, error: 'dirty_worktree', untrackedCount: 2 })
+      mockDialogConfirm.mockResolvedValueOnce(false)
 
       const wrapper = mountContent()
       await flushPromises()
 
       await wrapper.vm.onSwitchTag({ name: 'v1.0' })
+      await flushPromises()
 
-      expect(wrapper.vm.showDirtyModal).toBe(true)
+      expect(mockDialogConfirm).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -369,9 +378,6 @@ describe('GitManageContent', () => {
 
       const wrapper = mountContent()
       await flushPromises()
-      wrapper.vm._setShowDirtyModal(true)
-      wrapper.vm._setDirtyCount(2)
-      // Set pending ref
       wrapper.vm.pendingRef = 'feature'
       await nextTick()
 
@@ -393,6 +399,27 @@ describe('GitManageContent', () => {
       await wrapper.vm.doDirtyCheckout('force')
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/git/checkout', expect.objectContaining({
+        stash: false,
+        force: true,
+      }))
+    })
+
+    it('the force path is reached through the dialog\'s two-step extra action', async () => {
+      mockApiPost.mockResolvedValueOnce({ success: false, error: 'dirty_worktree', untrackedCount: 2 })
+      mockApiPost.mockResolvedValue({ success: true })
+      mockDialogConfirm.mockImplementationOnce((_msg: string, opts: any) => {
+        opts?.onExtraAction?.()
+        return Promise.resolve(null)
+      })
+
+      const wrapper = mountContent()
+      await flushPromises()
+
+      await wrapper.vm.onSwitchBranch({ name: 'feature' })
+      await flushPromises()
+
+      expect(mockApiPost).toHaveBeenLastCalledWith('/api/git/checkout', expect.objectContaining({
+        branch: 'feature',
         stash: false,
         force: true,
       }))
@@ -433,26 +460,4 @@ describe('GitManageContent', () => {
     })
   })
 
-  describe('dirty modal', () => {
-    it('sets showDirtyModal to true', async () => {
-      const wrapper = mountContent()
-      await flushPromises()
-      wrapper.vm._setShowDirtyModal(true)
-      await nextTick()
-
-      expect(wrapper.vm._getShowDirtyModal()).toBe(true)
-    })
-
-    it('closes modal by setting showDirtyModal to false', async () => {
-      const wrapper = mountContent()
-      await flushPromises()
-      wrapper.vm._setShowDirtyModal(true)
-      await nextTick()
-
-      wrapper.vm._setShowDirtyModal(false)
-      await nextTick()
-
-      expect(wrapper.vm._getShowDirtyModal()).toBe(false)
-    })
-  })
 })

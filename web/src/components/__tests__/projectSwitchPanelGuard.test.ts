@@ -400,10 +400,17 @@ describe('panel persistence', () => {
 
   it('restores the panel on cold start too', () => {
     const body = functionBody(code, 'initializeApp')
-    const restoreAt = body.indexOf('await restoreProjectWorkspace()')
+    // 冷启动把「恢复工作区」与「取应用清单」并行发出（#830 的并行化），所以
+    // 恢复不是单行 await：它和 loadHostApps 一起在一个 await Promise.all 里，
+    // 而 applyProjectPanel 必须排在这个 await 之后 —— 它既要用 currentFile，
+    // 也要用应用清单来认出记忆里的运行时应用。
+    const restoreAt = body.indexOf('restoreProjectWorkspace()')
+    const awaitAt = body.indexOf('await Promise.all([restoreProjectWorkspace(), loadHostApps()])')
     const applyAt = body.indexOf('applyProjectPanel(')
-    expect(restoreAt).toBeGreaterThan(-1)
+    expect(restoreAt, 'cold start does not restore the workspace').toBeGreaterThan(-1)
+    expect(awaitAt, 'the workspace restore must be awaited together with the app list').toBeGreaterThan(-1)
     expect(applyAt, 'cold start does not restore the remembered panel').toBeGreaterThan(-1)
+    expect(awaitAt).toBeLessThan(applyAt)
     expect(restoreAt).toBeLessThan(applyAt)
   })
 })

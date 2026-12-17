@@ -163,30 +163,6 @@ func emitStreamEvent(ch chan<- StreamEvent, source string, event StreamEvent) {
 	}
 }
 
-// tryEmitStreamEvent is emitStreamEvent with a delivery report. Callers that
-// latch a one-shot signal use this so a drop on a full channel can be retried by
-// a later event instead of losing the signal permanently.
-//
-// Unlike forwardACPEvent, the CLI parsers run on a dedicated per-run goroutine,
-// so a full channel here means the consumer is momentarily behind rather than
-// the agent being at risk — the event is still dropped (never blocked on) and
-// the caller simply leaves its latch open.
-func tryEmitStreamEvent(ch chan<- StreamEvent, source string, event StreamEvent) (delivered bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			delivered = false
-		}
-	}()
-	select {
-	case ch <- event:
-		return true
-	default:
-		slog.Warn(source+": stream channel full, dropping event (will retry)",
-			"type", event.Type, "source", source)
-		return false
-	}
-}
-
 // emitCriticalStreamEvent delivers an event that must not be silently lost.
 // It tries a non-blocking send first (the overwhelmingly common case, no
 // latency added), then waits for room up to criticalSendTimeout.
@@ -194,18 +170,9 @@ func emitCriticalStreamEvent(ch chan<- StreamEvent, source string, event StreamE
 	emitCriticalStreamEventReport(ch, source, event)
 }
 
-// emitCriticalStreamEventReport is emitCriticalStreamEvent with a delivery
-// report.
-//
-// Callers that latch a one-shot signal need the report, and they cannot get it
-// from a non-blocking tryEmitStreamEvent: that variant skips the critical
-// send's grace period, DOWNGRADING an event whose whole purpose is not to be
-// dropped. So the grace period stays and the outcome is returned instead.
-//
-// A false result means the consumer was stuck for the full criticalSendTimeout
-// and the event was dropped. Callers must treat that as "not reported": their
-// latch would otherwise suppress the fallback message and leave the user with
-// nothing at all.
+// emitCriticalStreamEventReport delivers a critical event and reports whether
+// the consumer took it: a non-blocking try first, then waiting up to
+// criticalSendTimeout for room.
 func emitCriticalStreamEventReport(ch chan<- StreamEvent, source string, event StreamEvent) (delivered bool) {
 	select {
 	case ch <- event:

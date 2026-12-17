@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ import (
 //	port_forward:
 //	  enabled: true
 //
-// It returns: {"port_forward": true, "port_forward.enabled": true}
+// It returns: {"port_forward": true, "port_forward.transport": true}
 func ParsePresenceMap(raw map[string]any) map[string]bool {
 	presence := make(map[string]bool)
 	walkPresenceMap(raw, "", presence)
@@ -64,16 +63,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- TLS ---
-	// Migrate legacy enabled/cert_file/key_file fields to the new cert_dir scheme.
-	// If cert_dir is unset but legacy cert_file points to an existing directory
-	// containing the cert, derive cert_dir from it (the cert directory already
-	// holds the matching key file per the standard layouts).
-	if cfg.TLS.CertDir == "" && cfg.TLS.CertFile != "" {
-		if dir := filepath.Dir(cfg.TLS.CertFile); dir != "." {
-			cfg.TLS.CertDir = dir
-		}
-	}
-	// Default cert directory when neither new nor legacy TLS is configured.
 	if cfg.TLS.CertDir == "" {
 		cfg.TLS.CertDir = DefaultTLSCertDir()
 	}
@@ -233,7 +222,7 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.Chat.AutoContinueMaxRetries = 0
 	}
 	// AutoRenameEnabled: default ON. This costs nothing on an install that has
-	// not configured the shared ai_summary model: the AI layer is gated a
+	// not configured the shared helper_model model: the AI layer is gated a
 	// second time on that model being present (service.AutoRenameEnabled), so
 	// the session simply keeps its synchronous local title — the fallback is
 	// the pre-existing behavior, not a new failure mode. Use the presence map
@@ -316,21 +305,19 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	} else if cfg.Session.MaxCount <= 0 {
 		cfg.Session.MaxCount = 15
 	}
-	// ArchiveRetentionEnabled: bool zero-value (false) is intentional default.
-	// Use presence map to distinguish "user wrote false" from "user omitted the field".
-	if p, ok := presence["session.archive_retention_enabled"]; ok && p {
-		// User explicitly set archive_retention_enabled, keep their value
-	} else {
-		cfg.Session.ArchiveRetentionEnabled = false
+	// DeletedRetentionEnabled: default TRUE — delete is a soft delete, so a
+	// disabled worker means deleted rows accumulate forever. Use the presence
+	// map to distinguish "user wrote false" from "user omitted the field".
+	if p, ok := presence["session.deleted_retention_enabled"]; !ok || !p {
+		cfg.Session.DeletedRetentionEnabled = true
 	}
-	// ArchiveRetentionDays: 0 = keep forever is the intentional DEFAULT —
-	// archived sessions should not vanish by surprise. The old `<= 0 → 30`
-	// rewrite made 0 unexpressable, so a user who wanted retention disabled
-	// was silently enrolled in a 30-day purge. Negative values clamp to 0.
-	// 0 = 永久保留即为默认值——归档会话不应莫名消失。旧的 `<= 0 → 30` 改写
-	// 使 0 无法表达,想关闭留存的用户被静默纳入 30 天清理。负值收敛为 0。
-	if cfg.Session.ArchiveRetentionDays < 0 {
-		cfg.Session.ArchiveRetentionDays = 0
+	// DeletedRetentionDays: default 7 days. 0 = keep forever is still an
+	// expressible choice for users who want a manual-only purge; negative
+	// values clamp to 0.
+	if p, ok := presence["session.deleted_retention_days"]; !ok || !p {
+		cfg.Session.DeletedRetentionDays = 7
+	} else if cfg.Session.DeletedRetentionDays < 0 {
+		cfg.Session.DeletedRetentionDays = 0
 	}
 	// DeleteACPOnDestroy: default TRUE. Deleting a conversation in ClawBench is
 	// meant to delete it, and leaving the agent's own transcript behind is what
@@ -347,23 +334,37 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- Port Forward ---
-	// Enabled only says "the feature exists". Which wire carries the forwards
-	// is decided by Transport below — that is what actually opens or skips the
-	// SSH listener.
-	//
-	// It is pinned here (rather than left to the file) because there is no
-	// longer a per-deployment reason to hide the whole feature: an install that
-	// only exposes the main HTTP port simply runs transport: h2. The bool
-	// zero-value trap no longer applies either, so a config that says false is
-	// converged on load.
-	cfg.PortForward.Enabled = true
+	// There is no longer an on/off switch: the feature is always available and
+	// which wire carries it is Transport below (an install that only exposes
+	// the main HTTP port simply runs transport: h2).
+	// --- Live (meeting TCP relay) ---
+	// Omitted means "main port + 10". An explicit 0 means disabled and must NOT
+	// be overwritten, which is why presence is consulted.
+	if !presence["live.tcp_port"] && cfg.Live.TCPPort == 0 {
+		port := cfg.Port + DefaultLiveTCPPortOffset
+		if port > 65535 {
+			// A main port near the top of the range (e.g. 65530) cannot use
+			// "main + 10". Clamp to the last usable port (still above the main
+			// port and below the range ceiling) rather than storing an invalid
+			// port that would make every meeting start with a failed relay
+			// bind. At port 65535 there is no port left above it: disable the
+			// relay (0) so the meeting goes straight to UDP.
+			if cfg.Port < 65535 {
+				port = 65535
+			} else {
+				port = 0
+			}
+		}
+		cfg.Live.TCPPort = port
+	}
+
 	// Persist host key to avoid SSH fingerprint mismatch after server restart
 	if cfg.PortForward.HostKey == "" {
 		cfg.PortForward.HostKey = filepath.Join(DataDir, "ssh_host_key")
 	}
-	// Transport is the server-side switch the clients follow. An omitted value,
-	// the retired "both" and anything unrecognized converge on the default
-	// (h2); "ssh" is the only other effective value.
+	// Transport is the server-side switch the clients follow. An omitted value
+	// and anything unrecognized converge on the default (h2); "ssh" is the only
+	// other effective value.
 	//
 	// This is the single repair point for hand-edited config.yaml: there is no
 	// standalone validator on the load path, so garbage would otherwise survive
@@ -383,19 +384,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// --- TTS ---
 	if cfg.TTS.Engine == "" {
 		cfg.TTS.Engine = "edge"
-	}
-	// Legacy agent-based summarize backends are gone: the agent CLIs are no
-	// longer summarizer backends, and the LLM path is the shared ai_summary
-	// model. Drop the value instead of migrating it — there is no equivalent to
-	// map it onto (guessing "api" left upgraded installs pointing at a backend
-	// with nothing bound, which read as a broken configuration forever).
-	agentBackends := map[string]bool{
-		"claude": true, "codebuddy": true, "opencode": true, "codex": true,
-		"qoder": true, "pi": true, "mimo": true,
-	}
-	if agentBackends[cfg.Summarize.TTSBackend] {
-		slog.Warn("summarize.tts_backend is a removed agent backend, falling back to simple", slog.String("old", cfg.Summarize.TTSBackend))
-		cfg.Summarize.TTSBackend = ""
 	}
 	if cfg.Summarize.TTSBackend == "" {
 		cfg.Summarize.TTSBackend = "simple"
@@ -449,13 +437,7 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.Meeting.Language = ""
 	}
 
-	// --- AISummary (shared AI model config) ---
-	// Legacy TTS summary config (summarize.tts_model / summarize.tts_api) was
-	// removed from the typed struct, so it no longer unmarshals and is simply
-	// ignored. Here we only ensure a format default.
-	if cfg.AISummary.API.BaseURL != "" && cfg.AISummary.Format == "" {
-		cfg.AISummary.Format = "openai"
-	}
+	// --- HelperModel（通用辅助模型）---
 	if cfg.TTS.Speed <= 0 {
 		cfg.TTS.Speed = 1.0
 	}
@@ -638,13 +620,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.RAG.VectorEnabled = true
 	}
 	// FTS is always enabled. The Enabled field controls vector embedding only.
-	// Backward compatibility: migrate deprecated Ollama fields to new generic fields.
-	if cfg.RAG.BaseURL == "" && cfg.RAG.OllamaBaseURL != "" {
-		cfg.RAG.BaseURL = cfg.RAG.OllamaBaseURL
-	}
-	if cfg.RAG.Model == "" && cfg.RAG.OllamaModel != "" {
-		cfg.RAG.Model = cfg.RAG.OllamaModel
-	}
 	if cfg.RAG.BaseURL == "" {
 		cfg.RAG.BaseURL = "http://localhost:11434"
 	}
@@ -669,9 +644,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if cfg.RAG.SearchPoolSize <= 0 {
 		cfg.RAG.SearchPoolSize = 20
 	}
-	if cfg.RAG.RetentionDays <= 0 {
-		cfg.RAG.RetentionDays = 90
-	}
 
 	// --- DingTalk ---
 	// Bool zero-value: enabled defaults to false (intentional — requires config), no presence check needed.
@@ -682,33 +654,18 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- PushMode ---
+	// The single source of truth for which push channel is on. DingTalk and
+	// Feishu have no Enabled field any more (a stored bool used to be derived
+	// from this value on every load, so editing it never stuck).
 	if cfg.PushMode == "" {
-		if cfg.DingTalk.Enabled {
-			cfg.PushMode = "dingtalk"
-		} else if cfg.Feishu.Enabled {
-			cfg.PushMode = "feishu"
-		} else {
-			cfg.PushMode = "native"
-		}
+		cfg.PushMode = "native"
 	}
-	// Keep DingTalk.Enabled in sync with PushMode
-	cfg.DingTalk.Enabled = cfg.PushMode == "dingtalk"
-	// Keep Feishu.Enabled in sync with PushMode
-	cfg.Feishu.Enabled = cfg.PushMode == "feishu"
-	// WeChat is deliberately NOT part of the derivation above and has no
-	// Enabled flag to sync. Its credentials only exist after a successful QR
-	// scan, and the scan writes push_mode itself — so deriving "wechat" from a
-	// leftover bot_token would silently re-enable a channel the user logged out
-	// of (or whose token the server has since expired).
+	// WeChat has no Enabled flag either: its gate is PushMode == "wechat" &&
+	// BotToken != "". Its credentials only exist after a successful QR scan,
+	// and the scan writes push_mode itself.
 
 	// --- Webhook ---
 	NormalizeWebhook(&cfg.Webhook)
-
-	// --- Forge (GitHub / GitLab integration) ---
-	// 开关与通知默认值在 internal/plugin/config/forge.go（功能自己声明）。
-	// 这里只做加载期的 key 迁移：老配置里主机名的大小写/别名要收敛成规范
-	// 写法，否则同一个主机在两张表里各存一份。
-	normalizeForgeCredentialKeys(cfg)
 
 	// --- Git history ---
 	if cfg.GitHistory.PageSize <= 0 {
@@ -719,23 +676,9 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- Skills (cross-agent skill discovery) ---
-	if len(cfg.Skills.Dirs) == 0 {
-		// Migrate the pre-list key. `dir` was the single user skill directory
-		// before `dirs` replaced it; a config written by an older build carries
-		// only `dir`, and ignoring it would silently drop the user's configured
-		// directory. Only used when the new key is absent — a config carrying
-		// both has already been migrated (or hand-edited), and the new key wins.
-		//
-		// There is deliberately NO default directory: an empty list means the
-		// user has no custom directories, and it must stay empty (a synthesized
-		// default would reappear after the user removed the last entry).
-		if cfg.Skills.LegacyDir != "" {
-			cfg.Skills.Dirs = []string{cfg.Skills.LegacyDir}
-		}
-	}
-	// The legacy key has served its purpose; clearing it keeps the next config
-	// write from emitting both forms.
-	cfg.Skills.LegacyDir = ""
+	// There is deliberately NO default directory: an empty list means the user
+	// has no custom directories, and it must stay empty (a synthesized default
+	// would reappear after the user removed the last entry).
 	// RefreshHours: 0 = startup-only is a meaningful choice, so it cannot use a
 	// `<= 0 → default` rewrite. Only an omitted field takes the 6h default;
 	// negative values (hand-edited yaml) clamp to 0.
@@ -787,79 +730,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	return autoPassword
-}
-
-// normalizeForgeCredentialKeys rewrites credential and scheme keys into the
-// canonical host form.
-//
-// Older builds stored whatever the user typed after only lowercasing and
-// trimming, so entering a URL — the very input this feature exists to support —
-// persisted a row keyed "https://gitlab.internal". Lookups normalize their
-// argument (ForgeToken calls NormalizeForgeHost), so such a row can never be
-// found, and DELETE normalizes too, so it can never be removed either. The
-// result is a credential the settings page reports as "Set" that no request can
-// use and no click can clear.
-//
-// Normalizing here fixes every existing install in one place, on load, rather
-// than leaving a permanent class of unreachable rows behind.
-func normalizeForgeCredentialKeys(cfg *Config) {
-	cfg.Forge.Credentials = normalizeForgeHostKeys(cfg.Forge.Credentials, "credential")
-	cfg.Forge.Schemes = normalizeForgeHostKeys(cfg.Forge.Schemes, "scheme")
-	cfg.Forge.Platforms = normalizeForgeHostKeys(cfg.Forge.Platforms, "platform")
-}
-
-// normalizeForgeHostKeys rebuilds a host-keyed map with canonical keys,
-// returning nil when there is nothing to do.
-//
-// On a collision the non-empty value wins: two spellings of one host must
-// collapse to a single entry, and an empty value is the absence of information
-// (an unset scheme), so it must not overwrite a real one. A collision between
-// two *different* non-empty values keeps the first in sorted order, which makes
-// the outcome deterministic rather than dependent on map iteration.
-func normalizeForgeHostKeys(in map[string]string, label string) map[string]string {
-	if len(in) == 0 {
-		return in
-	}
-	out := make(map[string]string, len(in))
-	changed := false
-
-	// Sort the source keys so a collision resolves the same way on every load.
-	keys := make([]string, 0, len(in))
-	for k := range in {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	for _, k := range keys {
-		v := in[k]
-		canonical := NormalizeForgeHost(k)
-		if canonical == "" {
-			// Nothing usable to key on; dropping it is the only option that
-			// does not leave an unreachable row behind.
-			slog.Warn("dropping forge entry with unusable host", slog.String("kind", label), slog.String("host", k))
-			changed = true
-			continue
-		}
-		if canonical != k {
-			changed = true
-		}
-		if existing, ok := out[canonical]; ok {
-			changed = true
-			if existing != "" {
-				// Keep the existing value; the loser is recorded so a genuine
-				// data conflict is visible rather than silently swallowed.
-				slog.Warn("forge host collision, keeping first value",
-					slog.String("kind", label), slog.String("host", canonical))
-				continue
-			}
-		}
-		out[canonical] = v
-	}
-
-	if !changed {
-		return in
-	}
-	return out
 }
 
 // NormalizeWebhook fills in the Webhook channel's defaults. It runs both when

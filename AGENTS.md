@@ -54,7 +54,7 @@ npm test                                # Vitest
 
 **市场**在 `internal/market/`（新包，只依赖 `model` / `cfgwrite` / `apphost` / `skill`，**不能引 handler**；handler 侧只有 `internal/handler/markets.go` 做鉴权与参数校验）。职责只有「发现 + 安装 + 来源账本」：装完仍落在 `mcp.servers` / 技能目录 / 应用目录，写配置必须走 `cfgwrite` 加锁，不要自己读文件再写。新增一种源类型 = 新适配器 + 在 `registry.go` 的类型表登记；不做「猜类型」兜底，认不出直接拒绝。
 
-**应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；**页面由平台从应用目录发出、与主界面同页渲染（不再用 iframe）**，页面脚本与 SDK 都是全局的，所以**同一时刻只挂一个应用页面**（切走卸载、切回重挂）。样式注入前由平台加作用域（`web/src/utils/styleScope.ts`），脚本包函数作用域（重复挂载不冲突）。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。**只有前端一个 SDK（`sdk/js`）**：应用后端不再有 SDK，它就是一个普通 HTTP 服务，照 [`docs/app-dev/backend-go.md`](docs/app-dev/backend-go.md) 用标准库写；`hosted-apps-dev/todo-app` 是那份写法的可运行范本，`capabilities_sdk_test.go` 钉住 `sdk/go` 不许回来。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程见 [`docs/app-dev/`](docs/app-dev/README.md)。
+**应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；**页面由平台从应用目录发出、与主界面同页渲染（不再用 iframe）**，页面脚本与 SDK 都是全局的，所以**同一时刻只挂一个应用页面**（切走卸载、切回重挂）。样式注入前由平台加作用域（`web/src/utils/styleScope.ts`），脚本包函数作用域（重复挂载不冲突）。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。**只有前端一个 SDK（`sdk/js`）**：应用后端不再有 SDK，它就是一个普通 HTTP 服务，照 [`hosted-apps-dev/docs/backend-go.md`](hosted-apps-dev/docs/backend-go.md) 用标准库写；`hosted-apps-dev/todo-app` 是那份写法的可运行范本，`capabilities_sdk_test.go` 钉住 `sdk/go` 不许回来。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程（含示例、随 npm 包一起发）见 [`hosted-apps-dev/docs/`](hosted-apps-dev/docs/README.md)。
 
 **前后端镜像对**（改一侧必须同步另一侧，否则同一段文本前后端解析不一致）：
 - `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts`
@@ -85,6 +85,8 @@ npm test                                # Vitest
 **加功能（页签 / 服务端总开关）先读 [`docs/plugin-dev/`](docs/plugin-dev/README.md)。** 前端 `web/src/plugins/<id>/`，后端 `internal/plugin/<id>/` 并在 `all.go` 加一行。
 
 **改 HTTP 接口必须同步 `internal/api/openapi.yaml`。** 字段名、参数名、方法**必须从 handler 代码里抄**，禁止凭路由名望文生义。路由唯一来源是 `RegisterRoutes`，`openapi_drift_test.go` 双向校验路径与鉴权（不校验字段名）。
+
+**改 `config.yaml` 的字段名 / 删字段必须走 `internal/cfgmigrate`。** 配置项不再有读路径兼容分支，老用户的老键全靠启动时一次性清洗：先在 `Clean` 里加规则把旧名搬走或删掉，再把 `ConfigVersion` 加一，然后 `GEN_CONFIG_SNAPSHOT=1 go test ./internal/cfgmigrate/ -run TestConfigKeysSnapshot_Generator` 更新 `testdata/config_keys.txt`，最后同步 `docs/user-guide/configuration.md` 里 `config_version` 的值。漏一步 `TestConfigKeysSnapshot` 就会红（它钉着「快照版本 = ConfigVersion = 文档版本」和「键集合没变」三件事），生成器也会拒绝在「有键消失但没升版本号」时改写快照。只新增字段不需要升版本号，重生成快照即可。详见 [`docs/plans/2026-12-16-config-key-cleanup-design.md`](docs/plans/2026-12-16-config-key-cleanup-design.md)。
 
 **`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/智能体/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
 

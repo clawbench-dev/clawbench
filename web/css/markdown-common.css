@@ -131,9 +131,10 @@
     border-radius: var(--radius-xs);
 }
 
-/* User message inline code uses translucent overlay on blue background */
+/* User message inline code uses translucent overlay on blue background.
+   8%：和气泡正文仍能区分开，又不会压得发黑。 */
 .chat-message.user code {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
     border-radius: var(--radius-xs);
 }
 
@@ -169,9 +170,12 @@
     background: var(--code-bg, var(--bg-tertiary));
 }
 
-/* User message code block uses translucent overlay on blue background */
+/* User message code block uses translucent overlay on blue background.
+   这是用户气泡里「一个块」的标准底色（12%），表格块照抄它（见 table.css 第 4 节）。
+   8% 太浅，在深色主题上几乎看不出这是代码块；12% 比 15%（旧值）淡一档但
+   仍然明确分层。改这里要同步 table.css 第 4 节那几个同值的选择器。 */
 .chat-message.user pre {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.12);
     overflow-x: auto;
 }
 
@@ -182,13 +186,13 @@
 }
 
 .chat-message.user .code-block-wrapper pre {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.12);
     border-radius: 0;
     margin: 0;
 }
 
 .chat-message.user .code-block-wrapper .code-block-header {
-    background: rgba(0, 0, 0, 0.1);
+    background: rgba(0, 0, 0, 0.08);
     border-bottom-color: rgba(255, 255, 255, 0.15);
 }
 
@@ -331,26 +335,6 @@
 .table-row-value ul,
 .table-row-value ol {
     margin: var(--space-3) 0;
-}
-
-.table-row-nav-btn {
-    padding: var(--space-3) var(--space-7);
-    border: 1px solid var(--border-color, #e0e0e0);
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary, #1a1a1a);
-    font-size: var(--font-size-md);
-    cursor: pointer;
-    transition: background var(--duration-base), opacity var(--duration-base);
-}
-
-.table-row-nav-btn:hover:not(:disabled) {
-    background: var(--border-color, #ddd);
-}
-
-.table-row-nav-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
 }
 
 /* Image */

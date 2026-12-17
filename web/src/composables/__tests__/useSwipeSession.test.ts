@@ -208,6 +208,31 @@ describe('swipe direction matches list order', () => {
     const { switchSession } = await swipe('s1', 200, 50)
     expect(switchSession).toHaveBeenCalledWith('s3')
   })
+
+  it('ignores short, slow and mostly-vertical swipes', async () => {
+    const mod = await import('@/composables/useSwipeSession')
+    const switchSession = vi.fn().mockResolvedValue(undefined)
+    const api = mod.useSwipeSession({ currentSessionId: ref('s1'), switchSession })
+
+    // 50px < 80px threshold
+    api.onTouchStart(createTouchEvent('touchstart', 200, 100))
+    api.onTouchEnd(createTouchEvent('touchend', 150, 100))
+
+    // duration > 500ms
+    const nowSpy = vi.spyOn(Date, 'now')
+    nowSpy.mockReturnValue(1_000)
+    api.onTouchStart(createTouchEvent('touchstart', 200, 100))
+    nowSpy.mockReturnValue(1_600)
+    api.onTouchEnd(createTouchEvent('touchend', 50, 100))
+    nowSpy.mockRestore()
+
+    // |dy| > |dx| * 0.75 (100 > 75)
+    api.onTouchStart(createTouchEvent('touchstart', 200, 100))
+    api.onTouchEnd(createTouchEvent('touchend', 100, 200))
+
+    await new Promise(r => setTimeout(r, 20))
+    expect(switchSession).not.toHaveBeenCalled()
+  })
 })
 
 describe('desktop Ctrl+arrow mapping', () => {
@@ -238,92 +263,6 @@ describe('desktop Ctrl+arrow mapping', () => {
     expect(arrowBranch('ArrowLeft')).toMatch(/swipeToPrev\(\)/)
     expect(arrowBranch('ArrowLeft')).not.toMatch(/swipeToNext\(\)/)
   })
-})
-
-/**
- * Pure swipe classification logic — extracted for testability.
- * Mirrors the logic in useSwipeSession.onTouchEnd.
- */
-export function classifySwipe(
-    deltaX: number,
-    deltaY: number,
-    duration: number,
-    threshold = 80,
-    maxDuration = 500,
-    maxVerticalRatio = 0.75,
-): 'left' | 'right' | null {
-    if (duration > maxDuration) return null
-    if (Math.abs(deltaY) > Math.abs(deltaX) * maxVerticalRatio) return null
-    if (Math.abs(deltaX) < threshold) return null
-    if (deltaX < 0) return 'left'
-    return 'right'
-}
-
-// ── classifySwipe ──
-
-describe('classifySwipe', () => {
-    it('returns "left" for negative deltaX exceeding threshold', () => {
-        expect(classifySwipe(-100, 0, 200)).toBe('left')
-    })
-
-    it('returns "right" for positive deltaX exceeding threshold', () => {
-        expect(classifySwipe(100, 0, 200)).toBe('right')
-    })
-
-    it('returns null for slow swipes (duration > 500ms)', () => {
-        expect(classifySwipe(-100, 0, 600)).toBeNull()
-    })
-
-    it('returns null for short swipes (deltaX < 80px)', () => {
-        expect(classifySwipe(-50, 0, 200)).toBeNull()
-    })
-
-    it('returns null when vertical movement dominates', () => {
-        // deltaY > deltaX * 0.75
-        expect(classifySwipe(100, 80, 200)).toBeNull()
-    })
-
-    it('allows slight vertical movement', () => {
-        // deltaY < deltaX * 0.75
-        expect(classifySwipe(100, 50, 200)).toBe('right')
-    })
-
-    it('returns null for zero deltaX', () => {
-        expect(classifySwipe(0, 0, 200)).toBeNull()
-    })
-
-    it('returns null exactly at threshold boundary', () => {
-        expect(classifySwipe(-80, 0, 200)).toBe('left') // exactly threshold = pass
-    })
-
-    it('returns null exactly at max duration boundary', () => {
-        expect(classifySwipe(-100, 0, 500)).toBe('left') // exactly max = pass
-    })
-
-    it('returns null when vertical ratio equals threshold', () => {
-        // deltaY === deltaX * 0.75 → Math.abs(75) > Math.abs(100) * 0.75 = 75
-        // 75 > 75 is false, so it passes the vertical check → returns 'right'
-        // Actually: 75 > 75 is false, so the check passes and swipe is classified
-        // The condition is deltaY > deltaX * ratio (strict greater than)
-        expect(classifySwipe(100, 75, 200)).toBe('right')
-    })
-
-    it('handles negative deltaY (swipe up-right)', () => {
-        expect(classifySwipe(100, -50, 200)).toBe('right')
-    })
-
-    it('handles diagonal swipes within vertical ratio', () => {
-        expect(classifySwipe(-120, 30, 300)).toBe('left')
-    })
-
-    it('respects custom threshold', () => {
-        expect(classifySwipe(-50, 0, 200, 100)).toBeNull() // below custom threshold
-        expect(classifySwipe(-100, 0, 200, 100)).toBe('left') // above custom threshold
-    })
-
-    it('respects custom maxDuration', () => {
-        expect(classifySwipe(-100, 0, 400, 80, 300)).toBeNull() // above custom maxDuration
-    })
 })
 
 // ── getNextSessionIndex / getPrevSessionIndex ──

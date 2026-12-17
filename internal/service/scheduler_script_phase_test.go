@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	title_source TEXT NOT NULL DEFAULT '',
 	compacted INTEGER NOT NULL DEFAULT 0,
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	context_state TEXT DEFAULT '',
 	last_read_at DATETIME,
 	awaiting_user_at DATETIME,

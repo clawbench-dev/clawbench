@@ -85,8 +85,8 @@ var hotReloadFields = map[string]bool{
 	"chat.session_sort_recent":               true,
 	"language":                               true,
 	"session.max_count":                      true,
-	"session.archive_retention_enabled":      true,
-	"session.archive_retention_days":         true,
+	"session.deleted_retention_enabled":      true,
+	"session.deleted_retention_days":         true,
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -104,8 +104,6 @@ var hotReloadFields = map[string]bool{
 	"terminal.buffer_lines": true,
 	// TTS engine + sub-configs — recreate provider
 	"tts.engine":              true,
-	"tts.tts_model":           true, // forward-compatible: MiniMax TTS model name (no-op until MiniMax provider is wired)
-	"tts.format":              true, // forward-compatible: audio format override (no-op, inferred from engine)
 	"tts.openai.base_url":     true,
 	"tts.openai.api_key":      true,
 	"tts.openai.model":        true,
@@ -180,11 +178,11 @@ var hotReloadFields = map[string]bool{
 	"stt.idle_exit_seconds":        true,
 	"stt.barge_in":                 true,
 	"stt.barge_in_words":           true,
-	// Summarize — reconstruct TTS summarizer from shared ai_summary
+	// Summarize — reconstruct TTS summarizer from shared helper_model
 	"summarize.tts_backend":     true,
 	"summarize.auto_junk_ratio": true,
-	"ai_summary.model":          true,
-	"ai_summary.provider_id":    true,
+	"helper_model.model":        true,
+	"helper_model.provider_id":  true,
 	// Meeting minutes — read at generation time from ConfigInstance, so a
 	// changed default takes effect on the next meeting without a restart.
 	// attendee_name is 参会称呼: read when a meeting starts and when the minutes
@@ -197,9 +195,11 @@ var hotReloadFields = map[string]bool{
 	"meeting.minutes_max_tokens":       true,
 	"meeting.agent_minutes":            true,
 	"meeting.agent_minutes_max_rounds": true,
+	// Meeting TCP relay port — read from ConfigInstance when a meeting starts,
+	// so a changed port applies to the next meeting without a restart.
+	"live.tcp_port": true,
 	// Port Forward — transport decides which listener exists; switching it
 	// starts or stops the SSH listener (see hotReloadSSH in cmd/server).
-	"port_forward.enabled":       true,
 	"port_forward.port":          true,
 	"port_forward.allowed_ports": true,
 	"port_forward.transport":     true,
@@ -213,7 +213,6 @@ var hotReloadFields = map[string]bool{
 	"rag.batch_size":       true,
 	"rag.search_limit":     true,
 	"rag.search_pool_size": true,
-	"rag.retention_days":   true,
 	// Knowledge base — its own indexer, sharing the RAG embedder settings
 	"kb.enabled":               true,
 	"kb.auto_inject":           true,
@@ -224,12 +223,10 @@ var hotReloadFields = map[string]bool{
 	"kb.max_text_mb":           true,
 	"kb.poll_interval":         true,
 	"kb.embed_batch_size":      true,
-	"dingtalk.enabled":         true,
 	"dingtalk.app_key":         true,
 	"dingtalk.app_secret":      true,
 	"dingtalk.agent_id":        true,
 	"dingtalk.users":           true,
-	"feishu.enabled":           true,
 	"feishu.app_id":            true,
 	"feishu.app_secret":        true,
 	"feishu.users":             true,
@@ -426,9 +423,10 @@ type configResponse struct {
 	TTS                   configTTS            `json:"tts"`
 	STT                   configSTT            `json:"stt"`
 	RAG                   configRAG            `json:"rag"`
+	Live                  configLive           `json:"live"`
 	PortForward           configPortForward    `json:"port_forward"`
 	Summarize             configSummarize      `json:"summarize"`
-	AISummary             configAISummary      `json:"ai_summary"`
+	HelperModel           configHelperModel    `json:"helper_model"`
 	Meeting               configMeeting        `json:"meeting"`
 	DingTalk              configDingTalk       `json:"dingtalk"`
 	Feishu                configFeishu         `json:"feishu"`
@@ -448,6 +446,7 @@ type configResponse struct {
 	WebDAV                configWebDAV         `json:"webdav"`
 	GitHistory            configGitHistory     `json:"git_history"`
 	UsageMeter            configUsageMeter     `json:"usage_meter"`
+	SelfImprove           configSelfImprove    `json:"self_improve"`
 	MCP                   configMCP            `json:"mcp"`
 	ShellEnv              configShellEnv       `json:"shell_env"`
 	Drawio                configDrawio         `json:"drawio"`
@@ -557,6 +556,34 @@ type configUsageMeter struct {
 }
 
 // configShellEnv exposes the agent process environment switch.
+// configSelfImprove is the self-improvement loop's configuration as sent to
+// the client. It mirrors model.SelfImproveConfig field for field: the settings
+// page edits a whole block, so a missing key reads as "off/zero" there and a
+// missing row here would silently disable a feature the user turned on.
+type configSelfImprove struct {
+	Enabled             bool   `json:"enabled"`
+	Interval            string `json:"interval"`
+	At                  string `json:"at"`
+	MaxDuration         string `json:"max_duration"`
+	CatchUp             bool   `json:"catch_up"`
+	MaxInputTokens      int    `json:"max_input_tokens"`
+	MaxSkillWrites      int    `json:"max_skill_writes"`
+	AllowCreateSkill    bool   `json:"allow_create_skill"`
+	AllowCrossProject   bool   `json:"allow_cross_project"`
+	AllowPromoteGlobal  bool   `json:"allow_promote_global"`
+	PromoteMinProjects  int    `json:"promote_min_projects"`
+	InjectManagedOnly   bool   `json:"inject_managed_only"`
+	InjectPinned        bool   `json:"inject_pinned"`
+	LogReads            bool   `json:"log_reads"`
+	RejectedKeep        int    `json:"rejected_keep"`
+	MaxSessionsPerRun   int    `json:"max_sessions_per_run"`
+	ProjectContext      bool   `json:"project_context"`
+	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
+	MemoryInjectLimit   int    `json:"memory_inject_limit"`
+	MemoryMaxEntries    int    `json:"memory_max_entries"`
+	DeleteRetentionDays int    `json:"delete_retention_days"`
+}
+
 type configShellEnv struct {
 	Inherit bool `json:"inherit"`
 }
@@ -588,8 +615,8 @@ type configUser struct {
 
 type configSession struct {
 	MaxCount                int  `json:"max_count"`
-	ArchiveRetentionEnabled bool `json:"archive_retention_enabled"`
-	ArchiveRetentionDays    int  `json:"archive_retention_days"`
+	DeletedRetentionEnabled bool `json:"deleted_retention_enabled"`
+	DeletedRetentionDays    int  `json:"deleted_retention_days"`
 	DeleteACPOnDestroy      bool `json:"delete_acp_on_destroy"`
 }
 
@@ -613,8 +640,6 @@ type configTerminal struct {
 
 type configTTS struct {
 	Engine        string            `json:"engine"`
-	TTSModel      string            `json:"tts_model"`
-	Format        string            `json:"format"`
 	Speed         float64           `json:"speed"`
 	Voice         string            `json:"voice"`
 	MaxCacheFiles int               `json:"max_cache_files"`
@@ -745,7 +770,6 @@ type configRAG struct {
 	BatchSize      int    `json:"batch_size"`
 	SearchLimit    int    `json:"search_limit"`
 	SearchPoolSize int    `json:"search_pool_size"`
-	RetentionDays  int    `json:"retention_days"`
 }
 
 type configPortForward struct {
@@ -754,12 +778,18 @@ type configPortForward struct {
 	Transport string `json:"transport"`
 }
 
+// configLive is the meeting transport section. Only the TCP relay port is
+// editable from the settings panel; host/public_host stay in config.yaml.
+type configLive struct {
+	TCPPort int `json:"tcp_port"`
+}
+
 type configSummarize struct {
 	TTSBackend    string  `json:"tts_backend"`
 	AutoJunkRatio float64 `json:"auto_junk_ratio"`
 }
 
-type configAISummary struct {
+type configHelperModel struct {
 	// ProviderID is the providers row that supplies the endpoint, key and wire
 	// format. nil = the shared summary model is unconfigured.
 	ProviderID *int64 `json:"provider_id,omitempty"`
@@ -768,11 +798,55 @@ type configAISummary struct {
 	// provider's default. The settings row shows this, so an empty label would
 	// claim the summarizer has no model when it does (issue #786).
 	Model string `json:"model"`
+	// Tasks is 每个场景各自用哪个模型。只有「自己配过」的场景会出现在这里：
+	// 没配的场景不占一个 key，读它的人看到缺省就是「跟随通用辅助模型」。
+	Tasks map[string]configHelperTask `json:"tasks,omitempty"`
+}
+
+// configHelperTask is one scene's own model choice, as the settings page sees
+// it. Model is again the RESOLVED id (the provider's default when the user left
+// it blank), so the row can show what will really be called.
+type configHelperTask struct {
+	ProviderID *int64 `json:"provider_id,omitempty"`
+	Model      string `json:"model"`
 }
 
 // configMeeting exposes the meeting-minutes defaults and output limit. It has
-// no model fields on purpose: minutes reuse the shared ai_summary model — unless
+// no model fields on purpose: minutes reuse the shared helper_model model — unless
 // AgentMinutes is on, in which case they run on the built-in agent.
+// buildConfigHelperTasks builds the per-scene table the settings page renders.
+//
+// Only scenes that have their OWN binding appear: a scene with no entry means
+// "follows the general model", and listing every scene with nil provider_ids
+// would make the payload one empty entry per scene.
+func buildConfigHelperTasks(cfg model.HelperModelConfig) map[string]configHelperTask {
+	if len(cfg.Tasks) == 0 {
+		return nil
+	}
+	out := make(map[string]configHelperTask, len(cfg.Tasks))
+	for _, meta := range model.SummaryTaskOrder() {
+		tc := cfg.Tasks[meta.ID]
+		if tc.ProviderID == nil {
+			continue
+		}
+		// Resolve the model the same way the caller will: an empty model means
+		// the provider's default, and the row must show what actually runs.
+		asc := model.HelperModelConfig{ProviderID: tc.ProviderID, Model: tc.Model}
+		out[string(meta.ID)] = configHelperTask{
+			ProviderID: tc.ProviderID,
+			Model:      asc.SummaryModel(),
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// configMeeting exposes the meeting-minutes defaults and output limit. It has
+// no model fields on purpose: minutes reuse the shared helper_model model —
+// unless AgentMinutes is on, in which case they run on the built-in agent.
+// (每个场景自己的模型在 helper_model.tasks 里，不在这一页。)
 type configMeeting struct {
 	// AttendeeName is 参会称呼: the name a meeting shows for the user. It is
 	// separate from user.nickname (how agents address the user) on purpose —
@@ -792,7 +866,6 @@ type configMeeting struct {
 }
 
 type configDingTalk struct {
-	Enabled   bool     `json:"enabled"`
 	AppKey    string   `json:"app_key"`
 	AppSecret string   `json:"app_secret"`
 	AgentID   int64    `json:"agent_id"`
@@ -800,7 +873,6 @@ type configDingTalk struct {
 }
 
 type configFeishu struct {
-	Enabled   bool     `json:"enabled"`
 	AppID     string   `json:"app_id"`
 	AppSecret string   `json:"app_secret"`
 	Users     []string `json:"users"`
@@ -1297,8 +1369,8 @@ var PatchableConfigPaths = map[string]bool{
 	"chat.session_sort_recent":               true,
 	"language":                               true,
 	"session.max_count":                      true,
-	"session.archive_retention_enabled":      true,
-	"session.archive_retention_days":         true,
+	"session.deleted_retention_enabled":      true,
+	"session.deleted_retention_days":         true,
 	"session.delete_acp_on_destroy":          true,
 	"recent_projects.max_count":              true,
 	"upload.max_size_mb":                     true,
@@ -1306,8 +1378,6 @@ var PatchableConfigPaths = map[string]bool{
 	"upload.retention_enabled":               true,
 	"upload.retention_days":                  true,
 	"tts.engine":                             true,
-	"tts.tts_model":                          true,
-	"tts.format":                             true,
 	"tts.speed":                              true,
 	"tts.voice":                              true,
 	"tts.max_cache_files":                    true,
@@ -1391,15 +1461,13 @@ var PatchableConfigPaths = map[string]bool{
 	"rag.batch_size":                         true,
 	"rag.search_limit":                       true,
 	"rag.search_pool_size":                   true,
-	"rag.retention_days":                     true,
-	"port_forward.enabled":                   true,
 	"port_forward.port":                      true,
 	"port_forward.allowed_ports":             true,
-	"port_forward.transport":                 true, // accepted but ignored: pinned to "both" in applyConfigPatch
+	"port_forward.transport":                 true,
 	"summarize.tts_backend":                  true,
 	"summarize.auto_junk_ratio":              true,
-	"ai_summary.model":                       true,
-	"ai_summary.provider_id":                 true,
+	"helper_model.model":                     true,
+	"helper_model.provider_id":               true,
 	"meeting.attendee_name":                  true,
 	"meeting.auto_minutes":                   true,
 	"meeting.proofread":                      true,
@@ -1408,12 +1476,11 @@ var PatchableConfigPaths = map[string]bool{
 	"meeting.minutes_max_tokens":             true,
 	"meeting.agent_minutes":                  true,
 	"meeting.agent_minutes_max_rounds":       true,
-	"dingtalk.enabled":                       true,
+	"live.tcp_port":                          true,
 	"dingtalk.app_key":                       true,
 	"dingtalk.app_secret":                    true,
 	"dingtalk.agent_id":                      true,
 	"dingtalk.users":                         true,
-	"feishu.enabled":                         true,
 	"feishu.app_id":                          true,
 	"feishu.app_secret":                      true,
 	"feishu.users":                           true,
@@ -1473,7 +1540,75 @@ func IsPatchablePath(path string) bool {
 	if PatchableConfigPaths[path] {
 		return true
 	}
+	// helper_model.tasks.<scene>.<field>：场景是动态的（10 个，且在增长），
+	// 把每个场景 × 每个字段的路径写死进白名单会随场景表漂移。这里按前缀放行，场景名本身
+	// 由 validateHelperModelTasks 校验。
+	if isHelperModelTaskPath(path) {
+		return true
+	}
 	return config.Owns(path)
+}
+
+// isHelperModelTaskPath reports whether path is a per-scene settings path:
+// `helper_model.tasks.<scene>.provider_id` / `.model`, the scene object
+// `helper_model.tasks.<scene>` itself, or the boolean
+// `helper_model.tasks_cleared` that clears every scene at once.
+//
+// 场景对象本身也要放行，因为它可以收到 null（= 清掉这个场景自己的配置）。判 null
+// 走的不是"对象递归"那条分支，而是叶子那条（IsPatchablePath），所以 <scene> 必须
+// 在可 PATCH 的名单里 —— 不放行就是
+// `field 'helper_model.tasks.next_step' is not allowed`，用户点「跟随通用辅助模型」
+// 会收到 400。
+//
+// 但容器只能以 null 或对象的形式出现：对象要递归（走 hasPatchableDescendant 那
+// 条），所以「叶子不能是对象」的守卫得知道 <scene> 不是叶子 —— 那是
+// isHelperModelTaskContainer 回答的问题。
+func isHelperModelTaskPath(path string) bool {
+	const prefix = "helper_model.tasks"
+	// 「全部用同一个」的标记：一个布尔叶子。
+	if path == prefix+"_cleared" {
+		return true
+	}
+	if !strings.HasPrefix(path, prefix+".") {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix+".")
+	// <scene>（null 或对象都可以）
+	if i := strings.LastIndex(rest, "."); i < 0 {
+		_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+		return known
+	}
+	// <scene>.<field>
+	field := rest[strings.LastIndex(rest, ".")+1:]
+	if field != "provider_id" && field != "model" {
+		return false
+	}
+	scene := rest[:strings.LastIndex(rest, ".")]
+	_, known := model.SummaryTaskByID(model.SummaryTask(scene))
+	return known
+}
+
+// isHelperModelTaskContainer reports whether path may receive an OBJECT — i.e.
+// it is a container, not a scalar leaf. `helper_model.tasks.<scene>` is the one
+// patchable path that is both: it takes null (clearing the scene) and an object
+// (setting it), so the "a leaf must not receive a map" guard has to let it
+// through.
+//
+// 除了它之外，`helper_model.tasks` / `helper_model.tasks_cleared` /
+// `helper_model.tasks.<scene>.<field>` 都不是容器（前者是根节点、后两者是标量
+// 叶子），收到对象仍然是错的。
+func isHelperModelTaskContainer(path string) bool {
+	const prefix = "helper_model.tasks."
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	// 只有 <scene> 一层是容器；带点的是字段叶子。
+	if strings.Contains(rest, ".") {
+		return false
+	}
+	_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+	return known
 }
 
 // AllPatchablePaths 返回全部可 PATCH 的配置路径（两个来源的并集）。
@@ -1538,12 +1673,6 @@ var validUILanguages = map[string]bool{
 // validSummarizeBackends is the set of valid summarization backend values.
 var validSummarizeBackends = map[string]bool{
 	"": true, "simple": true, "api": true, "auto": true,
-}
-
-// validTTSFormats is the set of valid TTS output format values.
-// Empty string is accepted separately (means "use default"), not as a format value.
-var validTTSFormats = map[string]bool{
-	"mp3": true, "wav": true, "pcm": true,
 }
 
 // validOpenAIStreamModes is the set of valid OpenAI TTS stream modes.
@@ -1620,8 +1749,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		},
 		Session: configSession{
 			MaxCount:                cfg.Session.MaxCount,
-			ArchiveRetentionEnabled: cfg.Session.ArchiveRetentionEnabled,
-			ArchiveRetentionDays:    cfg.Session.ArchiveRetentionDays,
+			DeletedRetentionEnabled: cfg.Session.DeletedRetentionEnabled,
+			DeletedRetentionDays:    cfg.Session.DeletedRetentionDays,
 			DeleteACPOnDestroy:      cfg.Session.DeleteACPOnDestroy,
 		},
 		RecentProjects: configRecentProjects{
@@ -1641,8 +1770,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		},
 		TTS: configTTS{
 			Engine:        cfg.TTS.Engine,
-			TTSModel:      cfg.TTS.TTSModel,
-			Format:        cfg.TTS.Format,
 			Speed:         cfg.TTS.Speed,
 			Voice:         cfg.TTS.Voice,
 			MaxCacheFiles: cfg.TTS.MaxCacheFiles,
@@ -1719,8 +1846,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			BatchSize:      cfg.RAG.BatchSize,
 			SearchLimit:    cfg.RAG.SearchLimit,
 			SearchPoolSize: cfg.RAG.SearchPoolSize,
-			RetentionDays:  cfg.RAG.RetentionDays,
 		},
+		Live: configLive{TCPPort: cfg.Live.TCPPort},
 		PortForward: configPortForward{
 			// Pinned rather than echoed: the feature itself is always available
 			// (see ApplyDefaults). Which wire carries it is Transport below.
@@ -1734,9 +1861,10 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			TTSBackend:    cfg.Summarize.TTSBackend,
 			AutoJunkRatio: cfg.Summarize.AutoJunkRatio,
 		},
-		AISummary: configAISummary{
-			ProviderID: cfg.AISummary.ProviderID,
-			Model:      cfg.AISummary.SummaryModel(),
+		HelperModel: configHelperModel{
+			ProviderID: cfg.HelperModel.ProviderID,
+			Model:      cfg.HelperModel.SummaryModel(),
+			Tasks:      buildConfigHelperTasks(cfg.HelperModel),
 		},
 		Meeting: configMeeting{
 			AttendeeName:     cfg.Meeting.AttendeeName,
@@ -1750,14 +1878,12 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			AgentMinutesMaxRounds: cfg.Meeting.AgentMinutesMaxRounds,
 		},
 		DingTalk: configDingTalk{
-			Enabled:   cfg.DingTalk.Enabled,
 			AppKey:    cfg.DingTalk.AppKey,
 			AppSecret: cfg.DingTalk.AppSecret,
 			AgentID:   cfg.DingTalk.AgentID,
 			Users:     cfg.DingTalk.Users,
 		},
 		Feishu: configFeishu{
-			Enabled:   cfg.Feishu.Enabled,
 			AppID:     cfg.Feishu.AppID,
 			AppSecret: cfg.Feishu.AppSecret,
 			Users:     cfg.Feishu.Users,
@@ -1831,7 +1957,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		WebDAV: configWebDAV{
 			Enabled:      cfg.WebDAV.Enabled,
 			Root:         cfg.WebDAV.Root,
-			Username:     cfg.WebDAV.Username,
+			Username:     model.DefaultWebDAVUsername,
 			Password:     cfg.WebDAV.Password,
 			PasswordAuto: cfg.WebDAV.PasswordAuto,
 			ReadOnly:     cfg.WebDAV.ReadOnly,
@@ -1849,6 +1975,29 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			Metric:     cfg.UsageMeter.Metric,
 			AgentIDs:   cfg.UsageMeter.AgentIDs,
 			Quota:      cfg.UsageMeter.Quota,
+		},
+		SelfImprove: configSelfImprove{
+			Enabled:             cfg.SelfImprove.Enabled,
+			Interval:            cfg.SelfImprove.Interval,
+			At:                  cfg.SelfImprove.At,
+			MaxDuration:         cfg.SelfImprove.MaxDuration,
+			CatchUp:             cfg.SelfImprove.CatchUp,
+			MaxInputTokens:      cfg.SelfImprove.MaxInputTokens,
+			MaxSkillWrites:      cfg.SelfImprove.MaxSkillWrites,
+			AllowCreateSkill:    cfg.SelfImprove.AllowCreateSkill,
+			AllowCrossProject:   cfg.SelfImprove.AllowCrossProject,
+			AllowPromoteGlobal:  cfg.SelfImprove.AllowPromoteGlobal,
+			PromoteMinProjects:  cfg.SelfImprove.PromoteMinProjects,
+			InjectManagedOnly:   cfg.SelfImprove.InjectManagedOnly,
+			InjectPinned:        cfg.SelfImprove.InjectPinned,
+			LogReads:            cfg.SelfImprove.LogReads,
+			RejectedKeep:        cfg.SelfImprove.RejectedKeep,
+			MaxSessionsPerRun:   cfg.SelfImprove.MaxSessionsPerRun,
+			ProjectContext:      cfg.SelfImprove.ProjectContext,
+			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
+			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
+			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
+			DeleteRetentionDays: cfg.SelfImprove.DeleteRetentionDays,
 		},
 	}
 
@@ -2021,7 +2170,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// it is the documentation of what a restart is needed for).
 	coldFields := make([]string, 0) // always non-nil so JSON serializes as [] not null
 	for _, f := range changedFields {
-		if !hotReloadFields[f] && !plugins.IsFeatureSwitchPath(f) {
+		if !hotReloadFields[f] && !plugins.IsFeatureSwitchPath(f) && !isHelperModelTaskPath(f) {
 			coldFields = append(coldFields, f)
 		}
 	}
@@ -2159,7 +2308,11 @@ func validatePatchFields(patch map[string]any, prefix string) ([]string, error) 
 			// recursing would silently accept an empty object, and the merged
 			// YAML (e.g. `wallpaper_enabled: {}`) would then fail to unmarshal
 			// into the typed config on the next startup.
-			if IsPatchablePath(path) {
+			//
+			// `helper_model.tasks.<scene>` 是个例外：它两边都算 —— 收 null（当叶子
+			// 走），也收对象（当容器递归）。所以用 isHelperModelTaskLeaf 把"这个
+			// 路径是纯标量叶子"和"这个路径可 PATCH"分开判。
+			if IsPatchablePath(path) && !isHelperModelTaskContainer(path) {
 				return nil, fmt.Errorf("field '%s' must be a scalar value, not an object", path)
 			}
 			// An object is only allowed when it can contain something
@@ -2208,7 +2361,41 @@ func hasPatchableDescendant(path string) bool {
 			return true
 		}
 	}
+	// helper_model.tasks 下面的路径是动态的（8 个场景 × 2 字段），不在上面
+	// 任何一张静态表里。不认它，`{"helper_model":{"tasks":{...}}}` 会先被判成
+	// "不允许的子树"——每次保存场景模型都是 400。
+	if helperModelTasksHasPatchableDescendant(prefix) {
+		return true
+	}
 	return false
+}
+
+// helperModelTasksHasPatchableDescendant says "yes" for the containers above the
+// per-scene leaves: `helper_model.tasks` and `helper_model.tasks.<scene>`.
+//
+// 判断用已知场景表，所以 `helper_model.tasks.nonsense` 仍然不算容器 ——
+// 那个名字校验层会拒。
+func helperModelTasksHasPatchableDescendant(prefix string) bool {
+	const root = "helper_model.tasks"
+	// tasks_cleared 是个布尔叶子，不是容器 —— 它不该被这条判断当成容器。
+	if prefix == root+"_cleared" {
+		return false
+	}
+	if !strings.HasPrefix(prefix, root) {
+		return false
+	}
+	rest := strings.TrimPrefix(prefix, root)
+	if rest == "" || rest == "." {
+		return true // helper_model.tasks
+	}
+	rest = strings.TrimPrefix(rest, ".")
+	// helper_model.tasks.<scene>（叶子下面不该再有东西，但这条正则式判断只负责
+	// 回答"这个对象是不是有内容的容器"）
+	if i := strings.Index(rest, "."); i >= 0 {
+		rest = rest[:i]
+	}
+	_, known := model.SummaryTaskByID(model.SummaryTask(rest))
+	return known
 }
 
 // errUserNicknameTaken is the sentinel for a user.nickname that collides
@@ -2253,7 +2440,7 @@ func (e *configValueError) templateData() map[string]any {
 	return out
 }
 
-// aiSummaryProviderError reports a rejected ai_summary provider binding.
+// aiSummaryProviderError reports a rejected helper_model provider binding.
 //
 // These used to be bare fmt.Errorf values, which serveConfigPatch turned into
 // the generic `invalid_value` body — and the API helper surfaces only `error`,
@@ -2265,6 +2452,128 @@ func aiSummaryProviderError(field, reason string) error {
 		Field:  field,
 		Data:   map[string]any{"Reason": reason},
 	}
+}
+
+// effectiveModelFromPatch returns the model a helper_model patch would leave
+// behind: the patched value when present, otherwise the stored one.
+func effectiveModelFromPatch(patch map[string]any, stored string) string {
+	if m, ok := patch["model"].(string); ok {
+		return m
+	}
+	return stored
+}
+
+// validateHelperProviderBinding checks that a provider can back an auxiliary
+// model, and that the model is one it actually serves.
+//
+// field is the settings path to report the error against — "helper_model" for
+// the general model, "helper_model.tasks.<scene>" for a scene's own.
+//
+// The rules: the row must exist, it must speak openai or anthropic (the only
+// two wire formats the summarizer implements), it must have an endpoint (a
+// key-only provider only injects credentials into an agent's environment), and
+// when it curates a model list the chosen model has to be in it.
+func validateHelperProviderBinding(field string, providerID int64, modelName string) error {
+	provider := model.GetProvider(providerID)
+	if provider == nil {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %d not found", providerID))
+	}
+	if provider.Protocol != model.ProviderProtocolAnthropic && provider.Protocol != model.ProviderProtocolOpenAI {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %q speaks %s, but the summary model only supports openai/anthropic", provider.Name, provider.Protocol))
+	}
+	// A provider without a base_url only injects credentials into an agent's
+	// environment (see docs/spec/features/model-providers.md); it has nowhere to
+	// send a completion request. Binding one here used to succeed and then leave
+	// every summary feature silently disabled, because SummaryEndpoint reports
+	// "not configured".
+	if provider.BaseURL == "" {
+		return aiSummaryProviderError(field+".provider_id",
+			fmt.Sprintf("provider %q has no API endpoint, so it cannot back the summary model", provider.Name))
+	}
+	// When the provider curates its models, the summary model must be one of
+	// them — otherwise the picker offers what the endpoint rejects.
+	if len(provider.Models) > 0 && modelName != "" && !slices.Contains(provider.Models, modelName) {
+		return aiSummaryProviderError(field+".model",
+			fmt.Sprintf("%q is not in the model list of provider %q", modelName, provider.Name))
+	}
+	return nil
+}
+
+// validateHelperModelTasks checks the per-scene overrides in a helper_model
+// patch. Each scene follows the same rules as the general model, and the scene
+// key itself must be one we know: a typo would otherwise be stored and never
+// read.
+func validateHelperModelTasks(tasks map[string]any) error {
+	for id, raw := range tasks {
+		task := model.SummaryTask(id)
+		if _, known := model.SummaryTaskByID(task); !known {
+			return aiSummaryProviderError("helper_model.tasks",
+				fmt.Sprintf("%q is not a known scene", id))
+		}
+		if err := validateHelperModelTaskEntry(id, task, raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateHelperModelTaskEntry validates one scene entry. A null entry is not an
+// error: it clears the scene (back to 「跟随通用辅助模型」).
+func validateHelperModelTaskEntry(id string, task model.SummaryTask, raw any) error {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		if raw == nil {
+			return nil
+		}
+		return aiSummaryProviderError("helper_model.tasks."+id, "must be an object or null")
+	}
+	modelName := ""
+	if rm, present := entry["model"]; present {
+		s, ok := rm.(string)
+		if !ok {
+			return aiSummaryProviderError("helper_model.tasks."+id+".model", "must be a string")
+		}
+		modelName = s
+	}
+	providerID, cleared, err := helperModelTaskProviderID(id, entry)
+	if err != nil || cleared {
+		return err
+	}
+	// Switching the scene to another provider without naming a model keeps the
+	// previously stored model (see applyConfigPatch) — validate that effective
+	// pair, not the empty patch value.
+	effectiveModel := modelName
+	if effectiveModel == "" {
+		if tc, ok := model.ConfigInstance.HelperModel.Tasks[task]; ok {
+			effectiveModel = tc.Model
+		}
+	}
+	return validateHelperProviderBinding("helper_model.tasks."+id, providerID, effectiveModel)
+}
+
+// helperModelTaskProviderID reads a scene entry's provider_id. cleared reports
+// that the entry is a null binding: the whole scene is being cleared, so the
+// caller must not validate the rest (clients echo the previous model alongside
+// the null and the null wins).
+func helperModelTaskProviderID(id string, entry map[string]any) (providerID int64, cleared bool, err error) {
+	rp, present := entry["provider_id"]
+	if !present {
+		// A scene entry without a provider is not a binding: applyConfigPatch
+		// would ignore it. Reject rather than return 200 for a no-op.
+		return 0, false, aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+			"is required to bind a scene model")
+	}
+	if rp == nil {
+		return 0, true, nil
+	}
+	n, ok := rp.(float64)
+	if !ok || n <= 0 {
+		return 0, false, aiSummaryProviderError("helper_model.tasks."+id+".provider_id",
+			"must be a positive provider id")
+	}
+	return int64(n), false, nil
 }
 
 // normalizeUserIdentityInPatch trims the identity strings IN PLACE, before
@@ -2623,16 +2932,47 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			return fmt.Errorf("meeting.agent_minutes_max_rounds must not be negative")
 		}
 	}
+	if rawLive, present := patch["live"]; present {
+		// The section is an object with a single numeric leaf. A scalar or
+		// array here would otherwise be silently dropped by applyConfigPatch
+		// (a 200 that changed nothing).
+		live, ok := rawLive.(map[string]any)
+		if !ok {
+			return fmt.Errorf("live must be an object")
+		}
+		if raw, present := live["tcp_port"]; present {
+			v, ok := raw.(float64)
+			if !ok || v < 0 || v > 65535 || v != float64(int(v)) {
+				return fmt.Errorf("live.tcp_port must be an integer between 0 and 65535")
+			}
+			if v != 0 {
+				port := int(v)
+				// The relay is bound on the same machine as the main HTTP
+				// server and the SSH tunnel; sharing a port with either would
+				// make the bind fail at meeting start and silently drop the
+				// meeting to UDP.
+				mainPort := model.ConfigInstance.Port
+				if mainPort == 0 {
+					mainPort = model.ServerPort
+				}
+				if mainPort > 0 && port == mainPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the main server port", port)
+				}
+				sshPort := model.ConfigInstance.PortForward.Port
+				if sshPort == 0 && mainPort > 0 {
+					sshPort = mainPort + 1
+				}
+				if sshPort > 0 && port == sshPort {
+					return fmt.Errorf("live.tcp_port %d conflicts with the SSH tunnel port", port)
+				}
+			}
+		}
+	}
 	tts, ok := patch["tts"].(map[string]any)
 	if ok {
 		if engine, ok := tts["engine"].(string); ok {
 			if !validTTSEngines[engine] {
 				return fmt.Errorf("tts.engine must be one of: edge,openai,alibaba,tencent,volcano,minimax")
-			}
-		}
-		if format, ok := tts["format"].(string); ok {
-			if format != "" && !validTTSFormats[format] {
-				return fmt.Errorf("tts.format must be one of: mp3,wav,pcm")
 			}
 		}
 		if speed, ok := tts["speed"].(float64); ok {
@@ -2866,14 +3206,14 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 	// ── Cross-field consistency checks ──────────────────────────
 	cfg := model.ConfigInstance
 
-	// 1b. When summarize.tts_backend is "api", ai_summary.api.base_url must not be empty.
+	// 1b. When summarize.tts_backend is "api", helper_model.api.base_url must not be empty.
 	effectiveTTSBackend := cfg.Summarize.TTSBackend
 	ttsBackendSwitchedToAPI := false
-	if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+	if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 		// Validate the pair the patch would produce, not just the changed key:
 		// a model edit is only meaningful against its provider's list.
 		providerID := int64(0)
-		if pid := cfg.AISummary.ProviderID; pid != nil {
+		if pid := cfg.HelperModel.ProviderID; pid != nil {
 			providerID = *pid
 		}
 		if raw, present := aiSummary["provider_id"]; present {
@@ -2882,42 +3222,22 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			} else {
 				n, ok := raw.(float64)
 				if !ok || n <= 0 {
-					return aiSummaryProviderError("ai_summary.provider_id", "must be a positive provider id")
+					return aiSummaryProviderError("helper_model.provider_id", "must be a positive provider id")
 				}
 				providerID = int64(n)
 			}
 		}
 		if providerID > 0 {
-			provider := model.GetProvider(providerID)
-			if provider == nil {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %d not found", providerID))
+			if err := validateHelperProviderBinding("helper_model", providerID, effectiveModelFromPatch(aiSummary, cfg.HelperModel.Model)); err != nil {
+				return err
 			}
-			if provider.Protocol != model.ProviderProtocolAnthropic && provider.Protocol != model.ProviderProtocolOpenAI {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %q speaks %s, but the summary model only supports openai/anthropic", provider.Name, provider.Protocol))
-			}
-			// A provider without a base_url only injects credentials into an
-			// agent's environment (see docs/spec/features/model-providers.md);
-			// it has nowhere to send a completion request. Binding one here
-			// used to succeed and then leave every summary feature silently
-			// disabled, because SummaryEndpoint reports "not configured".
-			if provider.BaseURL == "" {
-				return aiSummaryProviderError("ai_summary.provider_id",
-					fmt.Sprintf("provider %q has no API endpoint, so it cannot back the summary model", provider.Name))
-			}
-			// When the provider curates its models, the summary model must be
-			// one of them — otherwise the picker offers what the endpoint
-			// rejects.
-			if len(provider.Models) > 0 {
-				effective := cfg.AISummary.Model
-				if m, ok := aiSummary["model"].(string); ok {
-					effective = m
-				}
-				if effective != "" && !slices.Contains(provider.Models, effective) {
-					return aiSummaryProviderError("ai_summary.model",
-						fmt.Sprintf("%q is not in the model list of provider %q", effective, provider.Name))
-				}
+		}
+		// 场景（tasks）的校验：每个场景绑定的提供商必须能用，模型必须在该
+		// 提供商自己的模型表里 —— 和通用辅助模型同一套规则。这里逐项检查，
+		// 而不是等它运行时才发现「场景配了却指向一个不存在的提供商」。
+		if raw, ok := aiSummary["tasks"].(map[string]any); ok {
+			if err := validateHelperModelTasks(raw); err != nil {
+				return err
 			}
 		}
 	}
@@ -2931,8 +3251,8 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 	}
 	if effectiveTTSBackend == "api" && !ttsBackendSwitchedToAPI {
-		configured := cfg.AISummary.SummaryConfigured()
-		if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+		configured := cfg.HelperModel.SummaryConfigured()
+		if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 			if raw, present := aiSummary["provider_id"]; present {
 				if n, ok := raw.(float64); ok && n > 0 {
 					configured = true
@@ -2942,7 +3262,7 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			}
 		}
 		if !configured {
-			return aiSummaryProviderError("ai_summary.provider_id",
+			return aiSummaryProviderError("helper_model.provider_id",
 				`is required when summarize.tts_backend is "api"`)
 		}
 	}
@@ -3105,8 +3425,8 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		if v, ok := session["max_count"].(float64); ok && v < 0 {
 			return fmt.Errorf("session.max_count must be non-negative")
 		}
-		if v, ok := session["archive_retention_days"].(float64); ok && v < 0 {
-			return fmt.Errorf("session.archive_retention_days must be non-negative")
+		if v, ok := session["deleted_retention_days"].(float64); ok && v < 0 {
+			return fmt.Errorf("session.deleted_retention_days must be non-negative")
 		}
 	}
 	recentProjects, ok := patch["recent_projects"].(map[string]any)
@@ -3150,9 +3470,6 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 		if v, ok := ragVal["search_pool_size"].(float64); ok && v < 1 {
 			return fmt.Errorf("rag.search_pool_size must be at least 1")
-		}
-		if v, ok := ragVal["retention_days"].(float64); ok && v < 0 {
-			return fmt.Errorf("rag.retention_days must be non-negative")
 		}
 	}
 
@@ -3255,10 +3572,9 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 
 	if v, ok := patch["push_mode"].(string); ok {
 		cfg.PushMode = v
-		cfg.DingTalk.Enabled = (v == "dingtalk")
-		cfg.Feishu.Enabled = (v == "feishu")
-		// WeChat has no Enabled flag: its gate is PushMode == "wechat" &&
-		// BotToken != "" (see model.WeChatConfig). Nothing to sync here.
+		// WeChat has no Enabled flag either: its gate is PushMode == "wechat"
+		// && BotToken != "" (see model.WeChatConfig). DingTalk and Feishu lost
+		// their Enabled fields too — PushMode is the single source of truth.
 	}
 
 	if tlsMap, ok := patch["tls"].(map[string]any); ok {
@@ -3397,11 +3713,11 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := session["max_count"].(float64); ok {
 			cfg.Session.MaxCount = int(v)
 		}
-		if v, ok := session["archive_retention_enabled"].(bool); ok {
-			cfg.Session.ArchiveRetentionEnabled = v
+		if v, ok := session["deleted_retention_enabled"].(bool); ok {
+			cfg.Session.DeletedRetentionEnabled = v
 		}
-		if v, ok := session["archive_retention_days"].(float64); ok {
-			cfg.Session.ArchiveRetentionDays = int(v)
+		if v, ok := session["deleted_retention_days"].(float64); ok {
+			cfg.Session.DeletedRetentionDays = int(v)
 		}
 		if v, ok := session["delete_acp_on_destroy"].(bool); ok {
 			cfg.Session.DeleteACPOnDestroy = v
@@ -3436,12 +3752,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	if tts, ok := patch["tts"].(map[string]any); ok {
 		if v, ok := tts["engine"].(string); ok {
 			cfg.TTS.Engine = v
-		}
-		if v, ok := tts["tts_model"].(string); ok {
-			cfg.TTS.TTSModel = v
-		}
-		if v, ok := tts["format"].(string); ok {
-			cfg.TTS.Format = v
 		}
 		if v, ok := tts["speed"].(float64); ok {
 			cfg.TTS.Speed = v
@@ -3623,19 +3933,15 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := rag["search_pool_size"].(float64); ok {
 			cfg.RAG.SearchPoolSize = int(v)
 		}
-		if v, ok := rag["retention_days"].(float64); ok {
-			cfg.RAG.RetentionDays = int(v)
+	}
+
+	if live, ok := patch["live"].(map[string]any); ok {
+		if v, ok := live["tcp_port"].(float64); ok {
+			cfg.Live.TCPPort = int(v)
 		}
 	}
 
 	if pf, ok := patch["port_forward"].(map[string]any); ok {
-		// port_forward.enabled is deliberately NOT applied: the feature itself
-		// is always available (see ApplyDefaults); which wire carries it is the
-		// transport below. It stays accepted so an older client that still
-		// sends it gets a 200 rather than a 400, and the value is pinned back
-		// to true here so a PATCH cannot leave the runtime — or the file —
-		// disagreeing with the load-time invariant.
-		cfg.PortForward.Enabled = true
 		if v, ok := pf["port"].(float64); ok {
 			cfg.PortForward.Port = int(v)
 		}
@@ -3643,9 +3949,8 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 			cfg.PortForward.AllowedPorts = v
 		}
 		// Only applied when the patch carries it: omitting the field must not
-		// reset the operator's choice. The retired "both" (old clients still
-		// send it) normalizes to "h2".
-		if v, ok := pf[jsonTransport].(string); ok {
+		// reset the operator's choice.
+		if v, ok := pf["transport"].(string); ok {
 			cfg.PortForward.Transport = model.NormalizePortForwardTransport(v)
 		}
 	}
@@ -3659,21 +3964,87 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 	}
 
-	if aiSummary, ok := patch["ai_summary"].(map[string]any); ok {
+	if aiSummary, ok := patch["helper_model"].(map[string]any); ok {
 		if v, ok := aiSummary["model"].(string); ok {
-			cfg.AISummary.Model = v
+			cfg.HelperModel.Model = v
 		}
 		// provider_id is the only way to point the summary model at an
-		// endpoint; null clears it. The legacy format/api fields are no longer
-		// writable (they remain readable only as a hand-edited-config
-		// fallback).
+		// endpoint; null clears it.
 		if raw, present := aiSummary["provider_id"]; present {
 			if raw == nil {
-				cfg.AISummary.ProviderID = nil
+				cfg.HelperModel.ProviderID = nil
 			} else if n, ok := raw.(float64); ok && n > 0 {
 				pid := int64(n)
-				cfg.AISummary.ProviderID = &pid
+				cfg.HelperModel.ProviderID = &pid
 			}
+		}
+		// 每个场景单独配的模型。null 表示清掉这个场景自己的配置（回到跟随
+		// 通用辅助模型），所以这里按 key 逐个处理而不是整表替换 —— 否则
+		// 一次只改一个场景的 PATCH 会把其它场景一起抹掉。
+		if tasks, ok := aiSummary["tasks"].(map[string]any); ok {
+			for id, raw := range tasks {
+				task := model.SummaryTask(id)
+				if _, known := model.SummaryTaskByID(task); !known {
+					// validateHelperModelTasks 已经拒了这一种，走不到这里。
+					// 留一条注释而不是静默 continue：真的走到这里说明校验被
+					// 绕过了（比如 patch 不是 map 的形状），静默跳过会让用户
+					// 以为配上去了其实没有。
+					continue
+				}
+				entry, isObj := raw.(map[string]any)
+				if !isObj {
+					// null：清掉这个场景自己的配置。用 delete 而不是赋零值
+					// —— 赋零值会留下一个 tasks.<scene>: {} 的空条目，落盘
+					// 后用户会在 config.yaml 里看见它，以为它还在生效。
+					delete(cfg.HelperModel.Tasks, task)
+					continue
+				}
+				var pid *int64
+				var prevModel string
+				if tc, ok := cfg.HelperModel.Tasks[task]; ok {
+					pid = tc.ProviderID
+					prevModel = tc.Model
+				}
+				if rp, present := entry["provider_id"]; present {
+					if rp == nil {
+						// 清掉提供商 = 整个场景回到跟随通用辅助模型。
+						delete(cfg.HelperModel.Tasks, task)
+						continue
+					}
+					if n, ok := rp.(float64); ok && n > 0 {
+						v := int64(n)
+						pid = &v
+					}
+				}
+				if pid == nil {
+					// 校验层已经拒了「只带 model 不带 provider_id」的条目；走到
+					// 这里说明 patch 旁路了校验，不静默写一个没有提供商的条目。
+					continue
+				}
+				// 写之前先确保 map 存在：零值 Config 的 Tasks 是 nil，直接
+				// 赋值会 panic（assignment to entry in nil map），而"第一次
+				// 给场景配模型"恰好就是这条路。
+				if cfg.HelperModel.Tasks == nil {
+					cfg.HelperModel.Tasks = make(map[model.SummaryTask]model.SummaryTaskConfig, len(tasks))
+				}
+				// patch 没带 model 时沿用旧值（校验层validateHelperModelTasks
+				// 校验的就是这个"生效对"）；旧的 `m, _ := entry["model"]` 会把
+				// model 置空，与校验口径不一致。
+				m, _ := entry["model"].(string)
+				if _, present := entry["model"]; !present {
+					m = prevModel
+				}
+				cfg.HelperModel.Tasks[task] = model.SummaryTaskConfig{ProviderID: pid, Model: m}
+			}
+		}
+		// 「一键全部用同一个」= 清空所有场景自己的配置。
+		if raw, present := aiSummary["tasks_cleared"]; present {
+			if b, ok := raw.(bool); ok && b {
+				cfg.HelperModel.Tasks = nil
+			}
+		}
+		if len(cfg.HelperModel.Tasks) == 0 {
+			cfg.HelperModel.Tasks = nil
 		}
 	}
 
@@ -3707,9 +4078,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	}
 
 	if dingtalk, ok := patch["dingtalk"].(map[string]any); ok {
-		if v, ok := dingtalk["enabled"].(bool); ok {
-			cfg.DingTalk.Enabled = v
-		}
 		if v, ok := dingtalk["app_key"].(string); ok {
 			cfg.DingTalk.AppKey = v
 		}
@@ -3731,9 +4099,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 	}
 
 	if feishu, ok := patch["feishu"].(map[string]any); ok {
-		if v, ok := feishu["enabled"].(bool); ok {
-			cfg.Feishu.Enabled = v
-		}
 		if v, ok := feishu["app_id"].(string); ok {
 			cfg.Feishu.AppID = v
 		}
@@ -4217,12 +4582,14 @@ func IsRunningUnderSupervisor() bool {
 	if isContainerized() {
 		return true
 	}
-	// systemd: only a process that IS the MainPID of its unit is actually
-	// supervised. Merely inheriting INVOCATION_ID is not enough — a process
-	// started via setsid/nohup from a systemd agent shell (e.g. tat_agent)
-	// also inherits INVOCATION_ID, but systemd will NOT restart it when it
-	// exits. Treating it as supervised made upgrades shut down forever
-	// waiting for a restart that never comes.
+	// systemd: a process is supervised when it IS the MainPID of its unit, or
+	// when the MainPID is its DIRECT parent (a launcher such as npm's
+	// bin/clawbench shim that dies with its child — see below). Merely
+	// inheriting INVOCATION_ID is not enough — a process started via
+	// setsid/nohup from a systemd agent shell (e.g. tat_agent) also inherits
+	// INVOCATION_ID, but systemd will NOT restart it when it exits. Treating
+	// it as supervised made upgrades shut down forever waiting for a restart
+	// that never comes.
 	if unit := currentSystemdUnit(); unit != "" {
 		mainPID := unitMainPID(unit)
 		if mainPID != "" {
@@ -4230,17 +4597,20 @@ func IsRunningUnderSupervisor() bool {
 				return true
 			}
 			// A unit's MainPID may be a launcher that spawns the real server
-			// as its child. npm's `bin/clawbench` shim is exactly that: node
-			// is MainPID, the platform binary is its detached child. systemd
+			// as its child (possibly through one intermediate shell). npm's
+			// `bin/clawbench` shim is exactly that: node is MainPID, the
+			// platform binary is its child, sometimes via `/bin/sh -c`. systemd
 			// still owns the unit, and the launcher exits as soon as its child
 			// does, so the unit — and therefore this process — is supervised.
 			//
-			// Only the DIRECT parent qualifies. A process started with
-			// setsid/nohup from a systemd agent shell shares the unit's cgroup
-			// and INVOCATION_ID, but is not the launcher's child; systemd will
-			// not restart it, and treating it as supervised is the "fake
-			// death" bug this check exists to prevent.
-			if pid, err := strconv.Atoi(mainPID); err == nil && pid == os.Getppid() {
+			// Walk up at most two ancestors (the parent and grandparent). A
+			// process started with setsid/nohup from a systemd agent shell
+			// shares the unit's cgroup and INVOCATION_ID, but is not the
+			// launcher's child; systemd will not restart it, and treating it as
+			// supervised is the "fake death" bug this check exists to prevent.
+			// Limiting to two hops keeps that boundary while covering the
+			// launcher -> shell -> binary topology.
+			if pid, err := strconv.Atoi(mainPID); err == nil && ancestorWithinHops(os.Getpid(), pid, 2) {
 				return true
 			}
 		}
@@ -4250,6 +4620,63 @@ func IsRunningUnderSupervisor() bool {
 	// sentinel, or started via setsid/nohup. Treating it as supervised would
 	// make the next config-panel restart skip launching a sentinel and simply
 	// shut down, leaving the service permanently down.
+	return false
+}
+
+// parentPIDOf returns the parent PID of pid, or 0 when it cannot be read.
+// It is a package-level var so tests can stub the ancestor chain without
+// depending on the real process tree.
+func readParentPID(pid int) int {
+	// Linux: /proc/<pid>/stat's PPid field (cheaper and always present when
+	// /proc exists).
+	if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		// comm can contain spaces and parens; PPid follows the LAST ')'.
+		if i := strings.LastIndexByte(string(b), ')'); i >= 0 {
+			fields := strings.Fields(string(b[i+1:]))
+			if len(fields) > 1 {
+				if ppid, err := strconv.Atoi(fields[1]); err == nil {
+					return ppid
+				}
+			}
+		}
+	}
+	// macOS/BSD: ps -o ppid= -p <pid>.
+	// Bounded by a short timeout so a stalled `ps` cannot block the
+	// supervisor-detection path (same reason systemctlShowMainPID does).
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid))
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	ppid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0
+	}
+	return ppid
+}
+
+// parentPIDOf reads the parent PID of pid; a var so tests can stub the chain.
+var parentPIDOf = readParentPID
+
+// ancestorWithinHops reports whether target is pid itself or one of its
+// ancestors within hops levels (hops=1 => self or direct parent).
+func ancestorWithinHops(pid, target, hops int) bool {
+	if pid <= 0 || target <= 0 {
+		return false
+	}
+	cur := pid
+	for i := 0; i <= hops; i++ {
+		if cur == target {
+			return true
+		}
+		if cur <= 1 {
+			return false
+		}
+		cur = parentPIDOf(cur)
+	}
 	return false
 }
 
@@ -4317,7 +4744,9 @@ func systemctlShowMainPID(unit string) string {
 	defer cancel()
 	// No shell is involved: exec.CommandContext passes argv directly, and the
 	// unit name is constrained by systemdUnitNamePattern above.
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "MainPID", "--value", unit).Output() //nolint:gosec // validated above; argv-only, no shell
+	cmd := exec.CommandContext(ctx, "systemctl", "show", "-p", "MainPID", "--value", unit) //nolint:gosec // validated above; argv-only, no shell
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

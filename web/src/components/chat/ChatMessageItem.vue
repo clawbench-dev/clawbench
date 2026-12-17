@@ -229,7 +229,7 @@
           <span v-if="relativeTime" class="chat-meta-time" :class="{ 'chat-meta-sep': showDuration }">{{ relativeTime }}</span>
         </span>
       </span>
-      <div class="chat-meta-actions">
+      <div class="chat-meta-actions" v-tip>
         <!-- Quote this message as a whole. Rendered for BOTH roles: quoting a
              user message (e.g. to re-ask about it) is as useful as quoting a
              reply. Gated like the rest of the meta bar, and skipped for queued
@@ -261,11 +261,12 @@
           <BookOpen :size="14" />
         </button>
         <template v-if="msg.role === 'assistant'">
-          <!-- Hidden while the reply is still streaming: the text is still
-               growing, so reading it aloud would cut the answer off mid-way
-               (and the auto-speech path needs a settled reply anyway). The
-               button appears once the turn ends. -->
-          <button v-if="speakableText && !readOnly && !msg.streaming" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
+          <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
+               选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
+               朗读」就立刻按句读（与自动朗读同一套）。已经在念时它又是「停下」控件。
+               回复还在输出但还没吐字（模型在思考 / 调工具）时也给按钮：用户想
+               边输出边读，只能在这一刻点，等正文出来再点就已经念过半篇了。 -->
+          <button v-if="showSpeakBtn" ref="speakBtnRef" class="chat-action-btn chat-speak-btn" :class="{ active: autoSpeech.isActive(msg.id), loading: autoSpeech.isGeneratingText(msg.id) }" :title="speakBtnLabel" :aria-label="speakBtnLabel" @click.stop="handleSpeak">
             <!-- Every phase carries NO text — the glyph alone says which one it
                  is, so the action row never changes width mid-speech (that
                  shove is what the removed `--wide` variant used to cause).
@@ -286,6 +287,16 @@
             <!-- Playing state -->
             <template v-else-if="autoSpeech.isPlayingAudio(msg.id)">
               <Pause :size="14" />
+            </template>
+            <!-- 边输出边读的空档：这一句念完了、下一句还没来（模型在思考/调工具）。
+                 按钮仍然是「停下」控件，所以照旧是暂停符号 + 高亮，不能退回成「朗读」，
+                 否则用户会以为朗读被关掉了。 -->
+            <template v-else-if="autoSpeech.isActive(msg.id)">
+              <Pause :size="14" />
+            </template>
+            <!-- 已排上「输出完毕后朗读」，等这轮结束（再点一下取消） -->
+            <template v-else-if="speechPending">
+              <AlarmClock :size="14" />
             </template>
             <!-- Default idle state -->
             <template v-else>
@@ -544,6 +555,9 @@ const mentionTargets = computed(() => {
 })
 
 const autoSpeech = inject('autoSpeech')
+/** 面板提供的「输出中手动朗读」控制器（分享页 / 任务详情里没有，故默认 null）。 */
+const chatSpeech = inject('chatSpeech', null)
+const speechPending = computed(() => !!chatSpeech?.isPending?.(props.msg?.id))
 const wrapperRef = ref(null)
 const speakBtnRef = ref(null)
 /** True while THIS message's fork is in flight (id match against the parent's
@@ -575,6 +589,24 @@ const msgText = computed(() => {
 const speakableText = computed(() => {
   if (props.isGroupSession) return stripGroupProtocolTags(msgText.value)
   return stripGoalSatisfiedTag(msgText.value)
+})
+
+/**
+ * Whether the read-aloud button renders.
+ *
+ * A reply that is still streaming but has not produced any prose yet (the model
+ * is thinking, or the turn is still making tool calls) shows no text at all, so
+ * gating the button on `speakableText` hid it for exactly the window in which
+ * "read while it is being written" has to be switched on: once the prose starts
+ * arriving, the beginning has already scrolled past. The button is therefore
+ * also offered while a turn is in flight — but only where a controller exists
+ * to receive the click (`chatSpeech`), since the share page and the task-detail
+ * host render bubbles without one.
+ */
+const showSpeakBtn = computed(() => {
+  if (props.readOnly) return false
+  if (speakableText.value) return true
+  return !!props.msg?.streaming && !!chatSpeech
 })
 
 // Friendly relative timestamp shown in the meta bar for BOTH roles.
@@ -737,16 +769,34 @@ const speakBtnLabel = computed(() => {
     const phase = autoSpeech.getPhaseLabel(id)
     return phase ? t('chat.speech.' + phase) : t('chat.message.readAloud')
   }
+  if (speechPending.value) return t('chat.speech.afterPending')
+  // 边输出边读的空档（段落之间、模型思考/调工具）：没有声音在响，但这条回复仍在
+  // 被朗读，点它仍然是「停下」—— 标签不能说成「朗读」。
+  if (autoSpeech.isActive(id)) return t('chat.message.speaking')
   return t('chat.message.readAloud')
 })
 
 // Handle speak button click: play or stop (no popover)
 function handleSpeak() {
-  if (autoSpeech.isActive(props.msg?.id)) {
+  const id = props.msg?.id
+  if (autoSpeech.isActive(id)) {
+    // 「输出过程中朗读」下回复还在流式输出：光停当前这段不够，后面新来的句子会
+    // 接着念。按消息 id 静音，让流式朗读跳过这条回复剩下的部分。
+    if (props.msg?.streaming) autoSpeech.muteStreamSpeech?.(id)
     autoSpeech.stopAudio()
-  } else if (speakableText.value && props.msg?.id) {
-    autoSpeech.speakText(props.msg.id, speakableText.value)
+    return
   }
+  if (!id) return
+  // 回复还在输出：交给「朗读时机」决定（等结束 / 立刻边输出边读）。
+  // 这一条要排在 `speakableText` 判空之前：回复刚开头还没吐字（思考 / 调工具）
+  // 时按钮照样显示，点了就是要从现在开始边输出边读 —— 拦在这里，按钮就成了
+  // 一个点了没反应的死控件。
+  if (props.msg?.streaming && chatSpeech?.toggleWhileStreaming) {
+    chatSpeech.toggleWhileStreaming(id)
+    return
+  }
+  if (!speakableText.value) return
+  autoSpeech.speakText(id, speakableText.value)
 }
 
 const chatRender = inject('chatRender', {})
@@ -1383,127 +1433,6 @@ const copyPayload = quotableText
   display: none;
 }
 
-/* File card: filename pill */
-.chat-message .chat-file-tag,
-.chat-message .chat-file-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  border-radius: var(--radius-sm);
-  height: calc(40 * var(--dp));
-  padding: 0 var(--space-5);
-  font-size: var(--font-size-sm);
-  text-decoration: none;
-  cursor: pointer;
-  transition: opacity var(--duration-base);
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-
-.chat-message .attachment-filename {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-message .attachment-filesize {
-  font-size: var(--font-size-2xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Image card: square thumbnail */
-.chat-message .chat-file-attachment.attachment-image-only {
-  width: calc(40 * var(--dp));
-  height: calc(40 * var(--dp));
-  padding: 0;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-}
-
-.chat-message .attachment-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.chat-file-tag-path {
-  font-family: var(--font-mono);
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  white-space: nowrap;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.chat-file-tag-path::-webkit-scrollbar {
-  display: none;
-}
-
-/* User message: common colors */
-.chat-message.user .chat-file-tag,
-.chat-message.user .chat-file-attachment {
-  color: rgba(255, 255, 255, 0.95);
-}
-
-.chat-message.user .chat-file-tag-path,
-.chat-message.user .attachment-filename {
-  color: rgba(255, 255, 255, 0.95);
-}
-
-/* User message: solid border (both upload and ref) */
-.chat-message.user .attachment-upload,
-.chat-message.user .attachment-ref {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.chat-message.user .attachment-file-icon {
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1);
-}
-
-@media (hover: hover) {
-  .chat-message.user .attachment-upload:hover,
-  .chat-message.user .attachment-ref:hover,
-  .chat-message.user .chat-file-tag:hover {
-    background: rgba(255, 255, 255, 0.25);
-  }
-}
-
-/* Assistant message: common colors */
-.chat-message.assistant .chat-file-tag,
-.chat-message.assistant .chat-file-attachment {
-  color: var(--text-secondary);
-}
-
-.chat-message.assistant .chat-file-tag-path,
-.chat-message.assistant .attachment-filename {
-  color: var(--text-secondary);
-}
-
-/* Assistant message: solid border (both upload and ref) */
-.chat-message.assistant .attachment-upload,
-.chat-message.assistant .attachment-ref {
-  background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-}
-
-@media (hover: hover) {
-  .chat-message.assistant .attachment-upload:hover,
-  .chat-message.assistant .attachment-ref:hover,
-  .chat-message.assistant .chat-file-tag:hover {
-    background: var(--bg-secondary);
-  }
-}
-
 /* ── Row layout (bubble + meta bar) ──
    .chat-message no longer paints a background: it is the flex row that holds
    .msg-card (the bubble) and .chat-meta-bar (outside it). Kept in the global
@@ -1579,7 +1508,9 @@ const copyPayload = quotableText
     word-break: normal;
     overflow-wrap: normal;
     white-space: pre;
-    background: rgba(0, 0, 0, 0.15);
+    /* Kept in sync with css/markdown-common.css — 两道规则都命中同一个 pre，
+       只改一处会有一半输。12%：用户气泡里「一个块」的标准底色。 */
+    background: rgba(0, 0, 0, 0.12);
 }
 
 .chat-message.user pre code {
@@ -1603,7 +1534,7 @@ const copyPayload = quotableText
     font-family: var(--font-mono);
     padding: var(--space-1) var(--space-3);
     font-size: var(--font-size-md);
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.08);
 }
 
 .chat-message.user h1,

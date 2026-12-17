@@ -782,7 +782,7 @@ describe('useSessionIdentity', () => {
             expect(identity.currentModelId.value).toBe('model-1')
             expect(identity.currentModelName.value).toBe('Model One')
             expect(identity.currentThinkingEffort.value).toBe('high')
-            expect(identity.currentThinkingEffortName.value).toBe('High')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.high')
 
             vi.unstubAllGlobals()
         })
@@ -1154,7 +1154,7 @@ describe('useSessionIdentity', () => {
             await initSessionFromAPI()
 
             expect(identity.currentThinkingEffort.value).toBe('xhigh')
-            expect(identity.currentThinkingEffortName.value).toBe('X-High')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.xhigh')
 
             vi.unstubAllGlobals()
         })
@@ -1426,7 +1426,7 @@ describe('useSessionIdentity', () => {
             ])
 
             expect(identity.currentThinkingEffort.value).toBe('high')
-            expect(identity.currentThinkingEffortName.value).toBe('High')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.high')
             expect(identity.availableThinkingEfforts.value).toEqual([
                 { id: 'low', name: 'Low' },
                 { id: 'high', name: 'High' },
@@ -1483,7 +1483,7 @@ describe('useSessionIdentity', () => {
                 { id: 'high', name: 'High' },
             ])
             expect(identity.currentThinkingEffort.value).toBe('high')
-            expect(identity.currentThinkingEffortName.value).toBe('High')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.high')
             expect(identity.availableThinkingEfforts.value).toEqual([
                 { id: 'low', name: 'Low' },
                 { id: 'high', name: 'High' },
@@ -1620,7 +1620,7 @@ describe('useSessionIdentity', () => {
             await initSessionFromAPI()
 
             expect(identity.currentThinkingEffort.value).toBe('high')
-            expect(identity.currentThinkingEffortName.value).toBe('High')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.high')
             expect(identity.availableThinkingEfforts.value).toEqual([
                 { id: 'low', name: 'Low' },
                 { id: 'high', name: 'High' },
@@ -1654,7 +1654,7 @@ describe('useSessionIdentity', () => {
             await initSessionFromAPI()
 
             expect(identity.currentThinkingEffort.value).toBe('medium')
-            expect(identity.currentThinkingEffortName.value).toBe('Medium')
+            expect(identity.currentThinkingEffortName.value).toBe('chat.thinkingEffortSwitcher.levels.medium')
 
             vi.unstubAllGlobals()
         })

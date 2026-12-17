@@ -578,51 +578,63 @@ func TestMessageIndexCounts_Empty(t *testing.T) {
 	assert.Equal(t, 0, indexed)
 }
 
-// ---------- GetExpiredArchivedSessions ----------
+// ---------- GetExpiredDeletedSessions ----------
 
-func TestGetExpiredArchivedSessions(t *testing.T) {
+func TestGetExpiredDeletedSessions(t *testing.T) {
 	setupStoreTestDB(t)
 
-	// Archived and old → expired.
+	// Deleted and old → expired.
 	insertSession(t, "/project", "expired", "Expired", "chat", "2024-01-01 10:00:00", true)
-	_, err := UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = 'expired'")
+	_, err := UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = datetime('now', '-100 days') WHERE id = 'expired'")
 	require.NoError(t, err)
 
-	// Archived but recent → kept. updated_at must be "now" for this to be
-	// recent; the helper writes created_at into both columns, so set it here.
+	// Deleted but recent → kept.
 	insertSession(t, "/project", "recent", "Recent", "chat", "2024-01-01 10:00:00", true)
-	_, err = UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = 'recent'")
+	_, err = UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = CURRENT_TIMESTAMP WHERE id = 'recent'")
 	require.NoError(t, err)
 
-	// Active and old → not archived, kept.
+	// Active and old → no deletion marker, kept.
 	insertSession(t, "/project", "active", "Active", "chat", "2024-01-01 10:00:00", false)
 	_, err = UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = 'active'")
 	require.NoError(t, err)
 
-	ids, err := GetExpiredArchivedSessions(time.Now().AddDate(0, 0, -90))
+	// Archived (permanent) and old → deleted_at NULL, must never be selected.
+	insertSession(t, "/project", "archived", "Archived", "chat", "2024-01-01 10:00:00", true)
+	_, err = UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = 'archived'")
+	require.NoError(t, err)
+
+	ids, err := GetExpiredDeletedSessions(time.Now().AddDate(0, 0, -90))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"expired"}, ids)
 }
 
-// ---------- PurgeArchivedData ----------
+// markDeleted stamps deleted_at so a row becomes eligible for the purge.
+func markDeleted(t *testing.T, id string) {
+	t.Helper()
+	_, err := UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", id)
+	require.NoError(t, err)
+}
 
-func TestPurgeArchivedData_EmptyList(t *testing.T) {
+// ---------- PurgeDeletedData ----------
+
+func TestPurgeDeletedData_EmptyList(t *testing.T) {
 	setupStoreTestDB(t)
 
-	sessions, messages, err := PurgeArchivedData(nil)
+	sessions, messages, err := PurgeDeletedData(nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), sessions)
 	assert.Equal(t, int64(0), messages)
 }
 
-func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
+func TestPurgeDeletedData_HardDeletesSessions(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "sid", "To Purge", "chat", "2024-01-01 10:00:00", true)
+	markDeleted(t, "sid")
 	insertHistory(t, "sid", "msg1", false, false)
 	insertHistory(t, "sid", "reply1", false, false)
 
-	sessionsPurged, messagesPurged, err := PurgeArchivedData([]string{"sid"})
+	sessionsPurged, messagesPurged, err := PurgeDeletedData([]string{"sid"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
@@ -636,11 +648,12 @@ func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
 
 // The link table has no FK to chat_sessions, so the purge must delete its rows
 // explicitly or they survive forever.
-func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
+func TestPurgeDeletedData_CleansSessionTagLinks(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "sid", "Tagged", "chat", "2024-01-01 10:00:00", true)
 	insertSession(t, "/project", "keep", "Keep", "chat", "2024-01-01 10:00:00", true)
+	markDeleted(t, "sid")
 
 	_, err := UnsafeDBForTest().Exec("INSERT INTO session_tags (name, scope, project_id) VALUES ('bug', 'project', 0)")
 	require.NoError(t, err)
@@ -649,7 +662,7 @@ func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
 	_, err = UnsafeDBForTest().Exec("INSERT INTO session_tag_links (session_id, tag_id) VALUES ('sid', ?), ('keep', ?)", tagID, tagID)
 	require.NoError(t, err)
 
-	_, _, err = PurgeArchivedData([]string{"sid"})
+	_, _, err = PurgeDeletedData([]string{"sid"})
 	require.NoError(t, err)
 
 	var count int
@@ -659,42 +672,46 @@ func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
 	assert.Equal(t, 1, count, "surviving session keeps its link")
 }
 
-// A non-archived session is not deleted (the WHERE archived = 1 guard), but its
-// messages are still removed — the messages deletion has no such guard.
-func TestPurgeArchivedData_DoesNotPurgeActiveSession(t *testing.T) {
+// A non-deleted session is left completely alone: neither its row nor its
+// messages are touched, even if its id is passed to the purge.
+func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "active", "Active", "chat", "2024-01-01 10:00:00", false)
 	insertHistory(t, "active", "msg", false, false)
 
-	sessionsPurged, messagesPurged, err := PurgeArchivedData([]string{"active"})
+	sessionsPurged, messagesPurged, err := PurgeDeletedData([]string{"active"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), sessionsPurged)
-	assert.Equal(t, int64(1), messagesPurged)
+	assert.Equal(t, int64(0), messagesPurged)
 
 	var count int
 	require.NoError(t, UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = 'active'").Scan(&count))
 	assert.Equal(t, 1, count)
+	require.NoError(t, UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = 'active'").Scan(&count))
+	assert.Equal(t, 1, count, "an active session's messages must survive a stray purge call")
 }
 
-func TestPurgeArchivedData_MultipleSessions(t *testing.T) {
+func TestPurgeDeletedData_MultipleSessions(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "sid1", "Purge 1", "chat", "2024-01-01 10:00:00", true)
 	insertSession(t, "/project", "sid2", "Purge 2", "chat", "2024-01-01 10:00:00", true)
+	markDeleted(t, "sid1")
+	markDeleted(t, "sid2")
 	insertHistory(t, "sid1", "m1", false, false)
 	insertHistory(t, "sid2", "m2", false, false)
 
-	sessionsPurged, messagesPurged, err := PurgeArchivedData([]string{"sid1", "sid2"})
+	sessionsPurged, messagesPurged, err := PurgeDeletedData([]string{"sid1", "sid2"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
 }
 
-func TestPurgeArchivedData_NonExistentSessionID(t *testing.T) {
+func TestPurgeDeletedData_NonExistentSessionID(t *testing.T) {
 	setupStoreTestDB(t)
 
-	sessionsPurged, messagesPurged, err := PurgeArchivedData([]string{"non-existent-id"})
+	sessionsPurged, messagesPurged, err := PurgeDeletedData([]string{"non-existent-id"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), sessionsPurged)
 	assert.Equal(t, int64(0), messagesPurged)
@@ -703,11 +720,12 @@ func TestPurgeArchivedData_NonExistentSessionID(t *testing.T) {
 // Purging an archived GROUP must also delete its member rows (session_type
 // 'group_member'), mirroring HardDeleteSession (decision #48). Without this the
 // member rows become permanent orphans: their parent group row is gone, and
-// GetExpiredArchivedSessions excludes member rows so they can never be reaped.
-func TestPurgeArchivedData_CascadesGroupMemberRows(t *testing.T) {
+// GetExpiredDeletedSessions excludes member rows so they can never be reaped.
+func TestPurgeDeletedData_CascadesGroupMemberRows(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "grp", "Group", "group", "2024-01-01 10:00:00", true)
+	markDeleted(t, "grp")
 	// Two member rows pointing at the group (group_id = grp).
 	for _, mid := range []string{"mem-1", "mem-2"} {
 		_, err := UnsafeDBForTest().Exec(
@@ -717,7 +735,7 @@ func TestPurgeArchivedData_CascadesGroupMemberRows(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	sessionsPurged, _, err := PurgeArchivedData([]string{"grp"})
+	sessionsPurged, _, err := PurgeDeletedData([]string{"grp"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 
@@ -728,10 +746,11 @@ func TestPurgeArchivedData_CascadesGroupMemberRows(t *testing.T) {
 
 // group_pending_bcc has no FK to chat_sessions; the cascade above does not catch
 // it. Without this DELETE the bcc rows survive forever after the group is purged.
-func TestPurgeArchivedData_CleansGroupPendingBcc(t *testing.T) {
+func TestPurgeDeletedData_CleansGroupPendingBcc(t *testing.T) {
 	setupStoreTestDB(t)
 
 	insertSession(t, "/project", "grp", "Group", "group", "2024-01-01 10:00:00", true)
+	markDeleted(t, "grp")
 
 	// Insert two bcc notes for the group.
 	_, err := UnsafeDBForTest().Exec(
@@ -743,12 +762,51 @@ func TestPurgeArchivedData_CleansGroupPendingBcc(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	_, _, err = PurgeArchivedData([]string{"grp"})
+	_, _, err = PurgeDeletedData([]string{"grp"})
 	require.NoError(t, err)
 
 	var bccCount int
 	require.NoError(t, UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM group_pending_bcc WHERE group_id = 'grp'").Scan(&bccCount))
 	assert.Equal(t, 0, bccCount, "purging a group must also delete its pending bcc rows (no orphans)")
+}
+
+// A soft-deleted session must be invisible to browse in every archive filter —
+// including "archived", which it would otherwise match because delete reuses
+// archived=1.
+func TestGetRecentSessions_ExcludesDeleted(t *testing.T) {
+	setupStoreTestDB(t)
+
+	insertSession(t, "/project", "live", "Live", SessionTypeChat, "2024-01-01 10:00:00", false)
+	insertSession(t, "/project", "gone", "Gone", SessionTypeChat, "2024-01-01 11:00:00", true)
+	markDeleted(t, "gone")
+
+	for _, filter := range []string{SessionArchiveFilterAll, SessionArchiveFilterActive, SessionArchiveFilterArchived} {
+		sessions, _, err := GetRecentSessions("/project", 0, filter, SessionTypeFilterAll, SessionSortNewest, "", "", "", "")
+		require.NoError(t, err)
+		ids := make([]string, 0, len(sessions))
+		for _, s := range sessions {
+			ids = append(ids, s.ID)
+		}
+		assert.NotContains(t, ids, "gone", "deleted session must not appear under filter %q", filter)
+		if filter == SessionArchiveFilterAll || filter == SessionArchiveFilterActive {
+			assert.Contains(t, ids, "live")
+		}
+	}
+}
+
+// Title search is a separate channel from content search; a deleted session
+// must not be reachable through it either.
+func TestSearchSessionsByTitle_ExcludesDeleted(t *testing.T) {
+	setupStoreTestDB(t)
+
+	insertSession(t, "/project", "gone", "Secret Plan", SessionTypeChat, "2024-01-01 10:00:00", true)
+	markDeleted(t, "gone")
+
+	for _, filter := range []string{SessionArchiveFilterAll, SessionArchiveFilterArchived} {
+		hits, err := SearchSessionsByTitle("/project", []string{"Secret"}, 0, filter, SessionTypeFilterAll, "", "", "", "")
+		require.NoError(t, err)
+		assert.Empty(t, hits, "deleted session must not be found by title (filter %q)", filter)
+	}
 }
 
 // --- session-type predicate ---
@@ -809,24 +867,26 @@ func TestVisibleSessionTypes_EmbeddedInQueryBuilders(t *testing.T) {
 	assert.Equal(t, []string{"g1"}, groupIDs, "group filter must list only group chats")
 }
 
-// TestGetExpiredArchivedSessions_ExcludesGroupMember pins that the retention
+// TestGetExpiredDeletedSessions_ExcludesGroupMember pins that the retention
 // query uses the canonical constant rather than a drifting literal: a group
 // member row (archived by design when it left) must never be returned as
 // retention-expired, which would hard-delete it and orphan its speech
 // attribution (decision #48).
-func TestGetExpiredArchivedSessions_UsesCanonicalGroupMemberType(t *testing.T) {
+func TestGetExpiredDeletedSessions_UsesCanonicalGroupMemberType(t *testing.T) {
 	setupStoreTestDB(t)
 
-	// An ordinary archived session, well past the cutoff, is reaped.
+	// An ordinary deleted session, well past the cutoff, is reaped.
 	insertSession(t, "/project", "old-chat", "Old", SessionTypeChat, "2020-01-01 10:00:00", true)
-	// A group_member row, archived and old, must NOT be reaped.
-	_, err := UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id, archived, created_at, updated_at) VALUES (?, ?, 'claude', 'Mem', ?, 'grp', 1, '2020-01-01 10:00:00', '2020-01-01 10:00:00')",
+	_, err := UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = '2020-01-01 10:00:00' WHERE id = 'old-chat'")
+	require.NoError(t, err)
+	// A group_member row, archived + deleted and old, must NOT be reaped.
+	_, err = UnsafeDBForTest().Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id, archived, deleted_at, created_at, updated_at) VALUES (?, ?, 'claude', 'Mem', ?, 'grp', 1, '2020-01-01 10:00:00', '2020-01-01 10:00:00', '2020-01-01 10:00:00')",
 		"old-mem", ProjectIDForTest(t, "/project"), SessionTypeGroupMember,
 	)
 	require.NoError(t, err)
 
-	ids, err := GetExpiredArchivedSessions(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
+	ids, err := GetExpiredDeletedSessions(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	assert.Contains(t, ids, "old-chat")
 	assert.NotContains(t, ids, "old-mem", "group_member rows must never be retention-expired")

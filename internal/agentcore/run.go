@@ -48,10 +48,35 @@ type Spec struct {
 	// request sharing a route. Empty means "no key" (the provider may still
 	// cache by prefix automatically).
 	SessionID string
+	// ClawbenchSessionID 是 ClawBench 自己的对话 id。与上面的 SessionID 不同：
+	// 那个是给模型供应商的缓存键（自托管后端上会被清空），这个是用户界面上那次
+	// 对话的真实编号。只用于把「哪一次对话在调这个工具」传给工具（MCP 工具把
+	// 它转给应用服务端，审计要记到对话）。
+	ClawbenchSessionID string
+	// AgentID 是这次回合的智能体 id，和 ClawbenchSessionID 一起作为调用方身份。
+	AgentID string
 	// WorkDir confines every file path the tools touch.
 	WorkDir string
+	// AllowedPaths widens the confinement beyond WorkDir: a list of directories
+	// (anything under them) and files (that exact file) the file tools may also
+	// reach when the policy confines to the working directory.
+	//
+	// Empty means "WorkDir is the only allowed path" — the behavior this had
+	// before the list existed. WorkDir stays the base for RELATIVE paths; this
+	// list only widens what an absolute path may reach.
+	AllowedPaths []string
 	// Policy decides which tools exist at all.
 	Policy model.ToolPolicy
+	// Redact, when set, scrubs credential values from every tool result before
+	// it reaches the UI, the stored transcript, or the model. The built-in
+	// backend wires it to the turn's credential registry; nil leaves tool output
+	// untouched.
+	Redact func(string) string
+	// RedactionActive reports whether Redact currently has values to scrub.
+	// While true, live progress updates are suppressed: a value split across
+	// throttled chunks cannot be safely redacted mid-stream, and progress is
+	// persisted in streaming rows. Nil with Redact set means "always active".
+	RedactionActive func() bool
 	// ExtraTools are tools supplied by the caller — MCP servers today, whose
 	// names all start with tools.MCPNamePrefix. They are appended to the
 	// capability-derived list, so they travel the same declaration, event and
@@ -71,6 +96,24 @@ type Spec struct {
 	// ticked must keep working when the file tools are confined, which is why
 	// they exist instead of pointing the model at read.
 	Skills tools.SkillLookup
+	// SkillWrite, when set, adds the skill_write tool: the one way this run may
+	// change a managed skill. Nil means "read-only skills" (the default for
+	// every turn that is not the self-improvement loop).
+	//
+	// It is a pointer because the hook is optional but NOT nil-able as a value:
+	// setting it at all means "this run is allowed to edit managed skills".
+	SkillWrite *tools.SkillWriter
+	// SkillWriteCreate lets skill_write's create action through. Off by default
+	// (the self-improve setting allow_create_skill decides).
+	SkillWriteCreate bool
+	// SkillWriteCreateDir is the directory a newly created skill is written
+	// into (the managed skills root for the scope this run may write). Empty
+	// means create has nowhere to write and is refused with an explanation.
+	SkillWriteCreateDir string
+	// SkillWriteMaxWrites caps how many successful skill_write calls one run
+	// may make (0 = unlimited). It backs the self_improve.max_skill_writes
+	// setting; the tool refuses further writes once the budget is spent.
+	SkillWriteMaxWrites int
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -403,7 +446,11 @@ type runner struct {
 	messages  []llm.Message
 	toolList  []tools.Tool
 	toolIndex map[string]tools.Tool
-	usage     llm.Usage
+	// skillReadMarks is the run's "which skills did skill_read open" set, shared
+	// by skill_read (which marks) and skill_write (which refuses an unmarked
+	// skill). One per run: a mark from another turn must not count.
+	skillReadMarks *tools.SkillReadMarks
+	usage          llm.Usage
 	// system is the prompt built for this run, kept so the terminal event can
 	// report how much of the window the conversation occupies. Compaction uses
 	// the same string, so the number the UI shows is the number that triggers
@@ -535,9 +582,13 @@ func (r *runner) run(ctx context.Context) {
 
 	env := tools.Env{
 		Root:              r.spec.WorkDir,
+		AllowedPaths:      r.spec.AllowedPaths,
 		ConfineToWorkDir:  r.spec.Policy.ConfinesToWorkDir(),
 		CommandTimeoutSec: r.spec.Policy.CommandTimeout(),
 		Ctx:               runCtx,
+		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
+		SessionID: r.spec.ClawbenchSessionID,
+		AgentID:   r.spec.AgentID,
 	}
 
 	// Compact once up front if the replayed history already overflows. Doing it
@@ -838,9 +889,27 @@ func (r *runner) buildTools() {
 	// source (a sub-agent of an agent with no skills, a bare unit test) would
 	// otherwise advertise two tools that can only ever answer "nothing".
 	if r.spec.Skills != nil {
+		// One mark set for the whole run: skill_read records what it opened and
+		// skill_write refuses to patch a skill this run never opened. The two
+		// halves have to share it or the rule cannot be enforced.
+		marks := r.skillReadMarks
+		if marks == nil {
+			marks = tools.NewSkillReadMarks()
+			r.skillReadMarks = marks
+		}
 		r.toolList = append(r.toolList,
 			tools.SkillListTool{Lookup: r.spec.Skills},
-			tools.SkillReadTool{Lookup: r.spec.Skills})
+			tools.SkillReadTool{Lookup: r.spec.Skills, Marks: marks})
+		if r.spec.SkillWrite != nil {
+			r.toolList = append(r.toolList, tools.SkillWriteTool{
+				Lookup:      r.spec.Skills,
+				Writer:      *r.spec.SkillWrite,
+				AllowCreate: r.spec.SkillWriteCreate,
+				CreateDir:   r.spec.SkillWriteCreateDir,
+				ReadMarks:   marks,
+				MaxWrites:   r.spec.SkillWriteMaxWrites,
+			}.ForRun())
+		}
 	}
 
 	// Caller-supplied tools come last. A name that already exists is dropped
@@ -1677,6 +1746,9 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		// far; this turns each report into an event the UI can paint, so a
 		// three-minute build is not a card that sits still and then jumps.
 		callEnv.OnUpdate = func(partial string) {
+			if r.redactionActive() {
+				return
+			}
 			r.emitUpdate(Event{
 				Kind:       EventToolUpdate,
 				ToolCallID: c.ID,
@@ -1686,6 +1758,7 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 			})
 		}
 		res = tool.Run(callEnv, []byte(c.Arguments))
+		res.Text = r.redactText(res.Text)
 	}
 	elapsed := time.Since(start)
 
@@ -1708,6 +1781,25 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
 	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
+}
+
+// redactText applies the turn's credential scrubber to tool output. A nil
+// scrubber (the common case: no credentials configured) is a no-op.
+func (r *runner) redactText(s string) string {
+	if r.spec.Redact == nil {
+		return s
+	}
+	return r.spec.Redact(s)
+}
+
+func (r *runner) redactionActive() bool {
+	if r.spec.Redact == nil {
+		return false
+	}
+	if r.spec.RedactionActive == nil {
+		return true
+	}
+	return r.spec.RedactionActive()
 }
 
 func (r *runner) availableToolNames() string {

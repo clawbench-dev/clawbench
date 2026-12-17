@@ -238,11 +238,18 @@ const visiblePages = new Set()
 let rerenderTimer = 0
 let detailTimer = 0
 let detailResizeObserver = null
+let lastContainerWidth = 0
 const detailJobs = new Map()
 const paintedDetails = new Map()
 
-// Viewport info per page (from pdf.getPage at scale=1)
+// Viewport info per page (from pdf.getPage at scale=1) — the ROTATED viewport,
+// i.e. the page as the viewer shows it (pdf.js applies the page's /Rotate).
 const pageViewports = ref([])
+// Rotation (/Rotate, degrees) per page, parallel to pageViewports. A block's
+// coordinates from the server are in the page's own unrotated user space, so a
+// /Rotate 90/270 page needs the box mapped through the rotation before it can
+// be placed as a percentage of the displayed page.
+const pageRotations = ref([])
 
 // ── Find in document ────────────────────────────────────────────────────────
 // The text layer is the only searchable text, but it exists only for rendered
@@ -356,16 +363,20 @@ async function loadPdf() {
     // size keeps both bounded.
     const doc = pdfDoc
     const viewports = new Array(doc.numPages)
+    const rotations = new Array(doc.numPages).fill(0)
     for (let start = 1; start <= doc.numPages; start += VIEWPORT_BATCH) {
       const end = Math.min(doc.numPages, start + VIEWPORT_BATCH - 1)
       await Promise.all(Array.from({ length: end - start + 1 }, async (_, i) => {
         const page = await doc.getPage(start + i)
-        viewports[start + i - 1] = page.getViewport({ scale: 1 })
+        const vp = page.getViewport({ scale: 1 })
+        viewports[start + i - 1] = vp
+        rotations[start + i - 1] = ((vp.rotation % 360) + 360) % 360
       }))
       // Another file replaced this document while the batch was in flight.
       if (pdfDoc !== doc) return
     }
     pageViewports.value = viewports
+    pageRotations.value = rotations
 
     loading.value = false
     await nextTick()
@@ -899,13 +910,34 @@ async function zoomAt(nextScale, clientX, clientY, anchor = captureAnchor(client
   scheduleDetails()
 }
 
+/**
+ * Scroll only the PDF's own scroller so `target` (inside it) lands `offset`
+ * px below the top of the visible area — or centered when offset is null.
+ *
+ * Never use scrollIntoView here: it scrolls EVERY scrollable ancestor, and the
+ * translation split puts the PDF inside `.pdf-trans-panel`'s scroll chain, so
+ * jumping to a paragraph also scrolled the translation rail itself out of view.
+ * The container's overflow, scrollTop arithmetic is the only thing that moves.
+ */
+function scrollTargetIntoView(scroller, target, { align = 'center' } = {}) {
+  if (!scroller || !target) return
+  const scrollerRect = scroller.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  const delta = align === 'start'
+    ? rect.top - scrollerRect.top - scroller.clientTop
+    : rect.top + rect.height / 2 - (scrollerRect.top + scroller.clientTop + scroller.clientHeight / 2)
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+  const next = Math.min(maxScroll, Math.max(0, scroller.scrollTop + delta))
+  scroller.scrollTop = next
+}
+
 // Navigation
 function scrollToPage(pageNum) {
   const el = scrollRef.value
   if (!el) return
   const pageWrapper = el.querySelector(`[data-page="${pageNum}"]`)
   if (pageWrapper) {
-    pageWrapper.scrollIntoView({ behavior: 'auto', block: 'start' })
+    scrollTargetIntoView(el, pageWrapper, { align: 'start' })
   }
 }
 
@@ -916,6 +948,21 @@ function fitWidth() {
   if (vp) {
     scale.value = Math.max(MIN_SCALE, Math.min(containerWidth / vp.width, MAX_SCALE))
   }
+}
+
+/** Container resized (split-pane drag, window resize): refit width and refresh
+ *  the high-DPR detail layers. Height-only changes skip the refit so the zoom
+ *  stays put. */
+function onContainerResize() {
+  const scroller = scrollRef.value
+  if (scroller) {
+    const width = scroller.clientWidth
+    if (width > 0 && width !== lastContainerWidth) {
+      lastContainerWidth = width
+      fitWidth()
+    }
+  }
+  scheduleDetails()
 }
 
 // Pinch-to-zoom (touch).
@@ -1117,7 +1164,8 @@ function cancelAllRenders() {
 onMounted(() => {
   loadPdf()
   if (typeof ResizeObserver === 'function' && scrollRef.value) {
-    detailResizeObserver = new ResizeObserver(scheduleDetails)
+    lastContainerWidth = scrollRef.value.clientWidth
+    detailResizeObserver = new ResizeObserver(onContainerResize)
     detailResizeObserver.observe(scrollRef.value)
   }
 })
@@ -1166,12 +1214,175 @@ watch(() => props.searchOpen, (open) => {
   }
 })
 
+// ── 译文栏 ↔ 页面联动 ────────────────────────────────────────
+// 译文栏在 FileViewer 里（PDF 页面的右侧）。点其中一段译文，就要在页面这
+// 边把它对应的原文段落框出来：坐标是 PDF 点（y 朝上），页面元素用的是
+// CSS 像素（y 朝下），换算只在这一处做。
+let hlEl = null
+let hlTimer = 0
+
+/** Target width of a page screenshot sent to the vision model. */
+const PAGE_IMAGE_WIDTH = 1400
+
+/**
+ * Render one page off-screen and return it as a PNG blob.
+ *
+ * Used for image-only (scanned) pages: the server has no PDF renderer, so the
+ * client hands it the rendered page. Rendered independently of what is on
+ * screen — the page may never have been painted (lazy rendering), and zooming
+ * must not affect the uploaded resolution.
+ */
+async function pageImageBlob(pageNum) {
+  if (!pdfDoc) throw new Error('PDF not loaded')
+  const page = await pdfDoc.getPage(pageNum)
+  const base = page.getViewport({ scale: 1 })
+  const scale = Math.min(3, Math.max(1.2, PAGE_IMAGE_WIDTH / Math.max(1, base.width)))
+  const viewport = page.getViewport({ scale })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.floor(viewport.width))
+  canvas.height = Math.max(1, Math.floor(viewport.height))
+  try {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('PDF page canvas unavailable')
+    // PDF pages are transparent where they have no ink; fill white so the
+    // uploaded image is a readable page rather than black in some decoders.
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    await page.render({ canvasContext: ctx, viewport }).promise
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('PDF page image export failed')
+    return blob
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
+/**
+ * Map a server-side block box (PDF points, y UP, the page's UNROTATED user
+ * space) to percentages of the displayed page box (viewer top-left origin,
+ * after the page's /Rotate has been applied).
+ *
+ * pdf.js's viewport.transform encodes exactly that mapping; we apply it by
+ * hand so the geometry stays pure and testable. For rotation 0 this reduces
+ * to the plain `x / width`, `(height - y2) / height` formula.
+ */
+function blockBoxPercent(block, vp, rotationDeg) {
+  const rotation = ((rotationDeg % 360) + 360) % 360
+  // Displayed viewport size: rotation 90/270 swaps the page's width and height.
+  // The viewport passed in (page.getViewport({scale:1})) already carries the
+  // rotated dimensions, so derive the unrotated page size from the rotation:
+  // for 90/270 the viewport's width IS the page height.
+  const swapped = rotation === 90 || rotation === 270
+  const displayW = vp.width || 1
+  const displayH = vp.height || 1
+  const pageW = swapped ? displayH : displayW
+  const pageH = swapped ? displayW : displayH
+  const { x, x2, y, y2 } = block
+  let left, top, width, height
+  switch (rotation) {
+    case 90:
+      // pdf.js PageViewport transform for rotation 90 (v = pageH - y):
+      // u = v, v' = pageW - x; the displayed box is pageH wide, pageW tall.
+      left = (pageH - y2) / displayW
+      width = (y2 - y) / displayW
+      top = (pageW - x2) / displayH
+      height = (x2 - x) / displayH
+      break
+    case 180:
+      // u = pageW - x, v' = v.
+      left = (pageW - x2) / displayW
+      width = (x2 - x) / displayW
+      top = (pageH - y2) / displayH
+      height = (y2 - y) / displayH
+      break
+    case 270:
+      // u = pageH - v = y, v' = x; the displayed box is pageH wide, pageW tall.
+      left = y / displayW
+      width = (y2 - y) / displayW
+      top = x / displayH
+      height = (x2 - x) / displayH
+      break
+    default:
+      left = x / displayW
+      width = (x2 - x) / displayW
+      top = (pageH - y2) / displayH
+      height = (y2 - y) / displayH
+      break
+  }
+  return { left: left * 100, top: top * 100, width: width * 100, height: height * 100 }
+}
+
+/**
+ * 在页面上框出一段原文。
+ *
+ * block 是 /api/fs/pdf-text 给的一块：page + x/x2/y/y2（PDF 坐标）。
+ * 「一跳 + 一闪」：先滚到那一页，再画框——框在视口外时画了也看不见。
+ */
+function highlightBlock(block) {
+  if (!block || !block.page) return
+  const wrap = scrollRef.value?.querySelector(`[data-page="${block.page}"]`)
+  if (!wrap) return
+  // 图片页识别出来的整页文字没有段落坐标，只跳回那一页。
+  const hasBox = ['x', 'x2', 'y', 'y2'].every((k) => typeof block[k] === 'number' && Number.isFinite(block[k]))
+  if (!hasBox) {
+    scrollToPage(block.page)
+    return
+  }
+  const vp = pageViewports.value[block.page - 1]
+  if (!vp || !vp.scale) return
+  const box = blockBoxPercent(block, vp, pageRotations.value[block.page - 1] || 0)
+
+  // 用百分比定位：页面盒子的尺寸随缩放/分屏变化，框会跟着走，
+  // 不用在缩放或容器尺寸变化时重算像素。
+  hlEl?.remove()
+  hlEl = document.createElement('div')
+  hlEl.className = 'pdf-hl'
+  hlEl.style.left = `${box.left}%`
+  hlEl.style.top = `${box.top}%`
+  hlEl.style.width = `${box.width}%`
+  hlEl.style.height = `${box.height}%`
+  wrap.appendChild(hlEl)
+  hlEl.classList.add('pdf-hl-pulse')
+  clearTimeout(hlTimer)
+  hlTimer = setTimeout(() => { hlEl?.classList.remove('pdf-hl-pulse') }, 900)
+
+  // Scroll the HIGHLIGHT into view, not the page: a paragraph can sit near the
+  // bottom of a tall page, and scrolling the page to the middle would leave
+  // the highlighted line below the fold. Instant (not smooth): smooth scrolling
+  // lost the race against the page's own re-render — the page the block was on
+  // had not been painted yet, so the smooth scroll had nothing to land on and
+  // the view stayed put. Only the PDF's own scroller moves (see
+  // scrollTargetIntoView): scrollIntoView also scrolled the translation rail.
+  scrollTargetIntoView(scrollRef.value, hlEl, { align: 'center' })
+
+  // A page far from the viewport may not be painted yet — make sure it is,
+  // otherwise the box is drawn on an empty canvas and the user sees nothing.
+  if (!renderedPages.has(block.page)) void renderPage(block.page)
+}
+
+/**
+ * 撤掉页面上那个框。
+ *
+ * 译文栏关掉时调：框是点译文栏里某一段画上去的，栏没了它就没有对应物了，
+ * 留着只会让人以为还选中着什么。
+ */
+function clearHighlight() {
+  clearTimeout(hlTimer)
+  hlEl?.remove()
+  hlEl = null
+}
+
 // Expose outline and scrollToPage for TOC integration
 defineExpose({
   outline,
   scrollToPage,
   fitWidth,
   renderPage,
+  highlightBlock,
+  clearHighlight,
+  blockBoxPercent,
+  pageImageBlob,
   focusSearch() {
     searchBarRef.value?.focus()
   },
@@ -1222,6 +1433,31 @@ defineExpose({
   height: 100%;
   border-radius: var(--radius-xs);
 }
+
+/* 译文栏点一段 → 页面框出它对应的原文段落。
+   线条比背景醒目，但半透明，底下的文字仍然读得出来。
+
+   The border is mixed down to 55% like the active search mark, not the solid
+   accent: a solid 2px frame reads as a hard edge drawn over the page, and the
+   paragraph inside it stops looking like text.
+
+   :deep() because the element is created with document.createElement (not by
+   the template): it never gets the scoped attribute, so a plain `.pdf-hl`
+   selector here would not match it and the box would be drawn with no border
+   and no background — present in the DOM and invisible on screen. */
+:deep(.pdf-hl) {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+@keyframes pdf-hl-pulse {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-color) 85%, transparent); }
+  100% { box-shadow: 0 0 0 12px transparent; }
+}
+:deep(.pdf-hl-pulse) { animation: pdf-hl-pulse .9s ease-out; }
 
 .pdf-detail-layer {
   position: absolute;

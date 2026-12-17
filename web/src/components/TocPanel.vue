@@ -308,20 +308,11 @@ watch(searchQuery, () => handleSearch())
 const listNav = useListNav({
   getCount: () => filteredToc.value.length,
   onConfirm: (idx) => scrollTo(filteredToc.value[idx]),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.toc-item',
+  scrollContainer: () => listRef.value,
 })
 // Document-level keys so navigation also works when focus leaves the search box
 useListKeys({ isOpen: () => props.open, nav: listNav })
-
-function scrollActiveIntoView(index) {
-  const list = listRef.value
-  if (!list) return
-  const items = list.querySelectorAll('.toc-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 watch(filteredToc, () => listNav.reset())
 

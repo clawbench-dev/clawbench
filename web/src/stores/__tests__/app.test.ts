@@ -522,6 +522,22 @@ describe('selectFile excalidraw detection', () => {
   })
 })
 
+describe('selectFile archive detection', () => {
+  beforeEach(() => {
+    store.state.currentFile = null
+    store.state.projectRoot = '/tmp/project'
+  })
+
+  it('flags archive files without fetching their binary content', async () => {
+    global.fetch = vi.fn()
+    const ok = await store.selectFile('/tmp/project/bundle.tar.gz')
+    expect(ok).toBe(true)
+    expect(store.state.currentFile?.isArchive).toBe(true)
+    expect(store.state.currentFile?.content).toBeNull()
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('loadFiles Windows path normalization', () => {
   beforeEach(() => {
     vi.mocked(apiGet).mockResolvedValue({ items: [] } as never)
@@ -770,5 +786,42 @@ describe('setProject resets the cached forge binding', () => {
     // The flag must clear too, or the next `#` would short-circuit and never
     // refetch — leaving an EMPTY menu instead of the new project's skills.
     expect(loaded.value).toBe(false)
+  })
+})
+
+describe('loadProject', () => {
+  it('requests /api/roots and /api/project together instead of sequentially', async () => {
+    let resolveRoots!: (v: unknown) => void
+    let resolveProject!: (v: unknown) => void
+    const requested: string[] = []
+    vi.mocked(apiGet).mockReset()
+    vi.mocked(apiGet).mockImplementation((url: string) => {
+      requested.push(url)
+      if (url === '/api/roots') {
+        return new Promise((r) => { resolveRoots = r })
+      }
+      if (url === '/api/project') {
+        return new Promise((r) => { resolveProject = r })
+      }
+      return Promise.resolve({})
+    })
+    store.state.projectRoot = ''
+    store.state.rootPaths = []
+    store.state.uploadMaxSizeMB = 1024
+
+    const pending = store.loadProject()
+    await Promise.resolve()
+
+    // Sequential code would only have requested /api/roots at this point.
+    expect(requested).toEqual(['/api/roots', '/api/project'])
+
+    resolveRoots({ roots: ['/r1'], uploadMaxSizeMB: 10, uploadMaxFiles: 3 })
+    resolveProject({ path: '/proj/x', homeDir: '/home/u' })
+    await pending
+
+    expect(store.state.projectRoot).toBe('/proj/x')
+    expect(store.state.rootPaths).toEqual(['/r1'])
+    expect(store.state.uploadMaxSizeMB).toBe(10)
+    expect(store.state.uploadMaxFiles).toBe(3)
   })
 })

@@ -19,7 +19,6 @@
  * current origin is not a listed address (localhost, a hostname, a reverse
  * proxy) does it fall back to the server's ordering.
  */
-import { ref } from 'vue'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'ShareAddresses'
@@ -205,29 +204,4 @@ export function directDownloadUrl(pageUrl: string, token: string): string {
   // cannot carry a server API path.
   if (!origin || origin === 'null') return ''
   return `${origin}/api/share/${encodeURIComponent(token)}/download`
-}
-
-/**
- * Reactive wrapper for dialogs: `primary` is what the copy button uses, `all`
- * is everything (including the primary) for the expandable list.
- */
-export function useShareLinks() {
-  const all = ref<ShareLink[]>([])
-  const loading = ref(false)
-
-  async function load(path: string): Promise<void> {
-    loading.value = true
-    try {
-      all.value = await buildShareLinks(path)
-    } finally {
-      loading.value = false
-    }
-  }
-
-  return {
-    all,
-    loading,
-    primary: () => all.value[0]?.url ?? '',
-    load,
-  }
 }

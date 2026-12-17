@@ -122,18 +122,11 @@ function msgIndex(msg) {
 const listNav = useListNav({
   getCount: () => filteredMessages.value.length,
   onConfirm: (idx) => emit('select', filteredMessages.value[idx]),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.panel-list .msg-item',
 })
 // Document-level keys so navigation works regardless of where focus is inside the drawer
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index) {
-  const items = document.querySelectorAll('.panel-list .msg-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 watch(filteredMessages, () => {
   listNav.reset()

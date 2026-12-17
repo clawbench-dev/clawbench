@@ -103,8 +103,8 @@ describe('presets', () => {
   it('office order parks the hidden developer tabs before settings', async () => {
     await applyDockPreset('standard')
     expect(useDockPlugins().order.value).toEqual([
-      'browse', 'view', 'history', 'tasks', 'stats', 'mail', 'kb', 'live',
-      'share', 'notifications', 'forge', 'terminal', 'proxy', 'settings',
+      'browse', 'view', 'history', 'tasks', 'stats', 'mail', 'kb', 'selfimprove',
+      'live', 'share', 'notifications', 'forge', 'terminal', 'proxy', 'settings',
     ])
   })
 
@@ -113,7 +113,7 @@ describe('presets', () => {
     const state = useDockPlugins()
     expect(state.preset.value).toBe('minimal')
     expect(state.visibleIds.value).toEqual(PERMANENT)
-    for (const id of ['notifications', 'history', 'forge', 'tasks', 'terminal', 'stats', 'mail', 'kb', 'live', 'share', 'proxy']) {
+    for (const id of ['notifications', 'history', 'forge', 'tasks', 'terminal', 'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'selfimprove']) {
       expect(isDockTabHidden(id), `${id} should be hidden`).toBe(true)
     }
     expect(dockPresetPlan('minimal').features.every((f) => !f.value)).toBe(true)
@@ -124,7 +124,9 @@ describe('presets', () => {
     // Display-only: the log keeps being written, so the tab must carry no
     // feature key and the plan must not try to switch one off.
     expect(DOCK_TAB_BY_ID.get('notifications')?.feature).toBeUndefined()
-    expect(dockPresetPlan('minimal').features).toHaveLength(7)
+    // 8 server switches now: the seven tabs that own one plus the backend-only
+    // PDF translation feature.
+    expect(dockPresetPlan('minimal').features).toHaveLength(8)
   })
 
   it('parks the hidden tabs before settings so a re-enabled one lands in a stable slot', async () => {

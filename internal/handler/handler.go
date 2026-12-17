@@ -470,6 +470,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/ai/queue/reorder", QueueReorderHandler)
 	register("/api/ai/scheduled", ScheduledMessageHandler)
 	register("/api/ai/translate", ServeTranslate)
+	register("/api/ai/translate/langs", ServeTranslateLangs)
 	register("/api/ai/translate/fragments", ServeTranslateFragments)
 	register("/api/ai/translate/html-preview", ServeTranslateHTMLPreview)
 	register("/api/ai/session/update", ServeAISessionUpdate)
@@ -558,6 +559,9 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/dir/create", ServeDirCreate)
 	register("/api/file/move", ServeFileMove)
 	register("/api/file/archive", ServeFileArchive)
+	register("/api/file/archive/list", ServeFileArchiveList)
+	register("/api/file/archive/entry", ServeFileArchiveEntry)
+	register("/api/file/archive/extract", ServeFileArchiveExtract)
 	register("/api/file/symbols", ServeFileSymbols)
 	register("/api/recent-projects", ServeRecentProjects)
 	register("/api/conversation-projects", ServeConversationProjects)
@@ -570,6 +574,16 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register(legacyLocalFilePrefix, ServeLocalFile)
 	register("/api/agents", ServeAgents)
 	register("/api/agents/", ServeAgentSubRoutes)
+	// 凭证管理（值只写不读，列表只返回名称与用途）。
+	register("/api/secrets", ServeSecrets)
+	register("/api/secrets/", ServeSecretSubRoutes)
+	// 缺凭证时向用户索要：界面填完直接把值写进凭证库，只把结果交回等待方。
+	register("/api/secrets/request/respond", ServeSecretRequestRespond)
+	// 内置 MCP 服务的凭证工具桥接（仅接受 MCP 令牌，值不出主进程）。
+	register("/api/secrets/tools/list", ServeSecretToolList)
+	register("/api/secrets/tools/http", ServeSecretToolHTTP)
+	register("/api/secrets/tools/run", ServeSecretToolRun)
+	register("/api/secrets/tools/request", ServeSecretToolRequest)
 
 	// MCP 工具的确认回答：人在界面上点按钮，走普通登录鉴权（不是 MCP 令牌）。
 	// 危险动作清单与卡点都在 internal/confirm。

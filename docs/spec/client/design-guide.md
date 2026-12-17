@@ -345,7 +345,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 宽屏竖排 Dock 的图标名称
 
-竖排 Dock 只有图标（48dp 宽的条），名称靠 `v-dock-tip` 指令（`web/src/directives/dockTooltip.ts`）显示：悬停 300ms、键盘聚焦立现、触屏长按 450ms。**不用原生 `title`**——它要等约 1 秒、样式由系统决定，Android WebView 里根本不显示（平板横屏正是这个 Dock 出现的场合）。长按释放时必须 `preventDefault`，否则松手还会触发一次点击，而点击在 Dock 上是「切换页签 / 收起面板」，一个只为看名字的手势不该导航。气泡 teleport 到 `<body>`（Dock 列 `overflow-y: auto` 会两个方向都裁掉），样式在 `src/assets/dock-tooltip.css` 全局声明。原生 `title` 已去掉，可访问名改由 `aria-label` 提供。
+竖排 Dock 只有图标（48dp 宽的条），名称靠 `v-tip:right` 指令（`web/src/directives/tip.ts`，见下面「Tooltip：全站只有一个气泡」）显示：悬停 300ms、键盘聚焦立现、触屏长按 450ms。**不用原生 `title`**——它要等约 1 秒、样式由系统决定，Android WebView 里根本不显示（平板横屏正是这个 Dock 出现的场合）。长按释放时必须 `preventDefault`，否则松手还会触发一次点击，而点击在 Dock 上是「切换页签 / 收起面板」，一个只为看名字的手势不该导航。气泡 teleport 到 `<body>`（Dock 列 `overflow-y: auto` 会两个方向都裁掉），样式在 `src/assets/tooltip.css` 全局声明。原生 `title` 已去掉，可访问名改由 `aria-label` 提供。
 
 ### 安全区
 
@@ -545,6 +545,32 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 （设置页里「SettingsItem + 自定义块」混排的卡片实测如此）。正解：容器 `padding: <纵> 0`，由各自定义块
 自己写 `padding: 0 var(--space-7)` 对齐到同一 16px。`WallpaperSetting` 是同一范式。
 
+#### `cardBody` 组件必须自己带 16dp 左右内边距
+
+`.settings-card__body` 的横向内边距**刻意是 0**（好让 `SettingsItem` 行铺满卡片、由行自己内缩）。
+所以放在卡片里的**整块手写内容**（`settingsFieldMap` 的 `cardBody`：模型提供商 / MCP / 技能 /
+知识库 / 辅助模型 / 工具…）必须自己在根规则上写那一层：
+
+```css
+.mcp-setting {
+  padding: var(--space-6) var(--space-7);   /* 与 SettingsItem 行的 16dp 对齐 */
+}
+```
+
+**忘了写的那一个，正文就顶着卡片左右边缘**——和同页别的东西差 16dp。这个毛病反复出现
+（HelperModelSetting、ToolsTranslateSetting、ToolsScreenshotSetting、ProjectsSetting、
+SkillsDiscoveredSetting 先后中招，「辅助模型」是最近一次），根因是**留白靠"记得写"而不是靠结构**。
+
+三条出口，任选其一，守卫都认：
+1. 根元素自己内缩（绝大多数页面的写法）；
+2. 根元素不内缩，但**每个直接子元素**都内缩（搬成行的页面，如 `WallpaperSetting`）；
+3. 第一层是列表容器（自身 0），内缩落在**每个行**上（`ProjectsSetting` 的 `.projects-row`、
+   `SkillsDiscoveredSetting` 的 `.skills-item`）。
+
+守卫：`web/src/components/settings/__tests__/settingsCardInset.css.test.ts`。它**从字段表里扫出
+cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直接红。同一个测试还钉住「卡片层不得
+再给 `.settings-card__body > *` 加横向内边距」——留白只能存在一份，两层都写就是 32dp。
+
 ### 设置里长清单限高、内部滚动（`.settings-scroll-list`）
 
 设置卡片里可能很长的一串可勾选条目（智能体的技能清单、MCP 勾选清单、已发现的全局技能/MCP）要放进共享的 `.settings-scroll-list`：**高度封顶、内部滚动**。卡片自己的标题、计数、搜索框、模式选择固定在清单上方，不跟着滚。
@@ -597,17 +623,39 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **禁止**给 `.chat-message` 加 `content-visibility: auto`——见[红线 5](#红线-5content-visibility-会造成滚动跳变)。
 - **系统消息（`role='system'`，群聊成员加入/离开等）统一用 `Megaphone` 图标**，四处一致：聊天气泡的居中细条 `.chat-system-row`（图标 `.chat-system-icon` + 文本 `.chat-system-text`）、会话索引 / 分享目录的 role chip（`MessageIndexRow` 的 `.msg-role-tag.role-system` + 行修饰类 `.msg-item--system`）、分享选择弹窗的角色标签（`.session-share-dialog-role.role-system`）。中性色（`--text-muted`）以示「公告」而非「参与者」。**不得复用 User/Bot 图标**——那会让系统行在列表里被误读成用户消息。图标装饰性（`aria-hidden`），语义由 chip 的 `title`/`aria-label`（`conversationIndexRoleSystem` / `sessionShare.roleSystem`）承载。
 
+### Tooltip：全站只有一个气泡（`v-tip`）
+
+**不要再写原生 `title` 来当提示，也不要再自己拼一个气泡。** 原生 `title` 要等约 1 秒、样式由系统决定，Android WebView 里根本不显示；此前全站因此有三套互不一致的自绘气泡（`HintTooltip.vue`、`CodeLinkPreview` 的 `code-preview-tooltip`、`v-dock-tip`），样式与手势各不相同。
+
+**唯一实现**：`web/src/directives/tip.ts` + `web/src/utils/tooltipPosition.ts`（定位算术，纯函数）+ `web/src/assets/tooltip.css`（全局样式，气泡 teleport 到 `<body>`，所以不能是 scoped）。
+
+三种给文案的方式：
+
+| 写法 | 文案来源 |
+|---|---|
+| `v-tip`（挂在**容器**上） | 指针下最近的那个带 `title` 的后代 —— 一行按钮只需一个属性，按钮本身一个都不用改 |
+| `v-tip="text"` | 显式文案（元素自己的 `title` 会被寄存，避免系统气泡同时出现） |
+| `v-tip="{ text, placement, delay }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
+
+- **首选方位不是固定的**：`top`（默认）/ `bottom` / `left` / `right`，那一侧放不下就翻到对面；两边都不够选空间大的那一侧；交叉轴一律夹进视口（留 6dp 边距）。箭头始终指着锚点中心，夹取之后也跟着移，且不会滑出气泡的圆角。规则见 `utils/tooltipPosition.ts` 的头部注释。
+- **短名与长解释分开放**：`title` 保留短名（它同时是 `ActionBar` 折叠后「更多」菜单那一行的文字、也是 `aria-label` 的兜底），**长解释写 `data-tip`**。指令在显示时**寄存** `title`（搬到 `data-tip-title`、从 DOM 移除），离开时还原 —— 所以 `[title="…"]` 选择器、E2E、屏幕阅读器照旧工作，而系统气泡不会和我们的同时出现。两个字符串都要给时：`title` 短、`data-tip` 长。
+- **手势**：鼠标悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手时 `preventDefault`，否则松手还会触发一次点击 —— 发现名字的手势不得同时按下按钮）。触屏没有 hover，所以 `(hover: hover)` 之外不弹。
+- **配色跟随主题，不是反色**：气泡底 = `color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))`（把主题自己的文字色掺进页面底色，深色主题得到「略亮一点的深色」、浅色主题得到「略深一点的浅色」），文字 `--text-bold`，1px `--border-color` 描边 + `--shadow-md` 定边。**不要用 `--bg-elevated` / `--bg-tertiary`**（红线 4：36 套主题里 15 套它们与页面底色差不到 1.12，github-light 的 `--bg-elevated` 与页面完全相同，气泡会直接融进背景）。实测 36 套主题下文字对比度最差 4.55:1；填充色最贴近页面时只有 1.10:1，靠描边 + 阴影定义边缘（与 `PopupMenu` / `.context-menu` 同一配方）。箭头用**同一个自定义属性** `--tip-chip-bg`，换填充色不会留下一个旧色的箭头。守卫：`assets/__tests__/tooltip.css.test.ts`。
+- 长文案**折行**（`white-space: normal`，上限 240dp），不再被截断 —— 这正是气泡能承载比按钮短名更长内容的前提。
+- 守卫：`directives/__tests__/tip.test.ts`（手势、容器委派、寄存 title、翻面）、`utils/__tests__/tooltipPosition.test.ts`（定位算术）。
+
 ### 弹层 / 菜单
 
 - **`.context-menu`**（`components.css:188`）：`position:fixed`、`--z-context-menu`、`--radius-md`、`--shadow-md`、`min-width:140px`。
 - **`PopupMenu.vue`**：`Teleport to="body"` + `<Transition name="menu-fade">`，定位走 `@/utils/popupMenuPosition`。
 - **弹层里的固定标题用 `position: sticky`，且底色必须等于弹层表面**：`PopupMenu` 的根节点自己就是滚动容器（内联 `overflow-y: auto`），所以第一个子元素可以 `sticky; top: 0` 钉在顶部。三个必守：①`background` 必须是**不透明**且等于 `--bg-secondary`（PopupMenu 的底色）——透明或 `color-mix` 会让滚动中的行从标题下面透出来；②要 `z-index: 1`，因为菜单行常是 `position: relative`（快捷发送行的尾部注入按钮需要），否则行会盖住标题；③这类共享弹层样式放 `css/components.css`，不要放在某一个组件的非 scoped 块里——`.quick-send-title` 原先在 `ChatInputBar.vue` 的全局块，终端快捷指令弹层只是「因为聊天面板先挂载过」才拿到样式，正是上文「弹层容器样式在 `css/components.css`，不在 `AppHeader.vue` 的全局块里」那条陷阱的同型复发。当前实例：`.app-menu-title`（appSurface 列）与 `.quick-send-title`（快捷发送 / 快捷指令），守卫见 `components/chat/__tests__/quickSendMenuStickyTitle.css.test.ts`。
 - **`position: fixed` 不等于「视口就是包含块」——定位必须实测包含块**：全站浮层（PopupMenu 及其十余个消费方、表格复制菜单）都用 `fixed` 以免被祖先的 `overflow: hidden` 裁剪，但这笔便利换来一个错误假设。本仓有**两处**会打破它：`.chat-message` 在 App 模式下带 `contain: paint`（Android WebView 的 GPU 重影修复），而 paint containment **会为 fixed 后代建立包含块**并裁剪它——表格复制菜单打开时因此把 `contain` 降级为 `style` 并临时补 `will-change: transform` 顶上（实测：按 `top: rect.bottom + 4` 写入的菜单低了 60px，误差随祖先自身的偏移增大）；以及页面可能仍带着 CSS `zoom`——当前构建的界面缩放走根字号、坐标空间不变，但用户样式表、浏览器扩展、或升级前遗留的旧标签页都可能留下 zoom。两者都无法从 `getBoundingClientRect()` 单独看出来，因此统一由 `utils/fixedPosition.ts` 的 `measureFixedContainingBlock` **测量**：先写一个已知偏移、观察元素实际落在哪，再解出原点与缩放比（探针量程 100px，大到取整误差压不掉比例、小到同步布局期间不出屏）。**它解得的是缩放比而不是假定 1**，正因如此上面两种来源都不需要单独分支。`popupMenuPosition` 在调用方传入 `containingBlock` 时把每个坐标都经它换算，未传时退回「视口即包含块 + zoom 换算」的旧路径。**测量本身有三个坑**：①**必须用克隆**探测，不能挪动真实菜单（否则用户会看到菜单先跳到角落再回来）；②克隆必须**清空 `className` 与 transition**——菜单被 `<Transition>` 包裹，`*-enter-active` 声明的 `transform` 让元素自己成为 fixed 后代的包含块，克隆继承同一组类时量到的是菜单自身的 380×59 而不是视口（实测 `bottom: -596.6px`）；③盒子尚未布局（0×0）时测出的包含块是垃圾值，直接返回 `null` 让调用方回退。**最后一道兜底必须判双向**：算完若把菜单放到视口外就丢弃重算纯 zoom 版本——只拒绝「bottom 为负」（菜单掉到下方）会漏掉相反方向（实测群聊 `@` 菜单落在 `top: -542` / `bottom: 962`，视口只有 720），因此要求 `top`/`bottom`/`left`/`right` **全部**落在 `[0, 视口尺寸]` 内。**单一实现**：`fixedPosition.ts` 是唯一来源，导出文档（`buildCodeBlockJs` 的表格菜单）手工镜像同一套逻辑——重复实现正是两个浮层漂移的原因。**另有一条独立的前置条件**：`position: fixed` 必须由 `.popup-menu` 类提供，不能只靠定位那一趟写的内联样式——首次打开时元素还没有内联 position，而包含块探针会**克隆**它，静态克隆是普通流里的盒子，探针于是把菜单自己的流位置当成包含块，误差恰好是菜单自身的高度。矮菜单（只有一个账号的邮箱选择器）偏上去仍落在视口内，兜底校验不拦，于是**第一次点菜单压在触发按钮上**，第二次打开时上一轮的内联样式还在、看起来又正常了。这类「首次坏、再次好」的缺陷，先问「上一次的什么状态被我当成了前提」
-- 弹窗外壳用 `ModalDialog.vue`（宽屏）/ `BottomSheet.vue`（窄屏），样式在 `modal-card.css` / `BottomSheet.vue` 的 keyframes 里。**配置面板一律用 `BottomSheet`**：同一个组件在宽屏自动渲染成居中卡片，所以「弹窗」不是它的替代方案，只是少了按打开顺序叠放、跟随页签隐藏、窄屏底部滑出这三样能力。设置里目前只有 `SettingsRestartDialog`（重启提示）与 `UpgradeDialog`（升级）刻意保留为 `ModalDialog`——它们是一次性拦截式提醒，不属于某个页签的内容。
+- 弹窗外壳用 `ModalDialog.vue`（宽屏）/ `BottomSheet.vue`（窄屏），样式在 `modal-card.css` / `BottomSheet.vue` 的 keyframes 里。**配置面板一律用 `BottomSheet`**：同一个组件在宽屏自动渲染成居中卡片，所以「弹窗」不是它的替代方案，只是少了按打开顺序叠放、跟随页签隐藏、窄屏底部滑出这三样能力。设置里目前只有 `UpgradeDialog`（升级）刻意保留为 `ModalDialog`——它是一次性拦截式提醒，不属于某个页签的内容。
+- **确认框只有一种**：`useDialog().confirm()`（`DialogOverlay.vue` 的 `.dlg-*` 简约卡片）。问「做不做」的界面**一律**走它，不要再写自己的 overlay，也不要用 `ModalDialog` 包一个「只有一段话加两个按钮」的确认——那两种写法先后出现在「工作区有改动」（顶栏与 git 管理面板各一份）、设置里的重启确认、删除凭证、终端危险命令五处，结果是同一类问题长着三种样子。三种特殊情形都有现成口子，不要为此另起外壳：三选一用 `extraText`（危险附加键，自带两步：先变色再点一次才生效，例：暂存并切换 / 强制切换）；需要一段小字说明用 `hint`；`prompt` 有输入框、`alert` 只有一个按钮。**`confirmOnEnter: false`** 是给「打开它的那次按键不能被当成确认」用的——终端危险命令就是这样（回车打开弹窗，回车不能同时等于执行 `rm -rf`）。
 - **⚠️ `.modal-body` / `.bs-body` 没有内边距，调用方必须自己加**：外壳的 body 刻意留白为零，好让调用方渲染通栏列表、页签条或必须贴边的分隔线。除此之外**每个**调用方都要自己补内边距（惯例 `var(--space-6) var(--space-7)`，即 12/16dp），否则内容会贴着卡片左右边缘、紧贴标题下沿，看起来就是布局坏了——列统计面板第一版正是这么翻车的。窄屏抽屉与宽屏卡片**两种形态都没有**，不要以为只有一种要补。
 - **宽度只有两档，都写在 token 里、不给调用方留口子**：`css/variables.css` 定义 `--modal-width-narrow`（520）与 `--modal-width-wide`（960），`ModalDialog` / `BottomSheet` 各有一个 `size="narrow" | "wide"`（默认 `narrow`），渲染成修饰类 `.modal-dialog--narrow/--wide`、`.bs-panel--narrow/--wide`，`modal-card.css` 把修饰类映射到这两个 token。调用方**选档位，不选数字**：没有 `maxWidth` prop，也**不允许**在组件里覆盖 `--modal-max-width`（`assets/__tests__/modalWidth.css.test.ts` 全仓扫描拒绝）。历史包袱两笔：曾经每处调用传 380/420/480/520/560/720 六种值再统一乘一个 1.3 的魔法系数；后来又变成「弹窗 900 + 抽屉 624 + 四个抽屉在非 scoped 样式块里各自覆盖 900/960」——同一屏两种规则，`.tool-detail-sheet` / `.session-search-sheet` / `.team-member-sheet` / `.content-search-sheet` 这些覆盖已全部删除，改传 `size="wide"`。
   - **选档判据是「多出来的宽度会不会变成信息」**：会（diff 行更少折行、代码/终端不折、消息原文更少截断、表格列更松、网格多一列）→ `wide`；不会（表单字段、开关列表、确认框、单列设置项）→ `narrow`，否则只是把一行字拉成一页宽。当前 `wide` 的是：消息推荐（含其下钻页）、工具详情、文件变更/diff、Git 历史、代码预览、文件内搜索、内容搜索、会话搜索、群成员详情、/btw 旁路回答、引用详情、快捷键表、消息元数据、表格行、头像选择、主题选择、终端按键配置。
-  - **自绘外壳的弹窗也得在同一把尺子上**：`DialogOverlay`（通用确认/输入）、`UpgradeDialog`、`UpgradePromptOverlay`、`SettingsRestartDialog`、`AgentInstallDialog` 不用共享组件，但它们的 `max-width` 一律写 `var(--modal-width-narrow)`——否则同一屏又出现 320/380/420 三种宽度。
+  - **自绘外壳的弹窗也得在同一把尺子上**：`DialogOverlay`（通用确认/输入）、`UpgradeDialog`、`UpgradePromptOverlay`、`AgentInstallDialog` 不用共享组件，但它们的 `max-width` 一律写 `var(--modal-width-narrow)`——否则同一屏又出现 320/380/420 三种宽度。
   - **`WelcomeOverlay` 是唯一例外**：它是首启的智能体选择网格（桌面端三列卡片），不是表单弹窗，宽度用 `var(--welcome-panel-width)`（1120dp，仍是 `min(..., 100%)` 受视口约束）。把它塞进 narrow 会把三列压成一条窄列表，塞进 wide 又比演示的卡片尺寸小一档。这条例外由 `modalWidth.css.test.ts` 单独钉住；模态宽度阶梯仍然只有两档。
   - **窄屏（手机）不受影响**：`.modal-dialog` 是 `width: 100%`，overlay 左右各有 `--space-8`(20px) 内边距，任何 ≥ 视口宽度的 `max-width` 都不会生效。
 - **共享外壳的关闭按钮与返回**：两个外壳各有一个右上角圆形关闭按钮 `.modal-close-btn`（lucide `X`、28px，与下钻返回键 `.fd-back-btn` 同尺寸；底色沿用 `.window-controls` 的 `--text-primary` 混入 `--bg-secondary` 配方，静止 16% / hover 24% / active 32%，跨 36 主题最差对比 1.110，hover 用 `@media (hover:hover)` 门控避免触屏残留）。**它必须绝对定位**——header 的右侧动作簇（如 `.bs-header-actions`）自带 `margin-left:auto`，把它作为 flex 子项会被挤走；因此 header 预留对应右内边距（窄屏 BottomSheet 用 `.bs-header-has-close` 修饰类，因 TabPanel 复用 `.bs-header` 却无关闭按钮）。**header 点击不再关闭**（避免误触），backdrop 点击与 Escape 保留。**ModalDialog 会注册返回处理器**（优先级 `PRIORITY_OVERLAY+1`，高于所有 BottomSheet 抽屉），因此 Android 返回键与左右边缘内划都能关闭弹窗——此前它没注册，弹窗对返回无响应。
@@ -962,7 +1010,8 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/__tests__/bottomDockLayerIsolation.css.test.ts` | 底部 Dock 包装层在 App 模式下只裁剪、不提升，且只在 `[data-webview-mode]` 下 |
 | `composables/__tests__/useAppMode.test.ts` | `[data-webview-mode]` 只给 Android WebView，**Electron 桌面壳与网页模式都拿不到**（桌面壳也报 `isNativeApp()===true`，门控漏判会把 Android 的合成层/粗体补偿套到桌面引擎上） |
 | `__tests__/forgeDockTabTitleWiring.test.ts` | forge 页签标题按绑定平台取值、三条标题路径（溢出菜单项 / 内联 tooltip / 宽屏 Dock tooltip）都接线、标签与图标永不矛盾 |
-| `directives/__tests__/dockTooltip.test.ts` | 宽屏竖排 Dock 的图标名称：悬停延迟、键盘聚焦立现、触屏长按 450ms 后**吞掉释放时的点击**（发现名称的手势不得切换面板）、短按/滑动不弹、跟随语言切换、两个按钮循环都挂了 `v-dock-tip` 且保留 `aria-label`、指令与全局样式已注册 |
+| `directives/__tests__/tip.test.ts` | 全站唯一的 tooltip 气泡：悬停延迟、键盘聚焦立现、触屏长按 450ms 后**吞掉释放时的点击**、短按/滑动不弹、容器委派（一行按钮挂一个 `v-tip`）、`data-tip` 与短 `title` 并存、气泡期间寄存原生 `title` 再还回、翻面/贴边夹取、指令与全局样式已注册 |
+| `utils/__tests__/tooltipPosition.test.ts` | 气泡定位的纯算术：四方位首选、放不下翻对面、两边都不够选空间大的、交叉轴夹进视口、箭头始终指锚点中心且不出圆角、视口比气泡还窄时贴近边 |
 | `testUtils/__tests__/designLength.test.ts` | `designPx()` / `normalizeDp()` 本身：`calc(N * var(--dp))` 与裸 `Npx` 等价、属性名边界不被 `min-width` 满足 |
 | `components/file/__tests__/flashReducedMotion.css.test.ts` | 闪烁动效遵守 `prefers-reduced-motion` |
 | `components/common/__tests__/BusyBar.test.ts` | 长动作进度条存在且动画在、**无** reduced-motion opt-out（扫过即信息）、不吞指针事件 |
@@ -980,6 +1029,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/settingsHeaderAlignment.css.test.ts` | 设置页头部对齐 |
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
+| `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
 | `utils/__tests__/codeHighlightStyle.test.ts` | CodeMirror 语法高亮映射全局唯一（不得在组件里重复 `HighlightStyle.define`）、颜色必须来自 CSS 变量 |
 | `components/__tests__/wideDockIconSize.css.test.ts` | 宽屏 dock 图标尺寸 |

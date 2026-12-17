@@ -90,7 +90,6 @@ export function useSettingsNavigation() {
   const toast = useToast()
 
   const navStack = ref<string[]>([])
-  const restartDialogVisible = ref(false)
   const changedColdFields = ref<string[]>([])
   const needsRestart = ref(false)
   const restarting = ref(false)
@@ -179,7 +178,6 @@ export function useSettingsNavigation() {
     needsRestart.value = false
     restarting.value = false
     restartingOverlay.value = false
-    restartDialogVisible.value = false
     changedColdFields.value = []
     if (pollTimer) {
       clearInterval(pollTimer)
@@ -187,10 +185,18 @@ export function useSettingsNavigation() {
     }
   }
 
+  /**
+   * A save changed settings that only take effect after a restart: remember
+   * which fields, so the footer can offer the restart button.
+   *
+   * Asking the user happens in SettingsPage, not here: the question has to name
+   * the changed fields, and translating them needs settingsFieldMap — which
+   * eagerly pulls in the whole settings plugin graph (i18n included). A
+   * composable that is also used by tests and other panels must not do that.
+   */
   function handleRestartNeeded(fields: string[]) {
     changedColdFields.value = fields
     needsRestart.value = true
-    restartDialogVisible.value = true
   }
 
   /**
@@ -298,7 +304,6 @@ export function useSettingsNavigation() {
   }
 
   async function handleRestart() {
-    restartDialogVisible.value = false
     restarting.value = true
 
     // Snapshot the identity BEFORE asking, so a later poll can prove the
@@ -350,7 +355,6 @@ export function useSettingsNavigation() {
     returnToCategory,
     replaceTopNav,
     resetState,
-    restartDialogVisible,
     changedColdFields,
     needsRestart,
     restarting,

@@ -113,19 +113,6 @@ func TestVLLMTranscribe_APIKeySent(t *testing.T) {
 	}
 }
 
-func TestVLLMTranscribe_Non200(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("boom"))
-	}))
-	defer srv.Close()
-
-	p := newVLLM(srv.URL, "m")
-	if _, err := p.Transcribe(context.Background(), strings.NewReader("x"), ""); err == nil {
-		t.Fatal("expected error for non-200 response, got nil")
-	}
-}
-
 // A non-2xx answer must be an *APIError so callers can tell an auth failure
 // from a missing model without matching on the message text. The message shape
 // is kept for logs.

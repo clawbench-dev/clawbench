@@ -33,8 +33,6 @@ test.describe('Chat attach — file picker tab', () => {
     // The picker lists the project root (the e2e project is the repo).
     const fileRows = sheet.locator('[data-role="fp-file"]')
     await expect(fileRows.first()).toBeVisible({ timeout: 10000 })
-    await page.waitForTimeout(600)
-    await page.screenshot({ path: '/tmp/attach-picker-dock.png' })
 
     const target = fileRows.first()
     const path = await target.getAttribute('data-path')

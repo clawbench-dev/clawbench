@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/net/webdav"
 )
@@ -128,7 +129,35 @@ func serveDAV(w http.ResponseWriter, r *http.Request, fs *rootedFS, rel string) 
 			slog.LogAttrs(context.Background(), slog.LevelWarn, "webdav: protocol error", attrs...)
 		},
 	}
-	inner.ServeHTTP(w, r)
+	rec := &statusRecorder{ResponseWriter: w}
+	inner.ServeHTTP(rec, r)
+	// DELETE 成功后清掉该资源上的锁：x/net 只删文件不管锁，客户端不留
+	// UNLOCK 时路径会被一把永不过期的锁卡死（Windows 资源管理器上传会
+	// 先建空文件、加锁再删掉重写，随后每次 PUT 都 423）。只认 2xx——
+	// 别的客户端持有的锁会在 Confirm 阶段就让 DELETE 失败。
+	if r.Method == http.MethodDelete && rec.status >= 200 && rec.status < 300 {
+		lockSystem.releaseAfterDelete(time.Now(), "/"+rel)
+	}
+}
+
+// statusRecorder 记下内层 handler 写出的状态码。
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
 }
 
 // serveOptions 按当前权限声明能力（Allow / DAV / MS-Author-Via）。
@@ -372,4 +401,4 @@ func (f *rootedFile) Stat() (os.FileInfo, error) {
 
 // lockSystem 只建一次：锁表是跨请求状态，每次请求新建等于让客户端刚办的锁
 // 立刻失效，Windows 资源管理器会因此反复重连。
-var lockSystem = webdav.NewMemLS()
+var lockSystem = newDeleteReleasingLS()

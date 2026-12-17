@@ -1,11 +1,9 @@
 package kb
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/ledongthuc/pdf"
-
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,28 +29,6 @@ func TestExtractPDF_RecoverLayersTurnPanicsIntoErrors(t *testing.T) {
 
 	// A panic that escapes the page loop (for example from NumPage, which
 	// resolves the page tree) becomes the document-level verdict: a FileError the
-	// panel translates, with the library's own text on the wrapped error for the
-	// log line.
-	t.Run("document-level recover is a FileError", func(t *testing.T) {
-		// A file whose page tree cannot be resolved is the input that makes the
-		// library panic internally; the document loop's recover turns it into a
-		// verdict, never a crash.
-		dir := t.TempDir()
-		path := writeFile(t, dir, "tree.pdf", []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 99 0 R >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"))
-
-		var fe *FileError
-		blocks, err := extractPDF(path)
-		require.Error(t, err)
-		require.Nil(t, blocks)
-		require.ErrorAs(t, err, &fe)
-		require.Contains(t, []string{ReasonPDFMalformed, ReasonPDFEncrypted, ReasonPDFNoText}, fe.Reason,
-			"an unreadable page tree is one of the documented verdicts")
-		if fe.Reason == ReasonPDFMalformed {
-			require.Error(t, fe.Err)
-			require.True(t, strings.Contains(fe.Err.Error(), "PDF parse failed"),
-				"the log line keeps the library's own text, got %q", fe.Err)
-		}
-		require.Equal(t, fe.Reason, fe.Error(),
-			"the client sees only the stable reason code it can translate")
-	})
+	// panel translates. The document-level recover is covered end to end by
+	// TestExtractPDF_MalformedPageTreeIsRefused in extract_pdf_edges_test.go.
 }

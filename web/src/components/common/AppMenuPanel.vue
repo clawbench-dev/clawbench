@@ -4,6 +4,7 @@
       <div
         v-if="open"
         class="app-menu"
+        v-tip
         :style="panelStyle"
         :ref="(el) => props.registerPanel(el as HTMLElement | null)"
       >

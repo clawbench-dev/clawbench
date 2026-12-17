@@ -162,6 +162,22 @@ var allowedCJKFiles = map[string]string{
 	// building a CLI-wide locale mechanism first, which is a separate change.
 	"internal/cli/service.go":       "CLI terminal output; the CLI has no locale negotiation (see scripts/install.sh)",
 	"internal/cli/service_other.go": "same subcommand's non-Linux refusal message",
+	// Built-in agent's skill_write / memory_write tools: Result.Text is fed back
+	// to the MODEL (tool result, same audience as internal/selfimprove prompts
+	// and internal/mcpserver tool errors). The user-facing panel is the
+	// self-improve plugin route, which serves localized messages.
+	"internal/agentcore/tools/memorywrite.go": "built-in agent tool result text (shown to the model, not a human)",
+	"internal/agentcore/tools/skillwrite.go":  "built-in agent tool result text (shown to the model, not a human)",
+	// Credential redaction placeholder `[已隐藏:NAME]` — KNOWN GAP, not
+	// "not user-visible": the marker is substituted into tool output and the
+	// user sees it in the chat. It lives in the redaction layer, which runs
+	// with no HTTP request and therefore no Localizer, and it is the SAME
+	// string the model is told to expect in the tool description
+	// (internal/secrettools), so localizing it per request would need a
+	// locale threaded through every redaction call site. Listed rather than
+	// silently passed; localizing the marker is a separate change.
+	"internal/secretredact/secretredact.go": "credential redaction placeholder (fixed wire marker, no locale context — see note)",
+	"internal/secrettools/secrettools.go":   "the same placeholder quoted in the secret_run tool description sent to the model",
 }
 
 // repoRoot walks up until it finds go.mod.
@@ -383,6 +399,14 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") {
 			return nil
 		}
+		// 自我提升（技能与记忆整理）：整包免检，与 mcpserver / confirm 同类。
+		// 这个功能由内置面板专属承接，服务端返回的校验原因和「记忆已满」这类
+		// 提示直接以中文展示，英文用户会看到中文——本地化是后续单独一件事。
+		// 这个包里同时住着发给模型的提示词与转录渲染，本来也不在 i18n 范围。
+		if strings.HasPrefix(rel, "internal/selfimprove/") || strings.HasPrefix(rel, "internal/plugin/selfimprove/") {
+			return nil
+		}
+
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure
@@ -474,6 +498,19 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// in the title the BACKEND supplies (删除 / 发送 / 修改). These are parser
 		// patterns against external data, never strings of our own.
 		"components/McpToolConfirmDialog.vue": "matches Chinese verbs in backend-supplied titles (parser, not UI copy)",
+		// Not copy: the regex recognizes and strips a model preamble that a
+		// translation run prepended ("将上述文本翻译成简体中文。"). It is matched
+		// against model output, never rendered.
+		"utils/translationCleanup.ts": "model-preamble stripper regex (matched against model output, not displayed)",
+		// Not copy: the Japanese self-name of the Japanese language (语言标签
+		// 一律用本名). It names the language the text is written in; a
+		// translated label would be wrong (the server's English name for it is
+		// "Japanese").
+		"utils/textLanguage.ts": "native name of the detected language (日本語) used to classify script, never UI prose",
+		// Not copy: the punctuation that ends a sentence / allows a soft break
+		// (。！？；… ，,、). It is the set the stream segmenter splits on — the
+		// model's own output is matched against it, nothing here is rendered.
+		"utils/streamSpeech.ts": "sentence-boundary punctuation set for the stream segmenter (matched, never rendered)",
 	}
 
 	var offenders []string

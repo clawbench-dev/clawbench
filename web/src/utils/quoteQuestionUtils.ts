@@ -81,15 +81,14 @@ export function getFileInfo(container: HTMLElement): { filePath: string; languag
     const filePath = pdfTextLayer.getAttribute('data-file-path') || ''
     return { filePath, language: '' }
   }
+  // 译文栏：PDF「整篇译文」面板的划选。它和上面的文字层是两个不同的可划选
+  // 区域（选区只会命中它自己所在的那个容器），但引用卡片同样要知道文件名。
+  const pdfTransPanel = container.closest('.pdf-trans-body')
+  if (pdfTransPanel) {
+    const filePath = pdfTransPanel.getAttribute('data-file-path') || ''
+    return { filePath, language: '' }
+  }
   return { filePath: '', language: '' }
-}
-
-/**
- * Truncate quote text to a maximum length, appending an ellipsis if truncated.
- * Extracted from QuoteQuestionBar.vue's fullQuoteText computed.
- */
-export function truncateQuoteText(text: string, maxLen = 150): string {
-  return text.length > maxLen ? text.slice(0, maxLen) + '…' : text
 }
 
 /**

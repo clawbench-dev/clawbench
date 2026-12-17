@@ -18,13 +18,25 @@ import (
 // restoreArchivedSession restores an archived session by setting archived=0.
 // Messages in chat_history are not affected — only the session record needs restoring
 // since session-level archival controls visibility.
+//
+// A deleted session (deleted_at set) is NOT restorable: delete is a soft delete
+// that must stay invisible until the cleanup worker purges it. The
+// deleted_at guard makes that refusal atomic — a concurrent delete cannot slip
+// between a read and this UPDATE.
 func restoreArchivedSession(sessionID string) error {
-	_, err := store.WriteExec(
-		"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+	res, err := store.WriteExec(
+		"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL",
 		sessionID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to restore archived session %s: %w", sessionID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to restore archived session %s: %w", sessionID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("session %s is deleted or does not exist", sessionID)
 	}
 	return nil
 }
@@ -47,7 +59,7 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 	var existingID string
 	var existingArchived int
 	err = store.ReadDB().QueryRow(
-		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' ORDER BY archived ASC, updated_at DESC LIMIT 1",
+		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' AND deleted_at IS NULL ORDER BY archived ASC, updated_at DESC LIMIT 1",
 		sourceSessionID,
 	).Scan(&existingID, &existingArchived)
 	if err == sql.ErrNoRows {
@@ -140,7 +152,7 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	var existingID string
 	var existingArchived int
 	err = store.ReadDB().QueryRow(
-		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' ORDER BY archived ASC, updated_at DESC LIMIT 1",
+		"SELECT id, archived FROM chat_sessions WHERE source_session_id = ? AND session_type = 'chat' AND deleted_at IS NULL ORDER BY archived ASC, updated_at DESC LIMIT 1",
 		sourceSessionID,
 	).Scan(&existingID, &existingArchived)
 	if err == nil {
@@ -917,7 +929,8 @@ type RewindResult struct {
 	QueuedCount int64
 	// RestoredText is the plain text of the first user message removed by the
 	// truncation (the user message immediately following the anchor assistant
-	// reply). Empty when no user message was removed.
+	// reply). Empty when no user message was removed. Still reported over the
+	// API, but the client no longer pre-fills the input box with it.
 	RestoredText string
 }
 

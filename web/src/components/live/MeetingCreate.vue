@@ -237,6 +237,66 @@
         >
           {{ t('meeting.create.relayNotConfigured') }}
         </div>
+
+        <!-- 传输与画面: two single-choice groups fixed for the life of the room.
+             Transport picks which path to try first (TCP relay or UDP/direct);
+             priority picks what to sacrifice when the link is tight. -->
+        <div class="meeting-section" data-role="meeting-transport-section">
+          {{ t('meeting.create.transportSection') }}
+        </div>
+        <div class="meeting-subsection">{{ t('meeting.create.transportMode') }}</div>
+        <div class="meeting-radio-group" role="radiogroup" data-role="meeting-transport">
+          <label class="meeting-radio">
+            <input
+              type="radio"
+              name="meeting-transport"
+              value="tcp"
+              :checked="transportMode === 'tcp'"
+              data-role="meeting-transport-tcp"
+              @change="transportMode = 'tcp'"
+            />
+            {{ t('meeting.create.transportTcp') }}
+          </label>
+          <label class="meeting-radio">
+            <input
+              type="radio"
+              name="meeting-transport"
+              value="udp"
+              :checked="transportMode === 'udp'"
+              data-role="meeting-transport-udp"
+              @change="transportMode = 'udp'"
+            />
+            {{ t('meeting.create.transportUdp') }}
+          </label>
+        </div>
+        <div class="meeting-hint">{{ t('meeting.create.transportHint') }}</div>
+
+        <div class="meeting-subsection">{{ t('meeting.create.priorityMode') }}</div>
+        <div class="meeting-radio-group" role="radiogroup" data-role="meeting-priority">
+          <label class="meeting-radio">
+            <input
+              type="radio"
+              name="meeting-priority"
+              value="latency"
+              :checked="priorityMode === 'latency'"
+              data-role="meeting-priority-latency"
+              @change="priorityMode = 'latency'"
+            />
+            {{ t('meeting.create.priorityLatency') }}
+          </label>
+          <label class="meeting-radio">
+            <input
+              type="radio"
+              name="meeting-priority"
+              value="quality"
+              :checked="priorityMode === 'quality'"
+              data-role="meeting-priority-quality"
+              @change="priorityMode = 'quality'"
+            />
+            {{ t('meeting.create.priorityQuality') }}
+          </label>
+        </div>
+        <div class="meeting-hint">{{ t('meeting.create.priorityHint') }}</div>
       </template>
     </div>
 
@@ -288,6 +348,8 @@ import {
   type CaptureSource,
 } from '@/composables/useLiveShare'
 import { getNative } from '@/utils/clawbenchNative'
+import { readMeetingTransportDefaults } from '@/utils/liveQualityPrefs'
+import type { QualityPriority, TransportPref } from '@/utils/liveTransport'
 import {
   browserScreenCaptureAvailable,
   isHttpOrigin,
@@ -312,6 +374,9 @@ const { t } = useI18n()
 const toast = useToast()
 const share = useLiveShare()
 const { micChoice, cameraChoice, notes, shots, diarize } = useMeetingOptions()
+const transportDefaults = readMeetingTransportDefaults()
+const transportMode = ref<TransportPref>(transportDefaults.transport)
+const priorityMode = ref<QualityPriority>(transportDefaults.priority)
 const { localConfig, serverConfig } = useSettingsConfig()
 // A new create flow starts from the per-device defaults (设置 → 会议). The stage
 // never re-applies them, so a choice made during the meeting survives.
@@ -637,6 +702,9 @@ async function start(): Promise<void> {
       allowMemberScreen: allowMemberScreen.value,
       // Fixed for the life of the room: the topology cannot change mid-meeting.
       useRelay: useRelay.value,
+      // Transport and quality/latency priority, likewise fixed at creation.
+      transport: transportMode.value,
+      priority: priorityMode.value,
       shareTitle: title.value.trim(),
       // The audience's member list names the host with this; without it the
       // host row can only say "主持人".

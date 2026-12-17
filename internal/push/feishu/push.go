@@ -115,8 +115,8 @@ func sendToAllSubscribers(title string, render func(userID string) string) bool 
 	// Suppression, the subscriber list and the per-recipient loop live in
 	// common.FanOut so all three channels behave identically.
 	return common.FanOut(context.Background(), common.FanOutArgs{
-		Channel:     "feishu",
-		Mode:        "feishu",
+		Channel:     channelName,
+		Mode:        channelName,
 		Title:       title,
 		Clients:     clientChecker,
 		Subscribers: db,

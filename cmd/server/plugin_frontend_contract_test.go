@@ -55,14 +55,34 @@ func TestPluginFrontendContract(t *testing.T) {
 		assert.Equalf(t, want, fp.feature,
 			"plugin %q: frontend feature must be %q (backend Section %q), got %q",
 			p.ID, want, p.Section, fp.feature)
+
+		// A backend plugin that deliberately keeps its tab when the switch is
+		// off only works if the frontend knows it owns that switch (otherwise
+		// there is no way to turn it back on from the manager) and agrees to
+		// keep the tab. The two sides must say the same thing.
+		if p.KeepVisibleWhenDisabled {
+			assert.Truef(t, fp.keepVisible,
+				"plugin %q keeps its tab when disabled on the server; its manifest must set keepVisibleWhenDisabled: true",
+				p.ID)
+			assert.Equalf(t, want, fp.feature,
+				"plugin %q keeps its tab when disabled, so the tab must still name the server switch %q",
+				p.ID, want)
+		} else {
+			assert.Falsef(t, fp.keepVisible,
+				"plugin %q declares keepVisibleWhenDisabled in the manifest but the backend hides it when disabled", p.ID)
+		}
 	}
 
 	// A frontend switch with no backend owner can never be turned off: the
 	// frontend asks /api/features for "<x>", gets nothing, and falls back to
 	// "on" forever.
 	sectionOf := make(map[string]string, len(backend))
+	pluginOfSection := make(map[string]string, len(backend))
 	for _, p := range backend {
 		sectionOf[p.ID] = p.Section
+		if p.Section != "" {
+			pluginOfSection[p.Section] = p.ID
+		}
 	}
 	for _, fp := range frontend {
 		if fp.feature == "" {
@@ -72,13 +92,15 @@ func TestPluginFrontendContract(t *testing.T) {
 		require.Truef(t, ok,
 			"plugin %q declares feature %q; the only supported shape is \"<section>.enabled\"",
 			fp.id, fp.feature)
-		owner, ok := sectionOf[section]
+		// The owner is found by Section, not by id: a plugin's registry id and
+		// its config section may differ (selfimprove / self_improve).
+		owner, ok := pluginOfSection[section]
 		require.Truef(t, ok,
-			"plugin %q declares feature %q but no backend plugin has id %q — the switch can never be turned off",
+			"plugin %q declares feature %q but no backend plugin owns config section %q — the switch can never be turned off",
 			fp.id, fp.feature, section)
-		assert.Equalf(t, section, owner,
-			"plugin %q declares feature %q but backend plugin %q has Section %q",
-			fp.id, fp.feature, section, owner)
+		assert.Equalf(t, owner, fp.id,
+			"plugin %q declares feature %q, which belongs to backend plugin %q",
+			fp.id, fp.feature, owner)
 	}
 }
 
@@ -89,6 +111,9 @@ type frontendPlugin struct {
 	id  string
 	// feature is the master switch the plugin gates on, "" when it has none.
 	feature string
+	// keepVisible mirrors the backend's KeepVisibleWhenDisabled: the tab stays
+	// when the switch is off because its panel explains how to turn it on.
+	keepVisible bool
 }
 
 var (
@@ -96,6 +121,9 @@ var (
 	// top-level keys match, not nested objects (settingsPage, panel, …).
 	frontendIDRe      = regexp.MustCompile(`(?m)^ {2}id: '([^']+)'`)
 	frontendFeatureRe = regexp.MustCompile(`(?m)^ {2}feature: '([^']+)'`)
+	// The manifest key is camelCase (it is checked by vue-tsc), so it is not
+	// accepted by the title-cased "Selfimprove" every-word rule either.
+	frontendKeepVisibleRe = regexp.MustCompile(`(?m)^ {2}keepVisibleWhenDisabled: true`)
 
 	tsBlockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	tsLineCommentRe  = regexp.MustCompile(`(?m)^\s*//.*$`)
@@ -119,9 +147,10 @@ func readFrontendPlugins(t *testing.T) []frontendPlugin {
 		require.NoErrorf(t, err, "read %s", path)
 		src := tsLineCommentRe.ReplaceAllString(tsBlockCommentRe.ReplaceAllString(string(raw), ""), "")
 		out = append(out, frontendPlugin{
-			dir:     filepath.Base(filepath.Dir(path)),
-			id:      firstMatch(frontendIDRe, src),
-			feature: firstMatch(frontendFeatureRe, src),
+			dir:         filepath.Base(filepath.Dir(path)),
+			id:          firstMatch(frontendIDRe, src),
+			feature:     firstMatch(frontendFeatureRe, src),
+			keepVisible: frontendKeepVisibleRe.MatchString(src),
 		})
 	}
 	return out

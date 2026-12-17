@@ -271,7 +271,6 @@ describe('useSettingsNavigation', () => {
             nav.needsRestart.value = true
             nav.restarting.value = true
             nav.restartingOverlay.value = true
-            nav.restartDialogVisible.value = true
             nav.changedColdFields.value = ['field1']
 
             nav.resetState()
@@ -281,7 +280,6 @@ describe('useSettingsNavigation', () => {
             expect(nav.needsRestart.value).toBe(false)
             expect(nav.restarting.value).toBe(false)
             expect(nav.restartingOverlay.value).toBe(false)
-            expect(nav.restartDialogVisible.value).toBe(false)
             expect(nav.changedColdFields.value).toEqual([])
         })
     })
@@ -289,14 +287,13 @@ describe('useSettingsNavigation', () => {
     // ── handleRestartNeeded ──
 
     describe('handleRestartNeeded', () => {
-        it('sets changedColdFields, needsRestart, and shows dialog', () => {
+        it('records changedColdFields and needsRestart', () => {
             const nav = useSettingsNavigation()
 
             nav.handleRestartNeeded(['port', 'host'])
 
             expect(nav.changedColdFields.value).toEqual(['port', 'host'])
             expect(nav.needsRestart.value).toBe(true)
-            expect(nav.restartDialogVisible.value).toBe(true)
         })
 
         it('can be called multiple times, updating fields', () => {
@@ -323,16 +320,14 @@ describe('useSettingsNavigation', () => {
             })
         }
 
-        it('hides dialog, sets restarting, calls restartServer', async () => {
+        it('sets restarting and calls restartServer', async () => {
             mockRestartServer.mockResolvedValue(undefined)
             stubInstance('inst-a')
 
             const nav = useSettingsNavigation()
-            nav.restartDialogVisible.value = true
 
             await nav.handleRestart()
 
-            expect(nav.restartDialogVisible.value).toBe(false)
             expect(nav.restarting.value).toBe(true)
             expect(mockRestartServer).toHaveBeenCalled()
         })
@@ -521,7 +516,6 @@ describe('useSettingsNavigation', () => {
 
             expect(nav.navStack).toBeDefined()
             expect(nav.currentCategory).toBeDefined()
-            expect(nav.restartDialogVisible).toBeDefined()
             expect(nav.changedColdFields).toBeDefined()
             expect(nav.needsRestart).toBeDefined()
             expect(nav.restarting).toBeDefined()

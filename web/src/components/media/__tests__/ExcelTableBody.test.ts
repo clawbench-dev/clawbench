@@ -95,12 +95,16 @@ describe('ExcelTableBody', () => {
     await flushPromises()
 
     expect(wrapper.find('.excel-error').text()).toContain('Corrupted zip')
+    // The parent marks `has-error` off this event to hide the library's
+    // leftover scrollbars; a retry must clear it again.
+    expect(wrapper.emitted('update:error')?.at(-1)).toEqual(['Corrupted zip'])
 
     parseWorkbookMock.mockResolvedValueOnce([sheet('ok', ['a'], [['1']])])
     await wrapper.find('.excel-retry-btn').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.excel-error').exists()).toBe(false)
+    expect(wrapper.emitted('update:error')?.at(-1)).toEqual([''])
     expect(wrapper.find('.dt-grid thead th').text()).toBe('a')
     wrapper.unmount()
   })

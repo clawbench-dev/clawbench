@@ -47,6 +47,7 @@ func setupTestDBForClusterWorker(t *testing.T) func() {
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			context_state TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			last_read_at DATETIME,
 			awaiting_user_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 )
 
 // Agent-mode minutes and proofreading.
@@ -162,7 +163,7 @@ func reviseLiveNotesTranscriptWithAgent(
 	maxRounds := model.ConfigInstance.Meeting.AgentMinutesMaxRounds
 	policy := agentMinutesPolicy(maxRounds)
 
-	background := strings.Join(projectContext(in.ProjectPath), "\n\n")
+	background := strings.Join(projectdoc.Read(in.ProjectPath), "\n\n")
 	glossary := LiveNoteGlossaryPromptSection(in.Title, in.Files, in.Segments, in.ProjectPath)
 	systemPrompt := agentReviseSystemPrompt + "\n\n" + liveNotesRevisePrompt
 	if note := in.Self.reviseNote(); note != "" {

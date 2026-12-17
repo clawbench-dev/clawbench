@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/platform"
 )
 
 // Git code-change statistics for the project — added/deleted line totals per
@@ -200,6 +201,7 @@ func gitStatsCommits(projectPath string, start, end time.Time) ([]gitStatsCommit
 		"--until=" + end.UTC().Format(time.RFC3339),
 	}
 	cmd := exec.Command("git", args...)
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	out, err := cmd.Output()
 	if err != nil {

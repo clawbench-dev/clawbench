@@ -337,19 +337,8 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.Internal(idErr))
 		return
 	}
-	var sessionProjectID int64
-	var archived int
-	err := store.ReadDB().QueryRowContext(
-		r.Context(),
-		"SELECT project_id, archived FROM chat_sessions WHERE id = ?",
-		req.SessionID,
-	).Scan(&sessionProjectID, &archived)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
-		return
-	}
-	if err != nil {
-		model.WriteError(w, model.Internal(err))
+	sessionProjectID, archived, ok := loadResumeTarget(w, r, req.SessionID)
+	if !ok {
 		return
 	}
 
@@ -361,35 +350,24 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 
 	// If archived, check session count limit before restoring
 	if archived == 1 {
-		if model.SessionMaxCount > 0 {
-			var count int
-			err = store.ReadDB().QueryRowContext(
-				r.Context(),
-				"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ? AND archived = 0 AND session_type IN ("+store.VisibleSessionTypeInClause+")",
-				sessionProjectID,
-			).Scan(&count)
-			if err != nil {
-				model.WriteError(w, model.Internal(err))
-				return
-			}
-			// Restoring an archived session would increase active count by 1
-			if count+1 > model.SessionMaxCount {
-				writeLocalizedErrorf(w, r, http.StatusConflict, "SessionLimitReached", map[string]any{
-					"Count": count,
-					"Limit": model.SessionMaxCount,
-				})
-				return
-			}
+		if !allowResumeUnderLimit(w, r, sessionProjectID) {
+			return
 		}
 
-		// Restore the session
-		_, err = store.WriteExecContext(
+		// Restore the session. The guards are in the WHERE, not just in the read
+		// above: a concurrent DeleteSession can land between that read and this
+		// UPDATE, and clearing deleted_at here would resurrect the row.
+		res, err := store.WriteExecContext(
 			r.Context(),
-			"UPDATE chat_sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+			"UPDATE chat_sessions SET archived = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND archived = 1 AND deleted_at IS NULL",
 			req.SessionID,
 		)
 		if err != nil {
 			model.WriteError(w, model.Internal(fmt.Errorf("failed to restore session %s: %w", req.SessionID, err)))
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 			return
 		}
 		slog.Info("session restored from archive",
@@ -405,6 +383,61 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 		"ok":         true,
 		"session_id": req.SessionID,
 	})
+}
+
+// loadResumeTarget reads the session row a resume would act on. It answers the
+// error response itself and reports ok=false when the row cannot be resumed:
+// missing, unreadable, or soft-deleted (a deleted session is gone from the
+// user's point of view — delete is not a reversible archive, and refusing here
+// is what makes "cannot be recovered" true at the API boundary).
+func loadResumeTarget(w http.ResponseWriter, r *http.Request, sessionID string) (projectID int64, archived int, ok bool) {
+	var deleted int
+	err := store.ReadDB().QueryRowContext(
+		r.Context(),
+		"SELECT project_id, archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?",
+		sessionID,
+	).Scan(&projectID, &archived, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return 0, 0, false
+	}
+	if err != nil {
+		model.WriteError(w, model.Internal(err))
+		return 0, 0, false
+	}
+	if deleted != 0 {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return 0, 0, false
+	}
+	return projectID, archived, true
+}
+
+// allowResumeUnderLimit reports whether restoring an archived session keeps the
+// project inside its active-session limit. It answers the 409/500 itself and
+// reports false when the caller must stop.
+func allowResumeUnderLimit(w http.ResponseWriter, r *http.Request, projectID int64) bool {
+	if model.SessionMaxCount <= 0 {
+		return true
+	}
+	var count int
+	err := store.ReadDB().QueryRowContext(
+		r.Context(),
+		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ? AND archived = 0 AND session_type IN ("+store.VisibleSessionTypeInClause+")",
+		projectID,
+	).Scan(&count)
+	if err != nil {
+		model.WriteError(w, model.Internal(err))
+		return false
+	}
+	// Restoring an archived session would increase active count by 1
+	if count+1 > model.SessionMaxCount {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "SessionLimitReached", map[string]any{
+			"Count": count,
+			"Limit": model.SessionMaxCount,
+		})
+		return false
+	}
+	return true
 }
 
 // ServeACPLoadSession handles POST /api/ai/session/acp-load — creates a new ClawBench

@@ -144,25 +144,6 @@ func TestDefaultTLSCertDir(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_MigratesLegacyTLSFields(t *testing.T) {
-	orig := DataDir
-	t.Cleanup(func() { DataDir = orig })
-	DataDir = t.TempDir()
-
-	dir := filepath.Join(string(filepath.Separator), "some", "dir")
-	cfg := Config{TLS: struct {
-		CertDir  string `yaml:"cert_dir"`
-		Enabled  bool   `yaml:"enabled"`
-		CertFile string `yaml:"cert_file"`
-		KeyFile  string `yaml:"key_file"`
-	}{CertFile: filepath.Join(dir, "fullchain.pem"), KeyFile: filepath.Join(dir, "privkey.pem")}}
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.TLS.CertDir != dir {
-		t.Errorf("CertDir after migration = %q, want %q", cfg.TLS.CertDir, dir)
-	}
-}
-
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

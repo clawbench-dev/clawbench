@@ -167,54 +167,24 @@ describe('the capsule surround stays fully transparent', () => {
   // is only 4px larger than the pill. Any shadow with a blur radius is clipped
   // at the window edge and paints that margin — which the user sees as a grey
   // semi-transparent box framing the capsule on light wallpapers.
+  //
+  // A layer is `offsetX offsetY blur spread colour`; the third length is the
+  // blur. `0 0 0 1px …` (ring) passes, `0 6px 22px …` does not. Colour function
+  // arguments are stripped first (they carry their own numbers) and the
+  // remaining layers are split on top-level commas.
   const HTML = 'desktop/assets/floating.html'
-
-  /** Split a `box-shadow` value on top-level commas (rgba() carries its own). */
-  function layers(decl: string): string[] {
-    const out: string[] = []
-    let depth = 0
-    let cur = ''
-    for (const ch of decl) {
-      if (ch === '(') depth++
-      else if (ch === ')') depth--
-      if (ch === ',' && depth === 0) {
-        out.push(cur.trim())
-        cur = ''
-        continue
-      }
-      cur += ch
-    }
-    if (cur.trim()) out.push(cur.trim())
-    return out
-  }
-
-  /** The numeric lengths of one layer, with colour functions stripped out. */
-  function lengthsOf(layer: string): number[] {
-    // Colour functions carry their own numbers (`rgba(0, 0, 0, .38)`), and
-    // offsets are commonly unitless zeros — so drop parenthesised content first
-    // rather than trying to tell `0` from a colour channel by its suffix.
-    let stripped = ''
-    let depth = 0
-    for (const ch of layer) {
-      if (ch === '(') depth++
-      if (depth === 0) stripped += ch
-      if (ch === ')') depth--
-    }
-    return (stripped.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
-  }
-
   it('no shadow layer has a blur radius', () => {
     const src = readRepoFile(HTML)
     const decls = src.match(/box-shadow:[^;]*;/g) ?? []
     expect(decls.length, 'the capsule should still draw its inset ring').toBeGreaterThan(0)
-    for (const decl of decls) {
-      for (const layer of layers(decl.replace(/^box-shadow:/, '').replace(/;$/, ''))) {
-        // A layer is `offsetX offsetY blur spread colour`; the third length is
-        // the blur. `0 0 0 1px …` (ring) passes, `0 6px 22px …` does not.
-        const blur = lengthsOf(layer)[2] ?? 0
-        expect(blur, `"${decl.trim()}" blurs into the transparent margin`).toBe(0)
-      }
-    }
+    const blurs = decls.flatMap((decl) => {
+      const value = decl.replace(/^box-shadow:/, '').replace(/;$/, '').replace(/\([^()]*\)/g, '')
+      return value.split(',').map((layer) => {
+        const nums = (layer.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
+        return nums[2] ?? 0
+      })
+    })
+    expect(blurs, `blurred box-shadow in ${HTML}: ${decls.join(' ')}`).toEqual(blurs.map(() => 0))
   })
 })
 

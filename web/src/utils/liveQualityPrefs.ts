@@ -155,3 +155,31 @@ export function androidCaptureOptions(quality: LiveQuality = readLiveQuality()):
     quality: 68,
   }
 }
+
+/**
+ * New-meeting transport and quality/latency defaults, stored per device in
+ * 设置 → 视频会议 → 新会议默认值. The create form seeds its two radio groups
+ * from these; the room snapshots the chosen values at creation.
+ */
+export type MeetingTransportPref = 'tcp' | 'udp'
+export type MeetingPriorityPref = 'latency' | 'quality'
+
+// Single source for the meeting defaults: liveTransport.normalizePriority and
+// liveMediaPolicy's applyEncodeBudget / VideoLoadGovernor defaults all follow
+// this latency-first choice.
+export const MEETING_TRANSPORT_DEFAULTS = {
+  transport: 'tcp' as MeetingTransportPref,
+  priority: 'latency' as MeetingPriorityPref,
+}
+
+export function readMeetingTransportDefaults(): {
+  transport: MeetingTransportPref
+  priority: MeetingPriorityPref
+} {
+  const rawTransport = readStoredSetting('meetingDefaultTransport', MEETING_TRANSPORT_DEFAULTS.transport)
+  const rawPriority = readStoredSetting('meetingDefaultPriority', MEETING_TRANSPORT_DEFAULTS.priority)
+  return {
+    transport: rawTransport === 'udp' ? 'udp' : 'tcp',
+    priority: rawPriority === 'quality' ? 'quality' : 'latency',
+  }
+}

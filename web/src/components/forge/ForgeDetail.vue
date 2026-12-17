@@ -11,8 +11,9 @@
         </button>
       </div>
       <div class="forge-detail-actions">
-        <!-- Translate the body with the summary model. The menu picks the
-             target language; the result keeps the markdown layout. -->
+        <!-- Translate the body with the summary model. The target is the
+             interface language (no picker); the result keeps the markdown
+             layout. -->
         <button
           v-if="detail.item.value"
           ref="translateBtnRef"
@@ -20,7 +21,7 @@
           :title="t('forge.detail.translate')"
           :aria-label="t('forge.detail.translate')"
           :disabled="bodyTranslating"
-          @click="showTranslateMenu = true"
+          @click="translateToUiLang()"
         >
           <LoadingIndicator v-if="bodyTranslating" size="sm" inline />
           <Languages v-else :size="15" />
@@ -47,22 +48,6 @@
         </a>
       </div>
     </div>
-
-    <PopupMenu
-      v-model:show="showTranslateMenu"
-      :target-element="translateBtnRef"
-      :menu-items-count="SUPPORTED_LOCALES.length"
-    >
-      <div
-        v-for="lang in SUPPORTED_LOCALES"
-        :key="lang.code"
-        class="forge-lang-item"
-        :class="{ 'is-current': translateLang === lang.code }"
-        @click="chooseLang(lang.code)"
-      >
-        {{ lang.label }}
-      </div>
-    </PopupMenu>
 
     <div v-if="detail.loading.value" class="forge-loading forge-loading--skeleton">
       <PanelSkeleton variant="text" :rows="10" :label="t('forge.loading')" />
@@ -249,7 +234,6 @@ import {
 } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import PopupMenu from '@/components/common/PopupMenu.vue'
 import { useForgeDetail, useForgeItemPipelines } from '@/composables/useForge'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation'
@@ -266,6 +250,7 @@ import { appLog } from '@/utils/appLog'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import { apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import { useToast } from '@/composables/useToast'
 import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 
@@ -313,14 +298,12 @@ watch(() => [props.type, props.number] as const, () => {
   showBodyTranslation.value = false
   commentTranslations.value = {}
   showCommentTranslation.value = {}
-  showTranslateMenu.value = false
 })
 // ── Translating the item ──────────────────────────────────────
 // The body and each comment are translated on demand. Translations are kept
 // per item while it is open; the server caches by content hash, so reopening
 // the thread does not pay for the same text again.
 const translateBtnRef = ref<HTMLElement | null>(null)
-const showTranslateMenu = ref(false)
 const bodyTranslating = ref(false)
 /** Target language of the current translation (title + body share it). */
 const translateLang = ref('')
@@ -333,13 +316,21 @@ const showCommentTranslation = ref<Record<number, boolean>>({})
 const commentTranslating = ref<Record<number, boolean>>({})
 
 function langLabel(code: string): string {
-  return SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+  // Native names: the chip names a language inside a translation, so it must
+  // not read as an English string on a Chinese reader's screen.
+  return NATIVE_LANG_LABELS[code] ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+}
+
+/** The target language of a translation: the interface's own language. There
+ *  is no picker any more — the reader is already reading it. */
+function uiLang(): string {
+  return (locale.value as string) || 'en'
 }
 
 /** The language a comment translates into: the one picked for the body, or the
  *  interface language when the user has not picked one yet. */
 function commentTargetLang(): string {
-  return translateLang.value || (locale.value as string) || 'en'
+  return translateLang.value || uiLang()
 }
 
 async function requestTranslation(text: string, lang: string, refresh = false): Promise<string> {
@@ -357,8 +348,10 @@ function translateFailed(err: unknown): void {
   toast.show(message, { type: 'error', icon: 'warning' })
 }
 
-function chooseLang(code: string): void {
-  void translateBody(code)
+/** The header's translate button: one click, straight to the interface
+ *  language. */
+function translateToUiLang(): void {
+  void translateBody(uiLang())
 }
 
 const hasTranslation = computed(() => !!titleTranslation.value || !!bodyTranslation.value)
@@ -635,19 +628,6 @@ function formatTime(iso: string): string {
 
 <style scoped>
 /* ── Translation ── */
-.forge-lang-item {
-  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
-  font-size: var(--font-size-sm, 12px);
-  color: var(--text-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.forge-lang-item:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
-}
-.forge-lang-item.is-current {
-  color: var(--accent-color);
-}
 .forge-translate-bar {
   display: flex;
   align-items: center;

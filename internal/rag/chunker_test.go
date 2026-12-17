@@ -3,11 +3,13 @@ package rag
 import (
 	"encoding/json"
 	"testing"
+	"unicode/utf8"
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExtractTextFromContent_UserMessage(t *testing.T) {
@@ -150,22 +152,30 @@ func TestChunkText_LongText_MultipleChunks(t *testing.T) {
 	}
 }
 
-func TestChunkText_ParagraphBreak(t *testing.T) {
-	text := "First paragraph here.\n\nSecond paragraph here."
-	chunks := ChunkText(text, 5, 1)
-	assert.GreaterOrEqual(t, len(chunks), 1)
-}
+func TestChunkText_BreaksAtBoundaries(t *testing.T) {
+	// Sentence breaks: each chunk ends at a sentence ending.
+	chunks := ChunkText("This is sentence one. This is sentence two. This is sentence three.", 8, 0)
+	require.Len(t, chunks, 3)
+	for i, want := range []string{"This is sentence one.", "This is sentence two.", "This is sentence three."} {
+		assert.Equal(t, want, chunks[i].Text)
+		assert.Equal(t, i, chunks[i].Index)
+	}
 
-func TestChunkText_SentenceBreak(t *testing.T) {
-	text := "This is sentence one. This is sentence two. This is sentence three."
-	chunks := ChunkText(text, 5, 1)
-	assert.GreaterOrEqual(t, len(chunks), 1)
-}
+	// Paragraph breaks are preferred over sentence breaks.
+	chunks = ChunkText("First paragraph here.\n\nSecond paragraph here.", 5, 0)
+	require.Len(t, chunks, 2)
+	assert.Equal(t, "First paragraph here.", chunks[0].Text)
+	assert.Equal(t, "Second paragraph here.", chunks[1].Text)
 
-func TestChunkText_CJK(t *testing.T) {
+	// CJK text splits on rune boundaries, never inside a UTF-8 sequence, and
+	// overlapping chunks share text.
 	text := "这是一段中文文本，用来测试CJK字符的分块功能。这是第二部分，继续测试。"
-	chunks := ChunkText(text, 10, 2)
-	assert.GreaterOrEqual(t, len(chunks), 1)
+	chunks = ChunkText(text, 10, 2)
+	require.GreaterOrEqual(t, len(chunks), 2)
+	for i, c := range chunks {
+		assert.Equal(t, i, c.Index)
+		assert.True(t, utf8.ValidString(c.Text), "chunk %d is not valid UTF-8: %q", i, c.Text)
+	}
 }
 
 func TestEstimateTokens(t *testing.T) {

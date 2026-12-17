@@ -1,9 +1,12 @@
 package ai
 
 import (
-	"os"
-	"strings"
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
@@ -72,7 +75,7 @@ func TestEmitCancelledTurnUsage_EmitsAccumulatedUsage(t *testing.T) {
 	var got *StreamEvent
 	for ev := range ch {
 		if ev.Type == "metadata" {
-			got = &ev
+			got = &ev // copy
 		}
 	}
 	require.NotNil(t, got, "a cancelled turn that consumed usage must emit metadata")
@@ -174,29 +177,92 @@ func TestMergeMetadata_NilSafe(t *testing.T) {
 
 // The helper being correct is not enough — it must be CALLED on the cancel
 // path. Deleting the call site leaves every unit test above green (they invoke
-// the helper directly), so a source guard is the only thing that catches it.
+// the helper directly). Drive a real Prompt against a scripted ACP peer in its
+// own goroutine; the peer records the session/prompt request and never
+// answers, so the prompt is in flight when the caller cancels. The test waits
+// for that request (no sleeps) before cancelling, accumulates one billed model
+// call, then asserts the metadata is on the caller's channel as soon as Prompt
+// returns (the helper must run BEFORE the cancel branch returns ctx.Err()).
 func TestPrompt_CancelPathEmitsUsage(t *testing.T) {
-	src, err := os.ReadFile("acp_conn_prompt.go")
-	if err != nil {
-		t.Fatalf("read source: %v", err)
-	}
-	body := string(src)
+	clientToAgentR, clientToAgentW := io.Pipe()
+	agentToClientR, agentToClientW := io.Pipe()
+	t.Cleanup(func() {
+		_ = clientToAgentW.Close()
+		_ = agentToClientW.Close()
+	})
 
-	// The cancel branch must call the helper BEFORE returning ctx.Err(), or the
-	// turn's usage never reaches the ledger.
-	cancelIdx := strings.Index(body, `slog.Info("acp conn: prompt cancelled"`)
-	if cancelIdx < 0 {
-		t.Fatal("the prompt-cancel branch is gone; this guard needs updating")
+	promptSeen := make(chan struct{})
+	go func() {
+		sc := bufio.NewScanner(clientToAgentR)
+		for sc.Scan() {
+			var req struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(sc.Bytes(), &req) != nil {
+				continue
+			}
+			if req.Method == "session/prompt" {
+				close(promptSeen)
+				// Never answer: leave the prompt in flight until cancelled.
+				_, _ = io.Copy(io.Discard, clientToAgentR)
+				return
+			}
+		}
+	}()
+
+	agent := &model.Agent{ID: "cb-cancel-path", Backend: "codebuddy"}
+	conn := newACPConn(agent, "cb-cancel-path")
+	acpConn := acp.NewClientSideConnection(NewClawBenchACPClient(), clientToAgentW, agentToClientR)
+	conn.mu.Lock()
+	conn.conn = acpConn
+	conn.alive = true
+	conn.acpSID = "acp-cancel-path"
+	conn.mu.Unlock()
+
+	ch := make(chan StreamEvent, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- conn.Prompt(ctx, []acp.ContentBlock{acp.TextBlock("hello")}, ch, ChatRequest{})
+	}()
+
+	// Wait for the request to be on the wire, then cancel. Prompt resets the
+	// accumulator at its start, so the billed call is merged while in flight.
+	<-promptSeen
+	conn.mergeMetaExtraction(cbExtraction("msg-cancel", "req-cancel", 700, 30, 1.25))
+	cancel()
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Prompt did not return after the caller's context was cancelled")
 	}
-	rest := body[cancelIdx:]
-	end := strings.Index(rest, "return ctx.Err()")
-	if end < 0 {
-		t.Fatal("the prompt-cancel branch no longer returns ctx.Err()")
+
+	// No waiting: the metadata event must already be on the channel when
+	// Prompt returns (it is emitted before the cancel branch returns).
+	var got *StreamEvent
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Type == "metadata" {
+				got = &ev
+			}
+			continue
+		default:
+		}
+		break
 	}
-	if !strings.Contains(rest[:end], "c.emitCancelledTurnUsage(streamCh)") {
-		t.Fatal("the prompt-cancel branch must call emitCancelledTurnUsage; " +
-			"without it a cancelled turn's tokens and credit are never persisted")
-	}
+	require.NotNil(t, got, "a cancelled prompt must emit the accumulated usage")
+	require.NotNil(t, got.Meta)
+	assert.Equal(t, 700, got.Meta.InputTokens)
+	assert.Equal(t, 30, got.Meta.OutputTokens)
+	assert.InDelta(t, 1.25, got.Meta.Credit, 1e-9)
+	assert.Equal(t, string(acp.StopReasonCancelled), got.Meta.StopReason)
+	assert.True(t, conn.alive, "a user cancel on a live connection must keep it alive")
 }
 
 // Agents that bill in money (Claude, OpenCode) carry the turn's cost on the
@@ -214,7 +280,7 @@ func TestEmitCancelledTurnUsage_RecordsCachedCost(t *testing.T) {
 	var got *StreamEvent
 	for ev := range ch {
 		if ev.Type == "metadata" {
-			got = &ev
+			got = &ev // copy
 		}
 	}
 	require.NotNil(t, got, "a cancelled turn that accrued cost must emit metadata")

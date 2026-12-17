@@ -574,10 +574,10 @@ func TestUsageStatsSurvivesSessionHardDelete(t *testing.T) {
 	assert.Equal(t, "glm", after.Rows[0].Key["model"])
 }
 
-// TestUsageStatsSurvivesPurgeArchivedData covers the retention auto-purge path:
-// archived sessions hard-deleted by the cleanup worker must also leave the
+// TestUsageStatsSurvivesPurgeDeletedData covers the retention auto-purge path:
+// deleted sessions hard-deleted by the cleanup worker must also leave the
 // usage ledger intact.
-func TestUsageStatsSurvivesPurgeArchivedData(t *testing.T) {
+func TestUsageStatsSurvivesPurgeDeletedData(t *testing.T) {
 	db := setupDB(t)
 	ensureAgentsTable(t, db)
 
@@ -586,9 +586,9 @@ func TestUsageStatsSurvivesPurgeArchivedData(t *testing.T) {
 		backend: "codebuddy", model: "glm", createdAt: "2026-01-10 10:00:00",
 		input: 100, output: 50, total: 150,
 	})
-	require.NoError(t, service.ArchiveSession("/p", "codebuddy", "s-arch"))
+	require.NoError(t, service.DeleteSession("/p", "s-arch"))
 
-	sessionsPurged, _, err := store.PurgeArchivedData([]string{"s-arch"})
+	sessionsPurged, _, err := store.PurgeDeletedData([]string{"s-arch"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 

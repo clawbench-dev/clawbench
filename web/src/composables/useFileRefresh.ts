@@ -11,7 +11,7 @@
  * - Markdown rendered mode: block-level diff markers (no flash animation)
  * - Code/raw files: line-level diff + two-phase flash (red delete → blue add)
  */
-import { ref, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import { store } from '@/stores/app.ts'
 import { computeDiff, wholeLineRanges } from '@/utils/diffUtils.ts'
 import type { LineDiff } from '@/utils/diffUtils.ts'
@@ -74,7 +74,31 @@ export const isRefreshing = ref(false)
 // button. Keying the preview off the content alone made refresh look dead in
 // exactly that case.
 export const refreshTick = ref(0)
-// If a new refresh arrives while one is in-flight, we defer it
+// What the tick above is announcing, so URL-rendered surfaces can tell "the
+// user asked to re-run this document" from "some refresh completed".
+//
+// Strictly older than `refreshTick` (it is written BEFORE the bump), so a
+// watcher of `refreshTick` reads it through `readTickAnnouncement()` and gets
+// the announcement that belongs to its tick without subscribing to it.
+export const tickRefreshAnnouncement = shallowRef<{ path: string; contentChanged: boolean }>({
+  path: '',
+  contentChanged: false,
+})
+// Read the announcement that belongs to the current `refreshTick`: call from
+// inside a `watch(refreshTick, …)`. Deliberately a plain getter, not a ref:
+// the watcher must be keyed on the tick alone (the announcement is written
+// just before the tick, in the same synchronous block).
+export function readTickAnnouncement(): { path: string; contentChanged: boolean } {
+  return tickRefreshAnnouncement.value
+}
+// `contentChanged` is true when the refresh actually rewrote `currentFile`
+// (new bytes, or a file switch): the surface's own content watcher already
+// reloaded for that, so a second reload off `refreshTick` would parse and run
+// the document twice. False on a no-op refresh — same bytes, no watcher fired,
+// and the tick is the only chance to re-run it (the refresh button case).
+// `path` is the file the refresh was for; a preview showing anything else
+// ignores the tick.
+// If a new refresh arrives while one is in-flight, we defer it// If a new refresh arrives while one is in-flight, we defer it
 let pendingRefreshOptions: { loadDir?: boolean; clearOnError?: boolean } | null = null
 
 // ─── Self-save suppression ───
@@ -321,14 +345,20 @@ export async function refreshCurrentFile(options: {
     return
   }
   isRefreshing.value = true
+  let announcedPath = ''
+  let contentChanged = false
 
   try {
-    await doRefreshCurrentFile(options)
+    const outcome = await doRefreshCurrentFile(options)
+    announcedPath = outcome.path
+    contentChanged = outcome.contentChanged
   } finally {
     isRefreshing.value = false
     // Announced AFTER the content settled, so a URL-rendered surface re-runs
     // against the new bytes rather than the old ones. Bumped even when nothing
-    // changed on disk — see refreshTick.
+    // changed on disk — see refreshTick; `contentChanged` tells them whether
+    // their content watcher already reloaded (then the tick is a no-op for them).
+    tickRefreshAnnouncement.value = { path: announcedPath, contentChanged }
     refreshTick.value += 1
     // If a refresh was deferred while we were running, execute it now
     if (pendingRefreshOptions) {
@@ -354,7 +384,8 @@ export async function refreshCurrentFile(options: {
 async function doRefreshCurrentFile(options: {
   loadDir?: boolean
   clearOnError?: boolean
-}): Promise<void> {
+}): Promise<{ path: string; contentChanged: boolean }> {
+  const none = { path: '', contentChanged: false }
   const { loadDir = false, clearOnError = false } = options
   const gen = ++refreshGeneration
 
@@ -373,7 +404,7 @@ async function doRefreshCurrentFile(options: {
     store.loadFiles(store.state.currentDir, false, 0, true)
   }
 
-  if (!currentFilePath) return
+  if (!currentFilePath) return none
 
   // Determine diff mode
   const isMarkdown = isCurrentFileMarkdown() && isMarkdownRenderedMode()
@@ -381,7 +412,7 @@ async function doRefreshCurrentFile(options: {
   // ─── Phase 0: Pre-fetch + diff computation ───
 
   const newContent = await prefetchFileContent(currentFilePath)
-  if (gen !== refreshGeneration) return
+  if (gen !== refreshGeneration) return none
 
   // ─── External-change guard ───
   // If the user is editing this file and it changed on disk elsewhere, ask
@@ -392,7 +423,7 @@ async function doRefreshCurrentFile(options: {
       if (!reload) {
           clearFlash()
           clearDiffMarkers()
-          return
+          return none
       }
   }
 
@@ -422,7 +453,7 @@ async function doRefreshCurrentFile(options: {
       // Stale generation: just exit — don't clearFlash because the current
       // generation may have already set its own flash state.
       if (gen !== refreshGeneration || store.state.currentFile?.path !== oldPath) {
-          return
+          return none
       }
   }
 
@@ -438,14 +469,14 @@ async function doRefreshCurrentFile(options: {
     true, // noLoading: refresh should not show loading mask (avoids flicker on auto-refresh)
   )
 
-  if (gen !== refreshGeneration) return
+  if (gen !== refreshGeneration) return none
 
   // File was deleted or became unavailable — clear viewer and clean nav stack
   if (clearOnError && !selectOk) {
     if (isMarkdown) clearDiffMarkers()
     else clearFlash()
     store.closeCurrentFile(currentFilePath)
-    return
+    return none
   }
 
   // ─── Apply markers via the accumulated baseline (common) ───
@@ -493,6 +524,17 @@ async function doRefreshCurrentFile(options: {
   // ─── Restore scroll position (common) ───
 
   restoreScrollPosition(savedScrollTop)
+
+  // What `selectFile` put into the store decides whether a content-driven
+  // preview already reloaded: rewritten bytes, or the file it was showing was
+  // replaced (e.g. an office document drops `content`). A failed select (no
+  // clearOnError) leaves currentFile untouched and changed nothing either.
+  const nextFile = store.state.currentFile
+  const contentChanged =
+    selectOk &&
+    !!nextFile &&
+    (nextFile.path !== oldPath || (nextFile.content ?? null) !== oldContent)
+  return { path: currentFilePath, contentChanged }
 }
 
 export { getScrollContainer, getScrollPosition, restoreScrollPosition }

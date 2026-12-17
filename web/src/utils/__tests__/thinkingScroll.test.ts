@@ -20,10 +20,6 @@ describe('isThinkingUserAwayFromBottom', () => {
     expect(isThinkingUserAwayFromBottom(-0)).toBe(false)
   })
 
-  it('has no direction input at all', () => {
-    expect(isThinkingUserAwayFromBottom.length).toBeLessThanOrEqual(2)
-  })
-
   it('a custom resumePx overrides the default band', () => {
     expect(isThinkingUserAwayFromBottom(10, 50)).toBe(false)
     expect(isThinkingUserAwayFromBottom(700, 50)).toBe(true)

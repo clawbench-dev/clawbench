@@ -110,7 +110,7 @@ func TestACPMcpServersForSession_NilAgent(t *testing.T) {
 }
 
 // mcpServersForSession 走 ResolveMCPServers 统一策略：内置 clawbench 是虚拟服务，
-// all 策略含它；selected 勾了才含；selected 没勾不含；none 不含。
+// 默认给每个非应用智能体都挂上；只有用户取消（builtinDisabled）或策略为 none 才不挂。
 func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
 	const id = "acp-inject-builtin-test"
 	origDataDir := model.DataDir
@@ -159,10 +159,10 @@ func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
 	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "all 策略含内置服务")
 
 	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"other"}}
-	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 未勾选不含")
+	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 也默认含内置服务")
 
-	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{model.BuiltinMCPServerName}}
-	require.Contains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "selected 勾选后含")
+	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll, BuiltinDisabled: true}
+	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "用户取消后不含")
 
 	model.Agents[id].MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyNone}
 	require.NotContains(t, names(conn.mcpServersForSession()), model.BuiltinMCPServerName, "none 不含")

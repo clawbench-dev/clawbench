@@ -75,6 +75,30 @@ func TestFrameAttribution_PlainFrameIsNil(t *testing.T) {
 	assert.Nil(t, FrameAttribution(conn, nil))
 }
 
+// Reverse join: a replayed member frame can keep the parent link while losing
+// `memberEvent`. The link IS the member's own spawn card id, so it identifies
+// the member just as well — and without the name the frontend renders the
+// block flat in the lead's timeline.
+func TestFrameAttribution_MemberNameFromParentLink(t *testing.T) {
+	conn := newMemberConn()
+	conn.SetMemberToolCallID("probe-alpha", "call_member")
+
+	attr := FrameAttribution(conn, map[string]any{
+		"codebuddy.ai/parentToolCallId": "call_member",
+	})
+	require.NotNil(t, attr)
+	assert.Equal(t, "call_member", attr.ParentToolCallID)
+	assert.Equal(t, "probe-alpha", attr.MemberName, "the link identifies its member")
+
+	// A parent link that is NOT a member spawn card must not invent a name.
+	plain := FrameAttribution(conn, map[string]any{
+		"codebuddy.ai/parentToolCallId": "call_ordinary_subagent",
+	})
+	require.NotNil(t, plain)
+	assert.Equal(t, "call_ordinary_subagent", plain.ParentToolCallID)
+	assert.Equal(t, "", plain.MemberName)
+}
+
 // A member's color comes from the latest roster snapshot, so a member that has
 // left (or was never listed) is left uncoloured rather than guessed.
 func TestFrameAttribution_MemberColor(t *testing.T) {

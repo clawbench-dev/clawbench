@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   rewriteImageUrls,
-  wrapInlineSvgs,
+  markInlineSvgs,
   convertAudioLinks,
   convertVideoLinks,
   parseAskQuestionContent,
@@ -762,12 +762,12 @@ describe('AUDIO_EXTENSIONS', () => {
   })
 })
 
-// ─── markInlineSvgs / wrapInlineSvgs ───────────────────────────────────────
+// ─── markInlineSvgs ─────────────────────────────────────────────────────────
 
-describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
+describe('markInlineSvgs', () => {
   it('marks a bare inline svg with the lightbox-svg class (no wrapper span)', () => {
     const html = '<p>hello</p><svg viewBox="0 0 100 50"><rect></rect></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('<svg viewBox="0 0 100 50" class="lightbox-svg">')
     expect(result).not.toContain('lightbox-svg-wrap')
     expect(result).not.toContain('lightbox-expand-icon')
@@ -777,13 +777,13 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
 
   it('preserves existing class attribute on the svg', () => {
     const html = '<svg class="icon" viewBox="0 0 10 10"><path></path></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('<svg class="icon lightbox-svg"')
   })
 
   it('is idempotent — does not re-mark an already marked svg', () => {
-    const once = wrapInlineSvgs('<svg viewBox="0 0 1 1"><rect></rect></svg>')
-    const twice = wrapInlineSvgs(once)
+    const once = markInlineSvgs('<svg viewBox="0 0 1 1"><rect></rect></svg>')
+    const twice = markInlineSvgs(once)
     expect(twice).toBe(once)
   })
 
@@ -791,29 +791,29 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // At the string-rendering stage, mermaid is still a <pre> code block —
     // the svg is produced later by mermaid.ts at the DOM level.
     const html = '<pre class="mermaid">graph TD; A-->B</pre>'
-    expect(wrapInlineSvgs(html)).toBe(html)
+    expect(markInlineSvgs(html)).toBe(html)
   })
 
   it('passes through html with no svg unchanged', () => {
     const html = '<p>just <strong>text</strong></p>'
-    expect(wrapInlineSvgs(html)).toBe(html)
+    expect(markInlineSvgs(html)).toBe(html)
   })
 
   it('marks multiple inline svgs independently', () => {
     const html = '<svg viewBox="0 0 1 1"><rect></rect></svg><p>x</p><svg viewBox="0 0 2 2"><circle></circle></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result.match(/class="lightbox-svg"/g)).toHaveLength(2)
   })
 
   it('handles empty svg content', () => {
-    const result = wrapInlineSvgs('<svg viewBox="0 0 1 1"></svg>')
+    const result = markInlineSvgs('<svg viewBox="0 0 1 1"></svg>')
     expect(result).toContain('class="lightbox-svg"')
     expect(result).not.toContain('lightbox-expand-icon')
   })
 
   it('marks nested svg as one unit (balanced close tag)', () => {
     const html = '<svg viewBox="0 0 10 10"><g><svg viewBox="0 0 5 5"><rect></rect></svg></g></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     // Only the outer svg gets the marker; the inner one keeps its structure
     expect(result).toContain('<svg viewBox="0 0 10 10" class="lightbox-svg"><g><svg viewBox="0 0 5 5"><rect></rect></svg></g></svg>')
     expect(result.match(/class="lightbox-svg"/g)).toHaveLength(1)
@@ -821,21 +821,21 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
 
   it('handles single-quoted class attribute', () => {
     const html = '<svg class=\'icon\' viewBox="0 0 10 10"><path></path></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('class=\'icon lightbox-svg\'')
     // Idempotent on the single-quoted output
-    const twice = wrapInlineSvgs(result)
+    const twice = markInlineSvgs(result)
     expect(twice).toBe(result)
   })
 
   it('leaves unclosed svg untouched', () => {
     const html = '<p>text</p><svg viewBox="0 0 1 1"><rect></rect>'
-    expect(wrapInlineSvgs(html)).toBe(html)
+    expect(markInlineSvgs(html)).toBe(html)
   })
 
   it('handles svg with attributes containing > after sanitize encoding', () => {
     const html = '<svg data-x="a&gt;b" viewBox="0 0 1 1"><rect></rect></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('class="lightbox-svg"')
     expect(result).toContain('data-x="a&gt;b"')
   })
@@ -850,7 +850,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     const html = '<div data-x="a>b" class="katex">'
       + '<svg viewBox="0 0 1 1"><path d="M0 0"></path></svg>'
       + '</div>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('class="lightbox-svg"')
     // …and the DOM guard still refuses to lift it into a media figure.
     expect(annotateMediaBlocks(result)).not.toContain('image-block-wrapper')
@@ -869,7 +869,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     const html = '<span class="katex"><span class="katex-html"><span class="stretchy">'
       + '<svg width="400em" height="0.548em" viewBox="0 0 400000 548"><path d="M0 0"></path></svg>'
       + '</span></span></span>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toBe(html)
     expect(result).not.toContain('lightbox-svg')
   })
@@ -878,7 +878,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     const html = '<span class="katex-display"><span class="katex"><span class="katex-html">'
       + '<svg viewBox="0 0 400000 548"><path d="M0 0"></path></svg>'
       + '</span></span></span>'
-    expect(wrapInlineSvgs(html)).toBe(html)
+    expect(markInlineSvgs(html)).toBe(html)
   })
 
   it('still marks a content svg that merely follows a formula', () => {
@@ -886,7 +886,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // a formula is still content media and must get the marker.
     const html = '<span class="katex"><span class="katex-html">x</span></span>'
       + '<svg viewBox="0 0 10 10"><rect></rect></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('class="lightbox-svg"')
     expect(result.match(/class="lightbox-svg"/g)).toHaveLength(1)
   })
@@ -895,7 +895,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // `my-katex-widget` / `katexfoo` are not KaTeX (no boundary match).
     for (const cls of ['my-katex-widget', 'katexfoo']) {
       const html = `<div class="${cls}"><svg viewBox="0 0 10 10"><rect></rect></svg></div>`
-      expect(wrapInlineSvgs(html)).toContain('class="lightbox-svg"')
+      expect(markInlineSvgs(html)).toContain('class="lightbox-svg"')
     }
   })
 
@@ -907,7 +907,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // matches only the exact `katex` token.)
     for (const cls of ['katex-widget', 'katex-diagram', 'katex-box', 'katex-foo']) {
       const html = `<div class="${cls}"><svg viewBox="0 0 10 10"><rect></rect></svg></div>`
-      expect(wrapInlineSvgs(html)).toContain('class="lightbox-svg"')
+      expect(markInlineSvgs(html)).toContain('class="lightbox-svg"')
     }
   })
 
@@ -916,7 +916,7 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // `katex`, `katex-display`, `katex-html`, `katex-mathml`, `katex-error`.
     for (const cls of ['katex', 'katex-display', 'katex-html', 'katex-mathml', 'katex-error']) {
       const html = `<div class="${cls}"><svg viewBox="0 0 10 10"><rect></rect></svg></div>`
-      expect(wrapInlineSvgs(html)).not.toContain('lightbox-svg')
+      expect(markInlineSvgs(html)).not.toContain('lightbox-svg')
     }
   })
 
@@ -925,9 +925,9 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // it falsely flagged the element as KaTeX, and the inject path would have
     // written `lightbox-svg` INTO the data-class value.
     const flagged = '<div data-class="katex"><svg viewBox="0 0 10 10"><rect></rect></svg></div>'
-    expect(wrapInlineSvgs(flagged)).toContain('class="lightbox-svg"')
+    expect(markInlineSvgs(flagged)).toContain('class="lightbox-svg"')
 
-    const injected = wrapInlineSvgs('<svg data-class="x" viewBox="0 0 1 1"><rect></rect></svg>')
+    const injected = markInlineSvgs('<svg data-class="x" viewBox="0 0 1 1"><rect></rect></svg>')
     expect(injected).toContain('class="lightbox-svg"')
     expect(injected).toContain('data-class="x"')
     expect(injected).not.toContain('data-class="x lightbox-svg"')
@@ -939,25 +939,25 @@ describe('markInlineSvgs (alias wrapInlineSvgs)', () => {
     // KaTeX — silently suppressing the marker on later content svgs.
     const html = '<span class="katex"><span class="katex-html"><img src="x.png"><br></span></span>'
       + '<svg viewBox="0 0 10 10"><rect></rect></svg>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toContain('<svg viewBox="0 0 10 10" class="lightbox-svg">')
   })
 
   it('does not leak the KaTeX flag through a self-closing element', () => {
     const html = '<span class="katex"><span class="katex-html"><rect/></span></span>'
       + '<svg viewBox="0 0 10 10"><rect></rect></svg>'
-    expect(wrapInlineSvgs(html)).toContain('<svg viewBox="0 0 10 10" class="lightbox-svg">')
+    expect(markInlineSvgs(html)).toContain('<svg viewBox="0 0 10 10" class="lightbox-svg">')
   })
 
   it('does not mark svg inside a button (pipeline-injected UI icon)', () => {
     const html = '<button class="chat-file-open-btn" data-file-path="src/main.go"><svg viewBox="0 0 24 24" width="12" height="12"><path d="M1 1"></path></svg></button>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     expect(result).toBe(html)
   })
 
   it('marks a content svg but not a UI svg in the same html', () => {
     const html = '<svg viewBox="0 0 10 10"><text>src/main.go</text></svg><button class="chat-file-open-btn"><svg viewBox="0 0 24 24"><path></path></svg></button>'
-    const result = wrapInlineSvgs(html)
+    const result = markInlineSvgs(html)
     // Content svg marked
     expect(result).toContain('<svg viewBox="0 0 10 10" class="lightbox-svg">')
     // UI svg inside the button left untouched

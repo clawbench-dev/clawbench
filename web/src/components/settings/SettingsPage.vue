@@ -30,14 +30,8 @@
         @back="handleCategoryBack"
         @deleted="handleCategoryDeleted"
         @navigate-replace="replaceTopNav"
-        @restart-needed="handleRestartNeeded"
+        @restart-needed="onRestartNeeded"
         @restart-requested="handleRestart"
-      />
-      <SettingsRestartDialog
-        v-if="restartDialogVisible"
-        :changed-fields="changedColdFields"
-        @restart="handleRestart"
-        @later="restartDialogVisible = false"
       />
     </div>
     <footer v-if="needsRestart" class="settings-page__footer">
@@ -54,7 +48,6 @@ import { computed, nextTick, ref, watch, onMounted } from 'vue'
 import { RefreshCw, Settings } from 'lucide-vue-next'
 import SettingsIndex from './SettingsIndex.vue'
 import SettingsCategory from './SettingsCategory.vue'
-import SettingsRestartDialog from './SettingsRestartDialog.vue'
 import SettingsBreadcrumb, { type BreadcrumbCrumb } from './SettingsBreadcrumb.vue'
 import { useSettingsNavigation, consumePendingSettingsCategory, pendingSettingsCategory } from '@/composables/useSettingsNavigation'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -62,7 +55,7 @@ import '@/assets/modal-footer-btn.css'
 import { useAgents } from '@/composables/useAgents'
 import { useDialog } from '@/composables/useDialog'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
-import { isSubPageRoute, getSubPageTitleKey } from './settingsFieldMap'
+import { isSubPageRoute, getSubPageTitleKey, serverFieldToLabelKey } from './settingsFieldMap'
 import { dockCategoryTitleKey } from '@/composables/dockPluginRuntime'
 import { useHostApps } from '@/composables/useHostApps'
 
@@ -73,7 +66,7 @@ const props = defineProps<{
 const {
   t, loadConfig,
   navStack, currentCategory, pushNav, popNav, truncateNav, returnToCategory, replaceTopNav,
-  restartDialogVisible, changedColdFields, needsRestart,
+  needsRestart,
   restarting,
   handleRestartNeeded, handleRestart,
   checkAllGuards,
@@ -81,6 +74,33 @@ const {
 
 const { serverConfig } = useSettingsConfig()
 const dialog = useDialog()
+
+/**
+ * A save changed settings that only take effect after a restart: ask, then
+ * restart if the user agrees.
+ *
+ * This is a plain yes/no question, so it goes through the shared confirm dialog
+ * like every other one. It used to have its own overlay component with its own
+ * card, its own centred title and its own vertical button stack — the third
+ * visual language for the same question. The changed-field list is the message
+ * body; that list was the only thing that made it different.
+ */
+async function onRestartNeeded(fields: string[]) {
+  handleRestartNeeded(fields)
+  const labels = fields.map((key) => {
+    const labelKey = serverFieldToLabelKey[key]
+    return labelKey ? t(labelKey) : key
+  })
+  const ok = await dialog.confirm(
+    [t('settings.restartConfirmMessage'), ...labels.map((label) => `• ${label}`)].join('\n'),
+    {
+      title: t('settings.restartConfirmTitle'),
+      confirmText: t('settings.restartNow'),
+      cancelText: t('settings.restartLater'),
+    },
+  )
+  if (ok) await handleRestart()
+}
 
 // ── Back navigation with unsaved changes guard ──
 

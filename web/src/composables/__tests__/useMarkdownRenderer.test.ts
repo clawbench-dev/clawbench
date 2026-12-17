@@ -56,7 +56,6 @@ vi.mock('@/composables/useCodeBlockHeader', () => ({
 vi.mock('@/utils/chatRenderUtils', () => ({
   rewriteImageUrls: (html: string) => html,
   markInlineSvgs: (html: string) => html,
-  wrapInlineSvgs: (html: string) => html,
   convertAudioLinks: (html: string) => html,
   convertVideoLinks: (html: string) => html,
   getThumbWidth: () => 800,

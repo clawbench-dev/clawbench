@@ -33,6 +33,7 @@
  */
 import { appLog } from '@/utils/appLog'
 import { readLiveQuality } from '@/utils/liveQualityPrefs'
+import type { QualityPriority } from '@/utils/liveTransport'
 
 const TAG = 'LiveMedia'
 
@@ -285,9 +286,14 @@ export function applyCodecPreference(
  * on a live sender. The retry without it keeps bitrate and frame rate bounded
  * instead of dropping the whole budget.
  */
+export function degradationPreferenceFor(priority: QualityPriority): RTCDegradationPreference {
+  return priority === 'quality' ? 'maintain-resolution' : 'maintain-framerate'
+}
+
 export async function applyEncodeBudget(
   sender: RTCRtpSender | null | undefined,
   budget: VideoEncodeBudget,
+  priority: QualityPriority = 'latency',
 ): Promise<boolean> {
   if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
     return false
@@ -304,9 +310,10 @@ export async function applyEncodeBudget(
   encoding.maxBitrate = Math.max(1, Math.round(budget.maxBitrate))
   encoding.maxFramerate = Math.max(1, Math.round(budget.maxFramerate))
   encoding.scaleResolutionDownBy = Math.max(1, budget.scaleResolutionDownBy)
-  // Screen content should lose frame rate, not legibility, when the pipe
-  // narrows. (This does not affect CPU pressure, which the governor handles.)
-  params.degradationPreference = 'maintain-resolution'
+  // The meeting's quality/latency choice decides what is sacrificed when the
+  // pipe narrows: quality keeps resolution (screen text stays legible), latency
+  // keeps frame rate. (CPU pressure is handled by the governor.)
+  params.degradationPreference = degradationPreferenceFor(priority)
   try {
     await sender.setParameters(params)
     return true
@@ -380,6 +387,7 @@ async function cpuLimitationOf(sender: RTCRtpSender): Promise<string | null> {
 export class VideoLoadGovernor {
   private readonly entries = new Map<string, GovernorEntry>()
   private readonly autoDowngrade: boolean
+  private readonly priority: QualityPriority
   private level = 0
   private downStreak = 0
   private upStreak = 0
@@ -387,8 +395,9 @@ export class VideoLoadGovernor {
   /** True while a sampling round is in flight (see sample()). */
   private sampling = false
 
-  constructor(autoDowngrade = true) {
+  constructor(autoDowngrade = true, priority: QualityPriority = 'latency') {
     this.autoDowngrade = autoDowngrade
+    this.priority = priority
   }
 
   /** Current downscale level: 0 = as captured, 1 = 2×, 2 = 4×. */
@@ -502,10 +511,14 @@ export class VideoLoadGovernor {
 
   private async applyTo(entry: GovernorEntry): Promise<void> {
     const factor = 2 ** this.level
-    await applyEncodeBudget(entry.sender, {
-      maxBitrate: entry.budget.maxBitrate / factor,
-      maxFramerate: Math.max(10, Math.round(entry.budget.maxFramerate / factor)),
-      scaleResolutionDownBy: entry.budget.scaleResolutionDownBy * factor,
-    })
+    await applyEncodeBudget(
+      entry.sender,
+      {
+        maxBitrate: entry.budget.maxBitrate / factor,
+        maxFramerate: Math.max(10, Math.round(entry.budget.maxFramerate / factor)),
+        scaleResolutionDownBy: entry.budget.scaleResolutionDownBy * factor,
+      },
+      this.priority,
+    )
   }
 }

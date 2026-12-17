@@ -46,11 +46,3 @@ function handleJumpPage(pageNum) {
 }
 </script>
 
-<style scoped>
-.toc-header-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    flex: 1;
-}
-</style>

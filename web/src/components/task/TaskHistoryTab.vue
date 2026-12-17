@@ -91,6 +91,7 @@
 import { ref, watch, onUnmounted, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Square, History, Trash2, Zap } from 'lucide-vue-next'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useTaskHistory } from '@/composables/useTaskHistory.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents.ts'
 import { eventSourceLabel } from '@/utils/forgeEventLabels'
@@ -114,7 +115,6 @@ const { onEvent } = useGlobalEvents()
 // Scroll container and sentinel refs for IntersectionObserver
 const listRef = ref(null)
 const sentinelRef = ref(null)
-let observer = null
 
 // Task history composable (ISS-011 + ISS-015 + ISS-016)
 const {
@@ -160,24 +160,15 @@ function eventSource(exec) {
   return eventSourceLabel(exec?.eventUrl)
 }
 
-/** Set up IntersectionObserver for infinite scroll.
- *  Uses the parent scroll container as root when provided (merged view),
- *  otherwise falls back to the nearest scrollable ancestor. */
-function setupObserver() {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-  if (!sentinelRef.value) return
-  const root = props.scrollRoot?.value || listRef.value
-  if (!root) return
-  observer = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting && hasMore.value && !loadingMore.value) {
-      loadMoreExecutions()
-    }
-  }, { threshold: 0.1, rootMargin: '100px', root })
-  observer.observe(sentinelRef.value)
-}
+/** Infinite scroll observer (parent scroll container when provided, else list). */
+const { arm: setupObserver, disarm: teardownObserver } = useInfiniteScroll({
+  target: () => sentinelRef.value,
+  root: () => props.scrollRoot?.value || listRef.value,
+  threshold: 0.1,
+  rootMargin: '100px',
+  canLoad: () => hasMore.value && !loadingMore.value,
+  onLoad: () => { loadMoreExecutions() },
+})
 
 // ── Running-status sync ──
 // Driven by the backend's task_update broadcast rather than a 3s poll: the
@@ -339,10 +330,7 @@ onUnmounted(() => {
   stopElapsedTicker()
   stopScriptPoll()
   onTaskChange() // Abort in-flight requests (ISS-016)
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
+  teardownObserver()
 })
 
 // Expose clear-all and history-state to the parent (TaskDetailPage) so the

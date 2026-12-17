@@ -326,7 +326,7 @@ if (!document.querySelector('.settings-index')) {
 | 目录 | 内容 |
 |---|---|
 | `test/office/` | `docx_sample1-4.docx`、`xlsx_sample1-3.xlsx`、`pptx_sample_1mb.pptx` 等 |
-| `test/pdf/` | `sample-local-pdf.pdf`、`pdf-with-toc.pdf` |
+| `test/pdf/` | `sample-local-pdf.pdf`、`pdf-with-toc.pdf`、`text-pdf-with-text.pdf`（整篇 15 页论文，有文字）、`scanned-pdf-image-only.pdf`（一页，整页只有图片、抽不出文字）——后两个是 PDF 译文栏「文字页 / 图片页」两条路的样例 |
 | `test/media/` | `voice-demo.mp4`、`voice-demo.mp3` |
 | `test/images/` | 多张 jpg + svg |
 | `test/markdown/` | `table-demo.md`、`formula-demo.md`（LaTeX）、`mermaid-demo.md`、`images-demo.md`、`code-block-demo.md` |

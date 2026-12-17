@@ -312,7 +312,9 @@ func nodeMajorVersion() int {
 	// slot until the outer timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "-v").Output()
+	cmd := exec.CommandContext(ctx, "node", "-v")
+	HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return 0
 	}

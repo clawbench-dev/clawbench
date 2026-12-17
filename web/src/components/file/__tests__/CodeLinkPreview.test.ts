@@ -34,6 +34,10 @@ vi.mock('@/components/file/OpenApiPreview.vue', () => ({
   __esModule: true,
   default: defineComponent({ name: 'OpenApiPreview', props: ['file', 'chatQuote'], render: () => h('div', { class: 'openapi-stub' }) }),
 }))
+vi.mock('@/components/file/ArchivePreviewBody.vue', () => ({
+  __esModule: true,
+  default: defineComponent({ name: 'ArchivePreviewBody', props: ['path'], render: () => h('div', { class: 'archive-preview-body' }) }),
+}))
 
 // Mock highlightCode
 vi.mock('@/utils/globals', () => ({
@@ -273,12 +277,14 @@ function createMockPreviewController(overrides: Partial<ReturnType<typeof useCod
   const kindIs = (kind: string) => computed(() => previewKind.value === kind)
   const isTableView = kindIs('table')
   const isOfficeView = kindIs('office')
+  const isArchiveView = kindIs('archive')
   const isExcalidrawView = kindIs('excalidraw')
   const isDrawioView = kindIs('drawio')
   const isDiagramView = computed(() => isExcalidrawView.value || isDrawioView.value)
   const isOpenapiView = kindIs('openapi')
   const isFillView = computed(() =>
     isOfficeView.value
+    || isArchiveView.value
     || isDiagramView.value
     || (effectiveRenderMode.value === 'rendered' && (isTableView.value || isOpenapiView.value))
   )
@@ -329,6 +335,7 @@ function createMockPreviewController(overrides: Partial<ReturnType<typeof useCod
     previewKind,
     isTableView,
     isOfficeView,
+    isArchiveView,
     isExcalidrawView,
     isDrawioView,
     isDiagramView,
@@ -1950,7 +1957,32 @@ describe('CodeLinkPreview.vue', () => {
     wrapper.unmount()
   })
 
-  it('displays fast hover tooltip with full path on left title area', async () => {
+/**
+ * jsdom ships no `matchMedia`, so the shared tooltip's `(hover: hover)` gate
+ * reads false and the hover path never fires. These cases are about a desktop
+ * pointer, so give them one — the same stub the tooltip's own spec uses.
+ */
+function stubHoverPointer(): () => void {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes('hover: hover'),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+  return () => { window.matchMedia = original }
+}
+
+  it('shows the full path in the shared chip when hovering the title area', async () => {
+    const restoreHover = stubHoverPointer()
+    // The preview used to own a bespoke tooltip (`code-preview-tooltip`, its
+    // own colours and its own placement math). It now rides the ONE shared
+    // chip (v-tip): the title area carries the full path as its `title`, and
+    // the row's `v-tip` turns that into the chip.
     vi.useFakeTimers()
     const preview = createMockPreviewController({
       mode: ref('pinned'),
@@ -1971,29 +2003,36 @@ describe('CodeLinkPreview.vue', () => {
 
     const titleEl = document.querySelector('.code-preview-title') as HTMLElement
     expect(titleEl).not.toBeNull()
-    expect(titleEl.getAttribute('data-tooltip')).toBe('web/src/components/file/CodeLinkPreview.vue:10-20')
+    expect(titleEl.getAttribute('title')).toBe('web/src/components/file/CodeLinkPreview.vue:10-20')
 
-    // Hover on title area
-    titleEl.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))
-    expect(document.querySelector('.code-preview-tooltip')).toBeNull()
+    // Hover starts the shared hover delay (300ms); the chip does not exist yet.
+    titleEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(299)
+    expect(document.querySelector('.tip-chip')).toBeNull()
 
-    // Fast delay 70ms triggers unified full path tooltip
-    vi.advanceTimersByTime(70)
+    vi.advanceTimersByTime(1)
     await nextTick()
-    const tooltip = document.querySelector('.code-preview-tooltip')
-    expect(tooltip).not.toBeNull()
-    expect(tooltip?.textContent?.trim()).toBe('web/src/components/file/CodeLinkPreview.vue:10-20')
+    const chip = document.querySelector('.tip-chip')
+    expect(chip?.classList.contains('is-visible')).toBe(true)
+    expect(chip?.querySelector('.tip-chip-text')?.textContent?.trim())
+      .toBe('web/src/components/file/CodeLinkPreview.vue:10-20')
 
-    // Mouse leave hides tooltip
-    titleEl.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }))
+    // Mouse leave hides it again.
+    titleEl.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
     await nextTick()
-    expect(document.querySelector('.code-preview-tooltip')).toBeNull()
+    expect(chip?.classList.contains('is-visible')).toBe(false)
 
+    restoreHover()
     wrapper.unmount()
     vi.useRealTimers()
   })
 
-  it('displays tooltip on action buttons and updates dynamically on click', async () => {
+  it('gives the toolbar buttons their wording through the shared chip', async () => {
+    const restoreHover = stubHoverPointer()
+    // The toolbar's buttons are icon-only; their wording lives on `title` and
+    // reaches the user through the row's `v-tip`. The copy-path button swaps
+    // its own `title` when it flips to the "copied" state, so the chip follows
+    // without any per-button tooltip plumbing.
     vi.useFakeTimers()
     const writeTextMock = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -2019,28 +2058,32 @@ describe('CodeLinkPreview.vue', () => {
       configurable: true,
     })
 
-    const copyPathBtn = document.querySelector('button[data-tooltip="Copy path"]') as HTMLButtonElement
+    const copyPathBtn = document.querySelector('button[title="Copy path"]') as HTMLButtonElement
     expect(copyPathBtn).not.toBeNull()
 
-    copyPathBtn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))
-    vi.advanceTimersByTime(120)
+    copyPathBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(300)
     await nextTick()
 
-    let tooltip = document.querySelector('.code-preview-tooltip')
-    expect(tooltip?.textContent?.trim()).toBe('Copy path')
+    let chip = document.querySelector('.tip-chip')
+    expect(chip?.querySelector('.tip-chip-text')?.textContent?.trim()).toBe('Copy path')
 
-    // Click copy path updates tooltip text to 'File path copied'
+    // Clicking flips the button's own label to the "copied" wording.
     copyPathBtn.click()
     await Promise.resolve()
     await nextTick()
-    tooltip = document.querySelector('.code-preview-tooltip')
-    expect(tooltip?.textContent?.trim()).toBe('File path copied')
+    expect(copyPathBtn.getAttribute('title')).toBe('File path copied')
 
+    restoreHover()
     wrapper.unmount()
     vi.useRealTimers()
   })
 
-  it('clears a close-button tooltip when the preview is closed and reopened', async () => {
+  it('drops the chip when the preview card closes', async () => {
+    const restoreHover = stubHoverPointer()
+    // The chip is a body-level element positioned from a measured rect. When
+    // the card goes away the anchor is gone too, so the chip must not linger
+    // over whatever replaces it.
     vi.useFakeTimers()
     const preview = createMockPreviewController({ mode: ref('pinned') })
     const wrapper = mount(CodeLinkPreview, {
@@ -2050,19 +2093,20 @@ describe('CodeLinkPreview.vue', () => {
     await nextTick()
 
     const closeBtn = document.querySelector('.code-preview-btn.close') as HTMLElement
-    closeBtn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))
-    vi.advanceTimersByTime(120)
+    closeBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(300)
     await nextTick()
-    expect(document.querySelector('.code-preview-tooltip')).not.toBeNull()
+    expect(document.querySelector('.tip-chip')?.classList.contains('is-visible')).toBe(true)
 
     preview.visible.value = false
     await nextTick()
-    expect(document.querySelector('.code-preview-tooltip')).toBeNull()
-
-    preview.visible.value = true
+    // The anchor is detached: a scroll/resize pass drops the chip rather than
+    // leaving it pointing at where the button used to be.
+    window.dispatchEvent(new Event('scroll'))
     await nextTick()
-    expect(document.querySelector('.code-preview-tooltip')).toBeNull()
+    expect(document.querySelector('.tip-chip')?.classList.contains('is-visible')).toBe(false)
 
+    restoreHover()
     wrapper.unmount()
     vi.useRealTimers()
   })
@@ -2726,6 +2770,63 @@ describe('CodeLinkPreview.vue — Markdown rendered document view', () => {
     fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
     await flushPromises()
     expect(srcOf()).not.toBe(initial)
+
+    wrapper.unmount()
+  })
+
+  it('reloads once for a refresh of its own file, and ignores other files', async () => {
+    const { refreshTick, tickRefreshAnnouncement } = await import('@/composables/useFileRefresh.ts')
+    const targetPath = 'public/index.html'
+    const announce = (path: string, contentChanged: boolean) => {
+      tickRefreshAnnouncement.value = { path, contentChanged }
+      refreshTick.value += 1
+    }
+    const fileContent = ref<any>({
+      content: '<html><body>v1</body></html>',
+      name: 'index.html',
+      path: targetPath,
+      supported: true,
+      size: 30,
+    })
+    const preview = createMockPreviewController({
+      target: ref(makeHtmlTarget({ filePath: targetPath })),
+      isHtml: ref(true),
+      canRenderDocument: ref(true),
+      effectiveRenderMode: ref('rendered'),
+      fileContent,
+    })
+    const wrapper = mount(CodeLinkPreview, {
+      props: { preview },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const srcOf = () => {
+      const el = document.querySelector('iframe.html-preview-iframe') as HTMLIFrameElement
+      return el.getAttribute('src') || el.getAttribute('srcdoc') || ''
+    }
+
+    // Bytes changed: the content watcher already reloaded — the tick must not
+    // reload a second time.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
+    await flushPromises()
+    const afterContent = srcOf()
+    announce(targetPath, true)
+    await flushPromises()
+    expect(srcOf(), 'content-changed refresh must not reload twice').toBe(afterContent)
+
+    // No-op refresh: same bytes, the tick is the only signal → reload once.
+    fileContent.value = { ...fileContent.value, content: '<html><body>v2</body></html>' }
+    await flushPromises()
+    announce(targetPath, false)
+    await flushPromises()
+    expect(srcOf()).not.toBe(afterContent)
+
+    // Another file's refresh leaves this card alone.
+    const afterOwn = srcOf()
+    announce('public/other.html', false)
+    await flushPromises()
+    expect(srcOf()).toBe(afterOwn)
 
     wrapper.unmount()
   })
@@ -3938,6 +4039,7 @@ describe('quick-preview type coverage (drift guard)', () => {
     { kind: 'table', selector: '.table-preview', rendered: true, fill: true },
     { kind: 'openapi', selector: '.openapi-stub', rendered: true, fill: true },
     { kind: 'office', selector: '.office-preview-stub', fill: true },
+    { kind: 'archive', selector: '.archive-preview-body', fill: true },
     { kind: 'excalidraw', selector: '.excalidraw-stub', fill: true },
     { kind: 'drawio', selector: '.drawio-stub', fill: true },
   ]

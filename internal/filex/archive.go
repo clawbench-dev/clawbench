@@ -30,6 +30,14 @@ func ContentDispositionAttachment(name string) string {
 	return fmt.Sprintf(`attachment; filename=%q; filename*=UTF-8''%s`, safe, encoded)
 }
 
+// ContentDispositionInline is the inline counterpart of
+// ContentDispositionAttachment (same filename + filename* pair).
+func ContentDispositionInline(name string) string {
+	safe := SanitizeArchiveName(name)
+	encoded := rfc5987Encode(name)
+	return fmt.Sprintf(`inline; filename=%q; filename*=UTF-8''%s`, safe, encoded)
+}
+
 // rfc5987Encode percent-encodes a string per RFC 5987.
 // ASCII alphanums and !#$&+-.^_`|~ are left unencoded.
 func rfc5987Encode(name string) string {

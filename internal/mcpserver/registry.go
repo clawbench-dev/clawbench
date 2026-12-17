@@ -243,6 +243,12 @@ var toolMetas = map[string]toolMeta{
 	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},
 	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
+
+	// 凭证（给第三方 CLI 的 MCP 工具）
+	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
+	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},
+	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, Dangerous: true},
+	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。
@@ -359,12 +365,4 @@ func Catalog(enabled map[string]bool) []ToolInfo {
 		})
 	}
 	return out
-}
-
-// defaultEnabledNames 返回默认启用集合：全部工具。
-//
-// 默认全开是产品决定——开箱即用，不想用的由用户在设置页按组或逐个取消。
-// 之前默认只开只读，用户反馈那样等于「装了但一半功能用不了」，还要自己找。
-func defaultEnabledNames() []string {
-	return toolNames()
 }

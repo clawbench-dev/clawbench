@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	removed INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -654,109 +655,44 @@ func TestAddChatMessage_AutoTitleFromFiles_TextTakesPrecedence(t *testing.T) {
 	assert.Equal(t, "My question", title)
 }
 
-func TestExtractPlainText_PlainText(t *testing.T) {
-	assert.Equal(t, "hello world", service.ExtractPlainText("hello world"))
-}
-
-func TestExtractPlainText_BlockJSON(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"退出 plan","input":null,"done":false}]}`
-	assert.Equal(t, "退出 plan", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONMultipleText(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}`
-	assert.Equal(t, "hello\n\nworld", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONWithToolUse(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"read the file"},{"type":"tool_use","name":"read","input":{}}]}`
-	assert.Equal(t, "read the file", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlockJSONNoText(t *testing.T) {
-	content := `{"blocks":[{"type":"tool_use","name":"read","input":{}}]}`
-	// Recognized wrapper with no text blocks → empty string (no user-facing text)
-	assert.Equal(t, "", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_InvalidJSON(t *testing.T) {
-	content := `{"blocks":invalid}`
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NestedACPNotificationJSON(t *testing.T) {
-	// Historical dirty data: the whole ACP notification was serialized into the
-	// text field of a text block. Must unwrap to the real user text.
-	content := `{"blocks":[{"text":"{\"content\":{\"text\":\"hi\",\"type\":\"text\"},\"messageId\":\"85d9b9a9-00a4-4ea1-8abe-0d0ef6bc2426\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`
-	assert.Equal(t, "hi", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NestedACPNotificationChinese(t *testing.T) {
-	content := `{"blocks":[{"text":"{\"content\":{\"text\":\"你好\",\"type\":\"text\"},\"messageId\":\"c6d0b19a-5847-46f5-adce-5abb4f950b72\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`
-	assert.Equal(t, "你好", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BareContentArray(t *testing.T) {
-	// ACP content array serialized directly as the message content.
-	content := `[{"type":"text","text":"hello from array"},{"type":"image","image":{}}]`
-	assert.Equal(t, "hello from array", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BareContentArraySkipsThinking(t *testing.T) {
-	// Non-text array elements (thinking etc.) must not leak into the extracted
-	// text — mirrors the frontend behavior.
-	content := `[{"type":"thinking","text":"inner reasoning"},{"type":"text","text":"final answer"}]`
-	assert.Equal(t, "final answer", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_DeepNestingCapped(t *testing.T) {
-	// Pathological deep nesting must not hang or panic; it degrades gracefully
-	// to empty (recognized wrapper whose text exceeds the unwrap depth).
+func TestExtractPlainText(t *testing.T) {
+	// Pathological deep nesting: 12 levels of {"text": ...} must not hang or
+	// panic; it degrades gracefully to empty (recognized wrapper whose text
+	// exceeds the unwrap depth).
 	nested := `"leaf"`
 	for range 12 {
 		nested = `{"text":` + nested + `}`
 	}
-	assert.Equal(t, "", service.ExtractPlainText(nested))
-}
 
-func TestExtractPlainText_BareContentArrayStrings(t *testing.T) {
-	content := `["part one", "part two"]`
-	assert.Equal(t, "part one\n\npart two", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_ACPNotificationDirect(t *testing.T) {
-	// Whole ACP notification stored directly as content.
-	content := `{"content":{"text":"直接存的通知","type":"text"},"messageId":"abc","sessionUpdate":"user_message_chunk"}`
-	assert.Equal(t, "直接存的通知", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksWithWhitespacePrefix(t *testing.T) {
-	// JSON with leading whitespace/newline should still be unwrapped.
-	content := "{\n  \"blocks\": [{\"type\": \"text\", \"text\": \"换行格式\"}]\n}"
-	assert.Equal(t, "换行格式", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksEmptyTextKeepsOriginal(t *testing.T) {
-	content := `{"blocks":[{"type":"text","text":"","input":null,"done":false}]}`
-	// Recognized wrapper with empty text → empty string (no user-facing text)
-	assert.Equal(t, "", service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_PlainTextJSONLikeKeepsOriginal(t *testing.T) {
-	// User typed something that starts with { but isn't a known wrapper.
-	content := `{"foo": "bar"}`
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_NonJSONArrayKeepsOriginal(t *testing.T) {
-	content := "[PWA] Service Worker skipped"
-	assert.Equal(t, content, service.ExtractPlainText(content))
-}
-
-func TestExtractPlainText_BlocksWithThinkingOnlyKeepsOriginal(t *testing.T) {
-	content := `{"blocks":[{"type":"thinking","text":"inner thought"}]}`
-	// Recognized wrapper with no text block → empty string
-	assert.Equal(t, "", service.ExtractPlainText(content))
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"plain text passes through", "hello world", "hello world"},
+		{"block JSON single text", `{"blocks":[{"type":"text","text":"退出 plan","input":null,"done":false}]}`, "退出 plan"},
+		{"block JSON multiple text joined", `{"blocks":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}`, "hello\n\nworld"},
+		{"block JSON with tool_use keeps text only", `{"blocks":[{"type":"text","text":"read the file"},{"type":"tool_use","name":"read","input":{}}]}`, "read the file"},
+		{"block JSON no text block is empty", `{"blocks":[{"type":"tool_use","name":"read","input":{}}]}`, ""},
+		{"invalid JSON returns original", `{"blocks":invalid}`, `{"blocks":invalid}`},
+		{"nested ACP notification JSON unwrapped", `{"blocks":[{"text":"{\"content\":{\"text\":\"hi\",\"type\":\"text\"},\"messageId\":\"85d9b9a9-00a4-4ea1-8abe-0d0ef6bc2426\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`, "hi"},
+		{"nested ACP notification Chinese unwrapped", `{"blocks":[{"text":"{\"content\":{\"text\":\"你好\",\"type\":\"text\"},\"messageId\":\"c6d0b19a-5847-46f5-adce-5abb4f950b72\",\"sessionUpdate\":\"user_message_chunk\"}","type":"text"}]}`, "你好"},
+		{"bare content array text", `[{"type":"text","text":"hello from array"},{"type":"image","image":{}}]`, "hello from array"},
+		{"bare content array skips thinking", `[{"type":"thinking","text":"inner reasoning"},{"type":"text","text":"final answer"}]`, "final answer"},
+		{"bare content array strings joined", `["part one", "part two"]`, "part one\n\npart two"},
+		{"bare non-JSON array returns original", "[PWA] Service Worker skipped", "[PWA] Service Worker skipped"},
+		{"ACP notification stored directly", `{"content":{"text":"直接存的通知","type":"text"},"messageId":"abc","sessionUpdate":"user_message_chunk"}`, "直接存的通知"},
+		{"blocks JSON with whitespace prefix", "{\n  \"blocks\": [{\"type\": \"text\", \"text\": \"换行格式\"}]\n}", "换行格式"},
+		{"blocks with empty text is empty", `{"blocks":[{"type":"text","text":"","input":null,"done":false}]}`, ""},
+		{"JSON-like plain text returns original", `{"foo": "bar"}`, `{"foo": "bar"}`},
+		{"blocks with thinking only is empty", `{"blocks":[{"type":"thinking","text":"inner thought"}]}`, ""},
+		{"deep nesting capped to empty", nested, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, service.ExtractPlainText(tc.content))
+		})
+	}
 }
 
 func TestAddChatMessage_AutoTitleBlockFormat(t *testing.T) {
@@ -1527,38 +1463,7 @@ func TestGetChatHistory_SameSecondOrdering(t *testing.T) {
 	assert.Equal(t, "assistant", msgs[1].Role, "assistant message must come second")
 }
 
-func TestGetMessageIDBeforeTime(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "BeforeTime")
-
-	// Insert messages with known timestamps
-	store.UnsafeDBForTest().Exec("INSERT INTO chat_history (project_id, backend, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		store.ProjectIDForTest(t, "/project"), "claude", sid, "user", "msg1", "2025-01-01 10:00:00")
-	store.UnsafeDBForTest().Exec("INSERT INTO chat_history (project_id, backend, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		store.ProjectIDForTest(t, "/project"), "claude", sid, "assistant", "msg2", "2025-01-01 10:00:01")
-	store.UnsafeDBForTest().Exec("INSERT INTO chat_history (project_id, backend, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		store.ProjectIDForTest(t, "/project"), "claude", sid, "user", "msg3", "2025-01-01 10:00:02")
-
-	// Query for messages before 10:00:02 — should return max ID of messages before that time
-	id, err := service.GetMessageIDBeforeTime("/project", "claude", sid, "2025-01-01 10:00:02")
-	assert.NoError(t, err)
-	assert.Greater(t, id, 0, "should find a message ID before the given time")
-
-	// Query with a time before all messages — should return 0
-	id, err = service.GetMessageIDBeforeTime("/project", "claude", sid, "2025-01-01 09:00:00")
-	assert.NoError(t, err)
-	assert.Equal(t, 0, id, "should return 0 when no messages before the given time")
-}
-
-// Ensure TestMain-like global DB save/restore works correctly
-func TestGlobalDBPreservedAcrossParallelTests(t *testing.T) {
-	originalDB := store.UnsafeDBForTest()
-	setupDB(t)
-	// Within this test, store.UnsafeDBForTest() is our in-memory DB
-	assert.NotNil(t, store.UnsafeDBForTest())
-	assert.NotEqual(t, originalDB, store.UnsafeDBForTest()) // if originalDB was nil or different
-}
+// ---------- GetChatHistory / AddChatMessage ----------
 
 func TestAddChatMessage_StreamingFalse(t *testing.T) {
 	setupDB(t)
@@ -2355,42 +2260,47 @@ func TestGetExternalSessionID_NonExistent(t *testing.T) {
 	assert.Equal(t, "", service.GetExternalSessionID("non-existent"))
 }
 
-// ---------- GetExpiredArchivedSessions ----------
+// ---------- GetExpiredDeletedSessions ----------
 
-func TestGetExpiredArchivedSessions_NoExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_NoExpired(t *testing.T) {
 	setupDB(t)
 
 	// Active session — should not appear
 	sid := helperCreateSession(t, "/project", "claude", "Active")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg", nil, false, "NewSession")
 
-	// Recently archived session — within retention period
+	// Recently deleted session — within retention period
 	sid2 := helperCreateSession(t, "/project", "claude", "Recently Deleted")
-	_ = service.ArchiveSession("/project", "claude", sid2)
+	_ = service.DeleteSession("/project", sid2)
+
+	// Old archived session — archive is permanent and must never be selected.
+	sid3 := helperCreateSession(t, "/project", "claude", "Old Archived")
+	_ = service.ArchiveSession("/project", "claude", sid3)
+	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid3)
 
 	cutoff := time.Now().AddDate(0, 0, -90) // 90 days ago
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Empty(t, ids)
 }
 
-func TestGetExpiredArchivedSessions_WithExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_WithExpired(t *testing.T) {
 	setupDB(t)
 
-	// Create and delete a session, then manually set its updated_at to 100 days ago
+	// Create and delete a session, then manually backdate its deletion time.
 	sid := helperCreateSession(t, "/project", "claude", "Old Deleted")
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	_, err := store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
+	_, err := store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = datetime('now', '-100 days') WHERE id = ?", sid)
 	assert.NoError(t, err)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Contains(t, ids, sid)
 }
 
-func TestGetExpiredArchivedSessions_ActiveSessionsNotIncluded(t *testing.T) {
+func TestGetExpiredDeletedSessions_ActiveSessionsNotIncluded(t *testing.T) {
 	setupDB(t)
 
 	// Create an active session with old updated_at
@@ -2398,29 +2308,29 @@ func TestGetExpiredArchivedSessions_ActiveSessionsNotIncluded(t *testing.T) {
 	_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.NotContains(t, ids, sid)
 }
 
-func TestGetExpiredArchivedSessions_MultipleExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_MultipleExpired(t *testing.T) {
 	setupDB(t)
 
 	// Create multiple expired sessions
 	expectedIDs := make([]string, 0, 3)
 	for i := range 3 {
 		sid := helperCreateSession(t, "/project", "claude", fmt.Sprintf("Old %d", i))
-		_ = service.ArchiveSession("/project", "claude", sid)
-		_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET updated_at = datetime('now', '-100 days') WHERE id = ?", sid)
+		_ = service.DeleteSession("/project", sid)
+		_, _ = store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET deleted_at = datetime('now', '-100 days') WHERE id = ?", sid)
 		expectedIDs = append(expectedIDs, sid)
 	}
 
-	// Create a recently archived session that should NOT appear
+	// Create a recently deleted session that should NOT appear
 	recentSID := helperCreateSession(t, "/project", "claude", "Recent")
-	_ = service.ArchiveSession("/project", "claude", recentSID)
+	_ = service.DeleteSession("/project", recentSID)
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	assert.NoError(t, err)
 	assert.Len(t, ids, 3)
 	for _, id := range expectedIDs {
@@ -2429,26 +2339,26 @@ func TestGetExpiredArchivedSessions_MultipleExpired(t *testing.T) {
 	assert.NotContains(t, ids, recentSID)
 }
 
-// ---------- PurgeArchivedData ----------
+// ---------- PurgeDeletedData ----------
 
-func TestPurgeArchivedData_EmptyList(t *testing.T) {
+func TestPurgeDeletedData_EmptyList(t *testing.T) {
 	setupDB(t)
 
-	sessions, messages, err := store.PurgeArchivedData(nil)
+	sessions, messages, err := store.PurgeDeletedData(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), sessions)
 	assert.Equal(t, int64(0), messages)
 }
 
-func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
+func TestPurgeDeletedData_HardDeletesSessions(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "To Purge")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg1", nil, false, "NewSession")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "assistant", "reply1", nil, false, "NewSession")
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
@@ -2465,20 +2375,20 @@ func TestPurgeArchivedData_HardDeletesSessions(t *testing.T) {
 	assert.Equal(t, 0, count)
 }
 
-// TestPurgeArchivedData_CleansSessionTagLinks guards the retention path: the
+// TestPurgeDeletedData_CleansSessionTagLinks guards the retention path: the
 // link table has no FK to chat_sessions, so without an explicit delete the rows
 // survive the purge forever and the tag's session count stays inflated.
 // HardDeleteSession does this cleanup; this path was missed.
-func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
+func TestPurgeDeletedData_CleansSessionTagLinks(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "Tagged")
 	keep := helperCreateSession(t, "/project", "claude", "Keep")
 	require.NoError(t, service.SetSessionTags(sid, "/project", []service.SessionTagRef{{Name: "bug"}}))
 	require.NoError(t, service.SetSessionTags(keep, "/project", []service.SessionTagRef{{Name: "bug"}}))
-	_ = service.ArchiveSession("/project", "claude", sid)
+	_ = service.DeleteSession("/project", sid)
 
-	_, _, err := store.PurgeArchivedData([]string{sid})
+	_, _, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
 
 	// No orphan link row for the purged session.
@@ -2500,47 +2410,163 @@ func TestPurgeArchivedData_CleansSessionTagLinks(t *testing.T) {
 	assert.Equal(t, 1, all[0].Count, "tag count must reflect only live sessions")
 }
 
-func TestPurgeArchivedData_DoesNotPurgeActiveSession(t *testing.T) {
+func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "Active")
 	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "msg", nil, false, "NewSession")
 
-	// Try to purge an active (non-archived) session — should not delete it
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid})
+	// Try to purge an active (not deleted) session — neither its row nor its
+	// messages may be touched.
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid})
 	assert.NoError(t, err)
-	assert.Equal(t, int64(0), sessionsPurged) // WHERE archived = 1 prevents purge
-	assert.Equal(t, int64(1), messagesPurged) // messages are deleted regardless of archived flag
+	assert.Equal(t, int64(0), sessionsPurged)
+	assert.Equal(t, int64(0), messagesPurged)
 
-	// Session should still exist (wasn't archived)
+	// Session should still exist (wasn't deleted)
 	title, err := service.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "msg", title)
 }
 
-func TestPurgeArchivedData_MultipleSessions(t *testing.T) {
+func TestPurgeDeletedData_MultipleSessions(t *testing.T) {
 	setupDB(t)
 
 	sid1 := helperCreateSession(t, "/project", "claude", "Purge 1")
 	sid2 := helperCreateSession(t, "/project", "claude", "Purge 2")
 	_, _ = service.AddChatMessage("/project", "claude", sid1, "user", "msg1", nil, false, "NewSession")
 	_, _ = service.AddChatMessage("/project", "claude", sid2, "user", "msg2", nil, false, "NewSession")
-	_ = service.ArchiveSession("/project", "claude", sid1)
-	_ = service.ArchiveSession("/project", "claude", sid2)
+	_ = service.DeleteSession("/project", sid1)
+	_ = service.DeleteSession("/project", sid2)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{sid1, sid2})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{sid1, sid2})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(2), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
 }
 
-func TestPurgeArchivedData_NonExistentSessionID(t *testing.T) {
+func TestPurgeDeletedData_NonExistentSessionID(t *testing.T) {
 	setupDB(t)
 
-	sessionsPurged, messagesPurged, err := store.PurgeArchivedData([]string{"non-existent-id"})
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{"non-existent-id"})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), sessionsPurged)
 	assert.Equal(t, int64(0), messagesPurged)
+}
+
+// A purge list is built from "expired deleted sessions" outside the write
+// lock, but a session can be restored (or still be active) by the time the
+// transaction runs. A mixed batch must purge only the rows still carrying
+// deleted_at — the active session and one restored mid-flight keep both
+// their row and their messages.
+func TestPurgeDeletedData_MixedBatchOnlyPurgesStillDeleted(t *testing.T) {
+	setupDB(t)
+
+	deletedID := helperCreateSession(t, "/project", "claude", "Deleted")
+	activeID := helperCreateSession(t, "/project", "claude", "Active")
+	restoredID := helperCreateSession(t, "/project", "claude", "Restored Midway")
+	for _, id := range []string{deletedID, activeID, restoredID} {
+		_, _ = service.AddChatMessage("/project", "claude", id, "user", "hello", nil, false, "NewSession")
+	}
+
+	// Only deletedID was deleted; restoredID was deleted then restored (the
+	// archive flag back to 0, deleted_at cleared) before the batch runs.
+	require.NoError(t, service.DeleteSession("/project", deletedID))
+	require.NoError(t, service.DeleteSession("/project", restoredID))
+	_, err := store.WriteExec(
+		"UPDATE chat_sessions SET archived = 0, deleted_at = NULL WHERE id = ?", restoredID,
+	)
+	require.NoError(t, err)
+
+	sessionsPurged, messagesPurged, err := store.PurgeDeletedData([]string{deletedID, activeID, restoredID})
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1), sessionsPurged, "only the still-deleted row may be purged")
+	assert.Equal(t, int64(1), messagesPurged, "only the still-deleted row's messages may be purged")
+
+	var rows int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", deletedID).Scan(&rows))
+	assert.Equal(t, 0, rows, "the deleted session must be gone")
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", deletedID).Scan(&rows))
+	assert.Equal(t, 0, rows, "the deleted session's messages must be gone")
+
+	for _, id := range []string{activeID, restoredID} {
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", id).Scan(&rows))
+		assert.Equal(t, 1, rows, "surviving session %s row must remain", id)
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", id).Scan(&rows))
+		assert.Equal(t, 1, rows, "surviving session %s messages must remain", id)
+	}
+}
+
+// DeleteSession must distinguish "the UPDATE claimed a live row" from "zero
+// rows" (already deleted, nonexistent, or another project's session): the
+// handler uses that distinction to skip teardown/RAG purge/broadcast. A
+// second delete is a no-op and must not touch the first deletion timestamp.
+func TestDeleteSession_SecondDeleteReturnsNotDeleted(t *testing.T) {
+	setupDB(t)
+
+	sid := helperCreateSession(t, "/project", "claude", "Delete Twice")
+	require.NoError(t, service.DeleteSession("/project", sid))
+
+	var firstDeletedAt string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT deleted_at FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&firstDeletedAt))
+
+	err := service.DeleteSession("/project", sid)
+	assert.ErrorIs(t, err, service.ErrSessionNotDeleted, "second delete must report that no row was claimed")
+
+	var afterDeletedAt string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT deleted_at FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&afterDeletedAt))
+	assert.Equal(t, firstDeletedAt, afterDeletedAt, "the first deletion timestamp must be preserved")
+
+	assert.ErrorIs(t, service.DeleteSession("/project", "no-such-session"), service.ErrSessionNotDeleted)
+}
+
+// Delete is a soft delete: the row is hidden immediately, side effects that
+// would otherwise outlive it are cleaned now, and only the physical purge is
+// deferred to the cleanup worker.
+func TestDeleteSession_SoftDeletesAndCleansSideEffects(t *testing.T) {
+	setupDB(t)
+
+	sid := helperCreateSession(t, "/project", "claude", "To Delete")
+	_, _ = service.AddChatMessage("/project", "claude", sid, "user", "hello", nil, false, "NewSession")
+	require.NoError(t, service.SetSessionTags(sid, "/project", []service.SessionTagRef{{Name: "bug"}}))
+
+	_, err := store.WriteExec(
+		"INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, target_session_id) VALUES (1, 'bound', '0 8 * * *', 'claude', 'p', ?)",
+		sid,
+	)
+	require.NoError(t, err)
+
+	require.NoError(t, service.DeleteSession("/project", sid))
+
+	var archived int
+	var hasDeletedAt int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT archived, (deleted_at IS NOT NULL) FROM chat_sessions WHERE id = ?", sid,
+	).Scan(&archived, &hasDeletedAt))
+	assert.Equal(t, 1, archived, "deleted session must be hidden from visible-session queries")
+	assert.Equal(t, 1, hasDeletedAt, "deleted_at must record the deletion time")
+
+	// Hidden from the list and the session counter.
+	count, err := service.GetSessionCount("/project")
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	// Tag links and the task binding are cleaned now, not at purge time.
+	var links int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM session_tag_links WHERE session_id = ?", sid).Scan(&links))
+	assert.Equal(t, 0, links)
+	var target string
+	require.NoError(t, store.ReadDB().QueryRow("SELECT target_session_id FROM scheduled_tasks WHERE name = 'bound'").Scan(&target))
+	assert.Equal(t, "", target, "the task must fall back to standalone execution immediately")
+
+	// The row itself is still there for the retention window.
+	var rows int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE id = ?", sid).Scan(&rows))
+	assert.Equal(t, 1, rows)
 }
 
 // ---------- HardDeleteSession ----------
@@ -3714,17 +3740,6 @@ func TestGetSessionFullInfo(t *testing.T) {
 	assert.Equal(t, "gpt-4o", info.Model)
 }
 
-func TestGetSessionFullInfo_WithThinkingEffort(t *testing.T) {
-	_ = setupDB(t)
-
-	sid, err := service.CreateSession("/project", "claude", "Thinking", "claude", "", "default", "chat")
-	assert.NoError(t, err)
-	// ThinkingEffort is no longer persisted to DB; it comes from ACP runtime.
-	// This test now only verifies that GetSessionFullInfo returns without error.
-	info := service.GetSessionFullInfo(sid)
-	assert.NotNil(t, info)
-}
-
 func TestGetSessionFullInfo_NotFound(t *testing.T) {
 	_ = setupDB(t)
 
@@ -4221,6 +4236,7 @@ func TestGetOverviewSessions_sameIDAcrossProjects(t *testing.T) {
 		auto_approve INTEGER NOT NULL DEFAULT 0,
 		context_state TEXT DEFAULT '',
 		archived INTEGER NOT NULL DEFAULT 0,
+		deleted_at DATETIME,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		last_read_at DATETIME,
@@ -5531,6 +5547,83 @@ func TestClaimNextAndMaterialize_Atomic_NoDoubleConsume(t *testing.T) {
 	_, _, ok, err := service.ClaimNextAndMaterialize(sid)
 	assert.NoError(t, err)
 	assert.False(t, ok)
+}
+
+// TestClaimNextAndMaterialize_ConcurrentManyGoroutines is the full-scale
+// atomicity check: many goroutines race to drain a multi-message queue.
+// Every queued message must be claimed exactly once (no duplicate or lost
+// claim), the materialized chat_history rows must be one per message in FIFO
+// order, and the queue must end empty.
+func TestClaimNextAndMaterialize_ConcurrentManyGoroutines(t *testing.T) {
+	db := setupDB(t)
+	db.SetMaxOpenConns(1)
+	sid := helperCreateSession(t, "/project", "claude", "Queue Concurrent")
+
+	const (
+		messageCount = 40
+		workers      = 16
+	)
+	wantContents := make(map[string]bool, messageCount)
+	for i := range messageCount {
+		content := fmt.Sprintf("msg-%02d", i)
+		wantContents[content] = true
+		_, err := service.AddQueuedMessage("/project", "claude", sid, content, nil, fmt.Sprintf("q-%02d", i), "")
+		require.NoError(t, err)
+	}
+
+	type claimResult struct {
+		row   service.QueuedRow
+		ok    bool
+		err   error
+		msgID int64
+	}
+	results := make(chan claimResult, messageCount+workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				row, msgID, ok, err := service.ClaimNextAndMaterialize(sid)
+				results <- claimResult{row: row, ok: ok, err: err, msgID: msgID}
+				if err != nil || !ok {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	claimed := make(map[string]int)
+	claimedIDs := make(map[int64]bool)
+	for res := range results {
+		require.NoError(t, res.err, "concurrent claim must not surface a DB error")
+		if !res.ok {
+			continue
+		}
+		claimed[res.row.Content]++
+		claimedIDs[res.msgID] = true
+	}
+
+	assert.Len(t, claimed, messageCount, "every queued message must be claimed")
+	for content, n := range claimed {
+		assert.Equal(t, 1, n, "message %q must be claimed exactly once, got %d", content, n)
+	}
+	for content := range wantContents {
+		assert.Equal(t, 1, claimed[content], "message %q must be claimed", content)
+	}
+	assert.Len(t, claimedIDs, messageCount, "each claim must materialize a distinct chat_history row")
+
+	// The queue is drained, and the materialized history preserves FIFO order.
+	assert.Equal(t, 0, service.GetQueuedCount(sid), "queue must be empty after all claims")
+	msgs, err := service.GetChatHistory("/project", "claude", sid)
+	require.NoError(t, err)
+	require.Len(t, msgs, messageCount)
+	for i, m := range msgs {
+		assert.Equal(t, fmt.Sprintf("msg-%02d", i), m.Content,
+			"materialized history must stay in FIFO order at index %d", i)
+	}
 }
 
 // TestClaimNextAndMaterialize_DBError_NotEmptyQueue verifies a real DB error

@@ -82,7 +82,122 @@ let mseStreamEnded = false
  * ("轮流播放"). Manual playback (the read-aloud button) and an explicit stop
  * clear the queue, since those are deliberate user actions.
  */
-let autoQueue: Array<{ id: string; text: string; speakerName?: string }> = []
+let autoQueue: Array<{ id: string; text: string; speakerName?: string; skipSummary?: boolean }> = []
+
+/**
+ * 预热中的合成任务：key 是队列条目的身份，value 是「音频文件写好后的路径」。
+ *
+ * 「输出过程中朗读」的段是排队来的：上一段在念的时候，下一段的文字往往已经
+ * 到了。此前要等上一段念完才发下一段的合成请求（POST /api/tts/generate），
+ * 段与段之间空出一次合成的工夫（Edge TTS 实测 2~5 秒）——听感上就是每段之间
+ * 都要顿一下。
+ *
+ * 现在队列里还有下一段时，先把它送去合成：轮到它时音频文件已经写好，直接播
+ * 本地文件，接缝就只剩音频本身的长度。
+ *
+ * 只预热流式切出来的小段（skipSummary）：整篇朗读走摘要，提前合成会让「摘要
+ * 已生成但播放被停掉」这类状态对不上，不值得。
+ */
+const prefetchedAudio = new Map<string, Promise<string | null>>()
+
+/** 队列条目的预热身份：同一条回复的不同段落文本不同，按 id + 文本区分。 */
+function prefetchKey(id: string, text: string): string {
+  return id + '\u0000' + text
+}
+
+/**
+ * 等一个流式合成任务把音频文件写完，返回路径（失败给 null）。
+ *
+ * 走 WS 而不是 POST 的「缓存命中」：任务进行中时输出文件已经存在（是半截），
+ * 缓存命中判据只看「文件非空」，拿它判断「合成完了没有」会把半截音频当成
+ * 成品播出去。WS 两条路都通 —— 任务还在跑就跟着收块（这里不播，只等结束），
+ * 任务已经结束则由服务端从磁盘回一个 done。
+ */
+function waitStreamingSynthesis(jobId: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    // 预热没有播放兜底：超时就算没预热成，别把一条连接一直挂着。
+    const timer = setTimeout(() => { ws.close(); finish(null) }, 60000)
+    function finish(path: string | null) {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(path)
+    }
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = new WebSocket(`${protocol}//${location.host}/api/tts/audio/ws`)
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'start', jobId }))
+    ws.onmessage = (event) => {
+      // 音频块直接忽略：文件由服务端边合成边写，这里只是等它写完。
+      if (event.data instanceof ArrayBuffer) return
+      try {
+        const msg = JSON.parse(event.data)
+        if (msg.type === 'done') {
+          finish(typeof msg.audioPath === 'string' && msg.audioPath ? msg.audioPath : null)
+          ws.close()
+        } else if (msg.type === 'error') {
+          finish(null)
+          ws.close()
+        }
+      } catch { /* ignore malformed */ }
+    }
+    ws.onerror = () => finish(null)
+    ws.onclose = () => finish(null)
+  })
+}
+
+/**
+ * 把队头那一段提前送去合成（不播放）。失败一律忽略 —— 轮到它时 `_speak`
+ * 会自己再请求一次，预热只是省掉那段等待。
+ */
+function prefetchNext() {
+  const next = autoQueue[0]
+  if (!next || !next.skipSummary) return
+  // 手机自带朗读只取文本、不合成，预热会白花一次云端合成。
+  if (localConfig.systemSpeech === true) return
+  const key = prefetchKey(next.id, next.text)
+  if (prefetchedAudio.has(key)) return
+  const body: Record<string, unknown> = {
+    text: next.text,
+    language: i18n.global.locale.value,
+    skipSummary: true,
+  }
+  if (next.speakerName) body.speakerName = next.speakerName
+  const job = fetch('/api/tts/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .then((data: Record<string, unknown> | null) => {
+      if (!data) return null
+      if (data.cached && data.audioPath) return String(data.audioPath)
+      // 只有流式引擎（Edge）预热：其它引擎整段合成完才出文件，等了也一样。
+      if (data.streaming && data.jobId) return waitStreamingSynthesis(String(data.jobId))
+      return null
+    })
+    .catch(() => null)
+  prefetchedAudio.set(key, job)
+}
+
+/**
+ * 「输出过程中朗读」下被用户按停的消息 id（模块作用域，与其它朗读状态一致）。
+ *
+ * 点停止的是消息气泡上的按钮，喂段落的是面板 —— 两处必须看同一份记录，否则
+ * 「停了又自己念」会立刻回来。
+ */
+const mutedStreamIds = new Set<string>()
+
+/**
+ * 「输出过程中朗读」正在读的消息 id（模块作用域，与其它朗读状态一致）。
+ *
+ * 朗读是按句排队来的：上一段念完、下一段还没合成好，中间有一段安静；模型在思考
+ * 或调工具时更是整段没有文字。这些空档里播放器是闲的，但这条回复仍然在「边输出
+ * 边读」——按钮必须一直亮着。只按「正在出声」点亮按钮，用户看到高亮消失就会以为
+ * 朗读被关掉了（实际上它只是还没轮到下一句）。
+ */
+const streamingReadIds = ref<Set<string>>(new Set())
 
 // --- Native (Android system speech engine) playback state ---
 
@@ -355,24 +470,29 @@ export function useAutoSpeech() {
   }
 
   /** Append an auto-speech item and play it now when nothing is in flight. */
-  function enqueueOrPlay(id: string | number, text: string, speakerName?: string) {
+  function enqueueOrPlay(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!text) return
     // Normalize here so the queue and `activeId` only ever hold strings; the
     // ids arrive as numbers from the DB snapshot and as strings from the
     // streaming paths (see `sameMessageId`).
     const key = String(id)
     if (isBusy()) {
-      autoQueue.push({ id: key, text, speakerName })
+      autoQueue.push({ id: key, text, speakerName, skipSummary })
+      // 当前段已经在念：立刻把队头预热（先合成不播），轮到它时音频多半已经
+      // 好了，段与段之间不再空出一次合成的工夫。
+      prefetchNext()
       return
     }
-    void _speak(key, text, speakerName)
+    void _speak(key, text, speakerName, skipSummary)
   }
 
   /** Play the next queued item (if any). Called when a cycle ends. */
   function drainAutoQueue() {
     const next = autoQueue.shift()
     if (!next) return
-    void _speak(next.id, next.text, next.speakerName)
+    void _speak(next.id, next.text, next.speakerName, next.skipSummary)
+    // 出队后新的队头还没预热过：趁这一段在念，把再下一段先送去合成。
+    prefetchNext()
   }
 
   /**
@@ -446,12 +566,85 @@ export function useAutoSpeech() {
   }
 
   /**
+   * 「输出过程中朗读」模式下用户喊停时，记住是哪些消息被停掉了。
+   *
+   * 与老模式的区别在这里：老模式读的是已经定稿的整篇回复，停掉就结束了；
+   * 新模式的文字还在源源不断地来，如果只是清掉当前播放，下一个句子一到又会自己
+   * 开口念 —— 用户按了「停止」却停不下来。所以按消息 id 记一笔，之后这条回复的
+   * 段落一律跳过，直到用户重新开启朗读或这一轮结束。
+   *
+   * 集合在模块作用域（与其它朗读状态一致）：点停止的是消息气泡上的按钮，喂段落
+   * 的是面板，两处必须看同一份记录。
+   */
+  /** 用户对某条消息按了停止：这条回复在流式朗读里不再出声。 */
+  function muteStreamSpeech(id: string | number) {
+    mutedStreamIds.add(String(id))
+  }
+
+  /** 这条消息是否已被用户停掉（流式朗读据此跳过它的段落）。 */
+  function isStreamSpeechMuted(id: string | number): boolean {
+    return mutedStreamIds.has(String(id))
+  }
+
+  /**
+   * 标记这条回复进入「边输出边读」（按钮据此保持高亮）。
+   *
+   * 与「正在出声」是两件事：段落之间、模型思考/调工具的空档里播放器是闲的，但这条
+   * 回复仍然在边输出边读。只按播放器状态点亮按钮，那些空档里高亮会熄灭，看起来像
+   * 朗读被关掉了。
+   */
+  function markStreamingRead(id: string | number) {
+    const key = String(id)
+    if (!key || streamingReadIds.value.has(key)) return
+    const next = new Set(streamingReadIds.value)
+    next.add(key)
+    streamingReadIds.value = next
+  }
+
+  /** 这条回复是否仍处于「边输出边读」（含段落之间的安静空档）。 */
+  function isStreamingRead(id: string | number): boolean {
+    const key = String(id)
+    if (!key) return false
+    return streamingReadIds.value.has(key) && !mutedStreamIds.has(key)
+  }
+
+  /** 这条回复读完了 / 这一轮结束：取消「边输出边读」标记。 */
+  function clearStreamingRead(id?: string | number) {
+    if (id == null) {
+      if (streamingReadIds.value.size === 0) return
+      streamingReadIds.value = new Set()
+      return
+    }
+    const key = String(id)
+    if (!streamingReadIds.value.has(key)) return
+    const next = new Set(streamingReadIds.value)
+    next.delete(key)
+    streamingReadIds.value = next
+  }
+
+  /**
+   * 新的一轮开始 / 用户重新开启朗读：解除静音。
+   * 传 id 时只解除这一条 —— 用户对某条正在输出的回复再点一次朗读按钮，
+   * 就是要重新念它，不能还留着上一轮的静音。
+   */
+  function clearStreamSpeechMute(id?: string | number) {
+    if (id == null) {
+      mutedStreamIds.clear()
+      return
+    }
+    mutedStreamIds.delete(String(id))
+  }
+
+  /**
    * Stop playback AND clear any queued speakers. This is the deliberate
    * user-facing stop (read-aloud button acting as stop, toggling auto-speech
    * off): it must not be followed by "the next speaker" surprising the user.
    */
   function stopAudio(releaseScreenLock = true) {
     autoQueue = []
+    prefetchedAudio.clear()
+    // 停止是用户的明确动作：整条回复的「边输出边读」也就此结束。
+    streamingReadIds.value = new Set()
     stopPlayback(releaseScreenLock)
   }
 
@@ -686,6 +879,7 @@ export function useAutoSpeech() {
     text: string,
     speakerName: string | undefined,
     signal: AbortSignal,
+    skipSummary?: boolean,
   ): Promise<void> {
     const native = getNative()
     if (!native?.ttsSpeak) {
@@ -714,8 +908,10 @@ export function useAutoSpeech() {
       summarizeOnly: true,
     }
     const msgId = parseInt(id, 10)
-    if (!isNaN(msgId)) body.messageId = msgId
+    if (!isNaN(msgId) && !skipSummary) body.messageId = msgId
     if (speakerName) body.speakerName = speakerName
+    // 输出过程中朗读：跳过摘要，只让服务端做非 AI 清理（同上，不带 messageId）。
+    if (skipSummary) body.skipSummary = true
 
     const resp = await fetch('/api/tts/generate', {
       method: 'POST',
@@ -774,7 +970,13 @@ export function useAutoSpeech() {
   }
 
   // --- Internal: generate and play TTS for text ---
-  async function _speak(id: string, text: string, speakerName?: string) {
+  //
+  // skipSummary 用于「输出过程中朗读」：每段文字都是流式切出来的小段，不做 AI
+  // 摘要（服务端只用非 AI 清理）。两处随之改变：
+  //   - 不传 messageId —— 带着它服务端会用数据库里的整篇「最终结论」覆盖掉这段
+  //     文字（ttsApplyConclusion），边输出边读就变成了整篇重读，而且这轮还没落库；
+  //   - 阶段文案不再是「摘要中」，但状态机保持原样（summarizing 只是「还没出声」）。
+  async function _speak(id: string, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!text) {
       // Nothing to speak for this item — hand off to the next queued speaker
       // rather than silently dropping the rest of the run.
@@ -792,17 +994,36 @@ export function useAutoSpeech() {
 
     try {
       if (shouldUseSystemSpeech()) {
-        await speakWithSystemSpeech(id, text, speakerName, controller.signal)
+        await speakWithSystemSpeech(id, text, speakerName, controller.signal, skipSummary)
         return
       }
 
       // Step 1: POST to create TTS job (or get cached result)
+      //
+      // 预热过就用预热的结果：队里下一段在上一段还在念时就已经送去合成了，
+      // 这里直接播现成的音频文件，不再重新请求一次（也就不会再等一次合成）。
+      const key = prefetchKey(id, text)
+      const prefetched = prefetchedAudio.get(key)
+      if (prefetched) {
+        prefetchedAudio.delete(key)
+        state.value = 'synthesizing'
+        const audioPath = await prefetched
+        if (audioPath) {
+          // 等预热的时候用户可能按了停止：那就不再出声。
+          if (controller.signal.aborted) return
+          playAudio(audioPath)
+          return
+        }
+        // 预热没成（失败/超时）：往下走正常路径，用户不会因为预热失败听不到。
+      }
+
       const body: Record<string, unknown> = { text, language: i18n.global.locale.value }
       const msgId = parseInt(id, 10)
-      if (!isNaN(msgId)) body.messageId = msgId
+      if (!isNaN(msgId) && !skipSummary) body.messageId = msgId
       // Group chat: the backend prepends "<name>说：" to the SPOKEN audio only
       // (never to the summary) so concurrent speakers are distinguishable.
       if (speakerName) body.speakerName = speakerName
+      if (skipSummary) body.skipSummary = true
       const resp = await fetch('/api/tts/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -867,21 +1088,39 @@ export function useAutoSpeech() {
    * Auto-speech entry point: enqueue the item so it plays AFTER any speaker
    * already being read (a group run triggers this once per member). No-op when
    * auto-speech is disabled.
+   *
+   * skipSummary: 「输出过程中朗读」用 —— 读的是流式切出来的小段原文，不摘要。
    */
-  function speakMessage(id: string | number, text: string, speakerName?: string) {
+  function speakMessage(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
     if (!enabled.value) return
-    enqueueOrPlay(id, text, speakerName)
+    enqueueOrPlay(id, text, speakerName, skipSummary)
+  }
+
+  /**
+   * 把一段文字排进朗读队列，不看自动朗读开关。
+   *
+   * 「输出过程中朗读」有两个入口：自动朗读开着时自动开始；关着时用户也可以
+   * 在输出途中点朗读按钮手动开始。后者不能再被 enabled 挡掉，所以走这个入口。
+   * 语义与自动朗读一致（排队、不抢占），因为都是同一轮回复里的小段。
+   */
+  function speakQueued(id: string | number, text: string, speakerName?: string, skipSummary?: boolean) {
+    if (!text) return
+    enqueueOrPlay(id, text, speakerName, skipSummary)
   }
 
   /** Manual playback (read-aloud button): a deliberate user action, so it
    *  preempts whatever is playing and clears any pending auto queue. */
   function speakText(id: string | number, text: string) {
     autoQueue = []
+    prefetchedAudio.clear()
     void _speak(String(id), text)
   }
 
   function isActive(id: string | number): boolean {
-    return sameMessageId(activeId.value, id) && state.value !== 'idle'
+    if (sameMessageId(activeId.value, id) && state.value !== 'idle') return true
+    // 边输出边读的「在念」不止是正在出声：段落之间的空隙、模型思考/调工具那几秒
+    // 播放器是空的，但这条回复仍在被朗读 —— 高亮不能跟着播放器一起熄灭。
+    return isStreamingRead(id)
   }
 
   function getSummary(id: string | number): string {
@@ -945,6 +1184,7 @@ export function useAutoSpeech() {
     toggle,
     setEnabled,
     speakMessage,
+    speakQueued,
     speakText,
     isBusy,
     stopAudio,
@@ -953,6 +1193,12 @@ export function useAutoSpeech() {
     getPhaseLabel,
     isGeneratingText,
     isPlayingAudio,
+    markStreamingRead,
+    isStreamingRead,
+    clearStreamingRead,
+    muteStreamSpeech,
+    isStreamSpeechMuted,
+    clearStreamSpeechMute,
     onOutputStart,
     onOutputEndNoSpeech,
   }

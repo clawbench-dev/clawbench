@@ -9,7 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/summarize"
 )
 
@@ -218,12 +221,12 @@ func ReviseLiveNotesTranscript(
 	if strings.TrimSpace(transcript) == "" {
 		return "", ErrLiveNotesEmpty
 	}
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskMeetingMinutes))
 	if summarizer == nil {
 		return "", ErrSummaryModelNotConfigured
 	}
 
-	background := strings.Join(projectContext(in.ProjectPath), "\n\n")
+	background := strings.Join(projectdoc.Read(in.ProjectPath), "\n\n")
 	glossary := LiveNoteGlossaryPromptSection(in.Title, in.Files, in.Segments, in.ProjectPath)
 	// Resolved once: every chunk gets the same initiator, and a chunk that
 	// happens to contain no 「我」 line still needs to recognize the name.
@@ -322,7 +325,7 @@ func liveNoteChunkEdits(chunk, chunks int, answer string, callErr error) ([]live
 		// wrote instead.
 		slog.Warn("live notes: unusable proofread answer, chunk left unproofread",
 			"chunk", chunk, "chunks", chunks, "err", err,
-			"answer", truncateRunes(answer, liveNotesReviseLogRunes))
+			"answer", textutil.TruncateRunes(answer, liveNotesReviseLogRunes, "...(truncated)"))
 		return nil, nil, err
 	}
 	return pairs, splits, nil
@@ -428,7 +431,7 @@ func parseLiveNoteAnswer(raw string) ([]liveNotePair, []liveNoteSplit, error) {
 // empty answer — so there is no "nothing to quote" branch to write.
 func liveNoteFormatError(rejected []liveNoteReject) error {
 	detail := fmt.Sprintf("%d unusable line(s); first: %q — %s",
-		len(rejected), truncateRunes(rejected[0].Line, 60), rejected[0].Reason)
+		len(rejected), textutil.TruncateRunes(rejected[0].Line, 60, "...(truncated)"), rejected[0].Reason)
 	if hint := liveNoteRejectHint(rejected); hint != "" {
 		detail += "; " + hint
 	}

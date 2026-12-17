@@ -145,7 +145,7 @@
         <span v-else-if="!isGit" class="drilldown-count count-badge">{{ t('git.commitList.notInitialized') }}</span>
         <span v-else-if="!untracked" class="drilldown-count count-badge">{{ t('git.commitList.loading') }}</span>
 
-        <ActionBar class="git-actions" mode="menu" align="end" size="header">
+        <ActionBar class="git-actions" mode="menu" align="end" size="header" v-tip>
           <button
             v-if="commits.length > 0"
             class="drilldown-refresh-btn"
@@ -390,6 +390,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import { useListNav } from '@/composables/useListNav'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useListKeys } from '@/composables/useListKeys'
 import { refLabelText } from '@/utils/gitGraph'
 import { formatRelativeTime, formatDateTime } from '@/utils/format'
@@ -681,7 +682,6 @@ const commitSearch = ref('')
 const listRef = ref(null)
 const contentRef = ref(null)
 const bodyRef = ref(null)
-const observer = ref(null)
 const graphCollapsed = ref(false)
 
 /**
@@ -813,19 +813,12 @@ function isMergeCommit(c) {
 const listNav = useListNav({
   getCount: () => filteredCommits.value.length,
   onConfirm: (idx) => emit('select', filteredCommits.value[idx]),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.commit-list-content .drilldown-item',
 })
 // Document-level keys so navigation works regardless of where focus is inside the list.
 // The component is only mounted while the commit list is the active view.
 useListKeys({ isOpen: () => true, nav: listNav })
 
-function scrollActiveIntoView(index) {
-  const items = document.querySelectorAll('.commit-list-content .drilldown-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 /**
  * Shortest commit-id prefix that is treated as an id search.
@@ -903,25 +896,14 @@ watch(commitSearch, (q) => {
   searchTimer = setTimeout(() => emit('search', q), 300)
 })
 
-function observeList() {
-  if (!listRef.value) return
-  // Disconnect any previous observer
-  if (observer.value) observer.value.disconnect()
-  // Create observer with the actual scroll container as root
-  // so that scrolling inside .drilldown-body triggers intersection.
-  observer.value = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting && props.hasMore && !props.loadingMore) {
-      emit('load-more')
-    }
-  }, { threshold: 0.1, rootMargin: '100px', root: bodyRef.value || undefined })
-  observer.value.observe(listRef.value)
-}
-
-function unobserveList() {
-  if (observer.value) {
-    observer.value.disconnect()
-  }
-}
+const { arm: observeList, disarm: unobserveList } = useInfiniteScroll({
+  target: () => listRef.value,
+  root: () => bodyRef.value || undefined,
+  threshold: 0.1,
+  rootMargin: '100px',
+  canLoad: () => props.hasMore && !props.loadingMore,
+  onLoad: () => emit('load-more'),
+})
 
 onMounted(() => {
   nextTick(() => observeList())

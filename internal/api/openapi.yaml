@@ -80,12 +80,223 @@ tags:
     description: 按需下载的 draw.io 编辑器
   - name: Markets
     description: 市场（MCP / 技能 / 应用的源管理、浏览、详情与安装）
+  - name: Secrets
+    description: 凭证管理（值只写不读）
 
 security:
   - cookieAuth: []
   - aiToken: []
 
 paths:
+  # ── Secrets ───────────────────────────────────────────────────────────────
+  /api/secrets:
+    get:
+      tags: [Secrets]
+      summary: 列出凭证（只返回名称、用途与修改时间）
+      operationId: secretsList
+      responses:
+        "200":
+          description: 凭证元数据列表
+    post:
+      tags: [Secrets]
+      summary: 新建凭证
+      operationId: secretsCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, value]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "201":
+          description: 新建后的元数据（不含值）
+        "400":
+          description: 名称或值不合法
+        "409":
+          description: 名称已存在
+
+  /api/secrets/request/respond:
+    post:
+      tags: [Secrets]
+      summary: 回答「填写凭证」卡片
+      description: 浏览器登录态调用。save=true 时值直接写入凭证库，等待中的工具只收到保存成功，拿不到值；save=false 表示用户拒绝。
+      operationId: secretsRequestRespond
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, save]
+              properties:
+                id:
+                  type: string
+                save:
+                  type: boolean
+                value:
+                  type: string
+      responses:
+        "200":
+          description: 已处理
+        "400":
+          description: 值不合法
+        "404":
+          description: 请求不存在或已过期
+        "409":
+          description: 凭证名已存在
+
+  /api/secrets/tools/request:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_request 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；阻塞等待用户在界面填写凭证，只返回是否保存成功。
+      operationId: secretsToolRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description, reason]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/list:
+    get:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_list 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；只返回名称与用途。
+      operationId: secretsToolList
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/http:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_http 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；在主进程内替换 $NAME 并发送请求，响应已脱敏。
+      operationId: secretsToolHTTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                method:
+                  type: string
+                url:
+                  type: string
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                body:
+                  type: string
+                timeout:
+                  type: integer
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/tools/run:
+    post:
+      tags: [Secrets]
+      summary: 内置 MCP 服务的 secret_run 工具后端
+      description: 只接受带有效 MCP 网关令牌的请求；在项目目录下带凭证环境变量执行命令，输出已脱敏。
+      operationId: secretsToolRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command, description]
+              properties:
+                command:
+                  type: string
+                description:
+                  type: string
+                timeout:
+                  type: integer
+      responses:
+        "200":
+          description: 工具文本结果
+        "403":
+          description: 不是合法的 MCP 请求
+
+  /api/secrets/{name}:
+    put:
+      tags: [Secrets]
+      summary: 修改凭证的名称、用途，或重新设置值
+      description: 路径里的 name 是当前名称；请求体里的 name 是新名称（留空表示不改名）。value 留空表示保留原值。
+      operationId: secretsUpdate
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                value:
+                  type: string
+      responses:
+        "200":
+          description: 修改后的元数据（不含值）
+        "400":
+          description: 名称或值不合法
+        "404":
+          description: 凭证不存在
+        "409":
+          description: 新名称已存在
+    delete:
+      tags: [Secrets]
+      summary: 删除凭证
+      operationId: secretsDelete
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除结果
+
   # ── Markets ───────────────────────────────────────────────────────────────
   /api/markets:
     get:
@@ -1563,6 +1774,9 @@ paths:
         返回全部 MCP 工具（名称、中文标签、分组、描述、是否只读、是否危险、
         定义字节数、当前是否启用），以及启用数 / 总数。
 
+        **默认全部启用**：磁盘上只记「被用户关掉的工具」（禁用名单），
+        没被关掉的、以及以后新增的工具都算启用。
+
         工具级开关只控制「是否暴露给模型」：未启用的工具不会出现在 MCP 的
         tools/list 里，也就不占上下文。**勾选不改变危险动作的执行前确认**——
         delete_task 等勾上后照样会弹窗。配置变化需要新会话（MCP 子进程重连）
@@ -1580,8 +1794,8 @@ paths:
       summary: 保存 MCP 工具的启用集合
       description: |
         body 里 `enabled` 是启用工具的完整名单（不是增量）。未知工具名会被忽略；
-        `enabled: []` 表示一个都不启用（不是「全部启用」）。保存后返回与 GET
-        相同结构的当前状态。
+        `enabled: []` 表示一个都不启用（不是「全部启用」）。服务端按这份名单换算成
+        禁用名单落盘。保存后返回与 GET 相同结构的当前状态。
       operationId: mcpToolsUpdate
       requestBody:
         required: true
@@ -2395,12 +2609,24 @@ paths:
         `meeting` 段是会议 AI 纪要的全局默认值：`auto_minutes`（默认 `true`）、
         `proofread`（默认 `true`）、`language`（`""` / `zh` / `en`）、`file_excerpts`
         （默认 `true`）、`minutes_max_tokens`（默认 `3000`，范围 `1000`–`8000`）。
-        它**不含模型字段**：纪要复用 `ai_summary`，与其共享一次改动。
+        它**不含模型字段**：纪要复用「辅助模型」（`helper_model`）。三个会议场景
+        （`meeting_proofread` / `meeting_minutes` / `meeting_title`）各自可以在
+        `helper_model.tasks` 里单独配模型。
 
-        `ai_summary.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
+        `helper_model.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
         显式选模型时，取该 provider 的默认模型（保证在其模型清单内），而不是空串；
-        只有旧写法（只配 `ai_summary.api.base_url`、不绑 provider）才回退到内置默认值。
-        设置页的摘要模型行按它显示。
+
+        `helper_model.tasks` 是**每个场景各自的模型**，键是场景名，值是一组
+        `provider_id` / `model`。只有「自己配过」的场景会出现在这里：没配的场景
+        跟随 `helper_model.provider_id` / `.model`（通用辅助模型）。场景共 8 个：
+        `tts_summary`、`next_step`、`auto_rename`、`app_ask`、`meeting_minutes`、
+        `stt_enhance`、`translate`、`self_improve`。
+        - `auto_rename`：会话标题（自动改名 + 手动生成）和会议标题共用一份。
+        - `app_ask`：顺便问问（应用页面上问 AI 的那个功能）。
+        - `meeting_minutes`：写纪要，以及写纪要前给逐字稿除错。
+        - `translate`：一个场景管全部翻译 —— 文本（议题 / 合并请求 / 表格 / 网页
+          预览）、邮件正文、PDF 译文都用它，不分开配。
+        - `self_improve`：自我提升模型 —— 夜间整理已归档会话用的模型。
 
         `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
@@ -2456,11 +2682,10 @@ paths:
         `allow_meetings` / `allow_download`、`share.link_ttl_days`（0–3650，0 = 永久）、
         `share.show_project_name`；`git_history.page_size`（1–200）。全部热更新。
 
-        `port_forward.enabled` 仍是白名单键但**值被忽略**，存储值恒为 `true`。
 
         `port_forward.transport` 是真正的服务端开关：`ssh` / `h2` 落库并立即启停 SSH
         监听器（不需要重启），已废弃的 `both` 仍返回 200 但存储为 `h2`。其他值返回 400
-        （`port_forward.transport must be one of: ssh,h2,both`），非字符串返回 400
+        （`port_forward.transport must be one of: ssh,h2`），非字符串返回 400
         （`port_forward.transport must be a string`）。
 
         `user.nickname` 非法值返回 400，与智能体同名返回 **409**
@@ -2562,6 +2787,11 @@ paths:
 
         已知类别：`summarize_voice`、`rag`、`dingtalk`、`feishu`、
         `port_forward`、`tts`、`stt`、`mcp`。
+
+        `summarize_voice` 可选带 `values["helper_model.scene"]`（场景 id，如
+        `translate`）：带了就探测这个场景实际会用的模型（`helper_model.tasks.<scene>`
+        自己的绑定，草稿值优先于已存值，没有就回落通用辅助模型）；不带则探测通用
+        辅助模型。
 
         `mcp` 类别的语义与其它不同：它测**单个**服务，服务名由
         `values["mcp.name"]` 指定，定义取自 `values["mcp.servers"]`
@@ -3448,6 +3678,22 @@ paths:
         "502":
           description: 摘要模型调用失败
 
+  /api/ai/translate/langs:
+    get:
+      tags: [Chat]
+      summary: 翻译支持的目标语言
+      description: |
+        返回翻译接口接受的全部目标语言（代码 + 英文语言名）。清单只有
+        `internal/texttrans` 一个来源，前端不再自己维护一份；划词工具条用它回答
+        「原文已经是界面语言时，要翻成哪些语言」。
+        注意：这里的 `label` 是英文名（模型提示词要用），前端展示时改用各语言
+        自己的名称（`web/src/utils/textLanguage.ts` 的 `NATIVE_LANG_LABELS`）——
+        语言标签是译文的一部分，不能在中文界面里显示 "Simplified Chinese"。
+      operationId: translateLangs
+      responses:
+        "200":
+          description: 语言清单（langs：{code, label} 数组）
+
   /api/ai/translate/fragments:
     post:
       tags: [Chat]
@@ -4221,6 +4467,12 @@ paths:
                               type: string
                             name:
                               type: string
+                            level:
+                              type: string
+                              description: |
+                                共享档位键（`off` / `on` / `auto` / `adaptive` / `minimal` /
+                                `low` / `medium` / `high` / `xhigh` / `max`），措辞在客户端语言
+                                文件里；认不出档位时省略，界面显示 `name` 原文。
         "409":
           description: |
             请求带 `projectPath` 但此刻不能移动，响应 `msgKey` 区分两种情况：
@@ -4250,7 +4502,8 @@ paths:
       tags: [Sessions]
       summary: 生成会话标题
       description: |
-        把该会话的全部用户消息交给「AI 摘要模型」（`ai_summary.*`）总结成一个候选标题并返回，
+        把该会话的全部用户消息交给「辅助模型」（`helper_model.*`，场景 `session_title`）
+        总结成一个候选标题并返回，
         供重命名对话框回填。**不会写库** —— 用户确认后仍由 `PATCH /api/ai/session/update` 保存，
         因此自动生成的标题与手动输入一样是用户的显式选择。
         未配置摘要模型、会话没有用户消息、或模型调用失败时返回错误，不做降级。
@@ -4328,7 +4581,8 @@ paths:
       tags: [Sessions]
       summary: 归档会话
       description: |
-        归档后会话从列表中消失。归档成功（含「空会话直接硬删」分支）会向所有
+        归档后会话从列表中消失，但消息保留、可被会话搜索找回，且**永久保留**
+        （不会被自动清理）。归档成功（含「空会话直接硬删」分支）会向所有
         已连接的客户端广播 `session_removed` 事件，让其他设备收起仍打开着的该
         会话并刷新列表。
 
@@ -4355,21 +4609,27 @@ paths:
   /api/ai/session/destroy:
     delete:
       tags: [Sessions]
-      summary: 销毁会话（不可逆）
+      summary: 删除会话（软删除）
       description: |
-        物理删除会话及其全部数据（chat_history、tool_calls、raw_responses、
-        会话记录），正在运行的会话会先被取消。执行历史（task_executions）**不删除**，
-        只把其 `session_id` 置空：这些行属于任务，删掉会让任务页凭空少一截记录。
+        删除是**软删除**：会话立刻从列表和搜索结果中消失、不能恢复，但数据库
+        行与消息会保留到 `session.deleted_retention_days`（默认 7 天）到期后，
+        由后台清理任务物理删除。删除请求本身会立即取消正在运行的会话、关闭
+        ACP 连接（按 `session.delete_acp_on_destroy` 决定是否让智能体删除自己的
+        会话）、清理该会话的 RAG 索引、撤销分享链接、解绑定时任务、清掉标签关联
+        并取消待投递的定时消息。
+
+        执行历史（task_executions）**不删除**，只把其 `session_id` 置空：这些行
+        属于任务，删掉会让任务页凭空少一截记录。
 
         与其它会话接口一致，**要求已选定项目**（`clawbench_project` cookie
         非空），否则返回 `403` 且不删除任何数据。
 
         返回值里的 `sessionCount` 是**调用方当前项目**的会话数。
 
-        销毁成功会向所有已连接的客户端广播 `session_removed` 事件，`project_path`
-        取被销毁会话自身所属项目（删除前读取），而不是调用方的 cookie。
+        删除成功会向所有已连接的客户端广播 `session_removed` 事件，`project_path`
+        取被删除会话自身所属项目（删除前读取），而不是调用方的 cookie。
 
-        与归档一致：被销毁的是项目里最后一个会话时，服务端创建接替它的新会话，
+        与归档一致：被删除的是项目里最后一个会话时，服务端创建接替它的新会话，
         通过 `replacementSessionId` 返回，客户端直接切过去。
         若该会话是定时任务的执行目标（「会话内执行」模式），首次请求会被拒绝并返回
         409（`code=SessionUsedByTasks`，`taskNames` 为受影响的 task 名列表）——
@@ -5902,6 +6162,113 @@ paths:
                       properties:
                         rel: { type: string }
 
+  /api/fs/pdf-page-text:
+    post:
+      tags: [Files]
+      summary: 识别 PDF 图片页的文字
+      description: |
+        整页是图片（扫描件）的 PDF 页面抽不出文字。前端把该页渲染成图片上传，
+        后端交给能看图的模型转写，返回这一页的原文文字，再走普通翻译接口。
+
+        需要配置一个能看图的模型（优先用「翻译」场景配置的模型，否则找本机
+        配置里能力位支持看图的模型）。找不到时返回 400，不会静默失败。
+      operationId: pdfPageImageText
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                page:
+                  type: string
+                  description: 页码（仅供调用方自己对应，服务端不依赖）
+                image:
+                  type: string
+                  format: binary
+                  description: 该页的渲染图片（png/jpeg/webp/gif）
+      responses:
+        "200":
+          description: 识别出的文字
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                    description: 这一页的原文文字；空白页可能是空字符串
+        "400":
+          description: 没有图片、图片过大或格式不支持、没有配置能看图的模型
+        "403":
+          description: 功能已关闭
+        "502":
+          description: 看图模型调用失败
+
+  /api/fs/pdf-text:
+    post:
+      tags: [Files]
+      summary: 按页抽取 PDF 段落
+      description: |
+        把一份 PDF 按页拆成段落，每段带它在页面上的坐标框（PDF 点，y 朝上）。
+        给「PDF 译文」栏用：译文按段显示，点某段可以跳回原文页并框出对应段落。
+
+        一页抽不出文字（整页是图片）时该页 `kind: "image"`，`blocks` 为空——
+        调用方此时把渲染页交给能看图的模型，而不是翻译空白。
+      operationId: pdfPageText
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: 项目相对路径，或允许范围内的绝对路径；扩展名必须是 .pdf。
+                targetLang:
+                  type: string
+                  description: 可选的目标语言；传了就把已缓存的段落译文一并返回。
+      responses:
+        "200":
+          description: 按页的段落（pages），以及可选的已缓存译文（translations，按块 id）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        page: { type: integer }
+                        kind:
+                          type: string
+                          enum: [text, image]
+                          description: text = 有可抽的段落；image = 整页是图片
+                        blocks:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              text: { type: string }
+                              x: { type: number }
+                              x2: { type: number }
+                              y: { type: number }
+                              y2: { type: number }
+                  translations:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    description: block id → 已缓存的译文；没翻过的块不出现。
+        "400":
+          description: 路径无效、不是 PDF、文件过大、PDF 加密或抽不出文字
+        "403":
+          description: 功能已关闭，或路径不在允许的根目录内
+
   /api/fs/thumb:
     get:
       tags: [Files]
@@ -6240,6 +6607,145 @@ paths:
                 type: string
                 format: binary
 
+  /api/file/archive/list:
+    get:
+      tags: [Files]
+      summary: 列出压缩包内文件
+      operationId: fileArchiveList
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 压缩包路径（项目相对路径或绝对路径）
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 压缩包条目列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  format:
+                    type: string
+                  truncated:
+                    type: boolean
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        name:
+                          type: string
+                        size:
+                          type: integer
+        "400":
+          description: 路径或压缩包错误
+
+  /api/file/archive/entry:
+    get:
+      tags: [Files]
+      summary: 读取压缩包内单个文件
+      operationId: fileArchiveEntry
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 压缩包路径（项目相对路径或绝对路径）
+          schema:
+            type: string
+        - name: index
+          in: query
+          required: true
+          description: 条目在压缩包内的索引
+          schema:
+            type: integer
+        - name: raw
+          in: query
+          description: 为 1 时返回原始字节，否则返回 JSON 文本预览
+          schema:
+            type: string
+        - name: download
+          in: query
+          description: 为 1 时强制以附件下载
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 条目文本预览（JSON）或原始字节
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  index:
+                    type: integer
+                  size:
+                    type: integer
+                  content:
+                    type: string
+                  isBinary:
+                    type: boolean
+                  truncated:
+                    type: boolean
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: 路径或压缩包错误
+        "404":
+          description: 压缩包内找不到该文件
+
+  /api/file/archive/extract:
+    post:
+      tags: [Files]
+      summary: 解压压缩包到同级目录
+      description: 解压到压缩包旁边的同名新目录；同名目录已存在时自动追加序号，不覆盖已有文件。
+      operationId: fileArchiveExtract
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: 压缩包路径（项目相对路径或绝对路径）
+      responses:
+        "200":
+          description: 解压结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  dest:
+                    type: string
+                  name:
+                    type: string
+                  files:
+                    type: integer
+                  bytes:
+                    type: integer
+        "400":
+          description: 路径、格式、加密或解压限制错误
+
   /api/file/symbols:
     get:
       tags: [Files]
@@ -6411,6 +6917,21 @@ paths:
                     房间级「允许成员共享屏幕」开关的**初始状态**。与 `allowTalk` 同为创建页
                     默认勾选的权限，会中可随时再改（`set-screen-enabled` 控制帧）。
                     省略时按 `false`。
+                transport:
+                  type: string
+                  enum: [tcp, udp]
+                  default: tcp
+                  description: |
+                    传输模式偏好：`tcp` = TCP 优先（默认，先走内置中转的 TCP，连不上自动降级 UDP/直连）；
+                    `udp` = UDP 优先（先直连/UDP，连不上再走 TCP 中转）。
+                    创建时快照进房间，会中不可改。
+                priority:
+                  type: string
+                  enum: [latency, quality]
+                  default: latency
+                  description: |
+                    画质 / 延迟优先：`latency` = 延迟优先（网络差时保帧率、降清晰度）；
+                    `quality` = 画质优先（保清晰度、允许降帧率）。创建时快照进房间，会中不可改。
       responses:
         "200":
           description: 房间 token、分享路径，以及两个权限开关的当前状态
@@ -6431,6 +6952,26 @@ paths:
                   screenEnabled:
                     type: boolean
                     description: 回显房间的「允许成员共享屏幕」开关（理由同上）
+                  mode:
+                    type: string
+                    enum: [p2p, sfu]
+                    description: 房间拓扑；sfu 时响应带 `relay`（发布端的 LiveKit 凭据）
+                  relay:
+                    type: object
+                    description: sfu 模式下发布端的 LiveKit 连接信息（url/token/room）
+                  transport:
+                    type: string
+                    enum: [tcp, udp]
+                    description: 回显房间的传输模式偏好
+                  priority:
+                    type: string
+                    enum: [latency, quality]
+                    description: 回显房间的画质/延迟优先
+                  turn:
+                    type: object
+                    description: |
+                      发布端的 TCP 中转临时账号（host/port/username/credential）。
+                      内置中转未启用或启动失败时省略，客户端直接走 UDP。
         "503":
           description: 并发房间数已达上限
     get:
@@ -9034,8 +9575,11 @@ paths:
         已创建会话不受作用域变化影响。
 
         `mcp_servers` 是 MCP 启用策略
-        `{"mode":"all"|"none"|"selected","names":["a"]}`：只存策略（定义在
-        `mcp.servers`），省略 `mode` 即 `all`，下一轮生效。
+        `{"mode":"all"|"none"|"selected","names":["a"],"builtinDisabled":false}`：只存策略
+        （定义在 `mcp.servers`），省略 `mode` 即 `all`，下一轮生效。
+        `builtinDisabled` 是「用户把这个智能体的内置 clawbench 服务取消了」的标记：
+        内置服务默认给每个非应用智能体都挂上，只有它为 `true` 才不挂；应用自带的
+        智能体（`sourceApp` 非空）一律不挂。
 
         `tool_policy` 是工具授权
         `{"allow":["fs.read"|"fs.write"|"exec"],"maxRounds":N,"maxToolCalls":N,"maxSubagents":N,"bashTimeoutSec":N}`，
@@ -9670,6 +10214,13 @@ paths:
                     只做摘要、不合成音频。返回 summary 与 speakText（speakText
                     含发言人前缀），供使用设备自带语音引擎的客户端朗读；不会创建
                     合成任务，也不会读写音频缓存。
+                skipSummary:
+                  type: boolean
+                  description: >-
+                    直接朗读 text，不做 AI 摘要，只用非 AI 的保守清理（剥离
+                    Markdown / 代码块 / 表格 / 公式）。供「输出过程中朗读」模式
+                    使用：回复还在流式输出，客户端按句切段送来，等一次模型摘要
+                    就抵消了边输出边读的意义。与 summarizeOnly 相互独立。
       responses:
         "200":
           description: >-
@@ -13240,6 +13791,449 @@ paths:
       responses:
         "202": { description: 已开始，进度通过 GET 查询 }
         "503": { description: 分人模型尚未下载 }
+
+  # ── Self-improve ─────────────────────────────────────────────────────────
+  /api/self-improve/status:
+    get:
+      tags: [SelfImprove]
+      summary: 自我提升的汇总状态（角标与面板头部）
+      operationId: selfImproveStatus
+      parameters:
+        - name: project_id
+          in: query
+          description: 项目整数 id；缺省 0 表示只看全局
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: |
+            自我提升的汇总状态：开关与运行态、上次整理结果、下次运行时间，
+            以及进度用的两个计数（pending / improved，countsKnown 表示这两个数是否读到了）
+            和正在跑的这一轮的 progress（total / done / startedAt，只在 running 时有）。
+            另有 maxSessions（设置里每轮最多处理几个，手动执行的弹框拿它当默认值）
+            和 canStop（这个项目能不能停掉正在跑的那一轮——运行标志是全进程的，
+            停止要认项目）。
+  /api/self-improve/run:
+    post:
+      tags: [SelfImprove]
+      summary: 处理当前项目的待处理会话（后台执行，轮询 status）
+      description: |
+        读取已归档 / 已软删除的单聊会话，从最近往回逐个交给整理智能体，边读边写记忆与技能。
+        结果立即生效，不留待审队列。手动执行可用 limit 指定本次处理多少个会话（0 = 按设置里的
+        max_sessions_per_run）；跑的过程中可用 POST /api/self-improve/run/stop 停止，已处理的会话
+        保留进度，剩下的留到下一轮。
+      operationId: selfImproveRun
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: integer
+                projectPath:
+                  type: string
+                limit:
+                  type: integer
+                  description: 本次最多处理几个会话；0 = 按设置里的 max_sessions_per_run
+      responses:
+        "200":
+          description: 已开始
+        "400":
+          description: 无效的项目，或 limit 为负数
+        "409":
+          description: 已有整理在进行
+  /api/self-improve/run/stop:
+    post:
+      tags: [SelfImprove]
+      summary: 停止正在进行的整理
+      description: |
+        取消当前那一轮整理：已经处理完的会话保留进度，剩下的留到下一轮。没有整理在跑时也返回 200
+        （stopped=false）——点击落在一轮刚结束之后不算错误。
+      operationId: selfImproveRunStop
+      parameters:
+        - name: project_path
+          in: query
+          description: 项目路径；缺省时取 clawbench_project cookie。停止要认项目：不属于这个项目的那一轮返回 stopped=false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {stopped: 是否真的停掉了一轮}"
+  /api/self-improve/sessions/{id}/summary:
+    post:
+      tags: [SelfImprove]
+      summary: 总结一个会话（同步返回，供聊天界面的「总结经验」按钮使用）
+      description: |
+        只读这一个会话（会话自己所属的项目，不看请求里的项目），产出记忆与技能建议，
+        一律先待审，不写技能文件也不写记忆。与 /run 的区别：/run 是遍历本项目已归档
+        会话的批量整理，本接口是单段对话的即时总结，且不记进度（不影响夜间整理）。
+        请求体里的 projectPath 只作兼容保留：归属项目从会话行读出，服务端不采信它。
+        所有失败都带 msgKey（见 responses），前端据此取自己的文案。
+      operationId: selfImproveSessionSummary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectPath:
+                  type: string
+      responses:
+        "200":
+          description: 这一次挑出的建议条数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  suggestions:
+                    type: integer
+                  skills:
+                    type: integer
+                  memory:
+                    type: integer
+                  confirmed:
+                    type: integer
+        "404":
+          description: 会话不存在（会话 id 不是合法形态，或这一行已经没了）
+        "409":
+          description: |
+            自我提升未启用（msgKey=SelfImproveDisabled）、整理正在进行中
+            （SelfImproveBusy）、这段没有可总结的内容（SelfImproveNothingToSummarize），
+            或这次分析失败（SelfImproveSummaryFailed，正文带原因）。
+        "412":
+          description: 没有可用的模型（msgKey=SelfImproveNoModel）
+        "503":
+          description: 会话存储未就绪（msgKey=SelfImproveNoSessionSource）
+  /api/self-improve/skills:
+    get:
+      tags: [SelfImprove]
+      summary: 托管技能列表（技能页归属标记）
+      description: 每个技能带 name / scope / path / description。
+      operationId: selfImproveSkills
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 托管技能
+  /api/self-improve/skills/{name}:
+    patch:
+      tags: [SelfImprove]
+      summary: 手动改一个托管技能的简介或名字
+      description: 路径里的 name 是当前目录名。name 传了才会重命名；description 传了才会改简介。两者都只改 frontmatter，正文逐字不动。
+      operationId: selfImproveUpdateSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: 新目录名（可选，留空＝不改名）
+                description:
+                  type: string
+                  description: 新简介（可选，留空＝不改简介）
+      responses:
+        "200":
+          description: 修改后的技能条目
+        "404":
+          description: 这个技能不存在
+        "409":
+          description: 已经有同名技能，或名字/简介非法
+    delete:
+      tags: [SelfImprove]
+      summary: 删除一个托管技能（不是真删，留着可恢复）
+      description: 删掉的技能立刻离开列表和注入，但还在磁盘上——进「已删除」区，带「谁删的」标签，到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。前端会先二次确认。
+      operationId: selfImproveDeleteSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已删除
+        "404":
+          description: 这个技能不存在
+  /api/self-improve/memory:
+    get:
+      tags: [SelfImprove]
+      summary: 已确认的记忆（全局 + 当前项目，含归档可恢复的）
+      operationId: selfImproveMemory
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          description: 项目路径；缺省时取 clawbench_project cookie
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "两份列表，形如 {global: [...], project: [...]}"
+  /api/self-improve/memory/{id}:
+    patch:
+      tags: [SelfImprove]
+      summary: 手动改一条记忆的内容或主题
+      operationId: selfImproveUpdateMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                  description: 一句陈述；为空会被拒绝
+                subject:
+                  type: string
+                  description: 可选；缺省保留原主题
+      responses:
+        "200":
+          description: 修改后的记忆条目
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 内容或主题为空
+    delete:
+      tags: [SelfImprove]
+      summary: 删除一条记忆（移出注入，可恢复）
+      description: 删掉的记忆立刻离开注入和生效列表，但还在数据里——进「已删除」区，带「谁删的」标签（deleted_by=user），到期（self_improve.delete_retention_days，默认 7 天）才真正清掉，期间可以恢复。
+      operationId: selfImproveDeleteMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已删除
+        "404":
+          description: 这条记忆不存在
+  /api/self-improve/memory/{id}/restore:
+    post:
+      tags: [SelfImprove]
+      summary: 恢复一条已删除的记忆
+      description: 只在保留期内（默认 7 天）有效；到期清理之后这条就没了，恢复会返回 404。
+      operationId: selfImproveRestoreMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已恢复
+        "404":
+          description: 这条记忆不存在（或已过保留期被清掉）
+  /api/self-improve/memory/{id}/scope:
+    post:
+      tags: [SelfImprove]
+      summary: 把一条记忆升级为全局或降级为项目
+      description: |
+        是搬移不是复制：升级后项目文件里不再有这条，降级后全局文件里不再有这条，否则同一句话会被
+        注入两次、改一处另一处悄悄漂移。目标作用域里已有同主题记忆时返回 409（合并与否由用户决定）。
+      operationId: selfImproveMemoryScope
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope:
+                  type: string
+                  enum: [global, project]
+      responses:
+        "200":
+          description: 搬移后的记忆条目（scope / project_id 已更新）
+        "400":
+          description: scope 不是 global/project，或当前目录不是项目却要求降级
+        "404":
+          description: 这条记忆不存在，或不属于当前可见的作用域
+        "409":
+          description: 目标作用域里已有同主题的记忆
+  /api/self-improve/memory/{id}/purge:
+    post:
+      tags: [SelfImprove]
+      summary: 彻底删除回收站里的一条记忆
+      description: |
+        回收站卡片上那个删除按钮走的这个：不用等保留期，立刻把这一条扔掉，之后没法恢复
+        （和 DELETE /memory/{id} 不同——那只是归档，保留期内还能恢复）。只能删已经进回收站的条目，
+        生效中的会返回 409。前端会先二次确认。
+      operationId: selfImprovePurgeMemory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已彻底删除
+        "404":
+          description: 这条记忆不存在
+        "409":
+          description: 这条记忆还在生效列表里，得先删除它（归档）才能彻底删掉
+  /api/self-improve/memory/clear-deleted:
+    post:
+      tags: [SelfImprove]
+      summary: 清空「已删除」里的全部记忆
+      description: 不用等保留期，立刻把已删除的记忆全部扔掉（只删已删除的，生效中的不受影响）。面板上的「清空」按钮走的这个。
+      operationId: selfImproveClearDeletedMemory
+      parameters:
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {removed: 清掉的条数}"
+  /api/self-improve/deleted-skills:
+    get:
+      tags: [SelfImprove]
+      summary: 已删除但还在保留期内的技能
+      description: 技能页「已删除」区读这个——和记忆那边一样，带「谁删的」标签，到期才真删。
+      operationId: selfImproveDeletedSkills
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: integer
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {items: [{name, scope, projectId, deletedAt, deletedBy, reason, description}]}"
+  /api/self-improve/deleted-skills/{name}/restore:
+    post:
+      tags: [SelfImprove]
+      summary: 恢复一个已删除的技能
+      description: 只在保留期内（默认 7 天）有效；技能目录连同它的历史一起搬回来。
+      operationId: selfImproveRestoreSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已恢复
+        "404":
+          description: 这个已删除的技能不存在
+  /api/self-improve/deleted-skills/{name}/purge:
+    post:
+      tags: [SelfImprove]
+      summary: 彻底删除回收站里的一个技能
+      description: |
+        回收站卡片上那个删除按钮走的这个：不用等保留期，立刻把技能目录连同它的元数据一起扔掉，
+        之后没法恢复。前端会先二次确认。
+      operationId: selfImprovePurgeSkill
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已彻底删除
+        "404":
+          description: 这个已删除的技能不存在
+  /api/self-improve/deleted-skills/clear:
+    post:
+      tags: [SelfImprove]
+      summary: 清空「已删除」里的全部技能
+      description: 不用等保留期，立刻把已删除的技能全部扔掉（技能目录和它的历史一起）。面板上的「清空」按钮走的这个。
+      operationId: selfImproveClearDeletedSkills
+      parameters:
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "形如 {removed: 清掉的个数}"
 
 components:
   securitySchemes:

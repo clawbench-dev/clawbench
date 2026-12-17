@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
@@ -57,6 +59,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			title_source TEXT NOT NULL DEFAULT '',
 			compacted INTEGER NOT NULL DEFAULT 0,
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			last_read_at DATETIME,
@@ -1994,41 +1997,41 @@ func TestUpdateAndClearExternalSessionID(t *testing.T) {
 }
 
 // ============================================================================
-// store.GetExpiredArchivedSessions and store.PurgeArchivedData tests
+// store.GetExpiredDeletedSessions and store.PurgeDeletedData tests
 // ============================================================================
 
-func TestGetExpiredArchivedSessions_Empty(t *testing.T) {
+func TestGetExpiredDeletedSessions_Empty(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()
 
-	ids, err := store.GetExpiredArchivedSessions(time.Now())
+	ids, err := store.GetExpiredDeletedSessions(time.Now())
 	require.NoError(t, err)
 	assert.Empty(t, ids)
 }
 
-func TestGetExpiredArchivedSessions_WithExpired(t *testing.T) {
+func TestGetExpiredDeletedSessions_WithExpired(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()
 
 	// Insert a archived session with an old timestamp
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, archived, updated_at) VALUES (?, 1, 'claude', 'Old', 'a1', 'default', '', 'chat', 1, '2020-01-01T00:00:00')",
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, archived, deleted_at, updated_at) VALUES (?, 1, 'claude', 'Old', 'a1', 'default', '', 'chat', 1, '2020-01-01T00:00:00', '2020-01-01T00:00:00')",
 		"expired-sess",
 	)
 	require.NoError(t, err)
 
-	ids, err := store.GetExpiredArchivedSessions(time.Now())
+	ids, err := store.GetExpiredDeletedSessions(time.Now())
 	require.NoError(t, err)
 	assert.Contains(t, ids, "expired-sess")
 }
 
-func TestPurgeArchivedData(t *testing.T) {
+func TestPurgeDeletedData(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()
 
 	// Insert a archived session with old timestamp
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, archived, updated_at) VALUES (?, 1, 'claude', 'Old', 'a1', 'default', '', 'chat', 1, '2020-01-01T00:00:00')",
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, agent_source, model, session_type, archived, deleted_at, updated_at) VALUES (?, 1, 'claude', 'Old', 'a1', 'default', '', 'chat', 1, '2020-01-01T00:00:00', '2020-01-01T00:00:00')",
 		"purge-sess",
 	)
 	require.NoError(t, err)
@@ -2039,7 +2042,7 @@ func TestPurgeArchivedData(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	sessionsPurged, _, err := store.PurgeArchivedData([]string{"purge-sess"})
+	sessionsPurged, _, err := store.PurgeDeletedData([]string{"purge-sess"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 
@@ -2387,23 +2390,23 @@ func TestBuildForkContext_ToolUseBlockOutputTruncated(t *testing.T) {
 
 func TestTruncateRunes(t *testing.T) {
 	t.Run("short string unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 10))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 10, "...(truncated)"))
 	})
 	t.Run("exact length unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 5))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 5, "...(truncated)"))
 	})
 	t.Run("truncated with suffix", func(t *testing.T) {
-		assert.Equal(t, "hel...(truncated)", truncateRunes("hello world", 3))
+		assert.Equal(t, "hel...(truncated)", textutil.TruncateRunes("hello world", 3, "...(truncated)"))
 	})
 	t.Run("unicode aware", func(t *testing.T) {
 		s := "你好世界测试"
-		assert.Equal(t, "你好...(truncated)", truncateRunes(s, 2))
+		assert.Equal(t, "你好...(truncated)", textutil.TruncateRunes(s, 2, "...(truncated)"))
 	})
 	t.Run("zero maxRunes returns unchanged", func(t *testing.T) {
-		assert.Equal(t, "hello", truncateRunes("hello", 0))
+		assert.Equal(t, "hello", textutil.TruncateRunes("hello", 0, "...(truncated)"))
 	})
 	t.Run("empty string returns empty", func(t *testing.T) {
-		assert.Equal(t, "", truncateRunes("", 5))
+		assert.Equal(t, "", textutil.TruncateRunes("", 5, "...(truncated)"))
 	})
 }
 

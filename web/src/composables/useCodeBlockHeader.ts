@@ -749,7 +749,3 @@ function syncTableMenuRepositionListener(): void {
         _menuRepositionBound = false
     }
 }
-
-export function useCodeBlockHeader() {
-    return { annotateCodeBlockHeaders, handleCodeBlockClick, annotateTableBlockHeaders, handleTableBlockClick, closeAllTableBlockMenus }
-}

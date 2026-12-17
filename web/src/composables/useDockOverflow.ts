@@ -12,7 +12,6 @@ import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
  */
 export const DOCK_BTN_SIZE = 34
 export const DOCK_GAP = 12
-export const DOCK_STEP = DOCK_BTN_SIZE + DOCK_GAP // 46
 
 /**
  * Convert DESIGN px to CSS px at the current scale.

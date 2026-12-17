@@ -366,6 +366,22 @@ describe('CodeMirrorViewer (real CodeMirror)', () => {
     wrapper.unmount()
   })
 
+  it('tags its quote bar as owned by the code viewer and only auto-closes that source', async () => {
+    const wrapper = mountViewer({ content: 'aaa\nbbb\nccc', file: { path: '/p/main.go' } })
+    await sleep(80)
+    const view = wrapper.vm.getView()
+    view.dispatch({ selection: { anchor: 0, head: 7 } })
+    await sleep(700)
+    expect(quoteMocks.showBar).toHaveBeenCalledTimes(1)
+    expect(quoteMocks.showBar.mock.calls[0][1]).toMatchObject({ delay: 0, source: 'code' })
+
+    view.dispatch({ selection: { anchor: 0 } })
+    document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    await sleep(10)
+    expect(quoteMocks.hideBar).toHaveBeenCalledWith('code')
+    wrapper.unmount()
+  })
+
   it('does not show quote question on selection in editable mode', async () => {
     const wrapper = mountViewer({ content: 'aaa\nbbb', editable: true })
     await sleep(80)

@@ -178,13 +178,12 @@ describe('GitCommitList', () => {
       expect(() => wrapper.vm.unobserveList()).not.toThrow()
     })
 
-    it('unobserveList() disconnects an active observer', async () => {
+    it('disarms on unmount', async () => {
       const wrapper = mountList()
       await flushPromises()
       await nextTick()
-      setupObserver(wrapper)
-      expect(mockDisconnect).not.toHaveBeenCalled()
-      wrapper.vm.unobserveList()
+      expect(mockObserve).toHaveBeenCalled()
+      wrapper.unmount()
       expect(mockDisconnect).toHaveBeenCalled()
     })
   })

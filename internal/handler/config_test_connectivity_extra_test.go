@@ -522,8 +522,8 @@ func TestTestSummarizeVoice_UsesBoundProviderProtocol(t *testing.T) {
 	}})
 
 	res := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.provider_id": float64(7),
-		"ai_summary.model":       "claude-haiku",
+		"helper_model.provider_id": float64(7),
+		"helper_model.model":       "claude-haiku",
 	})
 	assert.True(t, res.Success, res.Message)
 	assert.Equal(t, "/v1/messages", gotPath, "the provider protocol must pick the request shape")
@@ -541,7 +541,7 @@ func TestTestSummarizeVoice_RejectsGeminiProvider(t *testing.T) {
 	}})
 
 	res := testSummarizeVoice(context.Background(), map[string]any{
-		"ai_summary.provider_id": float64(8),
+		"helper_model.provider_id": float64(8),
 	})
 	assert.False(t, res.Success)
 	assert.Contains(t, res.Message, "gemini")
@@ -556,14 +556,14 @@ func TestSummaryProviderID(t *testing.T) {
 	t.Cleanup(func() { model.ConfigInstance = prevCfg })
 
 	assert.Equal(t, int64(0), summaryProviderID(map[string]any{}))
-	assert.Equal(t, int64(3), summaryProviderID(map[string]any{"ai_summary.provider_id": float64(3)}))
-	assert.Equal(t, int64(4), summaryProviderID(map[string]any{"ai_summary.provider_id": int64(4)}))
-	assert.Equal(t, int64(5), summaryProviderID(map[string]any{"ai_summary.provider_id": 5}))
+	assert.Equal(t, int64(3), summaryProviderID(map[string]any{"helper_model.provider_id": float64(3)}))
+	assert.Equal(t, int64(4), summaryProviderID(map[string]any{"helper_model.provider_id": int64(4)}))
+	assert.Equal(t, int64(5), summaryProviderID(map[string]any{"helper_model.provider_id": 5}))
 
 	// A non-numeric draft value falls through to the saved config.
 	saved := int64(9)
-	model.ConfigInstance.AISummary.ProviderID = &saved
-	assert.Equal(t, int64(9), summaryProviderID(map[string]any{"ai_summary.provider_id": "not-a-number"}))
+	model.ConfigInstance.HelperModel.ProviderID = &saved
+	assert.Equal(t, int64(9), summaryProviderID(map[string]any{"helper_model.provider_id": "not-a-number"}))
 }
 
 // ── OpenAI / Anthropic probe: error envelopes ───────────────
@@ -607,7 +607,7 @@ func TestTestPortForward_ServerPortClosed(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
-	sshServerRef = ssh.NewServer(model.PortForwardConfig{Enabled: true, Port: port}, 20000, "pw", nil)
+	sshServerRef = ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "pw", nil)
 	service.ProxyService = nil
 	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
 
@@ -657,11 +657,16 @@ func TestServeConfigTest_DispatchesSummarizeAndPortForward(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 1, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+
 	cases := []struct {
 		category string
 		values   map[string]any
 	}{
-		{"summarize_voice", map[string]any{"ai_summary.api.base_url": srv.URL, "ai_summary.api.key": "k"}},
+		{"summarize_voice", map[string]any{"helper_model.provider_id": float64(1)}},
 		{"port_forward", map[string]any{}},
 	}
 	for _, tc := range cases {
@@ -781,4 +786,51 @@ func TestSTTConnectivity_AlibabaDefaultsToFreeModel(t *testing.T) {
 	assert.Equal(t, "qwen-audio-3.1-asr-flash", gotModel)
 	assert.Equal(t, "mp3", gotFormat, "the endpoint rejects the call when format is empty")
 	assert.True(t, strings.HasPrefix(gotData, "data:audio/mpeg;base64,"), gotData)
+}
+
+// A scene-only configuration (general helper model empty) must test as
+// configured when the probe is asked for that scene.
+func TestTestSummarizeVoice_SceneOnlyConfigIsProbed(t *testing.T) {
+	prevCfg := model.ConfigInstance.HelperModel
+	prevProviders := model.ListProviders()
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prevCfg; model.ReplaceProviders(prevProviders) })
+
+	var gotModel, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel = body.Model
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintln(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+
+	model.ReplaceProviders([]*model.Provider{{
+		ID: 4242, Name: "scene-gw", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: srv.URL, APIKey: "sk-scene", Models: []string{"scene-model"},
+	}})
+	pid := int64(4242)
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{
+			model.SummaryTaskTranslate: {ProviderID: &pid, Model: "scene-model"},
+		},
+	}
+
+	// General probe still says "not configured" — that matches the general row.
+	general := testSummarizeVoice(context.Background(), map[string]any{})
+	assert.False(t, general.Success)
+
+	// Asking for the scene probes its own provider/model.
+	scene := testSummarizeVoice(context.Background(), map[string]any{"helper_model.scene": "translate"})
+	assert.True(t, scene.Success, scene.Message)
+	assert.Equal(t, "scene-model", gotModel)
+	assert.Equal(t, "Bearer sk-scene", gotAuth)
+
+	// Unknown scene names fall back to the general probe rather than binding to
+	// a dictionary lookup that would panic on a missing map entry.
+	unknown := testSummarizeVoice(context.Background(), map[string]any{"helper_model.scene": "nonsense"})
+	assert.False(t, unknown.Success)
 }

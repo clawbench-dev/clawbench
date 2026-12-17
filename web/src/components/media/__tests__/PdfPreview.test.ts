@@ -227,7 +227,7 @@ describe('PdfPreview', () => {
   /** A pdf.js page fake whose text is `pageTexts[pageNum - 1]`. */
   function makePage(pageTexts: string[][]) {
     return (pageNum: number) => ({
-      getViewport: vi.fn(() => ({ width: 100, height: 100 })),
+      getViewport: vi.fn(() => ({ width: 100, height: 100, scale: 1 })),
       render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
       getTextContent: vi.fn(async () => ({
         items: (pageTexts[pageNum - 1] || []).map((str) => ({ str })),
@@ -291,6 +291,173 @@ describe('PdfPreview', () => {
     const after = wrapper.findAll('.pdf-text-layer')
     expect(after[0].find('mark').classes()).not.toContain('md-search-match-active')
     expect(after[1].find('mark').classes()).toContain('md-search-match-active')
+  })
+
+  it('refits the page width when the preview container is resized', async () => {
+    const originalRO = globalThis.ResizeObserver
+    let roCallback: (() => void) | null = null
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) { roCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+      const fakeDoc = {
+        numPages: 1,
+        getPage: vi.fn(async () => ({
+          getViewport: vi.fn(() => ({ width: 100, height: 100, scale: 1 })),
+          render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+          getTextContent: vi.fn(async () => ({ items: [] })),
+          streamTextContent: vi.fn(async () => ({ items: [] })),
+        })),
+        getOutline: vi.fn(async () => null),
+        destroy: vi.fn(),
+      }
+      ;(pdfjs.getDocument as any).mockReturnValue({ promise: Promise.resolve(fakeDoc) })
+      const wrapper = mountPdf()
+      const scroller = wrapper.find('.pdf-pages-scroll').element
+      let width = 200
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => width })
+      await flushPromises()
+      await (wrapper.vm as any).fitWidth()
+      await flushPromises()
+
+      const page = wrapper.find('[data-page="1"]').element as HTMLElement
+      expect(page.style.width).toBe('200px')
+
+      // Split-pane drag shrinks the preview column: the page must follow it.
+      width = 50
+      roCallback!()
+      await flushPromises()
+      expect(page.style.width).toBe('50px')
+
+      // Height-only resize keeps the zoom untouched.
+      roCallback!()
+      await flushPromises()
+      expect(page.style.width).toBe('50px')
+      wrapper.unmount()
+    } finally {
+      if (originalRO === undefined) delete (globalThis as any).ResizeObserver
+      else globalThis.ResizeObserver = originalRO
+    }
+  })
+
+
+  /**
+   * highlightBlock 以前用 hlEl.scrollIntoView：它会滚所有可滚动祖先，译文栏
+   * 打开后 .pdf-trans-panel / .pdf-trans-split 也在链上，点一条译文就把译文栏
+   * 本身滚走。现在只滚 PDF 自己的 .pdf-pages-scroll。
+   */
+  it('highlights a block without scrollIntoView (so the translation rail is not scrolled away)', async () => {
+    const wrapper = await mountWithPages([['Hello']])
+    const vm = wrapper.vm as any
+    const scroller = wrapper.find('.pdf-pages-scroll').element as HTMLElement
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 })
+    const scrollSpy = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>
+    scrollSpy.mockClear()
+
+    vm.highlightBlock({ page: 1, x: 10, x2: 50, y: 60, y2: 80 })
+    await flushPromises()
+    expect(scrollSpy).not.toHaveBeenCalled()
+    // The returned element is the highlight; the page wrapper is inside the
+    // same scroller, so only scrollTop arithmetic runs.
+    expect(wrapper.find('.pdf-hl').exists()).toBe(true)
+  })
+
+  it('scrollToPage moves only the PDF scroller, not ancestors', async () => {
+    const wrapper = await mountWithPages([['One'], ['Two']])
+    const vm = wrapper.vm as any
+    const scroller = wrapper.find('.pdf-pages-scroll').element as HTMLElement
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 })
+    const scrollSpy = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>
+    scrollSpy.mockClear()
+
+    vm.scrollToPage(2)
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
+
+  /**
+   * /Rotate 90/270 的页：后端块坐标是未旋转用户空间，pdf.js 的 viewport 是
+   * 旋转后的显示尺寸。用无旋转宽高做分母会把 x/y 互换，高亮框跑到别处。
+   */
+  it('maps a block on a /Rotate 90 page through the rotation', async () => {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    // 页面未旋转 200x100（宽x高）；/Rotate 90 后显示为 100x200。
+    const rotatedPage = {
+      getViewport: vi.fn(({ scale = 1, rotation = 90 }: { scale?: number; rotation?: number }) => {
+        const swapped = rotation === 90 || rotation === 270
+        return {
+          width: (swapped ? 100 : 200) * scale,
+          height: (swapped ? 200 : 100) * scale,
+          scale,
+          rotation,
+        }
+      }),
+      render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      streamTextContent: vi.fn(async () => ({ items: [] })),
+    }
+    const fakeDoc = {
+      numPages: 1,
+      getPage: vi.fn(async () => rotatedPage),
+      getOutline: vi.fn(async () => null),
+      destroy: vi.fn(),
+    }
+    ;(pdfjs.getDocument as any).mockReturnValue({ promise: Promise.resolve(fakeDoc) })
+    const wrapper = mountPdf()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    // 未旋转坐标：x∈[20,60]，y∈[10,40]（y 向上，页高 100）。
+    vm.highlightBlock({ page: 1, x: 20, x2: 60, y: 10, y2: 40 })
+    const hl = wrapper.find('.pdf-hl').element as HTMLElement
+    // 旋转后显示 100x200：left = (H - y2)/W = 60/100 = 60%; width = (y2-y)/W = 30%;
+    // top = (W - x2)/H = 140/200 = 70%; height = (x2-x)/H = 40/200 = 20%.
+    expect(parseFloat(hl.style.left)).toBeCloseTo(60, 3)
+    expect(parseFloat(hl.style.width)).toBeCloseTo(30, 3)
+    expect(parseFloat(hl.style.top)).toBeCloseTo(70, 3)
+    expect(parseFloat(hl.style.height)).toBeCloseTo(20, 3)
+  })
+
+  it('maps /Rotate 180 and 270 pages and leaves 0 as the plain formula', async () => {
+    const wrapper = await mountWithPages([['Hello']])
+    const vm = wrapper.vm as any
+    const vp = { width: 200, height: 100 }
+    const block = { x: 20, x2: 60, y: 10, y2: 40 }
+    // rotation 0: left=10%, top=(100-40)/100=60%, width=20%, height=30%
+    expect(vm.blockBoxPercent(block, vp, 0)).toEqual({ left: 10, top: 60, width: 20, height: 30 })
+    // rotation 180: left=(200-60)/200=70%, top=(100-40)/100=60%, same size
+    expect(vm.blockBoxPercent(block, vp, 180)).toEqual({ left: 70, top: 60, width: 20, height: 30 })
+    // rotation 270 (page swapped to 100x200): left = y / W = 10%, top = x / H = 10%
+    const vp270 = { width: 100, height: 200 }
+    expect(vm.blockBoxPercent(block, vp270, 270)).toEqual({ left: 10, top: 10, width: 30, height: 20 })
+  })
+  it('anchors the translation highlight in page percentages so it follows zoom and resize', async () => {
+    const wrapper = await mountWithPages([['Hello']])
+    const vm = wrapper.vm as any
+    vm.highlightBlock({ page: 1, x: 10, x2: 50, y: 60, y2: 80 })
+    const hl = wrapper.find('.pdf-hl').element as HTMLElement
+    expect(hl.style.left).toBe('10%')
+    expect(hl.style.top).toBe('20%')
+    expect(hl.style.width).toBe('40%')
+    expect(hl.style.height).toBe('20%')
+
+    // Zooming only changes the page box size; the box stays a fixed fraction
+    // of the page, so its on-screen position follows the new layout.
+    const scroller = wrapper.find('.pdf-pages-scroll').element
+    scroller.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: -100, clientX: 20, clientY: 30, bubbles: true, cancelable: true, ctrlKey: true,
+    }))
+    await flushPromises()
+    const after = wrapper.find('.pdf-hl').element as HTMLElement
+    expect(after.style.left).toBe('10%')
+    expect(after.style.top).toBe('20%')
+    expect(after.style.width).toBe('40%')
+    expect(after.style.height).toBe('20%')
   })
 })
 

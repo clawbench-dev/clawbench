@@ -73,13 +73,14 @@ func TestResolveAgentID(t *testing.T) {
 // false instead of panicking on a nil pool — which is what happened when the
 // seam read store's pool directly.
 //
-// Deliberately asserts only the positive direction. "Not ready" cannot be
-// asserted here: the read pool is process-global and other tests in this
-// binary install and restore their own handles, so whether it is nil at the
-// moment this test starts depends on test order — an assertion on it passes
-// alone and fails in the full run (it did). The seam's own behavior on a nil
-// pool is covered where it is observable: the handler's tests never open a
-// database and read the path wording.
+// Deliberately asserts only the positive direction here: the read pool is
+// process-global and other tests in this binary install and restore their own
+// handles, so whether it is nil when this test starts depends on test order —
+// asserting it passed alone and failed in the full run (it did). The nil-pool
+// half is pinned by replacing the handle explicitly in the handler's
+// TestSessionReadsSkillsByTool_NoDatabaseFallsBackWithoutPanic
+// (store.SetDBForTest(nil, nil) => AgentLookupReady()==false and the seam
+// falls back to the path wording without panicking).
 func TestAgentLookupReady(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	t.Cleanup(store.SetDBForTest(db, db))

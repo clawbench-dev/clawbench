@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -161,8 +160,13 @@ func TestIsRunningUnderSupervisor_IsMainPIDOfUnitIsSupervised(t *testing.T) {
 // 部署也是受托管的；否则升级会走自重启助手路径，助手随 unit 重启被 cgroup
 // 清理杀掉，二进制永远换不掉。
 func TestIsRunningUnderSupervisor_LauncherMainPIDIsSupervised(t *testing.T) {
+	// 用 stub 的祖先链表达「MainPID 就是父进程」，与下面几个用例同一口径：
+	// 真读 os.Getppid() 再靠 /proc 往上查，在 Windows 上没有 /proc，这条会红。
+	self := os.Getpid()
+	parent := self + 80001
+	stubAncestorChain(t, map[int]int{self: parent, parent: 1})
 	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
-		func(string) string { return strconv.Itoa(os.Getppid()) })
+		func(string) string { return strconv.Itoa(parent) })
 	defer restore()
 	clearSupervisorEnv(t)
 	t.Setenv("INVOCATION_ID", "some-id")
@@ -171,48 +175,67 @@ func TestIsRunningUnderSupervisor_LauncherMainPIDIsSupervised(t *testing.T) {
 		"unit MainPID is our direct parent (a launcher) => supervised")
 }
 
-// 仅仅是同一 unit 里的祖先还不够：从 agent shell 里 setsid 起的进程也是
-// MainPID 的后代，但 systemd 不会因它退出而重启 unit，不能判受托管。
-func TestIsRunningUnderSupervisor_AncestorButNotParentIsNotSupervised(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("reading a parent's PPID needs /proc")
-	}
-	parent := os.Getppid()
-	grand, ok := ppidOf(parent)
-	if !ok || grand <= 1 {
-		t.Skip("no usable grandparent to point MainPID at")
-	}
+// 真实进程树的构造「MainPID 是祖先但不是父也不是祖父」：用 stub 的
+// parentPIDOf 链表达稳定、可移植的拓扑（不依赖 /proc 或宿主实际进程树）。
+func stubAncestorChain(t *testing.T, chain map[int]int) {
+	t.Helper()
+	orig := parentPIDOf
+	parentPIDOf = func(pid int) int { return chain[pid] }
+	t.Cleanup(func() { parentPIDOf = orig })
+}
+
+// 受托管：MainPID 是祖父（systemd → node (MainPID) → sh → binary）。
+func TestIsRunningUnderSupervisor_GrandparentLauncherIsSupervised(t *testing.T) {
+	self := os.Getpid()
+	grandparent := self + 50000
+	parent := self + 50001
+	stubAncestorChain(t, map[int]int{self: parent, parent: grandparent, grandparent: 1})
 	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
-		func(string) string { return strconv.Itoa(grand) })
+		func(string) string { return strconv.Itoa(grandparent) })
+	defer restore()
+	clearSupervisorEnv(t)
+	t.Setenv("INVOCATION_ID", "some-id")
+
+	assert.True(t, IsRunningUnderSupervisor(),
+		"MainPID is the grandparent launcher (launcher -> sh -> binary) => supervised")
+}
+
+// 非托管：MainPID 是曾祖父（超过 2 跳上限），systemd 重启的是那个进程而不是
+// 本进程，不能判受托管。沿链往上找必须有上限，否则 PID 1 之类的远祖会误判。
+func TestIsRunningUnderSupervisor_AncestorBeyondTwoHopsIsNotSupervised(t *testing.T) {
+	self := os.Getpid()
+	gp := self + 60002
+	p := self + 60001
+	great := self + 60003
+	stubAncestorChain(t, map[int]int{self: p, p: gp, gp: great, great: 1})
+	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
+		func(string) string { return strconv.Itoa(great) })
 	defer restore()
 	clearSupervisorEnv(t)
 	t.Setenv("INVOCATION_ID", "some-id")
 
 	assert.False(t, IsRunningUnderSupervisor(),
-		"MainPID is an ancestor but not the direct parent => not supervised")
+		"MainPID beyond the two-hop launcher chain => not supervised")
 }
 
-// ppidOf reads a process's parent PID from /proc/<pid>/stat. The comm field is
-// parenthesised and may contain spaces or ')', so split on the LAST ')'.
-func ppidOf(pid int) (int, bool) {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, false
-	}
-	s := string(data)
-	paren := strings.LastIndexByte(s, ')')
-	if paren < 0 || paren+2 >= len(s) {
-		return 0, false
-	}
-	fields := strings.Fields(s[paren+2:])
-	if len(fields) < 2 {
-		return 0, false
-	}
-	ppid, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return 0, false
-	}
-	return ppid, true
+// 手工用 setsid/nohup 从 systemd shell 起的进程：同 cgroup、带
+// INVOCATION_ID，但 MainPID 是 PID 1（或无关进程），必须判非托管。
+func TestIsRunningUnderSupervisor_UnrelatedMainPIDIsNotSupervised(t *testing.T) {
+	self := os.Getpid()
+	p := self + 70001
+	// Three links above self (self -> p -> gp -> 1) so that the two-hop
+	// launcher window does not reach PID 1: an unrelated MainPID must be
+	// rejected regardless of what it is.
+	gp := self + 70002
+	stubAncestorChain(t, map[int]int{self: p, p: gp, gp: 1})
+	restore := stubSupervisorProbe(filepath.Join(testdataDir(), "cgroup-clawbench-service"),
+		func(string) string { return "1" })
+	defer restore()
+	clearSupervisorEnv(t)
+	t.Setenv("INVOCATION_ID", "some-id")
+
+	assert.False(t, IsRunningUnderSupervisor(),
+		"MainPID 1 is not within the launcher chain => not supervised")
 }
 
 // systemctl 不可用/unit inactive（MainPID 为空或 0）时，即使 cgroup 指向某 unit

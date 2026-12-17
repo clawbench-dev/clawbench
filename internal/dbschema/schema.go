@@ -555,6 +555,24 @@ CREATE TABLE IF NOT EXISTS btw_questions (
 CREATE INDEX IF NOT EXISTS idx_btw_questions_session ON btw_questions(session_id, anchor_message_id, id);
 `
 
+const SelfImproveSessionLedgerDDL = `
+CREATE TABLE IF NOT EXISTS self_improve_sessions (
+	session_id TEXT PRIMARY KEY,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	-- proposed is how many items (memory + skill) this pass proposed for the
+	-- session: the record of "it was improved, and it produced N".
+	proposed INTEGER NOT NULL DEFAULT 0,
+	-- last_message_id is the highest chat_history id fed to the model, so a
+	-- session that later gets new messages can be picked up again.
+	last_message_id INTEGER NOT NULL DEFAULT 0,
+	-- ok = 0 means the pass failed and the session is retried next time.
+	ok INTEGER NOT NULL DEFAULT 1,
+	error TEXT NOT NULL DEFAULT '',
+	improved_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_self_improve_sessions_at ON self_improve_sessions(improved_at);
+`
+
 const LiveNoteDiarizationDDL = `
 CREATE TABLE IF NOT EXISTS live_notes_diarization (
 	token        TEXT NOT NULL,
@@ -616,3 +634,16 @@ var ChatHistoryRoleCheckMigrationCols = []string{
 	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
 	"created_at", "completed_at",
 }
+
+// SecretsDDL creates the credential vault table. Values are stored encrypted
+// (AES-256-GCM, key in {DataDir}/secret.key); the UI only ever reads name and
+// description.
+const SecretsDDL = `
+CREATE TABLE IF NOT EXISTS secrets (
+	name        TEXT PRIMARY KEY,
+	description TEXT NOT NULL DEFAULT '',
+	value       TEXT NOT NULL,
+	created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+`

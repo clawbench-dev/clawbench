@@ -1,4 +1,4 @@
-import { FileText, Eye } from 'lucide-vue-next'
+import { FileText } from 'lucide-vue-next'
 import { store } from '@/stores/app'
 import { refreshCurrentFile } from '@/composables/useFileRefresh'
 import type { DockPlugin } from '@/composables/dockPluginTypes'
@@ -20,7 +20,7 @@ export default {
   icon: FileText,
   settingsPage: {
     group: 'dockModules',
-    icon: Eye,
+    icon: FileText,
     kind: 'flat',
   },
   // The viewer keeps the file it loaded, and TabPanel hides the tab instead of

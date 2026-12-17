@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '../fixtures'
+import { test, expect } from '../fixtures'
+import { createSessionShare } from '../helpers/share'
 
 /**
  * The share topbar's theme picker.
@@ -18,49 +19,9 @@ import { test, expect, type Page } from '../fixtures'
 
 const STORE_KEY = 'clawbench-settings-theme'
 
-/** Create a share link for a fresh conversation; returns its path. */
-async function createSessionShare(page: Page): Promise<string> {
-  const sessionId = await page.evaluate(async () => {
-    const created = await fetch('/api/ai/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentId: 'acp-mock' }),
-    })
-    if (!created.ok) throw new Error(`create session: ${created.status}`)
-    const { sessionId } = await created.json()
-    const sent = await fetch('/api/ai/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId, message: 'theme_probe_' + Date.now() }),
-    })
-    if (!sent.ok) throw new Error(`send: ${sent.status}`)
-    return sessionId as string
-  })
-
-  // The share endpoint rejects a session with no FINALIZED message yet (the
-  // reply is still streaming), so poll instead of sleeping a fixed amount: the
-  // mock agent's delay is configurable via ACP_MOCK_REPLY_DELAY_MS.
-  let sharePath = ''
-  await expect.poll(async () => {
-    sharePath = await page.evaluate(async (sid) => {
-      const resp = await fetch('/api/share/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: sid }),
-      })
-      if (resp.status === 400) return '' // nothing finalized yet — retry
-      if (!resp.ok) throw new Error(`share: ${resp.status}`)
-      return ((await resp.json()) as { path: string }).path
-    }, sessionId)
-    return sharePath
-  }, { timeout: 15000 }).not.toBe('')
-
-  return sharePath
-}
-
 test.describe('share topbar theme picker', () => {
   test('switches the page theme and persists the choice', async ({ page }) => {
-    const sharePath = await createSessionShare(page)
+    const sharePath = await createSessionShare(page, 'theme_probe')
 
     const anon = await page.context().browser()!.newContext()
     try {
@@ -114,7 +75,7 @@ test.describe('share topbar theme picker', () => {
   })
 
   test('a fresh share visit uses the app factory theme, not the system scheme', async ({ page }) => {
-    const sharePath = await createSessionShare(page)
+    const sharePath = await createSessionShare(page, 'theme_probe')
 
     const anon = await page.context().browser()!.newContext()
     try {
@@ -138,7 +99,7 @@ test.describe('share topbar theme picker', () => {
   })
 
   test('follow-system resolves against the scheme and is not persisted as an id', async ({ page }) => {
-    const sharePath = await createSessionShare(page)
+    const sharePath = await createSessionShare(page, 'theme_probe')
 
     const anon = await page.context().browser()!.newContext()
     try {

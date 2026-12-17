@@ -198,8 +198,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// POST /api/ai/chat/read (MarkChatRead).
 
 		// Parse pagination params
-		// Supports both before_id (preferred, integer cursor) and before (legacy, timestamp cursor).
-		// before_id takes priority when both are provided.
+		// Pagination cursor: before_id (integer message id).
 		limit := 0
 		beforeID := 0
 		if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
@@ -210,15 +209,6 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if bid := r.URL.Query().Get("before_id"); bid != "" {
 			if id, err := strconv.Atoi(bid); err == nil && id > 0 {
 				beforeID = id
-			}
-		}
-		// Legacy: accept "before" (timestamp) for backward compatibility with older clients.
-		// When before_id is absent and before is present, fall back to timestamp-based lookup.
-		if beforeID == 0 {
-			if bt := r.URL.Query().Get("before"); bt != "" {
-				if id, err := service.GetMessageIDBeforeTime(projectPath, sessionBackend, sessionID, bt); err == nil && id > 0 {
-					beforeID = id
-				}
 			}
 		}
 
@@ -385,12 +375,15 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
+		info, statErr := os.Stat(fAbsPath)
+		// A path inside an archive has no stat entry: take the entry's kind
+		// from the archive listing so attaching one still works.
+		kind := attachmentKind(virtualScope(basePath, fp), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
 			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
 			return
 		}
-		if info.IsDir() {
+		if kind == entryTypeDir {
 			validatedDirPaths = append(validatedDirPaths, fAbsPath)
 		} else {
 			validatedFilePaths = append(validatedFilePaths, fAbsPath)
@@ -427,14 +420,15 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		info, err := os.Stat(fAbsPath)
-		if err != nil {
+		info, statErr := os.Stat(fAbsPath)
+		kind := attachmentKind(virtualScope(basePath, fEntry.Path), fAbsPath, infoIfNoErr(info, statErr))
+		if kind == kindNone {
 			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
 			return
 		}
 		validatedFileEntries = append(validatedFileEntries, model.FileEntry{
 			Path:      fAbsPath,
-			IsDir:     info.IsDir(),
+			IsDir:     kind == entryTypeDir,
 			StartLine: fEntry.StartLine,
 			EndLine:   fEntry.EndLine,
 		})
@@ -1071,19 +1065,19 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 				if len(merged.AvailableModes) == 0 {
 					if prev, ok := st.Mode.(*ai.ModeState); ok && prev != nil {
 						for _, m := range prev.AvailableModes {
-							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name, Tier: m.Tier})
+							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name, Level: m.Level})
 						}
 					}
 				}
-				// A stored list written before the tier table existed carries no
-				// tier, so the drawer would name those modes by the agent's own
-				// English label. Re-derive it in place: the tier is a property of
-				// the code, not of the stored row, and this is the list the client
-				// actually receives. The persisted SHAPE is kept (the fallback's
-				// contract), only the entries gain their tier.
+				// A stored list written before the level tables existed carries
+				// no level, so the drawer would name those modes by the agent's
+				// own label. Re-derive it in place: the level is a property of
+				// the code, not of the stored row, and this is the list the
+				// client actually receives. The persisted SHAPE is kept (the
+				// fallback's contract), only the entries gain their level.
 				if tb := model.GetAgent(sessionAgentID); tb != nil {
 					for i := range merged.AvailableModes {
-						merged.AvailableModes[i].Tier = model.ModeTier(tb.Backend, merged.AvailableModes[i].ID)
+						merged.AvailableModes[i].Level = model.ModeLevel(tb.Backend, merged.AvailableModes[i].ID, merged.AvailableModes[i].Name)
 					}
 				}
 				st.Mode = &merged
@@ -1099,7 +1093,17 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 			// turn will run, so showing it is accurate.
 			if ctxState.ThinkingEffort != nil &&
 				(ctxState.ThinkingEffort.UserPicked || service.IsGroupMemberSession(sessionID)) {
-				st.Effort = ctxState.ThinkingEffort
+				// Same re-derivation as the mode list above, for the same
+				// reason: a list persisted before the effort table existed
+				// carries no level, and the drawer would then show the agent's
+				// raw ids ("xhigh") for a session restored from disk.
+				restored := *ctxState.ThinkingEffort
+				if tb := model.GetAgent(sessionAgentID); tb != nil {
+					for i := range restored.AvailableLevels {
+						restored.AvailableLevels[i].Level = model.EffortLevel(tb.Backend, restored.AvailableLevels[i].ID)
+					}
+				}
+				st.Effort = &restored
 			}
 			if st.Usage == nil && ctxState.Usage != nil {
 				st.Usage = ctxState.Usage
@@ -1248,15 +1252,19 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 				filePaths = append(filePaths, fp)
 				continue
 			}
-			info, err := os.Stat(absPath)
-			if err != nil {
-				filePaths = append(filePaths, fp)
-				continue
-			}
-			if info.IsDir() {
+			info, statErr := os.Stat(absPath)
+			// A path inside an archive has no stat entry; attachmentKind asks
+			// the archive listing so the AI still receives the path it can read
+			// through the API. An unresolvable path falls back to the raw string
+			// so a drained message never loses an attachment.
+			kind := attachmentKind(virtualScope(basePath, fp), absPath, infoIfNoErr(info, statErr))
+			switch kind {
+			case entryTypeDir:
 				dirPaths = append(dirPaths, absPath)
-			} else {
+			case entryTypeFile:
 				filePaths = append(filePaths, absPath)
+			default:
+				filePaths = append(filePaths, fp)
 			}
 		}
 	}

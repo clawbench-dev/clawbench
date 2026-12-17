@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"clawbench/internal/platform"
 )
 
 // In-app QR sign-in for backends whose CLI can print a scannable code.
@@ -246,6 +248,7 @@ func (r *agentQRLoginRun) exec(command string) {
 	// because CommandContext would SIGKILL the npm wrapper and orphan the native
 	// runtime it spawned.
 	cmd := exec.Command(argv[0], argv[1:]...)
+	platform.HideWindow(cmd)
 	reader, writer := io.Pipe()
 	cmd.Stdout = writer
 	cmd.Stderr = writer

@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { nextTick } from 'vue'
 
+// 断言绑在「解析到哪个语言键」上，而不是某一种语言的措辞：措辞在语言文件里，
+// 由抽屉的测试覆盖。不 mock 的话英文界面的措辞恰好和 agent 上报的名字相同
+// （Guarded / Ask / High），断言就分不清「翻译过」和「没翻译」。
+vi.mock('@/composables/useLocale', () => ({
+    gt: (key: string) => key,
+}))
+
 // ── createSelectState ───────────────────────────────────────────────────────
 
 // We import after the mock setup
@@ -21,44 +28,75 @@ describe('createSelectState', () => {
         expect(state.available.value).toEqual([])
     })
 
-    // ── 模式名的档位翻译 ──
+    // ── 选项名的档位翻译 ──
     //
-    // 输入栏上方那个模式小标签取的正是这里的 currentName。它曾经显示 agent
-    // 自己的英文名（Accept edits / Bypass permissions），即使界面是中文——
-    // 因为这条路径不知道档位。这三条钉住：有档位的显示档位名，没有档位的
-    // 保持原名，且思考档位不受影响（它和模式共用同一个状态对象）。
+    // 输入栏上方那个模式小标签、底部信息条的思考强度小标签，取的正是这里的
+    // currentName。它们曾经显示 agent 自己的英文名（Accept edits / Bypass
+    // permissions / XHigh），即使界面是中文——因为这条路径不知道档位。下面
+    // 这几条钉住：有档位的显示档位名，没有档位的保持原名或查兜底表，且两类
+    // 选项各查各的表。
 
-    describe('mode tier names', () => {
-        it('resolves a tiered mode to its level name, not the agent label', () => {
+    describe('mode level names', () => {
+        it('resolves a mode with a level to its level name, not the agent label', () => {
             const state = createSelectState('mode', mockLoadPref)
-            state.update('acceptEdits', [{ id: 'acceptEdits', name: 'Accept edits', tier: 3 }])
+            state.update('acceptEdits', [{ id: 'acceptEdits', name: 'Accept edits', level: 'autoEdit' }])
             // 语言包可能没在测试里加载，所以断言"不是原名"加上"不等于 id"，
             // 而不是绑定某一种语言的措辞。
             expect(state.currentName.value).not.toBe('Accept edits')
             expect(state.currentName.value).not.toBe('acceptEdits')
         })
 
-        it('keeps the agent name for a mode with no tier', () => {
+        it('keeps the agent name for a mode neither table knows', () => {
             const state = createSelectState('mode', mockLoadPref)
-            state.update('guarded', [{ id: 'guarded', name: 'Guarded' }])
-            expect(state.currentName.value).toBe('Guarded')
+            state.update('strict', [{ id: 'strict', name: 'Strict' }])
+            expect(state.currentName.value).toBe('Strict')
         })
 
-        it('resolves the tier name when the list arrives after the selection', () => {
+        it('falls back to the name table when the server sent no level', () => {
+            // 一个还没被归类的后端 / 用户自定义的 ACP 智能体：服务端给不出档位，
+            // 但名字是大家都这么叫的那一个，所以仍然有中文名。
+            const state = createSelectState('mode', mockLoadPref)
+            state.update('guarded', [{ id: 'guarded', name: 'Guarded' }])
+            expect(state.currentName.value).not.toBe('Guarded')
+        })
+
+        it('resolves the level name when the list arrives after the selection', () => {
             // 会话恢复的顺序：先知道选了哪个模式，模式列表随后才到。
             // 这条路径漏了翻译，标签就会停在 id 上直到下一次点击。
             const state = createSelectState('mode', mockLoadPref)
             state.syncFromData('plan', [])
-            state.updateAvailable([{ id: 'plan', name: 'Plan', tier: 1 }])
+            state.updateAvailable([{ id: 'plan', name: 'Plan', level: 'readOnly' }])
             expect(state.currentName.value).not.toBe('Plan')
             expect(state.currentName.value).not.toBe('plan')
         })
+    })
 
-        it('does not apply mode tiers to thinking effort levels', () => {
-            // 两类选项共用一个状态对象；思考档位没有档位概念，必须是原名。
+    describe('thinking effort level names', () => {
+        it('resolves a level with a level to its shared name, not the agent label', () => {
             const state = createSelectState('thought_level', mockLoadPref)
-            state.update('high', [{ id: 'high', name: 'High' }])
-            expect(state.currentName.value).toBe('High')
+            state.update('xhigh', [{ id: 'xhigh', name: 'Extra high', level: 'xhigh' }])
+            expect(state.currentName.value).not.toBe('Extra high')
+            expect(state.currentName.value).not.toBe('xhigh')
+        })
+
+        it('uses the mode table for modes and the effort table for efforts', () => {
+            // 两类选项共用一个状态对象；翻译必须按 category 分开，否则模式会
+            // 去查一张强度表（反过来也一样）。"auto" 是两边都有的档位名，
+            // 用它来证明查的是各自那张表：两者的措辞不同（模式「自动」，
+            // 强度「自动」），所以改用「ask」验证——它只在模式表里。
+            const mode = createSelectState('mode', mockLoadPref)
+            mode.update('ask', [{ id: 'ask', name: 'Ask' }])
+            expect(mode.currentName.value).not.toBe('Ask')
+
+            const effort = createSelectState('thought_level', mockLoadPref)
+            effort.update('ask', [{ id: 'ask', name: 'Ask' }])
+            expect(effort.currentName.value).toBe('Ask')
+        })
+
+        it('keeps the agent label for an effort neither table knows', () => {
+            const state = createSelectState('thought_level', mockLoadPref)
+            state.update('turbo', [{ id: 'turbo', name: 'Turbo' }])
+            expect(state.currentName.value).toBe('Turbo')
         })
     })
 
@@ -187,7 +225,8 @@ describe('createSelectState', () => {
                 { id: 'high', name: 'High' },
             ])
 
-            expect(state.currentName.value).toBe('High')
+            // 强度有档位名，所以断言绑在语言键上（见文件头的 mock 说明）。
+            expect(state.currentName.value).toBe('chat.thinkingEffortSwitcher.levels.high')
         })
 
         it('does not overwrite currentId when server value is empty but local value exists', () => {

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 
 	"clawbench/internal/middleware"
@@ -122,6 +123,9 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	if _, err = db.Exec(service.TerminalHistoryDDL); err != nil {
 		t.Fatalf("failed to create terminal command history table: %v", err)
 	}
+	if _, err = db.Exec(dbschema.SecretsDDL); err != nil {
+		t.Fatalf("failed to create secrets table: %v", err)
+	}
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +195,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			title_source TEXT NOT NULL DEFAULT '',
 			compacted INTEGER NOT NULL DEFAULT 0,
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			disabled INTEGER NOT NULL DEFAULT 0,
 			removed INTEGER NOT NULL DEFAULT 0,
 			pinned INTEGER NOT NULL DEFAULT 0,

@@ -16,7 +16,8 @@ ClawBench 支持 TTS 语音合成，自动将 AI 回复总结后朗读。需要�
 朗读的触发方式：
 
 - 每条助手消息下方的**「朗读」按钮**：语音朗读这条回复（需先在设置里配置语音）。
-- **自动朗读**（设置 → 聊天会话）：开启后 AI 回复完成即自动朗读。
+- **自动朗读**（输入栏的喇叭按钮）：开启后 AI 回复完成即自动朗读；这是本轮临时状态，不进配置面板。
+- **朗读时机**（设置 → 聊天会话 → 交互）：可选「输出完毕后朗读」（等回复写完、先经 AI 摘要再读）或「输出过程中朗读」（边输出边读，不做摘要，只跳过代码块、表格和公式）。自动朗读和手动点朗读按钮都按这个来：回复还没写完时点朗读，「输出过程中朗读」立刻开始读，「输出完毕后朗读」等这轮结束再读（再点一下取消）。
 - **群聊轮流朗读**：群聊里每位成员**发言结束即朗读**（不等整轮跑完只念最后一条），多位成员并发发言时**按顺序轮流播放**、互不抢占，每段音频前会念一句「`xxx`说：」；某位朗读失败会自动跳到下一位，不影响整轮。
 - 移动端：语音朗读的 TTS 引擎与音色即消息「朗读」按钮所用配置。
 
@@ -47,8 +48,8 @@ ClawBench 支持 TTS 语音合成，自动将 AI 回复总结后朗读。需要�
 | 后端 | 说明 | 网络要求 |
 |------|------|---------|
 | `simple` | 纯文本清洗（默认），零延迟 | 无 |
-| `api` | 远程 AI API（OpenAI/Anthropic 格式），模型配置复用 `ai_summary` | 需配置 URL 和 API Key |
-| `auto` | 按内容自动分流：杂质（代码/表格/公式/链接等）占比 ≥ `summarize.auto_junk_ratio`（默认 0.5）或清洗后文本过长时走 `api`，否则直接朗读清洗文本 | 未配置 `ai_summary` 时自动降级为 `simple` |
+| `api` | 远程 AI API（OpenAI/Anthropic 格式），模型配置复用通用辅助模型 `helper_model` | 需在「设置 → 模型 → 辅助模型」里配好模型 |
+| `auto` | 按内容自动分流：杂质（代码/表格/公式/链接等）占比 ≥ `summarize.auto_junk_ratio`（默认 0.5）或清洗后文本过长时走 `api`，否则直接朗读清洗文本 | 未配置辅助模型时自动降级为 `simple` |
 
 > **云端引擎说明**：`edge` 与 `openai` 都需要网络。`openai` 走的是标准 `/v1/audio/speech` 接口，因此除官方 OpenAI 外，任何实现了该接口的服务（自建网关、代理、其他厂商的兼容端点）都可以直接填进来。需要云端大模型参与**文本总结**时，走的是**总结后端**（`api` / `auto`）而非 TTS 引擎——它把长文总结成短句后再交给 TTS 朗读，配置见下方「API 总结后端」。
 
@@ -211,13 +212,10 @@ tts:
 summarize:
   tts_backend: "api"                # 语音摘要类型（""/simple/api/auto）
 
-# 共享的 AI 模型配置（语音摘要 + 推荐回复共用）
-ai_summary:
+# 共享的 AI 模型配置（语音摘要 + 推荐回复共用）：引用「模型提供商」里的某一条
+helper_model:
+  provider_id: 1                    # 设置 → 模型 → 模型提供商里那条记录
   model: "gpt-4o-mini"
-  format: "openai"                  # openai / anthropic（留空自动识别）
-  api:
-    base_url: "https://api.openai.com/v1/chat/completions"  # 完整端点 URL
-    key: "sk-xxx"                                             # API Key
 ```
 
 ### Anthropic 格式
@@ -231,12 +229,9 @@ tts:
 summarize:
   tts_backend: "api"
 
-ai_summary:
+helper_model:
+  provider_id: 1
   model: "claude-haiku-4-5"
-  format: "anthropic"
-  api:
-    base_url: "https://api.anthropic.com/v1/messages"
-    key: "sk-ant-xxx"
 ```
 
 ### Ollama 本地推理（通过 API 后端）
@@ -254,11 +249,9 @@ tts:
 summarize:
   tts_backend: "api"
 
-ai_summary:
+helper_model:
+  provider_id: 1                    # 指向「模型提供商」里那条 Ollama 的 OpenAI 兼容端点
   model: "gemma3:270m"
-  format: "openai"
-  api:
-    base_url: "http://localhost:11434/v1/chat/completions"  # Ollama 的 OpenAI 兼容端点
 ```
 
 > 💡 `gemma3:270m` 模型仅 291MB，适合快速总结。如需更好质量，可换 `qwen3:0.6b` 或更大模型，只需修改 `model` 即可。

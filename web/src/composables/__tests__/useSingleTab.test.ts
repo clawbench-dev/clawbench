@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { createSingleTabGuard } from '../useSingleTab'
 
 // The guard decides who may run the app. Two tabs sharing one server-side
@@ -132,17 +132,44 @@ describe('createSingleTabGuard', () => {
   it('release is idempotent and safe on a non-owner', async () => {
     const a = makeGuard('tab-a')
     expect(await a.acquire()).toBe(true)
+    const ch = a.__channelForTesting() as BroadcastChannel
+    const postSpy = vi.spyOn(ch, 'postMessage')
     a.release()
-    a.release() // must not throw or re-broadcast
-    expect(true).toBe(true)
+    a.release() // must not re-broadcast
+    expect(postSpy.mock.calls.filter(([m]) => (m as { type?: string })?.type === 'release')).toHaveLength(1)
+    postSpy.mockRestore()
+
+    // A tab that never owned the slot posts nothing on release.
+    expect(await a.acquire()).toBe(true)
+    const b = makeGuard('tab-b')
+    expect(await b.acquire()).toBe(false)
+    const bCh = b.__channelForTesting() as BroadcastChannel
+    const bPost = vi.spyOn(bCh, 'postMessage')
+    b.release()
+    expect(bPost.mock.calls.some(([m]) => (m as { type?: string })?.type === 'release')).toBe(false)
+    bPost.mockRestore()
   })
 
-  it('dispose is safe to call twice', async () => {
+  it('dispose is safe to call twice and ignores later owner releases', async () => {
     const a = makeGuard('tab-a')
-    await a.acquire()
-    a.dispose()
-    a.dispose()
-    expect(true).toBe(true)
+    expect(await a.acquire()).toBe(true)
+
+    const b = makeGuard('tab-b')
+    expect(await b.acquire()).toBe(false)
+    const cb = vi.fn()
+    b.whenOwnerReleases(cb)
+
+    // Closing the channel drops the listener; release() on dispose clears it.
+    const ch = b.__channelForTesting() as BroadcastChannel
+    const closeSpy = vi.spyOn(ch, 'close')
+    b.dispose()
+    b.dispose()
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+    expect(b.__channelForTesting()).toBeNull()
+
+    a.release()
+    await new Promise(r => setTimeout(r, 60))
+    expect(cb).not.toHaveBeenCalled()
   })
 
   // The native hosts are deliberately NOT exempt (issue #666). Exempting them

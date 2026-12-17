@@ -16,27 +16,14 @@ import (
 
 // --- Backend plugin registration ---
 
-func TestQoderCNBackendPlugin_RegisteredInBackends(t *testing.T) {
+func TestQoderCNBackendPlugin_AcpCommandAndBins(t *testing.T) {
 	plugin := backends.Lookup("qodercn")
 	require.NotNil(t, plugin, "qodercn should be registered in backends registry")
-	assert.Equal(t, "qodercn", plugin.ID)
-	assert.Equal(t, "qodercn", plugin.Spec.Backend,
-		"Backend is what ACP event dispatch keys on; it must match the plugin id")
-}
-
-func TestQoderCNBackendPlugin_SpecFields(t *testing.T) {
-	plugin := backends.Lookup("qodercn")
-	require.NotNil(t, plugin)
-
-	assert.Equal(t, "Qoder CN", plugin.Spec.Name)
-	assert.NotEmpty(t, plugin.Spec.Specialty)
 	assert.Equal(t, "qoderclicn", plugin.Spec.DefaultCmd)
 	assert.Equal(t, "qodercn", plugin.Spec.AltCmd,
 		"the CN package ships both bins; detection must accept either")
 	assert.Equal(t, "qoderclicn --acp", plugin.Spec.AcpCommand)
 	assert.True(t, plugin.Spec.ACPLoadSession, "initialize advertises loadSession:true")
-	assert.Equal(t, "npm install -g @qodercn-ai/qoderclicn", plugin.Spec.InstallCmd)
-	assert.Equal(t, 20, plugin.Spec.SortOrder)
 }
 
 // LoginCmd must name the CN binary. The two distributions keep separate

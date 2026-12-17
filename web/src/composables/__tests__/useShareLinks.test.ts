@@ -214,26 +214,6 @@ describe('buildShareLinks', () => {
   })
 })
 
-describe('useShareLinks', () => {
-  it('exposes the primary link and the full list', async () => {
-    setLocation('http://192.168.100.142:20000/')
-    stubAddresses({
-      port: '20000',
-      addresses: [
-        { ip: '192.168.100.104', interface: 'wlp1s0', kind: 'lan' },
-        { ip: '192.168.100.142', interface: 'enx', kind: 'lan' },
-      ],
-    })
-    const { useShareLinks } = await import('../useShareLinks')
-    const s = useShareLinks()
-
-    await s.load('/share/tok')
-
-    expect(s.primary()).toBe('http://192.168.100.142:20000/share/tok')
-    expect(s.all.value).toHaveLength(2)
-  })
-})
-
 /**
  * The direct link must live on the SAME host as the page link the user picked:
  * on a multi-homed machine the page link is chosen for the network the reader

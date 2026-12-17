@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"clawbench/internal/model"
@@ -25,13 +26,13 @@ func builtinWithMCPSnapshot(t *testing.T, servers ...model.MCPServer) {
 	t.Cleanup(func() { model.PublishMCPSnapshot(model.MCPConfig{}) })
 }
 
-// 只读工具全开（默认值）→ 追加内置服务，指向当前可执行文件 + 正确的参数。
+// 工具默认全开 → 追加内置服务，指向当前可执行文件 + 正确的参数。
 func TestBuiltinMCPServer_AppendsWhenToolsEnabled(t *testing.T) {
 	builtinWithDataDir(t, t.TempDir())
 	builtinWithMCPSnapshot(t) // 全局里没有同名服务
 
 	s, ok, reason := BuiltinServer()
-	require.True(t, ok, "默认只读全开时应挂内置服务")
+	require.True(t, ok, "工具默认全开时应挂内置服务")
 	assert.Empty(t, reason)
 	assert.Equal(t, "clawbench", s.Name)
 	assert.Equal(t, model.MCPTransportStdio, s.Transport)
@@ -72,7 +73,13 @@ func TestBuiltinMCPServer_NoneEnabled(t *testing.T) {
 	dir := t.TempDir()
 	builtinWithDataDir(t, dir)
 	builtinWithMCPSnapshot(t)
-	require.NoError(t, os.WriteFile(model.DataDir+"/mcp-tools.json", []byte(`{"enabled":[]}`), 0o600))
+	all := toolNames()
+	parts := make([]string, 0, len(all))
+	for _, n := range all {
+		parts = append(parts, `"`+n+`"`)
+	}
+	body := `{"disabled":[` + strings.Join(parts, ",") + `]}`
+	require.NoError(t, os.WriteFile(model.DataDir+"/mcp-tools.json", []byte(body), 0o600))
 
 	_, ok, reason := BuiltinServer()
 	assert.False(t, ok, "工具全关时不挂内置服务")

@@ -48,9 +48,9 @@ func TestWriteAskError(t *testing.T) {
 }
 
 func TestAskOnceRequiresSummaryModel(t *testing.T) {
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	if _, err := askOnce(context.Background(), "hi"); !errors.Is(err, service.ErrSummaryModelNotConfigured) {
 		t.Fatalf("err = %v, want ErrSummaryModelNotConfigured", err)

@@ -95,7 +95,7 @@ ProjectHasRunningSessions: the project has running sessions; stop them before de
 ProjectRenameHasRunningSessions: the project has running sessions; stop them before changing its path
 CannotDeleteCurrentProject: cannot delete the project currently open
 ShareNotFound: share not found
-SummaryModelNotConfigured: AI summary model is not configured
+SummaryModelNotConfigured: The helper model is not configured
 BtwQuestionRequired: a question is required after /btw
 BtwFailed: failed to answer the side question
 NoUserMessagesToSummarize: no user messages to summarize
@@ -137,6 +137,13 @@ MissingText: Missing text
 FileAlreadyExists: File already exists
 MissingPathOrDest: Missing path or dest
 ArchiveFailed: Failed to create archive
+ArchiveUnsupported: Unsupported archive format
+ArchiveEncrypted: Encrypted archives are not supported
+ArchiveInvalid: Failed to read archive
+ArchiveEntryNotFound: File not found in archive
+ArchiveUnsafeEntry: Archive contains an unsafe entry path
+ArchiveExtractLimit: Extracted content exceeds the size or file-count limit
+ArchiveExtractFailed: Failed to extract archive
 MissingShaOrPath: missing sha or path
 MissingSha: missing sha
 NotAGitRepoShort: not a git repository
@@ -263,6 +270,8 @@ PushReplyHintQueueNoRow: 'Just reply to this message to continue (it will be que
 PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
 PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
+# HTTP 503 (model.ErrorResponse.Error) when a backing service/agent cannot be reached.
+ServiceUnavailable: service unavailable
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
@@ -510,6 +519,8 @@ ForgeEventViewDetail: View details
 ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
+PdfTransDisabled: PDF translation is disabled
+PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
 WebDAVListingSize: Size
@@ -519,6 +530,12 @@ WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
+SelfImproveDisabled: the self-improvement feature is disabled
+SelfImproveBusy: A pass is already running — try summarizing this conversation when it finishes
+SelfImproveNoSessionSource: The session store is not ready, so this conversation cannot be summarized
+SelfImproveNoModel: No model is available — pick one in Settings → Models → Helper Models (the 「自我提升模型」 row; leave it empty to follow the general helper model)
+SelfImproveNothingToSummarize: This conversation has nothing to summarize yet
+SelfImproveSummaryFailed: 'Could not summarize this conversation: {{.Error}}'
 ShareFilesDisabled: file sharing is disabled
 ShareSessionsDisabled: conversation sharing is disabled
 ShareMeetingsDisabled: meeting sharing is disabled
@@ -633,12 +650,12 @@ MailAttachmentTooLarge: An attachment cannot exceed {{.MaxMB}} MB
 MailUnsupportedAddress: The part of the address before @ contains non-ASCII characters and this mail server cannot carry that, so the message cannot be sent
 MailSyncBusy: This mailbox is already syncing
 MailTranslateBadLang: That target language is not supported
-MailTranslateNoModel: No summary model is configured yet — set one up in Settings
+MailTranslateNoModel: No helper model is configured yet — set one up in Settings
 MailTranslateNoBody: This message has no body to translate
 MailTranslateTooLong: This message is too large to translate
 MailTranslateFailed: Translation failed. Try again in a moment.
 TranslateBadLang: That target language is not supported
-TranslateNoModel: No summary model is configured yet — set one up in Settings
+TranslateNoModel: No helper model is configured yet — set one up in Settings
 TranslateEmptyText: There is nothing to translate
 TranslateTooLong: The content is too large to translate
 TranslateFailed: Translation failed. Try again in a moment.
@@ -704,3 +721,9 @@ VoiceprintEmbedFailed: Could not compute the voiceprint; please try again
 # Market
 MarketSourceOfficialMCP: Official MCP Registry
 MarketCategoryRemote: Remote
+# Secrets
+InvalidSecretName: A credential name may only use uppercase letters, digits and underscores, and cannot start with a digit
+ReservedSecretName: This is a system environment variable name and cannot be used as a credential name
+InvalidSecretValue: The credential value cannot be empty or contain NUL characters
+SecretNameExists: A credential with this name already exists
+SecretNotFound: This credential does not exist

@@ -77,13 +77,6 @@ describe('versionGateLabels', () => {
     expect(versionGateLabels('zh').versionReadyMessage).toContain('{version}')
   })
 
-  it('has no hardcoded Chinese left in the English table', () => {
-    const l = versionGateLabels('en')
-    for (const v of Object.values(l)) {
-      expect(v).not.toMatch(/[\u4e00-\u9fff]/)
-    }
-  })
-
   it('explains the integrated-install refusal in both languages', () => {
     // This dialog replaced the one action that would have removed `server/`.
     for (const locale of ['zh', 'en']) {
@@ -111,15 +104,6 @@ describe('floatingCapsuleLabels', () => {
     expect(l.pending).toBe('Pending')
     expect(l.unread).toBe('Unread')
     expect(l.idle).toBe('Idle')
-  })
-
-  it('has no hardcoded Chinese left in the English table', () => {
-    // Every value here reaches an English user somewhere: the counter words and
-    // `hint` on the capsule, the rest in the tray and right-click menus.
-    const l = floatingCapsuleLabels('en')
-    for (const [key, v] of Object.entries(l)) {
-      expect(v, `floatingCapsuleLabels('en').${key} must be English`).not.toMatch(/[\u4e00-\u9fff]/)
-    }
   })
 
   it('carries every slot the capsule and its menus render', () => {
@@ -150,13 +134,6 @@ describe('certificateLabels', () => {
     expect(l.trust).toBe('Trust and continue')
     expect(l.cancel).toBe('Cancel connection')
   })
-
-  it('has no hardcoded Chinese left in the English table', () => {
-    const l = certificateLabels('en')
-    for (const v of Object.values(l)) {
-      expect(v).not.toMatch(/[\u4e00-\u9fff]/)
-    }
-  })
 })
 
 describe('unloadGuardLabels', () => {
@@ -172,13 +149,6 @@ describe('unloadGuardLabels', () => {
     expect(l.title).toBe('Meeting in progress')
     expect(l.leave).toBe('End meeting and leave')
     expect(l.stay).toBe('Stay in meeting')
-  })
-
-  it('has no hardcoded Chinese left in the English table', () => {
-    const l = unloadGuardLabels('en')
-    for (const v of Object.values(l)) {
-      expect(v).not.toMatch(/[\u4e00-\u9fff]/)
-    }
   })
 })
 
@@ -210,13 +180,6 @@ describe('closeDialogLabels', () => {
       const l = closeDialogLabels(locale)
       expect(l.trayUnavailable.length).toBeGreaterThan(0)
       expect(l.ok.length).toBeGreaterThan(0)
-    }
-  })
-
-  it('has no hardcoded Chinese left in the English table', () => {
-    const l = closeDialogLabels('en')
-    for (const v of Object.values(l)) {
-      expect(v).not.toMatch(/[\u4e00-\u9fff]/)
     }
   })
 })

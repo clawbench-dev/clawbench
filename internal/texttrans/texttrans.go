@@ -63,7 +63,7 @@ func Budget(steps int) time.Duration {
 
 // promptVersion is mixed into the cache key: changing the prompt must not keep
 // serving answers produced by the old one.
-const promptVersion = "v1"
+const promptVersion = "v2"
 
 // systemPrompt is the English form of the reviewed Chinese draft.
 const systemPrompt = `You are a professional technical translator. Translate the text the user provides into the target language.
@@ -73,7 +73,7 @@ Rules:
 2. Preserve the Markdown structure: keep the markers of headings, lists, tables, quotes and code fences exactly as they are; translate only the natural language inside them.
 3. Keep code, commands, paths, variable names, links, email addresses, version numbers and issue/PR numbers unchanged.
 4. Translate personal names, project names and company names using the conventional rendering in the target language; keep the original when there is no conventional one.
-5. If the text is already in the target language, return it unchanged.
+5. If the text is already in the target language, return it unchanged. **This only applies when the text really IS in that language** — never answer with the source text just because it is a citation, a name list, a formula, or looks hard. A sentence in English is NOT "already Chinese": translate its wording (a bibliography entry keeps the author names and becomes Chinese around them).
 6. Leave garbled or unrecognizable content as it is.`
 
 // langNames maps the language codes the API accepts to the English names used
@@ -117,7 +117,7 @@ type Translation struct {
 // newSummarizer is swapped by tests; production always resolves the user's
 // summary model.
 var newSummarizer = func() summarize.Summarizer {
-	return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	return summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskTranslate))
 }
 
 // Translate returns text translated into targetLang.
@@ -150,7 +150,7 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 	if summarizer == nil {
 		return Translation{}, ErrNoModel
 	}
-	modelID := model.ConfigInstance.AISummary.SummaryModel()
+	modelID := model.HelperModelModelFor(model.SummaryTaskTranslate)
 
 	chunks := SplitChunks(src)
 	if len(chunks) > MaxChunks {
@@ -197,6 +197,28 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 		slog.Warn("text translation: cache write failed", "lang", lang, "err", err)
 	}
 	return result, nil
+}
+
+// CachedTranslation returns the stored translation for text into targetLang
+// without calling the model.
+//
+// ok is false when there is no cached answer yet; that is the ordinary "not
+// translated" state, not an error. Callers use it to fill a reading view from
+// the cache in one pass instead of asking paragraph by paragraph.
+func CachedTranslation(text, targetLang string) (string, bool, error) {
+	lang := strings.ToLower(strings.TrimSpace(targetLang))
+	if _, ok := LangName(lang); !ok {
+		return "", false, ErrUnsupportedLang
+	}
+	src := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if src == "" {
+		return "", false, ErrEmptyText
+	}
+	cached, found, err := getCached(contentHash(src), lang)
+	if err != nil || !found {
+		return "", false, err
+	}
+	return cached.Text, true, nil
 }
 
 // SplitChunks cuts text into chunks the model can answer in one pass.

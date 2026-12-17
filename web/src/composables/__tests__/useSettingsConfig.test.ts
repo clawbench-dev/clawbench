@@ -9,6 +9,11 @@ vi.mock('@/utils/api', () => ({
   apiPost: vi.fn(),
 }))
 
+const mockToastShow = vi.fn()
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: mockToastShow }),
+}))
+
 // Mock useAgents
 const mockGetAgent = vi.fn().mockReturnValue(null)
 const mockUpdateAgentField = vi.fn()
@@ -190,7 +195,7 @@ describe('useSettingsConfig', () => {
 
   it('serverDefaults mirrors the backend default for chat.auto_rename_enabled', () => {
     // serverDefaults claims to mirror ApplyDefaults() in internal/model/defaults.go.
-    // Auto-rename now defaults ON: an install with no shared ai_summary model is
+    // Auto-rename now defaults ON: an install with no shared helper_model model is
     // unaffected because the AI layer is gated a second time on that model, so
     // the session just keeps its local title. A stale false here would make the
     // settings panel show the toggle off until /api/config resolves, while the
@@ -1290,25 +1295,46 @@ describe('useSettingsConfig', () => {
   describe('index.html factory-theme bootstrap', () => {
     const html = readWebFile('index.html')
     // Isolate the theme bootstrap (the first inline <script> in <head>).
-    const script = html.slice(html.indexOf('<script>'), html.indexOf('</script>'))
+    const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.indexOf('</script>'))
+
+    // Execute the real inline script against the current DOM/localStorage, the
+    // way the browser runs it before CSS loads.
+    function runBootstrap() {
+      // eslint-disable-next-line no-new-func
+      new Function(script)()
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      localStorage.clear()
+      document.documentElement.removeAttribute('data-theme')
+      document.documentElement.removeAttribute('data-theme-base')
+      document.documentElement.removeAttribute('data-hljs-theme')
+    })
 
     it('persists gruvbox-dark when no theme has ever been stored', () => {
-      // The factory default must be written to localStorage (not merely applied
-      // to the DOM) so a later reload sees a concrete theme.
-      expect(script).toContain("var DARK_DEFAULT = 'gruvbox-dark'")
-      expect(script).toContain('localStorage.setItem(STORE_KEY, JSON.stringify(id))')
+      localStorage.clear()
+      runBootstrap()
+      expect(JSON.parse(localStorage.getItem('clawbench-settings-theme')!)).toBe('gruvbox-dark')
+      expect(document.documentElement.getAttribute('data-theme')).toBe('gruvbox-dark')
     })
 
     it('does not depend on a server first_run flag', () => {
       // Regression guard: the previous design reverted the guess when the
-      // server was not fresh, which broke after any restart.
+      // server was not fresh, which broke after any restart. A stored choice
+      // is honoured regardless of any server-side freshness marker.
+      localStorage.setItem('clawbench-settings-theme', JSON.stringify('nord'))
+      runBootstrap()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('nord')
       expect(script).not.toContain('first_run')
-      expect(script).not.toContain('fresh-theme-guess')
     })
 
     it('resolves auto to the factory default without persisting the resolved id', () => {
-      expect(script).toContain("chosen === 'auto'")
-      expect(script).toContain('prefers-color-scheme: dark')
+      localStorage.setItem('clawbench-settings-theme', JSON.stringify('auto'))
+      vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+      runBootstrap()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('gruvbox-dark')
+      expect(JSON.parse(localStorage.getItem('clawbench-settings-theme')!)).toBe('auto')
     })
   })
 
@@ -1526,5 +1552,106 @@ describe('patchAgentField', () => {
     expect(mockedApiPatch).toHaveBeenCalledWith('/api/agents', { id: 'a1', preferred_model: 'gpt-5' })
     expect(mockUpdateAgentField).toHaveBeenCalledWith('a1', 'preferredModel', 'gpt-5')
     expect(mockLoadAgents).not.toHaveBeenCalledWith(true)
+  })
+})
+
+describe('screenshot hotkey reconciliation', () => {
+  type NativeStub = Record<string, unknown>
+
+  function installNative(stub: NativeStub) {
+    ;(window as unknown as { ClawBenchNative?: NativeStub }).ClawBenchNative = stub
+  }
+
+  afterEach(() => {
+    delete (window as unknown as { ClawBenchNative?: NativeStub }).ClawBenchNative
+  })
+
+  it('adopts the shell’s binding without echoing it back', async () => {
+    const setScreenshotHotkey = vi.fn()
+    installNative({
+      getScreenshotHotkey: vi
+        .fn()
+        .mockResolvedValue({ hotkey: 'Ctrl+Shift+A', registered: true, enabled: true }),
+      setScreenshotHotkey,
+      setScreenshotHotkeyEnabled: vi.fn(),
+    })
+    localConfig.screenshotHotkey = 'F1'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(localConfig.screenshotHotkey).toBe('Ctrl+Shift+A'))
+    // The shell already applied it; re-registering would be a needless IPC
+    // round trip (and could surface a second failure toast).
+    expect(setScreenshotHotkey).not.toHaveBeenCalled()
+  })
+
+  it('adopts a shell that reports the hotkey switched off', async () => {
+    installNative({
+      getScreenshotHotkey: vi
+        .fn()
+        .mockResolvedValue({ hotkey: 'F1', registered: false, enabled: false }),
+      setScreenshotHotkey: vi.fn(),
+      setScreenshotHotkeyEnabled: vi.fn(),
+    })
+    localConfig.screenshotHotkey = 'F1'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(localConfig.screenshotHotkeyEnabled).toBe(false))
+  })
+
+  it('says when enabling fell back to the default key, and keeps the saved binding', async () => {
+    const setScreenshotHotkeyEnabled = vi.fn().mockResolvedValue({
+      ok: true,
+      fellBack: true,
+      hotkey: 'F1',
+    })
+    installNative({
+      getScreenshotHotkey: vi.fn().mockResolvedValue({
+        hotkey: 'Ctrl+Shift+A',
+        registered: false,
+        enabled: true,
+        fallbackHotkey: 'F1',
+      }),
+      setScreenshotHotkey: vi.fn(),
+      setScreenshotHotkeyEnabled,
+    })
+    localConfig.screenshotHotkey = 'Ctrl+Shift+A'
+    localConfig.screenshotHotkeyEnabled = true
+
+    const { setLocalConfig } = useSettingsConfig()
+    setLocalConfig('screenshotHotkeyEnabled', true)
+
+    await vi.waitFor(() => expect(mockToastShow).toHaveBeenCalled())
+    expect(setScreenshotHotkeyEnabled).toHaveBeenCalledWith(true)
+    const [message, opts] = mockToastShow.mock.calls[0]
+    expect(message).toContain('F1')
+    expect(opts).toMatchObject({ type: 'info', icon: 'warning' })
+    await vi.waitFor(() => expect(localConfig.screenshotHotkey).toBe('Ctrl+Shift+A'))
+  })
+
+  it('pushes the local binding when the shell has none yet', async () => {
+    const setScreenshotHotkey = vi.fn()
+    const setScreenshotHotkeyEnabled = vi.fn()
+    installNative({
+      getScreenshotHotkey: vi.fn().mockResolvedValue({ hotkey: '', registered: false }),
+      setScreenshotHotkey,
+      setScreenshotHotkeyEnabled,
+    })
+    localConfig.screenshotHotkey = 'Alt+F9'
+    localConfig.screenshotHotkeyEnabled = true
+    mockedApiGet.mockResolvedValue({})
+
+    const { loadConfig } = useSettingsConfig()
+    await loadConfig()
+
+    await vi.waitFor(() => expect(setScreenshotHotkey).toHaveBeenCalledWith('Alt+F9'))
+    expect(setScreenshotHotkeyEnabled).toHaveBeenCalledWith(true)
   })
 })

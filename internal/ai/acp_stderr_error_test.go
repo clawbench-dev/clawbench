@@ -2,11 +2,14 @@ package ai
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 
+	acp "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -140,4 +143,105 @@ func TestConsumeLastSpawnError_NotSharedAcrossAgents(t *testing.T) {
 		"an unrelated agent must not borrow another agent's failure")
 	require.Error(t, mgr.ConsumeLastSpawnError("test-reason-owner"),
 		"the owner must still get its own reason")
+}
+
+// A successful retry must clear the earlier failure, and a later unrelated
+// failure must not surface the old stderr: the reason map is keyed per agent
+// (session-list conn key), overwritten by each failure and deleted on success.
+func TestGetOrCreateConnNoSession_SuccessClearsEarlierFailure(t *testing.T) {
+	// Drive the real success path on a per-test manager (no global state, no
+	// real process): an alive pool entry makes EnsureAlive return early and the
+	// method's success cleanup run.
+	m := &ACPConnManager{conns: map[string]*ACPConn{}}
+	const agentID = "test-nosession-recover"
+	key := "__list_sessions__:" + agentID
+	agent := &model.Agent{ID: agentID, Backend: "acp-stdio", AcpCommand: "echo"}
+
+	alive := newACPConn(agent, key)
+	// Keep the peer pipe open: a reader that returns EOF immediately makes
+	// Done() close, and isAliveLocked then treats the conn as dead (flaky).
+	peerR, peerW := io.Pipe()
+	t.Cleanup(func() { _ = peerW.Close(); _ = peerR.Close() })
+	alive.mu.Lock()
+	alive.conn = acp.NewClientSideConnection(nil, io.Discard, peerR)
+	alive.alive = true
+	alive.aliveNow.Store(true)
+	alive.mu.Unlock()
+	m.SetConnForTest(key, alive)
+	m.recordSpawnError(key, errors.New("old stderr: requires Node.js v18"))
+
+	got := m.GetOrCreateConnNoSession(context.Background(), agent)
+	require.Same(t, alive, got, "an alive session-list conn is reused without spawning")
+	assert.NoError(t, m.ConsumeLastSpawnError(agentID),
+		"a successful call must clear the earlier failure; nothing may be left to consume")
+	m.clearSpawnErrorForAgent(agentID)
+
+	// A fresh failure on the same agent is readable exactly once.
+	m.recordSpawnError(key, errors.New("second failure"))
+	require.Error(t, m.ConsumeLastSpawnError(agentID))
+	assert.NoError(t, m.ConsumeLastSpawnError(agentID), "consuming clears the record")
+
+	// Same-agent quick retry: two failures overwrite instead of stacking, and
+	// the latest one wins.
+	m.recordSpawnError(key, errors.New("first"))
+	m.recordSpawnError(key, errors.New("second"))
+	err := m.ConsumeLastSpawnError(agentID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "second", "the latest failure wins")
+	assert.NoError(t, m.ConsumeLastSpawnError(agentID), "the older failure was overwritten")
+}
+
+// stderrTailBuffer must be safe to read while another goroutine writes to it
+// (the drain goroutine feeding it), and must keep the newest bytes.
+func TestStderrTailBuffer_ConcurrentWriteReadKeepsTail(t *testing.T) {
+	buf := newStderrTailBuffer(stderrBufferLimit)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			_, _ = buf.Write([]byte("line-"))
+			_, _ = buf.Write([]byte(strings.Repeat("x", 200)))
+			_, _ = buf.Write([]byte("\n"))
+		}
+		_, _ = buf.Write([]byte("FINAL-REASON\n"))
+	}()
+	for {
+		select {
+		case <-done:
+			assert.Contains(t, buf.tail(), "FINAL-REASON",
+				"the newest line written must be at the tail")
+			return
+		default:
+			_ = buf.tail() // concurrent read: must be race-free and consistent
+		}
+	}
+}
+
+// 同一 agent 失败→成功→再次失败：成功之后，前一次的 stderr 原因必须已经被
+// 消耗/清掉，后续失败不得把旧原因带出来。
+func TestGetOrCreateConnNoSession_FailureSuccessFailureDoesNotCarryOldReason(t *testing.T) {
+	mgr := GetACPConnManager()
+	const agentID = "test-nosession-fsf"
+	mgr.clearSpawnErrorForAgent(agentID)
+	defer mgr.clearSpawnErrorForAgent(agentID)
+
+	failing := &model.Agent{ID: agentID, Backend: "acp-stdio", AcpCommand: "echo"}
+	require.Nil(t, mgr.GetOrCreateConnNoSession(context.Background(), failing))
+	mgr.spawnErrMu.Lock()
+	entry, ok := mgr.spawnErrs["__list_sessions__:"+agentID]
+	mgr.spawnErrMu.Unlock()
+	require.True(t, ok, "a failed spawn must leave a readable reason")
+	require.Error(t, entry.err)
+
+	// Simulate the next attempt succeeding: the success path deletes the
+	// record (the method's own call; exercised directly because spawning a real
+	// ACP agent in a unit test is not available).
+	mgr.clearSpawnError("__list_sessions__:" + agentID)
+
+	// A later, different failure must not be reported as the old one.
+	mgr.recordSpawnError("__list_sessions__:"+agentID, errors.New("fresh failure"))
+	got := mgr.ConsumeLastSpawnError(agentID)
+	require.Error(t, got)
+	assert.Contains(t, got.Error(), "fresh failure")
+	assert.NotContains(t, got.Error(), "initialize")
 }

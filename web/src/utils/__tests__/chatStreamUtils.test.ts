@@ -3217,6 +3217,46 @@ describe('sub-agent parent grouping (reducer)', () => {
       member_color: 'blue',
     })
   })
+
+  it('ws_content backfills a member name that arrives on a later delta of the same block', () => {
+    // The block can open on a frame that lost the member name (resumed session
+    // replay) while a later delta of the SAME block carries it. Mirrors the
+    // backend's late-attribution rule; without it the live block stays
+    // unattributed while the reloaded one is attributed.
+    let s = [streamingMsg()]
+    s = chatMessageReducer(s, { type: 'ws_content', text: '接下来', parentToolCallId: 'call_a' })
+    s = chatMessageReducer(s, {
+      type: 'ws_content',
+      text: '修改 store.ts。',
+      parentToolCallId: 'call_a',
+      memberName: 'probe-alpha',
+      memberColor: 'blue',
+    })
+    expect(s[0].blocks).toHaveLength(1)
+    expect(s[0].blocks![0]).toMatchObject({
+      text: '接下来修改 store.ts。',
+      member_name: 'probe-alpha',
+      member_color: 'blue',
+    })
+  })
+
+  it('ws_thinking backfills a member name that arrives on a later delta', () => {
+    let s = [streamingMsg()]
+    s = chatMessageReducer(s, { type: 'ws_thinking', text: 'reasoning', parentToolCallId: 'call_a' })
+    s = chatMessageReducer(s, {
+      type: 'ws_thinking',
+      text: ' more',
+      parentToolCallId: 'call_a',
+      memberName: 'probe-alpha',
+      memberColor: 'blue',
+    })
+    expect(s[0].blocks).toHaveLength(1)
+    expect(s[0].blocks![0]).toMatchObject({
+      text: 'reasoning more',
+      member_name: 'probe-alpha',
+      member_color: 'blue',
+    })
+  })
 })
 
 describe('sub-agent thinking_done', () => {

@@ -1,0 +1,1387 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The frozen screen is the most sensitive picture the app ever holds: lock
+         the document down so an injected script cannot send it anywhere. Inline
+         style/script is all this page uses; pictures only arrive as data: URLs. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>ClawBench 截图</title>
+    <!--
+      Screenshot picker document.
+
+      Loaded by main/screenshot.ts into a borderless window that covers the
+      display being captured. The frozen picture is the page background; the
+      user drags a region, optionally annotates it, then copies / saves / pins.
+
+      Self-contained on purpose: no bundler, no fonts, no network. The window
+      must paint the instant it is shown, and the page must work when the app's
+      web bundle is not reachable (this document is loaded from resources).
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --accent: #4da3ff;
+        --bar-bg: rgba(22, 24, 28, 0.94);
+        --bar-border: rgba(255, 255, 255, 0.16);
+        --fg: #f5f6f8;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        user-select: none;
+        -webkit-user-select: none;
+        font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      #shot {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        /* Stretch, not letterbox: the window covers exactly one display, and
+           the export maps the selection through scaleX/scaleY measured from the
+           image's natural size, so the crop stays correct even if the frame
+           Electron returned is not the size that was asked for. */
+        object-fit: fill;
+        -webkit-user-drag: none;
+      }
+      #dim,
+      #ink {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #stage {
+        position: fixed;
+        inset: 0;
+        cursor: crosshair;
+      }
+      #sel {
+        position: fixed;
+        display: none;
+        box-sizing: border-box;
+        border: 1px solid var(--accent);
+        box-shadow:
+          0 0 0 1px rgba(0, 0, 0, 0.55),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+        pointer-events: none;
+      }
+      #sel.on {
+        display: block;
+      }
+      .handle {
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        margin: -5px 0 0 -5px;
+        background: #fff;
+        border: 1px solid var(--accent);
+        border-radius: 2px;
+        pointer-events: auto;
+      }
+      .handle[data-h='nw'] { left: 0; top: 0; cursor: nwse-resize; }
+      .handle[data-h='n'] { left: 50%; top: 0; cursor: ns-resize; }
+      .handle[data-h='ne'] { left: 100%; top: 0; cursor: nesw-resize; }
+      .handle[data-h='e'] { left: 100%; top: 50%; cursor: ew-resize; }
+      .handle[data-h='se'] { left: 100%; top: 100%; cursor: nwse-resize; }
+      .handle[data-h='s'] { left: 50%; top: 100%; cursor: ns-resize; }
+      .handle[data-h='sw'] { left: 0; top: 100%; cursor: nesw-resize; }
+      .handle[data-h='w'] { left: 0; top: 50%; cursor: ew-resize; }
+      #size {
+        position: absolute;
+        left: 0;
+        top: -24px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.72);
+        color: #fff;
+        font-size: 12px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+      #hint {
+        position: fixed;
+        top: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.66);
+        color: #fff;
+        font-size: 13px;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      #bar {
+        position: fixed;
+        left: 0;
+        top: 0;
+        display: none;
+        align-items: center;
+        gap: 2px;
+        padding: 3px 5px;
+        border-radius: 9px;
+        background: var(--bar-bg);
+        border: 1px solid var(--bar-border);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        cursor: default;
+        z-index: 5;
+      }
+      #bar.on {
+        display: flex;
+      }
+      #bar button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        height: 24px;
+        min-width: 24px;
+        padding: 0 4px;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--fg);
+        font-size: 11px;
+        cursor: pointer;
+      }
+      #bar button:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+      #bar button.on {
+        background: rgba(77, 163, 255, 0.9);
+        color: #fff;
+      }
+      #bar button.primary {
+        background: rgba(77, 163, 255, 0.9);
+        color: #fff;
+        padding: 0 6px;
+      }
+      #bar button.primary:hover {
+        background: rgba(77, 163, 255, 1);
+      }
+      #bar button.danger:hover {
+        background: rgba(207, 34, 46, 0.85);
+        color: #fff;
+      }
+      #bar svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+      }
+      .sep {
+        width: 1px;
+        height: 14px;
+        margin: 0 1px;
+        background: var(--bar-border);
+      }
+      .swatch {
+        width: 14px;
+        height: 14px;
+        min-width: 14px;
+        padding: 0;
+        border-radius: 50%;
+        border: 2px solid transparent;
+        box-sizing: border-box;
+      }
+      .swatch.on {
+        border-color: #fff;
+      }
+      .width-control {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 2px;
+      }
+      #width {
+        width: 62px;
+        height: 14px;
+        margin: 0;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+      #widthValue {
+        min-width: 14px;
+        text-align: center;
+        font-size: 11px;
+        line-height: 14px;
+        color: var(--fg);
+        font-variant-numeric: tabular-nums;
+      }
+      /* A circle that follows the pointer while a drawing tool is active, so
+         the brush size is visible before the stroke is made. */
+      #brushCursor {
+        position: fixed;
+        z-index: 4;
+        box-sizing: border-box;
+        border: 1px solid #fff;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+        pointer-events: none;
+        transform: translate(-50%, -50%);
+      }
+      #brushCursor::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 2px;
+        height: 2px;
+        margin: -1px 0 0 -1px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+      }
+      #widthHud {
+        position: fixed;
+        z-index: 8;
+        padding: 4px 8px;
+        border-radius: 6px;
+        background: rgba(0, 0, 0, 0.78);
+        color: #fff;
+        font-size: 12px;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      /* A contenteditable div, not an input: it grows with its text up to the
+         selection edge and then wraps. The font size / line height are set from
+         the brush width in JS. */
+      #textInput {
+        position: fixed;
+        z-index: 6;
+        display: none;
+        box-sizing: border-box;
+        min-width: 30px;
+        padding: 2px 4px;
+        border: 1px dashed currentColor;
+        border-radius: 3px;
+        outline: none;
+        background: rgba(0, 0, 0, 0.55);
+        font-family: inherit;
+        font-weight: 600;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        word-break: break-word;
+        overflow-x: hidden;
+        overflow-y: auto;
+      }
+      #textInput:not([hidden]) {
+        display: inline-block;
+      }
+      #toast {
+        position: fixed;
+        left: 50%;
+        top: 72px;
+        transform: translateX(-50%);
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.78);
+        color: #fff;
+        font-size: 13px;
+        pointer-events: none;
+        z-index: 7;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="shot" alt="" draggable="false" />
+    <canvas id="dim"></canvas>
+    <canvas id="ink"></canvas>
+    <div id="stage"></div>
+    <div id="sel">
+      <div class="handle" data-h="nw"></div>
+      <div class="handle" data-h="n"></div>
+      <div class="handle" data-h="ne"></div>
+      <div class="handle" data-h="e"></div>
+      <div class="handle" data-h="se"></div>
+      <div class="handle" data-h="s"></div>
+      <div class="handle" data-h="sw"></div>
+      <div class="handle" data-h="w"></div>
+      <div id="size"></div>
+    </div>
+    <div id="hint"></div>
+    <div id="bar">
+      <button data-tool="select" class="on" title="选择">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5l9.5 7.6-4.3.6 2.2 4.1-1.8 1-2.2-4.1L3 13.4z"/></svg>
+      </button>
+      <button data-tool="rect" title="矩形">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="9"/></svg>
+      </button>
+      <button data-tool="ellipse" title="椭圆">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="8" rx="5.5" ry="4.5"/></svg>
+      </button>
+      <button data-tool="arrow" title="箭头">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 13L13 3M13 3H7M13 3v6"/></svg>
+      </button>
+      <button data-tool="pen" title="画笔">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 13.5l.8-3.6 7.6-7.6 2.8 2.8-7.6 7.6z"/></svg>
+      </button>
+      <button data-tool="text" title="文字">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2h10v2.2h-1.6V3.6H8.9v8.8h1.6V14H5.5v-1.6h1.6V3.6H4.6v.6H3z"/></svg>
+      </button>
+      <button data-tool="mosaic" title="马赛克">
+        <svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="3.4" height="3.4"/><rect x="6.3" y="2" width="3.4" height="3.4"/><rect x="10.6" y="2" width="3.4" height="3.4"/><rect x="4.1" y="6.3" width="3.4" height="3.4"/><rect x="8.4" y="6.3" width="3.4" height="3.4"/><rect x="2" y="10.6" width="3.4" height="3.4"/><rect x="6.3" y="10.6" width="3.4" height="3.4"/><rect x="10.6" y="10.6" width="3.4" height="3.4"/></svg>
+      </button>
+      <span class="sep"></span>
+      <button class="swatch on" data-color="#ff3b30" style="background:#ff3b30"></button>
+      <button class="swatch" data-color="#ffd60a" style="background:#ffd60a"></button>
+      <button class="swatch" data-color="#34c759" style="background:#34c759"></button>
+      <button class="swatch" data-color="#0a84ff" style="background:#0a84ff"></button>
+      <button class="swatch" data-color="#ffffff" style="background:#fff"></button>
+      <button class="swatch" data-color="#111111" style="background:#111"></button>
+      <span class="sep"></span>
+      <span class="width-control">
+        <input id="width" type="range" min="1" max="30" step="1" value="4" />
+        <span id="widthValue">4</span>
+      </span>
+      <span class="sep"></span>
+      <button data-action="undo" title="撤销">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5L2.5 6.5l3 3"/><path d="M2.5 6.5h6a4 4 0 010 8H6"/></svg>
+      </button>
+      <span class="sep"></span>
+      <button class="primary" data-action="copy" title="复制">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7A1.2 1.2 0 009.3 2.5H3.7A1.2 1.2 0 002.5 3.7v5.6a1.2 1.2 0 001.2 1.2h1.8"/></svg>
+      </button>
+      <button data-action="save" title="保存">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5h8.2L13.5 5.3v8.2h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg>
+      </button>
+      <button data-action="pin" title="贴图">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9.5 2.5l4 4-1.4 1.4-.7-.2-2.8 2.8.2 2.1-1.4 1.4-4-4 1.4-1.4 2.1.2 2.8-2.8-.2-.7z"/><path d="M3 13l3.5-3.5"/></svg>
+      </button>
+      <button class="danger" data-action="cancel" title="取消">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+      </button>
+    </div>
+    <div id="brushCursor" hidden></div>
+    <div id="widthHud" hidden></div>
+    <div
+      id="textInput"
+      contenteditable="plaintext-only"
+      role="textbox"
+      aria-multiline="true"
+      spellcheck="false"
+      hidden
+    ></div>
+    <div id="toast" hidden></div>
+    <script>
+      (() => {
+        const host = window.ScreenshotHost || null
+        const shot = document.getElementById('shot')
+        const dim = document.getElementById('dim')
+        const ink = document.getElementById('ink')
+        const stage = document.getElementById('stage')
+        const selEl = document.getElementById('sel')
+        const sizeEl = document.getElementById('size')
+        const hint = document.getElementById('hint')
+        const bar = document.getElementById('bar')
+        const textInput = document.getElementById('textInput')
+        const toast = document.getElementById('toast')
+        const widthInput = document.getElementById('width')
+        const widthValue = document.getElementById('widthValue')
+        const brushCursor = document.getElementById('brushCursor')
+        const widthHud = document.getElementById('widthHud')
+
+        /** Labels arrive from the main process (see labels.ts). */
+        let labels = {}
+        let dpr = 1
+        /** Selection in CSS px; null until the user drags one. */
+        let sel = null
+        /** idle | selecting | moving | resizing | drawing */
+        let mode = 'idle'
+        let tool = 'select'
+        let color = '#ff3b30'
+        let lineWidth = 4
+        /** Finished annotations, in CSS px. */
+        let annotations = []
+        let current = null
+        /** Gesture state: start point, original selection, or resize handle. */
+        let drag = null
+        /** Where the text tool's input sits, while it is open. */
+        let textAnchor = null
+        /** Content width available to the text box before it wraps. */
+        let textMaxWidth = 0
+        /** Source-image pixels per CSS px, used by the size readout and export. */
+        let scaleX = 1
+        let scaleY = 1
+        let toastTimer = 0
+        let widthHudTimer = 0
+        /** An export/copy/save/pin is in flight; ignore repeat triggers. */
+        let busy = false
+
+        /** A small scratch canvas used by the mosaic brush for each stamp. */
+        const mosaicPatch = document.createElement('canvas')
+        const mosaicPatchCtx = mosaicPatch.getContext('2d')
+
+        // ── labels ───────────────────────────────────────────────────────────
+
+        function applyLabels() {
+          const text = (key, fallback) => labels[key] || fallback
+          hint.textContent = text('hint', '拖动选择区域 · Enter 复制 · Esc 取消')
+          for (const btn of bar.querySelectorAll('[data-tool]')) {
+            btn.title = text(btn.dataset.tool, btn.dataset.tool)
+          }
+          const actions = {
+            undo: text('undo', '撤销'),
+            copy: text('copy', '复制'),
+            save: text('save', '保存'),
+            pin: text('pin', '贴图'),
+            cancel: text('cancel', '取消'),
+          }
+          for (const btn of bar.querySelectorAll('[data-action]')) {
+            const label = actions[btn.dataset.action]
+            if (!label) continue
+            btn.title = label
+            btn.setAttribute('aria-label', label)
+          }
+          updateWidthLabel()
+        }
+
+        function showToast(message) {
+          if (!message) return
+          toast.textContent = message
+          toast.hidden = false
+          clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => {
+            toast.hidden = true
+          }, 1800)
+        }
+
+        // ── brush width ──────────────────────────────────────────────────────
+
+        /** Text size follows the brush width (4x), with a readable minimum. */
+        function fontSizeForWidth(width) {
+          return Math.max(12, Math.round(width * 4))
+        }
+
+        function widthDisplayValue() {
+          return tool === 'text' ? fontSizeForWidth(lineWidth) : lineWidth
+        }
+
+        function updateWidthLabel() {
+          widthValue.textContent = String(widthDisplayValue())
+          const label = tool === 'text' ? labels.fontSize || '字号' : labels.brushSize || '粗细'
+          widthInput.title = label
+          widthInput.setAttribute('aria-label', label)
+        }
+
+        function applyTextInputFont() {
+          const size = fontSizeForWidth(lineWidth)
+          textInput.style.fontSize = `${size}px`
+          textInput.style.lineHeight = `${Math.round(size * 1.3)}px`
+        }
+
+        function setLineWidth(value, hudAt) {
+          lineWidth = Math.min(30, Math.max(1, Math.round(Number(value) || 1)))
+          widthInput.value = String(lineWidth)
+          updateWidthLabel()
+          updateBrushCursorSize()
+          if (!textInput.hidden) applyTextInputFont()
+          if (hudAt) showWidthHud(hudAt.x, hudAt.y)
+        }
+
+        function updateBrushCursorSize() {
+          const size = Math.max(6, lineWidth)
+          brushCursor.style.width = `${size}px`
+          brushCursor.style.height = `${size}px`
+        }
+
+        function showWidthHud(x, y) {
+          const label = tool === 'text' ? labels.fontSize || '字号' : labels.brushSize || '粗细'
+          widthHud.textContent = `${label} ${widthDisplayValue()}`
+          widthHud.hidden = false
+          widthHud.style.left = `${Math.min(window.innerWidth - 110, Math.max(8, x + 16))}px`
+          widthHud.style.top = `${Math.min(window.innerHeight - 40, Math.max(8, y + 16))}px`
+          clearTimeout(widthHudTimer)
+          widthHudTimer = setTimeout(() => {
+            widthHud.hidden = true
+          }, 900)
+        }
+
+        /**
+         * Show a circle the size of the current brush under the pointer while
+         * a drawing tool is active. `select` and `text` keep their own cursors.
+         */
+        function updateBrushCursor(p, overBar) {
+          const drawing = tool !== 'select' && tool !== 'text'
+          if (!drawing || overBar || document.activeElement === textInput) {
+            brushCursor.hidden = true
+            return
+          }
+          brushCursor.hidden = false
+          brushCursor.style.left = `${p.x}px`
+          brushCursor.style.top = `${p.y}px`
+        }
+
+        // ── canvases ─────────────────────────────────────────────────────────
+
+        function resizeCanvases() {
+          dpr = window.devicePixelRatio || 1
+          for (const canvas of [dim, ink]) {
+            canvas.width = Math.max(1, Math.round(window.innerWidth * dpr))
+            canvas.height = Math.max(1, Math.round(window.innerHeight * dpr))
+          }
+        }
+
+        /** Darken everything except the selected hole. */
+        function drawDim() {
+          const ctx = dim.getContext('2d')
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.45)'
+          ctx.fillRect(0, 0, window.innerWidth, window.innerHeight)
+          if (sel) ctx.clearRect(sel.x, sel.y, sel.w, sel.h)
+        }
+
+        function drawAnnotation(ctx, a) {
+          if (a.type === 'pen' && a.points.length < 2) return
+          ctx.save()
+          ctx.strokeStyle = a.color
+          ctx.fillStyle = a.color
+          ctx.lineWidth = a.width
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
+          if (a.type === 'rect') {
+            const x = Math.min(a.x1, a.x2)
+            const y = Math.min(a.y1, a.y2)
+            ctx.strokeRect(x, y, Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1))
+          } else if (a.type === 'ellipse') {
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            ctx.beginPath()
+            ctx.ellipse(cx, cy, Math.abs(a.x2 - a.x1) / 2, Math.abs(a.y2 - a.y1) / 2, 0, 0, Math.PI * 2)
+            ctx.stroke()
+          } else if (a.type === 'arrow') {
+            const angle = Math.atan2(a.y2 - a.y1, a.x2 - a.x1)
+            const head = Math.max(10, a.width * 4)
+            ctx.beginPath()
+            ctx.moveTo(a.x1, a.y1)
+            ctx.lineTo(a.x2, a.y2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(a.x2, a.y2)
+            ctx.lineTo(a.x2 - head * Math.cos(angle - Math.PI / 6), a.y2 - head * Math.sin(angle - Math.PI / 6))
+            ctx.lineTo(a.x2 - head * Math.cos(angle + Math.PI / 6), a.y2 - head * Math.sin(angle + Math.PI / 6))
+            ctx.closePath()
+            ctx.fill()
+          } else if (a.type === 'pen') {
+            ctx.beginPath()
+            ctx.moveTo(a.points[0].x, a.points[0].y)
+            for (let i = 1; i < a.points.length; i++) ctx.lineTo(a.points[i].x, a.points[i].y)
+            ctx.stroke()
+          } else if (a.type === 'text') {
+            ctx.font = textFont(a.size)
+            ctx.textBaseline = 'top'
+            // A dark outline keeps light text readable over light windows.
+            ctx.lineWidth = Math.max(2, a.size / 8)
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
+            ctx.fillStyle = a.color
+            const lineHeight = Math.round(a.size * 1.3)
+            const maxWidth = a.maxWidth || window.innerWidth - a.x
+            const lines = wrapText(ctx, a.text, maxWidth)
+            for (let i = 0; i < lines.length; i++) {
+              const y = a.y + i * lineHeight
+              ctx.strokeText(lines[i], a.x, y)
+              ctx.fillText(lines[i], a.x, y)
+            }
+          } else if (a.type === 'mosaic') {
+            drawMosaicStroke(ctx, a)
+          }
+          ctx.restore()
+        }
+
+        /**
+         * Wrap a text annotation the same way the contenteditable input does:
+         * explicit newlines break, words break at the last space, and a word
+         * wider than the line breaks by character (CJK has no spaces).
+         */
+        function wrapText(ctx, text, maxWidth) {
+          const lines = []
+          for (const paragraph of text.split('\n')) {
+            const tokens = paragraph.split(/(\s+)/)
+            let line = ''
+            for (const token of tokens) {
+              const test = line + token
+              if (line && ctx.measureText(test).width > maxWidth) {
+                lines.push(line.replace(/\s+$/, ''))
+                line = token.replace(/^\s+/, '')
+                // A single token may still be too wide; break it by characters.
+                while (line && ctx.measureText(line).width > maxWidth) {
+                  let cut = line.length - 1
+                  while (cut > 1 && ctx.measureText(line.slice(0, cut)).width > maxWidth) cut--
+                  lines.push(line.slice(0, cut))
+                  line = line.slice(cut)
+                }
+              } else {
+                line = test
+              }
+            }
+            lines.push(line.replace(/\s+$/, ''))
+          }
+          return lines
+        }
+
+        /**
+         * Paint a pixelated stroke along the recorded points.
+         *
+         * Each stamp samples the ORIGINAL picture into a small patch and draws
+         * it through a circular clip. That makes the mosaic a brush (any
+         * position, any width) instead of a rectangle, and keeps it correct
+         * when annotations are stacked. A 3–8 cell patch keeps the blocks
+         * visible even for a thin brush.
+         */
+        function drawMosaicStroke(ctx, a) {
+          if (!a.points || a.points.length === 0) return
+          const r = Math.max(0.5, a.width / 2)
+          const cells = Math.max(3, Math.min(8, Math.round(a.width / 3)))
+          const stamp = (x, y) => {
+            const sx = (x - r) * scaleX
+            const sy = (y - r) * scaleY
+            const sw = Math.max(1, 2 * r * scaleX)
+            const sh = Math.max(1, 2 * r * scaleY)
+            mosaicPatch.width = cells
+            mosaicPatch.height = cells
+            mosaicPatchCtx.clearRect(0, 0, cells, cells)
+            mosaicPatchCtx.drawImage(shot, sx, sy, sw, sh, 0, 0, cells, cells)
+            ctx.save()
+            ctx.beginPath()
+            ctx.arc(x, y, r, 0, Math.PI * 2)
+            ctx.clip()
+            ctx.imageSmoothingEnabled = false
+            ctx.drawImage(mosaicPatch, 0, 0, cells, cells, x - r, y - r, r * 2, r * 2)
+            ctx.restore()
+          }
+          if (a.points.length === 1) {
+            stamp(a.points[0].x, a.points[0].y)
+            return
+          }
+          for (let i = 1; i < a.points.length; i++) {
+            const p0 = a.points[i - 1]
+            const p1 = a.points[i]
+            const dx = p1.x - p0.x
+            const dy = p1.y - p0.y
+            const dist = Math.hypot(dx, dy)
+            const step = Math.max(1, r / 2)
+            const n = Math.max(1, Math.ceil(dist / step))
+            for (let j = 0; j <= n; j++) stamp(p0.x + (dx * j) / n, p0.y + (dy * j) / n)
+          }
+        }
+
+        function drawInk() {
+          const ctx = ink.getContext('2d')
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
+          if (!sel) return
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(sel.x, sel.y, sel.w, sel.h)
+          ctx.clip()
+          for (const a of annotations) drawAnnotation(ctx, a)
+          if (current) drawAnnotation(ctx, current)
+          ctx.restore()
+        }
+
+        // ── geometry ─────────────────────────────────────────────────────────
+
+        const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+
+        function point(e) {
+          return { x: clamp(e.clientX, 0, window.innerWidth), y: clamp(e.clientY, 0, window.innerHeight) }
+        }
+
+        function inside(p) {
+          return !!sel && p.x >= sel.x && p.x <= sel.x + sel.w && p.y >= sel.y && p.y <= sel.y + sel.h
+        }
+
+        function insideSel(p) {
+          if (!sel) return p
+          return { x: clamp(p.x, sel.x, sel.x + sel.w), y: clamp(p.y, sel.y, sel.y + sel.h) }
+        }
+
+        function rectBetween(a, b) {
+          const x = clamp(Math.min(a.x, b.x), 0, window.innerWidth)
+          const y = clamp(Math.min(a.y, b.y), 0, window.innerHeight)
+          return {
+            x,
+            y,
+            w: clamp(Math.abs(b.x - a.x), 0, window.innerWidth - x),
+            h: clamp(Math.abs(b.y - a.y), 0, window.innerHeight - y),
+          }
+        }
+
+        function moveRect(origin, dx, dy) {
+          return {
+            x: clamp(origin.x + dx, 0, window.innerWidth - origin.w),
+            y: clamp(origin.y + dy, 0, window.innerHeight - origin.h),
+            w: origin.w,
+            h: origin.h,
+          }
+        }
+
+        function resizeRect(origin, handle, p) {
+          let left = origin.x
+          let right = origin.x + origin.w
+          let top = origin.y
+          let bottom = origin.y + origin.h
+          if (handle.includes('w')) left = clamp(p.x, 0, right - 4)
+          if (handle.includes('e')) right = clamp(p.x, left + 4, window.innerWidth)
+          if (handle.includes('n')) top = clamp(p.y, 0, bottom - 4)
+          if (handle.includes('s')) bottom = clamp(p.y, top + 4, window.innerHeight)
+          return { x: left, y: top, w: right - left, h: bottom - top }
+        }
+
+        // ── selection chrome ─────────────────────────────────────────────────
+
+        function updateSelDom() {
+          const on = !!sel && sel.w >= 1 && sel.h >= 1
+          selEl.classList.toggle('on', on)
+          if (!on) return
+          selEl.style.left = sel.x + 'px'
+          selEl.style.top = sel.y + 'px'
+          selEl.style.width = sel.w + 'px'
+          selEl.style.height = sel.h + 'px'
+          sizeEl.textContent = `${Math.round(sel.w * scaleX)} × ${Math.round(sel.h * scaleY)}`
+          sizeEl.style.top = sel.y < 26 ? '4px' : '-24px'
+        }
+
+        function showBar() {
+          if (!sel) return
+          hint.hidden = true
+          bar.classList.add('on')
+          // The bar's width is only known after it is laid out.
+          requestAnimationFrame(placeBar)
+        }
+
+        function hideBar() {
+          bar.classList.remove('on')
+          hint.hidden = !!sel
+        }
+
+        function placeBar() {
+          if (!sel || !bar.classList.contains('on')) return
+          const bw = bar.offsetWidth
+          const bh = bar.offsetHeight
+          const below = sel.y + sel.h + 12
+          const above = sel.y - bh - 12
+          const top = below + bh <= window.innerHeight - 8 ? below : Math.max(8, above)
+          const left = clamp(sel.x + sel.w / 2 - bw / 2, 8, Math.max(8, window.innerWidth - bw - 8))
+          bar.style.left = left + 'px'
+          bar.style.top = top + 'px'
+        }
+
+        function clearAnnotations() {
+          annotations = []
+          current = null
+          cancelText()
+          drawInk()
+        }
+
+        // ── text tool ────────────────────────────────────────────────────────
+
+        /**
+         * Open the inline editor at `p`, clamped to the selection.
+         *
+         * The export clips the ink to the selection, so the editor must not be
+         * allowed to grow past it either: a box hanging below the selection
+         * would show text the saved picture cuts off. The origin is pulled back
+         * so that at least one line fits inside the selection.
+         */
+        function openTextInput(p) {
+          const size = fontSizeForWidth(lineWidth)
+          const lineHeight = Math.round(size * 1.3)
+          // Border (1) + padding (2) above and below the first line.
+          const chrome = 6
+          const selLeft = sel ? sel.x : 0
+          const selTop = sel ? sel.y : 0
+          const right = sel ? sel.x + sel.w : window.innerWidth
+          const bottom = sel ? sel.y + sel.h : window.innerHeight
+          const minW = 30
+          const minH = lineHeight + chrome
+          const left = clamp(p.x, selLeft, Math.max(selLeft, right - minW - 10))
+          const top = clamp(p.y, selTop, Math.max(selTop, bottom - minH))
+          // The contenteditable's content origin is inside its border + padding
+          // (1px + 4px horizontally, 1px + 2px vertically) plus the half-leading
+          // the line box adds above the glyphs — the canvas draws with
+          // textBaseline 'top', so the anchor has to include it to land where
+          // the editor showed the text.
+          textAnchor = { x: left + 5, y: top + 3 + (lineHeight - size) / 2 }
+          textMaxWidth = Math.max(minW, right - textAnchor.x - 5)
+          textInput.hidden = false
+          textInput.style.left = `${left}px`
+          textInput.style.top = `${top}px`
+          textInput.style.color = color
+          // The box includes its own 1px border + 4px horizontal padding.
+          textInput.style.maxWidth = `${textMaxWidth + 10}px`
+          textInput.style.maxHeight = `${Math.max(minH, bottom - top)}px`
+          textInput.textContent = ''
+          applyTextInputFont()
+          textInput.focus()
+        }
+
+        function commitText() {
+          if (textInput.hidden) return
+          // innerText keeps the line breaks inserted with Shift+Enter; trim the
+          // trailing newline the browser may leave behind.
+          const value = textInput.innerText.replace(/\n+$/, '').trim()
+          const anchor = textAnchor
+          const maxWidth = textMaxWidth
+          textInput.hidden = true
+          textInput.textContent = ''
+          textInput.blur()
+          textAnchor = null
+          textMaxWidth = 0
+          if (!value || !anchor) return
+          annotations.push({
+            type: 'text',
+            x: anchor.x,
+            y: anchor.y,
+            text: value,
+            color,
+            size: fontSizeForWidth(lineWidth),
+            maxWidth,
+          })
+          drawInk()
+        }
+
+        function cancelText() {
+          textInput.hidden = true
+          textInput.textContent = ''
+          textAnchor = null
+          textMaxWidth = 0
+          textInput.blur()
+        }
+
+        /** The canvas font for a text annotation; the hit box must use it too. */
+        function textFont(size) {
+          return `600 ${size}px system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif`
+        }
+
+        /**
+         * Where a committed text annotation sits, in CSS pixels.
+         *
+         * Mirrors drawAnnotation: same font, same wrap width, same line height,
+         * so a drag grabs exactly the text that is painted.
+         */
+        function textBounds(a, ctx) {
+          ctx.font = textFont(a.size)
+          const maxWidth = a.maxWidth || window.innerWidth - a.x
+          const lines = wrapText(ctx, a.text, maxWidth)
+          let width = 0
+          for (const line of lines) width = Math.max(width, ctx.measureText(line).width)
+          return {
+            x: a.x,
+            y: a.y,
+            w: Math.max(8, width),
+            h: Math.max(1, lines.length * Math.round(a.size * 1.3)),
+          }
+        }
+
+        /** Topmost text annotation under `p`, or null. */
+        function textAt(p) {
+          const ctx = ink.getContext('2d')
+          const pad = 4
+          for (let i = annotations.length - 1; i >= 0; i--) {
+            const a = annotations[i]
+            if (a.type !== 'text') continue
+            const b = textBounds(a, ctx)
+            if (p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad) {
+              return { index: i, a }
+            }
+          }
+          return null
+        }
+
+        /** Drag a placed text annotation, keeping it inside the region. */
+        function moveText(p) {
+          const a = annotations[drag.index]
+          if (!a) return
+          a.x = drag.origin.x + (p.x - drag.start.x)
+          a.y = drag.origin.y + (p.y - drag.start.y)
+          const b = textBounds(a, ink.getContext('2d'))
+          const left = sel ? sel.x : 0
+          const top = sel ? sel.y : 0
+          const right = sel ? sel.x + sel.w : window.innerWidth
+          const bottom = sel ? sel.y + sel.h : window.innerHeight
+          // Clamped to the region because the export clips to it: text dragged
+          // outside would simply be missing from the picture. A box wider than
+          // the region stays at its left/top edge.
+          a.x = clamp(a.x, left, Math.max(left, right - b.w))
+          a.y = clamp(a.y, top, Math.max(top, bottom - b.h))
+          drawInk()
+        }
+
+        textInput.addEventListener('keydown', (e) => {
+          if (e.isComposing) return
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            // The document-level handler must not also treat this Enter as
+            // "copy the screenshot": commitText blurs the input, so by the
+            // time the event bubbles, activeElement is no longer the input.
+            e.stopPropagation()
+            commitText()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            cancelText()
+          }
+          // Shift+Enter falls through: the contenteditable inserts a newline
+          // and the box grows by itself.
+        })
+        // Keep pasted text plain; the annotation only understands text.
+        textInput.addEventListener('paste', (e) => {
+          e.preventDefault()
+          const text = e.clipboardData ? e.clipboardData.getData('text/plain') : ''
+          if (text) document.execCommand('insertText', false, text)
+        })
+        textInput.addEventListener('blur', commitText)
+
+        // ── drawing ──────────────────────────────────────────────────────────
+
+        function startDraw(p) {
+          if (!sel) return
+          if (tool === 'text') {
+            commitText()
+            // Pressing on text that is already placed moves it; anywhere else
+            // starts a new one. Without this the only way to fix a misplaced
+            // text was to undo it and type it again.
+            const hit = textAt(p)
+            if (hit) {
+              mode = 'textMoving'
+              drag = { start: p, origin: { x: hit.a.x, y: hit.a.y }, index: hit.index }
+              stage.style.cursor = 'move'
+              return
+            }
+            openTextInput(insideSel(p))
+            return
+          }
+          const q = insideSel(p)
+          mode = 'drawing'
+          drag = { start: q }
+          if (tool === 'pen' || tool === 'mosaic') {
+            current = { type: tool, points: [q], color, width: lineWidth }
+          } else {
+            current = { type: tool, x1: q.x, y1: q.y, x2: q.x, y2: q.y, color, width: lineWidth }
+          }
+          drawInk()
+        }
+
+        function updateDraw(p) {
+          if (!current) return
+          const q = insideSel(p)
+          if (current.type === 'pen' || current.type === 'mosaic') {
+            const last = current.points[current.points.length - 1]
+            if (!last || last.x !== q.x || last.y !== q.y) current.points.push(q)
+          } else {
+            current.x2 = q.x
+            current.y2 = q.y
+          }
+          drawInk()
+        }
+
+        function finishDraw(p) {
+          if (!current) return
+          updateDraw(p)
+          if (current.type === 'pen' || current.type === 'mosaic') {
+            // A single mosaic click is a dot; a single pen point is not a line.
+            if (current.points.length > 1 || current.type === 'mosaic') annotations.push(current)
+          } else if (Math.abs(current.x2 - current.x1) > 2 || Math.abs(current.y2 - current.y1) > 2) {
+            annotations.push(current)
+          }
+          current = null
+          drawInk()
+        }
+
+        // ── pointer events ───────────────────────────────────────────────────
+
+        stage.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return
+          // Keep the browser's default focus action from stealing focus back
+          // from the text tool's input (the stage itself is not focusable).
+          e.preventDefault()
+          if (document.activeElement === textInput) commitText()
+          const p = point(e)
+          if (sel && inside(p)) {
+            if (tool === 'select') {
+              mode = 'moving'
+              drag = { start: p, origin: { ...sel } }
+            } else {
+              startDraw(p)
+            }
+            stage.setPointerCapture(e.pointerId)
+            return
+          }
+          // A press outside the selection starts a new one; the previous
+          // annotations belong to the previous region.
+          clearAnnotations()
+          sel = { x: p.x, y: p.y, w: 0, h: 0 }
+          mode = 'selecting'
+          drag = { start: p }
+          updateSelDom()
+          drawDim()
+          hideBar()
+          stage.setPointerCapture(e.pointerId)
+        })
+
+        window.addEventListener('pointermove', (e) => {
+          const p = point(e)
+          const overBar = !!(e.target.closest && e.target.closest('#bar'))
+          const drawing = tool !== 'select' && tool !== 'text'
+          if (!drag) {
+            // Drawing tools hide the OS crosshair in favour of the brush
+            // circle; select/text keep their own cursor. The text tool shows
+            // "move" over a placed annotation, which is where a drag grabs it.
+            const canMove =
+              !!sel && inside(p) && (tool === 'select' || (tool === 'text' && !!textAt(p)))
+            stage.style.cursor = drawing ? 'none' : canMove ? 'move' : 'crosshair'
+            updateBrushCursor(p, overBar)
+            return
+          }
+          updateBrushCursor(p, overBar)
+          if (mode === 'selecting') {
+            sel = rectBetween(drag.start, p)
+            updateSelDom()
+            drawDim()
+          } else if (mode === 'moving') {
+            sel = moveRect(drag.origin, p.x - drag.start.x, p.y - drag.start.y)
+            updateSelDom()
+            drawDim()
+            drawInk()
+          } else if (mode === 'resizing') {
+            sel = resizeRect(drag.origin, drag.handle, p)
+            updateSelDom()
+            drawDim()
+            drawInk()
+          } else if (mode === 'drawing') {
+            updateDraw(p)
+          } else if (mode === 'textMoving') {
+            moveText(p)
+          }
+        })
+
+        stage.addEventListener('pointerleave', () => {
+          brushCursor.hidden = true
+        })
+
+        window.addEventListener('pointerup', (e) => {
+          if (!drag) return
+          const p = point(e)
+          if (mode === 'selecting') {
+            sel = rectBetween(drag.start, p)
+            if (sel.w < 4 || sel.h < 4) {
+              sel = null
+              hideBar()
+            } else {
+              showBar()
+            }
+            updateSelDom()
+            drawDim()
+            drawInk()
+          } else if (mode === 'drawing') {
+            finishDraw(p)
+          } else if (mode === 'moving' || mode === 'resizing') {
+            placeBar()
+          }
+          mode = 'idle'
+          drag = null
+        })
+
+        // Handles sit above the stage; their gesture is the same resize path.
+        for (const handle of selEl.querySelectorAll('.handle')) {
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return
+            if (document.activeElement === textInput) commitText()
+            e.preventDefault()
+            e.stopPropagation()
+            if (!sel) return
+            mode = 'resizing'
+            drag = { start: point(e), origin: { ...sel }, handle: handle.dataset.h }
+            handle.setPointerCapture(e.pointerId)
+          })
+        }
+
+        // Double-click inside the region copies it, as Snipaste does. A
+        // pointerdown has no click count (`detail` is always 0), so this must
+        // be a real dblclick listener rather than a check in the press handler.
+        stage.addEventListener('dblclick', (e) => {
+          if (!sel) return
+          if (!inside(point(e))) return
+          e.preventDefault()
+          void copyNow()
+        })
+
+        // Right-click: clear the region first, exit on the second one.
+        stage.addEventListener('contextmenu', (e) => {
+          e.preventDefault()
+          if (sel) {
+            sel = null
+            clearAnnotations()
+            updateSelDom()
+            drawDim()
+            hideBar()
+            hint.hidden = false
+          } else {
+            host && host.cancel()
+          }
+        })
+
+        // ── toolbar ──────────────────────────────────────────────────────────
+
+        function setTool(next) {
+          tool = next
+          for (const btn of bar.querySelectorAll('[data-tool]')) {
+            btn.classList.toggle('on', btn.dataset.tool === next)
+          }
+          stage.style.cursor = next === 'select' ? 'default' : next === 'text' ? 'crosshair' : 'none'
+          // The same slider shows a line width for drawing tools and the
+          // derived font size for the text tool.
+          updateWidthLabel()
+        }
+
+        for (const btn of bar.querySelectorAll('[data-tool]')) {
+          btn.addEventListener('click', () => {
+            commitText()
+            setTool(btn.dataset.tool)
+          })
+        }
+        for (const btn of bar.querySelectorAll('.swatch')) {
+          btn.addEventListener('click', () => {
+            color = btn.dataset.color
+            for (const other of bar.querySelectorAll('.swatch')) other.classList.toggle('on', other === btn)
+            if (!textInput.hidden) textInput.style.color = color
+          })
+        }
+        widthInput.addEventListener('input', () => setLineWidth(widthInput.value))
+
+        // Wheel over the screenshot adjusts the brush size. The toolbar and the
+        // text input keep their own wheel behaviour (the slider is dragged).
+        window.addEventListener(
+          'wheel',
+          (e) => {
+            const target = e.target
+            if (target && target.closest && target.closest('#bar')) return
+            if (target === textInput) return
+            e.preventDefault()
+            setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY })
+          },
+          { passive: false },
+        )
+
+        setLineWidth(lineWidth)
+
+        function undo() {
+          if (annotations.length === 0) return
+          annotations.pop()
+          drawInk()
+        }
+
+        bar.querySelector('[data-action="undo"]').addEventListener('click', undo)
+
+        // ── export and host actions ──────────────────────────────────────────
+
+        function exportDataUrl() {
+          if (!sel) return ''
+          const outW = Math.max(1, Math.round(sel.w * scaleX))
+          const outH = Math.max(1, Math.round(sel.h * scaleY))
+          const canvas = document.createElement('canvas')
+          canvas.width = outW
+          canvas.height = outH
+          const ctx = canvas.getContext('2d')
+          ctx.drawImage(
+            shot,
+            Math.round(sel.x * scaleX),
+            Math.round(sel.y * scaleY),
+            Math.round(sel.w * scaleX),
+            Math.round(sel.h * scaleY),
+            0,
+            0,
+            outW,
+            outH,
+          )
+          // The ink canvas is backed at devicePixelRatio; scaling its crop to
+          // the output size makes strokes keep the same weight relative to the
+          // picture even when dpr and the capture scale differ.
+          ctx.drawImage(
+            ink,
+            Math.round(sel.x * dpr),
+            Math.round(sel.y * dpr),
+            Math.round(sel.w * dpr),
+            Math.round(sel.h * dpr),
+            0,
+            0,
+            outW,
+            outH,
+          )
+          return canvas.toDataURL('image/png')
+        }
+
+        async function copyNow() {
+          if (busy) return
+          if (!sel) {
+            showToast(labels.nothingSelected || '请先框选区域')
+            return
+          }
+          busy = true
+          try {
+            const dataUrl = exportDataUrl()
+            const result = await host.copy(dataUrl)
+            if (result && result.ok === false) showToast(labels.copyFailed || '复制失败')
+          } catch {
+            /* the window was closed by main */
+          } finally {
+            busy = false
+          }
+        }
+
+        async function saveNow() {
+          if (busy) return
+          if (!sel) {
+            showToast(labels.nothingSelected || '请先框选区域')
+            return
+          }
+          busy = true
+          try {
+            const dataUrl = exportDataUrl()
+            const result = await host.save(dataUrl)
+            if (result && !result.ok && !result.canceled) showToast(labels.saveFailed || '保存失败')
+          } catch {
+            /* the window was closed by main */
+          } finally {
+            busy = false
+          }
+        }
+
+        async function pinNow() {
+          if (busy) return
+          if (!sel) {
+            showToast(labels.nothingSelected || '请先框选区域')
+            return
+          }
+          busy = true
+          try {
+            const dataUrl = exportDataUrl()
+            const result = await host.pin({ dataUrl, x: sel.x, y: sel.y, w: sel.w, h: sel.h })
+            if (result && result.ok === false) showToast(labels.pinFailed || '贴图失败')
+          } catch {
+            /* the window was closed by main */
+          } finally {
+            busy = false
+          }
+        }
+
+        // Right-clicking the toolbar should not raise Chromium's page menu.
+        bar.addEventListener('contextmenu', (e) => e.preventDefault())
+
+        bar.querySelector('[data-action="copy"]').addEventListener('click', () => void copyNow())
+        bar.querySelector('[data-action="save"]').addEventListener('click', () => void saveNow())
+        bar.querySelector('[data-action="pin"]').addEventListener('click', () => void pinNow())
+        bar.querySelector('[data-action="cancel"]').addEventListener('click', () => host && host.cancel())
+
+        // ── keyboard ─────────────────────────────────────────────────────────
+
+        const TOOL_KEYS = { v: 'select', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic' }
+
+        document.addEventListener('keydown', (e) => {
+          if (document.activeElement === textInput) return
+          const mod = e.ctrlKey || e.metaKey
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            host && host.cancel()
+            return
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            void copyNow()
+            return
+          }
+          if (e.key === 'F3') {
+            e.preventDefault()
+            void pinNow()
+            return
+          }
+          if (mod && e.key.toLowerCase() === 'c') {
+            e.preventDefault()
+            void copyNow()
+            return
+          }
+          if (mod && e.key.toLowerCase() === 's') {
+            e.preventDefault()
+            void saveNow()
+            return
+          }
+          if (mod && e.key.toLowerCase() === 'z') {
+            e.preventDefault()
+            undo()
+            return
+          }
+          if (mod && e.key.toLowerCase() === 'a') {
+            e.preventDefault()
+            sel = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }
+            mode = 'idle'
+            drag = null
+            updateSelDom()
+            drawDim()
+            drawInk()
+            showBar()
+            return
+          }
+          if (!mod && !e.altKey && TOOL_KEYS[e.key.toLowerCase()]) {
+            commitText()
+            setTool(TOOL_KEYS[e.key.toLowerCase()])
+          }
+        })
+
+        // ── boot ─────────────────────────────────────────────────────────────
+
+        window.addEventListener('resize', () => {
+          if (shot.naturalWidth > 0) {
+            scaleX = shot.naturalWidth / Math.max(1, window.innerWidth)
+            scaleY = shot.naturalHeight / Math.max(1, window.innerHeight)
+          }
+          resizeCanvases()
+          drawDim()
+          drawInk()
+          updateSelDom()
+          placeBar()
+        })
+
+        async function boot() {
+          if (!host) {
+            hint.textContent = 'Screenshot host is unavailable'
+            return
+          }
+          const data = await host.init()
+          if (!data || !data.dataUrl) {
+            hint.textContent = 'Screenshot is unavailable'
+            return
+          }
+          labels = data.labels || {}
+          applyLabels()
+          shot.addEventListener('load', () => {
+            scaleX = shot.naturalWidth / Math.max(1, window.innerWidth)
+            scaleY = shot.naturalHeight / Math.max(1, window.innerHeight)
+            resizeCanvases()
+            drawDim()
+            drawInk()
+            host.shown()
+          })
+          shot.addEventListener('error', () => {
+            hint.textContent = 'Screenshot is unavailable'
+          })
+          shot.src = data.dataUrl
+        }
+
+        void boot().catch(() => {
+          hint.textContent = 'Screenshot is unavailable'
+          if (host) host.shown()
+        })
+      })()
+    </script>
+  </body>
+</html>

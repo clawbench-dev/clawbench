@@ -267,6 +267,15 @@ export interface DockTabPluginManifest {
    * switch writes the server config and the tab disappears when it is off.
    */
   feature?: DockFeature
+  /**
+   * Keep the tab when that server switch is off.
+   *
+   * Only for a feature whose own panel is the place that explains how to turn
+   * it back on (自我提升: the panel shows "未开启 + 去设置" and still lists
+   * history / memories). The backend must declare KeepVisibleWhenDisabled too;
+   * cmd/server's contract test fails when the two disagree.
+   */
+  keepVisibleWhenDisabled?: boolean
   /** Host/environment capability the tab needs. */
   capability?: DockCapability
   /** Settings category that owns this plugin's own configuration. */

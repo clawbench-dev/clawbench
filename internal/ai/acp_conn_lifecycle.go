@@ -422,6 +422,7 @@ func (c *ACPConn) createSessionLocked(ctx context.Context, cwd string, want conn
 	slog.Info("acp perf: ensureAliveWithSession.NewSession", "clawbench_sid", c.clawbenchSID, "elapsed", time.Since(newSessStart), "error", err)
 	if err != nil {
 		c.alive = false
+		c.aliveNow.Store(false)
 		return false, fmt.Errorf("acp: session/new: %w", err)
 	}
 
@@ -707,6 +708,7 @@ func (c *ACPConn) recoverExistingSession(ctx context.Context, cwd, acpSID string
 		// c.mu already held (see ensureAliveWithSession), so assign directly —
 		// taking the lock here would self-deadlock.
 		c.alive = true
+		c.aliveNow.Store(true)
 		slog.Info("acp conn: agent does not implement session/resume, recovering via LoadSession",
 			"clawbench_sid", c.clawbenchSID, "acp_sid", acpSID, "backend", c.agent.Backend)
 		if _, loadErr := c.recoverViaLoadSession(ctx, cwd, acpSID, true); loadErr != nil {
@@ -902,6 +904,7 @@ func (c *ACPConn) recoverViaLoadSession(ctx context.Context, cwd, loadSID string
 
 	if err != nil {
 		c.alive = false
+		c.aliveNow.Store(false)
 		c.loadSessionActive.Store(false)
 		return false, fmt.Errorf("acp: session/load: %w", err)
 	}
@@ -965,6 +968,7 @@ func (c *ACPConn) recoverViaResumeSession(ctx context.Context, cwd, acpSID strin
 			"acp_sid", acpSID,
 			"error", err)
 		c.alive = false
+		c.aliveNow.Store(false)
 		return fmt.Errorf("acp: ResumeSession failed for session %s: %w", acpSID, err)
 	}
 	c.acpSID = acpSID
@@ -1158,8 +1162,10 @@ func (c *ACPConn) killProcessLocked() {
 		c.cmd = nil
 	}
 	c.alive = false
+	c.aliveNow.Store(false)
 	c.conn = nil
 	c.client = nil
+	c.stderrCapture = nil
 	c.acpSID = ""
 }
 
@@ -1297,7 +1303,22 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("acp: stdout pipe: %w", err)
 	}
-	cmd.Stderr = &strings.Builder{}
+	stderrCapture := newStderrTailBuffer(stderrBufferLimit)
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("acp: stderr pipe: %w", err)
+	}
+	// Do NOT assign cmd.Stderr here. StderrPipe() has already set it to the
+	// write end of the pipe we drain; overwriting it with the ring buffer makes
+	// os/exec create a SECOND pipe and feed the buffer from its own io.Copy
+	// goroutine — while our Drain reads the first pipe and gets EOF immediately.
+	// WaitDrained then answers "drained" before anything was copied, so the tail
+	// read below is a race (it lost on a macOS runner: the quoted stderr came
+	// back empty and the failure lost its only explanation).
+	//
+	// The ring buffer is read through stderrCapture.tail() at the call sites
+	// that already hold it, not by looking at cmd.Stderr.
+	stderrCapture.SetPipe(stderrPipe)
 
 	spawnStart := time.Now()
 	slog.Info("acp conn: spawning agent process",
@@ -1308,8 +1329,10 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		slog.String("cmd.Dir", cmd.Dir))
 
 	if startErr := cmd.Start(); startErr != nil {
+		_ = stderrCapture.Close()
 		return fmt.Errorf("acp: start: %w", startErr)
 	}
+	go stderrCapture.Drain(stderrPipe)
 	slog.Info("acp perf: spawnLocked.cmd.Start", "agent_id", c.agent.ID, "clawbench_sid", c.clawbenchSID, "pid", cmd.Process.Pid, "elapsed", time.Since(spawnStart))
 
 	client := newConnClient(c)
@@ -1354,7 +1377,18 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		// "this machine cannot run the CLI" from a transient disconnect. Without
 		// it the operator sees "peer disconnected before response" and has to
 		// reproduce the spawn by hand to learn why.
-		stderrTail := stderrTailOf(cmd)
+		//
+		// Wait for the drain FIRST, and only close the read end if it is still
+		// parked: the bytes the child wrote just before exiting are still in the
+		// pipe, and closing it first throws them away (the drain then reads EOF
+		// with an empty ring, so the quoted tail is empty — measured on a loaded
+		// macOS runner). A descendant that inherited the write end keeps the
+		// drain parked, which is what the close below is for.
+		if !stderrCapture.WaitDrained(stderrDrainGrace) {
+			_ = stderrCapture.Close()
+			stderrCapture.WaitDrained(stderrDrainAfterClose)
+		}
+		stderrTail := stderrCapture.tail()
 		if stderrTail != "" {
 			err = fmt.Errorf("%w (agent stderr: %s)", err, stderrTail)
 		}
@@ -1475,9 +1509,12 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	c.conn = conn
 	c.client = client
 	c.stdoutFilter = stdoutFilter
+	c.stderrCapture = stderrCapture
 	c.rawRPC = rawRPC
 	c.acpSID = "" // cleared on respawn — will be set by ensureAliveWithSession
 	c.alive = true
+	c.aliveNow.Store(true)
+	c.pendingApproval.Store(0)
 	c.lastUsed = time.Now()
 	c.startedAt = time.Now()
 	c.cmdWaitOnce = sync.Once{}
@@ -1505,6 +1542,7 @@ func (c *ACPConn) watchProcessDeath() {
 	c.mu.Lock()
 	if c.alive {
 		c.alive = false
+		c.aliveNow.Store(false)
 		if c.agent != nil && c.agent.ID != "" {
 			GetAgentCapabilityRegistry().MarkStale(c.agent.ID)
 		}
@@ -1787,12 +1825,14 @@ func (c *ACPConn) setSessionConfigOptionRequest(ctx context.Context, acpSessionI
 		if isACPPeerDisconnected(err) {
 			c.mu.Lock()
 			c.alive = false
+			c.aliveNow.Store(false)
 			c.mu.Unlock()
 			slog.Info("acp conn: set_config_option detected peer disconnect, marking dead", "config_id", configID, "value", value)
 		}
 		if configCtx.Err() == context.DeadlineExceeded {
 			c.mu.Lock()
 			c.alive = false
+			c.aliveNow.Store(false)
 			c.mu.Unlock()
 			slog.Warn("acp conn: set_config_option timed out, marking connection dead",
 				"config_id", configID, "value", value,
@@ -1932,10 +1972,14 @@ func (c *ACPConn) modelIDFromConfigOptions(opts []acp.SessionConfigOption) strin
 }
 
 // levelsFromSelect converts a SelectState's options into thinking-effort defs.
+//
+// The level is deliberately not copied: SelectState carries only {id, name},
+// and levels are re-applied where a list is READ (see WithEffortLevels), so a
+// stale or missing level here can never reach the client.
 func levelsFromSelect(sel SelectState) []ThinkingEffortDef {
 	levels := make([]ThinkingEffortDef, 0, len(sel.Available))
 	for _, opt := range sel.Available {
-		levels = append(levels, ThinkingEffortDef(opt))
+		levels = append(levels, ThinkingEffortDef{ID: opt.ID, Name: opt.Name})
 	}
 	return levels
 }

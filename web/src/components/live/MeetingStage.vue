@@ -25,6 +25,16 @@
         <span class="live-panel__dot" />
         {{ t('liveShare.live') }}
       </span>
+      <span
+        v-if="isLive"
+        class="live-transport"
+        :class="{ 'live-transport--degraded': transportDegraded }"
+        data-role="transport-status"
+        :title="transportTitle"
+      >
+        {{ transportLabel }} · {{ transportPriorityLabel }}
+        <template v-if="transportDegraded"> · {{ t('liveShare.transport.degraded') }}</template>
+      </span>
       <!-- Quote the running meeting into the chat. Click opens the shared quote
            bar with the transcript so far; dragging the same button stages the
            card on drop (a drag cannot open the composer). Two gestures, one
@@ -553,6 +563,7 @@ import MemberScreenSurface from './MemberScreenSurface.vue'
 import { parseControlMessage, toInjectorEvent, type ControlMessage } from '@/share/liveControl'
 import { chunkChatHistory, appendChatMessage, trimChat } from '@/share/chatHistory'
 import { viewerLabel, memberCount } from '@/components/live/viewerLabels'
+import { transportLabelKey } from '@/utils/liveTransport'
 import { appLog } from '@/utils/appLog'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 // The same section / hint / checkbox primitives the create form uses.
@@ -846,6 +857,50 @@ const pendingApprovals = computed(() => controlRequests.value.size)
 
 /** Everyone in the meeting, the host included. */
 const memberTotal = computed(() => memberCount(share.viewers.value))
+
+/** Per-viewer reported transports, summarised for the host's status chip. */
+const transportCounts = computed(() => {
+  let tcp = 0
+  let udp = 0
+  for (const v of share.viewers.value) {
+    if (v.transport === 'tcp') tcp++
+    else if (v.transport === 'udp') udp++
+  }
+  return { tcp, udp, total: tcp + udp }
+})
+
+const transportLabel = computed(() => {
+  const st = share.transportStatus.value
+  if (st) return t(transportLabelKey(st))
+  const c = transportCounts.value
+  if (c.total === 0) return t('liveShare.transport.unknown')
+  if (c.tcp > 0 && c.udp === 0) return t('liveShare.transport.tcpRelay')
+  if (c.udp > 0 && c.tcp === 0) return t('liveShare.transport.udpDirect')
+  return t('liveShare.transport.viewerCount', { tcp: c.tcp, udp: c.udp })
+})
+
+const transportDegraded = computed(() => {
+  const st = share.transportStatus.value
+  if (st) return st.fallback
+  return share.viewers.value.some((v) => v.fallback === true)
+})
+
+const transportPriorityLabel = computed(() =>
+  t(
+    share.priorityPref.value === 'quality'
+      ? 'liveShare.transport.priorityQuality'
+      : 'liveShare.transport.priorityLatency',
+  ),
+)
+
+const transportTitle = computed(() => {
+  if (!transportDegraded.value) return transportPriorityLabel.value
+  const reason =
+    share.transportPref.value === 'tcp'
+      ? t('liveShare.transport.fallbackToUdp')
+      : t('liveShare.transport.fallbackToTcp')
+  return `${reason} · ${transportPriorityLabel.value}`
+})
 
 function selectTab(key: LiveTab): void {
   activeTab.value = key
@@ -1722,11 +1777,6 @@ watch(
   cursor: default;
 }
 
-.live-btn--sm {
-  padding: 0 var(--space-3, 6px);
-  font-size: var(--font-size-xs, 11px);
-}
-
 .live-btn--danger {
   border-color: color-mix(in srgb, var(--color-red, #cf222e) 45%, transparent);
   color: var(--color-red, #cf222e);
@@ -1997,6 +2047,25 @@ watch(
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.04em;
   flex-shrink: 0;
+}
+
+.live-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 2px);
+  height: calc(18 * var(--dp));
+  padding: 0 var(--space-3, 6px);
+  border-radius: var(--radius-full, 999px);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs, 11px);
+  font-weight: var(--font-weight-medium, 500);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.live-transport--degraded {
+  color: var(--color-orange, var(--color-red));
+  background: color-mix(in srgb, var(--color-orange, var(--color-red)) 14%, transparent);
 }
 
 .live-panel__dot {

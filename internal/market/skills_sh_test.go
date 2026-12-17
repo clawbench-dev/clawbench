@@ -64,7 +64,7 @@ func TestSkillsShDetailParsing(t *testing.T) {
 }
 
 func TestSkillsShInstallFromLocalRepo(t *testing.T) {
-	dir := marketTestEnv(t)
+	marketTestEnv(t)
 	repo := fakeGitRepo(t, map[string]string{
 		"README.md":                   "not a skill",
 		"skills/other/SKILL.md":       "---\nname: other\n---\n# other",
@@ -90,8 +90,8 @@ func TestSkillsShInstallFromLocalRepo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(srcDir, "SKILL.md")); err != nil {
 		t.Fatal("picked directory has no SKILL.md")
 	}
-	if filepath.Join(dir, "skills", "market", "skillssh", "vercel-labs", "skills", "find-skills") == "" {
-		t.Fatal("unreachable")
+	if _, err := os.Stat(filepath.Join(srcDir, "run.sh")); err != nil {
+		t.Fatalf("skill directory is not the one under the market env: %v", err)
 	}
 }
 

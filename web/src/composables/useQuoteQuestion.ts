@@ -12,6 +12,26 @@ import { openInertPathPicker } from '@/composables/useInertPathPicker.ts'
 import { unionRectOfRects } from '@/utils/selectionAnchor.ts'
 import { appLog } from '@/utils/appLog'
 
+/** Surface that currently owns the quote bar, used to scope automatic dismissal. */
+export type QuoteBarSource =
+  | 'chat'
+  | 'code'
+  | 'terminal'
+  | 'file'
+  | 'openapi'
+  | 'html'
+  | 'mail'
+  | 'inspect'
+  | 'selection'
+
+interface ShowBarOptions {
+  delay?: number
+  anchor?: DOMRect | null
+  suppressBar?: boolean
+  anchorEl?: Element | null
+  source?: QuoteBarSource
+}
+
 const TAG = 'QuoteQuestion'
 
 /**
@@ -76,6 +96,12 @@ const {
 } = useChatContext()
 const barVisible = ref(false)
 const barPinned = ref(false)  // When pinned, selection loss won't auto-hide the bar
+/** Surface that opened the visible bar; null for legacy untagged callers. */
+const barSource = ref<QuoteBarSource | null>(null)
+/** Source of a showBar still waiting out its delay, so a tagged hide cannot cancel it. */
+let pendingShowSource: QuoteBarSource | null = null
+/** Bumped on every schedule/cancel so a superseded delayed show can never apply. */
+let showGeneration = 0
 const sheetOpen = ref(false)
 /**
  * Identity line the collapsed bar shows above its actions.
@@ -153,6 +179,19 @@ const lastSelectionQuote = ref<QuoteData | null>(null)
 const expandRequest = ref(0)
 
 /**
+ * Text to translate in the bottom sheet (TranslateSheet).
+ *
+ * Shared by both entry points: the Android native selection menu (which cannot
+ * host content) and the desktop floating toolbar's 翻译 button. The request,
+ * busy state, language chips and copy button live in the sheet, so the toolbar
+ * never grows and its anchored position stays put.
+ *
+ * A ref rather than a boolean: the sheet reads the text directly, and clearing
+ * it on close is what marks the request as handled.
+ */
+const nativeTranslateText = ref('')
+
+/**
  * Whether this host supplies its own selection menu.
  *
  * Read LAZILY, not at module scope: usePlatformDetect() latches its axes on
@@ -205,6 +244,17 @@ let pointerReleaseTimer: ReturnType<typeof setTimeout> | null = null
  * button still down, surfacing the bar mid-drag — the very defect being fixed.
  */
 let showTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * 我们自己主动收起工具条时还留在页面上的那段选区文字。
+ *
+ * 点「翻译」→ hideBar() 收起工具条并弹底部面板，但选区还在，所以下一次检查
+ * （指针抬起后 120ms 那次、以及任何 selectionchange）会判定「有选区」并把
+ * 条重新显示出来 —— 用户看到的就是工具条没关掉 / 闪一下又回来。
+ *
+ * 记住被收起的那段文字而不是用一个一次性开关：同一段选区一直跳过，选区被
+ * 清空或换成别的文字就失效，这样不会吞掉之后新选的文字。
+ */
+let suppressedSelectionText: string | null = null
 
 /**
  * Rect the floating toolbar should attach to: the BOUNDING BOX of the whole
@@ -297,6 +347,8 @@ let lastPointerActivity = 0
 function evaluateSelection() {
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+    // The selection is gone: any "ignore this selection" state is stale now.
+    suppressedSelectionText = null
     // In composer mode the bar stays open (it was opened deliberately, not by a
     // selection) and an already-captured quote survives — otherwise deselecting
     // would silently discard the snippet the user picked.
@@ -304,6 +356,7 @@ function evaluateSelection() {
     // Drop only the active selection. Staged quotes remain in the chat draft.
     if (!barPinned.value) {
       barVisible.value = false
+      barSource.value = null
       setQuoteData(null)
       anchorRect.value = null
     }
@@ -331,6 +384,7 @@ function evaluateSelection() {
   if (chatMsg && closestElement(sel.anchorNode, '.chat-meta-bar, button, a, .chat-file-attachment, .chat-tool-call, .chat-card-strip')) {
     if (!barPinned.value && !composerContext.value) {
       barVisible.value = false
+      barSource.value = null
       anchorRect.value = null
       // A different, non-quotable selection supersedes the snapshot — without
       // this, tapping the Android menu item here would quote the PREVIOUS
@@ -343,12 +397,42 @@ function evaluateSelection() {
   // Only selections inside quotable content (see quotableContainer) are ours.
   const container = quotableContainer(sel)
   if (!container) {
+    suppressedSelectionText = null
     if (!barPinned.value && !composerContext.value) {
       barVisible.value = false
+      barSource.value = null
       anchorRect.value = null
       lastSelectionQuote.value = null
     }
     return
+  }
+
+  const derived = deriveQuoteData(sel, container)
+  if (!derived) {
+    suppressedSelectionText = null
+    if (!barPinned.value && !composerContext.value) {
+      barVisible.value = false
+      barSource.value = null
+      anchorRect.value = null
+      lastSelectionQuote.value = null
+    }
+    return
+  }
+
+  // We deliberately hid the bar for THIS selection (翻译 → bottom sheet). The
+  // delayed pointerup check / selectionchange still sees the same text and
+  // would put the bar straight back. Keep it hidden until the selection is
+  // cleared or replaced — a new selection must show normally.
+  if (suppressedSelectionText !== null) {
+    if (derived.text === suppressedSelectionText) {
+      barVisible.value = false
+      barSource.value = null
+      setQuoteData(null)
+      anchorRect.value = null
+      lastSelectionQuote.value = null
+      return
+    }
+    suppressedSelectionText = null
   }
 
   // Capture where the selection sits so the bar can float next to it. Done once
@@ -361,20 +445,17 @@ function evaluateSelection() {
   // ...and which surface it belongs to, so a scroll elsewhere cannot dismiss it.
   quoteAnchorEl.value = container
 
-  const derived = deriveQuoteData(sel, container)
-  if (!derived) {
-    if (!barPinned.value && !composerContext.value) {
-      barVisible.value = false
-      anchorRect.value = null
-      lastSelectionQuote.value = null
-    }
-    return
-  }
-
   // Remember it for the Android native selection menu: by the time that menu's
   // item is tapped the DOM selection is already gone, so this is the only copy.
   lastSelectionQuote.value = derived
 
+  const nextSource = quoteBarSourceForContainer(container)
+  // A live DOM selection from another surface supersedes a delayed showBar
+  // still waiting out its delay (e.g. a markdown double-click). Leaving that
+  // timer alive would overwrite this newer bar 400ms later with the old quote
+  // and its old source.
+  if (pendingShowSource !== null && pendingShowSource !== nextSource) cancelPendingShow()
+  barSource.value = nextSource
   setQuoteData(derived)
   // Android shows its OWN selection menu (Copy / Select all / our 引用 · 评论),
   // so the in-page floating bar would be a duplicate — and it sits UNDER that
@@ -386,6 +467,7 @@ function evaluateSelection() {
   // must keep it.
   if (nativeSelectionHost()) {
     barVisible.value = false
+    barSource.value = null
     return
   }
   barVisible.value = true
@@ -503,6 +585,14 @@ function quotableContainer(sel: Selection): HTMLElement | null {
   return closestElement(sel.anchorNode, '.raw-content-pre, .markdown-body, .office-preview-body, .chat-message .msg-content-wrapper, .git-diff-scroll, .transcript, .live-chat, .mail-reader__body-region, [data-quotable]:not([data-quotable="false"])')
 }
 
+/** Which surface a DOM selection belongs to, for source-scoped dismissal. */
+function quoteBarSourceForContainer(container: HTMLElement): QuoteBarSource {
+  if (container.closest('.chat-message')) return 'chat'
+  if (container.closest('.mail-reader__body-region')) return 'mail'
+  if (container.closest('.raw-content-pre, .markdown-body, .office-preview-body, .pdf-text-layer')) return 'file'
+  return 'selection'
+}
+
 function onSelectionChange() {
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = setTimeout(evaluateSelection, 150)
@@ -566,10 +656,12 @@ function armStuckTimer() {
  * exactly the mid-drag bar issue #572 is about.
  */
 function cancelPendingShow() {
+  showGeneration++
   if (showTimer) {
     clearTimeout(showTimer)
     showTimer = null
   }
+  pendingShowSource = null
 }
 
 /**
@@ -586,6 +678,7 @@ function retractBarForDrag() {
   if (!barVisible.value || barPinned.value || composerContext.value) return
   cancelPendingShow()
   barVisible.value = false
+  barSource.value = null
   setQuoteData(null)
   anchorRect.value = null
   // Same reason as every other dismissal path: the snapshot belongs to the
@@ -699,6 +792,7 @@ function onScroll(e: Event) {
   // dismissing then takes the bar away mid-interaction.
   if (target instanceof Element && quoteAnchorEl.value && !scrollMovesSurface(target, quoteAnchorEl.value)) return
   barVisible.value = false
+  barSource.value = null
   setQuoteData(null)
   anchorRect.value = null
   lastSelectionQuote.value = null
@@ -734,10 +828,7 @@ export function isNativeSelectionShell(): boolean {
 }
 
 /** The `showBar` shape the iframe bridge helper needs (structural — no import cycle). */
-type ShowBarFn = (
-  data: QuoteData,
-  opts?: { delay?: number; anchor?: DOMRect | null; suppressBar?: boolean; anchorEl?: Element | null },
-) => void
+type ShowBarFn = (data: QuoteData, opts?: ShowBarOptions) => void
 
 /**
  * Build the `show` callback a preview iframe's quote bridge needs.
@@ -761,12 +852,14 @@ type ShowBarFn = (
  */
 export function makeIframeQuoteShowHandler(
   showBar: ShowBarFn,
+  source?: QuoteBarSource,
 ): (data: QuoteData, anchor: DOMRect | null, sourceEl: Element | null) => void {
   return (data, anchor, sourceEl) => showBar(data, {
     delay: 0,
     anchor,
     anchorEl: sourceEl,
     suppressBar: isNativeSelectionShell(),
+    source,
   })
 }
 
@@ -802,6 +895,8 @@ export function useQuoteQuestion() {
       document.removeEventListener('touchcancel', onPointerUp)
       document.removeEventListener('scroll', onScroll, true)
       pointerCount = 0
+      // 模块级状态，留到下一个实例身上会默默吞掉它的第一次选区。
+      suppressedSelectionText = null
       if (pointerReleaseTimer) {
         clearTimeout(pointerReleaseTimer)
         pointerReleaseTimer = null
@@ -830,10 +925,14 @@ export function useQuoteQuestion() {
     barVisible.value = false
     barPinned.value = false
     composerContext.value = null
+    barSource.value = null
     setQuoteData(null)
     anchorRect.value = null
     followAnchorEl.value = null
     lastSelectionQuote.value = null
+    // closeSheet 会把选区清掉，用不上那个抑制状态；但它也是「清场」入口
+    // （测试、切会话），所以不能给下一次留下一个没用掉的标记。
+    suppressedSelectionText = null
     resetInspectContext()
   }
 
@@ -854,6 +953,7 @@ export function useQuoteQuestion() {
   function openComposer(ctx: QuoteComposerContext, opts: { anchorEl?: Element | null } = {}) {
     if (!ctx?.url && !ctx?.filePath && !ctx?.quote) return
     composerContext.value = ctx
+    barSource.value = null
     // A live selection carries over (select-then-click); otherwise start empty
     // so the full body is never quoted by default.
     const sel = window.getSelection()
@@ -926,6 +1026,7 @@ export function useQuoteQuestion() {
    */
   function clearComposerState() {
     composerContext.value = null
+    barSource.value = null
     setQuoteData(null)
     cancelPendingShow()
     barVisible.value = false
@@ -942,6 +1043,7 @@ export function useQuoteQuestion() {
     cancelPendingShow()
     barVisible.value = false
     barPinned.value = false
+    barSource.value = null
     setQuoteData(null)
     anchorRect.value = null
     followAnchorEl.value = null
@@ -968,11 +1070,27 @@ export function useQuoteQuestion() {
    * button appeared to do nothing at all. The composer is dismissed by its own
    * paths (commit, Escape, click outside, or hideComposer).
    */
-  function hideBar() {
+  function hideBar(source?: QuoteBarSource) {
     if (composerContext.value) return
+    if (source !== undefined) {
+      const ownsVisible = barVisible.value && barSource.value === source
+      const ownsPending = showTimer !== null && pendingShowSource === source
+      if (!ownsVisible && !ownsPending) return
+      if (!ownsVisible) {
+        cancelPendingShow()
+        return
+      }
+    }
+    // Capture the still-live selection BEFORE tearing the quote down: it is
+    // what the next selection check must recognise and skip (翻译 → sheet).
+    const live = window.getSelection()
+    suppressedSelectionText = live && !live.isCollapsed
+      ? live.toString().trim() || null
+      : null
     cancelPendingShow()
     barVisible.value = false
     barPinned.value = false
+    barSource.value = null
     setQuoteData(null)
     anchorRect.value = null
     followAnchorEl.value = null
@@ -1012,7 +1130,7 @@ export function useQuoteQuestion() {
   ) {
     inspectContext.value = opts.contextLabel
     inspectParentHandler = opts.onSelectParent
-    showBar(data, { delay: 0, anchor: opts.anchor, anchorEl: opts.anchorEl })
+    showBar(data, { delay: 0, anchor: opts.anchor, anchorEl: opts.anchorEl, source: 'inspect' })
     pinBar()
   }
 
@@ -1036,7 +1154,7 @@ export function useQuoteQuestion() {
    */
   function clearInspect() {
     resetInspectContext()
-    if (barVisible.value) hideBar()
+    if (barVisible.value) hideBar('inspect')
   }
 
   /**
@@ -1065,7 +1183,7 @@ export function useQuoteQuestion() {
    */
   function showBar(
     data: QuoteData,
-    opts: { delay?: number; anchor?: DOMRect | null; suppressBar?: boolean; anchorEl?: Element | null } = {},
+    opts: ShowBarOptions = {},
   ) {
     const sel = window.getSelection()
     const liveHostSelection = sel && !sel.isCollapsed && sel.toString().trim() ? sel : null
@@ -1086,8 +1204,13 @@ export function useQuoteQuestion() {
     // Held so a dismissal can cancel it (issue #572): a show queued before the
     // user started dragging would otherwise fire with the button still down.
     if (showTimer) clearTimeout(showTimer)
+    const generation = ++showGeneration
+    pendingShowSource = opts.source ?? null
     showTimer = setTimeout(() => {
       showTimer = null
+      pendingShowSource = null
+      if (generation !== showGeneration) return
+      barSource.value = opts.source ?? null
       if (suppress) {
         // The bar is hidden because the OS draws its own menu, so NOTHING on
         // screen would explain a quote card appearing in the composer. Writing
@@ -1128,7 +1251,8 @@ export function useQuoteQuestion() {
    * Called via window.__clawbenchSelectionAction (installed in App.vue).
    */
   function handleNativeSelectionAction(action: string) {
-    if (action !== 'quote' && action !== 'comment' && action !== 'search-file') {
+    if (action !== 'quote' && action !== 'comment' && action !== 'search-file'
+      && action !== 'translate') {
       appLog.w(TAG, 'native selection action: unknown action', action)
       return
     }
@@ -1159,6 +1283,13 @@ export function useQuoteQuestion() {
     // asked to navigate, not to quote.
     if (action === 'search-file') {
       openSelectionAsFile(data.text)
+      return
+    }
+
+    // "翻译" opens the shared bottom sheet (same as the desktop toolbar's
+    // translate button): there is no inline place to show the answer.
+    if (action === 'translate') {
+      nativeTranslateText.value = data.text || ''
       return
     }
 
@@ -1303,6 +1434,7 @@ export function useQuoteQuestion() {
 
     setQuoteData(null)
     barVisible.value = false
+    barSource.value = null
     barPinned.value = false
     anchorRect.value = null
     lastSelectionQuote.value = null
@@ -1358,6 +1490,7 @@ export function useQuoteQuestion() {
     // is above the dialog). The payload lives in the pending request now.
     barVisible.value = false
     barPinned.value = false
+    barSource.value = null
     setQuoteData(null)
     anchorRect.value = null
     lastSelectionQuote.value = null
@@ -1374,6 +1507,9 @@ export function useQuoteQuestion() {
     composerAttachment,
     // Bumped by the Android native menu to ask the bar to open its input.
     expandRequest,
+    // Selection text to translate in the bottom sheet (set by the toolbar's
+    // 翻译 button and the Android native menu; clearing it closes the sheet).
+    nativeTranslateText,
     openSheet: () => { sheetOpen.value = true },
     closeSheet,
     openComposer,

@@ -3,9 +3,6 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { ref, reactive, nextTick, type Component } from 'vue'
 import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
-import WallpaperSetting from '@/components/settings/WallpaperSetting.vue'
-import MeetingRelaySetting from '@/components/settings/MeetingRelaySetting.vue'
-import KbSetting from '@/components/settings/KbSetting.vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
@@ -65,13 +62,13 @@ const serverConfig = ref<Record<string, any>>({
   version: 'dev',
   default_agent: '',
   chat: { initial_messages: 20, page_size: 20, system_prompt_interval: 0, recommend_enabled: false, recommend_context_messages: 5 },
-  session: { max_count: 10, archive_retention_enabled: false, archive_retention_days: 0 },
+  session: { max_count: 10, deleted_retention_enabled: true, deleted_retention_days: 7 },
   recent_projects: { max_count: 10 },
   file_search: { display_limit: 50 },
   upload: { max_size_mb: 100, max_files: 20 },
   terminal: { enabled: true, idle_timeout: '10m', max_sessions: 10, buffer_lines: 2000 },
   tts: { engine: 'edge', voice: '', speed: 1.0, max_cache_files: 100, format: '' },
-  rag: { enabled: false, base_url: 'http://localhost:11434', model: 'bge-m3', api_key: '', chunk_size: 512, search_limit: 5, retention_days: 90 },
+  rag: { enabled: false, base_url: 'http://localhost:11434', model: 'bge-m3', api_key: '', chunk_size: 512, search_limit: 5 },
   port_forward: { enabled: true, port: 0 },
   summarize: { backend: 'simple', model: '' },
   tls: { cert_dir: '' },
@@ -239,8 +236,6 @@ const i18n = createI18n({
         search: { filteredQuery: '「{query}」' },
         items: {
           defaultAgent: '默认智能体',
-          autoSpeech: '自动语音',
-          autoSpeechDesc: 'AI 回复完成后自动朗读',
           preventScreenLock: '输出期间不锁屏',
           preventScreenLockDesc: 'AI 输出期间抑制屏幕休眠',
           swipeSession: '滑动切换会话',
@@ -259,10 +254,10 @@ const i18n = createI18n({
           sessionMaxCountDesc: '最大会话数',
           sessionSortRecent: '会话按最近活动排序',
           sessionSortRecentDesc: '会话按最近活动排序',
-          archiveRetentionEnabled: '自动清理归档会话',
-          archiveRetentionEnabledDesc: '归档会话到期后自动物理删除',
-          archiveRetentionDays: '留存天数',
-          archiveRetentionDaysDesc: '归档会话保留天数',
+          deletedRetentionEnabled: '自动清理已删除会话',
+          deletedRetentionEnabledDesc: '已删除会话到期后自动物理删除',
+          deletedRetentionDays: '保留天数',
+          deletedRetentionDaysDesc: '已删除会话保留天数',
           recentProjectsMaxCount: '最近项目数量',
           recentProjectsMaxCountDesc: '最近项目数量',
           fileSearchDisplayLimit: '搜索结果数量上限',
@@ -343,6 +338,10 @@ const i18n = createI18n({
           desktopNotification: '桌面端系统通知',
           desktopNotificationDesc: '页面最小化时用系统通知提醒',
           desktopSystemSection: '桌面与系统',
+          screenshotHotkeyEnabled: '启用截图快捷键',
+          screenshotHotkeyEnabledDesc: '关闭后释放全局快捷键，需要时再打开',
+          screenshotHotkey: '截图快捷键',
+          screenshotHotkeyDesc: '在任意界面按下即可框选截图',
           mobileNotifySection: '移动端通知',
           notificationSound: '任务完成提示音',
           notificationSoundDesc: '任务完成或需要审批时播放提示音和振动',
@@ -353,7 +352,6 @@ const i18n = createI18n({
           ragChunkSize: '分块大小',
           ragSearchLimit: '搜索结果数',
           ragBatchSize: '索引器批次大小',
-          ragRetentionDays: '保留天数',
           aboutServerVersion: '服务器版本',
           aboutServerVersionDesc: '服务器版本',
           aboutBrandSlogan: '多端一体的 AI 工作台',
@@ -427,7 +425,7 @@ const i18n = createI18n({
           // Section headers
           chatInteractionSection: '交互',
           chatMessageSection: '消息与历史',
-          archiveRetentionSectionHeader: '归档留存',
+          deletedRetentionSectionHeader: '删除留存',
           recommendSectionHeader: '推荐回复',
           appearanceDisplaySection: '显示',
           appearanceHeaderSection: '顶栏',
@@ -456,6 +454,13 @@ const i18n = createI18n({
           securitySection: '安全',
           debugSection: '调试',
           summaryModelRow: '摘要模型',
+          helperSceneNextStep: '下一步建议',
+          helperSceneNextStepDesc: '回复完成后给出下一步可以做什么',
+          helperSceneAutoRename: '会话标题',
+          helperSceneAutoRenameDesc: '自动改名和手动「生成标题」共用',
+          helperSceneTtsSummary: '语音朗读摘要',
+          helperSceneTtsSummaryDesc: '把回复压成适合朗读的短文本',
+          helperModelFollowGeneral: '跟随通用辅助模型',
           summaryModelConfigured: '已配置',
           summaryModelNotConfigured: '未配置',
         },
@@ -513,7 +518,6 @@ const CARD_BODY_STUBS = {
   PasswordChangeDialog: true,
   ProjectsSetting: true,
   ProjectDetailSetting: true,
-  WallpaperSetting: true,
   TlsCertPanel: true,
   MCPSetting: true,
   ProviderSetting: true,
@@ -522,8 +526,6 @@ const CARD_BODY_STUBS = {
   SkillsDiscoveredSetting: true,
   ForgeCredentialsRow: true,
   MailSetting: true,
-  MeetingRelaySetting: true,
-  KbSetting: true,
 } as const
 
 function mountCategory(categoryId: string, { deep = false, attach = false, stubs = {} }: { deep?: boolean; attach?: boolean; stubs?: Record<string, unknown> } = {}) {
@@ -591,24 +593,27 @@ describe('SettingsCategory', () => {
 
   // ─── Chat category ──────────────────────────────
   describe('chat category', () => {
-    it('renders autoSpeech as switch item', () => {
+    // 自动朗读是输入栏上的临时状态（本轮想不想听），不是配置 —— 面板里不该有
+    // 这个开关。它的位置在聊天输入栏那个喇叭按钮上。
+    it('does not render the transient auto-speech toggle in the panel', () => {
       const wrapper = mountCategory('chat')
       const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const autoSpeechItem = allItems.find(i => i.props().label === '自动语音')
-      expect(autoSpeechItem).toBeTruthy()
-      expect(autoSpeechItem!.props().type).toBe('switch')
+      const autoSpeechItem = allItems.find(i => i.props().settingKey === 'autoSpeech')
+      expect(autoSpeechItem).toBeFalsy()
     })
 
-    it('saves autoSpeech locally when toggled', async () => {
+    it('renders the read-aloud timing select and saves it locally', async () => {
       const wrapper = mountCategory('chat')
       const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const autoSpeechItem = allItems.find(i => i.props().label === '自动语音')
-      expect(autoSpeechItem).toBeTruthy()
+      const modeItem = allItems.find(i => i.props().settingKey === 'speechMode')
+      expect(modeItem, '朗读时机 row must be present').toBeTruthy()
+      expect(modeItem!.props().type).toBe('select')
+      expect(modeItem!.props().disabled, '面板里没有可依赖的开关，这一行不能被灰掉').toBe(false)
 
-      await autoSpeechItem!.vm.$emit('update:modelValue', true)
+      await modeItem!.vm.$emit('update:modelValue', 'during')
       await wrapper.vm.$nextTick()
 
-      expect(mockSetLocalConfig).toHaveBeenCalledWith('autoSpeech', true)
+      expect(mockSetLocalConfig).toHaveBeenCalledWith('speechMode', 'during')
     })
 
     it('PATCHes chat.initial_messages when number changed', async () => {
@@ -723,7 +728,7 @@ describe('SettingsCategory', () => {
         .findAllComponents({ name: 'SettingsCard' })
         .find(c => c.props().title === '语音摘要')!
       const keys = summaryCard.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key'))
-      expect(keys).toEqual(['summarize.tts_backend', 'summaryModel', 'summarize.auto_junk_ratio'])
+      expect(keys).toEqual(['summarize.tts_backend', 'helperTask:tts_summary', 'summarize.auto_junk_ratio'])
     })
   })
 
@@ -735,34 +740,30 @@ describe('SettingsCategory', () => {
     // leave an empty card — the exact failure this pins.
     it('renders the relay form in its own card', async () => {
       // The meeting page's field table (plugins/live/settings.ts) declares
-      // MeetingRelaySetting as this card's body; the page no longer imports it.
-      // Mount the component directly — see declaredCardBody.
-      declaredCardBody('meeting', 'meetingRelay')
-      const wrapper = mount(MeetingRelaySetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-
-      expect(wrapper.find('[data-role="relay-url"]').exists()).toBe(true)
-      expect(wrapper.find('[data-role="relay-key"]').exists()).toBe(true)
-      expect(wrapper.find('[data-role="relay-secret"]').exists()).toBe(true)
-      expect(wrapper.find('[data-action="relay-save-test"]').exists()).toBe(true)
+      // MeetingRelaySetting as this card's body; its content is covered by
+      // MeetingRelaySetting.test.ts. Here only the declaration matters.
+      const spec = declaredCardBody('meeting', 'meetingRelay')
+      expect(spec.sectionHeader).toBe('settings.items.meetingRelaySection')
     })
   })
 
   // ─── Shared AI-summary-model status ─────────────────────
   describe('AI summary model status', () => {
-    /** The three in-place model pickers all share one label. */
+    /** 场景行：每个场景一个 label（不再是三行共用一个「摘要模型」）。*/
+    const SCENE_LABELS = ['下一步建议', '会话标题', '语音朗读摘要']
+
     function jumpRows(wrapper: ReturnType<typeof mountCategory>) {
       return wrapper
         .findAllComponents({ name: 'SettingsItem' })
-        .filter(i => i.props().label === '摘要模型')
+        .filter(i => SCENE_LABELS.includes(String(i.props().label)))
     }
 
     afterEach(() => {
-      delete (serverConfig.value as Record<string, unknown>).ai_summary
+      delete (serverConfig.value as Record<string, unknown>).helper_model
     })
 
     it('marks the model rows unconfigured when no provider is bound', () => {
-      delete (serverConfig.value as Record<string, unknown>).ai_summary
+      delete (serverConfig.value as Record<string, unknown>).helper_model
       const rows = jumpRows(mountCategory('chat'))
       expect(rows.length).toBeGreaterThan(0)
       for (const row of rows) {
@@ -770,8 +771,21 @@ describe('SettingsCategory', () => {
       }
     })
 
+    // 场景自己配了模型，那一行要显示"已配置" —— 只看通用辅助模型的话，
+    // 「场景单配好了、通用那个没配」的行会显示未配置，明明能用却说没配。
+    it('marks a scene row configured when the scene has its own model', () => {
+      ;(serverConfig.value as Record<string, unknown>).helper_model = {
+        tasks: { next_step: { provider_id: 9, model: 'gpt-4o-mini' } },
+      }
+      const wrapper = mountCategory('chat')
+      const rows = jumpRows(wrapper)
+      const nextStep = rows.find((r) => r.props().settingKey === 'helperTask:next_step')
+      expect(nextStep, 'the 下一步建议 row must be present').toBeDefined()
+      expect(nextStep!.props().summaryModelStatus).toBe('configured')
+    })
+
     it('marks the model rows configured once a provider is bound', () => {
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 7 }
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7 }
       const rows = jumpRows(mountCategory('chat'))
       expect(rows.length).toBeGreaterThan(0)
       for (const row of rows) {
@@ -779,26 +793,34 @@ describe('SettingsCategory', () => {
       }
     })
 
-    it('labels the row as "provider · model" like the picker does', async () => {
-      // Two providers can serve the same model id; the bare id made a switch
-      // between them look like nothing happened.
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 4242, model: 'gpt-4o' }
+    it('labels a scene row as "provider · model" when it has its own model', async () => {
+      // 场景自己配了模型：显示 "提供商 · 模型"（两个提供商可以服务同一个模型
+      // id，只显示 id 会让切提供商看起来像什么都没变）。
+      ;(serverConfig.value as Record<string, unknown>).helper_model = {
+        provider_id: 1,
+        model: 'general',
+        tasks: { next_step: { provider_id: 4242, model: 'gpt-4o' } },
+      }
       const wrapper = mountCategory('chat')
       const row = () => jumpRows(wrapper)[0]
       await flushPromises()
-      // Until a screen loads the provider list the row still has to say
-      // something, so it falls back to the bare model id.
+      // 提供商名字还没加载时，退回只显示模型 id。
       expect(row().props().modelValue).toBe('gpt-4o')
 
-      // The name arrives later (the providers page / picker publishes it); the
-      // row must pick it up without a re-mount.
+      // 名字后到（提供商页 / 选择器会把它记下来），这一行要跟着变，不能重挂载。
       rememberProviderNames([{ id: 4242, name: 'MiniMax' }])
       await nextTick()
       expect(row().props().modelValue).toBe('MiniMax · gpt-4o')
     })
 
+    it('says a scene follows the general model when it has none of its own', () => {
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7, model: 'general' }
+      const wrapper = mountCategory('chat')
+      expect(jumpRows(wrapper)[0].props().modelValue).toBe('跟随通用辅助模型')
+    })
+
     it('leaves rows without the opt-in flag without a status', () => {
-      ;(serverConfig.value as Record<string, unknown>).ai_summary = { provider_id: 7 }
+      ;(serverConfig.value as Record<string, unknown>).helper_model = { provider_id: 7 }
       const wrapper = mountCategory('sessions')
       const plain = wrapper
         .findAllComponents({ name: 'SettingsItem' })
@@ -874,65 +896,11 @@ describe('SettingsCategory', () => {
 
     it('declares the wallpaper component as the card body', () => {
       // The body is no longer imported by SettingsCategory: the appearance
-      // page's field table names it on the item that opens the card.
+      // page's field table names it on the item that opens the card. The
+      // component's own behaviour is covered by WallpaperSetting.test.ts.
       const spec = declaredCardBody('appearance', 'panelOpacity')
       expect(spec.sectionHeader).toBe('settings.items.wallpaperSection')
-      // And the component itself renders (mounted directly — see the helper).
-      const wrapper = mount(WallpaperSetting, {
-        props: { description: '壁纸' },
-        global: { plugins: [i18n], stubs: { SettingsGroupPanel: true } },
-      })
-      expect(wrapper.exists()).toBe(true)
     })
-
-    it('enables the panel-opacity slider once the device turns the wallpaper on', async () => {
-      // The choice is per-device local state, so an enabled wallpaper is
-      // resolvable on first paint with no server data — the slider must not sit
-      // disabled waiting for /api/config.
-      localConfig.wallpaperEnabled = true
-      localConfig.wallpaperMode = 'wave'
-      const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-      const slider = wallpaper.find('input[type="range"]')
-      expect(slider.attributes('disabled')).toBeUndefined()
-    })
-
-    it('disables the panel-opacity slider on a fresh device, where the wallpaper is off by default', async () => {
-      // localDefaults.wallpaperEnabled is false, so a device that never touched
-      // the setting has no background and nothing to tune.
-      localConfig.wallpaperEnabled = false
-      const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-      await flushPromises()
-      const slider = wallpaper.find('input[type="range"]')
-      expect(slider.attributes('disabled')).toBeDefined()
-    })
-
-    // 20s, not the 5s default: mounting the appearance pane pulls in the whole
-    // WallpaperSetting subtree. Alone that is ~1s, but in the full 1000-file run
-    // the worker was slow enough to blow the default (same reason the 50-tile
-    // gallery test in WallpaperSetting.test.ts carries 20s). The assertion needs
-    // the real gallery, so the timeout is what gives.
-    it('renders the gallery thumbnail for a locally selected image', async () => {
-      localConfig.wallpaperMode = 'local'
-      localConfig.wallpaperLocalSelected = 'local-1-a.png'
-      serverConfig.value = {
-        ...serverConfig.value,
-        appearance: {
-          local: { items: [{ file: 'local-1-a.png', name: 'a.png', uploaded_at: 1, size: 10 }] },
-          bing: {},
-        },
-      }
-      try {
-        // Mounted directly: the panel is the card body declared in the
-        // appearance field table, not something SettingsCategory imports.
-        const wallpaper = mount(WallpaperSetting, { global: { plugins: [i18n] } })
-        await flushPromises()
-        expect(wallpaper.find('img.wallpaper-gallery__thumb').exists()).toBe(true)
-      } finally {
-        localConfig.wallpaperMode = 'wave'
-        localConfig.wallpaperLocalSelected = ''
-      }
-    }, 20_000)
 
     it('renders the auto-fit row as an action, not a switch', () => {
       const wrapper = mountCategory('appearance')
@@ -1299,24 +1267,24 @@ describe('SettingsCategory', () => {
     it('handleEditToggle sets activeKey on open', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.handleEditToggle('autoSpeech', true)
-      expect(vm.$.setupState.activeKey).toBe('autoSpeech')
+      vm.$.setupState.handleEditToggle('speechMode', true)
+      expect(vm.$.setupState.activeKey).toBe('speechMode')
     })
 
     it('handleEditToggle clears activeKey on close when key matches', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.activeKey = 'autoSpeech'
-      vm.$.setupState.handleEditToggle('autoSpeech', false)
+      vm.$.setupState.activeKey = 'speechMode'
+      vm.$.setupState.handleEditToggle('speechMode', false)
       expect(vm.$.setupState.activeKey).toBeNull()
     })
 
     it('handleEditToggle does not clear activeKey when key does not match', async () => {
       const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
-      vm.$.setupState.activeKey = 'autoSpeech'
+      vm.$.setupState.activeKey = 'speechMode'
       vm.$.setupState.handleEditToggle('other', false)
-      expect(vm.$.setupState.activeKey).toBe('autoSpeech')
+      expect(vm.$.setupState.activeKey).toBe('speechMode')
     })
 
     it('handleDiscard shows info toast', async () => {
@@ -1631,9 +1599,9 @@ describe('SettingsCategory', () => {
     })
 
     it('renders the desktop notification switch in its own card, in BOTH modes', () => {
-      // Deliberately NOT appOnly: the "桌面与系统" card below is app-only and
-      // disappears in browser mode, which is exactly where this switch matters.
-      // If it ever gets folded into that card, browser users lose the control.
+      // Deliberately NOT appOnly: the 客户端 page is app-only and disappears
+      // in browser mode, which is exactly where this switch matters. If it ever
+      // gets folded into that page, browser users lose the control.
       for (const appMode of [false, true]) {
         mockIsAppMode.value = appMode
         const wrapper = mountCategory('notification')
@@ -1659,17 +1627,19 @@ describe('SettingsCategory', () => {
       expect(mockSetLocalConfig).toHaveBeenCalledWith('desktopNotification', false)
     })
 
-    it('groups the flat items into 应用内通知 then 桌面与系统 cards in app mode', () => {
+    it('groups the notification items into 应用内通知 and 桌面端通知 cards in app mode', () => {
       mockIsAppMode.value = true
       const wrapper = mountCategory('notification')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      expect(titles).toEqual(['应用内通知', '桌面端通知', '桌面与系统'])
+      // The client surfaces (floating window, close action, screenshots) moved
+      // to their own 客户端 page; message push must not carry them any more.
+      expect(titles).toEqual(['应用内通知', '桌面端通知'])
     })
 
     it('keeps the floating-window row in the Electron desktop shell, drops the Android-only chip', () => {
-      // The two rows in that card are NOT the same platform.
+      // The rows in the 客户端 page are NOT the same platform.
       //
       // 桌面悬浮状态窗 is implemented by BOTH hosts — Android draws a bubble over
       // the launcher, the Electron shell draws an always-on-top capsule plus a
@@ -1682,13 +1652,11 @@ describe('SettingsCategory', () => {
       // copy names Android 16 permissions.
       mockIsAppMode.value = true
       mockIsDesktopApp.value = true
-      const wrapper = mountCategory('notification')
+      const wrapper = mountCategory('client')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      expect(titles).toContain('桌面与系统')
-      // The card survives, but only the floating-window switch is in it.
-      expect(titles).toEqual(['应用内通知', '桌面端通知', '桌面与系统'])
+      expect(titles).toEqual(['桌面与系统'])
       const rowLabels = wrapper.findAll('[data-settings-key]')
         .map(el => el.attributes('data-settings-key'))
       expect(rowLabels).toContain('floatingStatusWindow')
@@ -1703,7 +1671,7 @@ describe('SettingsCategory', () => {
       // capability decides rather than a platform flag: macOS keeps a native
       // frame (its red button already closes the window without quitting) and
       // the Android/Harmony shells have no such dialog at all.
-      const without = mountCategory('notification')
+      const without = mountCategory('client')
       expect(without.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key')))
         .not.toContain('closeAction')
 
@@ -1715,7 +1683,7 @@ describe('SettingsCategory', () => {
       }
       ;(window as unknown as Record<string, unknown>).ClawBenchNative = native
       try {
-        const wrapper = mountCategory('notification')
+        const wrapper = mountCategory('client')
         expect(wrapper.findAll('[data-settings-key]').map(el => el.attributes('data-settings-key')))
           .toContain('closeAction')
       } finally {
@@ -1723,17 +1691,25 @@ describe('SettingsCategory', () => {
       }
     })
 
-    it('drops the 桌面与系统 card entirely in browser mode (app-only rows)', () => {
+    it('leaves the client surfaces off the message-push page in every mode', () => {
       const wrapper = mountCategory('notification')
       const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
         .map(c => c.props().title)
 
-      // The card is gated on `appOnly`, and both rows inside it are app-only or
-      // stricter, so it must not render as an empty headed card in browser mode
-      // (where there is no native host to show anything). The
-      // desktop-notification card stays.
+      // These rows now live on their own 客户端 page. The push page keeps only
+      // notification channels (in-app + desktop) plus the push panel.
       expect(titles).not.toContain('桌面与系统')
       expect(titles).toEqual(['应用内通知', '桌面端通知'])
+    })
+
+    it('drops the client page entirely in browser mode (every row is app-only)', () => {
+      const wrapper = mountCategory('client')
+      const titles = wrapper.findAllComponents({ name: 'SettingsCard' })
+        .map(c => c.props().title)
+
+      // No native host means none of the rows can render; the page must not
+      // show an empty headed card.
+      expect(titles).toEqual([])
     })
   })
 
@@ -1790,11 +1766,8 @@ describe('SettingsCategory', () => {
       expect(statusRow.find('input[type="checkbox"]').exists()).toBe(false)
 
       // The status card's body is declared in plugins/kb/settings.ts (the page
-      // no longer imports it) and mounted directly — see declaredCardBody.
+      // no longer imports it).
       expect(declaredCardBody('kb', 'kbStatus').sectionHeader).toBe('settings.items.kbStatusSection')
-      const card = mount(KbSetting, { global: { plugins: [i18n], stubs: { KbIndexProgress: true } } })
-      await flushPromises()
-      expect(card.find('.kb-setting').exists()).toBe(true)
     })
 
     it('RAG 检索 renders one panel and nothing from 会话管理', () => {

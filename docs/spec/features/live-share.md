@@ -147,11 +147,19 @@ muted --talk-mute(false)--> 可发言    （解除硬静音，麦克风仍由观
 
 这条是纯客户端行为（`useWakeLock`），服务端不参与——「会议还在进行」这个事实在服务端有，但「这块屏幕该不该熄灭」只有客户端知道。
 
+### 传输（TCP / UDP）与画质 / 延迟优先
+
+- **两条传输策略**：`transport` 参数在创建时快照进房间，`tcp`（默认，TCP 优先）或 `udp`（UDP 优先）。客户端按顺序尝试两种方式，每次 5 秒超时：TCP 尝试只带 `turn:<host>:<port>?transport=tcp` 并强制 `iceTransportPolicy: 'relay'`；UDP 尝试不带中转地址（直连 / 直连 LiveKit）。第一次超时或连接失败自动切第二次，**不退出会议**：点对点由观众重新发 offer（带 `attempt` + `restart: true`，主播重建对应 PeerConnection），中继重新连 LiveKit。
+- **内置 TCP 中转**：`internal/liveturn` 用纯 Go 的 pion/turn 在 `live.tcp_port`（默认主端口 + 10，写 0 关闭；可在 设置 → 视频会议 → 会议传输 修改，热生效）监听一个 TCP 端口，点对点与 LiveKit 中继共用。**只在会议进行时监听**：创建房间时按当前配置启动（已有会议共享同一个监听），最后一个房间删除或被回收后关闭，平时不占用端口。凭证是会议级临时账号（用户名 = 过期时间 + 会议 token，HMAC 签名），认证时校验过期与会议仍存在。`live.tcp_host` 监听地址、`live.public_host` 浏览器访问地址仍只在 `config.yaml` 配置。端口绑定失败只写日志，不阻塞会议，客户端拿不到中转账号直接走 UDP。
+- **画质 / 延迟优先**：`priority` 参数（`latency` 默认 / `quality`）决定网络不足时牺牲什么——延迟优先保帧率（`degradationPreference: maintain-framerate`），画质优先保分辨率（`maintain-resolution`）。点对点写入 `RTCRtpSendParameters`（含 governor 的每次重应用），LiveKit 在 `publishTrack` 的 `degradationPreference` 传入；观众端成员共享屏幕也按同一策略编码。
+- **协议**：创建请求新增 `transport` / `priority`；创建响应与 `joined` 帧回显并带 `turn`（host/port/username/credential，中转不可用时省略）。观众连接建立后通过 `{type:'transport', transport, relayed, fallback}` 上报实际通道，服务端校验后转发给主播 `viewer-transport`，参会者列表据此显示每个成员的实际通道。
+- **界面**：创建页新增「传输与画面」两组单选（默认值来自本机 `meetingDefaultTransport` / `meetingDefaultPriority`）；主播顶栏与观众页角落的状态标签显示实际通道（TCP 中转 / UDP 直连 / UDP 中转）、画质策略与「已降级」标记；实际通道优先读连接统计的选中候选对（点对点），中继以成功的那次尝试为准，降级标记 = 实际尝试与偏好不一致。设置 → 视频会议 → 会议传输 提供 TCP 中转端口配置项。
+
 ### 已知限制
 
 | 限制 | 说明 |
 |---|---|
-| 仅同一局域网（P2P 模式） | **无 TURN 中继**。跨网段、公网、开客户端隔离的 AP 一律不可用。需要跨网段时改用[中继模式](#中继模式大会)，那是另一套传输 |
+| 点对点直连范围 | 不走中转的直连仍只在同一局域网可用；跨网段/封 UDP 时靠 TCP 优先走内置中转（带宽经过服务端），或改用[中继模式](#中继模式大会) |
 | mDNS 候选 | 观众端是浏览器、通常无媒体权限，Chromium 会把 host candidate 伪装成 `<uuid>.local`。AP 禁组播则解析失败 |
 | 系统声音仅 Windows / Android 10+ / 部分浏览器 | Electron 的 `loopback` 只支持 Windows；安卓走 AudioPlaybackCapture，且只能录到允许被录制的声音；浏览器由选择器决定（Chrome 只在共享标签页或整个屏幕时给音频） |
 | 8 人上限（P2P 模式） | 发布端上行 = N × 码率。中继模式没有这个上限，真实容量由中继节点的网卡与 CPU 决定 |
@@ -760,7 +768,7 @@ viewer:<id> 每个观众的麦克风，一人一条
 
 | 分组 | 配置 | 默认 | 说明 |
 |---|---|---|---|
-| AI 纪要 | 纪要模型 | 共享 `ai_summary` | 与语音摘要、推荐回复、自动命名、`/btw` 共用；改这里会一起变 |
+| AI 纪要 | 纪要模型 | `helper_model.tasks.meeting_minutes` | 单配了就用自己的；没配跟随通用辅助模型 `helper_model` |
 | AI 纪要 | 会议结束后自动生成 | 开 | 由主持人客户端在结束时发起；关掉仍可在详情页手动生成 |
 | AI 纪要 | 生成前先校对转写 | 开 | 关掉省一次模型调用，纪要改用原始转写 |
 | AI 纪要 | 纪要输出语言 | 跟随转写 | `""` / `zh` / `en`，只影响纪要，不影响转写 |
@@ -769,7 +777,7 @@ viewer:<id> 每个观众的麦克风，一人一条
 | 新会议默认 | 听记 / 关键画面 / 允许观众发言 / 允许成员共享屏幕 | 都开 | 只作为创建页的初始值，会议中仍可改 |
 | 中继服务 | 地址 / API Key / API Secret | 未配置 | 服务器级共用；保存前先测通；Secret 只写不回显。创建页只留「本次使用中继服务」开关 |
 
-**纪要模型为什么不做会议专用**：`ai_summary` 是一个共享凭据（provider + key），会议、语音摘要、推荐回复、自动命名、`/btw` 共用。再加一份会议专用模型就是第二份事实源，轮换密钥要改两处。真需要更长上下文的模型时，是在 `ai_summary` 之上加 override，而不是替换。
+**纪要模型**：写纪要和写之前给逐字稿除错共用 `helper_model.tasks.meeting_minutes` 这一份 —— 它们是同一段活的上下两步。会议标题归 `auto_rename`（和会话标题共用，都是「给一段内容起个短名字」）。没配的场景跟随通用辅助模型 `helper_model`。凭据（provider + key）仍然是 `helper_model.provider_id` 那一份，场景只覆写「用哪个模型」，所以轮换密钥还是一处。
 
 **输出上限只作用于最终 pass**：长会议的 map-reduce 分段提取仍有自己的固定预算（24000 runes / 4800 tokens 每段）。调大上限会让纪要写得更展开，但不会找回分段提取时已压掉的信息；调得过低会触发 `ErrLiveNotesBudget`（`errorCode=budget`），详情页的产物条会提示调大上限并提供「去设置」。
 
@@ -790,7 +798,9 @@ viewer:<id> 每个观众的麦克风，一人一条
 
 | 文件 | 职责 |
 |---|---|
-| `internal/liveshare/room.go` | 房间注册表（双索引、幂等创建、按模式设上限、空闲回收） |
+| `internal/liveshare/room.go` | 房间注册表（双索引、幂等创建、按模式设上限、空闲回收、传输/画质参数与观众通道状态） |
+| `internal/liveturn/turn.go` | 内置 TCP 中转（pion/turn）：可配置端口监听、会议级临时凭证、运行状态 |
+| `internal/plugin/live/live_transport.go` | 中转凭证签发与按会议启停内置中转 |
 | `internal/liveshare/livekit.go` | 中继 token 签发（HS256 自签）、管理接口调用（只依赖标准库） |
 | `internal/handler/live_sfu.go` | 中继配置的读写端点（密钥只写不回显）、连通性测试 |
 | `internal/handler/live_proxy.go` | `/livekit/*` 反向代理（只拨配置里那台中继，回环名归一为 127.0.0.1，解决 https 页面连 ws:// 的混合内容问题） |
@@ -822,7 +832,8 @@ viewer:<id> 每个观众的麦克风，一人一条
 | `web/src/share/LiveJoinGate.vue` | 观众端称谓门（连接之前） |
 | `web/src/share/liveNotesClient.ts` | 观众端听记轮询 |
 | `web/src/composables/useLiveShare.ts` | 发布端：房间、采集、每观众 PeerConnection；画面可随时开关（`startScreen`/`stopScreen`/`setCameraEnabled`，只 `replaceTrack`） |
-| `web/src/composables/useLiveRelay.ts` | 中继模式的媒体与控制通道（包 `livekit-client`）：发布、订阅、data channel、说话人 |
+| `web/src/composables/useLiveRelay.ts` | 中继模式的媒体与控制通道（包 `livekit-client`）：发布、订阅、data channel、说话人、按传输策略尝试与降级 |
+| `web/src/utils/liveTransport.ts` | 传输尝试顺序、TURN 地址构造、连接统计解析、状态文案（纯函数，可单测） |
 | `web/src/composables/useLiveSFUConfig.ts` | 中继配置的表单状态与「保存并测试连接」 |
 | `web/src/composables/useMeetingShots.ts` | 关键画面：抓帧、dHash 去重、配额、上传重试 |
 | `web/src/composables/useWakeLock.ts` | 会议期间保持屏幕常亮 |

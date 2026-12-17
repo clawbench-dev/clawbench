@@ -3,7 +3,7 @@
  *
  * Used by:
  * - SettingsCategory.vue (renders the UI)
- * - SettingsRestartDialog.vue (translates changed_cold_fields via serverFieldToLabelKey)
+ * - useSettingsNavigation.ts (translates changed_cold_fields via serverFieldToLabelKey)
  *
  * Adding a new setting? Add it here.
  * Both the category page and the restart dialog will pick it up automatically.
@@ -128,7 +128,7 @@ export interface ItemSpec {
   labelKey: string
   descriptionKey?: string
   key: string
-  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'summaryModel'
+  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'helperTask'
   source: 'server' | 'local'
   needsRestart?: boolean
   options?: { labelKey: string; value: unknown; modelName?: string; groupKey?: string; badgeKey?: string }[]
@@ -348,7 +348,15 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // about sessions as objects, not about the conversation itself, and mixing
   // the two made one page answer two unrelated questions.
   chat: [
-    { type: 'item', spec: { labelKey: 'settings.items.autoSpeech', descriptionKey: 'settings.items.autoSpeechDesc', key: 'autoSpeech', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
+    // 朗读时机二选一：等回复写完再读（先 AI 摘要），还是边输出边读（不摘要，
+    // 只跳过代码块/表格/公式）。
+    //
+    // 「自动朗读」那个开关不在配置面板里：它是输入栏上的临时状态（本轮想不想听），
+    // 不是配置。所以这一行不带 disableUnless —— 面板里已经没有可依赖的开关了。
+    { type: 'item', spec: { labelKey: 'settings.items.speechMode', descriptionKey: 'settings.items.speechModeDesc', key: 'speechMode', type: 'select', source: 'local', defaultValue: 'after', sectionHeader: 'settings.items.chatInteractionSection', options: [
+      { labelKey: 'settings.items.speechModeAfter', value: 'after' },
+      { labelKey: 'settings.items.speechModeDuring', value: 'during' },
+    ] }},
     { type: 'item', spec: { labelKey: 'settings.items.preventScreenLock', descriptionKey: 'settings.items.preventScreenLockDesc', key: 'preventScreenLock', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
     // Fold a run of tool calls into one "ran N operations" row. On by default:
     // a long turn otherwise becomes a wall of full-width pills. The per-tool
@@ -371,7 +379,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // with the rows above: the renderer groups cards by *runs* of the same
     // sectionHeader, so any row with a different header inserted here splits
     // this row into a second, one-row 推荐回复 card.
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', disableUnless: { key: 'chat.recommend_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.recommendSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneNextStep', descriptionKey: 'settings.items.helperSceneNextStepDesc', key: 'helperTask:next_step', type: 'helperTask', source: 'local', disableUnless: { key: 'chat.recommend_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.recommendSectionHeader' } },
     // Group chat: the cap on how many times the agents may speak to each other
     // before the floor returns to the user. A global server setting (same value
     // on every device). The user nickname now lives in the 身份 category — it
@@ -409,18 +417,17 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.chatAutoContinueMaxRetries', descriptionKey: 'settings.items.chatAutoContinueMaxRetriesDesc', key: 'chat.auto_continue_max_retries', type: 'number', source: 'server', min: -1, disableUnless: { key: 'chat.auto_continue_enabled', value: true }, sectionHeader: 'settings.items.autoContinueSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatRestartResumeWindow', descriptionKey: 'settings.items.chatRestartResumeWindowDesc', key: 'chat.restart_resume_window_minutes', type: 'number', source: 'server', min: 0, disableUnless: { key: 'chat.auto_continue_enabled', value: true }, sectionHeader: 'settings.items.autoContinueSectionHeader' } },
     { type: 'item', spec: { labelKey: 'settings.items.chatAutoRenameEnabled', descriptionKey: 'settings.items.chatAutoRenameEnabledDesc', key: 'chat.auto_rename_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.autoRenameSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', disableUnless: { key: 'chat.auto_rename_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.autoRenameSectionHeader' } },
-    // 删除会话：永久删除时是否连智能体端会话一起删。和「归档留存」分开一组——归档可逆、
-    // 删除不可逆，两件事不该挤在同一个标题下。
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneAutoRename', descriptionKey: 'settings.items.helperSceneAutoRenameDesc', key: 'helperTask:auto_rename', type: 'helperTask', source: 'local', disableUnless: { key: 'chat.auto_rename_enabled', value: true }, showSummaryModelStatus: true, sectionHeader: 'settings.items.autoRenameSectionHeader' } },
+    // 删除会话：删除是软删除，到期后由后台物理清理。和「归档」分开——归档永久保留、
+    // 删除会在保留期后消失，两件事不该挤在同一个标题下。
     { type: 'item', spec: { labelKey: 'settings.items.destroyAcpSession', descriptionKey: 'settings.items.destroyAcpSessionDesc', key: 'session.delete_acp_on_destroy', type: 'switch', source: 'server', sectionHeader: 'settings.items.destroySessionSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.archiveRetentionEnabled', descriptionKey: 'settings.items.archiveRetentionEnabledDesc', key: 'session.archive_retention_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.archiveRetentionSectionHeader' } },
-    { type: 'item', spec: { labelKey: 'settings.items.archiveRetentionDays', descriptionKey: 'settings.items.archiveRetentionDaysDesc', key: 'session.archive_retention_days', type: 'number', source: 'server', min: 0, disableUnless: { key: 'session.archive_retention_enabled', value: true }, sectionHeader: 'settings.items.archiveRetentionSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.deletedRetentionEnabled', descriptionKey: 'settings.items.deletedRetentionEnabledDesc', key: 'session.deleted_retention_enabled', type: 'switch', source: 'server', sectionHeader: 'settings.items.deletedRetentionSectionHeader' } },
+    { type: 'item', spec: { labelKey: 'settings.items.deletedRetentionDays', descriptionKey: 'settings.items.deletedRetentionDaysDesc', key: 'session.deleted_retention_days', type: 'number', source: 'server', min: 0, disableUnless: { key: 'session.deleted_retention_enabled', value: true }, sectionHeader: 'settings.items.deletedRetentionSectionHeader' } },
     // ── 会话搜索与索引 ──
-    // These four shape how sessions are indexed and how many hits a search
+    // These three shape how sessions are indexed and how many hits a search
     // returns — session-retrieval behaviour, which is why they sit here rather
     // than on the RAG page. The embedding service they call is configured on
     // the RAG page and shared with the knowledge base.
-    { type: 'item', spec: { labelKey: 'settings.items.ragRetentionDays', descriptionKey: 'settings.items.ragRetentionDaysDesc', key: 'rag.retention_days', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragSearchLimit', descriptionKey: 'settings.items.ragSearchLimitDesc', key: 'rag.search_limit', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragSearchPoolSize', descriptionKey: 'settings.items.ragSearchPoolSizeDesc', key: 'rag.search_pool_size', type: 'number', source: 'server', disableUnless: { key: 'rag.vector_enabled', value: true }, sectionHeader: 'settings.items.sessionSearchSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.ragBatchSize', descriptionKey: 'settings.items.ragBatchSizeDesc', key: 'rag.batch_size', type: 'number', source: 'server', sectionHeader: 'settings.items.sessionSearchSection' } },
@@ -463,6 +470,8 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.logCapture', descriptionKey: 'settings.items.logCaptureDesc', key: 'logCapture', type: 'switch', source: 'local', sectionHeader: 'settings.items.debugSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.reconfigureServer', descriptionKey: 'settings.items.reconfigureServerDesc', key: 'reconfigureServer', type: 'action', source: 'local', appOnly: true, sectionHeader: 'settings.items.debugSection' } },
   ],
+  // Credential vault: a dedicated page (SecretsSetting.vue), no generic rows.
+  secrets: [],
   security: [
     // HTTPS certificate: its own card, opened by a placeholder item that the
     // dedicated component fills (TlsCertPanel). The directory row stays below
@@ -502,7 +511,22 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   providers: [
     // Model-provider list (endpoint + credential). Same shape as the MCP
     // section: the card body is ProviderSetting; this entry only opens it.
-    { type: 'item', spec: { labelKey: 'settings.items.providerSection', descriptionKey: 'settings.items.providerDesc', key: 'providersCard', type: 'info', source: 'server', sectionHeader: 'settings.items.providerSection', cardBody: { load: () => import('./ProviderSetting.vue'), descriptionKey: 'settings.items.providerDesc' } } },
+    { type: 'item', spec: { labelKey: 'settings.items.providerSection', descriptionKey: 'settings.items.providerDesc', key: 'providersCard', type: 'info', source: 'server', sectionHeader: 'settings.items.providerSection', cardBody: { load: () => import('./ProviderSetting.vue'), descriptionKey: 'settings.items.providerDesc', emits: ['navigate'] } } },
+  ],
+  // 辅助模型：通用辅助模型 + 每个场景各自的模型。整块是一个自定义卡片
+  // （HelperModelSetting），因为每一行都要一个"选模型"的按钮，
+  // 通用设置行渲染器表达不了。
+  //
+  // 它是独立的一页（设置 → 模型 → 辅助模型），排在模型提供商下面：先有服务商，
+  // 再挑「小模型的活」用哪个模型。
+  helperModel: [
+    { type: 'item', spec: { labelKey: 'settings.items.helperModelSection', descriptionKey: 'settings.items.helperModelDesc', key: 'helperModelCard', type: 'info', source: 'server', sectionHeader: 'settings.items.helperModelSection', cardBody: { load: () => import('./HelperModelSetting.vue'), descriptionKey: 'settings.items.helperModelDesc' } } },
+  ],
+  // 工具：截图 + 翻译。都不属于「功能编排」里的某个开关，也不属于客户端
+  // 自身的行为，所以自己一页。
+  tools: [
+    { type: 'item', spec: { labelKey: 'settings.items.toolsScreenshotSection', descriptionKey: 'settings.items.toolsScreenshotDesc', key: 'toolsScreenshot', type: 'info', source: 'local', sectionHeader: 'settings.items.toolsScreenshotSection', cardBody: { load: () => import('./ToolsScreenshotSetting.vue'), descriptionKey: 'settings.items.toolsScreenshotDesc' } } },
+    { type: 'item', spec: { labelKey: 'settings.items.toolsTranslateSection', descriptionKey: 'settings.items.toolsTranslateDesc', key: 'toolsTranslate', type: 'info', source: 'local', sectionHeader: 'settings.items.toolsTranslateSection', cardBody: { load: () => import('./ToolsTranslateSetting.vue'), descriptionKey: 'settings.items.toolsTranslateDesc' } } },
   ],
   // Share center. The global switch (`share.enabled`) is a Dock feature switch:
   // turning it off revokes every link already handed out, which is far more
@@ -517,36 +541,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // settings and take effect immediately (no save button).
     { type: 'item', spec: { labelKey: 'settings.items.inAppNotification', descriptionKey: 'settings.items.inAppNotificationDesc', key: 'inAppNotification', type: 'switch', source: 'local', sectionHeader: 'settings.items.inAppNotifySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.notificationSound', descriptionKey: 'settings.items.notificationSoundDesc', key: 'notificationSound', type: 'switch', source: 'local', sectionHeader: 'settings.items.inAppNotifySection' } },
-    // System notifications. Deliberately NOT appOnly: the "桌面与系统" card below
-    // is app-only and disappears in browser mode, which is precisely where this
+    // System notifications. Deliberately NOT appOnly: the client page is
+    // app-only and disappears in browser mode, which is precisely where this
     // switch matters most. It gates the Notification API path and is independent
     // of the server-side push_mode (that one selects the mobile/IM channel).
     { type: 'item', spec: { labelKey: 'settings.items.desktopNotification', descriptionKey: 'settings.items.desktopNotificationDesc', key: 'desktopNotification', type: 'switch', source: 'local', sectionHeader: 'settings.items.desktopNotifySection' } },
-    // Out-of-app desktop/system surfaces.
-    //
-    // The Live Updates chip is `androidOnly` (NOT `appOnly`): `setLiveUpdateEnabled`
-    // / `canPostPromotedNotifications` exist only on the Android bridge, and the
-    // copy names Android-only permissions. `appOnly` is `!isAppMode`, which the
-    // Electron shell also satisfies, so it rendered there as a dead switch.
-    //
-    // The floating status window is `appOnly` for the same reason but the
-    // opposite conclusion: BOTH hosts implement it — Android draws the bubble
-    // over the launcher, the Electron shell draws an always-on-top capsule plus
-    // a tray icon (`desktop/src/main/floating.ts`). Marking it `androidOnly`
-    // left the desktop feature with no way to be switched on at all, and the
-    // tray's "turn off" then had no way back.
-    { type: 'item', spec: { labelKey: 'settings.items.floatingStatusWindow', descriptionKey: 'settings.items.floatingStatusWindowDesc', key: 'floatingStatusWindow', type: 'switch', source: 'local', appOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
-    // What the frameless shell's close button does. Desktop-only for the same
-    // reason as `trustedCerts` below: the dialog, the tray icon and the
-    // `getCloseAction`/`setCloseAction` bridge exist only in the Electron shell.
-    // macOS is excluded at runtime (`windowChrome.ts` gives it a native frame
-    // and its red button already means "close the window, keep the app").
-    { type: 'item', spec: { labelKey: 'settings.items.closeAction', descriptionKey: 'settings.items.closeActionDesc', key: 'closeAction', type: 'select', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection', options: [
-      { labelKey: 'settings.items.closeActionAsk', value: 'ask' },
-      { labelKey: 'settings.items.closeActionTray', value: 'tray' },
-      { labelKey: 'settings.items.closeActionExit', value: 'exit' },
-    ] } },
-    { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
     { type: 'panel', config: {
       panelId: 'push',
       titleKey: 'settings.items.mobileNotifySection',
@@ -620,6 +619,47 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         }
       },
     }},
+  ],
+  // Client-specific surfaces: the desktop shell's capsule/close behaviour and
+  // screenshot tool, plus the Android floating window and Live Updates chip.
+  // These are properties of the app running on this device, not of message
+  // push — they used to live under 消息推送, which made the section read as
+  // another notification channel. The category is hidden in a plain browser
+  // (every row is appOnly / androidOnly) by SettingsIndex.
+  client: [
+    // Out-of-app client surfaces.
+    //
+    // The Live Updates chip is `androidOnly` (NOT `appOnly`): `setLiveUpdateEnabled`
+    // / `canPostPromotedNotifications` exist only on the Android bridge, and the
+    // copy names Android-only permissions. `appOnly` is `!isAppMode`, which the
+    // Electron shell also satisfies, so it would render there as a dead switch.
+    //
+    // The floating status window is `appOnly` for the same reason but the
+    // opposite conclusion: BOTH hosts implement it — Android draws the bubble
+    // over the launcher, the Electron shell draws an always-on-top capsule plus
+    // a tray icon (`desktop/src/main/floating.ts`). Marking it `androidOnly`
+    // left the desktop feature with no way to be switched on at all, and the
+    // tray's "turn off" then had no way back.
+    { type: 'item', spec: { labelKey: 'settings.items.floatingStatusWindow', descriptionKey: 'settings.items.floatingStatusWindowDesc', key: 'floatingStatusWindow', type: 'switch', source: 'local', appOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
+    // What the frameless shell's close button does. Desktop-only: the dialog,
+    // the tray icon and the `getCloseAction`/`setCloseAction` bridge exist only
+    // in the Electron shell. macOS is excluded at runtime (`windowChrome.ts`
+    // gives it a native frame and its red button already means "close the
+    // window, keep the app").
+    { type: 'item', spec: { labelKey: 'settings.items.closeAction', descriptionKey: 'settings.items.closeActionDesc', key: 'closeAction', type: 'select', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.desktopSystemSection', options: [
+      { labelKey: 'settings.items.closeActionAsk', value: 'ask' },
+      { labelKey: 'settings.items.closeActionTray', value: 'tray' },
+      { labelKey: 'settings.items.closeActionExit', value: 'exit' },
+    ] } },
+    // Snipaste-style screenshot tool. The rows exist only in the Electron
+    // shell: the picker, the pinned pictures and the global shortcut are all
+    // main-process features, and `getScreenshotHotkey` is the bridge method the
+    // settings page checks for.
+    //
+    // The switch releases the GLOBAL key only. The manual 立即截图 action stays
+    // usable — turning it off is how a user stops the app from owning F1
+    // without losing the screenshot tool.
+    { type: 'item', spec: { labelKey: 'settings.items.liveUpdate', descriptionKey: 'settings.items.liveUpdateDesc', key: 'liveUpdate', type: 'switch', source: 'local', androidOnly: true, sectionHeader: 'settings.items.desktopSystemSection' } },
   ],
   // Usage meter: its own category, side by side with 推送通知 rather than
   // nested inside it. It is a notification FEATURE, but its configuration
@@ -728,7 +768,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
       { labelKey: 'settings.items.summarizeApi', value: 'api' },
       { labelKey: 'settings.items.summarizeAuto', value: 'auto' },
     ]} },
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDesc', key: 'summaryModel', type: 'summaryModel', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.voiceSummarySection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneTtsSummary', descriptionKey: 'settings.items.helperSceneTtsSummaryDesc', key: 'helperTask:tts_summary', type: 'helperTask', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.voiceSummarySection' } },
     // Same header as the two rows above: the cards are grouped by consecutive
     // sectionHeader, so leaving this one header-less would drop it into the
     // trailing "其他" card and split the summary settings in two.
@@ -1017,6 +1057,10 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // Fields live in `plugins/kb/settings.ts` — see PLUGIN_SETTINGS below.
   kb: [],
   notifications: [],
+  // Self-improvement renders a whole custom page (it owns an "advanced"
+  // section and a save-whole-block flow), so there are no flat rows here —
+  // the empty list only registers the category the plugin points at.
+  selfimprove: [],
   // Fields live in `plugins/proxy/settings.ts` — see PLUGIN_SETTINGS below.
   portForward: [],
 }
@@ -1135,7 +1179,7 @@ export function getServerFieldToLabelKey(): Record<string, string> {
   return map
 }
 
-/** Pre-computed singleton — used by SettingsRestartDialog to translate field paths. */
+/** Pre-computed singleton — used by useSettingsNavigation to translate field paths. */
 export const serverFieldToLabelKey: Record<string, string> = getServerFieldToLabelKey()
 
 /** Check if a category has any panel entries. */

@@ -32,6 +32,11 @@ export function list(path) {
   return getClient().list(path)
 }
 
+/** 调一个外部服务。需要清单里声明 `net.fetch`，并在清单的 `outbound` 里声明过这个服务名。 */
+export function outbound(service, options) {
+  return getClient().outbound(service, options)
+}
+
 /** 写当前项目里的一个文件（需要清单声明 `file.write`）。 */
 export function writeFile(path, content) {
   return getClient().writeFile(path, content)
@@ -97,4 +102,4 @@ export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, writeFile, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, openFile, upload }
+export default { getClient, invoke, list, outbound, writeFile, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, openFile, upload }

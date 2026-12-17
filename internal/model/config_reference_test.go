@@ -27,21 +27,6 @@ const configReferenceSection = "## 一、服务端配置文件"
 // the point of this list is that a NEW user-facing field cannot be added
 // without someone deciding, in the diff, where it is documented.
 var configReferenceExempt = map[string]string{
-	"tls.enabled":   "legacy field, documented as a note under the tls section",
-	"tls.cert_file": "legacy field, documented as a note under the tls section",
-	"tls.key_file":  "legacy field, documented as a note under the tls section",
-
-	"skills.dir": "legacy single-directory key, migrated into skills.dirs on load",
-
-	"dingtalk.enabled": "derived from push_mode on every load, never hand-written",
-	"feishu.enabled":   "derived from push_mode on every load, never hand-written",
-
-	"ai_summary.api.":   "legacy hand-written endpoint, superseded by provider_id + model",
-	"ai_summary.format": "legacy hand-written field, the settings page never writes it",
-
-	"rag.ollama_base_url": "legacy key, migrated into rag.base_url on load",
-	"rag.ollama_model":    "legacy key, migrated into rag.model on load",
-
 	"skills.last_error":       "server-owned sync state, not user configuration",
 	"skills.last_sync_at":     "server-owned sync state, not user configuration",
 	"skills.repos.last_error": "server-owned per-repo sync error",

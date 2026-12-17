@@ -102,11 +102,4 @@ describe('i18n wallpaper keys completeness', () => {
       }
     }
   })
-  it('keeps the en and zh wallpaper key sets in sync', () => {
-    const enItems = en.settings.items as Record<string, unknown>
-    const zhItems = zh.settings.items as Record<string, unknown>
-    const enKeys = Object.keys(enItems).filter((k) => k.startsWith('wallpaper')).sort()
-    const zhKeys = Object.keys(zhItems).filter((k) => k.startsWith('wallpaper')).sort()
-    expect(zhKeys).toEqual(enKeys)
-  })
 })

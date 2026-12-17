@@ -27,6 +27,10 @@ const (
 	// MsgScreenState reports who is sharing a screen, to the publisher AND to
 	// every viewer. One frame for both sides keeps the two views from drifting.
 	MsgScreenState = "screen-state"
+	// MsgViewerTransport reports the actual media path a viewer is using, so
+	// the host's participant list can show TCP/UDP per member and mark a
+	// fallback.
+	MsgViewerTransport = "viewer-transport"
 )
 
 // Message types on the viewer socket (server → viewer).
@@ -159,6 +163,10 @@ const (
 	// the request at all, and the host learns about it only if they happen to
 	// be on the meeting tab.
 	CtrlControlRequest = "control-request"
+	// CtrlTransport reports the actual media path the viewer's connection
+	// settled on: tcp/udp, whether it goes through the relay, and whether it
+	// is a fallback from the room's preferred transport.
+	CtrlTransport = "transport"
 )
 
 // PublisherMessage is a frame sent to the publisher.
@@ -191,6 +199,16 @@ type PublisherMessage struct {
 	Sharing bool `json:"sharing,omitempty"`
 	// ScreenEnabled is the room-level screen-sharing switch.
 	ScreenEnabled bool `json:"screenEnabled,omitempty"`
+	// Attempt / Restart are meaningful only on MsgOffer: which transport
+	// attempt the viewer is making ("tcp" or "udp") and whether the publisher
+	// must rebuild the connection for that attempt. The viewer drives the
+	// attempt sequence; the publisher's answerer must use matching candidates.
+	Attempt string `json:"attempt,omitempty"`
+	Restart bool   `json:"restart,omitempty"`
+	// Transport / Relayed / Fallback are meaningful only on MsgViewerTransport.
+	Transport string `json:"transport,omitempty"`
+	Relayed   bool   `json:"relayed,omitempty"`
+	Fallback  bool   `json:"fallback,omitempty"`
 }
 
 // Reasons carried on talk-revoked / talk-denied. Constants (not literals) so the
@@ -226,11 +244,16 @@ type ViewerMessage struct {
 	// and also for an sfu room whose token could not be signed — in which case
 	// the viewer sees a connection error rather than a silent p2p fallback.
 	Relay *RelayInfo `json:"relay,omitempty"`
-	// ICEServers is reserved for a future TURN/STUN addition. Always empty
-	// today; the viewer already passes it straight to RTCPeerConnection, so
-	// enabling relay later needs no client change.
+	// ICEServers stays an empty array for compatibility; the TCP relay account
+	// travels in Turn instead and the client builds its attempt configs from it.
 	ICEServers  []any `json:"iceServers"`
 	TalkEnabled bool  `json:"talkEnabled,omitempty"`
+	// Transport / Priority are the room's meeting parameters chosen at creation.
+	Transport string `json:"transport,omitempty"`
+	Priority  string `json:"priority,omitempty"`
+	// Turn is this participant's ephemeral TCP relay account. Absent when the
+	// relay is disabled or failed to start; the client then goes straight to UDP.
+	Turn *TURNInfo `json:"turn,omitempty"`
 	// VideoEnabled tells the viewer whether a picture is coming RIGHT NOW.
 	// Meetings have no type: a picture can start or stop at any moment, and
 	// MsgPictureState carries every change after `joined`. Without a picture the
@@ -329,6 +352,13 @@ type ViewerControl struct {
 	Name      string `json:"name"`
 	SDP       string `json:"sdp"`
 	Candidate any    `json:"candidate"`
+	// Attempt / Restart are meaningful only on CtrlOffer (see PublisherMessage).
+	Attempt string `json:"attempt,omitempty"`
+	Restart bool   `json:"restart,omitempty"`
+	// Transport / Relayed / Fallback are meaningful only on CtrlTransport.
+	Transport string `json:"transport,omitempty"`
+	Relayed   bool   `json:"relayed,omitempty"`
+	Fallback  bool   `json:"fallback,omitempty"`
 }
 
 // RelayInfo is the LiveKit connection a participant makes directly.
@@ -345,4 +375,16 @@ type RelayInfo struct {
 	URL   string `json:"url"`
 	Token string `json:"token"`
 	Room  string `json:"room"`
+}
+
+// TURNInfo is one participant's ephemeral account on the embedded TCP relay.
+//
+// Host empty means "use the page's own hostname" — the client turns this into
+// `turn:<host>:<port>?transport=tcp`. Username and Credential are short-lived
+// and tied to the meeting token.
+type TURNInfo struct {
+	Host       string `json:"host,omitempty"`
+	Port       int    `json:"port"`
+	Username   string `json:"username"`
+	Credential string `json:"credential"`
 }

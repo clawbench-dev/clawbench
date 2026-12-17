@@ -161,9 +161,6 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 	if v, ok := davMap["root"].(string); ok {
 		cfg.WebDAV.Root = v
 	}
-	// 用户名固定：patch 里就算带着 username 也丢掉。旧版本允许改，文件里可能
-	// 还留着别的值——这里统一覆盖，否则挂载端要填的用户名会和界面显示的不一致。
-	cfg.WebDAV.Username = model.DefaultWebDAVUsername
 	if v, ok := davMap["password"].(string); ok {
 		cfg.WebDAV.Password = v
 		// 用户自己填了密码，就再也不是"服务器生成的"：设置页要回到密码输入框，
@@ -221,8 +218,5 @@ func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	// read_only 不设默认值：零值 false 就是"可写"。这里刻意不强制只读——
 	// 挂载盘不能新建、改名、删除时，用户会当成功能坏了，而不是去设置里找
 	// 开关。想只读的安装显式写 read_only: true 就行。
-	// 用户名是固定的，不看 present、也不看文件里写了什么：旧版本允许改，
-	// 那些安装的 config.yaml 里可能还留着别的值，启动时统一覆盖掉。
-	cfg.WebDAV.Username = model.DefaultWebDAVUsername
 	// 密码没有默认值：只在开启共享时按需生成，见 applyWebDAV。
 }

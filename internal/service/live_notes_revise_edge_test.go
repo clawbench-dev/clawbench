@@ -56,7 +56,7 @@ func TestReviseLiveNotesTranscript_OneTruncatedChunkIsTolerated(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{Segments: segments})
 	require.NoError(t, err, "one truncated chunk must not fail the meeting")

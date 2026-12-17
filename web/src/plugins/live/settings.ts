@@ -20,11 +20,10 @@ export default [
     // and the chat), and it is deliberately independent of
     // 设置 → 身份 → 我的称谓, which is how agents address you in a chat.
     { type: 'item', spec: { labelKey: 'settings.items.meetingAttendeeName', descriptionKey: 'settings.items.meetingAttendeeNameDesc', key: 'meeting.attendee_name', type: 'text', source: 'server', maxLength: 32, sectionHeader: 'settings.items.meetingAttendeeSection' } },
-    // AI 纪要. The model row reuses the shared ai_summary config on purpose:
-    // meeting minutes, proofreading, auto-title, voice summary, recommendations,
-    // session auto-title and /btw all share one model, so a meeting-specific
-    // picker would be a second source of truth for the same credential.
-    { type: 'item', spec: { labelKey: 'settings.items.summaryModelRow', descriptionKey: 'settings.items.summaryModelRowDescMeeting', key: 'summaryModel', type: 'summaryModel', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.meetingSummarySection' } },
+    // AI 纪要的模型：校（先给逐字稿除错）和写纪要共用一行、一个模型 ——
+    // 它们是同一段活的上下两步。会议标题不在这里：它归「自动命名」那一项，
+    // 和会话标题共用（在 设置 → 模型 → 辅助模型 里配）。
+    { type: 'item', spec: { labelKey: 'settings.items.helperSceneMeetingMinutes', descriptionKey: 'settings.items.helperSceneMeetingMinutesDesc', key: 'helperTask:meeting_minutes', type: 'helperTask', source: 'local', showSummaryModelStatus: true, sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingAutoMinutes', descriptionKey: 'settings.items.meetingAutoMinutesDesc', key: 'meeting.auto_minutes', type: 'switch', source: 'server', sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingProofread', descriptionKey: 'settings.items.meetingProofreadDesc', key: 'meeting.proofread', type: 'switch', source: 'server', sectionHeader: 'settings.items.meetingSummarySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingLanguage', descriptionKey: 'settings.items.meetingLanguageDesc', key: 'meeting.language', type: 'select', source: 'server', sectionHeader: 'settings.items.meetingSummarySection', options: [
@@ -47,6 +46,17 @@ export default [
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultShots', descriptionKey: 'settings.items.meetingDefaultShotsDesc', key: 'meetingDefaultShots', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultAllowTalk', descriptionKey: 'settings.items.meetingDefaultAllowTalkDesc', key: 'meetingDefaultAllowTalk', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultAllowMemberScreen', descriptionKey: 'settings.items.meetingDefaultAllowMemberScreenDesc', key: 'meetingDefaultAllowMemberScreen', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection' } },
+    // Transport mode and quality/latency priority defaults for new meetings.
+    // Per device like the switches above; the create form can still override
+    // them for one meeting.
+    { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultTransport', descriptionKey: 'settings.items.meetingDefaultTransportDesc', key: 'meetingDefaultTransport', type: 'select', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection', options: [
+      { labelKey: 'settings.items.meetingDefaultTransportTcp', value: 'tcp' },
+      { labelKey: 'settings.items.meetingDefaultTransportUdp', value: 'udp' },
+    ] } },
+    { type: 'item', spec: { labelKey: 'settings.items.meetingDefaultPriority', descriptionKey: 'settings.items.meetingDefaultPriorityDesc', key: 'meetingDefaultPriority', type: 'select', source: 'local', sectionHeader: 'settings.items.meetingDefaultsSection', options: [
+      { labelKey: 'settings.items.meetingDefaultPriorityLatency', value: 'latency' },
+      { labelKey: 'settings.items.meetingDefaultPriorityQuality', value: 'quality' },
+    ] } },
     // 画面质量. Local (per device): the right ceiling depends on the machine that
     // has to encode the picture and the link it uploads over, so the same
     // account on a phone and on a workstation must be able to differ. Read back
@@ -88,6 +98,10 @@ export default [
       { labelKey: 'settings.items.liveMbps4', value: '4' },
     ] } },
     { type: 'item', spec: { labelKey: 'settings.items.liveAutoDowngrade', descriptionKey: 'settings.items.liveAutoDowngradeDesc', key: 'liveAutoDowngrade', type: 'switch', source: 'local', sectionHeader: 'settings.items.meetingQualitySection' } },
+    // 会议 TCP 中转端口. Server-side and read when a meeting starts, so the
+    // listener is only open while at least one meeting exists. 0 disables it;
+    // a busy port is logged and the meeting falls back to UDP.
+    { type: 'item', spec: { labelKey: 'settings.items.liveTCPPort', descriptionKey: 'settings.items.liveTCPPortDesc', key: 'live.tcp_port', type: 'number', source: 'server', min: 0, max: 65535, step: 1, sectionHeader: 'settings.items.meetingTransportSection' } },
     // 中继服务 (LiveKit). Installation-wide, so it lives here rather than in the
     // create form: the relay is deployed once and every meeting that opts in
     // shares it. The item is a placeholder that only opens the card — the form

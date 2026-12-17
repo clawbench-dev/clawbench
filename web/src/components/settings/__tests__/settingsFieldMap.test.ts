@@ -81,7 +81,7 @@ describe('settingsFieldMap', () => {
   // as a MEETING setting. Keep the row list explicit: dropping one silently
   // removes a documented knob, and reusing the generic description would hide
   // that changing it also changes voice summary / recommendations.
-  it('meeting category owns the AI minutes defaults and the shared model row', () => {
+  it('meeting category owns the AI minutes defaults (no model row)', () => {
     const meeting = categoryItems['meeting']
     expect(meeting).toBeDefined()
     const keys = meeting
@@ -92,7 +92,9 @@ describe('settingsFieldMap', () => {
       // 参会称呼 leads the page: it is the meeting's OWN name for the user, not
       // the chat nickname in 设置 → 身份.
       'meeting.attendee_name',
-      'summaryModel',
+      // 只剩一行模型选择：会议纪要（校对和纪要共用同一个模型）。
+      // 会议标题不在这页：它归「自动命名」，和会话标题共用。
+      'helperTask:meeting_minutes',
       'meeting.auto_minutes',
       'meeting.proofread',
       'meeting.language',
@@ -104,6 +106,8 @@ describe('settingsFieldMap', () => {
       'meetingDefaultShots',
       'meetingDefaultAllowTalk',
       'meetingDefaultAllowMemberScreen',
+      'meetingDefaultTransport',
+      'meetingDefaultPriority',
       'liveScreenResolution',
       'liveScreenFps',
       'liveScreenBitrate',
@@ -111,13 +115,16 @@ describe('settingsFieldMap', () => {
       'liveCameraFps',
       'liveCameraBitrate',
       'liveAutoDowngrade',
+      'live.tcp_port',
       'meetingRelay',
     ])
 
-    const model = meeting.find(e => e.type === 'item' && e.spec.key === 'summaryModel')
-    if (model?.type !== 'item') throw new Error('expected the shared summary model row')
-    expect(model.spec.descriptionKey).toBe('settings.items.summaryModelRowDescMeeting')
-    expect(model.spec.showSummaryModelStatus).toBe(true)
+    // 会议这一页只有一行模型行：会议纪要 —— 校对（先给逐字稿除错）和写纪要
+    // 共用它。会议标题在「自动命名」那一项，跟会话标题共用一个模型。
+    const modelRows = meeting
+      .filter(e => e.type === 'item' && e.spec.key?.startsWith('helperTask:'))
+      .map(e => (e as { spec: { key: string } }).spec.key)
+    expect(modelRows).toEqual(['helperTask:meeting_minutes'])
   })
 
   /**
@@ -699,12 +706,12 @@ describe('settingsFieldMap', () => {
     // nothing to call without that model. It selects in place instead of
     // navigating to a separate page.
     const picker = items.find(
-      e => e.type === 'item' && e.spec.key === 'summaryModel'
+      e => e.type === 'item' && e.spec.key === 'helperTask:auto_rename'
         && (e.spec.disableUnless as { key?: string } | undefined)?.key === 'chat.auto_rename_enabled',
     )
     expect(picker).toBeDefined()
     const pickerSpec = (picker as { type: 'item'; spec: ItemSpec }).spec
-    expect(pickerSpec.type).toBe('summaryModel')
+    expect(pickerSpec.type).toBe('helperTask')
     expect(pickerSpec.navigateTo).toBeUndefined()
     expect(pickerSpec.disableUnless).toEqual({ key: 'chat.auto_rename_enabled', value: true })
   })
@@ -723,11 +730,11 @@ describe('settingsFieldMap', () => {
     const values = (spec.options ?? []).map(o => o.value)
     expect(values).toEqual(['simple', 'api', 'auto'])
 
-    // In-place model picker (no jump to a separate panel)
-    const picker = items.find(e => e.type === 'item' && e.spec.key === 'summaryModel')
+    // 这个场景自己的模型：就地选，不跳页
+    const picker = items.find(e => e.type === 'item' && e.spec.key === 'helperTask:tts_summary')
     expect(picker).toBeDefined()
     const pickerSpec = (picker as { type: 'item'; spec: ItemSpec }).spec
-    expect(pickerSpec.type).toBe('summaryModel')
+    expect(pickerSpec.type).toBe('helperTask')
     expect(pickerSpec.navigateTo).toBeUndefined()
   })
 
@@ -814,10 +821,10 @@ describe('settingsFieldMap', () => {
     expect(cfg.requiredFields).toBeUndefined()
     expect(cfg.hasConnectivityTest).toBeUndefined()
 
-    // The four session-retrieval knobs moved to 会话管理. Leaving a copy here
+    // The session-retrieval knobs moved to 会话管理. Leaving a copy here
     // would give the same server key two edit surfaces.
     const keys = cfg.commonFields.map(f => f.key)
-    for (const moved of ['rag.retention_days', 'rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
+    for (const moved of ['rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
       expect(keys, `${moved} must not stay on the session-index page`).not.toContain(moved)
     }
   })
@@ -936,7 +943,7 @@ describe('settingsFieldMap', () => {
 
   // ── Notification (push) panel ──
 
-  it('notification items are split into in-app, desktop and desktop/system sections', () => {
+  it('notification items are split into in-app and desktop notification sections', () => {
     const items = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec)
 
     const inApp = items.filter(i => i.sectionHeader === 'settings.items.inAppNotifySection')
@@ -945,17 +952,28 @@ describe('settingsFieldMap', () => {
     const desktopNotify = items.filter(i => i.sectionHeader === 'settings.items.desktopNotifySection')
     expect(desktopNotify.map(i => i.key)).toEqual(['desktopNotification'])
 
-    const desktopSystem = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
-    expect(desktopSystem.map(i => i.key)).toEqual(['floatingStatusWindow', 'closeAction', 'liveUpdate'])
-
-    // Every item must carry one of the three section headers, so no row can fall
+    // Every item must carry one of the two section headers, so no row can fall
     // into the header-less "其他" card at the bottom of the page.
     const known = new Set([
       'settings.items.inAppNotifySection',
       'settings.items.desktopNotifySection',
-      'settings.items.desktopSystemSection',
     ])
     expect(items.every(i => known.has(i.sectionHeader!))).toBe(true)
+  })
+
+  it('keeps client surfaces on their own page, not under message push', () => {
+    const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
+    expect(items.map(i => i.key)).toEqual([
+      'floatingStatusWindow',
+      'closeAction',
+      'liveUpdate',
+    ])
+    expect(items.every(i => i.sectionHeader === 'settings.items.desktopSystemSection')).toBe(true)
+
+    // The push page must not carry any of them any more: that was the IA bug
+    // this move fixes.
+    const pushKeys = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec.key)
+    for (const key of items.map(i => i.key)) expect(pushKeys).not.toContain(key)
   })
 
   it('inAppNotification is a local switch defaulting on', () => {
@@ -1070,7 +1088,7 @@ describe('settingsFieldMap', () => {
     //   `canPostPromotedNotifications` exist only on the Android bridge and the
     //   copy names Android 16 permissions. `appOnly` is `!isAppMode`, which the
     //   Electron shell also satisfies, so that row would be a dead switch there.
-    const items = categoryItems['notification'].filter(e => e.type === 'item').map(e => e.spec)
+    const items = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec)
     const desktop = items.filter(i => i.sectionHeader === 'settings.items.desktopSystemSection')
     expect(desktop.length).toBeGreaterThan(0)
 
@@ -1095,6 +1113,26 @@ describe('settingsFieldMap', () => {
     expect(closeAction!.appOnly, 'must stay out of browser mode').toBe(true)
     expect(closeAction!.hideInAndroidApp, 'the dialog exists only on desktop').toBe(true)
     expect((closeAction!.options ?? []).map(o => o.value)).toEqual(['ask', 'tray', 'exit'])
+  })
+
+  it('the screenshot rows live on the tools page, not the client page', () => {
+    // 截图是工具（对这个应用做的动作），客户端页管的是应用自身的行为。两条
+    // 截图行随「工具」页一起走了。
+    const clientKeys = categoryItems['client'].filter(e => e.type === 'item').map(e => e.spec.key)
+    expect(clientKeys).not.toContain('screenshotHotkeyEnabled')
+    expect(clientKeys).not.toContain('screenshotHotkey')
+    const toolsCards = categoryItems['tools'].filter(e => e.type === 'item').map(e => e.spec.key)
+    expect(toolsCards).toContain('toolsScreenshot')
+  })
+
+  // 截图两行现在由「工具」页的卡片自己渲染（它们要一个开关 + 一个快捷键录制
+  // 框，通用行渲染器表达不了），所以这里断言的是卡片被挂在了工具页上。
+  it('the screenshot card is mounted on the tools page', () => {
+    const toolsItems = categoryItems['tools'].filter(e => e.type === 'item').map(e => e.spec)
+    const card = toolsItems.find(i => i.key === 'toolsScreenshot')
+    expect(card, 'the tools page must have a screenshot card').toBeDefined()
+    expect(card!.type).toBe('info')
+    expect(card!.cardBody, 'the card body is the screenshot component').toBeDefined()
   })
 
   it('desktopNotification is a local switch that is NOT app-only', () => {
@@ -1334,7 +1372,7 @@ describe('section grouping invariant', () => {
     const recommendKeys = items
       .filter(i => i.sectionHeader === 'settings.items.recommendSectionHeader')
       .map(i => i.key)
-    expect(recommendKeys).toContain('summaryModel')
+    expect(recommendKeys).toContain('helperTask:next_step')
     // The recommend block must be one contiguous run, so its rows are adjacent
     // members of the same card rather than scattered across two.
     const indices = items
@@ -1344,47 +1382,50 @@ describe('section grouping invariant', () => {
   })
 })
 
-describe('AI summary model picker rows', () => {
+describe('辅助模型场景行（helperTask）', () => {
   /**
-   * All three rows are the SAME control reached from three features. They used
-   * to jump to a separate aiSummary panel; now they pick the model in place, so
-   * the invariant is the shared type/label and the absence of navigation.
+   * 每个场景各有一行，就地选模型，不跳页。它们以前是三行共用一行
+   * `summaryModel`（同一个模型），现在一个场景一行 —— 所以这里的固定契约是
+   * “场景 id 各不相同、都带自己的文案键、都不跳页”。
    */
-  const PICKER_ROWS: Array<[category: string, index: number]> = [
-    ['chat', 0], // 推荐回复
-    ['chat', 1], // 自动命名
-    ['tts', 0], // 语音摘要
+  const SCENE_ROWS: Array<[category: string, scene: string]> = [
+    ['chat', 'next_step'], // 推荐回复
+    ['sessions', 'auto_rename'], // 自动命名
+    ['tts', 'tts_summary'], // 语音摘要
   ]
 
-  function pickerSpecs(category: string): ItemSpec[] {
+  function sceneSpecs(category: string, scene: string): ItemSpec[] {
     return categoryItems[category]
-      .filter(e => e.type === 'item' && e.spec.key === 'summaryModel')
+      .filter(e => e.type === 'item' && e.spec.key === `helperTask:${scene}`)
       .map(e => (e as { type: 'item'; spec: ItemSpec }).spec)
   }
 
-  it('renders one in-place picker per feature, with no navigation', () => {
-    for (const [category] of PICKER_ROWS) {
-      const specs = pickerSpecs(category)
-      expect(specs.length).toBeGreaterThan(0)
+  it('renders one in-place picker per scene, with no navigation', () => {
+    for (const [category, scene] of SCENE_ROWS) {
+      const specs = sceneSpecs(category, scene)
+      expect(specs.length, `${category}/${scene}`).toBeGreaterThan(0)
       for (const spec of specs) {
-        expect(spec.type).toBe('summaryModel')
-        expect(spec.navigateTo).toBeUndefined()
+        expect(spec.type, `${category}/${scene}`).toBe('helperTask')
+        expect(spec.navigateTo, `${category}/${scene}`).toBeUndefined()
       }
     }
   })
 
-  it('shares one label/description key pair so the naming cannot drift', () => {
-    for (const [category] of PICKER_ROWS) {
-      for (const spec of pickerSpecs(category)) {
-        expect(spec.labelKey).toBe('settings.items.summaryModelRow')
-        expect(spec.descriptionKey).toBe('settings.items.summaryModelRowDesc')
+  it('each scene row names its own label and description', () => {
+    for (const [category, scene] of SCENE_ROWS) {
+      for (const spec of sceneSpecs(category, scene)) {
+        expect(spec.labelKey).toContain('helperScene')
+        expect(spec.descriptionKey).toContain('helperScene')
       }
     }
+    // 场景之间不能共用同一组文案键，否则两行会显示成一模一样的名字。
+    const labels = SCENE_ROWS.flatMap(([c, sc]) => sceneSpecs(c, sc).map(sp => sp.labelKey))
+    expect(new Set(labels).size).toBe(labels.length)
   })
 
   it('all opt into the shared-model config status pill', () => {
-    for (const [category] of PICKER_ROWS) {
-      for (const spec of pickerSpecs(category)) {
+    for (const [category, scene] of SCENE_ROWS) {
+      for (const spec of sceneSpecs(category, scene)) {
         expect(spec.showSummaryModelStatus).toBe(true)
       }
     }
@@ -1647,7 +1688,7 @@ describe('chat and session management are separate pages', () => {
   it('keeps the conversation behaviour in 聊天', () => {
     const keys = specs('chat').map(s => s.key)
     expect(keys).toEqual(expect.arrayContaining([
-      'autoSpeech',
+      'speechMode',
       'preventScreenLock',
       'compactToolCalls',
       'mobileEnterToSend',
@@ -1659,6 +1700,23 @@ describe('chat and session management are separate pages', () => {
       'chat.recommend_context_messages',
       'chat.group_max_speeches',
     ]))
+  })
+
+  // 「朗读时机」是面板里唯一一行朗读设置，而且必须始终可改：自动朗读那个开关
+  // 是输入栏上的临时状态，不在配置面板里，面板里也就没有可以依赖的开关。
+  it('exposes the read-aloud timing row without depending on the transient auto-speech toggle', () => {
+    const row = specs('chat').find(s => s.key === 'speechMode')
+    expect(row, '朗读时机 row must exist in 聊天会话').toBeTruthy()
+    expect(row!.type).toBe('select')
+    expect(row!.source).toBe('local')
+    expect(row!.options?.map(o => o.value)).toEqual(['after', 'during'])
+    expect(row!.dependsOn, '不能用 dependsOn 隐藏整行').toBeUndefined()
+    expect(row!.disableUnless, '面板里已没有自动朗读开关，不能据此灰掉').toBeUndefined()
+  })
+
+  // 自动朗读是输入栏上的临时状态（本轮想不想听），不是配置，不该出现在面板里。
+  it('does not offer the transient auto-speech toggle in the settings panel', () => {
+    expect(specs('chat').some(s => s.key === 'autoSpeech')).toBe(false)
   })
 
   it('moves the session list and lifecycle to 会话管理', () => {
@@ -1676,10 +1734,9 @@ describe('chat and session management are separate pages', () => {
       'chat.auto_continue_max_retries',
       'chat.restart_resume_window_minutes',
       'chat.auto_rename_enabled',
-      'session.archive_retention_enabled',
-      'session.archive_retention_days',
+      'session.deleted_retention_enabled',
+      'session.deleted_retention_days',
       // search & indexing
-      'rag.retention_days',
       'rag.search_limit',
       'rag.search_pool_size',
       'rag.batch_size',
@@ -1699,11 +1756,11 @@ describe('chat and session management are separate pages', () => {
     }
   })
 
-  // Both pages reference the SAME shared summary model, but each reference
-  // follows its own feature: auto-naming here, recommended replies there.
-  it('puts the auto-rename model row in 会话管理 and the recommend one in 聊天', () => {
-    const sessionModel = specs('sessions').find(s => s.key === 'summaryModel')
-    const chatModel = specs('chat').find(s => s.key === 'summaryModel')
+  // 每个场景的模型行跟着它自己的功能开关一起灰：会话标题跟自动命名，下一步
+  // 建议跟推荐回复。
+  it('puts the auto-rename scene row in 会话管理 and the recommend one in 聊天', () => {
+    const sessionModel = specs('sessions').find(s => s.key === 'helperTask:auto_rename')
+    const chatModel = specs('chat').find(s => s.key === 'helperTask:next_step')
     expect(sessionModel!.disableUnless).toEqual({ key: 'chat.auto_rename_enabled', value: true })
     expect(chatModel!.disableUnless).toEqual({ key: 'chat.recommend_enabled', value: true })
   })
@@ -1732,7 +1789,7 @@ describe('RAG split', () => {
     const sessionKeys = categoryItems.sessions
       .filter(e => e.type === 'item')
       .map(e => (e as { type: 'item'; spec: ItemSpec }).spec.key)
-    for (const moved of ['rag.retention_days', 'rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
+    for (const moved of ['rag.search_limit', 'rag.search_pool_size', 'rag.batch_size']) {
       expect(sessionKeys).toContain(moved)
     }
   })

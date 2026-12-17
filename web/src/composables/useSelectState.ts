@@ -1,5 +1,13 @@
 import { ref } from 'vue'
-import { modeDisplayName } from '@/utils/modeDisplay'
+import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
+
+/** One selectable option as the server sends it: an id, the agent's own label,
+ *  and (once the host has classified it) the shared level. */
+export interface SelectOption {
+    id: string
+    name: string
+    level?: string
+}
 
 /**
  * SelectState represents a unified select-one-from-many state.
@@ -16,21 +24,21 @@ export function createSelectState(
 ) {
     const currentId = ref('')
     const currentName = ref('')
-    // `tier` 只有模式才有（权限档位），思考档位没有这一项，所以是可选的：
-    // 同一个状态对象被两类选项共用，加档位不能影响另一类。
-    const available = ref<Array<{ id: string; name: string; tier?: number }>>([])
+    // `level` 两类选项都有（模式是权限档位，思考强度是粗细档位），但都是可选的：
+    // 服务端认不出的那一项就没有档位，界面显示原文。
+    const available = ref<SelectOption[]>([])
 
     /**
      * 一个选项在界面上该叫什么。
      *
-     * 模式走 modeDisplayName（有档位就显示档位名，认不出就用原名）；
-     * 思考档位没有档位概念，照旧用它自己的名字。这个状态对象是共用的，
-     * 所以必须按 category 分开，否则思考档位会去查一张它永远不会命中的表。
+     * 两类选项各走各的翻译规则（同一个状态对象被共用，所以必须按 category
+     * 分开——否则模式会去查一张强度表，反之亦然），但结构完全一致：有档位
+     * 用档位名，没有档位查兜底表，都查不到显示原文。
      */
-    function labelOf(item: { id: string; name?: string; tier?: number } | undefined, fallbackId: string): string {
+    function labelOf(item: SelectOption | undefined, fallbackId: string): string {
         if (!item) return fallbackId
-        if (category === 'mode') return modeDisplayName(item) || fallbackId
-        return item.name || fallbackId
+        const label = category === 'mode' ? modeDisplayName(item) : effortDisplayName(item)
+        return label || fallbackId
     }
 
     /** Resolve the display name for a given id from available items. */
@@ -39,7 +47,7 @@ export function createSelectState(
     }
 
     /** Update current id and available items (full state update). */
-    function update(id: string, items: Array<{ id: string; name: string; tier?: number }>) {
+    function update(id: string, items: SelectOption[]) {
         if (id) {
             currentId.value = id
             currentName.value = labelOf(items.find(m => m.id === id), id)
@@ -50,7 +58,7 @@ export function createSelectState(
     }
 
     /** Update available items without changing the current selection. */
-    function updateAvailable(items: Array<{ id: string; name: string; tier?: number }>) {
+    function updateAvailable(items: SelectOption[]) {
         if (items.length > 0) {
             available.value = items
             // Resolve name if id was set before items arrived
@@ -70,7 +78,7 @@ export function createSelectState(
 
     /** Sync state from server data (REST API or SSE event).
      *  Preserves user's selection when server returns empty currentId. */
-    function syncFromData(valueFromServer: string, availableItems: Array<{ id: string; name: string; tier?: number }>) {
+    function syncFromData(valueFromServer: string, availableItems: SelectOption[]) {
         if (valueFromServer) {
             currentId.value = valueFromServer
             currentName.value = labelOf(availableItems.find(l => l.id === valueFromServer), valueFromServer)
@@ -96,7 +104,7 @@ export function createSelectState(
 
     /** Sync from server data, then fall back to persisted preference if currentId is still empty.
      *  Resolves currentName after fallback. Used for SSE events and loadHistory/switchSession. */
-    function syncAndFallback(valueFromServer: string, availableItems: Array<{ id: string; name: string; tier?: number }>, agentId: string, modelId?: string) {
+    function syncAndFallback(valueFromServer: string, availableItems: SelectOption[], agentId: string, modelId?: string) {
         syncFromData(valueFromServer, availableItems)
         if (!currentId.value) {
             loadPref(agentId, modelId)

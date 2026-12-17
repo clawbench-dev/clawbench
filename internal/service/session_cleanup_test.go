@@ -27,7 +27,7 @@ type mockSessionCleanupSvc struct {
 	calledPurge     atomic.Int32
 }
 
-func (m *mockSessionCleanupSvc) GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
+func (m *mockSessionCleanupSvc) GetExpiredDeletedSessions(cutoff time.Time) ([]string, error) {
 	m.calledGet.Add(1)
 	if m.expiredErr != nil {
 		return nil, m.expiredErr
@@ -35,7 +35,7 @@ func (m *mockSessionCleanupSvc) GetExpiredArchivedSessions(cutoff time.Time) ([]
 	return m.expiredSessions, nil
 }
 
-func (m *mockSessionCleanupSvc) PurgeArchivedData(sessionIDs []string) (int64, int64, error) {
+func (m *mockSessionCleanupSvc) PurgeDeletedData(sessionIDs []string) (int64, int64, error) {
 	m.calledPurge.Add(1)
 	if m.purgeErr != nil {
 		return 0, 0, m.purgeErr
@@ -47,8 +47,8 @@ func (m *mockSessionCleanupSvc) PurgeArchivedData(sessionIDs []string) (int64, i
 
 func TestSessionCleanup_SkipsWhenDisabled(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = false
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = false
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -60,8 +60,8 @@ func TestSessionCleanup_SkipsWhenDisabled(t *testing.T) {
 
 func TestSessionCleanup_SkipsWhenRetentionDaysZero(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 0
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 0
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -73,8 +73,8 @@ func TestSessionCleanup_SkipsWhenRetentionDaysZero(t *testing.T) {
 
 func TestSessionCleanup_SkipsWhenRetentionDaysNegative(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = -5
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = -5
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -86,8 +86,8 @@ func TestSessionCleanup_SkipsWhenRetentionDaysNegative(t *testing.T) {
 
 func TestSessionCleanup_NoExpiredSessions(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{
 		expiredSessions: []string{},
@@ -102,8 +102,8 @@ func TestSessionCleanup_NoExpiredSessions(t *testing.T) {
 
 func TestSessionCleanup_PurgesExpiredSessions(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{
 		expiredSessions: []string{"sess-1", "sess-2"},
@@ -120,8 +120,8 @@ func TestSessionCleanup_PurgesExpiredSessions(t *testing.T) {
 
 func TestSessionCleanup_GetExpiredFails(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{
 		expiredErr: errors.New("db error"),
@@ -136,8 +136,8 @@ func TestSessionCleanup_GetExpiredFails(t *testing.T) {
 
 func TestSessionCleanup_PurgeFails(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{
 		expiredSessions: []string{"sess-1"},
@@ -153,8 +153,8 @@ func TestSessionCleanup_PurgeFails(t *testing.T) {
 
 func TestSessionCleanup_ContinuesPurgeAfterChunkDeletionFails(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{
 		expiredSessions: []string{"sess-1"},
@@ -183,8 +183,8 @@ func TestSessionCleanup_ContinuesPurgeAfterChunkDeletionFails(t *testing.T) {
 
 func TestSessionCleanupWorker_StartStop(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -202,8 +202,8 @@ func TestSessionCleanupWorker_StartStop(t *testing.T) {
 
 func TestSessionCleanupWorker_StartIdempotent(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -217,8 +217,8 @@ func TestSessionCleanupWorker_StartIdempotent(t *testing.T) {
 
 func TestSessionCleanupWorker_StopWhenNotRunning(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	w := NewSessionCleanupWorker(cfg)
 	// Stop when not running should be no-op
@@ -227,8 +227,8 @@ func TestSessionCleanupWorker_StopWhenNotRunning(t *testing.T) {
 
 func TestSessionCleanupWorker_StopBeforeStartup(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = true
-	cfg.Session.ArchiveRetentionDays = 30
+	cfg.Session.DeletedRetentionEnabled = true
+	cfg.Session.DeletedRetentionDays = 30
 
 	mock := &mockSessionCleanupSvc{}
 	w := newSessionCleanupWorkerWithSvc(cfg, mock)
@@ -246,7 +246,7 @@ func TestSessionCleanupWorker_StopBeforeStartup(t *testing.T) {
 
 func TestStartStopReconfigureSessionCleanupWorker(t *testing.T) {
 	cfg := model.Config{}
-	cfg.Session.ArchiveRetentionEnabled = false
+	cfg.Session.DeletedRetentionEnabled = false
 
 	// Start the global worker (startup delay is 5m so cleanup never runs in-test).
 	StartSessionCleanupWorker(cfg)
@@ -308,7 +308,7 @@ func TestPurgeRAGChunksBySessionIDs_DeletesFromStore(t *testing.T) {
 
 // ---------- realSessionCleanupSvc against a real DB ----------
 
-func TestRealSessionCleanupSvc_PurgesExpiredArchived(t *testing.T) {
+func TestRealSessionCleanupSvc_PurgesExpiredDeleted(t *testing.T) {
 	testDB, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
 	testDB.SetMaxOpenConns(1)
@@ -341,6 +341,7 @@ CREATE TABLE chat_sessions (
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			context_state TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			last_read_at DATETIME,
 			awaiting_user_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -368,37 +369,41 @@ CREATE TABLE chat_sessions (
 	defer cleanup()
 	defer testDB.Close()
 
-	// Insert one archived session (expired) and one archived session (recent).
+	// One expired deletion, one recent deletion, and one permanent archive
+	// (archived=1, deleted_at NULL) that must never be selected.
 	_, err = testDB.Exec(`
-		INSERT INTO chat_sessions (id, project_id, backend, title, archived, updated_at) VALUES
-		('sess-old', '/proj', 'claude', 'Old', 1, datetime('now', '-10 days')),
-		('sess-new', '/proj', 'claude', 'New', 1, datetime('now'))
+		INSERT INTO chat_sessions (id, project_id, backend, title, archived, deleted_at, updated_at) VALUES
+		('sess-old', '/proj', 'claude', 'Old', 1, datetime('now', '-10 days'), datetime('now', '-10 days')),
+		('sess-new', '/proj', 'claude', 'New', 1, datetime('now'), datetime('now')),
+		('sess-arch', '/proj', 'claude', 'Archived', 1, NULL, datetime('now', '-100 days'))
 	`)
 	require.NoError(t, err)
 	_, err = testDB.Exec(`
 		INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES
 		('/proj', 'user', 'msg1', 'sess-old', 'claude'),
 		('/proj', 'user', 'msg2', 'sess-old', 'claude'),
-		('/proj', 'user', 'msg3', 'sess-new', 'claude')
+		('/proj', 'user', 'msg3', 'sess-new', 'claude'),
+		('/proj', 'user', 'msg4', 'sess-arch', 'claude')
 	`)
 	require.NoError(t, err)
 
 	svc := &realSessionCleanupSvc{}
 	cutoff := time.Now().AddDate(0, 0, -5)
 
-	expired, err := svc.GetExpiredArchivedSessions(cutoff)
+	expired, err := svc.GetExpiredDeletedSessions(cutoff)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"sess-old"}, expired)
 
-	sessionsPurged, messagesPurged, err := svc.PurgeArchivedData(expired)
+	sessionsPurged, messagesPurged, err := svc.PurgeDeletedData(expired)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 	assert.Equal(t, int64(2), messagesPurged)
 
-	// Session and its messages are gone; the recent one is untouched.
+	// The deleted session and its messages are gone; the recent deletion and
+	// the permanent archive are untouched.
 	var remaining int
 	require.NoError(t, testDB.QueryRow("SELECT COUNT(*) FROM chat_sessions").Scan(&remaining))
-	assert.Equal(t, 1, remaining)
+	assert.Equal(t, 2, remaining)
 	require.NoError(t, testDB.QueryRow("SELECT COUNT(*) FROM chat_history").Scan(&remaining))
-	assert.Equal(t, 1, remaining)
+	assert.Equal(t, 2, remaining)
 }

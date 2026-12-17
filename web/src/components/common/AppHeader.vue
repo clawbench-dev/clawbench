@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-  <header class="header" :class="{ 'header--frameless': hasCustomControls, 'header--has-meter': showUsageMeter }">
+  <header class="header" :class="{ 'header--frameless': hasCustomControls, 'header--has-meter': showUsageMeter }" v-tip>
     <button
       class="header-logo-btn"
       type="button"
@@ -113,7 +113,7 @@
             >
               <span v-if="block.showHeader" class="item-nest-line" aria-hidden="true"></span>
               <Projector :size="14" class="item-icon" />
-              <span class="item-body">
+              <span class="item-body" :title="item.path">
                 <span class="item-name">
                   {{ item.name }}
                   <span v-if="block.showHeader && item.kind !== 'plain'" class="item-kind">{{
@@ -122,7 +122,6 @@
                 </span>
                 <span class="item-path">{{ item.displayPath }}</span>
               </span>
-              <HintTooltip :content="item.path" />
               <!-- The currently open project has no remove button at all: it is
                    not removable (removing it also clears the server-side
                    default-project flag, so a restart would silently fall back to
@@ -163,11 +162,10 @@
           @click="selectRecentFile(entry)"
         >
           <FileIcon :path="entry.path" :size="16" class="item-icon" />
-          <span class="item-body">
+          <span class="item-body" :title="entry.path">
             <span class="item-name">{{ baseName(entry.path) }}</span>
             <span class="item-path">{{ dirName(entry.path) }}</span>
           </span>
-          <HintTooltip :content="entry.path" />
           <button
             class="item-remove-btn"
             type="button"
@@ -218,24 +216,6 @@
         <span class="item-label">{{ t('appHeader.moreBranches') }}</span>
       </div>
     </AppMenuPanel>
-
-    <!-- Dirty worktree checkout modal -->
-    <Teleport to="body">
-      <div v-if="dirtyModalOpen" class="ht-dirty-overlay" @click.self="dirtyModalOpen = false">
-        <div class="ht-dirty-dialog">
-          <div class="ht-dirty-title">
-            <span class="ht-dirty-title-icon"><GitBranch :size="16" /></span>
-            <span>{{ t('git.manage.switchBranch') }}</span>
-          </div>
-          <p class="ht-dirty-msg">{{ t('git.manage.dirty', { count: dirtyCount }) }}</p>
-          <div class="ht-dirty-actions">
-            <button class="ht-dirty-btn ht-dirty-stash" @click="doDirtyCheckout('stash')">{{ t('git.manage.stashSwitch') }}</button>
-            <button class="ht-dirty-btn ht-dirty-force" @click="doDirtyCheckout('force')">{{ t('git.manage.forceSwitch') }}</button>
-            <button class="ht-dirty-btn ht-dirty-cancel" @click="dirtyModalOpen = false">{{ t('common.cancel') }}</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
 
     <!-- Quick theme picker -->
     <button ref="themeBtnRef" class="theme-quick-toggle" :title="t('appHeader.themePicker')" :aria-label="t('appHeader.themePicker')" @click="toggleThemeMenu">
@@ -360,11 +340,11 @@ import SystemResourcesPanel from '@/components/common/SystemResourcesPanel.vue'
 import ServerSwitchDialog from '@/components/common/ServerSwitchDialog.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
-import HintTooltip from '@/components/common/HintTooltip.vue'
 import ShortcutTipTicker from '@/components/common/ShortcutTipTicker.vue'
 import { useRecentFiles } from '@/composables/useRecentFiles'
 import { useMenuKeyboard } from '@/composables/useMenuKeyboard'
 import { useDialog } from '@/composables/useDialog.ts'
+import { useDirtyCheckoutConfirm } from '@/composables/useDirtyCheckoutConfirm'
 import { apiGet, apiPost } from '@/utils/api'
 import { localConfig, serverConfig } from '@/composables/useSettingsConfig'
 import { useSystemResources } from '@/composables/useSystemResources'
@@ -559,19 +539,14 @@ async function loadBranches() {
     }
 }
 
-// Dirty worktree checkout state (shown at the first moment, before the confirm step)
-const dirtyModalOpen = ref(false)
-const dirtyBranch = ref('')
-const dirtyCount = ref(0)
+const { askDirtyCheckout } = useDirtyCheckoutConfirm()
 
 async function selectBranch(b: BranchEntry) {
     branchDropdownOpen.value = false
     if (b.name === gitBranch.value) return
     // Warn about a dirty worktree up front instead of only after confirming.
     if (store.state.gitDirty) {
-        dirtyBranch.value = b.name
-        dirtyCount.value = store.state.gitWorkingTreeChangeCount || 0
-        dirtyModalOpen.value = true
+        await askDirtyThenCheckout(b.name, store.state.gitWorkingTreeChangeCount || 0)
         return
     }
     const ok = await dialog.confirm(
@@ -589,10 +564,8 @@ async function doCheckout(name: string) {
             await store.loadGitBranch()
             await store.loadFiles(store.state.currentDir, false, 0, true)
         } else if (result.error === 'dirty_worktree') {
-            // Worktree became dirty after the upfront check — surface the modal here.
-            dirtyBranch.value = name
-            dirtyCount.value = result.untrackedCount || store.state.gitWorkingTreeChangeCount || 0
-            dirtyModalOpen.value = true
+            // Worktree became dirty after the upfront check — ask here instead.
+            await askDirtyThenCheckout(name, result.untrackedCount || store.state.gitWorkingTreeChangeCount || 0)
         } else if (result.error) {
             toast?.show(t('appHeader.switchBranchFailed', { error: result.errorDetail || result.error }), { icon: 'warning', type: 'error', duration: 3000 })
         }
@@ -601,19 +574,18 @@ async function doCheckout(name: string) {
     }
 }
 
-async function doDirtyCheckout(mode: 'stash' | 'force') {
-    if (mode === 'force') {
-        dirtyModalOpen.value = false
-        const ok = await dialog.confirm(
-            t('git.manage.forceSwitchConfirm'),
-            { title: t('git.manage.switchBranch'), confirmText: t('common.confirm'), cancelText: t('common.cancel') },
-        )
-        if (!ok) return
-    } else {
-        dirtyModalOpen.value = false
-    }
-    const name = dirtyBranch.value
-    dirtyBranch.value = ''
+/**
+ * Switching with uncommitted changes: ask how to get off them, then do it.
+ *
+ * The question goes through the shared confirm dialog (see
+ * useDirtyCheckoutConfirm). It used to be a hand-drawn modal of its own — the
+ * second copy of the one in the git manager, in a different visual language,
+ * and it needed a follow-up "this will discard everything" dialog on the force
+ * path. The dialog's two-step extra action covers that now.
+ */
+async function askDirtyThenCheckout(name: string, count: number) {
+    const mode = await askDirtyCheckout(count)
+    if (!mode) return
     try {
         await apiPost('/api/git/checkout', { branch: name, stash: mode === 'stash', force: mode === 'force' })
         await store.loadGitBranch()
@@ -2052,95 +2024,6 @@ useMenuKeyboard({ panelRef: branchDropdownPanelRef, isOpen: branchDropdownOpen }
 .dropdown-leave-to {
     opacity: 0;
     transform: translateY(calc(-4 * var(--dp)));
-}
-
-/* ─── Dirty worktree checkout modal ──────────────────────────────── */
-
-.ht-dirty-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-header-overlay);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.4);
-}
-
-.ht-dirty-dialog {
-    background: var(--bg-primary, #fff);
-    border-radius: var(--radius-lg);
-    padding: var(--space-8);
-    width: min(calc(320 * var(--dp)), 85vw);
-    box-shadow: 0 calc(8 * var(--dp)) calc(32 * var(--dp)) rgba(0, 0, 0, 0.2);
-}
-
-.ht-dirty-title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    font-size: var(--font-size-2xl);
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-primary, #1a1a1a);
-    margin-bottom: var(--space-4);
-}
-
-.ht-dirty-title-icon {
-    flex-shrink: 0;
-    width: calc(24 * var(--dp));
-    height: calc(24 * var(--dp));
-    border-radius: var(--radius-sm);
-    color: var(--accent-color, #0066cc);
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.ht-dirty-msg {
-    font-size: var(--font-size-md);
-    color: var(--text-secondary, #666);
-    margin: 0 0 var(--space-7);
-    line-height: var(--line-height-normal);
-    white-space: pre-line;
-    overflow-wrap: break-word;
-}
-
-.ht-dirty-actions {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-}
-
-.ht-dirty-btn {
-    width: 100%;
-    padding: var(--space-5);
-    border-radius: var(--radius-sm);
-    border: 1px solid;
-    font-size: var(--font-size-lg);
-    font-weight: var(--font-weight-medium);
-    cursor: pointer;
-    text-align: center;
-    background: transparent;
-    transition: opacity var(--duration-base);
-}
-
-.ht-dirty-btn:active {
-    opacity: var(--opacity-soft);
-}
-
-.ht-dirty-stash {
-    border-color: var(--accent-color, #4a90d9);
-    color: var(--accent-color, #4a90d9);
-}
-
-.ht-dirty-force {
-    border-color: var(--color-red);
-    color: var(--color-red);
-}
-
-.ht-dirty-cancel {
-    border-color: var(--border-color, #dee2e6);
-    color: var(--text-secondary, #666);
 }
 
 /* ─── Theme picker popup ────────────────────────────────────────────────

@@ -26,13 +26,14 @@ const (
 	TypeSkillsSh          = "skills-sh"
 	TypeClaudeMarketplace = "claude-marketplace"
 	TypeAppIndex          = "clawbench-app-index"
+	TypeSkillIndex        = "clawbench-skill-index"
 )
 
 // kindTypes is the accepted source types per kind. An unknown type is
 // rejected outright: there is no "guess what this is" fallback.
 var kindTypes = map[string][]string{
 	KindMCP:    {TypeMCPRegistry},
-	KindSkills: {TypeSkillsSh, TypeClaudeMarketplace},
+	KindSkills: {TypeSkillsSh, TypeClaudeMarketplace, TypeSkillIndex},
 	KindApps:   {TypeAppIndex},
 }
 
@@ -118,6 +119,9 @@ type SkillDetail struct {
 	Files      int    `json:"files"`
 	Preview    string `json:"preview"`
 	InstallDir string `json:"install_dir"`
+	// SHA256 is the package digest an indexed skill source publishes, used
+	// by the update check in addition to the version label.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // AppDetail describes an app package.

@@ -503,7 +503,13 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function startSharing(opts: { micDeviceId?: string } = {}) {
+async function startSharing(
+  opts: {
+    micDeviceId?: string
+    transport?: 'tcp' | 'udp'
+    priority?: 'latency' | 'quality'
+  } = {},
+) {
   const { useLiveShare } = await import('../useLiveShare')
   const share = useLiveShare()
   const ok = await share.start({ sourceId: 'screen:1:0', microphone: true, ...opts })
@@ -1036,7 +1042,8 @@ describe('encode budget', () => {
     await vi.waitFor(() => expect(picture.maxBitrate).toBe(4_000_000))
     expect(picture.maxFramerate).toBe(30)
     expect(picture.scaleResolutionDownBy).toBe(1)
-    expect(pc.transceivers[1].sender.params.degradationPreference).toBe('maintain-resolution')
+    // Default priority is latency-first: keep frame rate, lower resolution.
+    expect(pc.transceivers[1].sender.params.degradationPreference).toBe('maintain-framerate')
 
     const relay = pc.transceivers[2].sender.params.encodings[0]
     await vi.waitFor(() => expect(relay.maxBitrate).toBe(3_000_000))
@@ -2681,6 +2688,7 @@ describe('relay mode', () => {
       'wss://clawbench.test/livekit',
       'jwt-host',
       expect.objectContaining({ onTrack: expect.any(Function) }),
+      expect.objectContaining({ pref: 'tcp', priority: 'latency' }),
     )
     // The picture is published once, not once per viewer.
     expect(relayApi.publishVideo).toHaveBeenCalled()
@@ -2923,5 +2931,102 @@ describe('audio graph watchdog', () => {
 
     ctx.markRunning()
     await vi.waitFor(() => expect(notes.audioSuspended.value).toBe(false))
+  })
+})
+
+
+describe('transport parameters and status', () => {
+  it('sends transport and priority at creation and keeps the echoed values', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url === '/api/live-share' && init?.method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({
+            token: 'tok-1',
+            path: '/share/tok-1',
+            transport: 'udp',
+            priority: 'quality',
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+
+    const { share, ok } = await startSharing({ transport: 'udp', priority: 'quality' })
+    expect(ok).toBe(true)
+    const createCall = fetchMock.mock.calls.find(
+      ([url, init]) => url === '/api/live-share' && (init as { method?: string })?.method === 'POST',
+    )
+    const body = JSON.parse(String((createCall?.[1] as { body?: string })?.body))
+    expect(body).toMatchObject({ transport: 'udp', priority: 'quality' })
+    expect(share.transportPref.value).toBe('udp')
+    expect(share.priorityPref.value).toBe('quality')
+  })
+
+  it('records the actual transport each viewer reports, including a fallback', async () => {
+    const { share } = await startSharing()
+    publisherWS().emit({ type: 'viewer-join', viewerId: 'v1' })
+    await vi.waitFor(() => expect(share.viewers.value).toHaveLength(1))
+
+    publisherWS().emit({
+      type: 'viewer-transport',
+      viewerId: 'v1',
+      transport: 'udp',
+      relayed: false,
+      fallback: true,
+    })
+
+    expect(share.viewers.value[0]).toMatchObject({
+      transport: 'udp',
+      relayed: false,
+      fallback: true,
+    })
+  })
+
+  it('rebuilds the peer with matching candidates when a viewer falls back', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url === '/api/live-share' && init?.method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({
+            token: 'tok-1',
+            path: '/share/tok-1',
+            transport: 'tcp',
+            priority: 'latency',
+            turn: { host: 'turn.test', port: 20010, username: 'u', credential: 'p' },
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({}) }
+    })
+
+    const { share, ok } = await startSharing()
+    expect(ok).toBe(true)
+
+    publisherWS().emit({ type: 'viewer-join', viewerId: 'v1' })
+    publisherWS().emit({ type: 'offer', viewerId: 'v1', sdp: 'v=0-offer-v1' })
+    await vi.waitFor(() => expect(FakePC.instances).toHaveLength(1))
+    expect(FakePC.instances[0].config).toMatchObject({
+      iceTransportPolicy: 'relay',
+    })
+
+    publisherWS().emit({
+      type: 'offer',
+      viewerId: 'v1',
+      sdp: 'v=0-offer-udp',
+      attempt: 'udp',
+      restart: true,
+    })
+    await vi.waitFor(() => expect(FakePC.instances).toHaveLength(2))
+    expect(FakePC.instances[1].config).toEqual({ iceServers: [], iceTransportPolicy: 'all' })
+    // The viewer row is kept, not duplicated, across the rebuild.
+    expect(share.viewers.value).toHaveLength(1)
+    await vi.waitFor(() =>
+      expect(
+        publisherWS()
+          .sentJSON()
+          .filter((m) => m.type === 'answer' && m.viewerId === 'v1'),
+      ).toHaveLength(2),
+    )
   })
 })

@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+
+	"clawbench/internal/platform"
 )
 
 // RunCommandContext runs name with args, capturing stdout and stderr separately
@@ -35,6 +37,7 @@ func RunCommandContext(ctx context.Context, name string, args ...string) (stdout
 	defer func() { _ = os.Remove(stderrFile.Name()) }()
 
 	cmd := exec.CommandContext(ctx, name, args...)
+	platform.HideWindow(cmd)
 	cmd.Stdout = stdoutFile
 	cmd.Stderr = stderrFile
 	runErr := cmd.Run()

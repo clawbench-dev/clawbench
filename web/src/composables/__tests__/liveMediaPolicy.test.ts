@@ -6,6 +6,7 @@ import {
   applyContentHint,
   applyEncodeBudget,
   cameraBudget,
+  degradationPreferenceFor,
   cameraCaptureConstraints,
   guestScreenBudget,
   pickPreferredVideoMime,
@@ -287,7 +288,20 @@ describe('applyEncodeBudget', () => {
       maxFramerate: 30,
       scaleResolutionDownBy: 1,
     })
-    expect(sender.params.degradationPreference).toBe('maintain-resolution')
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+  })
+
+  it('switches the degradation preference with the meeting priority', async () => {
+    expect(degradationPreferenceFor('latency')).toBe('maintain-framerate')
+    expect(degradationPreferenceFor('quality')).toBe('maintain-resolution')
+
+    const latency = new Sender()
+    await applyEncodeBudget(asSender(latency), screenBudget(), 'latency')
+    expect(latency.params.degradationPreference).toBe('maintain-framerate')
+
+    const quality = new Sender()
+    await applyEncodeBudget(asSender(quality), screenBudget(), 'quality')
+    expect(quality.params.degradationPreference).toBe('maintain-resolution')
   })
 
   it('creates an encoding slot when the sender has none yet', async () => {
@@ -313,6 +327,12 @@ describe('applyEncodeBudget', () => {
   it('reports failure instead of throwing when the sender cannot take parameters', async () => {
     await expect(applyEncodeBudget(null, screenBudget())).resolves.toBe(false)
     await expect(applyEncodeBudget({} as RTCRtpSender, screenBudget())).resolves.toBe(false)
+  })
+
+  it('defaults to latency-first when no priority is passed', async () => {
+    const sender = new Sender()
+    await applyEncodeBudget(asSender(sender), screenBudget())
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
   })
 })
 
@@ -345,6 +365,15 @@ describe('budgets from the picture-quality settings', () => {
 })
 
 describe('VideoLoadGovernor', () => {
+  it('defaults to latency-first when no priority is passed', async () => {
+    const sender = new Sender()
+    const governor = new VideoLoadGovernor(false)
+    governor.register('s0', asSender(sender), screenBudget())
+    await vi.waitFor(() => expect(sender.applied).toHaveLength(1))
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+    governor.stop()
+  })
+
   function makeGovernor(senders: Sender[]): { governor: VideoLoadGovernor; keys: string[] } {
     const governor = new VideoLoadGovernor()
     const keys = senders.map((s, i) => {
@@ -354,6 +383,15 @@ describe('VideoLoadGovernor', () => {
     })
     return { governor, keys }
   }
+
+  it('keeps the meeting priority on every governor application', async () => {
+    const sender = new Sender()
+    const governor = new VideoLoadGovernor(true, 'latency')
+    governor.register('s0', asSender(sender), screenBudget())
+    await vi.waitFor(() => expect(sender.applied).toHaveLength(1))
+    expect(sender.params.degradationPreference).toBe('maintain-framerate')
+    governor.stop()
+  })
 
   it('applies the base budget on registration', async () => {
     const sender = new Sender()

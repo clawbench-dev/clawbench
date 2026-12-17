@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 
+	"clawbench/internal/platform"
 	"clawbench/internal/service"
 )
 
@@ -33,6 +34,8 @@ func launchSentinel() (*exec.Cmd, error) {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
+	// 重启哨兵是后台跑的，那个控制台窗口没有任何内容可看。
+	platform.HideWindow(cmd)
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start sentinel process: %w", err)

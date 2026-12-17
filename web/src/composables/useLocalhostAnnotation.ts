@@ -418,15 +418,3 @@ export function useLocalhostUrlClickHandler() {
 
     return { handleLocalhostUrlClick, openLocalhostUrl }
 }
-
-/**
- * Composable for localhost URL annotation in rendered HTML (v-html content).
- */
-export function useLocalhostAnnotation() {
-    return {
-        annotateLocalhostUrls,
-        isLocalhostUrl,
-        parseLocalhostUrl,
-        localhostOpenButtonHtml,
-    }
-}

@@ -387,23 +387,6 @@ async function removeAccount(a: MailAccount): Promise<void> {
   align-items: center;
   padding: var(--space-3) var(--space-6) 0;
 }
-.mail-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-.mail-back:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
-}
 .mail-back-link {
   display: inline-flex;
   align-items: center;

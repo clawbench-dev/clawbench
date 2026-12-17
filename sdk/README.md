@@ -3,7 +3,7 @@
 **应用页面**（与主界面同页运行）用 npm 包 `@xulongzhe/clawbench-app-sdk`。
 
 > **Go SDK 已删除**（2026-12-16）。应用后端不再需要 SDK：它就是一个普通 HTTP 服务，
-> 用标准库发请求即可，写法见 [`docs/app-dev/backend-go.md`](../docs/app-dev/backend-go.md)。
+> 用标准库发请求即可，写法见 [`hosted-apps-dev/docs/backend-go.md`](../hosted-apps-dev/docs/backend-go.md)。
 >
 > 删掉的理由：它最后只剩「读端口和目录、从请求头认出平台、发一次 HTTP」，而
 > `hosted-apps-dev/todo-app` 用标准库手写就够用；没有人拿它写过应用，所以它从没
@@ -13,7 +13,7 @@
 > 已发布的 `sdk/go/*` 标签一并删除，`go get` 会直接失败。以前引用过它的代码把
 > `import` 去掉、照文档用 `net/http` 改写即可。
 
-> 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`docs/app-dev/`](../docs/app-dev/README.md)。这里只讲包本身。
+> 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`hosted-apps-dev/docs/`](../hosted-apps-dev/docs/README.md)，随 npm 包一起发。这里只讲包本身。
 
 SDK **不依赖 ClawBench 本体**：它是纯浏览器脚本 + 类型声明，只描述"应用怎么和平台说话"，可以独立发版。
 

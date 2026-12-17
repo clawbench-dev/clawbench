@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/store"
 )
 
@@ -149,7 +151,7 @@ func AppendLiveNoteShot(ctx context.Context, token string, projectID int64, shot
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(token, client_shot_id) DO NOTHING`,
 		token, projectID, clientShotID, shot.At, shot.Reason,
-		truncateRunes(strings.TrimSpace(shot.Ref), liveNoteShotRefMaxRunes),
+		textutil.TruncateRunes(strings.TrimSpace(shot.Ref), liveNoteShotRefMaxRunes, "...(truncated)"),
 		shot.FileName, shot.Width, shot.Height, shot.Bytes, hash,
 	); execErr != nil {
 		return 0, fmt.Errorf("live notes: insert shot: %w", execErr)

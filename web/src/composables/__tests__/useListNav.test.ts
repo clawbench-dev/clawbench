@@ -120,4 +120,62 @@ describe('useListNav', () => {
     expect(nav.activeIndex.value).toBe(2)
     expect(changes).toEqual([2])
   })
+
+  describe('scrollSelector', () => {
+    function makeItems(container: HTMLElement, className: string, count: number) {
+      const spies: ReturnType<typeof vi.fn>[] = []
+      for (let i = 0; i < count; i++) {
+        const el = document.createElement('div')
+        el.className = `${className} other`
+        const spy = vi.fn()
+        el.scrollIntoView = spy
+        spies.push(spy)
+        container.appendChild(el)
+      }
+      return spies
+    }
+
+    it('scrolls the highlighted item into view via nearest/auto', () => {
+      const container = document.createElement('div')
+      const spies = makeItems(container, 'it', 3)
+      const nav = useListNav({
+        getCount: () => 3,
+        onConfirm: () => {},
+        scrollSelector: '.it',
+        scrollContainer: () => container,
+      })
+      nav.down()
+      expect(spies[0]).toHaveBeenCalledWith({ behavior: 'auto', block: 'nearest' })
+      nav.down()
+      expect(spies[1]).toHaveBeenCalledTimes(1)
+      nav.up()
+      expect(spies[0]).toHaveBeenCalledTimes(2)
+    })
+
+    it('waits a tick when scrollNextTick is set', async () => {
+      const container = document.createElement('div')
+      const spies = makeItems(container, 'it', 2)
+      const nav = useListNav({
+        getCount: () => 2,
+        onConfirm: () => {},
+        scrollSelector: '.it',
+        scrollContainer: () => container,
+        scrollNextTick: true,
+      })
+      nav.down()
+      expect(spies[0]).not.toHaveBeenCalled()
+      await nextTick()
+      expect(spies[0]).toHaveBeenCalledWith({ behavior: 'auto', block: 'nearest' })
+    })
+
+    it('does nothing when the container is missing', () => {
+      const nav = useListNav({
+        getCount: () => 2,
+        onConfirm: () => {},
+        scrollSelector: '.it',
+        scrollContainer: () => null,
+      })
+      expect(() => nav.down()).not.toThrow()
+    })
+  })
 })

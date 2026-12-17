@@ -2,7 +2,6 @@ package tools
 
 import (
 	"encoding/json"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -159,24 +158,6 @@ func TestSpecsAreStableAcrossCalls(t *testing.T) {
 		if len(props) == 0 || len(required) == 0 {
 			t.Errorf("%s: the spec shares mutable state between calls", tool.Name())
 		}
-	}
-}
-
-// TestBashSpecMatchesThePOSIXShell pins the one place the spec names the
-// interpreter: it says "/bin/sh -c", and shellCommand() must be the same.
-func TestBashSpecMatchesThePOSIXShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the shell spec is POSIX-only")
-	}
-	spec := BashTool{}.Spec()
-	if !strings.Contains(spec.Description, "shell") {
-		t.Fatalf("the description must say it runs a shell command, got %q", spec.Description)
-	}
-	cmd, _ := ArgsKeys(spec)[argCommand].(map[string]any)
-	desc, _ := cmd[schemaDescription].(string)
-	shell, _ := shellCommand()
-	if !strings.Contains(desc, shell) {
-		t.Fatalf("the spec must name the real interpreter %q, got %q", shell, desc)
 	}
 }
 

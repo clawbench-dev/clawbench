@@ -2,7 +2,6 @@ package wechat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -334,41 +333,13 @@ var wechatCommandStyle = common.CommandStyle{
 // the target as the user's sticky session.
 func (m *Manager) deliverToSession(ctx context.Context, userID, token string, route common.Route) {
 	sticky := m.lastSessionID(userID)
-
-	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
-	if err != nil {
-		slog.Warn("wechat: session command resolve failed", "error", err, "session_id", route.SessionID)
-		// The stored session was deleted: report it AND hand back a fresh list,
-		// because every number past the deleted one has shifted.
-		if errors.Is(err, common.ErrSessionGone) {
-			m.commandRunner(userID, token).SendList(ctx, common.T("PushPickSessionGone"))
-			return
-		}
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
-
-	// SendMessageToSession routes through the unified enqueue path: running
-	// sessions get the message queued for the drain loop, idle sessions start an
-	// execution. Its B2 self-heal covers the drain-loop exit race.
-	if err := sessionMessenger.SendMessageToSession(sessionID, route.Message, nil); err != nil {
-		slog.Warn("wechat: send message to session failed", "error", err, "session_id", sessionID)
-		_ = m.SendText(ctx, userID, common.T("PushSendMessageFailed")+err.Error(), token)
-		return
-	}
-
-	// Only a successful send moves the sticky target.
-	m.rememberSession(userID, sessionID)
-
-	slog.Info("wechat: message sent to session", "session_id", sessionID, "msg", route.Message)
-	// The receipt names the project, so read it back: the reply is how the user
-	// confirms the message went to the session they meant.
-	projectPath := ""
-	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
-		projectPath = info.ProjectPath
-	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
-	_ = m.SendText(ctx, userID, reply.Body, token)
+	common.DeliverToSession(ctx, "wechat", sessionMessenger, db, userID, sticky, route,
+		func(ctx context.Context, note string) {
+			m.commandRunner(userID, token).SendList(ctx, note)
+		},
+		func(ctx context.Context, d common.Delivery) {
+			_ = m.SendText(ctx, userID, d.Body, token)
+		})
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of

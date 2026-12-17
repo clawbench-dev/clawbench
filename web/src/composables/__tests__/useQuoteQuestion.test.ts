@@ -255,6 +255,26 @@ describe('useQuoteQuestion', () => {
       // No parent handler installed: the action is a no-op, not a crash.
       expect(() => qq.selectInspectParent()).not.toThrow()
     })
+
+    it('does not dismiss a chat selection bar when inspect mode ends', () => {
+      const TestComponent = defineComponent({
+        setup() { useQuoteQuestion(); return () => h('div') },
+      })
+      const wrapper = mount(TestComponent)
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message' },
+        { delay: 0, source: 'chat' },
+      )
+      vi.advanceTimersByTime(0)
+      expect(qq.visible.value).toBe(true)
+
+      qq.clearInspect()
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('chat selection')
+      wrapper.unmount()
+    })
   })
 
   describe('showBar', () => {
@@ -298,6 +318,140 @@ describe('useQuoteQuestion', () => {
       qq.hideBar()
       expect(qq.visible.value).toBe(false)
       expect(ctx.quoteData.value).toBeNull()
+    })
+
+    it('a source-tagged hideBar ignores a bar owned by another surface', () => {
+      const qq = useQuoteQuestion()
+      const data: QuoteData = {
+        text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message',
+      }
+      qq.showBar(data, { delay: 0, source: 'chat' })
+      vi.advanceTimersByTime(0)
+      expect(qq.visible.value).toBe(true)
+
+      // A file viewer whose own CodeMirror selection is empty must not clear a
+      // quote the user made in chat.
+      qq.hideBar('code')
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value).toEqual(data)
+
+      // Its own surface can still dismiss it.
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
+      expect(qq.quoteData.value).toBeNull()
+    })
+
+    it('a source-tagged hideBar does not cancel a pending show from another surface', () => {
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'chat selection', filePath: 'Session A', language: '', startLine: 0, endLine: 0, sourceKind: 'message' },
+        { delay: 400, source: 'chat' },
+      )
+      qq.hideBar('code')
+      vi.advanceTimersByTime(400)
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('chat selection')
+    })
+  })
+
+  describe('hiding the bar for a live selection (翻译 → bottom sheet)', () => {
+    function mountWithComposable() {
+      const TestComponent = defineComponent({
+        setup() { useQuoteQuestion(); return () => h('div') },
+      })
+      return mount(TestComponent)
+    }
+
+    /** Create a quotable DOM selection and return its container. */
+    function selectInMarkdown(text: string) {
+      const container = document.createElement('div')
+      container.className = 'markdown-body'
+      container.setAttribute('data-file-path', '/a.md')
+      const span = document.createElement('span')
+      span.textContent = text
+      container.appendChild(span)
+      document.body.appendChild(container)
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      return container
+    }
+
+    function runSelectionCheck() {
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+    }
+
+    it('keeps the bar hidden when the same selection is checked again after hideBar', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+
+      // 翻译: hand the text to the sheet and dismiss the toolbar.
+      qq.hideBar()
+      expect(qq.visible.value).toBe(false)
+
+      // The delayed pointerup check / selectionchange still sees the text.
+      runSelectionCheck()
+      expect(qq.visible.value, 'the same selection must not bring the bar back').toBe(false)
+      expect(ctx.quoteData.value).toBeNull()
+
+      wrapper.unmount()
+    })
+
+    it('shows the bar again for a different selection after hideBar', () => {
+      const wrapper = mountWithComposable()
+      const container = selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      qq.hideBar()
+
+      // The user picks another snippet (no empty-selection check in between).
+      const span = document.createElement('span')
+      span.textContent = 'another sentence'
+      container.appendChild(span)
+      const range = document.createRange()
+      range.selectNodeContents(span)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+      runSelectionCheck()
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('another sentence')
+
+      wrapper.unmount()
+    })
+
+    it('does not swallow the next selection after the hidden one was cleared', () => {
+      // Regression: the old one-shot boolean stayed armed when the selection
+      // vanished before the delayed check ran, eating the NEXT selection's bar.
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      runSelectionCheck()
+      const qq = useQuoteQuestion()
+      qq.hideBar()
+
+      // Selection cleared (click outside) before the next check.
+      window.getSelection()?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      runSelectionCheck()
+      expect(qq.visible.value).toBe(false)
+
+      // A fresh selection must show the bar normally.
+      selectInMarkdown('another sentence')
+      runSelectionCheck()
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe('another sentence')
+
+      wrapper.unmount()
     })
   })
 
@@ -1267,6 +1421,105 @@ describe('useQuoteQuestion', () => {
       expect(ctx.quoteData.value?.filePath).toBe('/main.go')
       expect(ctx.quoteData.value?.language).toBe('go')
 
+      wrapper.unmount()
+    })
+
+    it('tags a chat selection as chat so another viewer cannot dismiss it', () => {
+      const wrapper = mountWithComposable()
+      const msg = document.createElement('div')
+      msg.className = 'chat-message'
+      msg.setAttribute('data-msg-key', 'db-7')
+      const body = document.createElement('div')
+      body.className = 'msg-content-wrapper'
+      const text = document.createElement('span')
+      text.textContent = 'chat quote text'
+      body.appendChild(text)
+      msg.appendChild(body)
+      document.body.appendChild(msg)
+
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.sourceKind).toBe('message')
+
+      // A file viewer whose own selection is empty asks to hide its own bar.
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('tags a file-preview DOM selection as file and scopes hideBar to it', () => {
+      const wrapper = mountWithComposable()
+      createSelectionInContainer('markdown-body', { 'data-file-path': '/readme.md' })
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.filePath).toBe('/readme.md')
+
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+
+      qq.hideBar('file')
+      expect(qq.visible.value).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('a DOM selection from another surface cancels a pending viewer show', () => {
+      const wrapper = mountWithComposable()
+      const qq = useQuoteQuestion()
+      qq.showBar(
+        { text: 'code quote', filePath: '/main.go', language: 'go', startLine: 1, endLine: 1 },
+        { delay: 400, source: 'code' },
+      )
+
+      const msg = document.createElement('div')
+      msg.className = 'chat-message'
+      msg.setAttribute('data-msg-key', 'db-8')
+      const body = document.createElement('div')
+      body.className = 'msg-content-wrapper'
+      const text = document.createElement('span')
+      text.textContent = 'chat quote text'
+      body.appendChild(text)
+      msg.appendChild(body)
+      document.body.appendChild(msg)
+
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+      sel?.addRange(range)
+      vi.advanceTimersByTime(0)
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      // The delayed code show must not overwrite the newer chat selection.
+      vi.advanceTimersByTime(400)
+      expect(ctx.quoteData.value?.text).toBe('chat quote text')
+
+      // The code viewer's own hide cannot close the chat bar either.
+      qq.hideBar('code')
+      expect(qq.visible.value).toBe(true)
+      qq.hideBar('chat')
+      expect(qq.visible.value).toBe(false)
       wrapper.unmount()
     })
 
@@ -2635,6 +2888,59 @@ describe('useQuoteQuestion', () => {
       expect(ctx.stagedQuotes.value).toHaveLength(0)
       expect(usePendingTarget().pickerOpen.value).toBe(false)
       expect(qq.visible.value).toBe(false)
+
+      wrapper.unmount()
+    })
+
+    it('translate hands the selected text to the translation sheet', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('主分支上构建失败')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      qq.handleNativeSelectionAction('translate')
+
+      // The native menu is gone by now and has nowhere to draw the answer, so
+      // the text lands in the sheet's input instead of the quote state.
+      expect(qq.nativeTranslateText.value).toBe('主分支上构建失败')
+      expect(ctx.stagedQuotes.value).toHaveLength(0)
+      expect(usePendingTarget().pickerOpen.value).toBe(false)
+
+      wrapper.unmount()
+    })
+
+    it('translate uses the snapshot when the selection already vanished', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('build failed on main')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      // The normal Android order: the action mode finishes first.
+      window.getSelection()?.removeAllRanges()
+      vi.advanceTimersByTime(0)
+
+      const qq = useQuoteQuestion()
+      qq.handleNativeSelectionAction('translate')
+      expect(qq.nativeTranslateText.value).toBe('build failed on main')
+
+      wrapper.unmount()
+    })
+
+    it('translate does not open the comment composer', () => {
+      const wrapper = mountWithComposable()
+      selectInMarkdown('hello there')
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+       const qq = useQuoteQuestion()
+      const wasVisible = qq.visible.value
+      const before = qq.expandRequest.value
+
+      qq.handleNativeSelectionAction('translate')
+      expect(qq.expandRequest.value,
+        'falling through would open the comment input').toBe(before)
+      expect(qq.visible.value, 'the bar must not surface for 翻译').toBe(wasVisible)
 
       wrapper.unmount()
     })

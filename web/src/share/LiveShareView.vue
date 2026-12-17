@@ -119,6 +119,20 @@
             data-role="camera-pip"
           />
 
+          <!-- Actual media path and quality/latency priority, visible at a
+               glance. Shows what the connection settled on, not the setting. -->
+          <div
+            v-if="transportStatus && state === 'playing'"
+            class="live-transport live-transport--viewer"
+            :class="{ 'live-transport--degraded': transportStatus.fallback }"
+            data-role="viewer-transport"
+            data-local-ui
+            :title="transportTitle"
+          >
+            {{ t(transportLabelKey(transportStatus)) }} · {{ priorityLabel }}
+            <template v-if="transportStatus.fallback"> · {{ t('liveShare.transport.degraded') }}</template>
+          </div>
+
           <!-- No picture right now. Meetings have no type: the host may start a
                screen share or turn the camera on at any moment, so this says "not
                yet" instead of naming a kind of meeting. A black rectangle here
@@ -540,6 +554,11 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import SpeakerAvatar from '@/components/common/SpeakerAvatar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { LiveViewer, type LiveStats, type LiveViewerState, type RosterMember } from './liveViewer'
+import {
+  transportLabelKey,
+  type ActualTransport,
+  type QualityPriority,
+} from '@/utils/liveTransport'
 import TranscriptList from '@/components/live/TranscriptList.vue'
 import LiveJoinGate from './LiveJoinGate.vue'
 import LiveInkLayer from './LiveInkLayer.vue'
@@ -603,6 +622,25 @@ const audioRef = ref<HTMLAudioElement | null>(null)
 /** The picture-in-picture tile carrying the publisher's camera. */
 const cameraVideoRef = ref<HTMLVideoElement | null>(null)
 const state = ref<LiveViewerState>('connecting')
+/** Actual media path reported by the viewer connection. */
+const transportStatus = ref<ActualTransport | null>(null)
+const viewerPriority = ref<QualityPriority>('latency')
+const priorityLabel = computed(() =>
+  t(
+    viewerPriority.value === 'quality'
+      ? 'liveShare.transport.priorityQuality'
+      : 'liveShare.transport.priorityLatency',
+  ),
+)
+const transportTitle = computed(() => {
+  const st = transportStatus.value
+  if (!st?.fallback) return priorityLabel.value
+  const reason =
+    st.preferred === 'tcp'
+      ? t('liveShare.transport.fallbackToUdp')
+      : t('liveShare.transport.fallbackToTcp')
+  return `${reason} · ${priorityLabel.value}`
+})
 /** The nickname gate has been passed; only then is a socket opened. */
 const joined = ref(false)
 
@@ -1655,6 +1693,7 @@ function start(): void {
   }
   state.value = 'connecting'
   failReason.value = ''
+  transportStatus.value = null
   talking.value = false
   mutedByHost.value = false
   roster.value = []
@@ -1754,6 +1793,12 @@ function start(): void {
       },
       onRoster: (list) => {
         roster.value = list
+      },
+      onTransport: (status) => {
+        transportStatus.value = status
+      },
+      onPriority: (p) => {
+        viewerPriority.value = p
       },
     },
   })
@@ -2141,6 +2186,29 @@ onBeforeUnmount(() => {
   /* A tile, not a control: taps and drags belong to the stage underneath. */
   pointer-events: none;
   z-index: 2;
+}
+
+.live-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--font-size-2xs, 11px);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.live-transport--viewer {
+  position: absolute;
+  left: calc(12 * var(--dp));
+  bottom: calc(12 * var(--dp));
+  z-index: 3;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  pointer-events: none;
+}
+.live-transport--degraded {
+  background: rgb(180 83 9 / 75%);
 }
 
 .live-overlay {

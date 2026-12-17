@@ -9,7 +9,9 @@ const scenarios = [
 ]
 
 for (const scenario of scenarios) {
-  test(`${scenario.name} keeps a late permission and reply in the original turn`, async () => {
+  test(`${scenario.name} keeps a late permission and reply in the original turn`, async ({ browserName }) => {
+    // Pure API/ACP scenario (no page interaction) — one browser is enough.
+    test.skip(browserName !== 'chromium', 'backend-level spec')
     const send = (method: string, path: string, body?: unknown) => projectApiFetch(path, {
       method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     })

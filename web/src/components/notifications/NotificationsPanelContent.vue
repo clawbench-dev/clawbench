@@ -1,7 +1,7 @@
 <template>
   <div class="notif-panel">
     <!-- Header: mirrors TaskListPage's .list-header (breadcrumb + icon buttons). -->
-    <ActionBar class="list-header" mode="menu" size="header">
+    <ActionBar class="list-header" mode="menu" size="header" v-tip>
       <div class="notif-breadcrumb">
         <Inbox :size="14" class="panel-header-icon" />
         <span>{{ t('nav.notifications') }}</span>

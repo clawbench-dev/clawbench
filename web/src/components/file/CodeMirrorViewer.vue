@@ -295,7 +295,7 @@ function maybeShowQuoteBar() {
     if (editor.state.field(searchPanelField, false)) return
     const sel = editor.state.selection.main
     if (sel.empty) {
-        quoteQuestion.hideBar()
+        quoteQuestion.hideBar('code')
         return
     }
     const text = editor.state.sliceDoc(sel.from, sel.to).trim()
@@ -312,7 +312,7 @@ function maybeShowQuoteBar() {
         language: props.language,
         startLine,
         endLine,
-    }, { delay: 0 })
+    }, { delay: 0, source: 'code' })
 }
 
 function handleSelectionChange(update) {

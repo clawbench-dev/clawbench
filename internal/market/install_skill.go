@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/skill"
 )
 
@@ -38,6 +39,8 @@ func InstallSkill(req InstallRequest) (*InstallResult, error) {
 			return nil, newErr(ErrConfig, src.ID, "not a skills.sh source")
 		}
 		return installSkillsSh(fetcher, src, req)
+	case TypeSkillIndex:
+		return installSkillIndex(src, req)
 	default:
 		return nil, newErr(ErrConfig, src.ID, "not a skill source")
 	}
@@ -111,6 +114,7 @@ func remoteHead(repoURL string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", repoURL, "HEAD")
+	platform.HideWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var out bytes.Buffer
 	cmd.Stdout = &out

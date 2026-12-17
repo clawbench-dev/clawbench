@@ -15,7 +15,7 @@
       </div>
       <div class="form-group">
         <label class="form-label">{{ t('chat.quickSend.itemCommand') }} <span class="required">*</span></label>
-        <textarea class="form-input form-textarea" v-model="form.command" :placeholder="t('chat.quickSend.itemCommand')" rows="8" />
+        <textarea class="form-input form-textarea" v-model="form.command" :placeholder="t('chat.quickSend.itemCommand')" rows="8" style="min-height: calc(160 * var(--dp))" />
       </div>
       <label class="form-checkbox">
         <input type="checkbox" v-model="form.project_only" />
@@ -39,6 +39,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { PencilIcon, PlusIcon } from 'lucide-vue-next'
 import { useQuickSend, type QuickSendItem } from '@/composables/useQuickSend'
 import { useToast } from '@/composables/useToast'
+import '@/assets/item-edit-form.css'
 import { validateQuickSendForm } from '@/utils/quickSendValidation.ts'
 
 const props = defineProps<{
@@ -103,70 +104,3 @@ async function saveItem() {
   }
 }
 </script>
-
-<style>
-.qse-edit-content {
-  padding: var(--space-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.form-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary, #666);
-}
-
-.form-label .required {
-  color: #e53e3e;
-}
-
-.form-input {
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-md);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary);
-  outline: none;
-  transition: border-color var(--duration-base);
-}
-
-.form-input:focus {
-  border-color: var(--accent-color, #0066cc);
-}
-
-.form-textarea {
-  resize: vertical;
-  min-height: calc(160 * var(--dp));
-  line-height: var(--line-height-normal);
-  font-family: inherit;
-}
-
-.form-error {
-  font-size: var(--font-size-sm);
-  color: #e53e3e;
-}
-
-.form-checkbox {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.form-checkbox input[type="checkbox"] {
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  accent-color: var(--accent-color, #0066cc);
-}
-</style>

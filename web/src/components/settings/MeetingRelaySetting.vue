@@ -172,6 +172,7 @@ const secretValue = computed(() => (secretMasked.value ? KEY_MASK : apiSecret.va
 const configured = computed(() => state.value.configured)
 const hasSecret = computed(() => state.value.hasSecret)
 
+
 function maskFields(): void {
   keyMasked.value = hasSecret.value
   secretMasked.value = hasSecret.value

@@ -127,6 +127,8 @@ func adapterFor(src Source) (Adapter, error) {
 		return claudeMarketAdapter{}, nil
 	case TypeAppIndex:
 		return appIndexAdapter{}, nil
+	case TypeSkillIndex:
+		return skillIndexAdapter{}, nil
 	default:
 		return nil, newErr(ErrConfig, src.ID, "unknown source type %q", src.Type)
 	}
@@ -164,7 +166,7 @@ func AddSource(kind string, req NewSourceRequest) (model.MarketSource, error) {
 		return model.MarketSource{}, err
 	}
 	if req.Type == TypeSkillsSh {
-		return model.MarketSource{}, newErr(ErrConfig, "", "skills-sh is a built-in source; add a claude-marketplace repository instead")
+		return model.MarketSource{}, newErr(ErrConfig, "", "skills-sh is a built-in source; add a claude-marketplace repository or clawbench-skill-index instead")
 	}
 
 	src := model.MarketSource{ID: newSourceID(), Name: name, Type: req.Type, URL: rawURL, Token: req.Token}

@@ -94,7 +94,7 @@ ProjectHasRunningSessions: 该项目有正在运行的会话，请先停止后�
 ProjectRenameHasRunningSessions: 该项目有正在运行的会话，请先停止后再修改路径
 CannotDeleteCurrentProject: 无法删除当前正在使用的项目
 ShareNotFound: 分享未找到
-SummaryModelNotConfigured: 尚未配置 AI 摘要模型
+SummaryModelNotConfigured: 尚未配置辅助模型
 BtwQuestionRequired: /btw 后面需要跟随一个问题
 BtwFailed: 回答旁路问题失败
 NoUserMessagesToSummarize: 没有可总结的用户消息
@@ -136,6 +136,13 @@ MissingText: 缺少文本内容
 FileAlreadyExists: 文件已存在
 MissingPathOrDest: 缺少路径或目标
 ArchiveFailed: 打包失败
+ArchiveUnsupported: 不支持的压缩包格式
+ArchiveEncrypted: 暂不支持加密压缩包
+ArchiveInvalid: 压缩包读取失败
+ArchiveEntryNotFound: 压缩包内找不到该文件
+ArchiveUnsafeEntry: 压缩包内包含不安全的路径
+ArchiveExtractLimit: 解压内容超过大小或文件数上限
+ArchiveExtractFailed: 解压失败
 MissingShaOrPath: 缺少sha或路径
 MissingSha: 缺少sha
 NotAGitRepoShort: 不是Git仓库
@@ -257,6 +264,8 @@ PushReplyHintQueueNoRow: 直接回复这条消息就能接着聊（会排进队�
 PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
 PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
+# HTTP 503（model.ErrorResponse.Error）：后端服务/智能体无法连接时的兜底文案。
+ServiceUnavailable: 服务不可用
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败：'
 PushFileTooLarge: 文件超过大小上限（{{.MaxMB}} MB），未发送。
@@ -497,6 +506,8 @@ ForgeEventViewDetail: 查看详情
 ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
+PdfTransDisabled: PDF 译文功能已关闭
+PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称
 WebDAVListingSize: 大小
@@ -506,6 +517,12 @@ WebDAVListingEmpty: 这个目录是空的
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭
+SelfImproveDisabled: 自我提升功能已关闭
+SelfImproveBusy: 正在整理中，等这一轮结束再来总结这一段
+SelfImproveNoSessionSource: 会话存储未就绪，暂时无法总结这段对话
+SelfImproveNoModel: 没有可用的模型——请在设置 → 模型 → 辅助模型里配一个（「自我提升模型」那一行，不配就跟随通用辅助模型）
+SelfImproveNothingToSummarize: 这段对话还没有可总结的内容
+SelfImproveSummaryFailed: 总结失败：{{.Error}}
 ShareFilesDisabled: 文件分享已关闭
 ShareSessionsDisabled: 会话分享已关闭
 ShareMeetingsDisabled: 会议分享已关闭
@@ -615,12 +632,12 @@ MailAttachmentTooLarge: 单个附件不能超过 {{.MaxMB}} MB
 MailUnsupportedAddress: 邮箱地址里 @ 前面那部分含中文等非 ASCII 字符，当前邮件服务器不支持这种地址，这封邮件发不出去
 MailSyncBusy: 这个邮箱正在同步中
 MailTranslateBadLang: 不支持翻译成这个语言
-MailTranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
+MailTranslateNoModel: 还没有配置辅助模型，请先到「设置」里配置
 MailTranslateNoBody: 这封邮件没有可翻译的正文
 MailTranslateTooLong: 这封邮件太大，超出翻译上限
 MailTranslateFailed: 翻译失败，请稍后重试
 TranslateBadLang: 不支持翻译成这个语言
-TranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
+TranslateNoModel: 还没有配置辅助模型，请先到「设置」里配置
 TranslateEmptyText: 没有可翻译的内容
 TranslateTooLong: 内容太大，超出翻译上限
 TranslateFailed: 翻译失败，请稍后重试
@@ -686,3 +703,9 @@ VoiceprintEmbedFailed: 声纹计算失败，请重试
 # 市场
 MarketSourceOfficialMCP: 官方 MCP 注册表
 MarketCategoryRemote: 远程
+# 凭证
+InvalidSecretName: 凭证名只能使用大写字母、数字和下划线，且不能以数字开头
+ReservedSecretName: 这是系统环境变量名，不能用作凭证名
+InvalidSecretValue: 凭证值不能为空，也不能包含空字符
+SecretNameExists: 这个凭证名已经存在
+SecretNotFound: 这个凭证不存在

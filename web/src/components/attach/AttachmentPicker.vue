@@ -1164,14 +1164,6 @@ defineExpose({ activeTab, handleFileDrop })
   white-space: nowrap;
   font-family: var(--font-mono);
 }
-.ad-file-check {
-  flex-shrink: 0;
-  color: var(--accent-color);
-  visibility: hidden;
-}
-.ad-file-attached .ad-file-check {
-  visibility: visible;
-}
 .ad-file-open {
   flex-shrink: 0;
   color: var(--text-muted);

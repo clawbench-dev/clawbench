@@ -13,8 +13,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 import { nextTick, reactive, ref, computed, readonly, defineComponent } from 'vue'
 import { flushPromises } from '@vue/test-utils'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readWebFile } from '@/testUtils/readWebFile'
 import SplitView from '@/components/common/SplitView.vue'
 import { PANEL_KEY_PREFIX, DEFAULT_FM_PREVIEW_RATIO } from '@/utils/panelState'
 
@@ -2507,6 +2506,29 @@ describe('FileManagerContent — preview pane', () => {
     expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
     wrapper.unmount()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps both split panes definite-height columns so the preview scrolls', async () => {
+    // Side-by-side, SplitView only stretches its panes (no flex column). The
+    // directory/file preview in the right pane scrolls via `flex: 1;
+    // min-height: 0`, which needs the pane itself to be a definite-height
+    // column that clips overflow — same as the listing pane on the left —
+    // otherwise the preview grows past the viewport instead of scrolling.
+    const src = readWebFile('src/components/file/FileManagerContent.vue')
+    // The two panes share one rule, so match the whole declaration list.
+    const block = src.includes(
+      '.fm-split.fm-split--columns > :deep(.split-view__left),\n.fm-split.fm-split--columns > :deep(.split-view__right) {',
+    )
+    expect(block, 'column layout must style both panes in one rule').toBe(true)
+    const at = src.indexOf('> :deep(.split-view__right) {')
+    const rule = () => src.slice(at, src.indexOf('}', at))
+    for (const pane of ['left', 'right']) {
+      const body = rule()
+      expect(body, pane).toMatch(/display:\s*flex/)
+      expect(body, pane).toMatch(/flex-direction:\s*column/)
+      expect(body, pane).toMatch(/min-height:\s*0/)
+      expect(body, pane).toMatch(/overflow:\s*hidden/)
+    }
   })
 
   it('uses left/right columns in tree mode when the panel is wide', async () => {

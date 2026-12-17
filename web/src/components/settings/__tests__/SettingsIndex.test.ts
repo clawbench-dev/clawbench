@@ -7,6 +7,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, subPagePanelMap } from '@/components/settings/settingsFieldMap'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import { syncServerFeatures } from '@/composables/useFeatureFlags'
+import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import { setDockTabVisible } from '@/composables/useDockPlugins'
 import type { DockTabId } from '@/composables/dockTabs'
 
@@ -61,9 +62,11 @@ const i18n = createI18n({
           share: '分享中心',
           notification: '消息推送',
           notifications: '通知中心',
+          client: '客户端',
           appcenter: '应用中心',
           usageMeter: '用量监控',
           security: '安全',
+          secrets: '凭证',
           debug: '调试',
           about: '关于',
         },
@@ -111,9 +114,17 @@ const globalStubs = {
   'lucide-arrow-left-right': true,
   'lucide-bell': true,
   'lucide-shield': true,
+  'lucide-key-round': true,
   'lucide-bug': true,
   'lucide-info': true,
+  'lucide-monitor-smartphone': true,
 }
+
+afterEach(() => {
+  // A test that pretends to be a native shell must not leak that into the
+  // browser-mode assertions below/above it.
+  _resetPlatformForTest()
+})
 
 function mountIndex() {
   return mount(SettingsIndex, {
@@ -138,11 +149,30 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 35 category rows', () => {
+  it('renders 39 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(35)
+    // 36 + 辅助模型 + 工具 + 凭证：分类总数随功能长，这里钉住的是"每个
+    // categoryItems 里的分类都能在首页找到一行"，数量变化是有意的（新增分类时同步改这里）。
+    expect(rows.length).toBe(39)
+  })
+
+  it('shows the client page inside the system group in a native shell', async () => {
+    _setPlatformForTest({ isElectron: true })
+    const wrapper = mountIndex()
+    await nextTick()
+
+    const row = wrapper.find('[data-category="client"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('客户端')
+
+    const systemCard = wrapper.findAll('.settings-card').find(
+      card => card.find('.settings-card__header').text() === '系统',
+    )
+    expect(systemCard, 'the system group must still render').toBeDefined()
+    // 系统组现在 6 行：客户端、工具、调试、安全、凭证、关于。
+    expect(systemCard!.findAll('.settings-index__row').length).toBe(6)
   })
 
   it('renders category labels', () => {
@@ -191,13 +221,17 @@ describe('SettingsIndex', () => {
     )
     // 项目与外观 (2): 项目, 外观.
     // 智能体 (4): 身份, 智能体, 技能, MCP.
-    // 模型 (5): 模型提供商, 文本嵌入, 语音朗读, 语音识别, 声纹.
-    // 功能 (21): 功能编排, then the right-pane chat's three pages (聊天会话,
+    // 模型 (6): 模型提供商, 辅助模型, 文本嵌入, 语音朗读, 语音识别, 声纹.
+    //   辅助模型排在模型提供商下面：这一页选的是「用哪个模型」，和提供商是
+    //   同一件事的两步；它以前在智能体组里，读起来像智能体的设置。
+    // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
-    //   then 消息推送 and 用量监控 (features with a page but no dock entry).
-    // 系统 (3): 调试, 安全, 关于.
-    expect(perCard).toEqual([2, 4, 5, 21, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(35)
+    //   then 消息推送, 用量监控 and 自我提升 (features with a page but no dock entry).
+    // 系统 (5): 工具(新增), 调试, 安全, 凭证(新增), 关于. The 客户端 page is omitted here
+    // because this suite runs in a plain browser (no native shell), where every
+    // row on that page is hidden — it would lead to an empty page.
+    expect(perCard).toEqual([2, 4, 6, 22, 5])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(39)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -236,15 +270,15 @@ describe('SettingsIndex', () => {
       'project', 'appearance',
       // 智能体
       'identity', 'agents', 'skills', 'mcp',
-      // 模型
-      'providers', 'embedding', 'tts', 'stt', 'voiceprint',
+      // 模型（辅助模型紧跟模型提供商）
+      'providers', 'helperModel', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
-      'terminal', 'stats', 'mail', 'kb', 'meeting', 'share',
+      'terminal', 'stats', 'mail', 'kb', 'selfimprove', 'meeting', 'share',
       'webdav', 'portForward',
       'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
-      'debug', 'security', 'about',
+      'tools', 'debug', 'security', 'secrets', 'about',
     ]
 
     const rows = wrapper.findAll('.settings-index__row')
@@ -293,7 +327,7 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
     // Gone, not merely hidden: it does not count towards the row total either.
-    expect(wrapper.findAll('.settings-index__row')).toHaveLength(34)
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(38)
     expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
   })
 
@@ -511,7 +545,10 @@ describe('SettingsIndex category i18n coverage', () => {
     // Sub-page routes ('tts:tts_engine') have their own category entry for the
     // panel they render, but they are reached from a parent page, not the index.
     const subPageIds = new Set(Object.keys(subPagePanelMap).map(id => id.split(':')[1]))
-    const declared = Object.keys(categoryItems).filter(id => !subPageIds.has(id))
+    // 客户端 is native-shell only; this suite runs in a browser, where the
+    // index deliberately omits it (every row on that page is appOnly or
+    // androidOnly, so it would lead to an empty page).
+    const declared = Object.keys(categoryItems).filter(id => !subPageIds.has(id) && id !== 'client')
     expect([...ids].sort()).toEqual([...declared].sort())
     expect(new Set(ids).size).toBe(ids.length)
   })
@@ -629,7 +666,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(35)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(39)
   })
 })
 

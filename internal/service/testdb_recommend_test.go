@@ -37,6 +37,7 @@ func setupTestDBForRecommend(t *testing.T) (*sql.DB, func()) {
 			disabled INTEGER NOT NULL DEFAULT 0,
 			removed INTEGER NOT NULL DEFAULT 0,
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);

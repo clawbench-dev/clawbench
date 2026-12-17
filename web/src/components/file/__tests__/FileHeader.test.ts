@@ -140,6 +140,7 @@ vi.mock('@/utils/mailAttach', () => ({
 // Mock getFileType
 vi.mock('@/utils/fileType.ts', () => ({
   getFileType: (name: string) => {
+    if (/\.(zip|rar|7z|tar|tgz|gz|bz2|xz)$/i.test(name)) return { isMarkdown: false, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false, isArchive: true }
     if (name.endsWith('.md')) return { isMarkdown: true, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false }
     if (name.endsWith('.html')) return { isMarkdown: false, isHtml: true, isImage: false, isAudio: false, isVideo: false, isPdf: false }
     if (name.endsWith('.png')) return { isMarkdown: false, isHtml: false, isImage: true, isAudio: false, isVideo: false, isPdf: false }
@@ -215,6 +216,57 @@ describe('FileHeader', () => {
 
   beforeEach(() => {
     mockOpenLightbox.mockClear()
+  })
+
+  it('hides only what an archive entry cannot do, keeps the rest', async () => {
+    const wrapper = mountHeader({
+      file: { name: 'readme.md', path: 'bundle.zip/docs/readme.md', content: '# hi' },
+      canTranslate: true,
+    })
+    const ids = renderedToolbarIds(wrapper)
+    // Modifying is the one thing an archive entry cannot do.
+    expect(ids).not.toContain('edit')
+    expect(ids).not.toContain('wysiwygEdit')
+    // Everything that acts on the entry's own bytes stays available.
+    expect(ids).toContain('translate')
+    expect(ids).toContain('download')
+    expect(ids).toContain('attach')
+    expect(ids).toContain('sendByMail')
+
+    const vm = wrapper.vm as any
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('delete')
+    for (const kept of ['details', 'openDirectory']) {
+      expect(vm.$.setupState.permanentMenuIds).toContain(kept)
+    }
+    // 「以文本打开」只在二进制文件上出现，同样不能因为来自压缩包就消失。
+    const binary = mountHeader({
+      file: { name: 'data.bin', path: 'bundle.zip/data.bin', content: null, isBinary: true },
+    })
+    expect((binary.vm as any).$.setupState.permanentMenuIds).toContain('openAsText')
+    // 这两条要一个真实磁盘路径（git 只认路径，公开分享会 stat 目标），
+    // 包内文件给不出来，所以按「条件不允许」隐藏。
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('gitHistory')
+    expect(vm.$.setupState.permanentMenuIds).not.toContain('shareLink')
+    // 这两条只在对应文件类型下出现：同样要保留，不能因为来自压缩包就消失。
+    const rendered = mountHeader({
+      file: { name: 'readme.md', path: 'bundle.zip/docs/readme.md', content: '# hi' },
+      viewMode: 'rendered',
+    })
+    expect((rendered.vm as any).$.setupState.permanentMenuIds).toContain('exportHtml')
+    const image = mountHeader({
+      file: { name: 'dot.png', path: 'bundle.zip/images/dot.png', content: '' },
+    })
+    expect((image.vm as any).$.setupState.permanentMenuIds).toContain('setAsBackground')
+    const items = await openMenuItems(wrapper)
+    const labels = items.map(i => i.text()).join('|')
+    expect(labels).not.toContain('Delete')
+    expect(labels).not.toContain('File history')
+    expect(labels).not.toContain('Share link')
+  })
+
+  it('still offers edit for ordinary text files', () => {
+    const wrapper = mountHeader({ file: { name: 'main.ts', path: '/tmp/main.ts', content: 'const x = 1' } })
+    expect(renderedToolbarIds(wrapper)).toContain('edit')
   })
 
   it('toggles menu open on dropdown button click', async () => {

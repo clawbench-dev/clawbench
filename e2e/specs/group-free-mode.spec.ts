@@ -99,8 +99,7 @@ test.describe.serial('AI group chat free mode', () => {
     })
 
     expect(result.ok).toBe(true)
-    // The seeded member is the only speaker the user named; assert by set
-    // membership (history ordering is the API's concern, not this spec's).
-    expect(result.speakers).toContain(result.targetId)
+    // Only the named member speaks — no other member may relay the floor.
+    expect(result.speakers).toEqual([result.targetId])
   })
 })

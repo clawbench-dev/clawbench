@@ -9,7 +9,7 @@
         <span>{{ t('nav.share') }}</span>
         <span v-if="items.length > 0" class="share-count">{{ t('shareCenter.count', { count: items.length }) }}</span>
       </div>
-      <ActionBar class="share-header-actions" mode="menu" align="end" size="header">
+      <ActionBar class="share-header-actions" mode="menu" align="end" size="header" v-tip>
         <!-- Both buttons carry ONLY `header-btn`: size, radius, colour, hover
              and press all come from the shared ActionBar row rules, and the
              bar decides whether the labels fit. Restating any of it here is
@@ -136,7 +136,7 @@
                  carries one, and a second one two lines below it was the same
                  action twice. The share button degrades to copying on hosts
                  without a sheet, which is where the remaining copy lives. -->
-            <ActionBar class="share-actions" mode="menu" size="bar">
+            <ActionBar class="share-actions" mode="menu" size="bar" v-tip>
               <!-- Open the THING, not the link: the file/folder in the viewer,
                    the conversation in chat, the meeting record in its panel.
                    Hidden for a row whose source is gone — the link still works

@@ -27,7 +27,7 @@ func TestGetBytesSendsTokenAndCapsBody(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	src := Source{ID: "s", Token: "secret"}
+	src := Source{ID: "s", URL: srv.URL, Token: "secret"}
 
 	body, err := getBytes(src, srv.URL+"/ok", 1024)
 	if err != nil || string(body) != `{"ok":true}` {
@@ -83,6 +83,90 @@ func TestDownloadToFileVerifiesAndReports(t *testing.T) {
 	if _, _, err := downloadToFile(Source{ID: "s"}, "http://[::1", path); err == nil {
 		t.Fatal("an invalid archive URL must error")
 	}
+}
+
+// A source token is a credential for the source's own origin. An index on
+// host A may point its archive/zipUrl at host B (a CDN, or a hostile entry),
+// and B must not receive the token. Same-origin requests keep it.
+func TestSourceTokenOnlySentToSameOrigin(t *testing.T) {
+	var otherAuth string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(other.Close)
+
+	var sameAuth string
+	same := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sameAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(same.Close)
+
+	t.Run("getBytes cross-origin drops token", func(t *testing.T) {
+		otherAuth = ""
+		src := Source{ID: "s", URL: same.URL, Token: "secret"}
+		if _, err := getBytes(src, other.URL+"/index.json", 1024); err != nil {
+			t.Fatalf("getBytes: %v", err)
+		}
+		if otherAuth != "" {
+			t.Fatalf("cross-origin got Authorization %q, want none", otherAuth)
+		}
+	})
+	t.Run("getBytes same-origin keeps token", func(t *testing.T) {
+		sameAuth = ""
+		src := Source{ID: "s", URL: same.URL, Token: "secret"}
+		if _, err := getBytes(src, same.URL+"/index.json", 1024); err != nil {
+			t.Fatalf("getBytes: %v", err)
+		}
+		if sameAuth != "Bearer secret" {
+			t.Fatalf("same-origin Authorization = %q", sameAuth)
+		}
+	})
+
+	path := filepath.Join(t.TempDir(), "a.zip")
+	if f, err := os.Create(path); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = f.Close()
+	}
+	t.Run("downloadToFile cross-origin drops token", func(t *testing.T) {
+		otherAuth = ""
+		src := Source{ID: "s", URL: same.URL, Token: "secret"}
+		if _, _, err := downloadToFile(src, other.URL+"/a.zip", path); err != nil {
+			t.Fatalf("downloadToFile: %v", err)
+		}
+		if otherAuth != "" {
+			t.Fatalf("cross-origin download got Authorization %q, want none", otherAuth)
+		}
+	})
+	t.Run("downloadToFile same-origin keeps token", func(t *testing.T) {
+		sameAuth = ""
+		src := Source{ID: "s", URL: same.URL, Token: "secret"}
+		if _, _, err := downloadToFile(src, same.URL+"/a.zip", path); err != nil {
+			t.Fatalf("downloadToFile: %v", err)
+		}
+		if sameAuth != "Bearer secret" {
+			t.Fatalf("same-origin download Authorization = %q", sameAuth)
+		}
+	})
+
+	// A cross-host redirect must also lose the Authorization header, not just
+	// the first hop: net/http copies it across redirects by itself.
+	t.Run("redirect to another host drops token", func(t *testing.T) {
+		otherAuth = ""
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/after", http.StatusFound)
+		}))
+		t.Cleanup(redirector.Close)
+		src := Source{ID: "s", URL: redirector.URL, Token: "secret"}
+		if _, err := getBytes(src, redirector.URL+"/start", 1024); err != nil {
+			t.Fatalf("getBytes through redirect: %v", err)
+		}
+		if otherAuth != "" {
+			t.Fatalf("cross-host redirect got Authorization %q, want none", otherAuth)
+		}
+	})
 }
 
 func TestParsedSourceVariants(t *testing.T) {

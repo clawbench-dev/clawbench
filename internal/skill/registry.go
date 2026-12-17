@@ -46,14 +46,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// priority, so a name present in two of them resolves deterministically by
 	// the tie-break in sourceLess (directory path), not by list order.
 	for _, dir := range model.ConfigInstance.ResolveSkillsDirs() {
-		src := Source{Kind: SourceUserDir, Label: "user dir", Dir: dir}
-		skills, sk := ScanDirReport(dir, src)
-		if len(skills) > 0 {
-			next[src.Key()] = skills
-		}
-		if len(sk) > 0 {
-			skipped[src.Key()] = sk
-		}
+		recordScan(next, skipped, Source{Kind: SourceUserDir, Label: "user dir", Dir: dir})
 	}
 
 	// 2. Git repositories, each cloned to {DataDir}/skills/<slug> (global) or
@@ -69,14 +62,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 		if label == "" {
 			label = repo.URL
 		}
-		src := Source{Kind: SourceGit, Label: label, Dir: dir}
-		skills, sk := ScanDirReport(dir, src)
-		if len(skills) > 0 {
-			next[src.Key()] = skills
-		}
-		if len(sk) > 0 {
-			skipped[src.Key()] = sk
-		}
+		recordScan(next, skipped, Source{Kind: SourceGit, Label: label, Dir: dir})
 	}
 
 	// 3. Native skill directories, one scan per distinct directory.
@@ -87,14 +73,7 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// source/owner/repo/skill tree is found in one pass.
 	if marketRoot := MarketSkillsRoot(); marketRoot != "" {
 		if st, statErr := os.Stat(marketRoot); statErr == nil && st.IsDir() {
-			src := Source{Kind: SourceMarket, Label: "market", Dir: marketRoot}
-			skills, sk := ScanDirReport(marketRoot, src)
-			if len(skills) > 0 {
-				next[src.Key()] = skills
-			}
-			if len(sk) > 0 {
-				skipped[src.Key()] = sk
-			}
+			recordScan(next, skipped, Source{Kind: SourceMarket, Label: "market", Dir: marketRoot})
 		}
 	}
 
@@ -103,11 +82,32 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// drops the skills with it.
 	scanAppSkillDirs(next, skipped)
 
+	// 5. Skills managed by the self-improvement loop (global scope). They rank
+	// as user dirs: the user curated them through the review flow, so they must
+	// outrank a working-tree copy. Managed is also what lets them bypass the
+	// per-agent whitelist (see filterByAllow).
+	if dir := managedScopeDir(0); dir != "" {
+		recordScan(next, skipped, Source{Kind: SourceUserDir, Label: "self-improve", Dir: dir, Managed: true})
+	}
+
 	stamps := make(map[string]dirStamp)
 	for _, dir := range r.sourceRoots() {
 		stamps[dir] = stampDir(dir)
 	}
 	return next, skipped, stamps
+}
+
+// recordScan scans one source directory and records what it found. Empty
+// results are not recorded: a source with no skills must not shadow a
+// same-named key from an earlier pass.
+func recordScan(next map[string][]Skill, skipped map[string][]Skipped, src Source) {
+	skills, sk := ScanDirReport(src.Dir, src)
+	if len(skills) > 0 {
+		next[src.Key()] = skills
+	}
+	if len(sk) > 0 {
+		skipped[src.Key()] = sk
+	}
 }
 
 // MarketSkillsRoot is the root the market installs skills into:
@@ -171,6 +171,12 @@ func (r *Registry) sourceRoots() []string {
 	// rescan. Without it a freshly installed app's skills would wait for the
 	// periodic rescan (hours), and an uninstalled app's skills would linger.
 	dirs = append(dirs, filepath.Join(model.DataDir, "apps"))
+	// The managed tree is a scan source too (global here; per-project roots are
+	// added by projectRoots). Its stamp is what makes a just-written skill show
+	// up without a manual rescan.
+	if root := managedSkillsRoot(); root != "" {
+		dirs = append(dirs, root)
+	}
 	sort.Strings(dirs)
 	return dirs
 }
@@ -390,9 +396,33 @@ func projectRoots(projectPath string) []string {
 				roots = append(roots, dir)
 			}
 		}
+		if dir := managedScopeDir(id); dir != "" {
+			roots = append(roots, dir)
+		}
 	}
 	sort.Strings(roots)
 	return roots
+}
+
+// managedSkillsRoot is where the self-improvement loop keeps its skills:
+// {DataDir}/self-improve/skills. Empty when no data directory is configured.
+func managedSkillsRoot() string {
+	if model.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(model.DataDir, "self-improve", "skills")
+}
+
+// managedScopeDir is one scope of the managed tree. projectID 0 = global.
+func managedScopeDir(projectID int64) string {
+	root := managedSkillsRoot()
+	if root == "" {
+		return ""
+	}
+	if projectID == 0 {
+		return filepath.Join(root, "global")
+	}
+	return filepath.Join(root, "p"+strconv.FormatInt(projectID, 10))
 }
 
 // scanProject returns the project-scoped skills for projectPath, scanning
@@ -441,6 +471,14 @@ func (r *Registry) scanProject(projectPath string) projectScan {
 		for _, userDir := range model.ConfigInstance.ProjectSkillDirs(id) {
 			usrc := Source{Kind: SourceUserDir, Label: "user dir", Dir: userDir}
 			skills, sk := ScanDirReport(userDir, usrc)
+			out.userSkills = append(out.userSkills, skills...)
+			out.skipped = append(out.skipped, sk...)
+		}
+		// The self-improvement loop's project-scoped skills. Same rank as a
+		// user dir and exempt from the per-agent whitelist (Source.Managed).
+		if managedDir := managedScopeDir(id); managedDir != "" {
+			msrc := Source{Kind: SourceUserDir, Label: "self-improve", Dir: managedDir, Managed: true}
+			skills, sk := ScanDirReport(managedDir, msrc)
 			out.userSkills = append(out.userSkills, skills...)
 			out.skipped = append(out.skipped, sk...)
 		}
@@ -607,6 +645,13 @@ func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []
 	appAgent := agent != nil && agent.SourceApp != ""
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
+		if s.Source.Managed {
+			// Managed skills are the user's standing rules, curated through the
+			// review flow. Requiring them to be ticked per agent would mean a
+			// rule the user just approved silently does not apply.
+			out = append(out, s)
+			continue
+		}
 		if s.Source.Kind == SourceApp {
 			if appAgent {
 				// An app agent only gets its OWN app's built-in skills. Legacy

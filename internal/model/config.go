@@ -137,11 +137,15 @@ type UserConfig struct {
 
 // Config holds the application configuration.
 type Config struct {
-	Port         int    `yaml:"port"`
-	Host         string `yaml:"host"`      // Bind address (empty = 0.0.0.0, "localhost" = 127.0.0.1 only)
-	LogLevel     string `yaml:"log_level"` // Log level: "debug", "info", "warn", "error" (default: "info")
-	Password     string `yaml:"password"`
-	DefaultAgent string `yaml:"default_agent"`
+	// ConfigVersion is the config.yaml format version. internal/cfgmigrate
+	// bumps it when a one-time cleanup of old key names has been applied to
+	// the file; a file without it is cleaned on startup and rewritten.
+	ConfigVersion int    `yaml:"config_version"`
+	Port          int    `yaml:"port"`
+	Host          string `yaml:"host"`      // Bind address (empty = 0.0.0.0, "localhost" = 127.0.0.1 only)
+	LogLevel      string `yaml:"log_level"` // Log level: "debug", "info", "warn", "error" (default: "info")
+	Password      string `yaml:"password"`
+	DefaultAgent  string `yaml:"default_agent"`
 	// Language is the UI language ("zh" / "en"). It exists so background
 	// goroutines with no HTTP request in scope (scheduled tasks, push
 	// notifications, auto-continue) can localize the strings they persist.
@@ -152,10 +156,6 @@ type Config struct {
 	LogMaxDays int    `yaml:"log_max_days"`
 	TLS        struct {
 		CertDir string `yaml:"cert_dir"` // Directory containing HTTPS cert/key files; presence of valid files enables HTTPS
-		// Deprecated legacy fields — read for migration only, not used at runtime.
-		Enabled  bool   `yaml:"enabled"`
-		CertFile string `yaml:"cert_file"`
-		KeyFile  string `yaml:"key_file"`
 	} `yaml:"tls"`
 	Fonts struct {
 		Dir string `yaml:"dir"` // Directory containing user-supplied font files (default: <DataDir>/fonts)
@@ -212,7 +212,7 @@ type Config struct {
 		// AutoRenameEnabled replaces a session's local title with an AI summary
 		// of its user messages, at the same moment the local title is written
 		// (first message, or first message after a fork/continue). Falls back to
-		// the local title when the shared ai_summary model is unconfigured or
+		// the local title when the shared helper_model model is unconfigured or
 		// the call fails — which is why it can default ON: without the model it
 		// is simply inert. (default: true)
 		AutoRenameEnabled bool `yaml:"auto_rename_enabled"`
@@ -244,9 +244,14 @@ type Config struct {
 		SessionSortRecent bool `yaml:"session_sort_recent"`
 	} `yaml:"chat"`
 	Session struct {
-		MaxCount                int  `yaml:"max_count"`                 // Maximum number of chat sessions per project (default: 15)
-		ArchiveRetentionEnabled bool `yaml:"archive_retention_enabled"` // Enable auto-purge of archived sessions after retention period (default: false)
-		ArchiveRetentionDays    int  `yaml:"archive_retention_days"`    // Days to keep archived sessions before auto-purge (0=keep forever, default: 0)
+		MaxCount int `yaml:"max_count"` // Maximum number of chat sessions per project (default: 15)
+		// DeletedRetentionEnabled enables the periodic hard-delete of sessions
+		// the user deleted. Delete is a soft delete; without this worker the
+		// rows would stay in the database forever. (default: true)
+		DeletedRetentionEnabled bool `yaml:"deleted_retention_enabled"`
+		// DeletedRetentionDays is how long a deleted session is kept before the
+		// worker purges it. 0 = keep forever. (default: 7)
+		DeletedRetentionDays int `yaml:"deleted_retention_days"`
 		// DeleteACPOnDestroy makes a permanent delete also remove the agent's
 		// own session (ACP session/delete), so no ghost transcript is left in
 		// the CLI's data directory. Archiving never deletes. Best-effort: an
@@ -265,9 +270,7 @@ type Config struct {
 		// engine silently overwrote it with that engine's first voice. The
 		// OpenAI engine has its own tts.openai.voice.
 		Voice             string           `yaml:"voice"`               // Edge voice (default: "zh-CN-XiaoxiaoNeural")
-		TTSModel          string           `yaml:"tts_model"`           // legacy reserved field; MiniMax now uses tts.minimax.model (this key has no effect)
 		Speed             float64          `yaml:"speed"`               // Speech speed multiplier (default: 1.0) — shared: "how fast I want to hear it" is one preference
-		Format            string           `yaml:"format"`              // legacy reserved field; the audio format is per engine and not configurable (no effect)
 		InlineCodeMaxLen  int              `yaml:"inline_code_max_len"` // Max inline code content length (runes) to preserve for TTS; longer code is removed (default: 100)
 		MaxSummarizeRunes int              `yaml:"max_summarize_runes"` // Max runes for summarization input; longer text is truncated (default: 10000, simple mode: 1000)
 		MaxCacheFiles     int              `yaml:"max_cache_files"`     // Max cached TTS audio files to keep; oldest are auto-deleted (0=unlimited, default: 100)
@@ -278,9 +281,10 @@ type Config struct {
 		Minimax           TTSMinimaxConfig `yaml:"minimax"`             // MiniMax speech synthesis configuration (only used when engine: "minimax")
 	} `yaml:"tts"`
 	STT         STTConfig         `yaml:"stt"`          // Speech-to-text (voice input) configuration
-	AISummary   AISummaryConfig   `yaml:"ai_summary"`   // Shared AI model configuration (TTS summary + next-step recommendation)
-	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses AISummary for "api")
+	HelperModel HelperModelConfig `yaml:"helper_model"` // 通用辅助模型：所有"小模型干的活"的兜底（每个场景可单独配，见 tasks）
+	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses HelperModel for "api")
 	Meeting     MeetingConfig     `yaml:"meeting"`      // AI 听记 / meeting minutes defaults and output limits
+	Live        LiveConfig        `yaml:"live"`         // Meeting TCP relay (embedded TURN) settings
 	PortForward PortForwardConfig `yaml:"port_forward"` // SSH tunnel server + port forwarding configuration
 	// AppIdleStopMinutes 是托管应用"没人用多久就停掉"的分钟数。0 = 永不回收
 	// （应用会一直跑到主服务退出）。
@@ -303,9 +307,18 @@ type Config struct {
 	Tasks              TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
 	Share              ShareConfig      `yaml:"share"`       // Share-link master switch
 	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
-	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
-	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
-	WebDAV             WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
+	// SelfImprove controls the nightly "turn notes -> skill suggestions" loop.
+	// It is a top-level block rather than part of SkillsConfig because it
+	// governs BEHAVIOR (when to run, what may be written), not skill discovery.
+	SelfImprove SelfImproveConfig `yaml:"self_improve"`
+	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
+	Drawio      DrawioConfig      `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV      WebDAVConfig      `yaml:"webdav"`      // WebDAV share of one server-side directory
+	// PdfTrans controls the PDF reading view's translation rail: per-page
+	// Chinese blocks beside the original page, selectable for 引用/讨论.
+	// Defaults to ON (see plugin/config/pdftrans.go) — unlike most features,
+	// its absence from an old config.yaml must mean "on", not "off".
+	PdfTrans PdfTransConfig `yaml:"pdftrans"`
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -316,6 +329,105 @@ type Config struct {
 	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
+}
+
+// PdfTransConfig is the configuration of the PDF reading view's translation
+// rail — per-page Chinese blocks beside the original page.
+//
+// It has one field on purpose: unlike self-improve this feature writes
+// nothing and costs nothing until the user asks for a translation, so the
+// only question is "is the entry point there at all".
+//
+// Zero value is "off", but a config that never wrote this block must read as
+// ON — see internal/plugin/config/pdftrans.go, which is the single place that
+// default is applied.
+type PdfTransConfig struct {
+	// Enabled is the master switch. Defaults to TRUE (via the config
+	// defaults, not the zero value).
+	Enabled bool `yaml:"enabled"`
+}
+
+// SelfImproveConfig is the configuration of the skill self-improvement loop.
+//
+// Zero value = everything off, following the project-wide rule that a missing
+// block must never silently start writing files. Defaults for the tuning fields
+// live in internal/plugin/config/selfimprove.go (the single place a feature's
+// defaults are applied), not here.
+type SelfImproveConfig struct {
+	// Enabled is the master switch. Off by default: this feature edits skills,
+	// so it must be an explicit opt-in.
+	Enabled bool `yaml:"enabled"`
+
+	// Interval is how often the nightly pass runs ("24h"). Kept as a duration
+	// string so "every 12 hours" needs no new field.
+	Interval string `yaml:"interval"`
+	// At is the local wall-clock start time ("03:00"). Night runs may be
+	// cheaper (off-peak pricing / self-hosted electricity) and avoid disturbing
+	// the user; it is not required to be at night.
+	At string `yaml:"at"`
+	// MaxDuration bounds one pass ("30m"); the pass stops where it is.
+	MaxDuration string `yaml:"max_duration"`
+	// CatchUp runs a missed pass (e.g. the machine was off) at the next start.
+	CatchUp bool `yaml:"catch_up"`
+
+	// No model fields here on purpose: the pass runs on the 自我提升模型, which is
+	// a scene of the helper model (`helper_model.tasks.self_improve`, see
+	// internal/model/summary_task.go) and falls back to the 通用辅助模型. It
+	// used to be two fields here (provider_id + model) that both said "empty =
+	// the shared summary model" — the same choice stated twice.
+
+	// MaxInputTokens sets the context window (in tokens) one learning pass
+	// compacts against. 0 derives it from the model's context window (75%,
+	// capped at 600k).
+	MaxInputTokens int `yaml:"max_input_tokens"`
+	// MaxSkillWrites caps how many skill_write calls one pass may land.
+	MaxSkillWrites int `yaml:"max_skill_writes"`
+	// Permission switches. All default false (fail closed).
+	AllowCreateSkill  bool `yaml:"allow_create_skill"`
+	AllowCrossProject bool `yaml:"allow_cross_project"`
+	// AllowPromoteGlobal lets the pass PROPOSE promoting a project rule to
+	// global; the user still confirms. PromoteMinProjects is the number of
+	// distinct projects that must independently produce the rule first.
+	AllowPromoteGlobal bool `yaml:"allow_promote_global"`
+	PromoteMinProjects int  `yaml:"promote_min_projects"`
+
+	// Injection switches for the session system prompt.
+	InjectManagedOnly bool `yaml:"inject_managed_only"`
+	InjectPinned      bool `yaml:"inject_pinned"`
+	LogReads          bool `yaml:"log_reads"`
+
+	// RejectedKeep is a COUNT, not a duration: the problem is a list too long
+	// to scan, not records that are too old.
+	RejectedKeep int `yaml:"rejected_keep"`
+
+	// MaxSessionsPerRun caps how many archived/deleted sessions one nightly
+	// pass reads. A month of sessions is too much to send in one night; the
+	// rest wait for the next pass.
+	MaxSessionsPerRun int `yaml:"max_sessions_per_run"`
+	// ProjectContext includes the project's own description file (AGENTS.md
+	// and siblings, falling back to README.md) in the context handed to the
+	// model, so the review knows what this project IS and does not mistake a
+	// codebase convention for a personal preference.
+	//
+	// Defaults to TRUE — the review is much less accurate without it (a rule
+	// like "产物输出到 .clawbench-web/" reads as a global preference otherwise).
+	// The switch exists because that file is project content being sent to the
+	// model provider on every review, and a user may not want to ship it.
+	ProjectContext bool `yaml:"project_context"`
+
+	// Memory injection. Enabled defaults to true (memory is the point of the
+	// feature), but the master switch still gates everything.
+	MemoryInjectEnabled bool `yaml:"memory_inject_enabled"`
+	// MemoryInjectLimit caps the injected block per scope, in runes. It is a
+	// hard bound: the block is sent on EVERY turn.
+	MemoryInjectLimit int `yaml:"memory_inject_limit"`
+	// MemoryMaxEntries caps stored entries per scope. Beyond the injection
+	// limit extra entries are never used, so the store stays small and exact.
+	MemoryMaxEntries int `yaml:"memory_max_entries"`
+	// DeleteRetentionDays is how long a deleted memory or skill stays listed
+	// as "已删除" before it is really thrown away. One window for both: a
+	// deletion is a deletion, whoever made it.
+	DeleteRetentionDays int `yaml:"delete_retention_days"`
 }
 
 // ShellEnvConfig controls whether agent processes inherit the variables the
@@ -586,15 +698,17 @@ type WebDAVConfig struct {
 	// itself publish the filesystem.
 	Root string `yaml:"root"`
 
-	// Username / Password authenticate the WebDAV client. This is deliberately
-	// NOT the app's login password: the app has no username at all, and its
-	// credential lives only in memory (see model.PasswordHash), so a restarted
-	// server would silently start rejecting a mount that had been working.
+	// Password authenticates the WebDAV client. This is deliberately NOT the
+	// app's login password: the app has no username at all, and its credential
+	// lives only in memory (see model.PasswordHash), so a restarted server
+	// would silently start rejecting a mount that had been working.
 	//
-	// The pair is stored in cleartext in config.yaml (mode 0600) because
-	// WebDAV Digest-free Basic auth needs the value itself — a hash cannot be
-	// sent to the client. An empty either half means every request is refused.
-	Username string `yaml:"username"`
+	// Stored in cleartext in config.yaml (mode 0600) because WebDAV
+	// Digest-free Basic auth needs the value itself — a hash cannot be sent to
+	// the client. An empty password means every request is refused.
+	//
+	// There is no Username field: the username is always
+	// DefaultWebDAVUsername (see internal/plugin/webdav).
 	Password string `yaml:"password"`
 
 	// PasswordAuto records that Password was generated by the server rather than
@@ -621,10 +735,10 @@ type WebDAVConfig struct {
 // node_modules dump.
 var DefaultWebDAVHide = []string{".git", "node_modules", ".env", ".ssh", "config"}
 
-// DefaultWebDAVUsername is the WebDAV username used when none is configured.
-// It is the application's own name, not the OS user: the mount dialog is filled
-// in by a human, and "clawbench" is the one string that is the same on every
-// install. The user may change it.
+// DefaultWebDAVUsername is the WebDAV username. It is the application's own
+// name, not the OS user: the mount dialog is filled in by a human, and
+// "clawbench" is the one string that is the same on every install. It is fixed
+// — config.yaml cannot override it.
 const DefaultWebDAVUsername = "clawbench"
 
 // FeaturePolicyConfig mirrors the sub-switches of the tasks and share features
@@ -897,8 +1011,11 @@ type TerminalConfig struct {
 }
 
 // DingTalkConfig holds configuration for DingTalk enterprise bot push notifications.
+//
+// There is no Enabled field: the channel is on when push_mode == "dingtalk".
+// It used to be a bool synced from push_mode on every load, which meant a
+// hand-written or PATCHed value was silently reverted at the next start.
 type DingTalkConfig struct {
-	Enabled   bool     `yaml:"enabled"`    // Enable DingTalk push (default: false)
 	AppKey    string   `yaml:"app_key"`    // Enterprise app AppKey (ClientID)
 	AppSecret string   `yaml:"app_secret"` // Enterprise app AppSecret (ClientSecret)
 	AgentID   int64    `yaml:"agent_id"`   // Enterprise application agent_id (numeric, from DingTalk developer console)
@@ -906,8 +1023,9 @@ type DingTalkConfig struct {
 }
 
 // FeishuConfig holds configuration for Feishu (飞书) enterprise bot push notifications.
+//
+// No Enabled field, for the same reason as DingTalkConfig.
 type FeishuConfig struct {
-	Enabled   bool     `yaml:"enabled"`    // Enable Feishu push (default: false)
 	AppID     string   `yaml:"app_id"`     // Enterprise app App ID (from Feishu developer console)
 	AppSecret string   `yaml:"app_secret"` // Enterprise app App Secret, masked after save
 	Users     []string `yaml:"users"`      // Static Feishu open_id list for single-chat push
@@ -916,10 +1034,9 @@ type FeishuConfig struct {
 // WeChatConfig holds the personal-WeChat (iLink Bot) push credentials. The
 // values are produced by the QR login flow, not typed by the user.
 //
-// Deliberately has NO Enabled field: for DingTalk/Feishu, Enabled is derived
-// from PushMode by ApplyDefaults, which cannot express "logged out". WeChat's
-// gate is PushMode == "wechat" && BotToken != "", so a stale token left behind
-// by a failed re-login cannot silently re-enable the channel.
+// Deliberately has NO Enabled field: WeChat's gate is PushMode == "wechat" &&
+// BotToken != "", so a stale token left behind by a failed re-login cannot
+// silently re-enable the channel.
 //
 // Deliberately has NO Users list: a push needs a context_token, which the
 // platform only mints when the user messages the bot, so a static subscriber
@@ -954,10 +1071,13 @@ type WebhookConfig struct {
 	RetryCount     int    `yaml:"retry_count"`     // Retries after a network error or 5xx; 0 = none
 }
 
-// AISummaryConfig holds the shared AI model configuration used by both the
-// voice/TTS summarizer (when summarize.tts_backend is "api") and the
-// next-step recommendation feature (chat.recommend_enabled).
-type AISummaryConfig struct {
+// HelperModelConfig is 通用辅助模型 — the model every "little job" falls back to.
+//
+// It used to be called ai_summary (「摘要模型」) and was read by the TTS
+// summarizer and next-step recommendation only. It now backs every scene (titles,
+// suggestions, translations, meeting minutes, voice enhancement…), each of which
+// may name its own model; whatever a scene does not name, this one answers.
+type HelperModelConfig struct {
 	// ProviderID binds the summary model to a providers row. This is the only
 	// supported way to configure it: the endpoint, key and wire format all come
 	// from that row, so rotating a key happens once for every feature that uses
@@ -965,18 +1085,18 @@ type AISummaryConfig struct {
 	ProviderID *int64 `yaml:"provider_id,omitempty"`
 	Model      string `yaml:"model"` // Model name (empty = backend default)
 
-	// Endpoint fallback for configs written before the provider binding existed
-	// (and for hand-edited files): read only while provider_id is absent. The
-	// settings UI never writes them.
-	Format string    `yaml:"format,omitempty"` // "openai" / "anthropic" ("" = detect from base_url)
-	API    APIConfig `yaml:"api,omitempty"`    // API endpoint + key
+	// Tasks is 每个场景各自用哪个模型, keyed by task id (see summary_task.go).
+	//
+	// 放在这里而不是另起一个顶层的块：这些是「通用辅助模型的例外」，读配置的
+	// 时候一眼能看出它们在谁下面。没写的场景就用上面那两行（通用辅助模型）。
+	Tasks map[SummaryTask]SummaryTaskConfig `yaml:"tasks,omitempty"`
 }
 
 // SummarizeConfig holds configuration for voice/TTS reading summaries.
 // It only selects the summary type; the detailed model/API configuration
-// lives in AISummaryConfig (shared with next-step recommendation).
+// lives in HelperModelConfig (shared with next-step recommendation).
 type SummarizeConfig struct {
-	TTSBackend string `yaml:"tts_backend"` // Voice/TTS summarization type: "" (disabled), "simple" (extract conclusion), "api" (LLM via AISummaryConfig), "auto" (route by content)
+	TTSBackend string `yaml:"tts_backend"` // Voice/TTS summarization type: "" (disabled), "simple" (extract conclusion), "api" (LLM via HelperModelConfig), "auto" (route by content)
 	// AutoJunkRatio is the stripped-rune ratio at/above which the "auto"
 	// backend routes a message to the LLM instead of speaking the cleaned text.
 	// See internal/summarize.AutoJunkRatio. Default 0.5.
@@ -1001,7 +1121,7 @@ const (
 // MeetingConfig holds the defaults and output limits for AI meeting notes.
 //
 // It deliberately has NO model or endpoint fields: meeting minutes reuse the
-// shared AISummaryConfig, so rotating a provider key happens once for every
+// shared HelperModelConfig, so rotating a provider key happens once for every
 // feature that summarizes text. Adding a meeting-specific model here would
 // create a second source of truth for the same credential.
 type MeetingConfig struct {
@@ -1060,15 +1180,12 @@ type RAGConfig struct {
 	BaseURL        string `yaml:"base_url"`         // OpenAI-compatible API base URL (default: "http://localhost:11434")
 	Model          string `yaml:"model"`            // Embedding model name (default: "bge-m3")
 	APIKey         string `yaml:"api_key"`          // API key for the embedding service (optional, for cloud providers)
-	OllamaBaseURL  string `yaml:"ollama_base_url"`  // Deprecated: use base_url
-	OllamaModel    string `yaml:"ollama_model"`     // Deprecated: use model
 	ChunkSize      int    `yaml:"chunk_size"`       // Chunk size in tokens (default: 512)
 	ChunkOverlap   int    `yaml:"chunk_overlap"`    // Overlap between chunks in tokens (default: 64)
 	PollInterval   string `yaml:"poll_interval"`    // Indexer poll interval (default: "5s")
 	BatchSize      int    `yaml:"batch_size"`       // Messages per indexer batch (default: 50)
 	SearchLimit    int    `yaml:"search_limit"`     // Default search result limit (default: 100)
 	SearchPoolSize int    `yaml:"search_pool_size"` // Candidates per search source before RRF fusion (default: 20)
-	RetentionDays  int    `yaml:"retention_days"`   // Archived data retention days (0=keep forever, default: 90)
 }
 
 // KBConfig holds configuration for the knowledge base.
@@ -1102,7 +1219,7 @@ type KBConfig struct {
 
 // OpenAITTSConfig holds configuration for the OpenAI-compatible TTS engine.
 //
-// This engine carries its own endpoint and credential — reusing ai_summary.api
+// This engine carries its own endpoint and credential — reusing helper_model.api
 // would force the speech endpoint and the summarization endpoint to be the
 // same service, which they need not be.
 //
@@ -1166,12 +1283,6 @@ type TTSMinimaxConfig struct {
 	BaseURL string `yaml:"base_url"` // default https://api.minimax.chat
 	Model   string `yaml:"model"`    // default speech-02-hd
 	Voice   string `yaml:"voice"`    // voice id, e.g. female-shaonv
-}
-
-// APIConfig holds configuration for the API-based summarization backend.
-type APIConfig struct {
-	BaseURL string `yaml:"base_url"` // Endpoint URL: bare host, partial base (…/v1), or full endpoint (…/v1/chat/completions) — completed by summarize.BuildEndpointURL
-	Key     string `yaml:"key"`      // API key (sent as Bearer token for OpenAI, x-api-key for Anthropic)
 }
 
 // ConfigInstance holds the resolved configuration after ApplyDefaults.

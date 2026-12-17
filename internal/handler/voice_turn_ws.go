@@ -327,7 +327,7 @@ func voiceTurnSpeak(ctx context.Context, conn *websocket.Conn, projectPath strin
 	mp3Path := filepath.Join(projectPath, ".clawbench", "generated", "tts", cacheKey+".mp3")
 
 	summary, ok := ttsSummarize(ctx, GetSummarizer(), cacheKey, text, lang, messageID,
-		"SummarizeFailed", true)
+		"SummarizeFailed", true, false)
 	if !ok {
 		_ = writeSpeechFrame(ctx, conn, map[string]any{ttsWSType: strError, messageKey: "summarize failed"})
 		return

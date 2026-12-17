@@ -66,6 +66,13 @@
                (icon + name, one chip each); every other source keeps its text
                label here. -->
           <span v-if="!s.backends?.length" class="skills-item-source">{{ sourceLabel(s) }}</span>
+          <!-- 自我提升托管的技能：归属必须看得见，否则用户分不清哪些是自己写的、
+               哪些是夜间整理改过的（设计 7.5）。列表项点击不展开详情，改动历史
+               留在「自我提升」页签的历史里。 -->
+          <span v-if="isManaged(s)" class="skills-item-managed" :title="t('settings.items.skillsSelfImproveManagedDesc')">
+            <Sparkles :size="11" />
+            {{ t('settings.items.skillsSelfImproveManaged') }}
+          </span>
           <!-- The spec requires the frontmatter name to match the directory name;
                an agent resolves a skill by directory, so a mismatch means this
                skill cannot be offered as a slash command. -->
@@ -164,7 +171,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Store } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Sparkles, Store } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
@@ -266,6 +273,18 @@ const filteredSkills = computed(() => {
 
 function sourceLabel(s: SkillRow): string {
   return skillSourceLabel(s, t)
+}
+
+/**
+ * A skill owned by the self-improvement loop.
+ *
+ * The scanner reports it as a `user` source whose label is `self-improve`
+ * (internal/skill/registry.go): it is managed in the user-directory tier so it
+ * outranks a working-tree copy, but it is not the user's own file. The source
+ * kind alone cannot tell them apart, hence the label check.
+ */
+function isManaged(s: SkillRow): boolean {
+  return s.source_kind === 'user' && s.source_label === 'self-improve'
 }
 
 async function rescan() {
@@ -428,6 +447,17 @@ function openPath(p: string) {
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
+}
+/* 自我提升托管的技能：用主题色淡底区分「系统在维护的」和用户自己的。 */
+.skills-item-managed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--font-size-xs);
+  color: var(--accent-color);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
 }
 /* Backend chips sit on their own line and wrap when the row is narrow. Each
    chip is icon + name with no prefix — the icon identifies the tool. */

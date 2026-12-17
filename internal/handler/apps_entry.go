@@ -160,8 +160,10 @@ func newAppCallFor(r *http.Request, w http.ResponseWriter, m *apphost.Manifest, 
 // 代发用用户自己选的项目。两者都走这里，入口不各读一种来源。
 func projectOf(r *http.Request) string { return middleware.GetProjectFromCookie(r) }
 
-// ServeAppSelf 处理 POST /api/apps/_self：带后台应用问"我是谁、在哪个项目"。
-func ServeAppSelf(w http.ResponseWriter, r *http.Request) {
+// serveAppCapability 是带后台应用能力入口的统一外壳：只收 POST、读请求体、
+// 由 newBackendCall 统一确认身份/能力声明/项目，然后把载荷交给能力执行器。
+// 各入口只在 capability 上有差别，差异化的前置处理直接留在各自函数里再调用它。
+func serveAppCapability(w http.ResponseWriter, r *http.Request, capability string) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -169,7 +171,7 @@ func ServeAppSelf(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityAppSelf)
+	c, ok := newBackendCall(w, r, req.AppID, capability)
 	if !ok {
 		return
 	}
@@ -177,19 +179,12 @@ func ServeAppSelf(w http.ResponseWriter, r *http.Request) {
 	_ = executeCapability(c)
 }
 
+// ServeAppSelf 处理 POST /api/apps/_self：带后台应用问"我是谁、在哪个项目"。
+func ServeAppSelf(w http.ResponseWriter, r *http.Request) {
+	serveAppCapability(w, r, apphost.CapabilityAppSelf)
+}
+
 // ServeAppFileList 处理 POST /api/apps/_list：带后台应用列项目里的一层目录。
 func ServeAppFileList(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	req, ok := readAppPayload(w, r)
-	if !ok {
-		return
-	}
-	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityFileList)
-	if !ok {
-		return
-	}
-	c.Payload = req.Payload
-	_ = executeCapability(c)
+	serveAppCapability(w, r, apphost.CapabilityFileList)
 }

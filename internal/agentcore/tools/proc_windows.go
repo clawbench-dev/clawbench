@@ -5,16 +5,21 @@ package tools
 import (
 	"os/exec"
 	"sync/atomic"
+
+	"clawbench/internal/platform"
 )
 
-// setProcessGroup is a no-op on Windows: there is no process group to signal,
-// and exec.CommandContext already terminates the process on context cancel.
-// Child processes it spawned may survive — a documented limitation, not a
-// silent one (see the bash tool's docs).
+// setProcessGroup 在 Windows 上不建进程组：没有进程组可发信号，且
+// exec.CommandContext 在取消时本来就会终止进程。它启动的子进程可能活下来
+// ——这是有记录的局限，不是静默的（见 bash 工具的文档）。
 //
-// The returned flag is still recorded so the caller's outcome classification is
-// the same on every platform: what exec kills here is the shell alone.
+// 顺带把控制台窗口藏掉——理由见 platform.HideWindow。
+//
+// 返回的标记照样记录下来，调用方的结果分类在平台上保持一致：这里杀掉的是
+// shell 本身。
 func setProcessGroup(cmd *exec.Cmd) *atomic.Bool {
+	platform.HideWindow(cmd)
+
 	var killed atomic.Bool
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

@@ -2,7 +2,7 @@ import { ref, computed } from 'vue'
 import { useAgents, registerIdentityUpdaters } from '@/composables/useAgents'
 import { resolveModelSelection } from '@/utils/modelSelection'
 import { appLog } from '@/utils/appLog'
-import { createSelectState } from '@/composables/useSelectState'
+import { createSelectState, type SelectOption } from '@/composables/useSelectState'
 import { useChatContext } from '@/composables/useChatContext'
 import { buildSendPayload } from '@/utils/fileAttachmentUtils'
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
@@ -402,7 +402,7 @@ function loadModePref(agentId: string): string | null {
 }
 
 /** Update mode state from REST API or user action (full state). */
-export function updateModeState(modeId: string, modes: Array<{ id: string; name: string; tier?: number }>) {
+export function updateModeState(modeId: string, modes: SelectOption[]) {
   modeState.update(modeId, modes)
 }
 
@@ -410,7 +410,7 @@ export function updateModeState(modeId: string, modes: Array<{ id: string; name:
  * Used by acpStates cache population (useAgents) — currentModeId
  * is managed by agent SSE events or user action, not by cache restore.
  * Resolves currentModeName if currentModeId was already set. */
-export function updateAvailableModes(modes: Array<{ id: string; name: string; tier?: number }>) {
+export function updateAvailableModes(modes: SelectOption[]) {
   modeState.updateAvailable(modes)
 }
 
@@ -431,7 +431,7 @@ export function clearCommandState() {
 
 /** Update thinking effort state from SSE thinking_effort_update event. */
 /** Update thinking effort state from REST API or user action (full state). */
-export function updateThinkingEffortState(currentId: string, levels: Array<{ id: string; name: string }>) {
+export function updateThinkingEffortState(currentId: string, levels: SelectOption[]) {
   thinkingEffortState.update(currentId, levels)
 }
 
@@ -456,7 +456,7 @@ export function updateThinkingEffortState(currentId: string, levels: Array<{ id:
  * backend now drops such a default instead of sending it — showing it here
  * would reintroduce exactly the mismatch this function exists to remove.
  */
-export function reconcileThinkingEffort(serverId: string, levels: Array<{ id: string; name: string }>, agentId: string, modelId: string, userPicked: boolean) {
+export function reconcileThinkingEffort(serverId: string, levels: SelectOption[], agentId: string, modelId: string, userPicked: boolean) {
   if (userPicked) {
     thinkingEffortState.syncAndFallback(serverId, levels, agentId, modelId)
     return
@@ -479,7 +479,7 @@ export function reconcileThinkingEffort(serverId: string, levels: Array<{ id: st
 /** Update available thinking effort levels without changing current selection.
  * Used by SSE thinking_effort_update handler — currentThinkingEffort
  * is managed by user action + DB, not by agent notifications. */
-export function updateAvailableThinkingEfforts(levels: Array<{ id: string; name: string }>) {
+export function updateAvailableThinkingEfforts(levels: SelectOption[]) {
   thinkingEffortState.updateAvailable(levels)
 }
 

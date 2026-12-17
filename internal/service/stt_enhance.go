@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"clawbench/internal/model"
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/stt"
 	"clawbench/internal/summarize"
 )
@@ -133,7 +134,7 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 		return clampToLimits(hotwords, contextText, limits)
 	}
 
-	name, doc := projectContextDocument(projectPath)
+	name, doc := projectdoc.Document(projectPath)
 	if doc == "" {
 		return clampToLimits(hotwords, contextText, limits)
 	}
@@ -237,7 +238,7 @@ func STTEnhancementPreview(projectPath string, limits stt.Limits, refresh bool) 
 
 // sttEnhanceSync computes the auto half synchronously, waiting for the model.
 func sttEnhanceSync(projectPath string, refresh bool) (sttEnhanceEntry, bool) {
-	name, doc := projectContextDocument(projectPath)
+	name, doc := projectdoc.Document(projectPath)
 	if doc == "" {
 		return sttEnhanceEntry{}, false
 	}
@@ -317,17 +318,6 @@ func clampSTTContext(text string) string {
 	return text
 }
 
-// projectContextDocument returns the first project context file that exists,
-// with its name (for the cache key) and its text.
-func projectContextDocument(projectPath string) (string, string) {
-	for _, name := range projectContextFiles {
-		if text := readContextFile(projectPath, name); text != "" {
-			return name, text
-		}
-	}
-	return "", ""
-}
-
 // ── Cache ───────────────────────────────────────────────────────────────────
 
 // sttEnhanceEntry is one project's derived data, valid for one version of its
@@ -364,7 +354,7 @@ var (
 // sttEnrichDoc turns a project document into the context blurb and the term
 // list. A package variable so tests can run without a model.
 var sttEnrichDoc = func(ctx context.Context, doc string) (sttEnriched, error) {
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskSTTEnhance))
 	if summarizer == nil {
 		return sttEnriched{}, errNoSummaryModel
 	}
@@ -492,7 +482,7 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 // background summary never ran and the settings preview claimed no model was
 // configured.
 func sttSummaryModelKey() string {
-	cfg := model.ConfigInstance.AISummary
+	cfg := model.ResolveHelperModelConfig(model.SummaryTaskSTTEnhance)
 	if _, _, _, ok := cfg.SummaryEndpoint(); !ok {
 		return ""
 	}

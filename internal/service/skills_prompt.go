@@ -1,6 +1,8 @@
 package service
 
 import (
+	"strings"
+
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
 )
@@ -37,12 +39,27 @@ func AppendSkillsSection(systemPrompt, agentID, projectPath string) string {
 	if agentID == "" {
 		return systemPrompt
 	}
-	section := skill.BuildSystemPromptSection(
-		skill.Global().InjectedForProject(agentID, projectPath),
-		agentHasSkillTool(agentID),
-	)
+	injected := skill.Global().InjectedForProject(agentID, projectPath)
+	section := skill.BuildSystemPromptSection(injected, agentHasSkillTool(agentID))
 	if section == "" {
 		return systemPrompt
+	}
+	// Standing rules: managed skills were reviewed and approved by the user, so
+	// the model is told to follow them without waiting to be asked. This is the
+	// one place a skill is elevated above "read me when relevant" — and it is
+	// opt-out (`self_improve.inject_pinned`), because a long managed list would
+	// otherwise crowd the prompt.
+	if cfg := model.ConfigInstance.SelfImprove; cfg.Enabled && cfg.InjectPinned {
+		var names []string
+		for _, s := range injected {
+			if s.Source.Managed {
+				names = append(names, s.Name)
+			}
+		}
+		if len(names) > 0 {
+			section += "\nStanding rules from the user (skills managed by self-improve): " +
+				strings.Join(names, ", ") + ". Follow them without being asked.\n"
+		}
 	}
 	if systemPrompt == "" {
 		return section

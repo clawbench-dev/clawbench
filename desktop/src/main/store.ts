@@ -4,6 +4,7 @@ import type { TransportPreference } from './transport'
 import type { WindowBounds } from './windowGeometry'
 import type { FloatingStats, Rect, ResolvedColors } from './floatingPolicy'
 import type { CloseAction } from './closePolicy'
+import { DEFAULT_SCREENSHOT_HOTKEY } from './screenshotPolicy'
 import { DEFAULT_THEME_ID } from '../shared/theme'
 
 export interface ServerListSchema {
@@ -119,6 +120,20 @@ export interface ServerListSchema {
    * `certificate.ts` on confirmation and cleared from Settings → Security.
    */
   trustedCertificates: Record<string, string>
+  /**
+   * Global screenshot hotkey, in the settings recorder's `+`-separated syntax
+   * (`F1`, `Ctrl+Shift+A`). The shell registers it at startup; the settings row
+   * writes through `setScreenshotHotkey`.
+   */
+  screenshotHotkey: string
+  /**
+   * Whether the global screenshot hotkey is armed. The feature itself stays
+   * available from Settings → 立即截图; this switch only releases the global
+   * key so it stops stealing F1 from other programs.
+   */
+  screenshotHotkeyEnabled: boolean
+  /** Last directory a screenshot was saved to, so the dialog reopens there. */
+  screenshotSaveDir: string
 }
 
 const defaults: ServerListSchema = {
@@ -140,6 +155,9 @@ const defaults: ServerListSchema = {
   floatingColors: null,
   closeAction: 'ask',
   trustedCertificates: {},
+  screenshotHotkey: DEFAULT_SCREENSHOT_HOTKEY,
+  screenshotHotkeyEnabled: true,
+  screenshotSaveDir: '',
 }
 
 let store: Store<ServerListSchema> | null = null

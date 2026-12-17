@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
 	"clawbench/internal/ws"
@@ -1075,7 +1077,7 @@ func TestEmitSessionEvent_CompletedWithPreview(t *testing.T) {
 	insertTestMessage(t, db, "session-emit-1", "assistant", string(contentJSON))
 
 	// Insert a session row so GetSessionProjectPath can look it up
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, ?, ?, ?, ?)",
 		"session-emit-1", store.ProjectIDForTest(t, "/home/user/test-project"), "codebuddy", "Test Session", "agent-1")
@@ -1271,7 +1273,7 @@ func TestEmitTaskEvent_WithSessionIDAndProjectPath(t *testing.T) {
 	defer cleanup()
 
 	// Insert a session row with an agent so the event carries agent_id
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, ?, ?, ?, ?)",
 		"session-task-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "test task", "task-agent-1")
@@ -1374,6 +1376,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 	title_renamed INTEGER NOT NULL DEFAULT 0,
 	title_source TEXT NOT NULL DEFAULT '',
 	archived INTEGER NOT NULL DEFAULT 0,
+	deleted_at DATETIME,
 	last_read_at DATETIME,
 	awaiting_user_at DATETIME,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1847,7 +1850,7 @@ func TestEmitSessionEvent_PermissionPendingWithToolName(t *testing.T) {
 	defer cleanup()
 
 	// Insert a session row so GetSessionProjectPath can look it up
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-pp-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Test Session")
@@ -2531,7 +2534,7 @@ func TestRespondPermission_SessionNotRunning(t *testing.T) {
 	defer cleanup()
 
 	// Create a session with an agent_id
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-1", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -2552,7 +2555,7 @@ func TestRespondPermission_PermPrefixStripped(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-prefix", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -2573,7 +2576,7 @@ func TestEmitSessionEvent_CancelledWithSessionTitle(t *testing.T) {
 	defer cleanup()
 
 	// Create a session with a title
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-cancelled-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Cancelled Session")
@@ -2602,6 +2605,32 @@ func TestEmitSessionEvent_CancelledWithSessionTitle(t *testing.T) {
 
 // --- EmitSessionEvent: DingTalk push path (lines 82-84) ---
 
+// recordingPushDB is a common.PushDB stand-in that records whether the push
+// pipeline actually enumerated subscribers. EmitSessionEvent reaches it only
+// when a backend reports IsStarted()==true and the push mode selects it — a
+// deterministic signal that the service wired the DingTalk/Feishu path.
+type recordingPushDB struct {
+	subscribers []common.SubscriberInfo
+	getCalls    atomic.Int32
+}
+
+func (r *recordingPushDB) MergeConfigSubscribers(_ []string) {}
+func (r *recordingPushDB) GetSubscribers() ([]common.SubscriberInfo, error) {
+	r.getCalls.Add(1)
+	return r.subscribers, nil
+}
+func (r *recordingPushDB) UpsertSubscriber(_, _, _, _ string) error { return nil }
+func (r *recordingPushDB) DeleteSubscriber(_ string) error          { return nil }
+func (r *recordingPushDB) GetLastSessionID(_ string) (string, error) {
+	return "", nil
+}
+func (r *recordingPushDB) SetLastSessionID(_, _ string) error { return nil }
+
+// staticClientChecker lets a test force the push "client online" gate.
+type staticClientChecker struct{ connected bool }
+
+func (c staticClientChecker) HasConnectedClients() bool { return c.connected }
+
 func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 	db := setupChatTestDB(t)
 	cleanup := store.SetDBForTest(db, db)
@@ -2621,7 +2650,7 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-dt-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "DT Test")
@@ -2641,7 +2670,19 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 	_ = mgr.Subscribe(nil, &writeMu, "test-client-dt", "")
 	mgr.DisconnectClient("test-client-dt")
 
-	// Set DingTalk manager as started to exercise lines 82-84
+	origMode := model.ConfigInstance.PushMode
+	model.ConfigInstance.PushMode = "dingtalk"
+	t.Cleanup(func() { model.ConfigInstance.PushMode = origMode })
+
+	// A subscriber list is required for FanOut to reach GetSubscribers; an empty
+	// list is enough (the push attempt is observable via getCalls, the failed
+	// HTTP send is not asserted on).
+	sink := &recordingPushDB{}
+	dingtalk.RegisterDBAdapter(sink)
+	t.Cleanup(func() { dingtalk.RegisterDBAdapter(nil) })
+	dingtalk.RegisterClientChecker(staticClientChecker{connected: false})
+
+	// Set DingTalk manager as started
 	origMgr := dingtalk.GetManager()
 	dtMgr := dingtalk.NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s", AgentID: 1})
 	dtMgr.SetStartedForTest(true)
@@ -2651,8 +2692,10 @@ func TestEmitSessionEvent_Completed_DingTalkStarted(t *testing.T) {
 		dingtalk.SetManager(origMgr)
 	}()
 
-	// Should not panic — DingTalk code path exercised (IsStarted()=true, PushSessionEvent returns false)
 	EmitSessionEvent("session-dt-1", "completed", true)
+
+	assert.GreaterOrEqual(t, sink.getCalls.Load(), int32(1),
+		"a started DingTalk manager in dingtalk push mode must enumerate subscribers for the completion push")
 }
 
 // --- EmitSessionPushNotification ---
@@ -2682,7 +2725,7 @@ func setupPushNotificationTest(t *testing.T, sessionID string) *sql.DB {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		sessionID, "/home/user/project", "codebuddy", "Push Test")
@@ -3087,7 +3130,7 @@ func TestRespondPermission_NilClient(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-nil-client", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3109,7 +3152,7 @@ func TestRespondPermission_EmptyAcpSID(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-acpsid", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3133,7 +3176,7 @@ func TestRespondPermission_NoPendingPermission(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-pending", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3157,7 +3200,7 @@ func TestRespondPermission_ShortToolCallID_NoPrefixStrip(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-short-id", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3181,7 +3224,7 @@ func TestRespondPermission_PermPrefixStrippedThenNoPending(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-strip", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3205,7 +3248,7 @@ func TestRespondPermission_Success(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-ok", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3231,7 +3274,7 @@ func TestRespondPermission_Cancelled(t *testing.T) {
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-cancel", store.NormalizeProjectPath("/test"))
 	require.NoError(t, err)
@@ -3273,7 +3316,7 @@ func TestEmitSessionEvent_Completed_FeishuStarted(t *testing.T) {
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 	`)
 	require.NoError(t, err)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)")
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, ?, ?)",
 		"session-feishu-1", store.ProjectIDForTest(t, "/home/user/project"), "codebuddy", "Feishu Test")
@@ -3313,8 +3356,18 @@ func TestEmitSessionEvent_Completed_FeishuStarted(t *testing.T) {
 	model.ConfigInstance.PushMode = "feishu"
 	defer func() { model.ConfigInstance.PushMode = origPushMode }()
 
-	// Should not panic — Feishu code path exercised
+	// The feishu push path is observable via the DB adapter being asked for
+	// subscribers: it is only reached when a started Feishu manager is active
+	// in feishu push mode.
+	sink := &recordingPushDB{}
+	feishu.RegisterDBAdapter(sink)
+	t.Cleanup(func() { feishu.RegisterDBAdapter(nil) })
+	feishu.RegisterClientChecker(staticClientChecker{connected: false})
+
 	EmitSessionEvent("session-feishu-1", "completed", true)
+
+	assert.GreaterOrEqual(t, sink.getCalls.Load(), int32(1),
+		"a started Feishu manager in feishu push mode must enumerate subscribers for the completion push")
 }
 
 // TestEmitTurnTerminal_BroadcastsDoneAndCompleted pins the three steps every

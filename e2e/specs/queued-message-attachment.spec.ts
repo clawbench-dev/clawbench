@@ -42,10 +42,6 @@ test.describe('Queued message with an image attachment', () => {
 
   test.beforeEach(async ({ page }) => {
     chat = new ChatPage(page)
-    await page.route('**/api/upgrade/**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: '{"hasUpdate":false,"latestVersion":""}' }),
-    )
-    await page.evaluate(() => localStorage.setItem('clawbench_welcome_dismissed', 'true'))
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await expect(page.locator('.chat-textarea')).toBeVisible({ timeout: 10000 })

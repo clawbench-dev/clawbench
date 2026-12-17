@@ -167,9 +167,11 @@ describe('QuickCommandDrawer', () => {
     it('puts the single auto margin on the wrapper, not on each button', () => {
       // `[^}]*` keeps each match inside its own rule block — a `[\s\S]*?`
       // would span past the closing brace and match a later rule.
-      expect(vue).toMatch(/\.bs-header-actions\s*\{[^}]*margin-left:\s*auto;/)
+      // The header/button CSS lives in the shared ItemListShell now.
+      const shell = readFileSync(resolve(__dirname, '../../common/ItemListShell.vue'), 'utf8')
+      expect(shell).toMatch(/\.bs-header-actions\s*\{[^}]*margin-left:\s*auto;/)
       // A second auto margin on `.create-btn` would re-split the space.
-      expect(vue).not.toMatch(/\.create-btn\s*\{[^}]*margin-left:\s*auto;/)
+      expect(shell).not.toMatch(/\.create-btn\s*\{[^}]*margin-left:\s*auto;/)
     })
   })
 
@@ -206,7 +208,7 @@ describe('QuickCommandDrawer', () => {
       ;(wrapper.vm as any).activeTab = 'recent'
       await flushPromises()
 
-      expect(wrapper.find('.qc-empty').exists()).toBe(true)
+      expect(wrapper.find('.item-list-shell__empty').exists()).toBe(true)
       expect(wrapper.findAll('.qc-history-row')).toHaveLength(0)
     })
 
@@ -216,7 +218,7 @@ describe('QuickCommandDrawer', () => {
       ;(wrapper.vm as any).activeTab = 'recent'
       await flushPromises()
 
-      expect(wrapper.find('.qc-empty').exists()).toBe(true)
+      expect(wrapper.find('.item-list-shell__empty').exists()).toBe(true)
       // Recording is off, so the panel must not read the shell history files.
       expect(mockApiPost).not.toHaveBeenCalled()
       expect(mockApiGet).not.toHaveBeenCalled()

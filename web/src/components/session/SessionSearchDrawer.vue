@@ -305,6 +305,7 @@ import PopupMenu from '@/components/common/PopupMenu.vue'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { useSessionSearch, fetchSessionFirstMessage, type SessionSearchResult, type ChunkHit, type SessionArchiveFilter, type SessionSortOrder, type SessionTimeRange, type SessionTypeFilter } from '@/composables/useSessionSearch'
 import { useListNav } from '@/composables/useListNav'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useListKeys } from '@/composables/useListKeys'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer.ts'
 import { highlightTermsInElement, termsFromRunePositions } from '@/utils/searchHighlight'
@@ -332,32 +333,15 @@ const selectedSession = ref<SessionSearchResult | null>(null)
 const inputRef = ref<InstanceType<typeof SearchInput> | null>(null)
 const resultsRef = ref<HTMLElement | null>(null)
 const sentinelRef = ref<HTMLElement | null>(null)
-let sentinelObserver: IntersectionObserver | null = null
-
-// Infinite scroll for browse mode: when the sentinel at the list bottom becomes
-// visible, append the next page. Re-observed whenever the list grows so the
-// observer stays bound to the current sentinel node.
-function disconnectSentinel() {
-  if (sentinelObserver) {
-    sentinelObserver.disconnect()
-    sentinelObserver = null
-  }
-}
-
-function observeSentinel() {
-  disconnectSentinel()
-  const el = sentinelRef.value
-  const root = resultsRef.value
-  if (!el || !root) return
-  sentinelObserver = new IntersectionObserver((entries) => {
-    if (entries[0]?.isIntersecting && searchState.hasMore && !searchState.loadingMore && !searchState.loading) {
-      void loadMore()
-    }
-  }, { root, rootMargin: '120px' })
-  sentinelObserver.observe(el)
-}
-
-onUnmounted(disconnectSentinel)
+// sentinel at the list bottom becomes visible, append the next page. Re-observed
+// whenever the list grows so the observer stays bound to the current sentinel node.
+const { arm: observeSentinel, disarm: disconnectSentinel } = useInfiniteScroll({
+  target: () => sentinelRef.value,
+  root: () => resultsRef.value,
+  rootMargin: '120px',
+  canLoad: () => searchState.hasMore && !searchState.loadingMore && !searchState.loading,
+  onLoad: () => { void loadMore() },
+})
 
 watch(
   () => [searchState.searchMode, searchState.results.length, searchState.hasMore, searchState.loadingMore] as const,
@@ -594,18 +578,11 @@ const listNav = useListNav({
   onConfirm: (idx) => {
     selectSession(searchState.results[idx])
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.session-search-item',
 })
 // Document-level keys so navigation also works when focus leaves the search box
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
-function scrollActiveIntoView(index: number) {
-  const items = document.querySelectorAll('.session-search-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
-}
 
 watch(() => searchState.results, () => listNav.reset())
 

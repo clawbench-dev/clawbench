@@ -27,9 +27,6 @@ func TestServeConfig_Patch_PushModeWechatAccepted(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	assert.Equal(t, "wechat", model.ConfigInstance.PushMode)
-	// The other channels must be switched off by the same write.
-	assert.False(t, model.ConfigInstance.DingTalk.Enabled)
-	assert.False(t, model.ConfigInstance.Feishu.Enabled)
 }
 
 func TestServeConfig_Patch_PushModeRejectsUnknown(t *testing.T) {

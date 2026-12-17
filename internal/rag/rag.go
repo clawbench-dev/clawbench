@@ -28,7 +28,6 @@ var (
 	GlobalEmbedder *EmbeddingClient
 
 	globalIndexer       *Indexer
-	globalCleanup       *CleanupWorker
 	globalClusterWorker *ClusterWorker
 	GlobalClusterWorker *ClusterWorker // exposed for handler access
 
@@ -142,17 +141,6 @@ func StartIndexer(cfg model.RAGConfig) {
 	mu.Unlock()
 }
 
-// StartCleanupWorker starts the background cleanup worker.
-func StartCleanupWorker(cfg model.RAGConfig) {
-	if GlobalStore == nil {
-		return
-	}
-	mu.Lock()
-	globalCleanup = NewCleanupWorker(GlobalStore, cfg)
-	globalCleanup.Start()
-	mu.Unlock()
-}
-
 // StartClusterWorker initializes the on-demand cluster worker (no cron).
 // The worker only computes when explicitly triggered via ComputeOnce().
 func StartClusterWorker(hub *ws.StreamHub) {
@@ -211,10 +199,6 @@ func Shutdown() {
 		globalIndexer.Stop()
 		globalIndexer = nil
 	}
-	if globalCleanup != nil {
-		globalCleanup.Stop()
-		globalCleanup = nil
-	}
 	if GlobalStore != nil {
 		_ = GlobalStore.Close()
 		GlobalStore = nil
@@ -241,20 +225,16 @@ func ResetIndexerDimensionSync() {
 
 // Reconfigure applies new RAG config at runtime (hot-reload).
 // It recreates the embedding client (pointer swap, no field mutation)
-// and restarts the indexer and cleanup worker with the new config.
+// and restarts the indexer with the new config.
 // When cfg.VectorEnabled is false, vector embedding is disabled but FTS indexing continues.
 func Reconfigure(cfg model.RAGConfig) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	// Stop indexer and cleanup worker regardless (will restart below)
+	// Stop the indexer regardless (will restart below)
 	if globalIndexer != nil {
 		globalIndexer.Stop()
 		globalIndexer = nil
-	}
-	if globalCleanup != nil {
-		globalCleanup.Stop()
-		globalCleanup = nil
 	}
 
 	if !cfg.VectorEnabled {
@@ -266,8 +246,6 @@ func Reconfigure(cfg model.RAGConfig) {
 		if GlobalStore != nil {
 			globalIndexer = NewIndexer(GlobalStore, nil, cfg)
 			globalIndexer.Start()
-			globalCleanup = NewCleanupWorker(GlobalStore, cfg)
-			globalCleanup.Start()
 		}
 		slog.Info("hot-reload: RAG vector embedding disabled, FTS-only mode")
 		return
@@ -288,8 +266,6 @@ func Reconfigure(cfg model.RAGConfig) {
 	if GlobalStore != nil {
 		globalIndexer = NewIndexer(GlobalStore, GlobalEmbedder, cfg)
 		globalIndexer.Start()
-		globalCleanup = NewCleanupWorker(GlobalStore, cfg)
-		globalCleanup.Start()
 	}
 
 	slog.Info("hot-reload: RAG reconfigured", slog.String("base_url", cfg.BaseURL), slog.String("model", cfg.Model), slog.Bool("has_api_key", cfg.APIKey != ""))

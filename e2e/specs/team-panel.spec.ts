@@ -50,37 +50,27 @@ test.describe('Agent Team Panel', () => {
     await expect(page.locator('.team-panel')).not.toBeVisible()
   })
 
-  test('panel appears collapsed after injecting a team', async ({ page }) => {
+  test('panel appears collapsed and click expands to one row per member', async ({ page }) => {
     await injectTeam(page, sampleTeam)
     await expect(page.locator('.team-panel')).toBeVisible({ timeout: 5000 })
     await expect(page.locator('.team-chip')).toBeVisible()
     await expect(page.locator('.team-expanded')).not.toBeVisible()
-  })
 
-  test('collapsed chip shows active/total count', async ({ page }) => {
-    await injectTeam(page, sampleTeam)
-    await expect(page.locator('.team-chip__count')).toBeVisible({ timeout: 5000 })
-    await expect(page.locator('.team-chip__count')).toHaveText('1/2')
-  })
-
-  test('collapsed chip leads with the team glyph', async ({ page }) => {
-    await injectTeam(page, sampleTeam)
-    await expect(page.locator('.team-chip__icon')).toBeVisible({ timeout: 5000 })
-    await expect(page.locator('.team-chip__icon')).toHaveClass(/team-chip__icon--running/)
-    await expect(page.locator('.team-chip__dot')).toHaveCount(0)
-  })
-
-  test('clicking the chip expands to one row per member', async ({ page }) => {
-    await injectTeam(page, sampleTeam)
-    await expect(page.locator('.team-chip')).toBeVisible({ timeout: 5000 })
     await page.locator('.team-chip').click()
-
     await expect(page.locator('.team-expanded')).toBeVisible()
     const rows = page.locator('.team-member')
     await expect(rows).toHaveCount(2)
     await expect(rows.nth(0).locator('.team-member__name')).toHaveText('probe-alpha')
     await expect(rows.nth(0).locator('.team-member__status-icon')).toHaveAttribute('data-status', 'running')
     await expect(rows.nth(1).locator('.team-member__status-icon')).toHaveAttribute('data-status', 'completed')
+  })
+
+  test('chip leads with the team glyph and active/total count', async ({ page }) => {
+    await injectTeam(page, sampleTeam)
+    await expect(page.locator('.team-chip__count')).toHaveText('1/2', { timeout: 5000 })
+    await expect(page.locator('.team-chip__icon')).toBeVisible()
+    await expect(page.locator('.team-chip__icon')).toHaveClass(/team-chip__icon--running/)
+    await expect(page.locator('.team-chip__dot')).toHaveCount(0)
   })
 
   test('running member pulses, terminated member is dimmed', async ({ page }) => {

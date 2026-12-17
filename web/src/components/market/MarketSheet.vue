@@ -961,7 +961,10 @@ const sourcesType: Record<MarketKind, { value: string; labelKey: string }[]> = {
   mcp: [{ value: 'mcp-registry', labelKey: 'settings.items.marketTypeMcpRegistry' }],
   // skills-sh is the built-in source only; AddSource rejects it by hand, so
   // offering it here would be a guaranteed error.
-  skills: [{ value: 'claude-marketplace', labelKey: 'settings.items.marketTypeClaudeMarketplace' }],
+  skills: [
+    { value: 'claude-marketplace', labelKey: 'settings.items.marketTypeClaudeMarketplace' },
+    { value: 'clawbench-skill-index', labelKey: 'settings.items.marketTypeSkillIndex' },
+  ],
   apps: [{ value: 'clawbench-app-index', labelKey: 'settings.items.marketTypeAppIndex' }],
 }
 const sourceTypes = computed(() => sourcesType[props.kind].map((tp) => ({ value: tp.value, label: t(tp.labelKey) })))
@@ -977,20 +980,24 @@ const editName = ref('')
 const editUrl = ref('')
 const editToken = ref('')
 
-const urlPlaceholder = computed(() =>
-  props.kind === 'skills'
-    ? 'https://git.example.com/team/skills.git'
-    : props.kind === 'apps'
-      ? 'https://apps.example.com/index.json'
-      : 'https://mcp.example.com',
-)
+const urlPlaceholder = computed(() => {
+  if (props.kind === 'apps') return 'https://apps.example.com/index.json'
+  if (props.kind === 'skills') {
+    return newType.value === 'clawbench-skill-index'
+      ? 'https://skills.example.com/index.json'
+      : 'https://git.example.com/team/skills.git'
+  }
+  return 'https://mcp.example.com'
+})
 
 const protocolHint = computed(() =>
   newType.value === 'mcp-registry'
     ? t('settings.items.marketHintMcpRegistry')
     : newType.value === 'claude-marketplace'
       ? t('settings.items.marketHintClaudeMarketplace')
-      : t('settings.items.marketHintAppIndex'),
+      : newType.value === 'clawbench-skill-index'
+        ? t('settings.items.marketHintSkillIndex')
+        : t('settings.items.marketHintAppIndex'),
 )
 
 const canAddSource = computed(() =>

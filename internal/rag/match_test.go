@@ -1,74 +1,49 @@
 package rag
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf8"
+)
 
-func TestTextMatchPositions_EnglishSingleTerm(t *testing.T) {
-	positions := textMatchPositions("quick", "The quick brown fox")
-	if len(positions) == 0 {
-		t.Fatal("expected match positions")
-	}
-	if positions[0].Start != 4 || positions[0].End != 9 {
-		t.Errorf("expected [4:9], got [%d:%d]", positions[0].Start, positions[0].End)
-	}
-}
-
-func TestTextMatchPositions_EnglishCaseInsensitive(t *testing.T) {
-	positions := textMatchPositions("Quick", "the quick brown fox")
-	if len(positions) == 0 {
-		t.Fatal("expected match positions for case-insensitive match")
-	}
-	if positions[0].Start != 4 || positions[0].End != 9 {
-		t.Errorf("expected [4:9], got [%d:%d]", positions[0].Start, positions[0].End)
-	}
-}
-
-func TestTextMatchPositions_EnglishMultipleTerms(t *testing.T) {
-	positions := textMatchPositions("quick brown", "The quick brown fox jumps quickly")
-	if len(positions) < 2 {
-		t.Fatalf("expected at least 2 match ranges, got %d", len(positions))
-	}
-	// "quick" at [4:9], "brown" at [10:15], "quickly" contains "quick" at [26:32]
-}
-
-func TestTextMatchPositions_ChineseText(t *testing.T) {
-	positions := textMatchPositions("数据库查询", "使用数据库查询进行全文检索")
-	if len(positions) == 0 {
-		t.Fatal("expected match positions for Chinese text")
-	}
-	runes := []rune("使用数据库查询进行全文检索")
-	for _, mp := range positions {
-		if mp.Start < 0 || mp.End > len(runes) {
-			t.Errorf("invalid position: %+v (text has %d runes)", mp, len(runes))
+func TestTextMatchPositions_Cases(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		query    string
+		text     string
+		minRuns  int
+		wantRuns []MatchRange // checked exactly when non-nil
+	}{
+		{name: "english single term", query: "quick", text: "The quick brown fox", wantRuns: []MatchRange{{4, 9}}},
+		{name: "english case insensitive", query: "Quick", text: "the quick brown fox", wantRuns: []MatchRange{{4, 9}}},
+		{name: "english multiple terms", query: "quick brown", text: "The quick brown fox jumps quickly", minRuns: 2},
+		{name: "chinese text", query: "数据库查询", text: "使用数据库查询进行全文检索", minRuns: 1},
+		{name: "mixed cjk latin", query: "API错误", text: "处理API错误日志中的问题", minRuns: 1},
+		{name: "no match", query: "xyz", text: "Hello world", wantRuns: []MatchRange{}},
+		{name: "empty query", query: "", text: "text", wantRuns: []MatchRange{}},
+		{name: "empty text", query: "query", text: "", wantRuns: []MatchRange{}},
+		{name: "both empty", query: "", text: "", wantRuns: []MatchRange{}},
+	} {
+		positions := textMatchPositions(tc.query, tc.text)
+		if tc.wantRuns != nil {
+			if len(positions) != len(tc.wantRuns) {
+				t.Fatalf("%s: got %v, want %v", tc.name, positions, tc.wantRuns)
+			}
+			for i := range tc.wantRuns {
+				if positions[i] != tc.wantRuns[i] {
+					t.Errorf("%s: position %d got %+v, want %+v", tc.name, i, positions[i], tc.wantRuns[i])
+				}
+			}
+			continue
 		}
-		if mp.Start >= mp.End {
-			t.Errorf("start >= end: %+v", mp)
+		if len(positions) < tc.minRuns {
+			t.Fatalf("%s: expected at least %d ranges, got %d", tc.name, tc.minRuns, len(positions))
 		}
-	}
-}
-
-func TestTextMatchPositions_MixedCJKLatin(t *testing.T) {
-	positions := textMatchPositions("API错误", "处理API错误日志中的问题")
-	if len(positions) == 0 {
-		t.Fatal("expected match positions for mixed text")
-	}
-}
-
-func TestTextMatchPositions_NoMatch(t *testing.T) {
-	positions := textMatchPositions("xyz", "Hello world")
-	if len(positions) != 0 {
-		t.Errorf("expected no matches, got %d", len(positions))
-	}
-}
-
-func TestTextMatchPositions_EmptyInputs(t *testing.T) {
-	if textMatchPositions("", "text") != nil {
-		t.Error("expected nil for empty query")
-	}
-	if textMatchPositions("query", "") != nil {
-		t.Error("expected nil for empty text")
-	}
-	if textMatchPositions("", "") != nil {
-		t.Error("expected nil for both empty")
+		n := utf8.RuneCountInString(tc.text)
+		for _, mp := range positions {
+			if mp.Start < 0 || mp.End > n || mp.Start >= mp.End {
+				t.Errorf("%s: invalid range %+v (text has %d runes)", tc.name, mp, n)
+			}
+		}
 	}
 }
 

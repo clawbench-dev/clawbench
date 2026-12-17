@@ -4,17 +4,13 @@ import (
 	"encoding/json"
 	"testing"
 
+	"clawbench/internal/model"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // ── SelectOptionDef ──────────────────────────────────────────────────────────
-
-func TestSelectOptionDef_Fields(t *testing.T) {
-	opt := SelectOptionDef{ID: "code", Name: "Code"}
-	assert.Equal(t, "code", opt.ID)
-	assert.Equal(t, "Code", opt.Name)
-}
 
 func TestSelectOptionDef_JSONRoundTrip(t *testing.T) {
 	opt := SelectOptionDef{ID: "ask", Name: "Ask"}
@@ -43,24 +39,6 @@ func TestSelectOptionDef_EmptyName(t *testing.T) {
 }
 
 // ── SelectState ──────────────────────────────────────────────────────────────
-
-func TestSelectState_Fields(t *testing.T) {
-	s := SelectState{
-		CurrentID: "code",
-		Available: []SelectOptionDef{{ID: "ask"}, {ID: "code"}},
-		Category:  "mode",
-	}
-	assert.Equal(t, "code", s.CurrentID)
-	assert.Len(t, s.Available, 2)
-	assert.Equal(t, "mode", s.Category)
-}
-
-func TestSelectState_Empty(t *testing.T) {
-	s := SelectState{}
-	assert.Empty(t, s.CurrentID)
-	assert.Nil(t, s.Available)
-	assert.Empty(t, s.Category)
-}
 
 func TestSelectState_IsEmpty(t *testing.T) {
 	t.Run("AllEmpty", func(t *testing.T) {
@@ -164,29 +142,30 @@ func TestConfigOptionValue_JSONFieldNames(t *testing.T) {
 func TestSelectOptionDef_ModeDefEquivalent(t *testing.T) {
 	// SelectOptionDef shares ModeDef's id/name shape, which is what lets a mode
 	// be carried through the generic select path. ModeDef additionally carries a
-	// permission tier, so the two structs are no longer convertible as a whole —
+	// shared level, so the two structs are no longer convertible as a whole —
 	// the conversion is explicit everywhere (see NewSelectStateFromMode).
-	md := ModeDef{ID: "code", Name: "Code", Tier: 1}
+	md := ModeDef{ID: "code", Name: "Code", Level: model.ModeLevelAutoEdit}
 	sod := SelectOptionDef{ID: md.ID, Name: md.Name}
 	assert.Equal(t, md.ID, sod.ID)
 	assert.Equal(t, md.Name, sod.Name)
 
 	// The shared fields must serialize identically, so a mode read through the
-	// generic path and one read directly look the same on the wire. The tier is
-	// deliberately absent from the generic option: it is a property of a MODE,
-	// not of every selectable option (thinking levels have no tier).
+	// generic path and one read directly look the same on the wire. The level is
+	// deliberately absent from the generic option: it is a property of a PICKER
+	// CATEGORY, not of every selectable option, and it is re-applied where a
+	// list is read (WithModeLevels / WithEffortLevels).
 	mdJSON, _ := json.Marshal(ModeDef{ID: "code", Name: "Code"})
 	sodJSON, _ := json.Marshal(sod)
 	assert.Equal(t, string(mdJSON), string(sodJSON))
 }
 
 func TestSelectOptionDef_ThinkingEffortDefEquivalent(t *testing.T) {
-	ted := ThinkingEffortDef{ID: "high", Name: "High"}
-	sod := SelectOptionDef(ted)
+	ted := ThinkingEffortDef{ID: "high", Name: "High", Level: model.EffortLevelHigh}
+	sod := SelectOptionDef{ID: ted.ID, Name: ted.Name}
 	assert.Equal(t, ted.ID, sod.ID)
 	assert.Equal(t, ted.Name, sod.Name)
 
-	tedJSON, _ := json.Marshal(ted)
+	tedJSON, _ := json.Marshal(ThinkingEffortDef{ID: ted.ID, Name: ted.Name})
 	sodJSON, _ := json.Marshal(sod)
 	assert.Equal(t, string(tedJSON), string(sodJSON))
 }

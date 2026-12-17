@@ -24,6 +24,18 @@ vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({ agents: mockAgents, loadAgents: mockLoadAgents }),
 }))
 
+// serverConfig says the general helper model is already set, so the
+// 「还没配通用辅助模型」 reminder does not fire here — these tests are about the
+// provider list and its own confirm flows. That reminder has its own test
+// (helperModelReminderFlow); a second dialog here would make every
+// `mockConfirm).toHaveBeenCalledTimes(1)` assertion count one too many.
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({
+    serverConfig: { value: { helper_model: { provider_id: 7, model: 'gpt-4o-mini' } } },
+    loadConfig: vi.fn(),
+  }),
+}))
+
 const mockConfirm = vi.fn().mockResolvedValue(true)
 vi.mock('@/composables/useDialog', () => ({
   useDialog: () => ({ confirm: mockConfirm, alert: vi.fn(), prompt: vi.fn(), state: { value: {} } }),

@@ -36,6 +36,73 @@ import {
 // the toast assertions below would miss the call.
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
 
+describe('FileManagerContent — archive entries', () => {
+  it('shows the extract action only for archive rows and extracts via the API', async () => {
+    const wrapper = mountContent({
+      entries: [
+        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
+      ],
+    })
+    mocks.mockApiPost.mockResolvedValue({ ok: true, dest: 'bundle', name: 'bundle', files: 2, bytes: 10 })
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'bundle.zip', path: 'bundle.zip', archive: true }
+    await nextTick()
+    const extract = wrapper.find('[data-menu-item="extract"]')
+    expect(extract.exists()).toBe(true)
+    await extract.trigger('click')
+    await nextTick()
+    expect(mocks.mockApiPost).toHaveBeenCalledWith(
+      '/api/file/archive/extract',
+      { path: 'bundle.zip' },
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    )
+    expect(mocks.mockToastShow).toHaveBeenCalledWith(
+      'file.archivePreview.extractDone',
+      expect.objectContaining({ type: 'success' }),
+    )
+  })
+
+  it('hides the extract action for normal directories', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'src', path: 'src' }
+    await nextTick()
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(false)
+  })
+
+  it('hides create/upload actions while browsing inside an archive', async () => {
+    const wrapper = mountContent({ currentDir: 'bundle.zip', entries: [] })
+    expect(wrapper.find('[title="新建文件"]').exists()).toBe(false)
+    expect(wrapper.find('[title="新建文件夹"]').exists()).toBe(false)
+  })
+
+  it('does not offer mutating actions for entries inside an archive', async () => {
+    const wrapper = mountContent({
+      currentDir: 'bundle.zip',
+      entries: [{ name: 'readme.md', type: 'file', virtual: true, modified: '2025-01-01T00:00:00Z', size: 10 }],
+    })
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'readme.md', path: 'bundle.zip/readme.md', virtual: true }
+    await nextTick()
+    const labels = wrapper.findAll('.context-menu-item').map(i => i.text())
+    expect(labels.some(t => t.includes('重命名') || t.includes('删除'))).toBe(false)
+  })
+
+  it('opens a double-clicked archive row like a directory', async () => {
+    mocks.mockIsTouchPrimary.value = false
+    const wrapper = mountContent({
+      entries: [{ name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 }],
+    })
+    const row = wrapper.find('.file-item')
+    expect(row.attributes('data-action')).toBe('dir')
+    await row.trigger('dblclick')
+    await nextTick()
+    expect(wrapper.emitted('navigateDir')).toBeTruthy()
+    expect(wrapper.emitted('navigateDir')![0][0]).toBe('bundle.zip')
+  })
+})
+
 describe('FileManagerContent — context menu', () => {
   it('opens context menu on right-click', async () => {
     const wrapper = mountContent()
@@ -3079,5 +3146,111 @@ describe('FileManagerContent — add to knowledge base', () => {
       expect.objectContaining({ type: 'success' }),
     )
     wrapper.unmount()
+  })
+})
+
+describe('multi-select excludes archive entries', () => {
+  // A file inside an archive has no disk path of its own: deleting, cutting,
+  // copying or packing it can only fail. The single-item context menu hides
+  // those actions for a virtual row, but "select all" puts virtual rows into
+  // the selection, so the batch actions must filter them out too.
+  // Inside an archive directory, so every row's path is `bundle.zip/<name>`.
+  const archiveDir = 'bundle.zip'
+  const virtualEntries = [
+    { name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0, virtual: true },
+    { name: 'test.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 100, virtual: true },
+    { name: 'readme.md', type: 'file', modified: '2025-01-02T00:00:00Z', size: 500, virtual: true },
+  ]
+  const realEntries = [
+    { name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0 },
+    { name: 'test.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 100 },
+  ]
+
+  it('doBatchDelete emits only the real paths', async () => {
+    mocks.mockDialogConfirm.mockResolvedValue(true)
+    const wrapper = mountContent({ entries: realEntries })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchDelete()
+    await nextTick()
+
+    expect(wrapper.emitted('batchDelete')).toBeTruthy()
+    expect(wrapper.emitted('batchDelete')![0][0]).toEqual(['test.ts'])
+  })
+
+  it('doBatchDelete does nothing when only archive entries are selected', async () => {
+    mocks.mockDialogConfirm.mockResolvedValue(true)
+    const wrapper = mountContent({ entries: virtualEntries, currentDir: archiveDir })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchDelete()
+    await nextTick()
+
+    expect(wrapper.emitted('batchDelete')).toBeFalsy()
+  })
+
+  it('doBatchCopy copies only the real paths', async () => {
+    const wrapper = mountContent({ entries: realEntries })
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('bundle.zip/readme.md')
+    await nextTick()
+
+    await wrapper.vm.doBatchCopy()
+    await nextTick()
+
+    expect(wrapper.vm.clipboard.entries).toHaveLength(1)
+    expect(wrapper.vm.clipboard.entries[0].path).toBe('test.ts')
+  })
+})
+
+describe('FileManagerContent — archive row right-click', () => {
+  // The extract entry is gated on `ctxMenu.entry.archive`, which the menu
+  // reads from the display row. `browseToDisplay` used to drop that flag (the
+  // backend sends it, the projection did not carry it), so the menu item was
+  // never rendered for a real right-click even though the handler existed.
+  it('offers 解压 when right-clicking an archive row', async () => {
+    const wrapper = mountContent({
+      entries: [
+        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
+      ],
+    })
+    const archiveRow = wrapper.find('.file-item.dir-item .file-name')
+    await archiveRow.trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.vm.ctxMenu.visible).toBe(true)
+    expect(wrapper.vm.ctxMenu.entry.archive).toBe(true)
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(true)
+  })
+
+  it('does not offer 解压 for a plain directory row', async () => {
+    const wrapper = mountContent({
+      entries: [{ name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z', size: 0 }],
+    })
+    await wrapper.find('.file-item.dir-item .file-name').trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.find('[data-menu-item="extract"]').exists()).toBe(false)
+  })
+
+  it('keeps the virtual flag so archive entries hide mutating actions', async () => {
+    const wrapper = mountContent({
+      currentDir: 'bundle.zip',
+      entries: [{ name: 'readme.md', type: 'file', virtual: true, modified: '2025-01-01T00:00:00Z', size: 10 }],
+    })
+    await wrapper.find('.file-item:not(.dir-item) .file-name').trigger('contextmenu')
+    await nextTick()
+
+    expect(wrapper.vm.ctxMenu.entry.virtual).toBe(true)
+    const labels = wrapper.findAll('.context-menu-item').map(i => i.text()).join('|')
+    expect(labels).not.toContain('重命名')
+    expect(labels).not.toContain('删除')
   })
 })

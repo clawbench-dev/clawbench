@@ -91,7 +91,7 @@
               data-action="usage-meter-settings"
               @click="openSettings"
             >
-              <Settings2 :size="14" aria-hidden="true" />
+              <Settings :size="14" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -188,7 +188,7 @@
 
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
-import { Gauge, Settings2 } from 'lucide-vue-next'
+import { Gauge, Settings } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import { formatUsageMeterValue, usageMeterMetricLabelKey, usageMeterTitleKey } from '@/utils/usageFormat'
@@ -651,10 +651,6 @@ function openSettings() {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   margin-bottom: var(--space-6);
-}
-
-.um-sep {
-  margin: 0 var(--space-2);
 }
 
 /* ── Comparison bars ─────────────────────────────────────────────────────── */

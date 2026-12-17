@@ -119,6 +119,14 @@ type Plugin struct {
 	// 空则按 DisabledKey 的约定从 ID 推导。
 	DisabledMsgKey string
 
+	// KeepVisibleWhenDisabled 声明"关闭时不隐藏前端入口"。
+	//
+	// 这是"关闭即隐藏"规则的唯一例外，只给这样一种功能：它关着时自己的面板
+	// 就是唯一解释该怎么办的地方（自我提升：关着时面板显示「未开启 + 去设置」
+	// 并照常展示历史与记忆）。声明它的插件必须同样声明 GateExempt，让那个
+	// 面板要读的接口在关闭时仍然可用——否则入口留着却一片 409。
+	KeepVisibleWhenDisabled bool
+
 	// DisabledStatus 是拒绝时的 HTTP 状态码。0 表示 409 Conflict
 	// （"你有权限，功能关着"，客户端统一处理）。终端用它报 503，
 	// 因为那是"运行时没起来"而不是"被关掉了"。
@@ -192,6 +200,8 @@ type Mount struct {
 // DisabledKey 返回拒绝请求时使用的 i18n 键。
 //
 // 约定：<ID 首字母大写>Disabled，例如 "forge" → "ForgeDisabled"。
+// 由两截词拼成的 ID 用连字符或下划线写（"self-improve" → "SelfImproveDisabled"），
+// 否则用户看到的会是 "SelfimproveDisabled" 这种生造词。
 func (p *Plugin) DisabledKey() string {
 	if p.DisabledMsgKey != "" {
 		return p.DisabledMsgKey
@@ -199,7 +209,11 @@ func (p *Plugin) DisabledKey() string {
 	if p.ID == "" {
 		return ""
 	}
-	return strings.ToUpper(p.ID[:1]) + p.ID[1:] + "Disabled"
+	parts := strings.FieldsFunc(p.ID, func(r rune) bool { return r == '-' || r == '_' })
+	for i, part := range parts {
+		parts[i] = strings.ToUpper(part[:1]) + part[1:]
+	}
+	return strings.Join(parts, "") + "Disabled"
 }
 
 // DisabledHTTPStatus 返回拒绝请求时使用的状态码，0 归一为 409。

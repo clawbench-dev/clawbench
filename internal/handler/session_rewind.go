@@ -23,9 +23,9 @@ import (
 //     next user send creates a brand-new ACP session whose first prompt gets the
 //     retained history injected as fork-context (the existing fork flow — see
 //     buildChatRequest's `resume && resolvedExtID == ""` branch).
-//   - The plain text of the first removed user message is returned as
-//     restoredText so the frontend can pre-fill the input box for re-editing.
-//     Nothing is auto-sent.
+//   - The plain text of the first removed user message is still reported as
+//     restoredText (the field stays in the contract), but the frontend no longer
+//     pre-fills the input box with it. Nothing is auto-sent.
 //
 // errNothingToRewind is returned by validateRewindRequest after it has already
 // written a "NothingToRewind" 400 response; it exists only to stop the caller

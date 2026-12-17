@@ -54,6 +54,20 @@
           <Quote :size="14" />
           <span>{{ t('quoteBar.quoteSelection') }}</span>
         </button>
+        <!-- Translate the selection. The toolbar only announces the action;
+             the request and the result live in TranslateSheet, the same bottom
+             sheet the Android native menu opens. Keeping the result out of the
+             toolbar avoids growing it (which used to move the anchor). -->
+        <button
+          class="quote-bar-action"
+          type="button"
+          :title="t('quoteBar.translateHint')"
+          :aria-label="t('quoteBar.translate')"
+          @click.stop="onTranslateClick"
+        >
+          <Languages :size="14" />
+          <span>{{ t('quoteBar.translate') }}</span>
+        </button>
         <!-- Inspect mode only: the pointer always lands on the innermost
              element, so quoting a card's shell needs a way up. -->
         <button
@@ -190,7 +204,7 @@
 </template>
 
 <script setup>
-import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X, ArrowUp } from 'lucide-vue-next'
+import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X, ArrowUp, Languages } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { canSendInput } from '@/utils/quoteQuestionUtils'
@@ -261,7 +275,7 @@ const props = defineProps({
   // element inspector. Non-empty also enables the "select parent" action.
   contextLabel: { type: String, default: '' },
 })
-const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin', 'select-parent'])
+const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin', 'select-parent', 'translate'])
 
 const expanded = ref(false)
 const inputText = ref('')
@@ -513,6 +527,18 @@ function onCopyAction() {
   emit('close')
 }
 
+// ── Translation of the selection ──────────────────────────────
+//
+// The toolbar only emits the selected text. The request, busy state, language
+// chips and copy button all live in TranslateSheet, shared by desktop and the
+// Android native menu. Nothing is rendered under the toolbar: that would make
+// it taller and move its anchored position.
+function onTranslateClick() {
+  const text = props.quoteData?.text || ''
+  if (!text) return
+  emit('translate', text)
+}
+
 function autoResizeTextarea() {
   const el = inputRef.value
   if (!el) return
@@ -593,9 +619,23 @@ let holdArmed = false
  * card used to skip the reset and leave the button dead for the rest of the
  * session.
  *
- * Deliberately a boolean, not "any click within N ms of the hold": the tail
- * click is dispatched by the browser immediately after the release, while a
- * genuine second tap can easily land inside any window wide enough to cover it.
+ * AND it must expire on its own. The reset in `finally` only runs in the task
+ * that delivered the commit — the latch is armed on RELEASE and consumed by the
+ * tail click the browser dispatches right after it. That tail click does NOT
+ * always arrive: `preventDefault` on the release cancels it (touch), a pointer
+ * that drifts off the button between press and release means the release lands
+ * elsewhere, and a press that ends in a native menu or a lost window produces
+ * none either. In all of those the latch stayed armed and the NEXT tap on 引用
+ * was swallowed silently — the reported dead button, which only a page reload
+ * cured (the flag is module state inside the component instance, so it
+ * outlived every bar).
+ *
+ * So the latch is also bounded by `holdSuppressedUntil`: past that window a
+ * click is treated as an ordinary tap regardless. The window has to be long
+ * enough for the tail click (which lands within a few ms of the release) and
+ * short enough that the user's next deliberate tap is never inside it — the
+ * 1000ms tail window was chosen for exactly that, and the drift that used to
+ * leave it armed is now bounded by the same value.
  */
 let suppressNextClick = false
 /** Compatibility mouse events before this timestamp belong to a touch hold. */
@@ -658,18 +698,24 @@ function cancelHold() {
 }
 
 function onAddClick() {
-  if (suppressNextClick) {
+  if (suppressNextClick && Date.now() < holdSuppressedUntil) {
     suppressNextClick = false
     return
   }
+  // A latch from a hold whose tail click never arrived (preventDefault'ed
+  // release, pointer drifted off the button) expires with the tail window:
+  // past it, every click is an ordinary tap. Without this expiry the latch
+  // stayed armed forever and the button read as dead until a page reload.
+  suppressNextClick = false
   handleAdd(false)
 }
 
 function onSendClick() {
-  if (suppressNextClick) {
+  if (suppressNextClick && Date.now() < holdSuppressedUntil) {
     suppressNextClick = false
     return
   }
+  suppressNextClick = false
   handleSend(false)
 }
 
@@ -757,7 +803,7 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 }
 
 .qq-context {
-  padding: var(--space-2) var(--space-6) 0;
+  padding: var(--space-1) var(--space-4) 0;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   white-space: nowrap;
@@ -771,25 +817,30 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 .quote-bar-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-1);
 }
 
 /* One action = icon + label. The label is not optional: copy / comment / quote
    are not readable from a glyph alone, and this toolbar is now the only entry
-   point for all three. */
+   point for all three.
+   
+   Compact: 24px tall with 8px of horizontal padding and a 2px icon/label gap.
+   The previous 28px / 12px / 6px made the row read as a full-height toolbar
+   rather than a hint sitting beside the selection — it was as tall as a chat
+   bubble's line box and covered the paragraph the user was reading. */
 .quote-bar-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
-  height: calc(28 * var(--dp));
-  padding: 0 var(--space-6);
+  gap: var(--space-1);
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-4);
   cursor: pointer;
   flex-shrink: 0;
   white-space: nowrap;
   font: inherit;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   color: var(--text-secondary);
   background: transparent;
   border: none;

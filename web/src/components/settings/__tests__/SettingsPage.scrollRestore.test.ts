@@ -36,7 +36,6 @@ vi.mock('@/composables/useSettingsNavigation', async (importOriginal) => {
       }),
       returnToCategory: vi.fn(),
       replaceTopNav: vi.fn(),
-      restartDialogVisible: ref(false),
       changedColdFields: ref([]),
       needsRestart: ref(false),
       restarting: ref(false),
@@ -112,7 +111,6 @@ function mountPage() {
       stubs: {
         SettingsIndex: SettingsIndexStub,
         SettingsCategory: SettingsCategoryStub,
-        SettingsRestartDialog: defineComponent({ name: 'SettingsRestartDialog', template: '<div />' }),
       },
     },
   })

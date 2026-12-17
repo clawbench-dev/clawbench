@@ -84,13 +84,13 @@ func checkUpdatesForKind(kind string) []Update {
 	var out []Update
 	for _, row := range rows {
 		src, ok := FindSource(kind, row.SourceID)
-		if !ok || !src.Enabled || !locallyInstalled(kind, row.LocalKey) || !rowOutdated(kind, src, row, lookup) {
+		if !ok || !src.Enabled || !locallyInstalled(kind, row) || !rowOutdated(kind, src, row, lookup) {
 			continue
 		}
 		out = append(out, Update{
 			Kind: kind, LocalKey: row.LocalKey, Name: row.LocalKey,
 			SourceID: row.SourceID, ItemID: row.ItemID,
-			CurrentVersion: row.Version, LatestVersion: latestLabel(kind, row, lookup),
+			CurrentVersion: row.Version, LatestVersion: latestLabel(kind, src, row, lookup),
 		})
 	}
 	return out
@@ -101,6 +101,16 @@ func checkUpdatesForKind(kind string) []Update {
 // skills. An unfetchable detail counts as "not outdated" (skip, do not warn).
 func rowOutdated(kind string, src Source, row LedgerRow, lookup func(string, string) *Detail) bool {
 	if kind == KindSkills {
+		if src.Type == TypeSkillIndex {
+			d := lookup(row.SourceID, row.ItemID)
+			if d == nil {
+				return false
+			}
+			if d.Version != "" && d.Version != row.Version {
+				return true
+			}
+			return d.Skill != nil && d.Skill.SHA256 != "" && row.Hash != "" && !hashesEqual(d.Skill.SHA256, row.Hash)
+		}
 		return skillOutdated(src, row)
 	}
 	d := lookup(row.SourceID, row.ItemID)
@@ -111,7 +121,8 @@ func rowOutdated(kind string, src Source, row LedgerRow, lookup func(string, str
 // machine. Uninstalling through the normal pages does not touch the ledger, so
 // without this check a removed entry would keep offering an update with no row
 // to show. A row whose local copy is gone is skipped, not reported.
-func locallyInstalled(kind, localKey string) bool {
+func locallyInstalled(kind string, row LedgerRow) bool {
+	localKey := row.LocalKey
 	switch kind {
 	case KindMCP:
 		for _, s := range readConfig().MCP.Servers {
@@ -123,6 +134,11 @@ func locallyInstalled(kind, localKey string) bool {
 	case KindSkills:
 		if _, err := os.Stat(filepath.Join(marketSkillsRoot(), "skillssh", localKey)); err == nil {
 			return true
+		}
+		if dir := skillMarketFlatDir(row.SourceID, localKey); dir != "" {
+			if st, err := os.Stat(dir); err == nil && st.IsDir() {
+				return true
+			}
 		}
 		for _, s := range skill.Global().All() {
 			if strings.EqualFold(s.Name, localKey) {
@@ -153,8 +169,13 @@ func skillOutdated(src Source, row LedgerRow) bool {
 // latestLabel is the "new" value shown for an outdated row. Skills return ""
 // on purpose: their change is a content hash, which means nothing to a user
 // (the UI renders a generic "可更新" for an empty version).
-func latestLabel(kind string, row LedgerRow, lookup func(string, string) *Detail) string {
+func latestLabel(kind string, src Source, row LedgerRow, lookup func(string, string) *Detail) string {
 	if kind == KindSkills {
+		if src.Type == TypeSkillIndex {
+			if d := lookup(row.SourceID, row.ItemID); d != nil {
+				return d.Version
+			}
+		}
 		return ""
 	}
 	if d := lookup(row.SourceID, row.ItemID); d != nil {

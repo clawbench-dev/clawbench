@@ -33,7 +33,7 @@ func TestNoGoAppSDK(t *testing.T) {
 	dir := filepath.Join(filepath.Dir(file), "..", "..", "sdk", "go")
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatalf("%s is back: apps build platform requests with the standard library "+
-			"(see docs/app-dev/backend-go.md); if a Go SDK is really wanted again, "+
+			"(see hosted-apps-dev/docs/backend-go.md); if a Go SDK is really wanted again, "+
 			"change the design note in docs/spec/features/hosted-apps.md first", dir)
 	} else if !os.IsNotExist(err) {
 		t.Fatalf("stat %s: %v", dir, err)

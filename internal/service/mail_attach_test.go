@@ -252,3 +252,87 @@ func TestSweepMailOutbox_RemovesOnlyStaleArchives(t *testing.T) {
 		t.Fatalf("a fresh archive must survive the sweep: %v", err)
 	}
 }
+
+// A materialized archive entry lives in its own `entry-*` slot directory under
+// the outbox. Both cleanup paths used to skip directories, so every mailed
+// archive entry stayed on disk forever.
+func TestSweepMailOutbox_RemovesAbandonedEntrySlots(t *testing.T) {
+	withMailDataDir(t)
+	outbox := mailOutboxDir()
+	slot := filepath.Join(outbox, "entry-abandoned")
+	if err := os.MkdirAll(slot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(slot, "readme.md")
+	if err := os.WriteFile(inner, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate the slot so it counts as abandoned.
+	old := time.Now().Add(-2 * mailOutboxMaxAge)
+	if err := os.Chtimes(slot, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepMailOutbox()
+
+	if _, err := os.Stat(inner); !os.IsNotExist(err) {
+		t.Fatalf("abandoned entry copy survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(slot); !os.IsNotExist(err) {
+		t.Fatalf("abandoned slot directory survived the sweep: %v", err)
+	}
+}
+
+// A freshly staged entry must NOT be swept: a composer left open is normal.
+func TestSweepMailOutbox_KeepsFreshEntrySlot(t *testing.T) {
+	withMailDataDir(t)
+	slot := filepath.Join(mailOutboxDir(), "entry-fresh")
+	if err := os.MkdirAll(slot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(slot, "readme.md")
+	if err := os.WriteFile(inner, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepMailOutbox()
+
+	if _, err := os.Stat(inner); err != nil {
+		t.Fatalf("a freshly staged entry must survive the sweep: %v", err)
+	}
+}
+
+// Sending a mail with a materialized entry removes the copy, and a plain
+// project file attachment is left untouched.
+func TestCleanupStagedMailAttachments_RemovesEntrySlot(t *testing.T) {
+	withMailDataDir(t)
+	outbox := mailOutboxDir()
+	slot := filepath.Join(outbox, "entry-sent")
+	if err := os.MkdirAll(slot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(slot, "readme.md")
+	if err := os.WriteFile(inner, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A user file that merely lives elsewhere must never be deleted.
+	userFile := filepath.Join(t.TempDir(), "mine.txt")
+	if err := os.WriteFile(userFile, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupStagedMailAttachments([]MailOutgoingAttachment{
+		{Path: inner},
+		{Path: userFile},
+	})
+
+	if _, err := os.Stat(inner); !os.IsNotExist(err) {
+		t.Fatalf("sent entry copy survived cleanup: %v", err)
+	}
+	if _, err := os.Stat(slot); !os.IsNotExist(err) {
+		t.Fatalf("sent slot directory survived cleanup: %v", err)
+	}
+	if _, err := os.Stat(userFile); err != nil {
+		t.Fatalf("the user's own file must survive cleanup: %v", err)
+	}
+}

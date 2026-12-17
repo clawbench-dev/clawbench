@@ -442,7 +442,15 @@ describe('BottomSheet rendering & slots', () => {
     wrapper = mountSheet({ handleOnly: true, title: 'Test' })
     await nextTick()
     expect($('.bs-header')).toBeTruthy()
+    expect($('.bs-header')?.classList.contains('bs-header-handle-only')).toBe(true)
     expect($('.bs-title')).toBeNull()
+    expect($('.bs-handle')).toBeTruthy()
+  })
+
+  it('noHeader takes precedence over handleOnly', async () => {
+    wrapper = mountSheet({ noHeader: true, handleOnly: true })
+    await nextTick()
+    expect($('.bs-header')).toBeNull()
   })
 
   it('does not render overlay when never opened', () => {

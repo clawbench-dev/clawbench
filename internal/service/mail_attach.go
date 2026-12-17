@@ -66,8 +66,9 @@ func StageMailAttachments(absPaths []string) ([]MailStagedAttachment, error) {
 	return out, nil
 }
 
-// sweepMailOutbox removes abandoned archives. Failures are ignored: a zip that
-// cannot be removed is harmless, and it must not fail the user's send.
+// sweepMailOutbox removes abandoned archives and scratch copies. Failures are
+// ignored: a file that cannot be removed is harmless, and it must not fail the
+// user's send.
 func sweepMailOutbox() {
 	entries, err := os.ReadDir(mailOutboxDir())
 	if err != nil {
@@ -75,14 +76,19 @@ func sweepMailOutbox() {
 	}
 	cutoff := time.Now().Add(-mailOutboxMaxAge)
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
 		info, err := e.Info()
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		_ = os.Remove(filepath.Join(mailOutboxDir(), e.Name()))
+		target := filepath.Join(mailOutboxDir(), e.Name())
+		if e.IsDir() {
+			// A materialized archive entry lives in its own `entry-*` slot
+			// directory, so the sweep has to take the whole slot: skipping
+			// directories here is what let those copies accumulate forever.
+			_ = os.RemoveAll(target)
+			continue
+		}
+		_ = os.Remove(target)
 	}
 }
 
@@ -220,15 +226,24 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// cleanupStagedMailAttachments removes zips this request created. Only files
-// sitting directly in the outbox are touched: an attachment that is an
-// ordinary project file must survive the send.
+// cleanupStagedMailAttachments removes the copies this request created. Only
+// files sitting in the outbox are touched: an attachment that is an ordinary
+// project file must survive the send.
+//
+// A directory-packed attachment is a zip directly in the outbox; an archive
+// entry the handler materialized sits one level deeper, inside its own
+// `entry-*` slot directory. Both are this app's scratch output, so both go.
 func cleanupStagedMailAttachments(atts []MailOutgoingAttachment) {
 	outbox := filepath.Clean(mailOutboxDir())
 	for _, a := range atts {
 		p := filepath.Clean(a.Path)
-		if filepath.Dir(p) == outbox {
+		switch filepath.Dir(p) {
+		case outbox:
 			_ = os.Remove(p)
+		default:
+			if filepath.Dir(filepath.Dir(p)) == outbox {
+				_ = os.RemoveAll(filepath.Dir(p))
+			}
 		}
 	}
 }

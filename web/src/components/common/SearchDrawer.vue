@@ -164,21 +164,13 @@ function jumpTo(result) {
 const listNav = useListNav({
   getCount: () => results.value.length,
   onConfirm: (idx) => jumpTo(results.value[idx]),
-  onActiveChange: scrollActiveIntoView,
+  scrollSelector: '.search-result-item',
 })
 // Document-level keys so navigation also works when focus leaves the search box
 useListKeys({ isOpen: () => props.open, nav: listNav })
 
 function onEnter() {
   listNav.confirm()
-}
-
-function scrollActiveIntoView(index) {
-  const items = document.querySelectorAll('.search-result-item')
-  const el = items[index]
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-  }
 }
 
 // Reset the highlight whenever the result set changes

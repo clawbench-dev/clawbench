@@ -170,7 +170,7 @@ sequenceDiagram
 - **应用后端不用 SDK**：它就是一个普通 HTTP 服务，读 `APP_PORT` / `APP_WORKSPACE`、
   带着平台注入的头回调 `/api/apps/*`，用标准库写几十行就有。规范化后的写法（含
   「请求头是入参不是可信来源、必须校验平台地址」这条）落在
-  [`docs/app-dev/backend-go.md`](../../app-dev/backend-go.md)。
+  [`hosted-apps-dev/docs/backend-go.md`](../../../hosted-apps-dev/docs/backend-go.md)。
 - Go SDK 曾经缩到最后只剩「读启动信息 + 发一次请求 + 结构化错误」，仍被删掉：它守的
   只是四个请求头名和两个环境变量名，一份文档足够；没人拿它写过应用，所以它从未被真实
   使用验证过，文档里教的 `client.Ask(...)` 与三参 `Call(...)` 早已和代码对不上；而每次
@@ -189,7 +189,7 @@ sequenceDiagram
 `X.Y.Z` 并发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`。取版本号的地方仍要限定只认本体
 标签（见 [版本号策略](../infra/versioning.md)）——Go 子模块标签已经没有了，这条限定留着当保险。
 
-开发教程（建目录、清单、前端 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。
+开发教程（建目录、清单、前端 SDK、打包安装）见 [`hosted-apps-dev/docs/`](../../../hosted-apps-dev/docs/README.md)。
 
 ## 后续补充（2026-12-01）
 
@@ -489,7 +489,7 @@ SDK、语音桥、拖拽坐标回传全是为这一个限制服务的。
 
 ### 清单与落库
 
-- 清单字段见 [`docs/app-dev/manifest.md`](../../app-dev/manifest.md)。核心是
+- 清单字段见 [`hosted-apps-dev/docs/manifest.md`](../../../hosted-apps-dev/docs/manifest.md)。核心是
   `agents[].id / name / description / avatar / prompt（或 promptFile）/ skills /
   mcp / tools`。
 - 平台 id 是 `app.<应用id>.<agent id>`；`agents.source_app` + `source_key` 记录
@@ -526,7 +526,7 @@ SDK、语音桥、拖拽坐标回传全是为这一个限制服务的。
 - **安装校验**：路径必须在应用内、文件必须存在、≤256KB，否则安装失败。缺文件
   静默退回默认卡会让作者以为自己的页面生效了。
 
-开发文档见 [`docs/app-dev/welcome.md`](../../app-dev/welcome.md)，样例见
+开发文档见 [`hosted-apps-dev/docs/welcome.md`](../../../hosted-apps-dev/docs/welcome.md)，样例见
 `hosted-apps-dev/todo-app/welcome.js`。
 
 ### 技能 / MCP 作用域
@@ -630,7 +630,7 @@ MCP、技能和「待办管家」智能体；`hosted-apps-dev/expert-app` 是纯
 平台把这个模块挂进聊天区代替默认空状态。快捷问题只填进输入框、不自动发送。模块加载
 失败、超时或没有 `mount` 都退回平台默认卡；主题 / 语言 / 缩放变化等重挂场景里旧内容
 留在屏幕上，新模块就绪后再替换，不闪默认卡。契约见
-[`docs/app-dev/welcome.md`](../../app-dev/welcome.md)。
+[`hosted-apps-dev/docs/welcome.md`](../../../hosted-apps-dev/docs/welcome.md)。
 
 #### 详情页卡片预览
 

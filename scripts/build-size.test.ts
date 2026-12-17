@@ -257,6 +257,14 @@ describe('Build output verification (Issue #328)', () => {
             //     screen, so every market string is paid twice. Budget raised
             //     to measured + the same ~40KB headroom.
             //
+            //   - 2026-12-14 re-measured at 4,250,536 (+56,536 over the 12-13
+            //     measurement): the self-improvement rework (记忆页签、体检、
+            //     记忆历史弹窗). Preload set unchanged (same 9 files), no new
+            //     dependency; the growth is the two locale tables for the new
+            //     panel strings (both locales ship) plus the panel code in the
+            //     entry chunk. Budget raised to measured + the same ~40KB
+            //     headroom (a whole 记忆 history dialog is a lazy sub-chunk).
+            //
             // The headroom stays ~40KB on purpose (r1 review): raising this
             // number to whatever the build happens to weigh turns the test into
             // a rubber stamp. If it trips, re-measure and say in the commit
@@ -265,7 +273,7 @@ describe('Build output verification (Issue #328)', () => {
             // Going lower needs one of: lazy katex (582KB, invasive — the
             // render path is synchronous), per-locale i18n chunks (270KB), or
             // trimming the eager highlight.js language set.
-            const firstScreenThreshold = 4_234_000
+            const firstScreenThreshold = 4_290_000
 
             console.log(`  First-screen JS payload:`)
             for (const d of details) console.log(`    ${d}`)

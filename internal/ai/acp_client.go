@@ -806,6 +806,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 	// Get the stream channel to emit the tool_use event
 	ch, ok := c.sessionRoutes[sessionID]
 	c.mu.Unlock()
+	c.syncConnPendingApproval()
 
 	if !ok {
 		// No active stream (e.g. an async/background wake-up after the turn
@@ -816,6 +817,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		c.mu.Lock()
 		delete(c.pendingPermission, key)
 		c.mu.Unlock()
+		c.syncConnPendingApproval()
 		if c.connRef != nil && c.connRef.IsAutoApprove() {
 			if optionID := firstAllowOptionID(p.Options); optionID != "" {
 				slog.Info(
@@ -905,6 +907,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 			c.mu.Lock()
 			delete(c.pendingPermission, key)
 			c.mu.Unlock()
+			c.syncConnPendingApproval()
 
 			// Emit tool_result to mark the PermissionApproval as done
 			forwardACPEvent(ch, StreamEvent{
@@ -949,6 +952,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		c.mu.Lock()
 		delete(c.pendingPermission, key)
 		c.mu.Unlock()
+		c.syncConnPendingApproval()
 
 		// Notify frontend that this session's pending approval was resolved
 		if c.connRef != nil {
@@ -979,6 +983,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		c.mu.Lock()
 		delete(c.pendingPermission, key)
 		c.mu.Unlock()
+		c.syncConnPendingApproval()
 		return acp.RequestPermissionResponse{
 			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
 		}, ctx.Err()
@@ -995,12 +1000,36 @@ func (c *ClawBenchACPClient) RegisterPendingPermissionForTest(key string, pp *Pe
 		Ch:         make(chan acp.RequestPermissionResponse, 1),
 	}
 	c.mu.Unlock()
+	c.syncConnPendingApproval()
 }
 
 // PendingPermissionForTest is the test-visible version of pendingPermission.
 type PendingPermissionForTest struct {
 	SessionID  string
 	ToolCallID string
+}
+
+// syncConnPendingApproval publishes len(pendingPermission) on the owning
+// connection's atomic counter so lock-free readers (overview) can tell a busy
+// connection still has an approval waiting without taking any lock.
+func (c *ClawBenchACPClient) syncConnPendingApproval() {
+	if c == nil || c.connRef == nil {
+		return
+	}
+	c.mu.Lock()
+	n := int64(len(c.pendingPermission))
+	c.mu.Unlock()
+	c.connRef.pendingApproval.Store(n)
+}
+
+// PendingPermissionCount reports how many permission requests are currently
+// awaiting a response, across all sessions on this client. It takes c.mu, and
+// is only called from paths that do not hold any ACPConn lock (the overview
+// scan reads it after snatching a conn reference).
+func (c *ClawBenchACPClient) PendingPermissionCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pendingPermission)
 }
 
 // HasPendingPermission reports whether a permission request is currently
@@ -1027,6 +1056,10 @@ func (c *ClawBenchACPClient) RespondPermission(key string, optionID string, canc
 	}
 	delete(c.pendingPermission, key)
 	c.mu.Unlock()
+	// Publish the new count before waking the runner: lock-free readers
+	// (overview) must not keep seeing a stale "approval pending" once the
+	// user answered.
+	c.syncConnPendingApproval()
 
 	if cancelled {
 		pp.Ch <- acp.RequestPermissionResponse{

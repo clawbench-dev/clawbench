@@ -319,6 +319,11 @@ const stubs = {
   MilkdownEditor: milkdownEditorStub,
   TablePreviewBody: tablePreviewStub,
   OpenApiPreview: openApiPreviewStub,
+  ArchivePreviewBody: {
+    name: 'ArchivePreviewBody',
+    props: ['path'],
+    template: '<div class="archive-preview-stub" />',
+  },
   DiffDrawer: true,
   TocDock: {
     name: 'TocDock',
@@ -352,6 +357,11 @@ describe('FileViewer', () => {
   it('renders the viewer container', () => {
     const wrapper = mountViewer()
     expect(wrapper.find('.file-viewer').exists()).toBe(true)
+  })
+
+  it('renders the archive browser for archive files', () => {
+    const wrapper = mountViewer({ file: { name: 'bundle.zip', path: 'bundle.zip', content: null, isArchive: true } })
+    expect(wrapper.find('.archive-preview-stub').exists()).toBe(true)
   })
 
   it('renders error bubble when file has error', () => {
@@ -1475,6 +1485,63 @@ describe('FileViewer', () => {
       host.remove()
     })
 
+    it('reloads an HTML preview exactly once for a refresh of its own file', async () => {
+      // A refresh rewrites `currentFile.content` (content watcher reloads —
+      // and `selectFile` replaces the object even for a no-op refresh), then
+      // `refreshCurrentFile` bumps `refreshTick`. If the tick watcher ALSO
+      // reloaded, a refresh that really changed the bytes parsed and ran the
+      // document twice. A no-op refresh (same bytes) has no content reload, so
+      // the tick must still reload it once — that is the refresh button.
+      const { refreshTick, tickRefreshAnnouncement } = await import('@/composables/useFileRefresh.ts')
+      const announce = (path: string, contentChanged: boolean) => {
+        tickRefreshAnnouncement.value = { path, contentChanged }
+        refreshTick.value += 1
+      }
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const wrapper = mountViewer(
+        { file: htmlFile(), markdownViewMode: 'rendered', chatQuote: false },
+        { attachTo: host },
+      )
+      await nextTick()
+      const vm = wrapper.vm as any
+      const stamp = () => vm._htmlPreviewTimestamp()
+
+      // Content changed: selectFile writes the new bytes (the watcher reloads),
+      // then the tick is announced with contentChanged=true — no second bump.
+      const pageFile = {
+        name: 'index.html', path: '/tmp/index.html', content: '<h1>hi</h1>',
+        isMarkdown: false, isHtml: true, isOpenapi: false,
+        isImage: false, isAudio: false, isVideo: false, isPdf: false, isOffice: false,
+        isBinary: false, tooLarge: false,
+      }
+      await wrapper.setProps({ file: { ...pageFile, content: '<h1>v2</h1>' } })
+      await nextTick()
+      const afterContent = stamp()
+      announce('/tmp/index.html', true)
+      await nextTick()
+      expect(stamp(), 'content-changed refresh must not reload twice').toBe(afterContent)
+
+      // No-op refresh: same path, same bytes, selectFile reassigns the object
+      // but the content watcher sees identical content and stays put; the
+      // tick is the reload.
+      await wrapper.setProps({ file: { ...pageFile, content: '<h1>v2</h1>' } })
+      await nextTick()
+      const beforeNoop = stamp()
+      announce('/tmp/index.html', false)
+      await nextTick()
+      expect(stamp(), 'no-op refresh must reload once via the tick').toBe(beforeNoop + 1)
+
+      // Another file's refresh must not touch this preview.
+      const beforeOther = stamp()
+      announce('/tmp/other.html', false)
+      await nextTick()
+      expect(stamp()).toBe(beforeOther)
+
+      wrapper.unmount()
+      host.remove()
+    })
+
     it('does not attach the bridge when chatQuote is off', async () => {
       // The share SPA renders no chat, so the bridge (and its quote bar) must
       // stay off there.
@@ -1537,11 +1604,11 @@ describe('FileViewer', () => {
     it('translates markdown and switches back to the original', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: '# 标题\n\n你好' } })
       const wrapper = mountViewer({ file: mdFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
-        text: '# Title\n\nHello', targetLang: 'zh', refresh: false,
+        text: '# Title\n\nHello', targetLang: 'en', refresh: false,
       }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'MarkdownPreview' }).props('file').content).toBe('# 标题\n\n你好')
       expect(wrapper.find('.file-translate-bar').exists()).toBe(true)
@@ -1553,7 +1620,7 @@ describe('FileViewer', () => {
     it('shows translated text instead of the code editor, and back', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: '常量 x 等于 1' } })
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(wrapper.find('.file-translate-text').text()).toContain('常量 x 等于 1')
@@ -1567,7 +1634,7 @@ describe('FileViewer', () => {
     it('keeps syntax colours in the translated code', async () => {
       mockApiPost.mockResolvedValue({ translation: { text: 'const 常量 = 1' } })
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       // Highlighted through the same highlighter as markdown code blocks, so a
@@ -1578,11 +1645,11 @@ describe('FileViewer', () => {
     it('translates a CSV by cell and keeps the table shape', async () => {
       mockApiPost.mockResolvedValue({ translations: ['名称', '数量', '苹果', '3'] })
       const wrapper = mountViewer({ file: csvFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate/fragments', {
-        fragments: ['name', 'qty', 'apple', '3'], targetLang: 'zh', refresh: false,
+        fragments: ['name', 'qty', 'apple', '3'], targetLang: 'en', refresh: false,
       }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'TablePreviewBody' }).props('translated')).toEqual({
         headers: ['名称', '数量'],
@@ -1592,12 +1659,12 @@ describe('FileViewer', () => {
 
     it('loads a translated HTML preview through the server', async () => {
       const wrapper = mountViewer({ file: htmlFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       const src = wrapper.find('iframe.html-preview-iframe').attributes('src') || ''
       expect(src).toContain('/api/ai/translate/html-preview')
-      expect(src).toContain('lang=zh')
+      expect(src).toContain('lang=en')
       expect(src).toContain('path=docs%2Findex.html')
 
       await wrapper.findAll('.file-translate-chip')[0].trigger('click')
@@ -1608,7 +1675,7 @@ describe('FileViewer', () => {
     it('reports a failed translation instead of leaving a blank pane', async () => {
       mockApiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
       const wrapper = mountViewer({ file: codeFile })
-      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
       expect(mockToastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })

@@ -16,7 +16,6 @@ func TestGetManager_Nil(t *testing.T) {
 
 func TestManager_Reconfigure_InPlace(t *testing.T) {
 	origCfg := &model.DingTalkConfig{
-		Enabled:   true,
 		AppKey:    "key1",
 		AppSecret: "secret1",
 		AgentID:   100,
@@ -26,7 +25,6 @@ func TestManager_Reconfigure_InPlace(t *testing.T) {
 
 	// Change only agent_id — should be in-place
 	newCfg := &model.DingTalkConfig{
-		Enabled:   true,
 		AppKey:    "key1",
 		AppSecret: "secret1",
 		AgentID:   200,
@@ -43,7 +41,6 @@ func TestManager_Reconfigure_InPlace(t *testing.T) {
 
 func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 	origCfg := &model.DingTalkConfig{
-		Enabled:   true,
 		AppKey:    "key1",
 		AppSecret: "secret1",
 		AgentID:   100,
@@ -52,7 +49,6 @@ func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 
 	// Change app_key — should require restart
 	newCfg := &model.DingTalkConfig{
-		Enabled:   true,
 		AppKey:    "key2",
 		AppSecret: "secret1",
 		AgentID:   100,
@@ -64,7 +60,6 @@ func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 
 	// Change app_secret — should require restart
 	newCfg2 := &model.DingTalkConfig{
-		Enabled:   true,
 		AppKey:    "key1",
 		AppSecret: "secret2",
 		AgentID:   100,
@@ -72,28 +67,6 @@ func TestManager_Reconfigure_CredentialChange(t *testing.T) {
 	result2 := mgr.Reconfigure(newCfg2)
 	if !result2.NeedsRestart {
 		t.Error("expected NeedsRestart=true for app_secret change")
-	}
-}
-
-func TestManager_Reconfigure_EnabledChange(t *testing.T) {
-	origCfg := &model.DingTalkConfig{
-		Enabled:   true,
-		AppKey:    "key1",
-		AppSecret: "secret1",
-		AgentID:   100,
-	}
-	mgr := NewManager(origCfg)
-
-	// Change enabled — should require restart
-	newCfg := &model.DingTalkConfig{
-		Enabled:   false,
-		AppKey:    "key1",
-		AppSecret: "secret1",
-		AgentID:   100,
-	}
-	result := mgr.Reconfigure(newCfg)
-	if !result.NeedsRestart {
-		t.Error("expected NeedsRestart=true for enabled change")
 	}
 }
 
@@ -114,7 +87,7 @@ func TestManager_Start_MissingCredentials(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "", AppSecret: ""})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "", AppSecret: ""})
 	err := mgr.Start()
 	if err != nil {
 		t.Fatalf("expected nil error for missing credentials, got %v", err)
@@ -129,7 +102,7 @@ func TestManager_Start_NilDB(t *testing.T) {
 	defer func() { db = origDB }()
 	db = nil
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret"})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret"})
 	err := mgr.Start()
 	if err != nil {
 		t.Fatalf("expected nil error for nil DB, got %v", err)
@@ -172,8 +145,8 @@ func TestManager_Reconfigure_WithDB(t *testing.T) {
 		},
 	}
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret", Users: []string{"old"}})
-	result := mgr.Reconfigure(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret", Users: []string{"new_user"}})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret", Users: []string{"old"}})
+	result := mgr.Reconfigure(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret", Users: []string{"new_user"}})
 
 	if result.NeedsRestart {
 		t.Error("should not need restart for in-place update")
@@ -226,7 +199,7 @@ func TestManager_Start_AlreadyStarted(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret"})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret"})
 	mgr.started = true
 	err := mgr.Start()
 	if err != nil {
@@ -239,7 +212,7 @@ func TestManager_Start_StreamFailure(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{}
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "bad_key", AppSecret: "bad_secret"})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "bad_key", AppSecret: "bad_secret"})
 	err := mgr.Start()
 	// Stream connection will fail with invalid credentials, but Start() doesn't return fatal error
 	if err != nil {
@@ -252,8 +225,8 @@ func TestManager_Reconfigure_NilDB(t *testing.T) {
 	defer func() { db = origDB }()
 	db = nil
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret", Users: []string{"old"}})
-	result := mgr.Reconfigure(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret", Users: []string{"new_user"}})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret", Users: []string{"old"}})
+	result := mgr.Reconfigure(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret", Users: []string{"new_user"}})
 
 	if result.NeedsRestart {
 		t.Error("should not need restart for in-place update")
@@ -262,7 +235,7 @@ func TestManager_Reconfigure_NilDB(t *testing.T) {
 }
 
 func TestManager_SetStartedForTest(t *testing.T) {
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret"})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret"})
 
 	// Initially not started
 	if mgr.started {
@@ -286,7 +259,7 @@ func TestManager_SetStartedForTest_IsStartedIntegration(t *testing.T) {
 	origMgr := GetManager()
 	defer SetManager(origMgr)
 
-	mgr := NewManager(&model.DingTalkConfig{Enabled: true, AppKey: "key", AppSecret: "secret"})
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "key", AppSecret: "secret"})
 	SetManager(mgr)
 
 	// Not started initially

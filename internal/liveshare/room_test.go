@@ -1113,3 +1113,34 @@ func TestRoomSetModeRefusedWithPublisher(t *testing.T) {
 		t.Fatalf("mode must stay P2P, got %q", got)
 	}
 }
+
+func TestRoom_IdleRespectsPublisherReservationGrace(t *testing.T) {
+	g := newTestRegistry(t)
+	g.SetLimits(10, time.Minute)
+	room, _ := g.Create("/proj/a", "A")
+	if !room.ReservePublisher() {
+		t.Fatal("reserve failed")
+	}
+
+	// A reservation that was taken just now (WebSocket upgrade in flight) is a
+	// meeting starting, not an idle room: it stays protected while the handshake
+	// grace is running even after the normal idle timeout.
+	base := time.Now()
+	room.mu.Lock()
+	room.reservedAt = base
+	room.mu.Unlock()
+	if room.Idle(base.Add(reservedGrace / 2)) {
+		t.Fatal("a fresh publisher reservation must veto idleness")
+	}
+
+	// Past the handshake grace an abandoned reservation no longer protects the
+	// room: a failed upgrade must not hold it (and the relay port) for the
+	// whole idle timeout.
+	room.mu.Lock()
+	room.reservedAt = base.Add(-reservedGrace - time.Second)
+	room.mu.Unlock()
+	if !room.Idle(base.Add(2 * time.Minute)) {
+		t.Fatal("an abandoned reservation must not keep the room alive")
+	}
+	room.ReleaseReservation()
+}

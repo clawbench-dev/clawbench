@@ -136,6 +136,9 @@ describe('useFeatureFlag', () => {
     expect(flags.shareEnabled.value).toBe(true)
     expect(flags.kbEnabled.value).toBe(true)
     expect(flags.terminalEnabled.value).toBe(true)
+    // PDF translation defaults ON — an install that never wrote the key keeps
+    // the entry point (the server reports defaultOn).
+    expect(flags.pdfTransEnabled.value).toBe(true)
   })
 })
 

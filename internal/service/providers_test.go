@@ -246,14 +246,14 @@ func TestDeleteProviderRefusedWhenSummaryUsesIt(t *testing.T) {
 	require.NoError(t, err)
 
 	pid := p.ID
-	model.ConfigInstance.AISummary.ProviderID = &pid
-	t.Cleanup(func() { model.ConfigInstance.AISummary.ProviderID = nil })
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	t.Cleanup(func() { model.ConfigInstance.HelperModel.ProviderID = nil })
 
 	err = service.DeleteProvider(p.ID, false)
 	assert.ErrorIs(t, err, service.ErrProviderUsedBySummary)
 
 	// Switching the summary provider away makes it deletable again.
-	model.ConfigInstance.AISummary.ProviderID = nil
+	model.ConfigInstance.HelperModel.ProviderID = nil
 	require.NoError(t, service.DeleteProvider(p.ID, false))
 }
 
@@ -263,8 +263,8 @@ func TestUpdateProviderRejectsEmptyBaseURLWhenSummaryUsesIt(t *testing.T) {
 	p, err := service.CreateProvider(model.Provider{Name: "Summary", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://x", APIKey: "k"})
 	require.NoError(t, err)
 	pid := p.ID
-	model.ConfigInstance.AISummary.ProviderID = &pid
-	t.Cleanup(func() { model.ConfigInstance.AISummary.ProviderID = nil })
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	t.Cleanup(func() { model.ConfigInstance.HelperModel.ProviderID = nil })
 
 	// The summary PATCH refuses to bind a provider without an endpoint; this is
 	// the other half — clearing it later must not strand the existing binding.
@@ -278,7 +278,7 @@ func TestUpdateProviderRejectsEmptyBaseURLWhenSummaryUsesIt(t *testing.T) {
 	require.NoError(t, err)
 
 	// Once the summary model no longer uses it, the endpoint can be cleared.
-	model.ConfigInstance.AISummary.ProviderID = nil
+	model.ConfigInstance.HelperModel.ProviderID = nil
 	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{BaseURL: &empty})
 	require.NoError(t, err)
 }
@@ -289,8 +289,8 @@ func TestUpdateProviderRejectsGeminiWhenSummaryUsesIt(t *testing.T) {
 	p, err := service.CreateProvider(model.Provider{Name: "Summary", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://x", APIKey: "k"})
 	require.NoError(t, err)
 	pid := p.ID
-	model.ConfigInstance.AISummary.ProviderID = &pid
-	t.Cleanup(func() { model.ConfigInstance.AISummary.ProviderID = nil })
+	model.ConfigInstance.HelperModel.ProviderID = &pid
+	t.Cleanup(func() { model.ConfigInstance.HelperModel.ProviderID = nil })
 
 	gemini := model.ProviderProtocolGemini
 	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{Protocol: &gemini})

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>ClawBench 贴图</title>
+    <!--
+      Pinned picture window.
+
+      One window per pinned screenshot, created by main/screenshot.ts. The page
+      is only the picture and the gestures:
+        drag        move the window (main follows the OS cursor)
+        wheel       zoom (main resizes the window, keeping the aspect ratio)
+        Ctrl+wheel  change opacity
+        right-click native menu (copy / save as / close)
+        double-click or Esc  close
+
+      Self-contained: no bundler, no network, paints immediately.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: fill;
+        cursor: move;
+        -webkit-user-drag: none;
+        outline: 1px solid rgba(255, 255, 255, 0.25);
+        outline-offset: -1px;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="img" alt="" draggable="false" />
+    <script>
+      (() => {
+        const host = window.PinHost || null
+        const img = document.getElementById('img')
+        let pressed = false
+
+        if (!host) {
+          document.body.textContent = 'Pin host is unavailable'
+          return
+        }
+
+        host.init().then((data) => {
+          if (!data || !data.dataUrl) return
+          img.src = data.dataUrl
+          const labels = data.labels || {}
+          document.title = labels.pin || 'ClawBench'
+        }).catch(() => {
+          /* the window was closed before init answered */
+        })
+
+        img.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return
+          pressed = true
+          img.setPointerCapture(e.pointerId)
+          // The offset is the grab point inside the window; main then follows
+          // the cursor, because a fast drag would outrun this small viewport.
+          host.dragStart(e.clientX, e.clientY)
+        })
+
+        const endDrag = () => {
+          if (!pressed) return
+          pressed = false
+          host.dragEnd()
+        }
+        // Window-level listeners catch the release even when capture has been
+        // lost (the window is moved under the cursor while dragging, and a
+        // showInactive window never receives blur). The main process also ends
+        // a drag whose cursor stops moving, as a last resort.
+        window.addEventListener('pointerup', endDrag)
+        window.addEventListener('pointercancel', endDrag)
+        window.addEventListener('blur', endDrag)
+        img.addEventListener('lostpointercapture', endDrag)
+
+        img.addEventListener('dblclick', () => host.close())
+
+        window.addEventListener('contextmenu', (e) => {
+          e.preventDefault()
+          host.context()
+        })
+
+        window.addEventListener(
+          'wheel',
+          (e) => {
+            e.preventDefault()
+            if (e.ctrlKey || e.metaKey) host.opacity(e.deltaY)
+            else host.zoom(e.deltaY)
+          },
+          { passive: false },
+        )
+
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') host.close()
+        })
+      })()
+    </script>
+  </body>
+</html>

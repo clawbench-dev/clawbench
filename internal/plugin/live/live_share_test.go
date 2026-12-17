@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -407,11 +409,11 @@ func TestLiveTokenFromSignalPath(t *testing.T) {
 }
 
 func TestTruncateRunes(t *testing.T) {
-	assert.Equal(t, "abc", truncateRunes("abc", 5))
-	assert.Equal(t, "abcde", truncateRunes("abcde", 5))
-	assert.Equal(t, "abcde…", truncateRunes("abcdefgh", 5))
+	assert.Equal(t, "abc", textutil.TruncateRunes("abc", 5, "…"))
+	assert.Equal(t, "abcde", textutil.TruncateRunes("abcde", 5, "…"))
+	assert.Equal(t, "abcde…", textutil.TruncateRunes("abcdefgh", 5, "…"))
 	// Rune-based: a multi-byte title must never be split mid-character.
-	assert.Equal(t, "屏幕…", truncateRunes("屏幕共享测试", 2))
+	assert.Equal(t, "屏幕…", textutil.TruncateRunes("屏幕共享测试", 2, "…"))
 }
 
 func TestLiveShareCreateBody_UnnamedMeetingGetsADate(t *testing.T) {

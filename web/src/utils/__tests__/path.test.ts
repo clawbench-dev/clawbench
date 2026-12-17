@@ -240,6 +240,23 @@ describe('toRelativePath', () => {
   it('strips leading slash from relative part', () => {
     expect(toRelativePath('/home/user/project/sub/file.txt', '/home/user/project')).toBe('sub/file.txt')
   })
+
+  it('handles base with trailing slash', () => {
+    expect(toRelativePath('/home/user/project/src/file.ts', '/home/user/project/')).toBe('src/file.ts')
+  })
+
+  it('returns "/" when path equals base with a trailing slash', () => {
+    expect(toRelativePath('/home/user/', '/home/user')).toBe('/')
+  })
+
+  it('returns the input unchanged for empty path or empty base', () => {
+    expect(toRelativePath('', '/home')).toBe('')
+    expect(toRelativePath('', '')).toBe('')
+  })
+
+  it('does not treat a prefix of the base as inside the base', () => {
+    expect(toRelativePath('/home', '/home/user')).toBe('/home')
+  })
 })
 
 describe('joinPath', () => {

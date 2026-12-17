@@ -3,6 +3,8 @@ package stats
 import (
 	"context"
 	"os/exec"
+
+	"clawbench/internal/platform"
 )
 
 // isGitRepo checks if the given path is inside a git repository.
@@ -11,6 +13,7 @@ import (
 // 一个 git 项目」给出同一个答案。
 func isGitRepo(projectPath string) bool {
 	cmd := exec.CommandContext(context.Background(), "git", "rev-parse", "--is-inside-work-tree")
+	platform.HideWindow(cmd)
 	cmd.Dir = projectPath
 	_, err := cmd.Output()
 	return err == nil

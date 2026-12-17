@@ -45,6 +45,7 @@ public class SelectionMenuPolicyTest {
             case QUOTE: return "Quote";
             case COMMENT: return "Comment";
             case SEARCH_FILE: return "Find file";
+            case TRANSLATE: return "Translate";
             default: throw new IllegalArgumentException();
         }
     };
@@ -87,6 +88,7 @@ public class SelectionMenuPolicyTest {
         assertEquals(SelectionMenuPolicy.ID_QUOTE, (int) order.get(0));
         assertEquals(SelectionMenuPolicy.ID_COMMENT, (int) order.get(1));
         assertEquals(SelectionMenuPolicy.ID_SEARCH_FILE, (int) order.get(2));
+        assertEquals(SelectionMenuPolicy.ID_TRANSLATE, (int) order.get(3));
     }
 
     @Test
@@ -109,7 +111,7 @@ public class SelectionMenuPolicyTest {
         assertTrue(order.contains(android.R.id.cut));
         assertTrue(order.contains(android.R.id.copy));
         assertTrue(order.contains(android.R.id.selectAll));
-        assertEquals(7, menu.size()); // 4 system + our 3
+        assertEquals(8, menu.size()); // 4 system + our 4
     }
 
     /**
@@ -123,7 +125,7 @@ public class SelectionMenuPolicyTest {
         SelectionMenuPolicy.installItems(menu, LABELS);
         SelectionMenuPolicy.installItems(menu, LABELS);
 
-        assertEquals(7, menu.size()); // 4 system + our 3, installed once
+        assertEquals(8, menu.size()); // 4 system + our 4, installed once
         assertEquals(SelectionMenuPolicy.ID_QUOTE, (int) ids(menu).get(0));
     }
 
@@ -232,6 +234,10 @@ public class SelectionMenuPolicyTest {
                 SelectionMenuPolicy.actionFor(SelectionMenuPolicy.ID_QUOTE));
         assertEquals(SelectionMenuPolicy.Action.COMMENT,
                 SelectionMenuPolicy.actionFor(SelectionMenuPolicy.ID_COMMENT));
+        assertEquals(SelectionMenuPolicy.Action.SEARCH_FILE,
+                SelectionMenuPolicy.actionFor(SelectionMenuPolicy.ID_SEARCH_FILE));
+        assertEquals(SelectionMenuPolicy.Action.TRANSLATE,
+                SelectionMenuPolicy.actionFor(SelectionMenuPolicy.ID_TRANSLATE));
     }
 
     @Test
@@ -282,6 +288,7 @@ public class SelectionMenuPolicyTest {
         assertEquals("copy", SelectionMenuPolicy.jsAction(SelectionMenuPolicy.Action.COPY));
         assertEquals("quote", SelectionMenuPolicy.jsAction(SelectionMenuPolicy.Action.QUOTE));
         assertEquals("comment", SelectionMenuPolicy.jsAction(SelectionMenuPolicy.Action.COMMENT));
+        assertEquals("translate", SelectionMenuPolicy.jsAction(SelectionMenuPolicy.Action.TRANSLATE));
     }
 
     @Test
@@ -301,10 +308,11 @@ public class SelectionMenuPolicyTest {
     /** MENU_ORDER must list exactly the long-press actions, quote first. */
     @Test
     public void menuOrderCoversAllLongPressActionsQuoteFirst() {
-        assertEquals(3, SelectionMenuPolicy.MENU_ORDER.length);
+        assertEquals(4, SelectionMenuPolicy.MENU_ORDER.length);
         assertEquals(SelectionMenuPolicy.ID_QUOTE, SelectionMenuPolicy.MENU_ORDER[0]);
         assertEquals(SelectionMenuPolicy.ID_COMMENT, SelectionMenuPolicy.MENU_ORDER[1]);
         assertEquals(SelectionMenuPolicy.ID_SEARCH_FILE, SelectionMenuPolicy.MENU_ORDER[2]);
+        assertEquals(SelectionMenuPolicy.ID_TRANSLATE, SelectionMenuPolicy.MENU_ORDER[3]);
     }
 
     /**
@@ -344,18 +352,19 @@ public class SelectionMenuPolicyTest {
      * contributes to it. Copy goes LAST so the two menus read the same way.
      */
     @Test
-    public void floatingMenuInstallsAllFourInOrderCopyLast() {
+    public void floatingMenuInstallsAllFiveInOrderCopyLast() {
         // A bare menu: the programmatic path builds it from scratch, so there is
         // no system Copy to rely on.
         Menu menu = new PopupMenu(RuntimeEnvironment.getApplication(), null).getMenu();
 
         SelectionMenuPolicy.installFloatingItems(menu, LABELS);
 
-        assertEquals(4, menu.size());
+        assertEquals(5, menu.size());
         assertEquals(SelectionMenuPolicy.ID_QUOTE, (int) ids(menu).get(0));
         assertEquals(SelectionMenuPolicy.ID_COMMENT, (int) ids(menu).get(1));
         assertEquals(SelectionMenuPolicy.ID_SEARCH_FILE, (int) ids(menu).get(2));
-        assertEquals(SelectionMenuPolicy.ID_COPY, (int) ids(menu).get(3));
+        assertEquals(SelectionMenuPolicy.ID_TRANSLATE, (int) ids(menu).get(3));
+        assertEquals(SelectionMenuPolicy.ID_COPY, (int) ids(menu).get(4));
         assertTrue(menu.findItem(SelectionMenuPolicy.ID_COPY) != null);
     }
 
@@ -418,18 +427,20 @@ public class SelectionMenuPolicyTest {
         SelectionMenuPolicy.installFloatingItems(menu, LABELS);
         SelectionMenuPolicy.installFloatingItems(menu, LABELS);
 
-        assertEquals(4, menu.size());
+        assertEquals(5, menu.size());
     }
 
     /** FLOATING_MENU_ORDER must list all actions, copy last (see the class doc). */
     @Test
     public void floatingMenuOrderCoversAllActionsCopyLast() {
-        assertEquals(4, SelectionMenuPolicy.FLOATING_MENU_ORDER.length);
+        assertEquals(5, SelectionMenuPolicy.FLOATING_MENU_ORDER.length);
         assertEquals(SelectionMenuPolicy.ID_QUOTE, SelectionMenuPolicy.FLOATING_MENU_ORDER[0]);
         assertEquals(SelectionMenuPolicy.ID_COMMENT, SelectionMenuPolicy.FLOATING_MENU_ORDER[1]);
         assertEquals(SelectionMenuPolicy.ID_SEARCH_FILE,
                 SelectionMenuPolicy.FLOATING_MENU_ORDER[2]);
-        assertEquals(SelectionMenuPolicy.ID_COPY, SelectionMenuPolicy.FLOATING_MENU_ORDER[3]);
+        assertEquals(SelectionMenuPolicy.ID_TRANSLATE,
+                SelectionMenuPolicy.FLOATING_MENU_ORDER[3]);
+        assertEquals(SelectionMenuPolicy.ID_COPY, SelectionMenuPolicy.FLOATING_MENU_ORDER[4]);
     }
 
     /**
@@ -449,6 +460,18 @@ public class SelectionMenuPolicyTest {
                 .createConfigurationContext(zhConfig())
                 .getString(R.string.selection_action_search_file);
         assertEquals("搜索文件", zh);
+    }
+
+    /**
+     * 翻译 is worded the same as the web toolbar's action — the native menu and
+     * the in-page bar must not offer two different words for one action.
+     */
+    @Test
+    public void translateLabelMatchesTheWebWording() {
+        String zh = RuntimeEnvironment.getApplication()
+                .createConfigurationContext(zhConfig())
+                .getString(R.string.selection_action_translate);
+        assertEquals("翻译", zh);
     }
 
     /**

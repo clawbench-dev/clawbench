@@ -136,10 +136,6 @@ func TestParseInbound_QuoteGoesLast(t *testing.T) {
 	if !strings.Contains(text, common.T("PushQuoteLabel")) || !strings.Contains(text, "原始问题") {
 		t.Errorf("the quoted body must survive, got %q", text)
 	}
-	// And the routing parse must still find the target.
-	if shortID, rest, ok := common.ParseSessionCommand(text); !ok || shortID != "deadbeef" {
-		t.Errorf("ParseSessionCommand(%q) = (%q, %q, %v), want deadbeef", text, shortID, rest, ok)
-	}
 }
 
 func TestParseInbound_FileWithoutName(t *testing.T) {
@@ -634,4 +630,32 @@ func TestHandleNewSession_CreatedReplyKeepsPathVerbatim(t *testing.T) {
 	got := textOf((*bodies)[0])
 	assert.Contains(t, got, "/srv/my_project")
 	assert.NotContains(t, got, "/srv/myproject")
+}
+
+// The "session was deleted after it was picked" path hands the user a fresh
+// session list instead of an error: their numbers no longer line up. That path
+// is the one place the list reply goes through commandRunner.
+func TestDeliverToSession_GoneSessionSendsAFreshList(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	mock := &mockDB{}
+	db = mock
+
+	// The send fails and the session is gone from the messenger, so
+	// DeliverToSession calls the "gone" callback.
+	messenger := &mockSessionMessenger{sendErr: errSend}
+	origMessenger := sessionMessenger
+	defer func() { sessionMessenger = origMessenger }()
+	sessionMessenger = messenger
+
+	mgr := NewManager(&model.WeChatConfig{BotToken: "tok"})
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	// Must not panic: the gone callback sends a list through the command runner
+	// even when there is nothing to list.
+	assert.NotPanics(t, func() {
+		mgr.deliverToSession(context.Background(), "u1", "ctx",
+			common.Route{Kind: common.RouteToSession, SessionID: "abcdef1234567890", Message: "hello"})
+	})
 }

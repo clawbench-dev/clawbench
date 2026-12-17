@@ -125,6 +125,8 @@ func TestServerMessage_Exit(t *testing.T) {
 // ---------- Error code constants ----------
 
 func TestErrorCodeConstants(t *testing.T) {
+	// These values are part of the frontend contract (web/src reads them from
+	// ServerMessage.errcode); a change here needs a matching frontend change.
 	assert.Equal(t, "shell_start_failed", ErrCodeShellFailed)
 	assert.Equal(t, "session_limit", ErrCodeSessionLimit)
 	assert.Equal(t, "platform_unsupported", ErrCodePlatformUnsupported)

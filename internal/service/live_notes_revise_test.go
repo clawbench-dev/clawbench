@@ -261,7 +261,7 @@ func TestReviseLiveNotesTranscript_AppliesPairsFromEveryChunk(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"` + answer + `"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	// Comfortably more than liveNotesReviseChunkRunes, and the word appears on
 	// both sides of the split.
@@ -294,7 +294,7 @@ func TestReviseLiveNotesTranscript_AppliesASpeakerSplit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"[00:00] 那我来补充一下 ==> 李四"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	segments := []LiveNoteSegment{
 		seg(1, "mic", "张三", 1_000, "这个方案我看行。那我来补充一下接口还没联调完"),
@@ -321,7 +321,7 @@ func TestReviseLiveNotesTranscript_PromptCoversSharedMicrophones(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"NO_CHANGES"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		Segments: []LiveNoteSegment{seg(1, "mic", "我", 1_000, "好")},
@@ -361,7 +361,7 @@ func TestReviseLiveNotesTranscript_WorksWithoutAnyContext(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"NO_CHANGES"}}]}`))
 	}))
 	defer srv.Close()
-	withAISummary(t, srv.URL)
+	withHelperModel(t, srv.URL)
 
 	got, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
 		Segments: []LiveNoteSegment{seg(1, "mic", "我", 1_000, "内容")},

@@ -22,8 +22,6 @@ func TestWriteMailError_ClientIDRequiredIsUpstreamFailure(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "MailClientIDRequired")
 }
 
-// ── providers: the model-list conflict ─────────────────────────────────────
-
 // Emptying a provider's model list breaks every config-directory agent bound to
 // it (the file no longer declares any model the CLI can resolve), so the edit is
 // refused with a 409 that NAMES those agents: without the names the user cannot

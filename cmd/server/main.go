@@ -31,11 +31,14 @@ import (
 	// go generate ./internal/ai/backends/all
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
+	"clawbench/internal/cfgmigrate"
+	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
+	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
 	"clawbench/internal/middleware"
@@ -52,6 +55,7 @@ import (
 	"clawbench/internal/push/webhook"
 	"clawbench/internal/push/wechat"
 	"clawbench/internal/rag"
+	"clawbench/internal/secretrequest"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/speech"
@@ -216,9 +220,50 @@ func agentForPush(agentID string) *model.Agent {
 	return nil
 }
 
-type dingtalkSessionMessenger struct{}
+// pushSessionInfo converts one service-level session row to the push
+// package's view. Shared by the three channel messengers so the field mapping
+// cannot drift between channels.
+func pushSessionInfo(s service.DingTalkSessionInfo) common.SessionInfo {
+	return common.SessionInfo{
+		ID:          s.ID,
+		Title:       s.Title,
+		ProjectPath: s.ProjectPath,
+		Backend:     s.Backend,
+		AgentID:     s.AgentID,
+		Model:       s.Model,
+	}
+}
 
-func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
+// pushSessionInfos converts a session list, preserving nil for an empty list.
+func pushSessionInfos(sessions []service.DingTalkSessionInfo) []common.SessionInfo {
+	result := make([]common.SessionInfo, len(sessions))
+	for i, s := range sessions {
+		result[i] = pushSessionInfo(s)
+	}
+	return result
+}
+
+// pushSessionInfoFor returns the push view of one session, or the underlying
+// error when the session does not exist.
+func pushSessionInfoFor(sessionID string) (common.SessionInfo, error) {
+	info, err := service.GetSessionInfoForPush(sessionID)
+	if err != nil {
+		return common.SessionInfo{}, err
+	}
+	return pushSessionInfo(info), nil
+}
+
+// listRecentSessionsForPush adapts service.ListRecentSessions to the push view.
+func listRecentSessionsForPush(limit int) ([]common.SessionInfo, error) {
+	sessions, err := service.ListRecentSessions(limit)
+	if err != nil {
+		return nil, err
+	}
+	return pushSessionInfos(sessions), nil
+}
+
+// findSessionsByPrefixForPush adapts the session search to the push view.
+func findSessionsByPrefixForPush(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
 	var sessions []service.DingTalkSessionInfo
 	var err error
 	if runningOnly {
@@ -229,37 +274,17 @@ func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly 
 	if err != nil {
 		return nil, err
 	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return pushSessionInfos(sessions), nil
+}
+
+type dingtalkSessionMessenger struct{}
+
+func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (dingtalkSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (dingtalkSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -267,18 +292,7 @@ func (dingtalkSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (dingtalkSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (dingtalkSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
@@ -355,47 +369,11 @@ func (feishuDBAdapter) SetLastSessionID(userID, sessionID string) error {
 type feishuSessionMessenger struct{}
 
 func (feishuSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
-	var sessions []service.DingTalkSessionInfo
-	var err error
-	if runningOnly {
-		sessions, err = service.FindRunningSessionsByPrefix(prefix)
-	} else {
-		sessions, err = service.FindSessionsByPrefix(prefix)
-	}
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (feishuSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (feishuSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -403,18 +381,7 @@ func (feishuSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (feishuSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (feishuSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
@@ -517,47 +484,11 @@ func (wechatDBAdapter) SetContextToken(userID, token string) error {
 type wechatSessionMessenger struct{}
 
 func (wechatSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
-	var sessions []service.DingTalkSessionInfo
-	var err error
-	if runningOnly {
-		sessions, err = service.FindRunningSessionsByPrefix(prefix)
-	} else {
-		sessions, err = service.FindSessionsByPrefix(prefix)
-	}
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return findSessionsByPrefixForPush(prefix, runningOnly)
 }
 
 func (wechatSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInfo, error) {
-	sessions, err := service.ListRecentSessions(limit)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]common.SessionInfo, len(sessions))
-	for i, s := range sessions {
-		result[i] = common.SessionInfo{
-			ID:          s.ID,
-			Title:       s.Title,
-			ProjectPath: s.ProjectPath,
-			Backend:     s.Backend,
-			AgentID:     s.AgentID,
-			Model:       s.Model,
-		}
-	}
-	return result, nil
+	return listRecentSessionsForPush(limit)
 }
 
 func (wechatSessionMessenger) IsSessionRunning(sessionID string) bool {
@@ -565,18 +496,7 @@ func (wechatSessionMessenger) IsSessionRunning(sessionID string) bool {
 }
 
 func (wechatSessionMessenger) GetSessionInfo(sessionID string) (common.SessionInfo, error) {
-	info, err := service.GetSessionInfoForPush(sessionID)
-	if err != nil {
-		return common.SessionInfo{}, err
-	}
-	return common.SessionInfo{
-		ID:          info.ID,
-		Title:       info.Title,
-		ProjectPath: info.ProjectPath,
-		Backend:     info.Backend,
-		AgentID:     info.AgentID,
-		Model:       info.Model,
-	}, nil
+	return pushSessionInfoFor(sessionID)
 }
 
 func (wechatSessionMessenger) SendMessageToSession(sessionID, message string, files []model.FileEntry) error {
@@ -1058,12 +978,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Load configuration — config/config.yaml is optional
 	var cfg model.Config
 	var presence map[string]bool
-	// Legacy value extracted from the raw map for migration (chat.user_nickname
-	// moved to the first-class user section).
-	var legacyUserNickname string
-	// rawConfigMap is the whole file as parsed YAML. Kept because the typed
-	// struct silently drops keys it no longer has, and the stt migration needs
-	// the old flat stt.* fields to move them into the per-engine sections.
+	// rawConfigMap is the whole file as parsed YAML. It is handed to
+	// cfgmigrate so a file written by an older build can be cleaned once and
+	// rewritten with config_version set — after that nothing reads old key
+	// names.
 	var rawConfigMap map[string]any
 
 	// Search for config in priority order:
@@ -1079,18 +997,31 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			fmt.Fprintf(os.Stderr, "Failed to parse %s: %v\n", configPath, err)
 			os.Exit(1)
 		}
-		presence = model.ParsePresenceMap(raw)
 		rawConfigMap = raw
 
-		// Capture the legacy chat.user_nickname for migration into the
-		// first-class user section. It was a chat field until the nickname
-		// became the human user's identity, used by meetings and injected into
-		// agent prompts as well.
-		if chatMap, ok := raw["chat"].(map[string]any); ok {
-			if n, ok := chatMap["user_nickname"].(string); ok && strings.TrimSpace(n) != "" {
-				legacyUserNickname = n
+		// One-time cleanup of old config key names. A file that has not been
+		// cleaned yet is rewritten to the current shape and stamped with
+		// config_version; a failure only logs — the server still starts with
+		// whatever the typed unmarshal produced below.
+		if !cfgmigrate.IsClean(rawConfigMap) {
+			if cfgmigrate.Clean(rawConfigMap) {
+				if werr := cfgwrite.WriteRaw(rawConfigMap); werr != nil {
+					slog.Warn("config cleanup could not be written back; old keys stay on disk",
+						"path", configPath, "err", werr)
+				} else {
+					slog.Info("config.yaml cleaned to the current format",
+						"path", configPath, "version", cfgmigrate.ConfigVersion)
+				}
+			}
+			// Re-encode the cleaned map so the typed unmarshal reads the new
+			// key names.
+			if cleaned, merr := yaml.Marshal(rawConfigMap); merr == nil {
+				data = cleaned
+			} else {
+				slog.Warn("config cleanup could not be re-encoded", "err", merr)
 			}
 		}
+		presence = model.ParsePresenceMap(rawConfigMap)
 
 		// Parse into typed config struct
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
@@ -1104,25 +1035,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	// If file doesn't exist: cfg stays zero-value, presence is nil → all defaults apply
 
-	// Migrate legacy chat.user_nickname into user.nickname. The new value wins
-	// when both are present (a user who already edited the new key must not be
-	// overwritten by the stale one). A legacy value equal to the fallback
-	// literal is DROPPED: the old ApplyDefaults materialized "User" into every
-	// config, so keeping it would make an unconfigured install look configured
-	// (and would pre-fill "User" in the meeting UI). An empty value now means
-	// "not configured", and the literal is applied at use time.
-	if strings.TrimSpace(cfg.User.Nickname) == "" {
-		if legacy := strings.TrimSpace(legacyUserNickname); legacy != "" && legacy != model.DefaultUserNickname {
-			cfg.User.Nickname = legacy
-		}
-	}
-
-	// Move the pre-per-engine flat stt.* keys into their engine sections before
-	// defaults run: the typed struct no longer has those fields, so they would
-	// otherwise be dropped silently and every existing install would come up
-	// with an empty recogniser configuration.
-	model.MigrateLegacySTT(rawConfigMap, &cfg, presence)
-
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
 	// 功能自己的默认值（开关缺省为开、调参范围等）住在
@@ -1131,6 +1043,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 包（会成环），而配置包必须能被 handler 直接引用。
 	pluginconfig.ApplyDefaults(&cfg, presence)
 	model.ConfigInstance = cfg
+	// Close the embedded meeting TCP relay on normal exit (it is started lazily
+	// per meeting; Stop is a no-op when idle).
+	defer liveturn.Stop()
 	// Publish the MCP snapshot before any agent connection can be created:
 	// internal/ai reads the list through an atomic pointer rather than the
 	// mutable ConfigInstance (see model.PublishMCPSnapshot).
@@ -1627,12 +1542,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// path, so a large PDF never blocks the upload response.
 	kb.StartIndexer()
 
-	// Start cleanup worker for archived data
-	rag.StartCleanupWorker(cfg.RAG)
+	// Session deletion cleanup (soft delete → physical purge) is started below.
 
-	// Start session archive cleanup worker. It purges RAG chunks for expired
-	// sessions directly through internal/rag (no callback indirection): the
-	// service↔rag import cycle that once required injection is gone.
+	// Start the session delete cleanup worker. It physically removes sessions
+	// the user deleted once their retention period expires (delete itself is a
+	// soft delete). It purges RAG chunks directly through internal/rag (no
+	// callback indirection): the service↔rag import cycle that once required
+	// injection is gone.
 	service.StartSessionCleanupWorker(cfg)
 
 	// Start upload retention cleanup. Off by default: it deletes files, so it
@@ -1989,6 +1905,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
 	// 而不是让 MCP 进程干等到 2 分钟超时。
 	defer confirm.Default().Close()
+	defer secretrequest.Default().Close()
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
 	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。
@@ -2249,6 +2166,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
+		// Release the embedded meeting TCP relay listener as well: it is
+		// normally bound only while a meeting is in progress, but a restart
+		// while one is running must not leave the port held by the outgoing
+		// process (same reasoning as the SSH port above).
+		liveturn.Stop()
 
 		// 1. Cancel running tasks and all interactive session contexts
 		//    so their executors can finalize. Must happen before the stream waits,
@@ -2515,7 +2437,7 @@ func hotReloadReconfigure(port int) {
 	// handler.applyPluginDisableEffects).
 	syncPluginLifecycle(cfg)
 
-	// --- Session cleanup: reconfigure archive retention worker ---
+	// --- Session cleanup: reconfigure deleted-session retention worker ---
 	service.ReconfigureSessionCleanup(cfg)
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---
@@ -2833,29 +2755,37 @@ func newMinimaxTTSProvider(cfg model.Config) *speech.MinimaxTTSProvider {
 	return p
 }
 
-// buildAISummarizer creates an LLM summarizer from the shared ai_summary config.
-// Returns nil when the summary model is not configured.
+// buildAISummarizer creates an LLM summarizer for ONE scene (场景).
+// Returns nil when that scene's model is not configured.
+//
+// The scene is passed in rather than read from config here so the caller cannot
+// accidentally build the TTS summarizer from another scene's model — the
+// resolution (scene → its own entry → 通用辅助模型) happens in
+// model.ResolveHelperModelConfig, which needs no Config argument and reads the
+// live ConfigInstance.
 //
 // The gate is SummaryConfigured, so both supported shapes work: a bound provider
 // row (what the settings page writes) and the endpoint block left in
-// ai_summary.api by an older config.
+// helper_model.api by an older config.
 //
 // It resolves the model through the provider registry, so it may only be called
 // after service.LoadProvidersIntoMemory — see the SetSummarizer call site.
-func buildAISummarizer(cfg model.Config) summarize.Summarizer {
-	baseURL, _, format, ok := cfg.AISummary.SummaryEndpoint()
+func buildAISummarizer(task model.SummaryTask) summarize.Summarizer {
+	cfg := model.ResolveHelperModelConfig(task)
+	baseURL, _, format, ok := cfg.SummaryEndpoint()
 	if !ok {
 		return nil
 	}
-	s := summarize.NewAISummarizer(cfg.AISummary)
+	s := summarize.NewAISummarizer(cfg)
 	if s == nil {
 		return nil
 	}
 	slog.Info(
 		"ai summarizer configured",
+		slog.String("scene", string(task)),
 		slog.String("format", summarize.ResolveFormat(baseURL, format)),
 		slog.String("base_url", baseURL),
-		slog.String("model", cfg.AISummary.SummaryModel()),
+		slog.String("model", cfg.SummaryModel()),
 	)
 	return s
 }
@@ -2875,7 +2805,7 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 	case "", summarizeBackendSimple:
 		return summarize.NewSimple()
 	case summarizeBackendAPI:
-		s := buildAISummarizer(cfg)
+		s := buildAISummarizer(model.SummaryTaskTTSSummary)
 		if s == nil {
 			slog.Error("summarize.tts_backend is \"api\" but no summary model is configured, falling back to simple (bind a provider in settings)")
 			return summarize.NewSimple()
@@ -2883,7 +2813,7 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 		return s
 	case summarizeBackendAuto:
 		// api may be nil here: auto degrades to simple when no LLM is set.
-		api := buildAISummarizer(cfg)
+		api := buildAISummarizer(model.SummaryTaskTTSSummary)
 		slog.Info(
 			"tts summarizer configured",
 			slog.String("backend", summarizeBackendAuto),

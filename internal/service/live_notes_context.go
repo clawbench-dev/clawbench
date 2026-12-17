@@ -12,6 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"clawbench/internal/textutil"
+
+	"clawbench/internal/projectdoc"
 	"clawbench/internal/store"
 )
 
@@ -81,7 +84,7 @@ func LiveNoteGlossaryPromptSection(title string, files []LiveNoteFile, segments 
 		add(liveNoteBaseName(f.Path))
 		add(liveNoteBaseName(f.Name))
 	}
-	for _, term := range liveNoteDocTerms(strings.Join(projectContext(projectPath), "\n")) {
+	for _, term := range liveNoteDocTerms(strings.Join(projectdoc.Read(projectPath), "\n")) {
 		add(term)
 	}
 	if len(terms) == 0 {
@@ -616,7 +619,7 @@ func liveNoteTodoSection(minutes string) string {
 	if text == "" {
 		return ""
 	}
-	return truncateRunes(text, liveNoteTodoSectionMaxRunes)
+	return textutil.TruncateRunes(text, liveNoteTodoSectionMaxRunes, "...(truncated)")
 }
 
 // liveNoteIsTodoHeading reports whether a Markdown heading names the action

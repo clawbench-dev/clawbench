@@ -12,27 +12,15 @@ import (
 
 // --- Backend plugin registration ---
 
-func TestCursorBackendPlugin_RegisteredInBackends(t *testing.T) {
+func TestCursorBackendPlugin_SpecCommandAndAliases(t *testing.T) {
 	plugin := backends.Lookup("cursor")
 	require.NotNil(t, plugin, "cursor should be registered in backends registry")
-	assert.Equal(t, "cursor", plugin.ID)
-}
 
-func TestCursorBackendPlugin_SpecFields(t *testing.T) {
-	plugin := backends.Lookup("cursor")
-	require.NotNil(t, plugin)
-
-	assert.Equal(t, "cursor", plugin.Spec.ID)
-	assert.Equal(t, "cursor", plugin.Spec.Backend)
 	assert.Equal(t, "cursor-agent", plugin.Spec.DefaultCmd)
 	// No AltCmd: `agent` collides with the Grok CLI's own `agent` binary, so a
 	// generic alias would create a phantom Cursor agent on Grok-only installs.
 	assert.Empty(t, plugin.Spec.AltCmd, "`agent` collides with Grok's CLI; cursor-agent is the only safe name")
-	assert.Equal(t, "Cursor", plugin.Spec.Name)
 	assert.Equal(t, "cursor-agent acp", plugin.Spec.AcpCommand)
-	assert.Equal(t, "curl https://cursor.com/install -fsS | bash", plugin.Spec.InstallCmd)
-	assert.Equal(t, 9, plugin.Spec.SortOrder)
-	assert.NotEmpty(t, plugin.Spec.NativeSkillsDirs)
 }
 
 // The ACP command must spawn the same binary that detection checks, or a user

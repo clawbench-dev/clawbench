@@ -31,8 +31,8 @@ var BuiltinServerForTest func() (model.MCPServer, bool, string)
 // BuiltinServer 返回内置工具服务的配置。
 //
 // 它是可选服务列表里的一条虚拟服务：用户在智能体的 MCP 策略里勾上它
-// （selected 的 names 含 clawbench，或策略为 all）时，ResolveMCPServers
-// 通过本函数生成实际配置。它本身不做策略判断——那是 ResolveMCPServers 的事。
+// （或策略为 all，默认就是 all）时，ResolveMCPServers 通过本函数生成实际
+// 配置。它本身不做策略判断——那是 ResolveMCPServers 的事。
 //
 // 返回 ok=false 时，reason 非空表示「本来想挂但没挂上」，应转达给模型
 // （让模型能说「内置工具没挂上，原因是 X」）；reason 为空表示「本就不该挂」，

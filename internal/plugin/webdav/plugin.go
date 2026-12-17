@@ -133,10 +133,10 @@ func readOnlyAllowed(method string) bool {
 
 // authorized 校验请求带来的 Basic 认证凭据。
 //
-// 用户名或密码任一为空即拒绝：半套凭据的配置界面看起来"已启用"，但任何
-// 都进不来，让它明确拒绝比让它静默接受一个空用户名安全。
+// 用户名固定为 model.DefaultWebDAVUsername（配置里没有这一项）；密码为空
+// 即拒绝：半套凭据的配置界面看起来"已启用"，但任何都进不来。
 func authorized(r *http.Request, cfg model.WebDAVConfig) bool {
-	if cfg.Username == "" || cfg.Password == "" {
+	if cfg.Password == "" {
 		return false
 	}
 	user, pass, ok := r.BasicAuth()
@@ -145,7 +145,7 @@ func authorized(r *http.Request, cfg model.WebDAVConfig) bool {
 	}
 	// 常量时间比较：WebDAV 挂在公网上时，普通比较会把长度和前缀泄漏给
 	// 计时攻击。
-	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(cfg.Username)) == 1
+	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(model.DefaultWebDAVUsername)) == 1
 	passOK := subtle.ConstantTimeCompare([]byte(pass), []byte(cfg.Password)) == 1
 	return userOK && passOK
 }

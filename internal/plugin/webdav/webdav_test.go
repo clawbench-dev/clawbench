@@ -67,7 +67,6 @@ func enabledConfig(root string) model.WebDAVConfig {
 	return model.WebDAVConfig{
 		Enabled:  true,
 		Root:     root,
-		Username: model.DefaultWebDAVUsername,
 		Password: "s3cret",
 		ReadOnly: true,
 		Hide:     []string{".git", "node_modules", ".env", ".ssh", "config"},
@@ -382,13 +381,15 @@ func TestReadOnlyAllowed(t *testing.T) {
 func TestAuthorized_RequiresBothHalves(t *testing.T) {
 	req := httptest.NewRequest("PROPFIND", "/dav/", http.NoBody)
 	req.SetBasicAuth("", "")
-	cfg := model.WebDAVConfig{Enabled: true, Username: model.DefaultWebDAVUsername, Password: ""}
+	cfg := model.WebDAVConfig{Enabled: true, Password: ""}
 	if authorized(req, cfg) {
 		t.Fatal("empty password must not authenticate")
 	}
-	cfg = model.WebDAVConfig{Enabled: true, Username: "", Password: "s3cret"}
-	if authorized(req, cfg) {
-		t.Fatal("empty username must not authenticate")
+	// 用户名不匹配同样拒绝。
+	req2 := httptest.NewRequest("PROPFIND", "/dav/", http.NoBody)
+	req2.SetBasicAuth("someone-else", "s3cret")
+	if authorized(req2, model.WebDAVConfig{Enabled: true, Password: "s3cret"}) {
+		t.Fatal("a wrong username must not authenticate")
 	}
 }
 

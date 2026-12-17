@@ -1558,6 +1558,9 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// BuildChatRequest, so the cross-agent skill table must be appended here
 	// too — otherwise a task would run without the skills a chat turn sees.
 	systemPrompt = AppendSkillsSection(systemPrompt, task.AgentID, projectPath)
+	// Confirmed memories, same as a chat turn: a task that forgets what a chat
+	// remembers is the drift this call exists to prevent.
+	systemPrompt = AppendMemorySection(systemPrompt, projectPath)
 	// Replace {{PROJECT_PATH}} per-request with the actual project path for this task
 	if projectPath != "" {
 		systemPrompt = strings.ReplaceAll(systemPrompt, "{{PROJECT_PATH}}", projectPath)
@@ -1698,15 +1701,21 @@ func InspectInChatTargetSession(sessionID, projectPath string) (backend, agentID
 	var projectID int64
 	var sessionType string
 	var archivedInt int
+	var deleted int
 	err = store.ReadDB().QueryRow(
-		`SELECT backend, agent_id, archived, project_id, session_type FROM chat_sessions WHERE id = ?`,
+		`SELECT backend, agent_id, archived, (deleted_at IS NOT NULL), project_id, session_type FROM chat_sessions WHERE id = ?`,
 		sessionID,
-	).Scan(&backend, &agentID, &archivedInt, &projectID, &sessionType)
+	).Scan(&backend, &agentID, &archivedInt, &deleted, &projectID, &sessionType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, fmt.Errorf("session %s does not exist", sessionID)
 	}
 	if err != nil {
 		return "", "", false, err
+	}
+	if deleted != 0 {
+		// A deleted conversation is not an archive: the task must fall back to
+		// standalone execution instead of resurrecting it.
+		return "", "", false, fmt.Errorf("session %s is deleted", sessionID)
 	}
 	if sessionType != store.SessionTypeChat {
 		return "", "", false, fmt.Errorf("session %s is not a conversation (type %s)", sessionID, sessionType)
@@ -2163,6 +2172,39 @@ func truncateScriptOutput(s string, truncated bool) string {
 	return strings.TrimRight(s, "\n") + scriptTruncationMarker
 }
 
+// taskFullColumns is the full SELECT list (28 columns + unread_count) scanned
+// by scanScheduledTask. Kept in one place so every full-row read lists the
+// columns in the same order the scanner expects.
+const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
+	s.trigger_mode, s.event_types,
+	s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
+	s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
+	s.last_read_at, s.created_at, s.updated_at,
+	(SELECT COUNT(*) FROM task_executions e
+	 WHERE e.task_id = s.id AND e.read_at IS NULL AND e.status NOT IN ('running', 'skipped')) AS unread_count`
+
+// scanScheduledTask scans one full scheduled_tasks row into t (taskFullColumns
+// order) and applies the bool/null-time conversions.
+func scanScheduledTask(t *model.ScheduledTask, scan func(dest ...any) error) error {
+	var lastRun, nextRun, lastRead sql.NullTime
+	var hasAttachment int
+	if err := scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
+		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
+		return err
+	}
+	if lastRun.Valid {
+		t.LastRunAt = &lastRun.Time
+	}
+	if nextRun.Valid {
+		t.NextRunAt = &nextRun.Time
+	}
+	t.MailHasAttachment = hasAttachment != 0
+	if lastRead.Valid {
+		t.LastReadAt = &lastRead.Time
+	}
+	return nil
+}
+
 // GetTasks retrieves all tasks for a project path. If projectPath is empty, retrieves all tasks.
 func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	var tasks []model.ScheduledTask
@@ -2170,13 +2212,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	var args []interface{}
 
 	if projectPath == "" {
-		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
-			s.trigger_mode, s.event_types,
-			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
-			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
-			s.last_read_at, s.created_at, s.updated_at,
-			(SELECT COUNT(*) FROM task_executions e
-			 WHERE e.task_id = s.id AND e.read_at IS NULL AND e.status NOT IN ('running', 'skipped')) AS unread_count
+		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id
 			ORDER BY s.created_at DESC`
@@ -2185,13 +2221,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		if idErr != nil {
 			return nil, idErr
 		}
-		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
-			s.trigger_mode, s.event_types,
-			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
-			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
-			s.last_read_at, s.created_at, s.updated_at,
-			(SELECT COUNT(*) FROM task_executions e
-			 WHERE e.task_id = s.id AND e.read_at IS NULL AND e.status NOT IN ('running', 'skipped')) AS unread_count
+		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id
 			WHERE s.project_id = ? ORDER BY s.created_at DESC`
@@ -2206,21 +2236,8 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 
 	for rows.Next() {
 		var t model.ScheduledTask
-		var lastRun, nextRun, lastRead sql.NullTime
-		var hasAttachment int
-		if err := rows.Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
-			&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
+		if err := scanScheduledTask(&t, rows.Scan); err != nil {
 			return nil, err
-		}
-		if lastRun.Valid {
-			t.LastRunAt = &lastRun.Time
-		}
-		if nextRun.Valid {
-			t.NextRunAt = &nextRun.Time
-		}
-		t.MailHasAttachment = hasAttachment != 0
-		if lastRead.Valid {
-			t.LastReadAt = &lastRead.Time
 		}
 		tasks = append(tasks, t)
 	}
@@ -2230,34 +2247,15 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 // GetTaskByID retrieves a single task by its ID.
 func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 	var t model.ScheduledTask
-	var lastRun, nextRun, lastRead sql.NullTime
-	var hasAttachment int
-	err := store.ReadDB().QueryRow(
-		`SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
-		s.trigger_mode, s.event_types,
-		s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
-		s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
-		s.last_read_at, s.created_at, s.updated_at,
-		(SELECT COUNT(*) FROM task_executions e
-		 WHERE e.task_id = s.id AND e.read_at IS NULL AND e.status NOT IN ('running', 'skipped')) AS unread_count
+	row := store.ReadDB().QueryRow(
+		`SELECT `+taskFullColumns+`
 		FROM scheduled_tasks s
 		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.id = ?`,
 		id,
-	).Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
-		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount)
-	if err != nil {
+	)
+	if err := scanScheduledTask(&t, row.Scan); err != nil {
 		return nil, err
-	}
-	if lastRun.Valid {
-		t.LastRunAt = &lastRun.Time
-	}
-	if nextRun.Valid {
-		t.NextRunAt = &nextRun.Time
-	}
-	t.MailHasAttachment = hasAttachment != 0
-	if lastRead.Valid {
-		t.LastReadAt = &lastRead.Time
 	}
 	return &t, nil
 }

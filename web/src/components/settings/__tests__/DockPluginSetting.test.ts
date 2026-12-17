@@ -160,15 +160,18 @@ describe('DockPluginSetting', () => {
   it('renders the three presets and a row for every feature, tabs and backend-only alike', () => {
     const wrapper = mountSetting()
     expect(wrapper.findAll('.preset-card')).toHaveLength(3)
-    // Left-dock tabs + the features without one (WebDAV, and the app center
-    // since it lost its tab). All are features, so all get a row.
+    // Left-dock tabs + the features without one (WebDAV, PDF translation and
+    // the app center since it lost its tab). All are features, so all get a
+    // row.
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(14)
+    expect(DOCK_TABS).toHaveLength(15)
     // 应用中心 has no tab any more: its settings page is the only way in.
-    expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'appcenter'])
-    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(16)
+    // PDF 译文 is a switch on the PDF preview, not a page, so it has no tab
+    // either — but it still owns a server master switch.
+    expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'pdftrans', 'appcenter'])
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(18)
   })
 
   // A settings-search hit hands over the plugin ids to narrow to (issue #691:
@@ -200,7 +203,11 @@ describe('DockPluginSetting', () => {
   it('labels every feature without a left-column tab', () => {
     const wrapper = mountSetting()
     const labelled = DOCK_BACKEND_ONLY_TABS.map((tab) => tab.id)
-    expect(labelled, 'webdav and the app center have no tab').toEqual(['webdav', 'appcenter'])
+    expect(labelled, 'webdav, PDF translation and the app center have no tab').toEqual([
+      'webdav',
+      'pdftrans',
+      'appcenter',
+    ])
 
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       const chip = row(wrapper, tab.id).find('[data-dock-surface="backend"]')
@@ -441,6 +448,9 @@ describe('DockPluginSetting', () => {
       // in `disableFeatures`, so the standard preset leaves it ON — unlike
       // forge/terminal, sharing files is not a developer-only concern.
       webdav: { enabled: true },
+      // pdftrans is a backend-only feature with its own master switch; the
+      // standard preset leaves it on like webdav.
+      pdftrans: { enabled: true },
     })
     expect(useDockPlugins().preset.value).toBe('standard')
     expect(isDockTabHidden('forge')).toBe(true)

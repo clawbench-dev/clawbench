@@ -82,6 +82,7 @@ func setupTestDBForTTS(t *testing.T) (*sql.DB, func()) {
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			context_state TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			last_read_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -2435,6 +2436,7 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 			group_id TEXT DEFAULT '',
 			external_session_id TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(backend, id)
@@ -3774,6 +3776,7 @@ func setupTestDBForToolCallMigration(t *testing.T) func() {
 			session_type TEXT NOT NULL DEFAULT 'chat',
 			group_id TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(backend, id)
@@ -4138,6 +4141,7 @@ func setupTestDBForMessageStats(t *testing.T) func() {
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			context_state TEXT DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
+			deleted_at DATETIME,
 			last_read_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

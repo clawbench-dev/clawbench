@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick, defineComponent } from 'vue'
 import { readFileSync } from 'node:fs'
@@ -150,15 +150,15 @@ describe('TocPanel — editor dirty path', () => {
     spy.mockClear()
 
     const wrapper = mountPanel({
-      file: { name: 'main.go', content: 'func main() {}', path: '/main.go' },
+      file: { name: 'doc.md', content: '# Live Heading\n## Sub', path: '/doc.md' },
     })
     await nextTick()
     await nextTick()
     // fetchCodeSymbols should NOT be called because editor is dirty
     expect(spy).not.toHaveBeenCalled()
-    // Should still have items from regex extraction
+    // Should still show the outline from the local regex extraction
     const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBeGreaterThanOrEqual(0)
+    expect(items.map(i => i.text())).toEqual(['Live Heading', 'Sub'])
 
     mockIsEditorDirty = false
   })
@@ -214,15 +214,16 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
     vi.mocked(fetchCodeSymbols).mockResolvedValueOnce(null)
 
     const wrapper = mountPanel({
-      file: { name: 'main.go', content: 'package main', path: '/main.go' },
+      file: { name: 'doc.md', content: '# Fallback Title\n## Child', path: '/doc.md' },
     })
     await nextTick()
     await new Promise(r => setTimeout(r, 50))
     await nextTick()
-    // extractToc for go with no matching patterns should give empty
+    // Regex extraction of the markdown headings takes over when the backend
+    // symbol service has nothing to offer.
     const items = wrapper.findAll('.toc-item')
-    // Go regex fallback may not extract from plain text
-    expect(items.length).toBeGreaterThanOrEqual(0)
+    expect(items.length).toBe(2)
+    expect(items[0].text()).toContain('Fallback Title')
   })
 
   it('falls back to extractToc when fetchCodeSymbols throws', async () => {
@@ -230,13 +231,14 @@ describe('TocPanel — fetchCodeSymbols with results', () => {
     vi.mocked(fetchCodeSymbols).mockRejectedValueOnce(new Error('network'))
 
     const wrapper = mountPanel({
-      file: { name: 'main.go', content: 'package main', path: '/main.go' },
+      file: { name: 'doc.md', content: '# Fallback Title\n## Child', path: '/doc.md' },
     })
     await nextTick()
     await new Promise(r => setTimeout(r, 50))
     await nextTick()
     const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBeGreaterThanOrEqual(0)
+    expect(items.length).toBe(2)
+    expect(items[1].text()).toContain('Child')
   })
 
   it('deduplicates heading IDs from code symbols', async () => {
@@ -286,9 +288,10 @@ describe('TocPanel — watch cancellation', () => {
     await new Promise(r => setTimeout(r, 50))
     await nextTick()
 
-    // Second call should render "Real" from the new file
-    const items = wrapper.findAll('.toc-item')
-    expect(items.length).toBeGreaterThanOrEqual(1)
+    // Second call should render "Real" from the new file and never "Stale"
+    const labels = wrapper.findAll('.toc-item').map(i => i.text())
+    expect(labels.join(' ')).toContain('Real')
+    expect(labels.join(' ')).not.toContain('Stale')
   })
 })
 
@@ -306,8 +309,8 @@ describe('TocPanel — search filtering', () => {
     await nextTick()
 
     const items = wrapper.findAll('.toc-item')
-    // Should only show items matching "beta"
-    expect(items.length).toBeLessThanOrEqual(3)
+    // Should only show the heading matching "beta"
+    expect(items.map(i => i.text())).toEqual(['Beta'])
   })
 })
 
@@ -318,12 +321,12 @@ describe('TocPanel — onBeforeUnmount', () => {
       file: { name: 'readme.md', content: '# Test', path: '/test.md' },
     })
     await nextTick()
+    await new Promise(r => setTimeout(r, 50))
     await nextTick()
 
     wrapper.unmount()
-    // onBeforeUnmount should disconnect observer (may or may not have been set up)
-    // At minimum, unmount should not throw
-    expect(true).toBe(true)
+    // onBeforeUnmount disconnects the viewport-tracking observer.
+    expect(disconnectSpy).toHaveBeenCalled()
     disconnectSpy.mockRestore()
   })
 })
@@ -726,6 +729,12 @@ function readSource(relPath: string): string {
 // `.ProseMirror` surface. The outline then comes from the live headings, not
 // the saved markdown text.
 describe('TocPanel — visual editor outline', () => {
+  afterEach(() => {
+    // The visual editor presence is detected from the global DOM; leave a
+    // ProseMirror surface behind and every later test mounts in visual mode.
+    document.querySelectorAll('.ProseMirror').forEach(el => el.closest('[data-file-path]')?.remove() ?? el.remove())
+  })
+
   function mountVisualPanel() {
     document.body.innerHTML = `
       <div data-file-path="/notes.md"><div class="ProseMirror">

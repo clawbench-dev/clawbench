@@ -1180,7 +1180,7 @@ describe('SessionList', () => {
     await flushPromises()
     mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
     await wrapper.vm.destroyFromMenu('s1')
-    expect(mockDialogHolder.lastOptions?.confirmText).toBe('common.remove')
+    expect(mockDialogHolder.lastOptions?.confirmText).toBe('chat.actions.destroySession')
     expect(mockDialogHolder.lastOptions?.dangerous).toBe(true)
     expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
   })
@@ -2543,7 +2543,7 @@ describe('SessionList', () => {
     it('rename from the menu offers generate when the summary model is configured', async () => {
       mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
       mockDialogHolder.prompt = vi.fn().mockResolvedValue(null)
-      settingsHolder.serverConfig.value = { ai_summary: { provider_id: 7 } }
+      settingsHolder.serverConfig.value = { helper_model: { provider_id: 7 } }
       mockGenerateSessionTitle.mockResolvedValue('Generated Title')
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
@@ -2561,7 +2561,7 @@ describe('SessionList', () => {
     it('rename from the menu toasts when generation yields no title', async () => {
       mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
       mockDialogHolder.prompt = vi.fn().mockResolvedValue(null)
-      settingsHolder.serverConfig.value = { ai_summary: { provider_id: 7 } }
+      settingsHolder.serverConfig.value = { helper_model: { provider_id: 7 } }
       mockGenerateSessionTitle.mockResolvedValue(null)
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
@@ -2864,14 +2864,14 @@ describe('SessionList', () => {
       // first: a declined confirm must not destroy anything.
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(false)
       await openFor()
-      clickLastMenu('common.remove')
+      clickLastMenu('chat.actions.destroySession')
       await flushPromises()
       expect(wrapper.vm.contextMenu.visible).toBe(false)
       expect(wrapper.emitted('destroy')).toBeFalsy()
 
       mockDialogHolder.confirm = vi.fn().mockResolvedValue(true)
       await openFor()
-      clickLastMenu('common.remove')
+      clickLastMenu('chat.actions.destroySession')
       await flushPromises()
       expect(wrapper.emitted('destroy')![0]).toEqual(['s1'])
       wrapper.unmount()

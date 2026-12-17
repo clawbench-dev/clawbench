@@ -32,6 +32,10 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
+	"clawbench/internal/secretredact"
+	"clawbench/internal/secretrequest"
+	"clawbench/internal/secretstore"
+	"clawbench/internal/secrettools"
 	"clawbench/internal/skill"
 )
 
@@ -314,7 +318,13 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 		if release != nil {
 			defer release()
 		}
-		spec.ExtraTools = toolList
+		// Credentials travel the same tool-calling path as MCP tools: no prompt
+		// section lists them; secret_list is how the model discovers names.
+		secretTools, redact, redactionActive := attachSecrets(spec.Policy)
+		spec.ExtraTools = append(spec.ExtraTools, toolList...)
+		spec.ExtraTools = append(spec.ExtraTools, secretTools...)
+		spec.Redact = redact
+		spec.RedactionActive = redactionActive
 		spec.ToolNotes = append(spec.ToolNotes, notes...)
 
 		runEvents := agentcore.Run(ctx, spec)
@@ -323,6 +333,30 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 		}
 	}()
 	return ch, nil
+}
+
+// attachSecrets wires the saved credentials into a built-in agent turn as
+// ordinary tools (the same tools.Tool interface MCP tools use) and returns a
+// scrubber the runner applies to every tool result.
+//
+// Nothing is added to the system prompt: the model discovers credential names
+// by calling secret_list and asks for missing ones with secret_request. The
+// tools are gated on the exec capability because secret_run can run shell
+// commands and secret_http can reach the network — the same reach bash already
+// grants. They are attached even when the vault is empty so secret_request can
+// ask the user for the first credential.
+func attachSecrets(policy model.ToolPolicy) ([]tools.Tool, func(string) string, func() bool) {
+	if !policy.Has(model.CapExec) {
+		return nil, nil, nil
+	}
+	values, err := secretstore.ResolveAll()
+	if err != nil {
+		slog.Warn("builtin: failed to load credentials for turn", "err", err)
+		values = nil
+	}
+	reg := secretredact.NewRegistry()
+	reg.RegisterAll(values)
+	return secrettools.Tools(values, reg, secretrequest.Default()), reg.Redact, func() bool { return reg.Len() > 0 }
 }
 
 // attachMCP resolves this agent's MCP policy and returns the tools it may use.
@@ -426,7 +460,12 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// stands for.
 		HistoryMessageIDs: replay.IDs,
 		SessionID:         req.SessionID,
-		WorkDir:           req.WorkDir,
+		// ClawbenchSessionID 是 ClawBench 自己的对话 id（上面的 SessionID 是
+		// 给模型供应商的 prompt-cache 键，两者不是一回事）。工具执行环境把它
+		// 传下去，MCP 工具再把「哪一次对话在调我」告诉服务端——审计靠它记到对话。
+		ClawbenchSessionID: req.ClawbenchSessionID,
+		AgentID:            agent.ID,
+		WorkDir:            req.WorkDir,
 		// The skills this agent may use, for skill_list / skill_read. Resolved
 		// from the request's project so a project-scoped skill is visible to the
 		// turn that is actually inside that project.

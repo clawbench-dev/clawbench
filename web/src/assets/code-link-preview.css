@@ -704,46 +704,12 @@ body.code-preview-resizing * {
 /* Reduced motion preference */
 @media (prefers-reduced-motion: reduce) {
   .code-link-preview-floating,
-  .code-preview-btn,
-  .code-preview-tooltip {
+  .code-preview-btn {
     transition: none !important;
     animation: none !important;
   }
   /* The scroll-load spinner is a progress cue, not decoration: keep it turning
      so a slow chunk still reads as "working" rather than "stuck". */
-}
-
-/* Custom Fast Tooltip */
-.code-preview-tooltip {
-  position: absolute;
-  z-index: var(--z-preview-tooltip);
-  pointer-events: none;
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--font-size-xs);
-  line-height: calc(14 * var(--dp));
-  font-family: var(--font-ui);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: calc(0.2 * var(--dp));
-  color: #ffffff;
-  background: rgba(32, 33, 36, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-xs);
-  box-shadow: 0 calc(4 * var(--dp)) calc(14 * var(--dp)) rgba(0, 0, 0, 0.28);
-  white-space: nowrap;
-  max-width: min(calc(380 * var(--dp)), calc(100% - calc(16 * var(--dp))));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: none;
-}
-
-.code-preview-tooltip-fade-enter-active,
-.code-preview-tooltip-fade-leave-active {
-  transition: opacity var(--duration-fast) ease;
-}
-
-.code-preview-tooltip-fade-enter-from,
-.code-preview-tooltip-fade-leave-to {
-  opacity: 0;
 }
 
 /* ── Media preview body (image / SVG / video / audio / PDF) ─────────────────

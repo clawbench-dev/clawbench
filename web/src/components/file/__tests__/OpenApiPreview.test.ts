@@ -56,9 +56,9 @@ vi.mock('@/composables/useQuoteQuestion.ts', () => ({
   // throws and the bridge never registers. It is reproduced rather than
   // imported so this suite still isolates the component from the real
   // composable — the factory's own behaviour is covered where it lives.
-  makeIframeQuoteShowHandler: (showBar: (d: unknown, o?: unknown) => void) =>
+  makeIframeQuoteShowHandler: (showBar: (d: unknown, o?: unknown) => void, source?: string) =>
     (data: unknown, anchor: unknown) =>
-      showBar(data, { delay: 0, anchor: anchor ?? undefined, suppressBar: false }),
+      showBar(data, { delay: 0, anchor: anchor ?? undefined, suppressBar: false, source }),
 }))
 
 import OpenApiPreview from '../OpenApiPreview.vue'
@@ -155,9 +155,10 @@ describe('OpenApiPreview quote bridge', () => {
     // Android draws its own menu; the in-page bar must be suppressed there. This
     // host never passed the flag, so it double-popped.
     expect(optsArg).toHaveProperty('suppressBar')
+    expect(optsArg).toHaveProperty('source', 'openapi')
 
     opts.hide()
-    expect(quoteState.hideBar).toHaveBeenCalledTimes(1)
+    expect(quoteState.hideBar).toHaveBeenCalledWith('openapi')
     wrapper.unmount()
   })
 

@@ -24,7 +24,6 @@ func TestShouldListenSSH(t *testing.T) {
 		// ApplyDefaults never leaves these behind, but the predicate is also
 		// reachable from a hand-built config in tests and from hot-reload
 		// before normalization — anything but ssh means h2.
-		{name: "retired both does not listen", transport: model.TransportBoth, want: false},
 		{name: "empty does not listen", transport: "", want: false},
 	}
 	for _, tt := range tests {

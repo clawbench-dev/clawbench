@@ -109,6 +109,11 @@ type DirEntry struct {
 	// sitting under an excluded directory). It is advisory only: ignored entries
 	// stay listed and fully operable, the UI just dims them.
 	Ignored bool `json:"ignored,omitempty"`
+	// Archive marks a file that is actually an archive container; it is listed
+	// as a directory (Type "dir") so the file manager can browse into it.
+	Archive bool `json:"archive,omitempty"`
+	// Virtual marks an entry that lives inside an archive, not on disk.
+	Virtual bool `json:"virtual,omitempty"`
 }
 
 // FileContent represents file content in API responses.
@@ -196,9 +201,6 @@ func ResponsePath(absPath, projectPath string, isExternal bool) string {
 	// Rel only fails when one side is relative and the other absolute. Callers
 	// pass absolute paths, so the error is unreachable in practice; keep the
 	// historical "" (no path) rather than leaking absPath to the client.
-	//
-	// ToSlash is load-bearing on Windows: these values are used as URL-ish
-	// identifiers by the client, and a backslash there breaks path handling.
 	relPath, _ := filepath.Rel(projectPath, absPath)
 	return filepath.ToSlash(relPath)
 }

@@ -32,7 +32,7 @@
     <div
       ref="bodyRef"
       class="office-preview-body"
-      :class="{ 'is-table': isExcelTable, 'has-error': !!error }"
+      :class="{ 'is-table': isExcelTable, 'has-error': !!error || !!tableError }"
       :data-file-path="file?.path || ''"
       @touchstart.passive="onTouchStart"
       @touchmove="onTouchMove"
@@ -45,6 +45,7 @@
         :active-sheet="activeSheet"
         @sheets="onSheets"
         @update:active-sheet="activeSheet = $event"
+        @update:error="tableError = $event"
       />
       <VueOfficeDocx v-else-if="isWord" :src="fileUrl" @rendered="onRendered" @error="onError" />
       <VueOfficeExcel v-else-if="isExcel" :src="fileUrl" @rendered="onRendered" @error="onError" />
@@ -86,7 +87,7 @@ import ExcelTableBody from '@/components/media/ExcelTableBody.vue'
 import ModeSwitch from '@/components/common/ModeSwitch.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download.ts'
-import { refreshTick } from '@/composables/useFileRefresh.ts'
+import { refreshTick, readTickAnnouncement } from '@/composables/useFileRefresh.ts'
 import { appLog } from '@/utils/appLog.ts'
 
 // Static imports — components must be available at mount time to avoid dead-lock
@@ -117,6 +118,10 @@ const { t } = useI18n()
 
 const loading = ref(true)
 const error = ref('')
+// 表格视图（ExcelTableBody 自己画错误页）的失败态。单独放，错误覆盖层
+// v-if="error && !isExcelTable" 不受影响，但 body 的 has-error 要认它 ——
+// 表格解析失败时 @vue-office/excel（原样视图）残留的假滚动条也得收起来。
+const tableError = ref('')
 const bodyRef = ref(null)
 
 // --- PPT zoom state ---
@@ -148,7 +153,16 @@ function onSheets(names) {
 // Reactivity trigger: changes the computed URL when file changes or reload() is called,
 // forcing the office viewer to re-fetch the file.
 // (Server-side Cache-Control: no-store handles browser caching; this handles Vue DOM reuse.)
-const mediaTimestamp = ref(Date.now())
+let lastMediaTs = Date.now()
+const mediaTimestamp = ref(lastMediaTs)
+// Monotonic bump: `Date.now()` repeats inside one millisecond (a retry right
+// after a file switch, or several reloads in a tick), and an identical `t=`
+// means the browser sees the same URL and never re-fetches.
+function bumpMediaTimestamp() {
+  lastMediaTs = Math.max(Date.now(), lastMediaTs + 1)
+  mediaTimestamp.value = lastMediaTs
+}
+
 const fileUrl = computed(() => {
   const base = buildLocalFileUrl(props.file.path)
   return base + (base.includes('?') ? '&' : '?') + `t=${mediaTimestamp.value}`
@@ -161,7 +175,7 @@ function setExcelView(view) {
   if (view === 'original') {
     // 原样渲染器是重新挂载的，会再拉一次文件。
     loading.value = true
-    mediaTimestamp.value = Date.now()
+    bumpMediaTimestamp()
     // 原样视图没有表格页签，先清掉，免得留一排点不动的名字。
     sheetNames.value = []
     activeSheet.value = 0
@@ -453,7 +467,7 @@ function reload() {
   loading.value = true
   error.value = ''
   scale.value = 1.0
-  mediaTimestamp.value = Date.now()
+  bumpMediaTimestamp()
 }
 
 // Re-fetch when a refresh lands (the header's refresh button, an fsnotify
@@ -468,6 +482,12 @@ watch(refreshTick, (tick, prev) => {
   // A file switch legitimately bumps the tick on the way in; reloading there
   // would throw away a document that is already fetching the right bytes.
   if (tick === prev) return
+  // `refreshTick` is one app-wide counter: a refresh of any OTHER file must
+  // not reload this document (nor one whose refresh already re-fetched it via
+  // its URL change — `contentChanged`).
+  const announcement = readTickAnnouncement()
+  if (announcement.contentChanged) return
+  if (announcement.path !== (props.file?.path || '')) return
   reload()
   // New document, new mount-time geometry.
   lastFitWidth = -1
@@ -484,7 +504,7 @@ watch(() => props.file?.path, (newPath, oldPath) => {
     loading.value = true
     error.value = ''
     scale.value = 1.0
-    mediaTimestamp.value = Date.now()
+    bumpMediaTimestamp()
     // New document, new mount-time geometry.
     lastFitWidth = -1
     resetDocxFit()

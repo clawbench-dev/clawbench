@@ -9,7 +9,7 @@
         <!-- Multi-select toolbar — replaces the browse toolbar while
              multi-select is active, reusing the exact top-toolbar chrome so the
              header never changes height. -->
-        <div v-if="multiSelect.active" class="dir-toolbar-btns ms-toolbar-btns">
+        <div v-if="multiSelect.active" class="dir-toolbar-btns ms-toolbar-btns" v-tip>
           <button class="toolbar-btn" :title="t('file.multiSelect.exit')" @click="exitMultiSelect">
             <X :size="16" />
           </button>
@@ -33,7 +33,7 @@
             <Trash2 :size="16" />
           </button>
         </div>
-        <ActionBar v-else ref="browseToolbarRef" class="dir-toolbar-btns" mode="menu" size="bar">
+        <ActionBar v-else ref="browseToolbarRef" class="dir-toolbar-btns" mode="menu" size="bar" v-tip>
           <!-- No `.active` tint: the sort choice is remembered across sessions, so
                an "on" look would leave this one button in the accent colour for
                good while the rest of the row stays neutral. Direction is already
@@ -80,16 +80,16 @@
           <button class="toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
             <Star :size="16" />
           </button>
-          <button class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
+          <button v-if="!inArchiveDir" class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
             <FilePlus :size="16" />
           </button>
-          <button class="toolbar-btn" @click="doNewFolder()" :title="t('file.context.newFolder')">
+          <button v-if="!inArchiveDir" class="toolbar-btn" @click="doNewFolder()" :title="t('file.context.newFolder')">
             <FolderPlus :size="16" />
           </button>
-          <button class="toolbar-btn" :disabled="dirUploading" @click="triggerUpload()" :title="t('file.uploadHere')">
+          <button v-if="!inArchiveDir" class="toolbar-btn" :disabled="dirUploading" @click="triggerUpload()" :title="t('file.uploadHere')">
             <Upload :size="16" />
           </button>
-          <button v-if="!isAndroidApp" class="toolbar-btn" :disabled="dirUploading" @click="triggerFolderUpload()" :title="t('file.uploadFolder')">
+          <button v-if="!isAndroidApp && !inArchiveDir" class="toolbar-btn" :disabled="dirUploading" @click="triggerFolderUpload()" :title="t('file.uploadFolder')">
             <FolderUp :size="16" />
           </button>
           <button class="toolbar-btn" @click="openContentSearch()" :title="t('file.contentSearch.button')">
@@ -348,7 +348,7 @@
           :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
           :fill="!favoriteEntryList.length"
         >
-          <template #action>
+          <template #action v-if="!inArchiveDir">
             <div class="fs-empty-actions">
               <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
                 <FilePlus :size="14" />
@@ -398,7 +398,7 @@
         >
           <div class="file-icon-wrap" :ref="(el) => thumbObserve(el, entry)">
             <img v-if="entry.type !== 'dir' && shouldMountThumb(entry)" class="file-thumb" :src="thumbUrlFor(entry)" :alt="entry.name" loading="lazy" @error="onThumbError(entry)" />
-            <FileIcon v-else :path="searchHasQuery ? entry.path : entry.name" :is-dir="entry.type === 'dir'" :size="28" class="file-icon" />
+            <FileIcon v-else :path="searchHasQuery ? entry.path : entry.name" :is-dir="entry.type === 'dir' && !entry.archive" :size="28" class="file-icon" />
             <span v-if="entry.symlink" class="symlink-badge" :class="{ broken: entry.broken }" :title="entry.broken ? t('file.symlinkBroken') : t('file.symlink')">
               <Link2 :size="12" />
             </span>
@@ -492,7 +492,7 @@
           :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
           :fill="!favoriteEntryList.length"
         >
-          <template #action>
+          <template #action v-if="!inArchiveDir">
             <div class="fs-empty-actions">
               <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
                 <FilePlus :size="14" />
@@ -539,7 +539,7 @@
       >
         <div class="grid-thumb" :ref="(el) => thumbObserve(el, entry)">
           <img v-if="shouldMountThumb(entry)" :src="thumbUrlFor(entry)" :alt="entry.name" loading="lazy" @error="onThumbError(entry)" />
-          <FileIcon v-else :path="searchHasQuery ? entry.path : entry.name" :is-dir="entry.type === 'dir'" :size="32" class="grid-icon" />
+          <FileIcon v-else :path="searchHasQuery ? entry.path : entry.name" :is-dir="entry.type === 'dir' && !entry.archive" :size="32" class="grid-icon" />
           <span v-if="entry.symlink" class="symlink-badge" :class="{ broken: entry.broken }" :title="entry.broken ? t('file.symlinkBroken') : t('file.symlink')">
             <Link2 :size="12" />
           </span>
@@ -710,11 +710,11 @@
       <div v-if="ctxMenu.visible" class="context-menu visible" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
         <!-- Group 1: Clipboard operations -->
         <template v-if="ctxMenu.entry">
-          <div class="context-menu-item" data-menu-item="copy" @click.stop="doCopy">
+          <div class="context-menu-item" v-if="!ctxMenu.entry.virtual" data-menu-item="copy" @click.stop="doCopy">
             <Copy :size="14" />
             {{ t('file.context.copy') }}
           </div>
-          <div class="context-menu-item" @click.stop="doCut">
+          <div class="context-menu-item" v-if="!ctxMenu.entry.virtual" @click.stop="doCut">
             <Scissors :size="14" />
             {{ t('file.context.cut') }}
           </div>
@@ -736,13 +736,13 @@
               : t(ctxMenu.entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add') }}
           </div>
         </template>
-        <div class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
+        <div v-if="!ctxMenu.entry?.virtual && !inArchiveDir" class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
           <ClipboardPaste :size="14" />
           <span class="ctx-paste-label">{{ pasteMenuLabel }}</span>
         </div>
         <!-- New file/folder when no entry selected (empty area) — only in
              directory browsing; the search results view has no "current directory" -->
-        <template v-if="!ctxMenu.entry && !searchHasQuery">
+        <template v-if="!ctxMenu.entry && !searchHasQuery && !inArchiveDir">
           <div class="context-menu-divider" />
           <div class="context-menu-item" @click.stop="doNewFile">
             <FilePlus :size="14" />
@@ -756,15 +756,18 @@
         <!-- Group 2: Entry actions -->
         <template v-if="ctxMenu.entry">
           <div class="context-menu-divider" />
-          <div class="context-menu-item" @click.stop="doRename">
+          <div class="context-menu-item" v-if="!ctxMenu.entry.virtual" @click.stop="doRename">
             <Pencil :size="14" />
             {{ t('common.rename') }}
           </div>
-          <div class="context-menu-item" v-if="ctxMenu.entry.type !== 'dir'" @click.stop="doDownload">
+          <div class="context-menu-item" v-if="ctxMenu.entry.type !== 'dir' || ctxMenu.entry.archive" @click.stop="doDownload">
             <Download :size="14" />
             {{ t('common.download') }}
           </div>
-          <div v-if="shareAllowed" class="context-menu-item" data-menu-item="share-link" @click.stop="doShareLink">
+          <!-- A share link needs a real file on disk: the public reader stats
+               the target, and an archive entry has no such path. Hidden for the
+               same reason the file header hides it. -->
+          <div v-if="shareAllowed && !ctxMenu.entry.virtual" class="context-menu-item" data-menu-item="share-link" @click.stop="doShareLink">
             <ScreenShare :size="14" />
             {{ t('file.context.shareLink') }}
           </div>
@@ -779,11 +782,15 @@
             <Share2 :size="14" />
             {{ t('file.context.shareExternal') }}
           </div>
-          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir'" @click.stop="doArchiveDir">
+          <div class="context-menu-item" v-if="ctxMenu.entry.archive" data-menu-item="extract" @click.stop="doExtractArchive">
+            <FolderOutput :size="14" />
+            {{ t('file.context.extractArchive') }}
+          </div>
+          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir' && !ctxMenu.entry.archive" @click.stop="doArchiveDir">
             <Package :size="14" />
             {{ t('file.context.archiveDir') }}
           </div>
-          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir'" @click.stop="doDownloadTree">
+          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir' && !ctxMenu.entry.archive" @click.stop="doDownloadTree">
             <FolderDown :size="14" />
             {{ t('file.context.downloadTree') }}
           </div>
@@ -795,11 +802,11 @@
             <BookOpen :size="14" />
             {{ t('file.context.addToKB') }}
           </div>
-          <div class="context-menu-item danger" @click.stop="doDelete">
+          <div class="context-menu-item danger" v-if="!ctxMenu.entry.virtual" @click.stop="doDelete">
             <Trash2 :size="14" />
             {{ t('common.delete') }}
           </div>
-          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir'" @click.stop="doOpenAsProject">
+          <div class="context-menu-item" v-if="ctxMenu.entry.type === 'dir' && !ctxMenu.entry.archive" @click.stop="doOpenAsProject">
             <FolderOpen :size="14" />
             {{ t('file.context.openAsProject') }}
           </div>
@@ -868,7 +875,7 @@ import { skipReasonHint } from '@/utils/kbFormat'
 import { readPanelState, writePanelState, layoutEpoch, DEFAULT_FM_PREVIEW_RATIO } from '@/utils/panelState'
 import { useDirPreview } from '@/composables/useDirPreview'
 import { mediaVersionFor } from '@/composables/useMediaWatch.ts'
-import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Network, ChevronsDownUp, ChevronsUpDown, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
+import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Network, ChevronsDownUp, ChevronsUpDown, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star, FolderOutput } from 'lucide-vue-next'
 import FileTreeView from '@/components/file/FileTreeView.vue'
 import { useLazyFileTree } from '@/composables/useLazyFileTree'
 import { buildFilePathTree } from '@/utils/fileTree'
@@ -893,6 +900,7 @@ import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { startAttachDrag, hasAttachDragData, cleanupDragGhost } from '@/utils/attachDrag'
 import { downloadFileByPath, postForBlobWithProgress } from '@/utils/download.ts'
+import { apiPost } from '@/utils/api'
 import ActionBar from '@/components/common/ActionBar.vue'
 import { useCodeLinkPreview } from '@/composables/useCodeLinkPreview.ts'
 import SplitView from '@/components/common/SplitView.vue'
@@ -914,6 +922,7 @@ import { useFileSearch } from '@/composables/useFileSearch'
 import { requestAttachmentTarget } from '@/composables/useConversationTarget.ts'
 import { sendPathsByMail } from '@/utils/mailAttach'
 import { toDisplayEntry, highlightName } from '@/utils/fileSearchMark'
+import { isArchiveVirtualPath, isInsideArchive } from '@/utils/archivePreview'
 
 const toast = inject('toast', null)
 // Host axis (which shell) + input axis (touch vs mouse). See usePlatformDetect.
@@ -1939,6 +1948,7 @@ function isThumbable(entry) {
 }
 
 function isThumbLoaded(entry) {
+    if (entry.virtual) return false
     return isThumbable(entry) && !thumbErrors.has(thumbKey(entry))
 }
 
@@ -2404,6 +2414,12 @@ function browseToDisplay(entry) {
         broken: entry.broken,
         target: entry.target,
         ignored: entry.ignored,
+        // Both flags the backend already sends must survive this projection:
+        // `archive` is what makes the row offer "解压" and the archive icon,
+        // `virtual` is what hides the mutating actions for an entry inside an
+        // archive. Dropping them here is silent — the menu simply never shows.
+        archive: entry.archive,
+        virtual: entry.virtual,
     }
 }
 
@@ -2430,6 +2446,7 @@ const displayEntries = computed(() => {
  * so the absolute form of currentDir is exactly the external signal.
  */
 const isExternalDir = computed(() => isAbsolutePath(props.currentDir || ''))
+const inArchiveDir = computed(() => isArchiveVirtualPath(props.currentDir || ''))
 
 /**
  * Whether "up one level" can actually go anywhere. False at the project root
@@ -2504,6 +2521,26 @@ function entryTitle(entry) {
 
 function entryByPath(path) {
     return displayEntries.value.find(en => pathOf(en) === path) || null
+}
+
+/**
+ * The archive flags for a path, from whichever view is on screen.
+ *
+ * The list/grid views resolve through `displayEntries`; the tree view renders
+ * from its own node list, so `entryByPath` finds nothing there. Reading the
+ * flags from the tree node as well is what keeps 解压 available (and the
+ * mutating actions hidden) for an archive row in tree mode.
+ */
+function archiveFlagsFor(path) {
+    const entry = entryByPath(path)
+    if (entry?.archive || entry?.virtual) {
+        return { archive: entry.archive, virtual: entry.virtual }
+    }
+    const root = (props.currentDir || '').replace(/\/+$/, '')
+    let rel = path
+    if (root && rel.startsWith(root + '/')) rel = rel.slice(root.length + 1)
+    const node = findTreeNode(activeTreeRoots.value, rel)
+    return { archive: node?.archive ?? node?.file?.archive, virtual: node?.virtual ?? node?.file?.virtual }
 }
 
 /**
@@ -2747,6 +2784,8 @@ function onLongPress(entry, e) {
     // DirEntry from v-for has no .path — compute it via the mode-aware pathOf.
     // target is carried through for the same reason as in handleCtxMenu.
     ctxMenu.entry = { type: entry.type, name: entry.name, path: pathOf(entry), target: entry.target }
+    if (entry.archive) ctxMenu.entry.archive = true
+    if (entry.virtual) ctxMenu.entry.virtual = true
     ctxMenu.visible = true
     nextTick(() => clampCtxMenu())
 }
@@ -2779,7 +2818,11 @@ function onContainerLongPress(e) {
 // entry; only the strip of the info column outside the label (and everything
 // else in the row) is background. Search results opt out of this split — see
 // `resolveCtxEntry`.
-const CTX_ENTRY_ZONE_SELECTOR = '.file-icon-wrap, .grid-thumb, .file-name, .grid-name'
+// The tree view's directory row has its own class names (`ftdr-dir-icon`,
+// `ftdr-dir-name`) — without them here, right-clicking a folder in tree mode
+// fell through to the empty-area menu and no entry action (解压 included) was
+// reachable there at all.
+const CTX_ENTRY_ZONE_SELECTOR = '.file-icon-wrap, .grid-thumb, .file-name, .grid-name, .ftdr-dir-icon, .ftdr-dir-name'
 
 /** The row/tile under `el`, or null when `el` is not in the entry's hit zone. */
 function resolveCtxEntry(el) {
@@ -2831,7 +2874,11 @@ function handleCtxMenu(e) {
     // Carry the escaping-symlink target (if any) so directory-scoped actions
     // (archive, download-tree, open-terminal, paste/move destination) operate on
     // the resolved directory rather than the link's own unenterable path.
-    ctxMenu.entry = { type: action === 'dir' ? 'dir' : 'file', name, path, target: entryByPath(path)?.target }
+    const hit = entryByPath(path)
+    const flags = archiveFlagsFor(path)
+    ctxMenu.entry = { type: action === 'dir' ? 'dir' : 'file', name, path, target: hit?.target }
+    if (flags.archive) ctxMenu.entry.archive = true
+    if (flags.virtual) ctxMenu.entry.virtual = true
     ctxMenu.visible = true
     nextTick(() => clampCtxMenu())
 }
@@ -3090,8 +3137,30 @@ function createFolderInCurrentDir() {
 
 // ── Batch operations (multi-select) ──
 
+/**
+ * Whether a path is an archive entry rather than a real file on disk.
+ *
+ * A virtual entry (a file inside a zip) has no disk path of its own, so every
+ * mutating batch action — copy, cut, delete, pack — would fail on it. The
+ * single-item context menu hides those actions for the same reason; the batch
+ * toolbar has to filter them out too, because "select all" puts virtual rows
+ * in the selection.
+ *
+ * Detected from the PATH (an archive segment above the entry) rather than from
+ * the entry object: `browseToDisplay` does not carry the backend's `virtual`
+ * flag, and a selection can outlive the listing that produced it.
+ */
+function isVirtualEntry(path) {
+    return isInsideArchive(path)
+}
+
+/** The selected paths that are real files/dirs on disk. */
+function selectedRealPaths() {
+    return [...multiSelect.selected].filter(p => !isVirtualEntry(p))
+}
+
 function doBatchCopy() {
-    const entries = [...multiSelect.selected].map(path => {
+    const entries = selectedRealPaths().map(path => {
         const meta = metaForPath(path)
         return { type: meta.type, name: meta.name, path }
     }).filter(Boolean)
@@ -3101,7 +3170,7 @@ function doBatchCopy() {
 }
 
 function doBatchCut() {
-    const entries = [...multiSelect.selected].map(path => {
+    const entries = selectedRealPaths().map(path => {
         const meta = metaForPath(path)
         return { type: meta.type, name: meta.name, path }
     }).filter(Boolean)
@@ -3111,7 +3180,9 @@ function doBatchCut() {
 }
 
 async function doBatchDelete() {
-    const paths = [...multiSelect.selected]
+    // Archive entries cannot be deleted (they are not files on disk), so a
+    // selection that mixes them with real files only deletes the real ones.
+    const paths = selectedRealPaths()
     if (!paths.length) return
     const confirmed = await dialog.confirm(t('file.multiSelect.confirmDelete', { n: paths.length }), { dangerous: true })
     if (!confirmed) return
@@ -3604,6 +3675,34 @@ async function doArchive(paths, zipName) {
     }
 }
 
+async function doExtractArchive() {
+    const entry = ctxMenu.entry
+    if (!entry || !entry.archive) return
+    closeCtxMenu()
+    try {
+        const data = await apiPost('/api/file/archive/extract', { path: entry.path }, { timeoutMs: 120_000 })
+        if (toast) {
+            toast.show(t('file.archivePreview.extractDone', { name: data?.name || data?.dest || '' }), {
+                icon: 'folder',
+                type: 'success',
+                duration: 4000,
+                onClick: data?.dest
+                    ? () => { window.dispatchEvent(new CustomEvent('open-directory-from-context', { detail: { path: data.dest } })) }
+                    : undefined,
+            })
+        }
+    } catch (err) {
+        appLog.w(TAG, 'extract archive failed', { path: entry.path, error: err })
+        const msgKey = err?.msgKey
+        let key = 'file.archivePreview.extractFailed'
+        if (msgKey === 'ArchiveExtractLimit') key = 'file.archivePreview.extractLimit'
+        else if (msgKey === 'ArchiveUnsafeEntry') key = 'file.archivePreview.extractUnsafe'
+        else if (msgKey === 'ArchiveEncrypted') key = 'file.archivePreview.encrypted'
+        else if (msgKey === 'ArchiveUnsupported') key = 'file.archivePreview.unsupported'
+        if (toast) toast.show(t(key), { icon: 'error', type: 'error', duration: 3000 })
+    }
+}
+
 function doArchiveDir() {
     if (!ctxMenu.entry || ctxMenu.entry.type !== 'dir') return
     const entry = ctxMenu.entry
@@ -3620,7 +3719,9 @@ function doDownloadTree() {
 }
 
 function doBatchArchive() {
-    const paths = [...multiSelect.selected]
+    // Packing walks the filesystem, so archive entries (which have no disk
+    // path) are left out of the batch.
+    const paths = selectedRealPaths()
     if (!paths.length) return
     const zipName = paths.length === 1
         ? paths[0].split('/').pop() + '.zip'
@@ -4159,11 +4260,16 @@ function scrollSelectedIntoView(path) {
    the listing would size to its own content and push the search dock below
    the visible area (the pane clips with `overflow: hidden`). Making the pane a
    definite-height column is what lets the listing scroll and keeps the dock
-   pinned under it — the same arrangement as when the pane is stacked. */
-.fm-split.fm-split--columns > :deep(.split-view__left) {
+   pinned under it — the same arrangement as when the pane is stacked.
+   The right pane gets the same treatment: it hosts the preview (file or
+   directory grid), which relies on `flex: 1; min-height: 0` to scroll inside
+   a definite-height column instead of growing past the viewport. */
+.fm-split.fm-split--columns > :deep(.split-view__left),
+.fm-split.fm-split--columns > :deep(.split-view__right) {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* ── File manager specific ── */

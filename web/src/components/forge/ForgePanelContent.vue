@@ -90,7 +90,7 @@
             </button>
             <span v-else>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
           </span>
-          <ActionBar class="forge-header-actions" mode="menu" align="end" size="header">
+          <ActionBar class="forge-header-actions" mode="menu" align="end" size="header" v-tip>
             <button
               class="forge-header-btn clear-unread-btn"
               :class="{ active: forgeUnreadCount > 0 }"

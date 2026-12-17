@@ -261,3 +261,21 @@ import { TEST_DOCK_FEATURES, TEST_DOCK_TAB_IDS } from '@/testUtils/dockRegistryI
 
 installDockTabIds(TEST_DOCK_TAB_IDS)
 installDockFeatures(TEST_DOCK_FEATURES)
+
+// ── `v-tip` in component tests ──
+//
+// `directives/tip.ts` is registered in main.ts / share/main.ts, so a component
+// that uses it (any ActionBar row, the chat composer, …) renders under vitest
+// with an UNREGISTERED directive unless the spec remembers to stub it. Vue only
+// logs a warning for that, which means the component's tooltip is silently
+// absent in tests — a spec asserting the short label / long hint split would
+// read the DOM and find nothing, and a future regression in the wiring would
+// pass. Installing a no-op directive once, for the whole suite, makes the
+// attribute set reachable without every spec repeating the same stub.
+import { config as vtuConfig } from '@vue/test-utils'
+import { TipDirective } from '@/directives/tip'
+
+vtuConfig.global.directives = {
+  ...(vtuConfig.global.directives ?? {}),
+  tip: TipDirective,
+}

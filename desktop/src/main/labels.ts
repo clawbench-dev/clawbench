@@ -318,3 +318,118 @@ export function floatingCapsuleLabels(locale: string): FloatingCapsuleLabels {
     hint: 'Click to show or hide the window, right-click for more',
   }
 }
+
+/**
+ * Labels for the screenshot overlay and the pinned-image menu.
+ *
+ * The overlay is a standalone document rendered outside the web page, so it
+ * gets its strings from here like the annotation overlay's toolbar does. The
+ * keys double as the tool names shown in the toolbar's tooltips.
+ */
+export interface ScreenshotLabels {
+  hint: string
+  select: string
+  rect: string
+  ellipse: string
+  arrow: string
+  pen: string
+  text: string
+  mosaic: string
+  undo: string
+  /** Label for the brush-width control and the wheel HUD. */
+  brushSize: string
+  /** Label shown instead of brushSize while the text tool is active. */
+  fontSize: string
+  copy: string
+  save: string
+  pin: string
+  cancel: string
+  copyFailed: string
+  saveFailed: string
+  pinFailed: string
+  nothingSelected: string
+  permissionTitle: string
+  permissionMac: string
+  permissionLinux: string
+  permissionGeneric: string
+  openSettings: string
+  ok: string
+  pinCopy: string
+  pinSave: string
+  pinClose: string
+  hotkeyTakenTitle: string
+  hotkeyTakenMessage: string
+  hotkeyInvalid: string
+}
+
+/** Resolve the screenshot strings from a raw locale string. */
+export function screenshotLabels(locale: string): ScreenshotLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      hint: '拖动选择区域 · Enter 复制 · Esc 取消',
+      select: '选择',
+      rect: '矩形',
+      ellipse: '椭圆',
+      arrow: '箭头',
+      pen: '画笔',
+      text: '文字',
+      mosaic: '马赛克',
+      undo: '撤销',
+      brushSize: '粗细',
+      fontSize: '字号',
+      copy: '复制',
+      save: '保存',
+      pin: '贴图',
+      cancel: '取消',
+      copyFailed: '复制失败',
+      saveFailed: '保存失败',
+      pinFailed: '贴图失败',
+      nothingSelected: '请先框选区域',
+      permissionTitle: '无法截屏',
+      permissionMac: 'ClawBench 需要「屏幕录制」权限才能截屏。请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 ClawBench，然后重试。',
+      permissionLinux: '当前桌面环境不允许直接截屏（Wayland 需要系统授权）。请改用系统截图工具，或切换到 X11 会话。',
+      permissionGeneric: '截屏失败，请检查系统的屏幕录制权限后重试。',
+      openSettings: '打开系统设置',
+      ok: '知道了',
+      pinCopy: '复制',
+      pinSave: '另存为…',
+      pinClose: '关闭',
+      hotkeyTakenTitle: '快捷键不可用',
+      hotkeyTakenMessage: '这个组合已被其他程序占用，请换一个。',
+      hotkeyInvalid: '这个快捷键无法使用，请换一个。',
+    }
+  }
+  return {
+    hint: 'Drag to select · Enter to copy · Esc to cancel',
+    select: 'Select',
+    rect: 'Rectangle',
+    ellipse: 'Ellipse',
+    arrow: 'Arrow',
+    pen: 'Pen',
+    text: 'Text',
+    mosaic: 'Mosaic',
+    undo: 'Undo',
+    brushSize: 'Size',
+    fontSize: 'Font size',
+    copy: 'Copy',
+    save: 'Save',
+    pin: 'Pin',
+    cancel: 'Cancel',
+    copyFailed: 'Could not copy',
+    saveFailed: 'Could not save',
+    pinFailed: 'Could not pin',
+    nothingSelected: 'Select an area first',
+    permissionTitle: 'Cannot capture the screen',
+    permissionMac: 'ClawBench needs Screen Recording permission to take screenshots. Enable ClawBench under System Settings → Privacy & Security → Screen Recording, then try again.',
+    permissionLinux: 'This desktop does not allow direct screen capture (Wayland requires system approval). Use the system screenshot tool, or switch to an X11 session.',
+    permissionGeneric: 'Screen capture failed. Check the system screen-recording permission and try again.',
+    openSettings: 'Open System Settings',
+    ok: 'OK',
+    pinCopy: 'Copy',
+    pinSave: 'Save As…',
+    pinClose: 'Close',
+    hotkeyTakenTitle: 'Shortcut unavailable',
+    hotkeyTakenMessage: 'Another program already uses this combination. Choose another.',
+    hotkeyInvalid: 'This shortcut cannot be used. Choose another.',
+  }
+}

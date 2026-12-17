@@ -459,4 +459,19 @@ describe('MeetingResources row affordances (source)', () => {
     expect(src).not.toContain('ChevronRight')
     expect(src).not.toContain('res-chevron')
   })
+
+  it('copy path uses the native clipboard bridge when present (APK/desktop)', async () => {
+    const writeClipboardText = vi.fn(async () => {})
+    ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = { writeClipboardText }
+    try {
+      const wrapper = mountResources()
+      const copyBtn = wrapper.findAll('.res-act').find((b) => b.attributes('title') === enMessages.liveShare.notes.copyPath)
+      expect(copyBtn).toBeTruthy()
+      await copyBtn!.trigger('click')
+      await flushPromises()
+      expect(writeClipboardText).toHaveBeenCalledWith('.clawbench/notes/x')
+    } finally {
+      delete (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+    }
+  })
 })

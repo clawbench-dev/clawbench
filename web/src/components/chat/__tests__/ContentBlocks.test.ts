@@ -2213,6 +2213,37 @@ describe('ContentBlocks — Agent Team member fallback grouping', () => {
     expect(wrapper.html()).toContain('orphan child content')
   })
 
+  it('folds a parent-linked block with no member_name into its member group', () => {
+    // Production shape (msg 87906): a resumed session's replayed member text
+    // keeps the parent link but loses the member name. Its siblings under the
+    // same parent still carry the name, so the block must join that member's
+    // group instead of rendering flat in the lead's timeline.
+    const wrapper = mountBlocks({
+      blocks: [
+        { type: 'text', text: 'lead says hi' },
+        { type: 'text', text: 'nameless member text', parent_tool_call_id: 'call_agent' },
+        { type: 'tool_use', name: 'Read', id: 't1', done: true, input: {}, parent_tool_call_id: 'call_agent', member_name: 'alpha' },
+      ],
+      expandedTools: { 'member-group-msg-1-alpha': true },
+    })
+    expect(wrapper.findAll('.member-group')).toHaveLength(1)
+    const group = wrapper.find('.member-group')
+    expect(group.find('.chat-tool-call').attributes('data-member-name')).toBe('alpha')
+    expect(group.html()).toContain('nameless member text')
+    // The lead's own text stays outside.
+    expect(wrapper.find('.member-group').html()).not.toContain('lead says hi')
+  })
+
+  it('keeps a nameless orphan flat when no sibling names its parent', () => {
+    // No member name anywhere for that parent → nothing to fold into; the flat
+    // fallback (never silently dropping content) still applies.
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'text', text: 'nameless orphan', parent_tool_call_id: 'call_missing' }],
+    })
+    expect(wrapper.findAll('.member-group')).toHaveLength(0)
+    expect(wrapper.html()).toContain('nameless orphan')
+  })
+
   it('mounts a member group body on open and shows its tool calls', () => {
     const wrapper = mountBlocks({
       blocks: [

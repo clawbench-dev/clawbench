@@ -3,7 +3,7 @@ import { ref } from 'vue'
 /**
  * Provider id → display name, shared by the screens that show a provider
  * reference without fetching the list themselves (the settings row for the
- * shared summary model only knows `ai_summary.provider_id`).
+ * shared summary model only knows `helper_model.provider_id`).
  *
  * Whoever loads `/api/providers` records the names here, so the row can render
  * "provider · model" — the same shape the picker uses — without adding another

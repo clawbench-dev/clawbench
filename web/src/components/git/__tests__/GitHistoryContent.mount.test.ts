@@ -119,6 +119,7 @@ vi.mock('lucide-vue-next', () => ({
   RotateCcw: { template: '<svg />' },
   CheckCircle2: { template: '<svg />' },
   Network: { template: '<svg />' },
+  FolderTree: { template: '<svg />' },
   List: { template: '<svg />' },
 }))
 vi.mock('@/composables/useEdgeSwipeBack', () => ({
@@ -153,6 +154,12 @@ vi.mock('@/composables/useDiffNavigation', () => ({
 // friends short-circuit — this test only exercises the git-badge refresh.
 beforeEach(() => {
   vi.clearAllMocks()
+  // The view-mode / split-ratio preferences persist in localStorage. Without
+  // clearing it, one test's click changes the DEFAULT the next test starts
+  // from: the "switch back to the tree" case began on `list` (left behind by
+  // the previous case) and so ended on `list` after two clicks, failing for a
+  // reason that had nothing to do with the component.
+  localStorage.clear()
   mockGitFetch.mockResolvedValue({ ok: false })
   mockLoadGitBranch.mockClear()
   mockLoadGitBranch.mockResolvedValue(undefined)
@@ -490,13 +497,23 @@ describe('GitHistoryContent — files view rendering', () => {
     wrapper.unmount()
   })
 
-  it('renders a tree/flat view toggle and defaults to the tree', async () => {
+  it('renders a single view-toggle button and defaults to the tree', async () => {
     const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
-    const toggle = wrapper.find('.ghs-view-toggle')
+    const toggle = wrapper.find('.ghs-view-btn')
     expect(toggle.exists()).toBe(true)
     expect((wrapper.vm as any).isTreeView).toBe(true)
-    expect(toggle.findAll('.ghs-view-btn').length).toBe(2)
-    expect(toggle.findAll('.ghs-view-btn')[0].classes()).toContain('active')
+    // ONE button, not a segmented pair: the two modes are mutually exclusive
+    // and the header has no other segmented control, so a pair read as an
+    // odd one out. The glyph shows the mode you are IN (a lone icon has no
+    // label to contradict it, so "what you would get" reads as "what you
+    // have"). The accessible name says what pressing does ("switch to …");
+    // there is no `aria-pressed` — this is a two-state cycle, not an on/off
+    // switch, so "pressed" would call the flat list "disabled".
+    expect(wrapper.findAll('.ghs-view-btn').length).toBe(1)
+    expect(toggle.attributes('data-view')).toBe('tree')
+    expect(toggle.attributes('title')).toBe('git.history.switchToListView')
+    expect(toggle.attributes('aria-label')).toBe('git.history.switchToListView')
+    expect(toggle.attributes('aria-pressed')).toBeUndefined()
     // Tree mode folds shared directories.
     expect(wrapper.find('.gft-dir').exists()).toBe(true)
     wrapper.unmount()
@@ -504,8 +521,7 @@ describe('GitHistoryContent — files view rendering', () => {
 
   it('switches to the flat list: bare rows with a directory line, no tree nodes', async () => {
     const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
-    const flatBtn = wrapper.findAll('.ghs-view-btn')[1]
-    await flatBtn.trigger('click')
+    await wrapper.find('.ghs-view-btn').trigger('click')
     await flushPromises()
 
     const vm = wrapper.vm as any
@@ -517,14 +533,19 @@ describe('GitHistoryContent — files view rendering', () => {
     // second line instead of folding it into tree nodes.
     expect(row.find('.git-file-name').text()).toBe('foo.ts')
     expect(row.find('.git-file-dir').text()).toBe('web/src')
+    // The glyph names the mode that is on screen; the label names the switch.
+    expect(wrapper.find('.ghs-view-btn').attributes('data-view')).toBe('list')
+    expect(wrapper.find('.ghs-view-btn').attributes('title')).toBe('git.history.switchToTreeView')
+    expect(wrapper.find('.ghs-view-btn').attributes('aria-label')).toBe('git.history.switchToTreeView')
+    expect(wrapper.find('.ghs-view-btn').attributes('aria-pressed')).toBeUndefined()
     wrapper.unmount()
   })
 
   it('switches back to the tree and persists the choice', async () => {
     const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
-    await wrapper.findAll('.ghs-view-btn')[1].trigger('click')
+    await wrapper.find('.ghs-view-btn').trigger('click')
     await flushPromises()
-    await wrapper.findAll('.ghs-view-btn')[0].trigger('click')
+    await wrapper.find('.ghs-view-btn').trigger('click')
     await flushPromises()
 
     const vm = wrapper.vm as any

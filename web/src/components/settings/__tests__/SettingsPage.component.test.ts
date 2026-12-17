@@ -10,12 +10,11 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-const { pushNav, popNav, truncateNav, returnToCategory, replaceTopNav, handleRestartNeeded, handleRestart, checkAllGuards, mockNavStack, mockCurrentCategory, mockRestartDialogVisible, mockChangedColdFields, mockNeedsRestart, mockRestarting, mockServerConfig } = vi.hoisted(() => {
+const { pushNav, popNav, truncateNav, returnToCategory, replaceTopNav, handleRestartNeeded, handleRestart, checkAllGuards, mockNavStack, mockCurrentCategory, mockChangedColdFields, mockNeedsRestart, mockRestarting, mockServerConfig } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { ref } = require('vue')
   const ns = ref<string[]>([])
   const cc = ref<string | null>(null)
-  const rdv = ref(false)
   const ccf = ref<string[]>([])
   const nr = ref(false)
   const rs = ref(false)
@@ -44,7 +43,6 @@ const { pushNav, popNav, truncateNav, returnToCategory, replaceTopNav, handleRes
     checkAllGuards: vi.fn(() => true),
     mockNavStack: ns,
     mockCurrentCategory: cc,
-    mockRestartDialogVisible: rdv,
     mockChangedColdFields: ccf,
     mockNeedsRestart: nr,
     mockRestarting: rs,
@@ -71,7 +69,6 @@ vi.mock('@/composables/useSettingsNavigation', async (importOriginal) => {
       truncateNav,
       returnToCategory,
       replaceTopNav,
-      restartDialogVisible: mockRestartDialogVisible,
       changedColdFields: mockChangedColdFields,
       needsRestart: mockNeedsRestart,
       restarting: mockRestarting,
@@ -102,14 +99,20 @@ vi.mock('@/composables/useDialog', () => ({
   useDialog: () => ({ confirm: mockDialogConfirm }),
 }))
 
+const { capturedBackHandler } = vi.hoisted(() => ({ capturedBackHandler: { current: null as (() => void) | null } }))
 vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
+  useFeatureBackHandler: vi.fn((_id: string, _enabled: () => boolean, handler: () => void) => {
+    capturedBackHandler.current = handler
+  }),
   PRIORITY_PAGE: 100,
 }))
 
 vi.mock('@/components/settings/settingsFieldMap', () => ({
   isSubPageRoute: (id: string) => id.includes(':') && !id.startsWith('agents:'),
   getSubPageTitleKey: (id: string) => `settings.sub.${id}`,
+  // The restart confirmation names the changed fields, so it needs the label
+  // map. A single known field is enough to prove the translation is applied.
+  serverFieldToLabelKey: { 'terminal.enabled': 'settings.items.terminalEnabled' },
 }))
 
 const SettingsIndexStub = defineComponent({
@@ -125,14 +128,6 @@ const SettingsCategoryStub = defineComponent({
   emits: ['navigate', 'back', 'deleted', 'restart-needed', 'restart-requested'],
   setup() { return {} },
   template: `<div class="settings-category-stub" :data-cat="String(categoryId || '')" @click="$emit('navigate', 'agents:abc')" />`,
-})
-
-const SettingsRestartDialogStub = defineComponent({
-  name: 'SettingsRestartDialog',
-  props: ['changedFields'],
-  emits: ['restart', 'later'],
-  setup() { return {} },
-  template: '<div class="restart-dialog-stub" @click="$emit(\'later\')" />',
 })
 
 // Spread the real module: SettingsIndex renders a dock icon through
@@ -156,14 +151,12 @@ const i18n = (require('vue-i18n') as any).createI18n({ legacy: false, locale: 'e
 function mountPage(props: Record<string, unknown> = {}, initialState: Record<string, any> = {}) {
   mockNavStack.value = []
   mockCurrentCategory.value = null
-  mockRestartDialogVisible.value = false
   mockChangedColdFields.value = []
   mockNeedsRestart.value = false
   mockRestarting.value = false
 
   if ('navStack' in initialState) mockNavStack.value = initialState.navStack
   if ('currentCategory' in initialState) mockCurrentCategory.value = initialState.currentCategory
-  if ('restartDialogVisible' in initialState) mockRestartDialogVisible.value = initialState.restartDialogVisible
   if ('changedColdFields' in initialState) mockChangedColdFields.value = initialState.changedColdFields
   if ('needsRestart' in initialState) mockNeedsRestart.value = initialState.needsRestart
   if ('restarting' in initialState) mockRestarting.value = initialState.restarting
@@ -177,7 +170,6 @@ function mountPage(props: Record<string, unknown> = {}, initialState: Record<str
       stubs: {
         SettingsIndex: SettingsIndexStub,
         SettingsCategory: SettingsCategoryStub,
-        SettingsRestartDialog: SettingsRestartDialogStub,
       },
     },
   })
@@ -187,11 +179,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockNavStack.value = []
   mockCurrentCategory.value = null
-  mockRestartDialogVisible.value = false
   mockNeedsRestart.value = false
   mockRestarting.value = false
   mockChangedColdFields.value = []
   pendingSettingsCategory.value = null
+  capturedBackHandler.current = null
 })
 
 describe('SettingsPage — mount', () => {
@@ -268,8 +260,7 @@ describe('SettingsPage — header', () => {
         stubs: {
           SettingsIndex: SettingsIndexStub,
           SettingsCategory: deletedStub,
-          SettingsRestartDialog: SettingsRestartDialogStub,
-        },
+          },
       },
     })
     await wrapper.vm.$nextTick()
@@ -304,8 +295,7 @@ describe('SettingsPage — header', () => {
         stubs: {
           SettingsIndex: SettingsIndexStub,
           SettingsCategory: replaceStub,
-          SettingsRestartDialog: SettingsRestartDialogStub,
-        },
+          },
       },
     })
     await wrapper.vm.$nextTick()
@@ -317,6 +307,47 @@ describe('SettingsPage — header', () => {
     expect(mockNavStack.value).toEqual(['agents', 'agents:copy'])
     // No guard: the source page's unsaved edits are irrelevant to a new agent.
     expect(checkAllGuards).not.toHaveBeenCalled()
+  })
+})
+
+describe('SettingsPage — active toggle and back gesture', () => {
+  it('preserves nav stack when becoming active', async () => {
+    const wrapper = mountPage({ active: false }, { navStack: ['general'], currentCategory: 'general' })
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+    // Refresh on activation must not reset the navigation stack.
+    expect(pushNav).not.toHaveBeenCalled()
+    expect(popNav).not.toHaveBeenCalled()
+    expect(truncateNav).not.toHaveBeenCalled()
+    expect(wrapper.find('.settings-breadcrumb').exists()).toBe(true)
+  })
+
+  it('back gesture pops nav immediately when all guards pass', async () => {
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(popNav).toHaveBeenCalled()
+    expect(mockDialogConfirm).not.toHaveBeenCalled()
+  })
+
+  it('back gesture asks for confirmation when guards fail and cancels on dismiss', async () => {
+    checkAllGuards.mockReturnValueOnce(false)
+    mockDialogConfirm.mockResolvedValueOnce(false)
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalled()
+    expect(popNav).not.toHaveBeenCalled()
+  })
+
+  it('back gesture pops nav when the user confirms discarding edits', async () => {
+    checkAllGuards.mockReturnValueOnce(false)
+    mockDialogConfirm.mockResolvedValueOnce(true)
+    mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    capturedBackHandler.current!()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalled()
+    expect(popNav).toHaveBeenCalled()
   })
 })
 
@@ -423,10 +454,24 @@ describe('SettingsPage — deep link from theme picker (more appearance options)
   })
 })
 
-describe('SettingsPage — restart dialog', () => {
-  it('shows restart dialog when restartDialogVisible=true', () => {
-    const wrapper = mountPage({}, { restartDialogVisible: true, changedColdFields: ['foo'] })
-    expect(wrapper.find('.restart-dialog-stub').exists()).toBe(true)
+describe('SettingsPage — restart confirmation', () => {
+  it('asks through the shared confirm dialog, naming the changed fields', async () => {
+    mockDialogConfirm.mockResolvedValue(false)
+    // The category is only rendered one level down (the root shows the index).
+    const wrapper = mountPage({}, { navStack: ['general'], currentCategory: 'general' })
+    wrapper.findComponent(SettingsCategoryStub).vm.$emit('restart-needed', ['terminal.enabled'])
+    await flushPromises()
+
+    expect(mockDialogConfirm).toHaveBeenCalledTimes(1)
+    const [message, opts] = mockDialogConfirm.mock.calls[0]
+    expect(message).toContain('settings.restartConfirmMessage')
+    expect(message).toContain('settings.items.terminalEnabled')
+    expect(opts).toEqual(expect.objectContaining({
+      title: 'settings.restartConfirmTitle',
+      confirmText: 'settings.restartNow',
+      cancelText: 'settings.restartLater',
+    }))
+    wrapper.unmount()
   })
 
   it('shows footer restart button when needsRestart=true', () => {

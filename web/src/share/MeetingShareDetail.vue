@@ -183,6 +183,7 @@ import ChatMessageRow from '@/components/live/ChatMessageRow.vue'
 import TranscriptList from '@/components/live/TranscriptList.vue'
 import MeetingMarkdown from '@/components/live/MeetingMarkdown.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
 import {
   groupNoteSegments,
@@ -334,14 +335,9 @@ const copyLabel = computed(() =>
   activeTab.value === 'chat' ? t('meeting.detail.copyAll') : t('common.copy'),
 )
 
-async function copy(text: string): Promise<void> {
+function copy(text: string): void {
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.show(t('common.copied'), { type: 'success', icon: 'copy' })
-  } catch (e) {
-    appLog.w('MeetingShareDetail', 'copy failed', e)
-  }
+  copyToClipboard(text, () => toast.show(t('common.copied'), { type: 'success', icon: 'copy' }), () => appLog.w('MeetingShareDetail', 'copy failed'))
 }
 
 /**

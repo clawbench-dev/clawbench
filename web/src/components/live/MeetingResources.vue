@@ -249,6 +249,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 // happening to import it is not a contract.
 import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
+import { copyText as copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
 import type { MeetingResourceGroup, MeetingResourceItem } from '@/composables/useMeetingResources'
 import type { ShareLink } from '@/composables/useShareLinks'
@@ -392,15 +393,10 @@ function onDragStart(event: DragEvent, item: MeetingResourceItem): void {
   startAttachDrag(event, item.path, { name: item.name, isDir: item.isDir })
 }
 
-async function copy(text: string): Promise<void> {
+function copy(text: string): void {
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.show(t('common.copied'), { type: 'success', icon: 'copy' })
-  } catch {
-    // Clipboard can be unavailable (permissions / non-secure origin); the
-    // title attribute still exposes the path.
-  }
+  // Failure is silent: the title attribute still exposes the path.
+  copyToClipboard(text, () => toast.show(t('common.copied'), { type: 'success', icon: 'copy' }))
 }
 
 function metaFor(item: MeetingResourceItem): string {

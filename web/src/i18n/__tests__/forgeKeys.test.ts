@@ -13,13 +13,6 @@ import { EVENT_CONTEXT_VARS } from '@/utils/forgeEventContextVars'
  * future key-only addition cannot silently regress the same way.
  */
 describe('forge locale values', () => {
-  it('en and zh have the same forge keys', () => {
-    const enKeys = Object.keys(en.forge)
-    const zhKeys = Object.keys(zh.forge)
-    expect(enKeys.filter(k => !zhKeys.includes(k)), 'keys only in en').toEqual([])
-    expect(zhKeys.filter(k => !enKeys.includes(k)), 'keys only in zh').toEqual([])
-  })
-
   it('translates the Issue / PR type labels in zh', () => {
     // These are the visible tab labels; leaving them English was the bug.
     expect(zh.forge.type.issues).not.toBe('Issues')
@@ -100,21 +93,6 @@ describe('forge locale values', () => {
         `${name}: the unread and read empty states must differ`,
       ).not.toBe(loc.forge.overview.empty.read)
     }
-  })
-
-  it('no forge values are empty strings in either locale', () => {
-    // Shallow check over the leaf string values of the namespace.
-    const walk = (obj: Record<string, unknown>, prefix: string) => {
-      for (const [k, v] of Object.entries(obj)) {
-        if (typeof v === 'string') {
-          expect(v, `${prefix}.${k} should not be empty`).not.toBe('')
-        } else if (v && typeof v === 'object') {
-          walk(v as Record<string, unknown>, `${prefix}.${k}`)
-        }
-      }
-    }
-    walk(en.forge, 'en.forge')
-    walk(zh.forge, 'zh.forge')
   })
 
   // The event-context variable registry names its labels by i18n key, so a

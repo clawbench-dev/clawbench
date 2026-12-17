@@ -55,6 +55,8 @@ const emit = defineEmits<{
   /** 解析完成后把工作表名交给父级渲染页签。 */
   sheets: [names: string[]]
   'update:activeSheet': [index: number]
+  /** 解析失败/重试开始时的当前错误（空串 = 没问题），父级据此收掉残留的库滚动条。 */
+  'update:error': [message: string]
 }>()
 
 const { t } = useI18n()
@@ -82,6 +84,7 @@ async function load(): Promise<void> {
   const token = ++loadSeq
   loading.value = true
   error.value = ''
+  emit('update:error', '')
   sheets.value = []
   emit('sheets', [])
 
@@ -98,6 +101,7 @@ async function load(): Promise<void> {
     if (token !== loadSeq) return
     appLog.e(TAG, 'Failed to parse workbook:', err)
     error.value = err instanceof Error ? err.message : String(err)
+    emit('update:error', error.value)
   } finally {
     if (token === loadSeq) loading.value = false
   }

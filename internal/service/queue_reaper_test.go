@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 		context_state TEXT NOT NULL DEFAULT '',
 		auto_approve INTEGER NOT NULL DEFAULT 0,
 		archived INTEGER NOT NULL DEFAULT 0,
+		deleted_at DATETIME,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	)`)
 	require.NoError(t, err)

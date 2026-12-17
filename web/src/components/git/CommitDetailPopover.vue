@@ -81,7 +81,7 @@
              different components even though their box is identical. The
              commit's summary takes the meta slot; the one action is a tool
              button, exactly like the preview's tools. -->
-        <ActionBar class="code-preview-meta" mode="scroll" size="bar" @pointerdown="onDragPointerDown">
+        <ActionBar class="code-preview-meta" mode="scroll" size="bar" @pointerdown="onDragPointerDown" v-tip>
           <div class="code-preview-meta-info">
             <span>{{ metaText }}</span>
           </div>

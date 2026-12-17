@@ -17,37 +17,39 @@ import (
 )
 
 func TestNewAISummarizer_EmptyBaseURL(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{})
+	model.ReplaceProviders(nil)
+	s := NewAISummarizer(model.HelperModelConfig{})
 	if s != nil {
 		t.Fatalf("expected nil summarizer for empty base_url, got %T", s)
 	}
 }
 
 func TestNewAISummarizer_FormatOpenAI(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{
-		Format: "openai",
-		Model:  "gpt-4o-mini",
-		API:    model.APIConfig{BaseURL: "https://api.openai.com/v1/chat/completions", Key: "k"},
-	})
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		BaseURL: "https://api.openai.com/v1", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+	s := NewAISummarizer(model.HelperModelConfig{ProviderID: &pid, Model: "gpt-4o-mini"})
 	if _, ok := s.(*OpenAISummarizer); !ok {
-		t.Fatalf("expected OpenAISummarizer for format=openai, got %T", s)
+		t.Fatalf("expected OpenAISummarizer for an openai provider, got %T", s)
 	}
 }
 
 func TestNewAISummarizer_FormatAnthropic(t *testing.T) {
-	s := NewAISummarizer(model.AISummaryConfig{
-		Format: "anthropic",
-		Model:  "claude-3-haiku",
-		API:    model.APIConfig{BaseURL: "https://api.anthropic.com/v1/messages", Key: "k"},
-	})
+	pid := int64(1)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "Test", Protocol: model.ProviderProtocolAnthropic,
+		BaseURL: "https://api.anthropic.com/v1", APIKey: "k", AuthMode: model.ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+	s := NewAISummarizer(model.HelperModelConfig{ProviderID: &pid, Model: "claude-3-haiku"})
 	if _, ok := s.(*AnthropicSummarizer); !ok {
-		t.Fatalf("expected AnthropicSummarizer for format=anthropic, got %T", s)
+		t.Fatalf("expected AnthropicSummarizer for an anthropic provider, got %T", s)
 	}
 }
 
-// Regression for #786: with a provider bound and no model configured, the
-// request must carry the provider's own default model instead of the
-// summarizer's hardcoded last-resort name.
 func TestNewAISummarizer_UsesProviderDefaultModel(t *testing.T) {
 	var receivedReq anthropicRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,28 +69,11 @@ func TestNewAISummarizer_UsesProviderDefaultModel(t *testing.T) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	s := NewAISummarizer(model.AISummaryConfig{ProviderID: &pid})
+	s := NewAISummarizer(model.HelperModelConfig{ProviderID: &pid})
 	require.NotNil(t, s)
 	_, err := s.Summarize(context.Background(), "短文本", "zh")
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-4-5", receivedReq.Model)
-}
-
-func TestNewAISummarizer_AutoDetectFromURL(t *testing.T) {
-	// Empty format + anthropic URL → AnthropicSummarizer
-	s := NewAISummarizer(model.AISummaryConfig{
-		API: model.APIConfig{BaseURL: "https://api.anthropic.com/v1/messages"},
-	})
-	if _, ok := s.(*AnthropicSummarizer); !ok {
-		t.Fatalf("expected AnthropicSummarizer from URL auto-detect, got %T", s)
-	}
-	// Empty format + openai URL → OpenAISummarizer
-	s2 := NewAISummarizer(model.AISummaryConfig{
-		API: model.APIConfig{BaseURL: "https://api.openai.com/v1/chat/completions"},
-	})
-	if _, ok := s2.(*OpenAISummarizer); !ok {
-		t.Fatalf("expected OpenAISummarizer from URL auto-detect, got %T", s2)
-	}
 }
 
 func TestRecommendNextStep_UnsupportedBackend(t *testing.T) {

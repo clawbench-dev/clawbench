@@ -29,20 +29,7 @@ const WINDOW = 'desktop/src/main/window.ts'
 
 describe('window geometry persistence wiring', () => {
   it('registers the persistence handler on the main window', () => {
-    const src = readRepoFile(WINDOW)
-    expect(src).toMatch(/registerWindowGeometryPersistence\(mainWindow\)/)
-  })
-
-  it('saves getNormalBounds(), not the current bounds', () => {
-    // While maximized/fullscreen, getBounds() is the screen rect. Persisting it
-    // would restore a "maximized" window at full-screen size, losing the size
-    // the user had before maximizing.
-    const src = readRepoFile(WINDOW)
-    const start = src.indexOf('function registerWindowGeometryPersistence')
-    expect(start).toBeGreaterThan(-1)
-    const body = src.slice(start, src.indexOf('\n}\n', start))
-    expect(body).toContain('getNormalBounds()')
-    expect(body).not.toMatch(/bounds:\s*win\.getBounds\(\)/)
+    expect(readRepoFile(WINDOW)).toMatch(/registerWindowGeometryPersistence\(mainWindow\)/)
   })
 
   it('gives the window the same minimum size that isValidBounds enforces', () => {

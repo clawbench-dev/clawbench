@@ -68,10 +68,10 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 38（不含已删除的 ping 验证工具，也不含已删除的
+	// 业务工具数量固定为 42（不含已删除的 ping 验证工具，也不含已删除的
 	// list_skills —— 它把每个技能的绝对路径发给任意智能体，使每智能体的技能
 	// 白名单形同虚设，见 TestListSkillsToolIsGone）。
-	require.Len(t, registered, 38)
+	require.Len(t, registered, 42)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -100,8 +100,8 @@ func TestCatalogShape(t *testing.T) {
 		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)
 	}
 
-	// 默认值：全部启用。
-	def := toSet(defaultEnabledNames())
+	// 默认值：全部启用（禁用名单为空）。
+	def := enabledFromDisabled(nil)
 	for _, e := range entries {
 		require.True(t, def[e.Name], "%s 默认应启用", e.Name)
 	}

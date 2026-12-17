@@ -137,7 +137,11 @@ describe('AgentMCPDrawer', () => {
       { name: 'x', transport: 'stdio' },
     ])
     expect(boxes(all)).toHaveLength(2)
-    expect(boxes(all).every((b) => (b.element as HTMLInputElement).disabled)).toBe(true)
+    // 全局服务那一行在 all 模式下不可勾（由模式决定），但内置 clawbench
+    // 那一行默认开着、可以单独取消——这就是「除非用户自己禁用」的入口。
+    expect((boxes(all)[0].element as HTMLInputElement).disabled).toBe(true)
+    expect((boxes(all)[1].element as HTMLInputElement).disabled).toBe(false)
+    expect((boxes(all)[1].element as HTMLInputElement).checked).toBe(true)
     expect(all.text()).toContain('当前为「全部启用」')
     all.unmount()
 
@@ -148,6 +152,14 @@ describe('AgentMCPDrawer', () => {
     expect(boxes(selected).some((b) => (b.element as HTMLInputElement).disabled)).toBe(false)
   })
 
+  it('keeps the built-in box disabled while the mode is "none"', () => {
+    const wrapper = mountDrawer({ id: 'a', backend: 'claude', mcpServers: { mode: 'none' } }, [
+      { name: 'x', transport: 'stdio' },
+    ])
+    expect((boxes(wrapper)[1].element as HTMLInputElement).disabled).toBe(true)
+    expect((boxes(wrapper)[1].element as HTMLInputElement).checked).toBe(false)
+  })
+
   it('starts from an empty list when switching from none to selected', async () => {
     // 之前是「全部禁用」，切到「只选这几个」就该是空的，不能凭空勾上东西。
     const wrapper = mountDrawer({ id: 'a', backend: 'claude', mcpServers: { mode: 'none' } }, [
@@ -156,7 +168,7 @@ describe('AgentMCPDrawer', () => {
     await wrapper.find('.seg-btn[data-mode="selected"]').trigger('click')
 
     const saved = mockPatchAgentField.mock.calls.at(-1)?.[2] as { mode: string; names: string[] }
-    expect(saved).toEqual({ mode: 'selected', names: [] })
+    expect(saved).toEqual({ mode: 'selected', names: [], builtinDisabled: false })
   })
 
   it('disables and grays out an SSE server on a backend that rejects SSE', () => {
@@ -192,7 +204,11 @@ describe('AgentMCPDrawer', () => {
       { name: 'x', transport: 'stdio' },
     ])
     await wrapper.find('.seg-btn[data-mode="none"]').trigger('click')
-    expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', { mode: 'none', names: [] })
+    expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', {
+      mode: 'none',
+      names: [],
+      builtinDisabled: false,
+    })
   })
 
   it('seeds the full selection when switching from all to selected', async () => {
@@ -203,9 +219,11 @@ describe('AgentMCPDrawer', () => {
       [{ name: 'x', transport: 'stdio' }],
     )
     await wrapper.find('.seg-btn[data-mode="selected"]').trigger('click')
+    // 内置 clawbench 不在 names 里：它由 builtinDisabled 单独控制。
     expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
-      names: ['x', 'clawbench'],
+      names: ['x'],
+      builtinDisabled: false,
     })
   })
 
@@ -222,7 +240,8 @@ describe('AgentMCPDrawer', () => {
     await wrapper.find('.seg-btn[data-mode="selected"]').trigger('click')
     expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
-      names: ['ok', 'clawbench'],
+      names: ['ok'],
+      builtinDisabled: false,
     })
   })
 
@@ -239,12 +258,14 @@ describe('AgentMCPDrawer', () => {
     expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
       names: ['a', 'b'],
+      builtinDisabled: false,
     })
 
     await list[0].setValue(false)
     expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
       names: [],
+      builtinDisabled: false,
     })
   })
 
@@ -278,7 +299,7 @@ describe('AgentMCPDrawer', () => {
     expect(rows[0].find('.mcp-drawer__transport').text()).toBe('stdio')
   })
 
-  it('toggles the built-in clawbench into and out of the policy', async () => {
+  it('turns the built-in clawbench off and back on through builtinDisabled', async () => {
     const wrapper = mountDrawer(
       { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'selected', names: ['x'] } },
       [{ name: 'x', transport: 'stdio' }],
@@ -287,17 +308,46 @@ describe('AgentMCPDrawer', () => {
     const rows = wrapper.findAll('.mcp-drawer__row')
     expect(rows[rows.length - 1].find('.mcp-drawer__name').text()).toBe('clawbench')
     const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
-
-    await builtinBox.setValue(true)
-    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
-      mode: 'selected',
-      names: ['x', 'clawbench'],
-    })
+    expect((builtinBox.element as HTMLInputElement).checked).toBe(true)
 
     await builtinBox.setValue(false)
     expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
       names: ['x'],
+      builtinDisabled: true,
+    })
+  })
+
+  it('can cancel the built-in clawbench in "all" mode without changing the mode', async () => {
+    const wrapper = mountDrawer(
+      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all' } },
+      [{ name: 'x', transport: 'stdio' }],
+    )
+    const rows = wrapper.findAll('.mcp-drawer__row')
+    const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
+
+    await builtinBox.setValue(false)
+    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
+      mode: 'all',
+      names: [],
+      builtinDisabled: true,
+    })
+  })
+
+  it('re-enables a previously cancelled built-in server', async () => {
+    const wrapper = mountDrawer(
+      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all', builtinDisabled: true } },
+      [{ name: 'x', transport: 'stdio' }],
+    )
+    const rows = wrapper.findAll('.mcp-drawer__row')
+    const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
+    expect((builtinBox.element as HTMLInputElement).checked).toBe(false)
+
+    await builtinBox.setValue(true)
+    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
+      mode: 'all',
+      names: [],
+      builtinDisabled: false,
     })
   })
 
@@ -351,8 +401,8 @@ describe('AgentMCPDrawer', () => {
       { id: 'a', backend: 'claude', mcpServers: { mode: 'selected', names: ['x'] } },
       [{ name: 'x', transport: 'stdio' }],
     )
-    // x + 内置 clawbench，只有一个被选中
-    expect(wrapper.text()).toContain('已启用 1 / 2 个服务')
+    // x + 内置 clawbench：内置默认开着，所以两个都算启用
+    expect(wrapper.text()).toContain('已启用 2 / 2 个服务')
   })
 })
 

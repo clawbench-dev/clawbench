@@ -672,8 +672,9 @@ func TestArchiveGroup_DoesNotArchiveMemberRows(t *testing.T) {
 	}
 }
 
-// Disabling a member refreshes updated_at, so a long-disabled member is not mistaken
-// for a retention-expired session (decision #48).
+// Disabling a member keeps it out of the retention sweep: retention only ages
+// rows with a deleted_at timestamp, and a member row never gets one (decision
+// #48). updated_at is still refreshed by the toggle for activity ordering.
 func TestSetGroupMemberDisabled_RefreshesUpdatedAt(t *testing.T) {
 	setupGroupDB(t)
 	project := "/tmp/grouptest"
@@ -713,11 +714,24 @@ func TestSetGroupMemberDisabled_RefreshesUpdatedAt(t *testing.T) {
 		t.Fatalf("SetGroupMemberDisabled must refresh updated_at, but the row is still >90 days old")
 	}
 
+	// The real retention guarantee: the member row carries no deletion marker,
+	// so it can never be aged out even if its timestamps are old.
+	var deleted int
+	if err := store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM chat_sessions WHERE id = ? AND deleted_at IS NOT NULL",
+		memberID,
+	).Scan(&deleted); err != nil {
+		t.Fatalf("read member deleted_at: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("a member row must never carry deleted_at")
+	}
+
 	// Belt-and-braces: the retention sweep must not pick the member up either.
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	if err != nil {
-		t.Fatalf("GetExpiredArchivedSessions: %v", err)
+		t.Fatalf("GetExpiredDeletedSessions: %v", err)
 	}
 	for _, id := range ids {
 		if id == memberID {
@@ -729,7 +743,7 @@ func TestSetGroupMemberDisabled_RefreshesUpdatedAt(t *testing.T) {
 // Even if a member row's updated_at IS old (e.g. legacy data), the retention
 // query must exclude session_type='group_member' outright (decision #48, the
 // double-safety half of the fix).
-func TestGetExpiredArchivedSessions_ExcludesGroupMemberRows(t *testing.T) {
+func TestGetExpiredDeletedSessions_ExcludesGroupMemberRows(t *testing.T) {
 	setupGroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
@@ -743,19 +757,19 @@ func TestGetExpiredArchivedSessions_ExcludesGroupMemberRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddGroupMember: %v", err)
 	}
-	// Simulate legacy data from before disabling existed: an ARCHIVED member row
-	// with an old timestamp. The retention sweep must still skip it, because its
-	// past speech is attributed by its row id.
+	// Simulate legacy data from before disabling existed: a member row marked
+	// archived + deleted with an old timestamp. The retention sweep must still
+	// skip it, because its past speech is attributed by its row id.
 	if _, err := store.UnsafeDBForTest().Exec(
-		"UPDATE chat_sessions SET archived = 1, updated_at = datetime('now', '-100 days') WHERE id = ?", memberID,
+		"UPDATE chat_sessions SET archived = 1, deleted_at = datetime('now', '-100 days'), updated_at = datetime('now', '-100 days') WHERE id = ?", memberID,
 	); err != nil {
 		t.Fatalf("age member row: %v", err)
 	}
 
 	cutoff := time.Now().AddDate(0, 0, -90)
-	ids, err := store.GetExpiredArchivedSessions(cutoff)
+	ids, err := store.GetExpiredDeletedSessions(cutoff)
 	if err != nil {
-		t.Fatalf("GetExpiredArchivedSessions: %v", err)
+		t.Fatalf("GetExpiredDeletedSessions: %v", err)
 	}
 	for _, id := range ids {
 		if id == memberID {

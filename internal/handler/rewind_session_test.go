@@ -66,12 +66,23 @@ func TestServeSessionRewind_WrongProject(t *testing.T) {
 
 	sessionID, err := service.CreateSession("/other-project", "claude", "Other", "claude", "", "default", "chat")
 	require.NoError(t, err)
+	// Two messages so a rewind at beforeMessageId=1 would be a real truncation
+	// if the ownership gate ever let the request through.
+	_, err = service.AddChatMessage("/other-project", "claude", sessionID, "user", "Q", nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage("/other-project", "claude", sessionID, "assistant", "A", nil, false, "")
+	require.NoError(t, err)
 
 	body := map[string]any{"sessionId": sessionID, "beforeMessageId": 1}
 	req := newRequest(t, http.MethodPost, "/api/ai/session/rewind", body)
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeSessionRewind, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	// The foreign session's history must be intact.
+	msgs, err := service.GetChatHistory("/other-project", "claude", sessionID)
+	require.NoError(t, err)
+	assert.Len(t, msgs, 2, "a rejected cross-project rewind must not truncate the session")
 }
 
 func TestServeSessionRewind_NonexistentSession(t *testing.T) {

@@ -439,26 +439,18 @@ function flatIndex(path: string, matchIdx: number): number {
 }
 
 const listNav = useListNav({
+  scrollSelector: '.cs-match[data-flat-index]',
   getCount: () => flatMatches.value.length,
   onConfirm: (idx) => {
     const hit = flatMatches.value[idx]
     if (hit) openMatch(hit.path, hit.line)
   },
-  onActiveChange: scrollActiveIntoView,
+  scrollNextTick: true,
 })
 
 function moveSelection(delta: number) {
   if (delta > 0) listNav.down()
   else listNav.up()
-}
-
-function scrollActiveIntoView(index: number) {
-  nextTick(() => {
-    const el = document.querySelector(`.cs-match[data-flat-index="${index}"]`)
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'auto', block: 'nearest' })
-    }
-  })
 }
 
 // Drop the highlight whenever the result set is replaced, so Enter never opens

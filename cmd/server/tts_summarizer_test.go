@@ -16,7 +16,10 @@ import (
 // post-upgrade shape of config.yaml ({provider_id, model}, no legacy endpoint),
 // so a nil here is what used to abort startup.
 func TestNewTTSSummarizer_APIUsesBoundProvider(t *testing.T) {
-	cfg := providerBoundConfig(t, "https://gw.example/anthropic")
+	pid := bindProvider(t, "https://gw.example/anthropic")
+	setHelperModel(t, model.HelperModelConfig{ProviderID: &pid, Model: "MiniMax-M2.7"})
+
+	cfg := model.Config{}
 	cfg.Summarize.TTSBackend = "api"
 
 	assert.IsType(t, &summarize.AnthropicSummarizer{}, newTTSSummarizer(cfg))
@@ -30,6 +33,8 @@ func TestNewTTSSummarizer_APIWithoutModelDegradesToSimple(t *testing.T) {
 	model.ReplaceProviders(nil)
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
+	setHelperModel(t, model.HelperModelConfig{})
+
 	cfg := model.Config{}
 	cfg.Summarize.TTSBackend = "api"
 
@@ -39,16 +44,16 @@ func TestNewTTSSummarizer_APIWithoutModelDegradesToSimple(t *testing.T) {
 }
 
 // A deleted provider row reads as "not configured" (the contract
-// AISummaryConfig documents), so it must degrade rather than resurrect a stale
+// HelperModelConfig documents), so it must degrade rather than resurrect a stale
 // endpoint — and must not abort startup either.
 func TestNewTTSSummarizer_MissingProviderRowDegradesToSimple(t *testing.T) {
 	model.ReplaceProviders(nil)
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
 	missing := int64(999)
+	setHelperModel(t, model.HelperModelConfig{ProviderID: &missing, Model: "m"})
+
 	cfg := model.Config{}
-	cfg.AISummary.ProviderID = &missing
-	cfg.AISummary.Model = "m"
 	cfg.Summarize.TTSBackend = "api"
 
 	assert.IsType(t, &summarize.SimpleSummarizer{}, newTTSSummarizer(cfg))
@@ -68,6 +73,8 @@ func TestNewTTSSummarizer_UnknownBackendDegradesToSimple(t *testing.T) {
 func TestNewTTSSummarizer_AutoWithoutModelStillRoutes(t *testing.T) {
 	model.ReplaceProviders(nil)
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	setHelperModel(t, model.HelperModelConfig{})
 
 	cfg := model.Config{}
 	cfg.Summarize.TTSBackend = "auto"
@@ -96,5 +103,5 @@ func TestStartupBuildsSummarizerAfterProvidersLoad(t *testing.T) {
 		"startup must build the TTS summarizer through the shared builder (newTTSSummarizer)")
 
 	assert.Greater(t, summarizer, providers,
-		"the TTS summarizer resolves ai_summary through the provider registry; building it before LoadProvidersIntoMemory makes every provider-bound config read as unconfigured")
+		"the TTS summarizer resolves helper_model through the provider registry; building it before LoadProvidersIntoMemory makes every provider-bound config read as unconfigured")
 }

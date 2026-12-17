@@ -48,9 +48,10 @@
  * and whenever the list empties, so a stale observer cannot fire into a
  * component that no longer has rows.
  */
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Inbox, SearchX, TriangleAlert } from 'lucide-vue-next'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MailListItem from './MailListItem.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -73,28 +74,14 @@ const emit = defineEmits<{ open: [id: number]; 'load-more': []; retry: [] }>()
 const { t } = useI18n()
 const bodyRef = ref<HTMLElement | null>(null)
 const sentinel = ref<HTMLElement | null>(null)
-let observer: IntersectionObserver | null = null
-
-function disconnect(): void {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-}
-
-function connect(): void {
-  disconnect()
-  if (!sentinel.value) return
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries[0]?.isIntersecting) return
-      if (!props.hasMore || props.loadingMore || props.loading) return
-      emit('load-more')
-    },
-    { threshold: 0.1, rootMargin: '120px', root: bodyRef.value ?? undefined },
-  )
-  observer.observe(sentinel.value)
-}
+const { arm: connect, disarm: disconnect } = useInfiniteScroll({
+  target: () => sentinel.value,
+  root: () => bodyRef.value,
+  threshold: 0.1,
+  rootMargin: '120px',
+  canLoad: () => props.hasMore && !props.loadingMore && !props.loading,
+  onLoad: () => emit('load-more'),
+})
 
 watch(
   () => [props.messages.length, props.hasMore] as const,
@@ -106,7 +93,6 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(disconnect)
 </script>
 
 <style scoped>

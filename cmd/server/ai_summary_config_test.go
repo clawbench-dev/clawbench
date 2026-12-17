@@ -10,9 +10,19 @@ import (
 	"clawbench/internal/summarize"
 )
 
-// providerBoundConfig returns a config shaped exactly like the one the settings
-// page writes: a provider reference plus a model, no endpoint block.
-func providerBoundConfig(t *testing.T, baseURL string) model.Config {
+// setHelperModel installs a helper_model config for the duration of the test.
+//
+// buildAISummarizer resolves a scene through model.ResolveHelperModelConfig,
+// which reads the live ConfigInstance rather than taking a Config argument.
+func setHelperModel(t *testing.T, cfg model.HelperModelConfig) {
+	t.Helper()
+	prev := model.ConfigInstance.HelperModel
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
+	model.ConfigInstance.HelperModel = cfg
+}
+
+// bindProvider registers a providers row for the summary scene and returns its id.
+func bindProvider(t *testing.T, baseURL string) int64 {
 	t.Helper()
 	pid := int64(7)
 	model.ReplaceProviders([]*model.Provider{{
@@ -23,26 +33,23 @@ func providerBoundConfig(t *testing.T, baseURL string) model.Config {
 		APIKey:   "sk-test",
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
-
-	cfg := model.Config{}
-	cfg.AISummary.ProviderID = &pid
-	cfg.AISummary.Model = "MiniMax-M2.7"
-	return cfg
+	return pid
 }
 
 // A provider-bound summary model must build an LLM summarizer even though the
-// ai_summary endpoint block is empty.
+// helper_model endpoint block is empty.
 //
 // Regression guard: the registry is loaded AFTER InitDB, so any summarizer
 // built during the early part of startup resolved every provider reference to
 // "not configured" — with summarize.tts_backend "api" the process exited during
 // startup, with "auto" voice summaries silently degraded to the simple cleaner
-// while recommendation / auto-title / /btw / live notes (which read
-// SummaryConfigured) kept working.
+// while recommendation / auto-title / live notes (which read SummaryConfigured)
+// kept working.
 func TestBuildAISummarizer_UsesProviderBinding(t *testing.T) {
-	cfg := providerBoundConfig(t, "https://gw.example/anthropic")
+	pid := bindProvider(t, "https://gw.example/anthropic")
+	setHelperModel(t, model.HelperModelConfig{ProviderID: &pid, Model: "MiniMax-M2.7"})
 
-	s := buildAISummarizer(cfg)
+	s := buildAISummarizer(model.SummaryTaskTTSSummary)
 	require.NotNil(t, s, "a bound provider is a configured summary model")
 
 	as, ok := s.(*summarize.AnthropicSummarizer)
@@ -56,35 +63,40 @@ func TestBuildAISummarizer_UsesProviderBinding(t *testing.T) {
 // documented degradation, so buildAISummarizer must not invent a backend.
 func TestBuildAISummarizer_UnconfiguredReturnsNil(t *testing.T) {
 	model.ReplaceProviders(nil)
+	setHelperModel(t, model.HelperModelConfig{})
 
-	assert.Nil(t, buildAISummarizer(model.Config{}))
+	assert.Nil(t, buildAISummarizer(model.SummaryTaskTTSSummary))
 }
 
-// A deleted provider row must read as "not configured" (model.AISummaryConfig
+// A deleted provider row must read as "not configured" (model.HelperModelConfig
 // documents this) rather than silently resurrecting a stale endpoint.
 func TestBuildAISummarizer_MissingProviderRowIsUnconfigured(t *testing.T) {
 	model.ReplaceProviders(nil)
 	missing := int64(999)
-	cfg := model.Config{}
-	cfg.AISummary.ProviderID = &missing
-	cfg.AISummary.Model = "m"
+	setHelperModel(t, model.HelperModelConfig{ProviderID: &missing, Model: "m"})
 
-	assert.Nil(t, buildAISummarizer(cfg))
+	assert.Nil(t, buildAISummarizer(model.SummaryTaskTTSSummary))
 }
 
-// An ai_summary.api endpoint block (configs written before the provider
-// binding existed, or hand-edited files) is a supported fallback while no
-// provider is bound — no migration rewrites it into a providers row.
-func TestBuildAISummarizer_UsesEndpointFallbackWithoutProvider(t *testing.T) {
-	model.ReplaceProviders(nil)
-	t.Cleanup(func() { model.ReplaceProviders(nil) })
+// The TTS summarizer must follow the TTS scene specifically, not whatever the
+// general helper model says, when the scene has its own model bound.
+func TestBuildAISummarizer_SceneUsesItsOwnModel(t *testing.T) {
+	pid := bindProvider(t, "https://gw.example/anthropic")
+	setHelperModel(t, model.HelperModelConfig{
+		ProviderID: &pid,
+		Model:      "general-model",
+		Tasks: map[model.SummaryTask]model.SummaryTaskConfig{
+			model.SummaryTaskTTSSummary: {ProviderID: &pid, Model: "tts-own-model"},
+		},
+	})
 
-	cfg := model.Config{}
-	cfg.AISummary.API = model.APIConfig{BaseURL: "https://legacy.example/v1", Key: "sk-legacy"}
-	cfg.AISummary.Model = "legacy-model"
-	cfg.AISummary.Format = "openai"
+	s := buildAISummarizer(model.SummaryTaskTTSSummary)
+	require.NotNil(t, s)
+	assert.Equal(t, "tts-own-model", s.(*summarize.AnthropicSummarizer).Model,
+		"the scene's own model must win over the general one")
 
-	s := buildAISummarizer(cfg)
-	require.NotNil(t, s, "an explicit endpoint block is a configured summary model")
-	assert.IsType(t, &summarize.OpenAISummarizer{}, s)
+	// A scene with no binding of its own keeps following the general model.
+	other := buildAISummarizer(model.SummaryTaskNextStep)
+	require.NotNil(t, other)
+	assert.Equal(t, "general-model", other.(*summarize.AnthropicSummarizer).Model)
 }

@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **60 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **63 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -25,7 +25,8 @@ RAG：同一数据库文件，独立连接池
 | external_session_id | TEXT | | `''` | 外部 CLI 会话 ID |
 | session_type | TEXT | NOT NULL | `'chat'` | chat / task / **group**（群会话）/ **group_member**（群成员连接绑定行，用户不可见） |
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
-| archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled` |
+| archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
+| deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
 | disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是智能体全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
 | removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一智能体会创建新实例 |
 | last_read_at | DATETIME | | — | 最后阅读时间 |
@@ -44,7 +45,7 @@ RAG：同一数据库文件，独立连接池
 
 UNIQUE：`(backend, id)`
 
-索引：`idx_sessions_group(group_id, session_type)`、`idx_sessions_order(session_type, project_id, archived, pinned DESC, sort_order ASC, created_at DESC, id DESC)`、`idx_sessions_project_backend(project_id, backend)`、`idx_sessions_source_session(source_session_id) WHERE source_session_id IS NOT NULL`、`idx_sessions_type(session_type, project_id, archived)`
+索引：`idx_sessions_group(group_id, session_type)`、`idx_sessions_order(session_type, project_id, archived, pinned DESC, sort_order ASC, created_at DESC, id DESC)`、`idx_sessions_project_backend(project_id, backend)`、`idx_sessions_source_session(source_session_id) WHERE source_session_id IS NOT NULL`、`idx_sessions_type(session_type, project_id, archived)`、`idx_sessions_deleted_at(deleted_at)`
 
 > 列表默认排序为 `pinned DESC, sort_order ASC, created_at DESC, id DESC`（`idx_sessions_order` 就是为这个 ORDER BY 建的覆盖索引，缺它就要 filesort）。配置项 `chat.session_sort_recent` 开启后，时间列改为 `updated_at DESC`（最后活动优先，需要 filesort，属可选项）。
 
@@ -331,7 +332,7 @@ UNIQUE：`(message_id)`
 | files | TEXT | | — | 附件 JSON（`FileEntry` 数组，到点原样投递） |
 | send_at | INTEGER | NOT NULL | — | 计划发送时间（Unix 秒） |
 | status | TEXT | NOT NULL | `'pending'` | `pending` / `sending` / `sent` / `cancelled` / `failed` |
-| error | TEXT | NOT NULL | `''` | 原因码：`cancelled_by_user` / `session_missing` / `session_archived` / `expired` / `deliver_failed` |
+| error | TEXT | NOT NULL | `''` | 原因码：`cancelled_by_user` / `session_missing` / `session_archived` / `session_deleted` / `expired` / `deliver_failed` |
 | created_at | INTEGER | NOT NULL | `0` | 创建时间（Unix 秒） |
 | sent_at | INTEGER | NOT NULL | `0` | 投递成功时间（Unix 秒），未成功为 0 |
 
@@ -367,6 +368,20 @@ UNIQUE：`(message_id)`
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_btw_questions_session(session_id, anchor_message_id, id)`
+
+### self_improve_sessions（自我提升整理台账）
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| session_id | TEXT | PRIMARY KEY | — | 被整理的会话 |
+| project_id | INTEGER | NOT NULL | `0` | 项目 id |
+| proposed | INTEGER | NOT NULL | `0` | 这一趟为这个会话提出几条（记忆 + 技能） |
+| last_message_id | INTEGER | NOT NULL | `0` | 喂给模型的最高 chat_history id；之后有新消息还能再被挑中 |
+| ok | INTEGER | NOT NULL | `1` | `0` 表示这一趟失败，下次重试 |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| improved_at | DATETIME | | CURRENT_TIMESTAMP | 整理时间 |
+
+索引：`idx_self_improve_sessions_at(improved_at)`
 
 ### session_tags（会话标签）
 
@@ -1066,6 +1081,18 @@ UNIQUE：`(type, key_id)`
 | installed_at | INTEGER | NOT NULL | — | 安装时间（Unix 秒） |
 | checked_at | INTEGER | NOT NULL | `0` | 上次检查更新的时间 |
 
+### secrets（凭证库）
+
+用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| name | TEXT | PRIMARY KEY | — | 凭证名，同时是环境变量名（大写字母数字下划线） |
+| description | TEXT | NOT NULL | `''` | 用途，一句话，给 AI 看 |
+| value | TEXT | NOT NULL | — | 密文（AES-256-GCM） |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
 ### schema_migrations（数据转换迁移台账）
 
 按名字记账，保证数据转换类迁移只跑一次。**名字一旦发布不得再改**——改了等于让所有已升级的库重跑一次全表扫描。
@@ -1259,6 +1286,7 @@ erDiagram
         TEXT session_type
         TEXT group_id
         INTEGER archived
+        DATETIME deleted_at
         DATETIME last_read_at
         DATETIME awaiting_user_at
         DATETIME created_at
@@ -1467,6 +1495,16 @@ erDiagram
         TEXT model
         TEXT error
         DATETIME created_at
+    }
+
+    self_improve_sessions {
+        TEXT session_id PK
+        INTEGER project_id
+        INTEGER proposed
+        INTEGER last_message_id
+        INTEGER ok
+        TEXT error
+        DATETIME improved_at
     }
 
     session_tags {

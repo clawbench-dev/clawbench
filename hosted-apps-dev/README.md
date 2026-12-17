@@ -10,7 +10,8 @@
 ## 从脚手架开始
 
 ```bash
-cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
+cd hosted-apps-dev
+cp -r scaffold ~/.clawbench/apps/my-app
 ```
 
 `manifest.json` 里的 `id` 已经写成 `my-app`，和目录名对得上，复制完就能用。改成别的名字时记住一条：**`id` 必须和目录名完全一样**（只能小写字母、数字、连字符）。
@@ -20,8 +21,7 @@ cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
 ## 先读哪份
 
 - [`AGENTS.md`](AGENTS.md)：**规约**。写应用之前先读；让 AI 帮你写时把它一起交给 AI。
-- [`docs/app-dev/`](../docs/app-dev/README.md)：逐项说明（清单字段、后端、页面、卡片、打包）。
-- [`docs/spec/features/hosted-apps.md`](../docs/spec/features/hosted-apps.md)：平台那边是怎么实现的。
+- [`docs/`](docs/README.md)：逐项说明（清单字段、后端、页面、卡片、打包）。
 
 ## 脚手架不做的事
 
@@ -34,6 +34,6 @@ cp -r hosted-apps-dev/scaffold ~/.clawbench/apps/my-app
 
 合并之后的口径：**写托管应用要抄的东西，全在 `hosted-apps-dev/` 下**。
 
-名字里带 `hosted` 是为了和根目录的 `apps/` 分开：**`apps/` 是运行时数据目录**（用户装好的应用，归平台管，不在仓库里）；**`hosted-apps-dev/` 是开发用的参考代码**（归仓库管）。这也和规格文档 [`hosted-apps.md`](../docs/spec/features/hosted-apps.md) 的叫法对上了。
+名字里带 `hosted` 是为了和根目录的 `apps/` 分开：**`apps/` 是运行时数据目录**（用户装好的应用，归平台管，不在仓库里）；**`hosted-apps-dev/` 是开发用的参考代码**（归仓库管）。这也和规格文档 `hosted-apps.md` 的叫法对上了。
 
 `-dev` 后缀说的是这个容器本身的性质：它装的是**开发时要抄的东西**，不是能装进平台的成品应用。装进平台的永远是 `{数据目录}/apps/` 下某一个具体应用（比如复制出来的 `my-app`），而不是这一整个目录。

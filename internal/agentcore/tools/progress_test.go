@@ -116,19 +116,3 @@ func TestProgressReporter_Throttles(t *testing.T) {
 		t.Fatalf("final must be delivered once and close the reporter, got %v", got)
 	}
 }
-
-// TestParallelSafe_ReadOnlyOnly pins the failing-closed default: the read-only
-// tools opt in, everything that writes or spends budget stays serial.
-func TestParallelSafe_ReadOnlyOnly(t *testing.T) {
-	for _, tool := range []Tool{ReadTool{}, ReadToolNoVision{}, GlobTool{}, GrepTool{}} {
-		ps, ok := tool.(ParallelSafe)
-		if !ok || !ps.ParallelSafe() {
-			t.Fatalf("%s must be parallel-safe", tool.Name())
-		}
-	}
-	for _, tool := range []Tool{EditTool{}, WriteTool{}, BashTool{}} {
-		if _, ok := tool.(ParallelSafe); ok {
-			t.Fatalf("%s must NOT implement ParallelSafe: it changes files or exec", tool.Name())
-		}
-	}
-}

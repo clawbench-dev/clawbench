@@ -202,10 +202,9 @@ func TestServeFileArchive_NoAccessiblePaths_Returns400(t *testing.T) {
 	withProjectCookie(req, env.ProjectDir)
 
 	w := callHandler(ServeFileArchive, req)
-	// On some platforms (macOS with /var symlink), path resolution may return 403
-	// before reaching the "no accessible paths" check. Accept both 400 and 403.
-	assert.True(t, w.Code == http.StatusBadRequest || w.Code == http.StatusForbidden,
-		"expected 400 or 403, got %d", w.Code)
+	// The path resolves inside the project but does not exist → the "no
+	// accessible paths" check answers 400.
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 // ============================================================================
@@ -774,51 +773,6 @@ func TestServeGitBranch_WrongMethod(t *testing.T) {
 // ServeGitVerifyCommits tests
 // ============================================================================
 
-func TestServeGitVerifyCommits_ValidSHA(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	initGitRepo(t, env.ProjectDir)
-	sha := getHeadSHA(t, env.ProjectDir)
-
-	req := newRequest(t, http.MethodPost, "/api/git/verify-commits", map[string]any{
-		"shas": []string{sha},
-	})
-	withProjectCookie(req, env.ProjectDir)
-
-	w := callHandler(ServeGitVerifyCommits, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var result map[string]interface{}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-	results, ok := result["results"].(map[string]interface{})
-	require.True(t, ok)
-	commitInfo := results[sha]
-	assert.NotNil(t, commitInfo, "valid commit SHA should have info")
-}
-
-func TestServeGitVerifyCommits_InvalidSHA(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	initGitRepo(t, env.ProjectDir)
-
-	req := newRequest(t, http.MethodPost, "/api/git/verify-commits", map[string]any{
-		"shas": []string{"0000000000000000000000000000000000000000"},
-	})
-	withProjectCookie(req, env.ProjectDir)
-
-	w := callHandler(ServeGitVerifyCommits, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var result map[string]interface{}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-	results, ok := result["results"].(map[string]interface{})
-	require.True(t, ok)
-	assert.Nil(t, results["0000000000000000000000000000000000000000"],
-		"invalid SHA should have null result")
-}
-
 func TestServeGitVerifyCommits_EmptySHAs(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -1173,8 +1127,7 @@ func TestServeProjectsCreate_AlreadyExists(t *testing.T) {
 	})
 	w := callHandler(ServeProjects, req)
 
-	// The handler may return 500 (mkdir error) or 409 — either is reasonable
-	assert.True(t, w.Code >= 400, "expected error status for existing directory, got %d", w.Code)
+	assertStatus(t, w, http.StatusInternalServerError) // os.Mkdir on an existing path fails
 }
 
 func TestServeProjectsCreate_PathTraversalName(t *testing.T) {
@@ -1186,9 +1139,8 @@ func TestServeProjectsCreate_PathTraversalName(t *testing.T) {
 	})
 	w := callHandler(ServeProjects, req)
 
-	// Should reject path traversal
-	assert.True(t, w.Code == http.StatusForbidden || w.Code == http.StatusBadRequest,
-		"expected 403 or 400, got %d", w.Code)
+	// The resolved path escapes every allowed root → forbidden.
+	assertStatus(t, w, http.StatusForbidden)
 }
 
 // ============================================================================
@@ -1196,12 +1148,11 @@ func TestServeProjectsCreate_PathTraversalName(t *testing.T) {
 // ============================================================================
 
 func TestServeIndex_MethodNotAllowed(t *testing.T) {
-	// ServeIndex is registered as a catch-all route — it handles GET only
-	// POST on "/" goes through the router which may return 404 instead of 405
+	// ServeIndex serves GET/HEAD only; any other method is rejected by the
+	// handler itself (405) before reaching the static file server.
 	req := newRequest(t, http.MethodPost, "/", nil)
 	w := callHandler(ServeIndex, req)
-	// The handler may return 404 (no route) or 405 — just verify no panic
-	assert.NotEqual(t, http.StatusOK, w.Code)
+	assertStatus(t, w, http.StatusMethodNotAllowed)
 }
 
 // ============================================================================

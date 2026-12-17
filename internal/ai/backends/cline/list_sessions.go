@@ -14,6 +14,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // ---------------------------------------------------------------------------
@@ -62,7 +63,9 @@ func runClineHistory(agent *model.Agent) ([]byte, error) {
 	bin := clineBinary(agent)
 	ctx, cancel := context.WithTimeout(context.Background(), clineHistoryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "history", "--json").Output()
+	cmd := exec.CommandContext(ctx, bin, "history", "--json")
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("cline: `%s history --json`: %w", bin, err)
 	}

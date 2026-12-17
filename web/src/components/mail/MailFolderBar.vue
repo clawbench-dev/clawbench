@@ -92,7 +92,7 @@
       <!-- Order is the fold order: ActionBar keeps what fits from the left and
            moves the rest into "more", so the primary action comes first and the
            rare one (account settings) is the first to go. -->
-      <ActionBar class="mail-bar__actions" mode="menu" align="end" size="bar">
+      <ActionBar class="mail-bar__actions" mode="menu" align="end" size="bar" v-tip>
         <!-- `is-primary`: composing is this row's one stand-out action, the same
              marking the task / session / proxy headers give their create entry.
              Everything else here stays neutral. -->

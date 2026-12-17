@@ -2060,6 +2060,33 @@
     padding-right: calc(52 * var(--dp) + var(--space-2));
 }
 
+/* ── When a header must NOT reserve the controls' corner ──
+
+   The reservation above is unconditional per HEADER CLASS, because the
+   overlay is absolutely positioned over the panel's right edge and knows
+   nothing about what a panel draws there. That assumption breaks the moment a
+   panel splits itself into columns (git history's files | diff): only the
+   LAST column's header sits under the cluster. Reserving on the earlier one
+   leaves a strip of bare header in the middle of the panel where the eye
+   expects buttons flush against the divider (reported twice, both times with
+   a screenshot).
+
+   A panel that splits itself must therefore give the reservation back on the
+   columns that are not at the right edge — and only while those columns
+   actually exist, because the same header is also the full-bleed header when
+   the second column is hidden (nothing picked yet, or a narrow panel) and
+   there the cluster DOES sit over it.
+
+   The reliable place to decide that is the panel's own container query (the
+   one that decides the split) — not view state and not a media query: the
+   left dock's width is independent of the window's, and selecting a file
+   changes the columns without changing the view. See
+   GitHistoryContent.vue's `@container git-history-detail` block for the
+   worked example: the override lives inside the same query that creates the
+   second column, and reuses `--panel-header-pad-x` (the inset the header
+   already had before the reservation) so the row looks exactly like a narrow
+   one. */
+
 /* Section glyph rendered by each panel header itself. Geometry is shared so
    the icon lands on the same optical line whichever header draws it; colour
    stays muted like the old shared overlay so the header's title remains the

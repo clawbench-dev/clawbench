@@ -474,6 +474,10 @@ func resolveAgentConfig(agentID, projectPath, modelOverride, thinkingEffort, thi
 	// into RuntimeSystemPrompt (composed once at load time) so a skill installed
 	// after startup — or a completed git sync — shows up on the next turn.
 	systemPrompt = AppendSkillsSection(systemPrompt, agentID, projectPath)
+	// Confirmed memories right after the skill table: the skill table says how
+	// to do things, memories say what is true (including the user's standing
+	// preferences), so they must reach every single-chat and group turn.
+	systemPrompt = AppendMemorySection(systemPrompt, projectPath)
 	// Replace {{PROJECT_PATH}} per-request with the actual project path from cookie
 	if projectPath != "" {
 		systemPrompt = strings.ReplaceAll(systemPrompt, "{{PROJECT_PATH}}", projectPath)

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openRelay, relayConnectURL, relayPublishDefaults } from '../useLiveRelay'
 import { SETTINGS_KEY_PREFIX } from '@/utils/settingsStorage'
 
@@ -9,13 +9,21 @@ import { SETTINGS_KEY_PREFIX } from '@/utils/settingsStorage'
  * connects, so the real SDK (and a real relay) is not part of what is being
  * tested here.
  */
+const lk = vi.hoisted(() => ({
+  connect: vi.fn(async (..._args: unknown[]) => undefined),
+  rooms: [] as unknown[],
+}))
+
 vi.mock('livekit-client', () => {
   class Room {
     on = vi.fn()
-    connect = vi.fn(async () => undefined)
+    connect = (...args: unknown[]) => lk.connect(...args)
     disconnect = vi.fn()
     name = 'room-1'
     localParticipant = {}
+    constructor() {
+      lk.rooms.push(this)
+    }
   }
   const RoomEvent = {
     TrackSubscribed: 'trackSubscribed',
@@ -45,6 +53,12 @@ function handlerFor(room: unknown, event: string): (...args: unknown[]) => void 
  * handshake under /livekit; media never comes through here.
  */
 
+beforeEach(() => {
+  lk.connect.mockReset()
+  lk.connect.mockResolvedValue(undefined)
+  lk.rooms.length = 0
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   localStorage.clear()
@@ -55,6 +69,27 @@ afterEach(() => {
  * meeting must publish at the quality the user chose instead, or the relay path
  * silently stays the worst-looking one.
  */
+describe('openRelay base ICE servers', () => {
+  it('keeps base ICE servers on the fallback UDP attempt, not the TCP relay attempt', async () => {
+    const base = [{ urls: 'stun:stun.example.org' }]
+    lk.connect.mockRejectedValueOnce(new Error('tcp timeout')).mockResolvedValueOnce(undefined)
+    await openRelay('https://relay.example.com', 'tok', {}, {
+      pref: 'tcp',
+      turn: { host: 'relay.example.com', port: 20010, username: 'u', credential: 'p' },
+      baseIceServers: base,
+    })
+    expect(lk.connect.mock.calls[0][2]).toMatchObject({
+      rtcConfig: {
+        iceServers: [{ urls: ['turn:relay.example.com:20010?transport=tcp'], username: 'u', credential: 'p' }],
+        iceTransportPolicy: 'relay',
+      },
+    })
+    expect(lk.connect.mock.calls[1][2]).toMatchObject({
+      rtcConfig: { iceServers: base, iceTransportPolicy: 'all' },
+    })
+  })
+})
+
 describe('relayPublishDefaults', () => {
   it('publishes the screen at the chosen quality', () => {
     localStorage.setItem(SETTINGS_KEY_PREFIX + 'liveScreenBitrate', JSON.stringify('8'))
@@ -122,5 +157,82 @@ describe('relay data attribution', () => {
     received(payload, { identity: 'viewer:v7' }, 0, undefined, 0, 'viewer:v7')
 
     expect(onData).toHaveBeenCalledWith(payload, 'viewer:v7')
+  })
+})
+
+
+describe('transport attempts', () => {
+  const TURN = {
+    host: 'meet.example.com',
+    port: 20010,
+    username: 'u',
+    credential: 'p',
+  }
+
+  it('tries the TCP relay first and falls back to UDP when it fails', async () => {
+    lk.connect.mockRejectedValueOnce(new Error('tcp timeout')).mockResolvedValueOnce(undefined)
+    const onTransport = vi.fn()
+
+    const room = await openRelay('ws://relay', 'token', { onTransport }, { pref: 'tcp', turn: TURN })
+
+    expect(room).toBe(lk.rooms[1])
+    expect(lk.connect).toHaveBeenCalledTimes(2)
+    expect(lk.connect.mock.calls[0][2]).toMatchObject({
+      rtcConfig: {
+        iceServers: [
+          {
+            urls: ['turn:meet.example.com:20010?transport=tcp'],
+            username: 'u',
+            credential: 'p',
+          },
+        ],
+        iceTransportPolicy: 'relay',
+      },
+    })
+    expect(lk.connect.mock.calls[1][2]).toMatchObject({
+      rtcConfig: { iceServers: [], iceTransportPolicy: 'all' },
+    })
+    expect(onTransport).toHaveBeenCalledWith({
+      protocol: 'udp',
+      relayed: false,
+      fallback: true,
+      preferred: 'tcp',
+    })
+  })
+
+  it('tries UDP first and falls back to the TCP relay when UDP fails', async () => {
+    lk.connect.mockRejectedValueOnce(new Error('udp blocked')).mockResolvedValueOnce(undefined)
+    const onTransport = vi.fn()
+
+    await openRelay('ws://relay', 'token', { onTransport }, { pref: 'udp', turn: TURN })
+
+    expect(lk.connect).toHaveBeenCalledTimes(2)
+    expect(lk.connect.mock.calls[0][2]).toMatchObject({
+      rtcConfig: { iceServers: [], iceTransportPolicy: 'all' },
+    })
+    expect(lk.connect.mock.calls[1][2]).toMatchObject({
+      rtcConfig: { iceTransportPolicy: 'relay' },
+    })
+    expect(onTransport).toHaveBeenCalledWith({
+      protocol: 'tcp',
+      relayed: true,
+      fallback: true,
+      preferred: 'udp',
+    })
+  })
+
+  it('goes straight to UDP when no relay account was provided', async () => {
+    const onTransport = vi.fn()
+    await openRelay('ws://relay', 'token', { onTransport }, { pref: 'tcp' })
+    expect(lk.connect).toHaveBeenCalledTimes(1)
+    expect(lk.connect.mock.calls[0][2]).toMatchObject({
+      rtcConfig: { iceServers: [], iceTransportPolicy: 'all' },
+    })
+    expect(onTransport).toHaveBeenCalledWith({
+      protocol: 'udp',
+      relayed: false,
+      fallback: true,
+      preferred: 'tcp',
+    })
   })
 })

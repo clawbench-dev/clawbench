@@ -15,8 +15,7 @@
       ref="actionsRef"
       class="mail-reader__actions"
       mode="scroll"
-      size="bar"
-    >
+      size="bar" v-tip>
       <button class="mail-icon-btn" :title="t('mail.reader.reply')" :aria-label="t('mail.reader.reply')"
         :disabled="busy" @click="emit('reply', 'reply')">
         <Reply />
@@ -36,10 +35,12 @@
         @click="quoteToChat">
         <MessageSquare />
       </button>
-      <!-- Translate the body with the summary model. The menu picks the target
-           language; the result is cached server-side per (mail, language). -->
+      <!-- Translate the body with the summary model. The target is the
+           interface language — the one the reader is already reading — so this
+           is a plain button, not a language picker. The result is cached
+           server-side per (mail, language). -->
       <button ref="translateBtnRef" class="mail-icon-btn" :title="t('mail.reader.translate')"
-        :aria-label="t('mail.reader.translate')" :disabled="busy || translating" @click="showTranslateMenu = true">
+        :aria-label="t('mail.reader.translate')" :disabled="busy || translating" @click="translateToUiLang()">
         <LoadingIndicator v-if="translating" size="sm" inline />
         <Languages v-else />
       </button>
@@ -60,18 +61,6 @@
         <Trash2 />
       </button>
     </ActionBar>
-
-    <PopupMenu v-model:show="showTranslateMenu" :target-element="translateBtnRef" :menu-items-count="TRANSLATE_LANGS.length">
-      <div
-        v-for="lang in TRANSLATE_LANGS"
-        :key="lang.code"
-        class="mail-lang-item"
-        :class="{ 'is-current': translation?.targetLang === lang.code }"
-        @click="chooseLang(lang.code)"
-      >
-        {{ lang.label }}
-      </div>
-    </PopupMenu>
 
     <div class="mail-reader__meta">
       <div class="mail-reader__from">
@@ -179,9 +168,9 @@ import { mailAttachmentKind, mailHue, mailInitial } from '@/utils/mailColors'
 import { ArrowLeft, Forward, FileArchive, FileImage, FileSpreadsheet, FileText, Languages, Mail, MailCheck, MailOpen, MailX, MessageSquare, MessageSquarePlus, Paperclip, Reply, ReplyAll, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import PopupMenu from '@/components/common/PopupMenu.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
+import { NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 import { appLog } from '@/utils/appLog'
 import { buildMailDocument, hasRemoteImages } from '@/utils/mailHtml'
 import {
@@ -212,7 +201,7 @@ const emit = defineEmits<{
   updated: [msg: MailMessage]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const detail = ref<MailMessageDetail | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -296,24 +285,34 @@ function quoteToChat(): void {
 }
 
 // ── Translating the body ──────────────────────────────────────
-/** Target languages are the languages the UI ships with: the reader must not
- *  offer a translation the rest of the interface cannot be read in. */
-const TRANSLATE_LANGS = SUPPORTED_LOCALES
-
 const translateBtnRef = ref<HTMLElement | null>(null)
-const showTranslateMenu = ref(false)
 const translating = ref(false)
 /** The current translation, or null when the mail has not been translated. */
 const translation = ref<MailTranslation | null>(null)
 /** Which body is on screen once a translation exists. */
 const showTranslated = ref(false)
 
-function langLabel(code: string): string {
-  return TRANSLATE_LANGS.find((l) => l.code === code)?.label ?? code
+/** The label of a language code, for the translated-view chip. Native names:
+ *  the chip names a language inside a translation, so it must not read as an
+ *  English string on a Chinese reader's screen. */
+const langLabel = (code: string): string =>
+  NATIVE_LANG_LABELS[code] ?? SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+
+/**
+ * The language a translation lands in.
+ *
+ * The interface language, with no picker. The reader is already reading that
+ * language, so it is the only sensible target; asking would be a second click
+ * for the one possible answer. `SUPPORTED_LOCALES` bounds it because the server
+ * only accepts those codes.
+ */
+function uiLang(): string {
+  return (locale.value as string) || 'en'
 }
 
-function chooseLang(code: string): void {
-  void translate(code)
+/** The runner's translate button: straight to the interface language. */
+function translateToUiLang(): void {
+  void translate(uiLang())
 }
 
 /**
@@ -321,7 +320,7 @@ function chooseLang(code: string): void {
  *
  * `refresh` re-runs the model even when the server already has this language
  * cached (the bar's "retranslate"). The server caches per (mail, language), so
- * picking a language the user already translated is instant.
+ * reopening a mail or re-pressing the button is instant.
  */
 async function translate(code: string, refresh = false): Promise<void> {
   const d = detail.value
@@ -413,8 +412,8 @@ async function attachQuoteBridge(): Promise<void> {
     // Shared with every other framed preview: maps the frame's anchor into host
     // coordinates, shows immediately, and suppresses the in-page bar on Android
     // (the system menu is the affordance there).
-    show: makeIframeQuoteShowHandler(quoteQuestion.showBar),
-    hide: () => quoteQuestion.hideBar(),
+    show: makeIframeQuoteShowHandler(quoteQuestion.showBar, 'mail'),
+    hide: () => quoteQuestion.hideBar('mail'),
   })
 }
 
@@ -497,7 +496,6 @@ async function load(): Promise<void> {
   // under a different mail's subject.
   translation.value = null
   showTranslated.value = false
-  showTranslateMenu.value = false
   try {
     const data = await apiGet<{ message: MailMessageDetail }>(`/api/mail/messages/${props.messageId}`)
     if (gen !== generation) return
@@ -638,19 +636,6 @@ async function remove(): Promise<void> {
 .mail-reader__translate-lang {
   font-size: var(--font-size-xs, 11px);
   color: var(--text-hint);
-}
-.mail-lang-item {
-  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
-  font-size: var(--font-size-sm, 12px);
-  color: var(--text-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.mail-lang-item:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
-}
-.mail-lang-item.is-current {
-  color: var(--accent-color, #0066cc);
 }
 .mail-reader__meta {
   display: flex;

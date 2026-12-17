@@ -283,25 +283,6 @@ func TestNormalizeToolInput_GenericAcpRemaps(t *testing.T) {
 	assert.Nil(t, parsed["cellType"])
 }
 
-// --- execCommandJSON test ---
-
-func TestExecCommandJSON(t *testing.T) {
-	result := execCommandJSON("ls -la")
-	var parsed map[string]string
-	require.NoError(t, json.Unmarshal([]byte(result), &parsed))
-	assert.Equal(t, "ls -la", parsed["command"])
-
-	// Empty command
-	result = execCommandJSON("")
-	require.NoError(t, json.Unmarshal([]byte(result), &parsed))
-	assert.Equal(t, "", parsed["command"])
-
-	// Command with special JSON characters
-	result = execCommandJSON(`echo "hello\nworld"`)
-	require.NoError(t, json.Unmarshal([]byte(result), &parsed))
-	assert.Equal(t, `echo "hello\nworld"`, parsed["command"])
-}
-
 // --- Remap chaining ---
 
 // dirPath→path together with path→file_path is deepseek's real ACP table. The

@@ -513,14 +513,6 @@ export function useForgePipelineDetail() {
 }
 
 /**
- * Read-state filters offered on the activity tab, in display order.
- *
- * "unread" comes first because it is the default: the active chip should be the
- * leftmost one, and the order reads as "what needs me → what I have seen".
- */
-export const FORGE_ACTIVITY_FILTERS: readonly ForgeActivityFilter[] = ['unread', 'read', 'all']
-
-/**
  * useForgeItemPipelines lists the CI runs of one change request, for the PR
  * detail's collapsible CI section.
  *

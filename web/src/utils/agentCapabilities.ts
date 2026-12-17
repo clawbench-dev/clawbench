@@ -19,7 +19,7 @@ export interface McpServerRow {
 export type McpPolicyMode = 'all' | 'none' | 'selected'
 
 export interface McpPolicyAgent {
-  mcpServers?: { mode?: string; names?: string[] }
+  mcpServers?: { mode?: string; names?: string[]; builtinDisabled?: boolean }
   mcpRejectsSse?: boolean
   mcpAttachesAsync?: boolean
   mcpUnsupportedBackend?: boolean
@@ -49,8 +49,14 @@ export function mcpServerRows(raw: unknown): McpServerRow[] {
 /** Whether a server is on under the agent's policy (the drawer's tick state). */
 export function isMcpServerEnabled(agent: McpPolicyAgent | null | undefined, name: string): boolean {
   const mode = normalizeMcpMode(agent?.mcpServers?.mode)
-  if (mode === 'all') return true
   if (mode === 'none') return false
+  if (name === BUILTIN_MCP_NAME) {
+    // 内置服务默认挂上（应用自带的智能体除外），只有用户明确取消才关。
+    // 它不由 mode / names 控制：这两个字段管的是用户配置的全局服务。
+    if (agent?.sourceApp) return false
+    return agent?.mcpServers?.builtinDisabled !== true
+  }
+  if (mode === 'all') return true
   return (agent?.mcpServers?.names ?? []).includes(name)
 }
 

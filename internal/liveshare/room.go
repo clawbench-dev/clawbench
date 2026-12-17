@@ -71,6 +71,52 @@ const (
 	ModeSFU = "sfu"
 )
 
+// Transport preferences for media.
+//
+// TCP is preferred by default: the embedded relay (internal/liveturn) carries
+// it, and when TCP cannot connect the client falls back to UDP/direct. UDP-first
+// keeps the old behavior and uses TCP only as a fallback.
+const (
+	TransportTCP = "tcp"
+	TransportUDP = "udp"
+	// DefaultTransport is what a room gets when the create request omits it.
+	DefaultTransport = TransportTCP
+)
+
+// Quality/latency priority: what to sacrifice when the link cannot carry the
+// configured quality ceiling.
+const (
+	PriorityLatency = "latency"
+	PriorityQuality = "quality"
+	// DefaultPriority favors live interactivity unless the host picks quality.
+	DefaultPriority = PriorityLatency
+)
+
+// NormalizeTransport maps anything unrecognized to the default. An older
+// client that never sent the field gets the default, not an error.
+func NormalizeTransport(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TransportUDP:
+		return TransportUDP
+	case TransportTCP:
+		return TransportTCP
+	default:
+		return DefaultTransport
+	}
+}
+
+// NormalizePriority maps anything unrecognized to the default.
+func NormalizePriority(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case PriorityQuality:
+		return PriorityQuality
+	case PriorityLatency:
+		return PriorityLatency
+	default:
+		return DefaultPriority
+	}
+}
+
 // Room is a single live share. All methods are safe for concurrent use.
 type Room struct {
 	mu sync.Mutex
@@ -89,8 +135,12 @@ type Room struct {
 	// publisherReserved is set between ReservePublisher and AttachPublisher.
 	// Distinct from `publisher != nil` so viewers never see a phantom publisher.
 	publisherReserved bool
-	viewers           map[string]*Viewer
-	nextID            int
+	// reservedAt is when the current reservation was taken; Idle lets a
+	// reservation survive only reservedGrace, so an abandoned upgrade cannot
+	// hold the room open for the whole idle timeout.
+	reservedAt time.Time
+	viewers    map[string]*Viewer
+	nextID     int
 
 	// talkEnabled is the room-level switch. Per-viewer grants are on Viewer.
 	talkEnabled bool
@@ -140,7 +190,13 @@ type Room struct {
 	// livekit is the relay snapshot for ModeSFU. Copied from the installation
 	// config when the room is created so that editing that config never reaches
 	// a meeting that is already running.
-	livekit     LiveKitConfig
+	livekit LiveKitConfig
+	// transport and priority are the two meeting parameters chosen at creation:
+	// which way media prefers to travel, and what to sacrifice under congestion.
+	// Both are snapshotted before the publisher attaches and never change while
+	// the meeting runs (switching transport mid-meeting rebuilds connections).
+	transport   string
+	priority    string
 	idleTimeout time.Duration
 	lastActive  time.Time
 }
@@ -195,6 +251,49 @@ func (r *Room) SetMode(mode string, cfg LiveKitConfig, p2pMax int) bool {
 	return true
 }
 
+// Transport returns the room's preferred transport ("tcp" or "udp").
+func (r *Room) Transport() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.transport == "" {
+		return DefaultTransport
+	}
+	return r.transport
+}
+
+// Priority returns the room's quality/latency priority.
+func (r *Room) Priority() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.priority == "" {
+		return DefaultPriority
+	}
+	return r.priority
+}
+
+// SetTransport fixes the preferred transport at creation time. Returns false
+// once a publisher is attached or reserved, like SetMode.
+func (r *Room) SetTransport(v string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.publisher != nil || r.publisherReserved {
+		return false
+	}
+	r.transport = NormalizeTransport(v)
+	return true
+}
+
+// SetPriority fixes the quality/latency priority at creation time.
+func (r *Room) SetPriority(v string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.publisher != nil || r.publisherReserved {
+		return false
+	}
+	r.priority = NormalizePriority(v)
+	return true
+}
+
 // Sink is the transport a participant is reachable through.
 //
 // Implementations must be safe for concurrent use: the room fans out to several
@@ -232,6 +331,34 @@ type Viewer struct {
 	// decision only the publisher can undo. A muted viewer's talk-start is
 	// refused, so the microphone stays off until the host unmutes it.
 	muted bool
+
+	// transport is what the viewer reports it is actually using ("tcp"/"udp"),
+	// whether that path goes through the relay, and whether it was a fallback
+	// from the room's preferred transport. Empty means the viewer has not
+	// reported yet (older client, or connection still starting).
+	transport string
+	relayed   bool
+	fallback  bool
+}
+
+// SetTransport records the actual media path this viewer reports.
+func (v *Viewer) SetTransport(mode string, relayed, fallback bool) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != TransportTCP && mode != TransportUDP {
+		return
+	}
+	v.mu.Lock()
+	v.transport = mode
+	v.relayed = relayed
+	v.fallback = fallback
+	v.mu.Unlock()
+}
+
+// TransportInfo returns the viewer's reported actual path.
+func (v *Viewer) TransportInfo() (mode string, relayed, fallback bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.transport, v.relayed, v.fallback
 }
 
 // Talking reports whether this viewer's microphone is on.
@@ -538,6 +665,7 @@ func (r *Room) ReservePublisher() bool {
 		return false
 	}
 	r.publisherReserved = true
+	r.reservedAt = time.Now()
 	return true
 }
 
@@ -738,6 +866,13 @@ func (r *Room) BroadcastToViewers(msg any, skipID string) {
 	}
 }
 
+// reservedGrace is how long a publisher reservation (ReservePublisher without
+// AttachPublisher afterwards) protects an otherwise empty room from being
+// reaped. It covers the WebSocket handshake; a reservation older than this is
+// an abandoned upgrade that must not keep the room — and with it the meeting
+// relay port — alive for the full idle timeout.
+const reservedGrace = 30 * time.Second
+
 // Idle reports whether the room can be reaped: past the idle timeout with no
 // viewers AND no publisher attached.
 //
@@ -745,10 +880,19 @@ func (r *Room) BroadcastToViewers(msg any, skipID string) {
 // ONGOING share — the publisher may simply have no audience yet. Reaping it would
 // delete a room the publisher is still broadcasting to: the share link would
 // start 404ing while its UI still says "sharing".
+//
+// A reservation is protected only for reservedGrace after it was taken: the
+// socket between ReservePublisher and AttachPublisher is a failed upgrade (or
+// a client that created the room and never connected), and leaving it alive for
+// the whole idle timeout would keep the TCP relay listening with nobody in the
+// meeting.
 func (r *Room) Idle(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.viewers) > 0 || r.publisher != nil {
+		return false
+	}
+	if r.publisherReserved && now.Sub(r.reservedAt) < reservedGrace {
 		return false
 	}
 	return now.Sub(r.lastActive) > r.idleTimeout
@@ -874,6 +1018,8 @@ func (g *Registry) Create(projectKey, title string) (*Room, error) {
 		// screen, and there was no camera. The create call overwrites both for
 		// a room that is not live yet (see serveLiveShareCreate).
 		hostScreen:  true,
+		transport:   DefaultTransport,
+		priority:    DefaultPriority,
 		maxViewers:  g.maxViewers,
 		idleTimeout: g.idleTimeout,
 		lastActive:  time.Now(),

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"clawbench/internal/textutil"
+
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
 )
@@ -230,7 +232,7 @@ func pluginSkills(src Source, dir string) (int, pluginScan, error) {
 		sc.skills = append(sc.skills, filepath.Join(skillsDir, e.Name()))
 		if sc.preview == "" {
 			if data, readErr := os.ReadFile(skillFile); readErr == nil {
-				sc.preview = truncateRunes(string(data), 1500)
+				sc.preview = textutil.TruncateRunes(string(data), 1500, "…")
 			}
 		}
 	}

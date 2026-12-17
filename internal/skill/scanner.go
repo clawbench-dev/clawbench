@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"clawbench/internal/textutil"
+
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 )
@@ -338,26 +340,13 @@ func BuildSystemPromptSection(skills []Skill, hasSkillTool bool) string {
 		b.WriteString("| ")
 		b.WriteString(escapeTableCell(s.Name))
 		b.WriteString(" | ")
-		b.WriteString(escapeTableCell(truncateRunes(s.Description, maxInjectedDescription)))
+		b.WriteString(escapeTableCell(textutil.TruncateRunes(s.Description, maxInjectedDescription, "…")))
 		b.WriteString(" | ")
 		b.WriteString(escapeTableCell(s.Path))
 		b.WriteString(" |\n")
 	}
 
 	return b.String()
-}
-
-// truncateRunes cuts s to at most limit runes, appending an ellipsis when it
-// was shortened. Rune-based so a CJK description is never split mid-character.
-func truncateRunes(s string, limit int) string {
-	if limit <= 0 {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= limit {
-		return s
-	}
-	return string(runes[:limit]) + "…"
 }
 
 // escapeTableCell escapes a value for use inside a markdown table cell:

@@ -15,7 +15,8 @@ package meta
 import (
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
+
+	"clawbench/internal/textutil"
 
 	"clawbench/internal/ai"
 )
@@ -238,7 +239,7 @@ func RefusalDetail(m map[string]any) string {
 		// raw text is all we have, and it beats the bare code.
 		detail = raw
 	}
-	return truncateRunes(strings.TrimSpace(detail), maxErrorDetailRunes)
+	return textutil.TruncateRunes(strings.TrimSpace(detail), maxErrorDetailRunes, "…")
 }
 
 // refusalDetailFromPayload pulls data.details (preferred) or message out of a
@@ -269,13 +270,4 @@ func refusalDetailFromPayload(raw string) (detail string, parsed bool) {
 		return "", true
 	}
 	return msg, true
-}
-
-// truncateRunes truncates s to at most n runes, appending an ellipsis marker
-// when it was cut. Rune-based so a multi-byte detail never splits mid-character.
-func truncateRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n]) + "…"
 }

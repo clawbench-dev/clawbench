@@ -688,6 +688,10 @@ export async function startEmbeddedServer(): Promise<string> {
   // The child is DETACHED and unreferenced: the server is meant to outlive this
   // shell so phones and browsers keep working after the desktop is closed. Its
   // output goes to a file because there is no pipe to read any more.
+  //
+  // windowsHide 同时生效：Windows 下 detached 给的是 DETACHED_PROCESS，
+  // 它剥掉了控制台；windowsHide 再叠 CREATE_NO_WINDOW / SW_HIDE，两层一起
+  // 把那个空命令行窗口压掉（这个窗口里本来什么都没有——输出在 log 里）。
   let logFd: number | 'ignore' = 'ignore'
   try {
     logFd = fs.openSync(path.join(embeddedDataDir(), SERVER_LOG), 'a')

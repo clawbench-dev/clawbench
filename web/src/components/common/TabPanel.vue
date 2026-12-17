@@ -6,7 +6,7 @@
     :class="{ 'tab-panel-active': isActive }"
   >
     <!-- Header -->
-    <div v-if="!noHeader" class="bs-header" @click="handleHeaderClick">
+    <div v-if="!noHeader" class="bs-header">
       <slot name="header">
         <span class="bs-title">{{ title }}</span>
       </slot>
@@ -41,8 +41,6 @@ const props = defineProps({
   noHeader: Boolean,
 })
 
-const emit = defineEmits(['header-click'])
-
 const isActive = computed(() => props.activeTab === props.tabId)
 const everOpened = ref(false)
 
@@ -51,10 +49,6 @@ watch(isActive, (val) => {
     everOpened.value = true
   }
 }, { immediate: true })
-
-function handleHeaderClick() {
-  emit('header-click')
-}
 </script>
 
 <style>

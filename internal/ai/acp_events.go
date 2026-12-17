@@ -940,15 +940,15 @@ func isSessionScopedConfigCategory(category string) bool {
 // SelectState based on its category. This preserves JSON API compatibility
 // by using the domain-specific serialization types.
 //
-// backendID is only consulted for the mode category, to fill the shared
-// permission tier (see SelectState.ToModeStateWithTiers). "" means unknown and
-// leaves every mode at TierUnknown.
+// backendID is consulted for the mode and thought_level categories, to fill the
+// shared level (see SelectState.ToModeStateWithLevels / ToThinkingEffortStateWithLevels).
+// "" means unknown and leaves every option at LevelUnknown.
 func buildStreamEventFromSelectState(sel SelectState, backendID string) StreamEvent {
 	switch sel.Category {
 	case "mode":
-		return StreamEvent{Type: "mode_update", Mode: sel.ToModeStateWithTiers(backendID)}
+		return StreamEvent{Type: "mode_update", Mode: sel.ToModeStateWithLevels(backendID)}
 	case "thought_level":
-		return StreamEvent{Type: "thinking_effort_update", ThinkingEffort: sel.ToThinkingEffortState()}
+		return StreamEvent{Type: "thinking_effort_update", ThinkingEffort: sel.ToThinkingEffortStateWithLevels(backendID)}
 	default:
 		// For unknown categories, use config_update as a generic carrier.
 		// Populate Values from SelectState.Available so the client receives

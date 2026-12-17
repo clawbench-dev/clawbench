@@ -13,6 +13,10 @@ import (
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/client"
 )
 
+// channelName is this backend's channel name in logs, sticky targets and the
+// per-recipient fan-out args. One constant so a rename cannot drift apart.
+const channelName = "dingtalk"
+
 var db common.PushDB
 
 // clientChecker is set once at startup via RegisterClientChecker before any
@@ -112,8 +116,10 @@ func (m *Manager) Reconfigure(cfg *model.DingTalkConfig) ReconfigureResult {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 
-	// Credentials or enabled changed — these require full restart
-	if m.cfg.AppKey != cfg.AppKey || m.cfg.AppSecret != cfg.AppSecret || m.cfg.Enabled != cfg.Enabled {
+	// Credentials changed — these require full restart. Whether the channel is
+	// on at all is decided by push_mode (hotReloadDingTalk starts/stops the
+	// manager), not by a stored bool.
+	if m.cfg.AppKey != cfg.AppKey || m.cfg.AppSecret != cfg.AppSecret {
 		return ReconfigureResult{NeedsRestart: true}
 	}
 

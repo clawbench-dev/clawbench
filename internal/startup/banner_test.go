@@ -8,65 +8,38 @@ import (
 
 // ---------- runeWidth tests ----------
 
-func TestRuneWidth_ASCII(t *testing.T) {
-	got := runeWidth("hello")
-	if got != 5 {
-		t.Errorf("runeWidth(%q) = %d, want 5", "hello", got)
-	}
-}
-
-func TestRuneWidth_CJK(t *testing.T) {
-	// Each CJK character is 2 cells wide
-	got := runeWidth("中文")
-	if got != 4 {
-		t.Errorf("runeWidth(%q) = %d, want 4", "中文", got)
-	}
-}
-
-func TestRuneWidth_Mixed(t *testing.T) {
-	// "🐾" = 2, " hello" = 6
-	got := runeWidth("🐾 hello")
-	if got != 8 {
-		t.Errorf("runeWidth(%q) = %d, want 8", "🐾 hello", got)
-	}
-}
-
-func TestRuneWidth_Emoji(t *testing.T) {
-	got := runeWidth("🎉")
-	if got != 2 {
-		t.Errorf("runeWidth(%q) = %d, want 2", "🎉", got)
-	}
-}
-
-func TestRuneWidth_Fullwidth(t *testing.T) {
-	// Fullwidth Latin letter Ａ = U+FF21, width 2
-	got := runeWidth("Ａ")
-	if got != 2 {
-		t.Errorf("runeWidth(%q) = %d, want 2", "Ａ", got)
+func TestRuneWidth(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"hello", 5},
+		{"中文", 4},
+		{"🐾 hello", 8},
+		{"🎉", 2},
+		{"Ａ", 2},
+	} {
+		if got := runeWidth(tc.in); got != tc.want {
+			t.Errorf("runeWidth(%q) = %d, want %d", tc.in, got, tc.want)
+		}
 	}
 }
 
 // ---------- padRight tests ----------
 
-func TestPadRight_ASCII(t *testing.T) {
-	got := padRight("hi", 5)
-	if got != "hi   " {
-		t.Errorf("padRight(%q, 5) = %q, want %q", "hi", got, "hi   ")
-	}
-}
-
-func TestPadRight_CJK(t *testing.T) {
-	// "中文" has runeWidth 4, pad to 6 => 2 spaces
-	got := padRight("中文", 6)
-	if got != "中文  " {
-		t.Errorf("padRight(%q, 6) = %q, want %q", "中文", got, "中文  ")
-	}
-}
-
-func TestPadRight_NoPadNeeded(t *testing.T) {
-	got := padRight("hello", 3)
-	if got != "hello" {
-		t.Errorf("padRight(%q, 3) = %q, want %q", "hello", got, "hello")
+func TestPadRight(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		width int
+		want  string
+	}{
+		{"hi", 5, "hi   "},
+		{"中文", 6, "中文  "},
+		{"hello", 3, "hello"},
+	} {
+		if got := padRight(tc.in, tc.width); got != tc.want {
+			t.Errorf("padRight(%q, %d) = %q, want %q", tc.in, tc.width, got, tc.want)
+		}
 	}
 }
 
@@ -299,52 +272,22 @@ func TestBannerAgentNameAlignment(t *testing.T) {
 }
 
 func TestFormatDuration(t *testing.T) {
-	tests := []struct {
+	for _, tt := range []struct {
 		d    time.Duration
 		want string
 	}{
+		{0, "0ns"},
+		{50 * time.Nanosecond, "50ns"},
 		{100 * time.Nanosecond, "100ns"},
 		{500 * time.Microsecond, "0.5ms"},
+		{1 * time.Second, "1.0s"},
 		{1500 * time.Millisecond, "1.5s"},
 		{2 * time.Second, "2.0s"},
-	}
-	for _, tt := range tests {
-		got := formatDuration(tt.d)
-		if got != tt.want {
+	} {
+		if got := formatDuration(tt.d); got != tt.want {
 			t.Errorf("formatDuration(%v) = %q, want %q", tt.d, got, tt.want)
 		}
 	}
-}
-
-func TestPrintBannerDoesNotPanic(t *testing.T) {
-	// Just verify PrintBanner doesn't panic with various configs
-	cfg := BannerConfig{
-		Version:         "dev",
-		Scheme:          "http",
-		Port:            20000,
-		AutoPassword:    "test1234",
-		DataDir:         "/tmp/.clawbench",
-		Agents:          []AgentInfo{{Name: "codebuddy", Models: 5}},
-		TTSEngine:       "edge",
-		TaskCount:       1,
-		StartupDuration: 100 * time.Millisecond,
-	}
-	// Output goes to stdout; we just verify no panic
-	PrintBanner(cfg)
-}
-
-func TestPrintBannerEmptyConfig(t *testing.T) {
-	// Minimal config — no agents, no SSH, no password
-	cfg := BannerConfig{
-		Version:         "dev",
-		Scheme:          "http",
-		Port:            20000,
-		DataDir:         "/tmp/.clawbench",
-		TTSEngine:       "edge",
-		TaskCount:       0,
-		StartupDuration: 50 * time.Millisecond,
-	}
-	PrintBanner(cfg)
 }
 
 func TestBannerBorderAlignmentWithCJK(t *testing.T) {
@@ -388,90 +331,45 @@ func TestBannerBorderAlignmentWithCJK(t *testing.T) {
 			t.Errorf("CJK border: line %d padded runeWidth=%d, want %d: %q", i, rw, maxW, padded)
 		}
 	}
-
-	// Also verify the border horizontal line is correct width
-	horiz := strings.Repeat("─", maxW)
-	if runeWidth(horiz) != maxW {
-		t.Errorf("horizontal border runeWidth=%d, want %d", runeWidth(horiz), maxW)
-	}
 }
 
 // ---------- charWidth tests ----------
 
-func TestCharWidth_ASCII(t *testing.T) {
-	for _, r := range "hello" {
-		if w := charWidth(r); w != 1 {
-			t.Errorf("charWidth(%q) = %d, want 1", r, w)
+func TestCharWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		r    rune
+		want int
+	}{
+		{"ascii", 'h', 1},
+		{"low codepoint", 'A', 1},
+		{"cjk", '中', 2},
+		{"hangul", '가', 2},
+		{"fullwidth", 'Ａ', 2},
+		{"emoji", '🐾', 2},
+		{"excluded codepoint", 0x303F, 1},
+	} {
+		if got := charWidth(tc.r); got != tc.want {
+			t.Errorf("charWidth(%s U+%04X) = %d, want %d", tc.name, tc.r, got, tc.want)
 		}
-	}
-}
-
-func TestCharWidth_CJK(t *testing.T) {
-	for _, r := range "中文" {
-		if w := charWidth(r); w != 2 {
-			t.Errorf("charWidth(%q) = %d, want 2", r, w)
-		}
-	}
-}
-
-func TestCharWidth_Hangul(t *testing.T) {
-	// Hangul syllable 가 (U+AC00)
-	if w := charWidth('가'); w != 2 {
-		t.Errorf("charWidth('가') = %d, want 2", w)
-	}
-}
-
-func TestCharWidth_Fullwidth(t *testing.T) {
-	// Fullwidth A (U+FF21)
-	if w := charWidth('Ａ'); w != 2 {
-		t.Errorf("charWidth('Ａ') = %d, want 2", w)
-	}
-}
-
-func TestCharWidth_Emoji(t *testing.T) {
-	// Emoji 🐾 (U+1F43E)
-	if w := charWidth('🐾'); w != 2 {
-		t.Errorf("charWidth('🐾') = %d, want 2", w)
-	}
-}
-
-func TestCharWidth_ExcludedCodepoint(t *testing.T) {
-	// U+303F is in the wide range (0x2E80..0xA4CF) but explicitly excluded (narrow)
-	if w := charWidth(0x303F); w != 1 {
-		t.Errorf("charWidth(U+303F) = %d, want 1 (excluded codepoint)", w)
-	}
-}
-
-func TestCharWidth_LowCodepoint(t *testing.T) {
-	// Codepoints below 0x1100 are narrow
-	if w := charWidth('A'); w != 1 {
-		t.Errorf("charWidth('A') = %d, want 1", w)
 	}
 }
 
 // ---------- firstNonEmpty tests ----------
 
-func TestFirstNonEmpty_First(t *testing.T) {
-	if got := firstNonEmpty("a", "b", "c"); got != "a" {
-		t.Errorf("firstNonEmpty(a,b,c) = %q, want %q", got, "a")
-	}
-}
-
-func TestFirstNonEmpty_SkipEmpty(t *testing.T) {
-	if got := firstNonEmpty("", "b", "c"); got != "b" {
-		t.Errorf("firstNonEmpty('',b,c) = %q, want %q", got, "b")
-	}
-}
-
-func TestFirstNonEmpty_AllEmpty(t *testing.T) {
-	if got := firstNonEmpty("", "", ""); got != "" {
-		t.Errorf("firstNonEmpty('','','') = %q, want empty", got)
-	}
-}
-
-func TestFirstNonEmpty_NoArgs(t *testing.T) {
-	if got := firstNonEmpty(); got != "" {
-		t.Errorf("firstNonEmpty() = %q, want empty", got)
+func TestFirstNonEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"a", "b", "c"}, "a"},
+		{[]string{"", "b", "c"}, "b"},
+		{[]string{"", "", ""}, ""},
+		{nil, ""},
+	} {
+		if got := firstNonEmpty(tc.in...); got != tc.want {
+			t.Errorf("firstNonEmpty(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 
@@ -509,26 +407,6 @@ func TestFprintBanner_WritesBox(t *testing.T) {
 	// Should contain version
 	if !strings.Contains(output, "v1.0.0") {
 		t.Error("banner should contain version")
-	}
-}
-
-// ---------- formatDuration edge cases ----------
-
-func TestFormatDuration_Zero(t *testing.T) {
-	if got := formatDuration(0); got != "0ns" {
-		t.Errorf("formatDuration(0) = %q, want %q", got, "0ns")
-	}
-}
-
-func TestFormatDuration_SubMicrosecond(t *testing.T) {
-	if got := formatDuration(50 * time.Nanosecond); got != "50ns" {
-		t.Errorf("formatDuration(50ns) = %q, want %q", got, "50ns")
-	}
-}
-
-func TestFormatDuration_ExactlyOneSecond(t *testing.T) {
-	if got := formatDuration(1 * time.Second); got != "1.0s" {
-		t.Errorf("formatDuration(1s) = %q, want %q", got, "1.0s")
 	}
 }
 

@@ -9,7 +9,7 @@
 删除时若仍有智能体引用，设置页先弹确认框列出这些智能体；确认后带 `detachAgents=1` 删除，
 绑定与提供商在同一事务里清掉（`provider_id = NULL`，智能体回落到 CLI 自身配置），
 配置文件 / 私有配置目录随后由 `ReconcileProviderConfigs` 还原，明文密钥不留在磁盘上。
-不带该参数的 DELETE 仍返回 `409 ProviderInUse`；摘要模型（`ai_summary.provider_id`）的引用不自动解除。
+不带该参数的 DELETE 仍返回 `409 ProviderInUse`；辅助模型（`helper_model.provider_id`）和任一场景自己绑定的提供商（`helper_model.tasks.<scene>.provider_id`）的引用都不自动解除。
 
 **模型列表不切换**：提供商只替换端点与密钥，可选模型仍由该智能体后端的自身发现决定。
 
@@ -164,7 +164,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 - **绑定不清除后端原生模型**：`preferred_model` 若属于该智能体自己发现的模型（如 opencode 的 `opencode/<model>`，出现在 `agents.models` 里），按原值跑、不加提供商前缀。加了前缀等于让注入的端点收到一个它从没提供过的模型名，上游直接 400；而 1:1 聊天用的是会话已存的模型，所以同一智能体只在「走默认兜底」的路径上翻车——群聊成员行、调度任务就是这两条（issue #651 群聊复现）。只有既不在提供商清单、也不在智能体自报列表里的 id 才是「自定义…」，才需要加前缀并声明进配置内容
 - **ACP 上报后仍以 ACP 为准**；清单为空时退回原来的发现逻辑
 - **手动设的默认模型不在当前列表里时，胶囊上要标出来**：企业目录与 BYOK 可能比 CLI 实际能跑的窄（也可能相反），所以显式选的默认模型**保留不动**——用户设它是有理由的。但无声显示它等于宣称"这个模型现在还能用"：提供商标真的下线了这个模型、与 BYOK 后续才配好的模型，在界面上长得一模一样。于是模型胶囊挂一个橙色警告图标和说明，选择本身不变。判据：**空列表不算**（还没发现出来），裸名与 `pN:` 前缀视为同一个模型
-- 摘要模型从「提供商 → 模型」里选：清单非空的提供商只列清单内模型（校验同样只放行清单内）；清单为空的提供商按 `GET /api/providers/{id}/models` 解析（实测 → 目录兜底）后列出，解析不到时退化为手填模型 id —— 只按清单过滤会把「新建但没编目」的提供商整个藏掉，表现为「明明配了提供商却提示没有可用的提供商」
+- 辅助模型从「提供商 → 模型」里选：清单非空的提供商只列清单内模型（校验同样只放行清单内）；清单为空的提供商按 `GET /api/providers/{id}/models` 解析（实测 → 目录兜底）后列出，解析不到时退化为手填模型 id —— 只按清单过滤会把「新建但没编目」的提供商整个藏掉，表现为「明明配了提供商却提示没有可用的提供商」
 
 ## 权威模型目录（快照）
 
@@ -184,7 +184,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 **模型倍率**：CodeBuddy 这类按积分计费的智能体会在自己的模型列表里带一个相对倍率（`x0.06 credits`）。选择器**优先显示倍率，没有倍率时才退回美元单价**——两者口径不同，一行也只放得下一个，而倍率才是能和客户端对照的数字。与单价相反，倍率是**智能体自己的元数据**：随模型列表落库，并在每次发现 / ACP 握手时刷新，不是目录派生。来源有两处：CodeBuddy 的 product 配置与运行时缓存（`credits` 字段），以及 ACP 握手的 `availableModels[]._meta.credits`。**后者是唯一的来源**——同一个列表还会以 `model` 配置项下发，但配置项里没有 `_meta`，所以配置项路径必须再用扩展列表按 id 补齐，否则倍率会在提取时丢掉。其他智能体目前不上报倍率，仍显示美元单价。
 
-**手填模型**：列表永远不是封闭的。摘要模型与「绑定了提供商的智能体」都保留「自定义…」入口，可输入列表之外的 id（网关的私有模型、刚上线还没进目录的模型）。绑定提供商时后端接受任意非空模型 id；未绑定时仍按发现列表校验，避免把拼写错误存成一个跑不起来的模型。
+**手填模型**：列表永远不是封闭的。辅助模型与「绑定了提供商的智能体」都保留「自定义…」入口，可输入列表之外的 id（网关的私有模型、刚上线还没进目录的模型）。绑定提供商时后端接受任意非空模型 id；未绑定时仍按发现列表校验，避免把拼写错误存成一个跑不起来的模型。
 
 **模型实测**：编辑弹窗里每个模型 chip 都能单独测试。测试按该提供商的协议真实发送一次最小对话请求（openai → `/chat/completions`，anthropic → `/messages`，gemini → `/v1beta/models/{model}:generateContent`），返回 `{ok, model, status, latencyMs, reply?|error?}`。这是唯一能回答「这个模型在这套端点 + 密钥下能不能用」的方式——网关可能列出了却服务不了，也可能服务得了却没列出，所以 `/models` 探活不能替代它。请求会带上弹窗里未保存的 `protocol` / `baseUrl` / `apiKey` / `authMode`，因此可以先测再保存；为空则用已保存的行。认证头与真实调用共用 `applyProviderAuth`，两边不会各写一套。
 
@@ -193,17 +193,18 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 1. 提供商 `/models` 探测失败或返回空时，`GET /api/providers/{id}/models` 用目录兜底（响应 `source: "catalog"`）
 2. ACP 智能体尚未上报模型时，`/api/agents` 额外返回 `catalogModels`，设置页用它预填默认模型；回合仍不指定模型，等 ACP 确认后才生效
 
-## AI 摘要（共享摘要模型）
+## 辅助模型（原「摘要模型」）
 
-语音摘要、推荐回复、会话自动命名与 `/btw` 共用 `ai_summary` 配置。它不再自带端点与密钥，只保存：
+8 个场景共用「辅助模型」`helper_model` 配置（每个场景也能单独配，见 `helper_model.tasks`）：语音摘要 `tts_summary`、推荐回复 `next_step`、自动命名 `auto_rename`（会话标题 + 会议标题）、顺便问问 `app_ask`、会议纪要 `meeting_minutes`（写纪要 + 逐字稿校对）、语音识别增强 `stt_enhance`、翻译 `translate`（文本 / 邮件 / PDF 译文共用）、自我提升 `self_improve`。它不再自带端点与密钥，只保存：
 
-- `ai_summary.provider_id`：引用 `providers` 行，**端点、密钥、协议全部取自该行**；
-- `ai_summary.model`：模型 id（自由文本，或从该提供商的 `/models` 列表中选择）。
+- `helper_model.provider_id`：引用 `providers` 行，**端点、密钥、协议全部取自该行**；
+- `helper_model.model`：模型 id（自由文本，或从该提供商的 `/models` 列表中选择）；
+- `helper_model.tasks.<scene>.{provider_id,model}`：某个场景自己的一份（没配就跟随上面两行）。
 
 约束与行为：
 
 - **强制引用**：设置页不再写 `format` / `api.*`；PATCH 白名单只接受 `provider_id` 与 `model`。
-- **端点回退（无启动迁移）**：`ai_summary.api` 端点块只在未绑 provider 时作为回退读取（provider 优先），设置页从不写入；更早的 `summarize.tts_api` / `tts_model` 键已删除、不再读取，legacy agent 后端值（claude/codebuddy/…）直接丢弃并落回 `simple`。`tts_backend="api"` 而摘要模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
+- **旧键由 `internal/cfgmigrate` 一次性清洗**：`helper_model.api` / `format` 端点块、`ai_summary` 整块、`summarize.tts_api` / `tts_model`、legacy agent 后端值（claude/codebuddy/…）在启动时被搬走或删掉（`config_version` 标记，见 `docs/spec/infra/config-and-discovery.md`），读路径不再有回退分支。`tts_backend="api"` 而辅助模型未配置时，启动与热重载都降级为 simple 并打 ERROR，进程不退出。
 - **协议限制**：摘要器只会说 OpenAI / Anthropic 两种线格式；绑定 Gemini 提供商在 PATCH 时 400，运行时也视为未配置。
 - **引用守卫**：摘要正在使用的 provider 不能删除（`ProviderUsedBySummary`），也不能把协议改成 Gemini。
 - **模型列表**：`GET /api/providers/{id}/models` 返回该端点实测（或目录兜底）的模型，另带已保存清单 `curated`；网关不暴露列表时返回空数组与原因，设置页退化为手填。

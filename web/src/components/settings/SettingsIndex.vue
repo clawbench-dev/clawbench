@@ -93,6 +93,10 @@ import {
   ChevronRight,
   UserRound,
   Fingerprint,
+  MonitorSmartphone,
+  Sparkles,
+  Wrench,
+  KeyRound,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -106,6 +110,7 @@ import {
 } from '@/composables/dockPluginRuntime'
 import { isFeatureEnabled, type FeatureFlagKey } from '@/composables/useFeatureFlags'
 import { isDockTabHidden } from '@/composables/useDockPlugins'
+import { usePlatformDetect } from '@/composables/usePlatformDetect'
 
 const emit = defineEmits<{
   navigate: [categoryId: string]
@@ -118,6 +123,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// The client page only has rows inside a native shell (Electron or Android).
+// A plain browser has none of those surfaces, so the row is omitted rather
+// than leading to an empty page.
+const { isNativeApp } = usePlatformDetect()
 
 /**
  * Rows of the 功能 group that do NOT come from a dock plugin.
@@ -182,6 +191,9 @@ const groupDefs = [
     id: 'modelCapability',
     items: [
       { id: 'providers', icon: Boxes },
+      // 辅助模型排在模型提供商下面（独立一页）：这一页选的是「用哪个模型」，
+      // 和提供商是同一件事的两步 —— 先有服务商，再挑模型。
+      { id: 'helperModel', icon: Sparkles },
       // The embedding service sits next to the providers because it IS one:
       // one endpoint, one model, one key. Both 会话索引 and 知识库 call it, so it
       // owns its own page instead of living inside either consumer.
@@ -206,10 +218,19 @@ const groupDefs = [
     items: DOCK_MODULE_ITEMS,
   },
   {
+    // 客户端 first: it is the page a user opens to change how the app itself
+    // behaves on this device (floating capsule, close button, screenshots,
+    // Android Live Updates), which is more everyday than the debug/security
+    // pages next to it.
     id: 'system',
     items: [
+      { id: 'client', icon: MonitorSmartphone },
+      // 工具：截图 + 翻译。截图从「客户端」搬来了（客户端管的是这个应用自身
+      // 的行为，截图是工具）；翻译本来就没有自己的页面。
+      { id: 'tools', icon: Wrench },
       { id: 'debug', icon: Bug },
       { id: 'security', icon: Shield },
+      { id: 'secrets', icon: KeyRound },
       { id: 'about', icon: Info },
     ],
   },
@@ -270,6 +291,9 @@ const groups = computed(() =>
         // intact on the server, so switching it back on in 功能编排 brings the
         // row (and every value) back unchanged.
         .filter(cat => !isOff(cat.id))
+        // Native-shell only: every row on the client page is appOnly or
+        // androidOnly, so a browser would get an empty page.
+        .filter(cat => cat.id !== 'client' || isNativeApp.value)
         .map(cat => ({
           ...cat,
           // Dock features take their name from the plugin manifest, so the
@@ -311,6 +335,7 @@ const resultGroups = computed(() => {
   const groups: { categoryId: string; label: string; rows: SettingsHit[] }[] = []
   for (const [categoryId, rows] of groupHitsByCategory(hits)) {
     if (isOff(categoryId)) continue
+    if (categoryId === 'client' && !isNativeApp.value) continue
     groups.push({ categoryId, label: rows[0].categoryLabel, rows })
   }
   return groups

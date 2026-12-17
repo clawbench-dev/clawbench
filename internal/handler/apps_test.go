@@ -798,9 +798,9 @@ func TestServeAppDelete_RejectsPathTraversal(t *testing.T) {
 // 模型"的提示。报 500 时它除了"出错了"没有别的可说，而用户也无事可做。
 func TestServeAppAsk_MissingSummaryModelIs400(t *testing.T) {
 	beginAskFixture(t)
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	prev := model.ConfigInstance.HelperModel
+	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
+	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	w := httptest.NewRecorder()
 	ServeAppAsk(w, askRequest("/api/apps/_ask", `{"prompt":"hello"}`))

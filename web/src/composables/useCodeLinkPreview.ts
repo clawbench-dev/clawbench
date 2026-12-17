@@ -283,6 +283,8 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
   /** Office documents render from the raw URL, like media: the binary never
    *  travels through the JSON content endpoint. */
   const isOfficeView = computed(() => previewKind.value === 'office')
+  /** Archives render their own entry browser (listing fetched by the body). */
+  const isArchiveView = computed(() => previewKind.value === 'archive')
   /** Excalidraw / draw.io scenes are text (JSON / XML), so the editor needs the
    *  document itself — fetched whole, not sliced. */
   const isExcalidrawView = computed(() => previewKind.value === 'excalidraw')
@@ -325,6 +327,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
    *  slice). */
   const isFillView = computed(() =>
     isOfficeView.value
+    || isArchiveView.value
     || isDiagramView.value
     || (effectiveRenderMode.value === 'rendered' && (isTableView.value || isOpenapiView.value))
   )
@@ -677,6 +680,14 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
       return
     }
 
+    // Archives are read by ArchivePreviewBody itself (list + per-entry fetch),
+    // so there is no JSON file content to slice.
+    if (isArchiveView.value) {
+      resetHeldContent()
+      status.value = 'ready'
+      return
+    }
+
     // Ask for just the lines this preview can render (plus margin), so a large
     // file is never transferred in full. Later growth is incremental
     // (fetchChunk / loadMore) instead of one ever-wider request.
@@ -904,6 +915,11 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     // Office documents also skip the JSON fetch (OfficePreview loads the raw
     // URL itself), so remount it instead.
     if (isOfficeView.value) {
+      mediaRefreshNonce.value += 1
+      return
+    }
+    // Archive preview owns its fetches; bump the nonce so the body remounts.
+    if (isArchiveView.value) {
       mediaRefreshNonce.value += 1
       return
     }
@@ -1153,6 +1169,7 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
     // Non-media bodies that used to fall through to the code slice.
     isTableView,
     isOfficeView,
+    isArchiveView,
     isExcalidrawView,
     isDrawioView,
     isDiagramView,

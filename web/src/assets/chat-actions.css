@@ -50,9 +50,3 @@
 .chat-action-btn span {
   white-space: nowrap;
 }
-
-/* Wide variant for buttons with text labels (speak, file changes) */
-.chat-action-btn--wide {
-  min-width: auto;
-  padding: 0 var(--space-4);
-}

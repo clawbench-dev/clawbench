@@ -12,7 +12,7 @@ import (
 
 // ServeGenerateSessionTitle handles POST /api/ai/session/generate-title?session_id=...
 // It summarizes the session's user messages into a candidate title using the
-// shared AI summary model (ai_summary.*). The title is returned for the user to
+// shared AI summary model (helper_model.*). The title is returned for the user to
 // confirm — it is NOT persisted here; the client saves it through the normal
 // rename endpoint so an auto-generated title stays an explicit user choice.
 //

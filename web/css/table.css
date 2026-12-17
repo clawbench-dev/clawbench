@@ -357,7 +357,7 @@
 }
 
 .chat-message.user .table-block-header {
-    background: rgba(0, 0, 0, 0.1);
+    background: rgba(0, 0, 0, 0.08);
     border-bottom-color: rgba(255, 255, 255, 0.15);
 }
 
@@ -398,6 +398,7 @@
 }
 
 .chat-message.user .table-block-copy-menu {
+    /* 复制菜单 position:fixed，浮在气泡之上，保留深色实底可读性更好。 */
     background: rgba(0, 0, 0, 0.75);
     border-color: rgba(255, 255, 255, 0.15);
 }
@@ -421,18 +422,21 @@
     text-align: left;
 }
 
+/* 用户气泡里的表格 = 代码块那一套。
+   代码块在用户气泡里的底色是「半透明黑 12%」（markdown-common.css），
+   整块一个色。表格照抄：整块表一个 12%，表头和内容行同一个色——和代码块
+   完全一致，不再做「表头深一档、斑马纹深浅两档」那套。
+   深浅只需要能看出「这里有个块」；层次交给 1px 的格线（rgba(255,255,255,.15)）。
+   改深度要同步 markdown-common.css 的 .chat-message.user pre。 */
 .chat-message.user th {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.12);
     font-weight: var(--font-weight-semibold);
     color: rgba(255, 255, 255, 0.95);
 }
 
-.chat-message.user table:not(.dt-grid) tr:nth-child(odd) td {
-    background: rgba(0, 0, 0, 0.08);
-}
-
+.chat-message.user table:not(.dt-grid) tr:nth-child(odd) td,
 .chat-message.user table:not(.dt-grid) tr:nth-child(even) td {
-    background: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.12);
 }
 
 /* ─── 行点击展开（TableRowModal） ─── */
@@ -720,4 +724,106 @@
 .dt:not(.is-data) .dt-grid tfoot,
 .dt:not(.is-data) .dt-grid .dt-filter-row {
     display: none;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   4. 用户气泡里的表格：和代码块同一个底色
+
+   DataTable 的底色默认取自主题（--code-bg / --bg-primary / --bg-secondary），
+   放进用户气泡（--user-msg-color）就成了一块与气泡无关的板子。这里统一成
+   代码块那一套：整块表一个「半透明黑 12%」盖在气泡色上——和
+   `.chat-message.user pre` 完全同一个值，看起来就是一个色。
+
+   规格（和代码块一致）：
+     内容格 / 表头格 / 合计行 / 筛选行  →  黑 12%
+     表头栏 .dt-head / 工具条 .dt-bar  →  黑 8%（= 代码块的 .code-block-header）
+   不再做「表头深一档、斑马纹深浅两档」——那会让表格跟代码块长得不一样。
+   行列的层次交给 1px 格线 rgba(255,255,255,.15)。
+
+   位置必须留在文件末尾：这些选择器要和前面同一批 `.dt` 规则抢同一个属性，
+   靠「同特异性后来者胜」拿到（`.dt .dt-grid td` 的 background 在 512 行）。
+   `!important` 只出现在原来就写着它的地方（.dt.is-data .dt-grid .dt-filter-cell），
+   这里照抄，不然压不过。
+   ========================================================================== */
+
+/* 先揭掉 DataTable 组件自带的整块不透明底（--bg-primary，写在组件的 scoped
+   样式里），不揭掉它，下面所有半透明遮罩都是叠在那块深色板上面，表格看
+   起来还是一块黑板。DataTable 的 `.dt` / `.dt-bar` 都自带这个底。 */
+.chat-message.user .dt,
+.chat-message.user .dt-scroll {
+    background: transparent;
+}
+
+.chat-message.user .dt-head {
+    background: rgba(0, 0, 0, 0.08);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+    border-right-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt-bar {
+    background: rgba(0, 0, 0, 0.08);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+    border-right-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt .dt-grid th,
+.chat-message.user .dt .dt-grid td {
+    background: rgba(0, 0, 0, 0.12);
+    border-right-color: rgba(255, 255, 255, 0.15);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.chat-message.user .dt .dt-grid th:first-child,
+.chat-message.user .dt .dt-grid td:first-child {
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+.chat-message.user .dt .dt-grid td {
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+/* 表头行：和内容格同一个色（代码块里也没有「表头深一档」这回事）。 */
+.chat-message.user .dt.is-data .dt-grid th,
+.chat-message.user .dt:not(.is-data) .dt-grid th {
+    background: rgba(0, 0, 0, 0.12);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+/* 冻结列与筛选行：原来的规则是不透明 --bg-primary / --bg-secondary，
+   在气泡里会开出一块和别处对不上的洞。这里换成同一路的 12%。 */
+.chat-message.user .dt.is-data .dt-grid td.is-frozen,
+.chat-message.user .dt.is-data .dt-grid th.is-frozen,
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell.is-frozen {
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell {
+    background: rgba(0, 0, 0, 0.12) !important;
+}
+
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell:first-child,
+.chat-message.user .dt.is-data .dt-grid .dt-filter-cell {
+    border-right-color: rgba(255, 255, 255, 0.15);
+    border-bottom-color: rgba(255, 255, 255, 0.15);
+    border-left-color: rgba(255, 255, 255, 0.15);
+}
+
+/* 行 hover：比静止态再深一档（悬停反馈必须有，但别跳出这一套）。 */
+.chat-message.user .dt.is-data .dt-row:hover td,
+.chat-message.user .dt.is-data .dt-row:hover td.is-frozen {
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.chat-message.user .dt .dt-grid tfoot td {
+    background: rgba(0, 0, 0, 0.12);
+    border-top-color: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.95);
+}
+
+.chat-message.user .dt .dt-grid th:hover {
+    /* 悬停态：同样比静止态深一档。 */
+    background: rgba(0, 0, 0, 0.18);
 }

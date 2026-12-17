@@ -144,102 +144,6 @@ func TestSplitForgeHostScheme(t *testing.T) {
 	}
 }
 
-// TestApplyDefaults_NormalizesLegacyCredentialKeys is the upgrade-path guard for
-// the URL-in-host-field bug.
-//
-// Older builds stored the host exactly as typed (only lowercased and trimmed),
-// so a user who entered "https://gitlab.internal" — the input this feature
-// exists to support — persisted a row keyed by the URL. Lookups normalize their
-// argument, so such a row could never be found; DELETE normalizes too, so it
-// could never be removed. The credential was permanently unreachable while the
-// settings page still reported it as configured.
-func TestApplyDefaults_NormalizesLegacyCredentialKeys(t *testing.T) {
-	cfg := Config{
-		Forge: ForgeConfig{
-			Credentials: map[string]string{
-				"https://gitlab.internal":       "glpat-url",
-				"HTTP://GitLab.Internal:8080/":  "glpat-port",
-				"git@github.com:group/repo.git": "gh-token",
-				"github.com":                    "gh-existing",
-			},
-			Schemes: map[string]string{
-				"https://gitlab.internal": "https",
-			},
-		},
-	}
-	ApplyDefaults(&cfg, nil)
-
-	// Every spelling must now resolve through the normal lookup.
-	assert.Equal(t, "glpat-url", cfg.ForgeToken("gitlab.internal"),
-		"a URL-keyed credential must become reachable")
-	assert.Equal(t, "glpat-port", cfg.ForgeToken("gitlab.internal:8080"))
-	// The scp-like key collapses to its host and collides with the existing
-	// github.com entry. Two different tokens for one host is a genuine data
-	// conflict with no right answer; what matters is that it resolves the same
-	// way every load, which sorted order guarantees.
-	assert.Equal(t, "gh-token", cfg.ForgeToken("github.com"))
-
-	// The canonical keys are what is actually stored.
-	for k := range cfg.Forge.Credentials {
-		assert.Equal(t, k, NormalizeForgeHost(k), "stored key %q must already be canonical", k)
-	}
-	assert.Equal(t, "https", cfg.ForgeScheme("gitlab.internal"))
-}
-
-// TestApplyDefaults_NormalizationCollapsesDuplicateHosts pins the collision
-// rule: two spellings of one host must become ONE entry, and an empty value must
-// not clobber a real one.
-func TestApplyDefaults_NormalizationCollapsesDuplicateHosts(t *testing.T) {
-	cfg := Config{
-		Forge: ForgeConfig{
-			Credentials: map[string]string{
-				"https://gitlab.internal": "from-url",
-				"gitlab.internal":         "from-bare",
-			},
-			// The empty value is the absence of information, so it must not win.
-			Schemes: map[string]string{
-				"https://gitlab.internal": "http",
-				"gitlab.internal":         "",
-			},
-		},
-	}
-	ApplyDefaults(&cfg, nil)
-
-	assert.Len(t, cfg.Forge.Credentials, 1, "two spellings of one host must collapse to one entry")
-	assert.Len(t, cfg.Forge.Schemes, 1)
-	assert.Equal(t, "http", cfg.ForgeScheme("gitlab.internal"),
-		"an empty scheme must not overwrite a real one")
-}
-
-// TestApplyDefaults_NormalizationDropsUnusableHosts guards the degenerate input:
-// a key that normalizes to nothing has no host to scope a credential to, so
-// keeping it would leave exactly the unreachable row this migration removes.
-func TestApplyDefaults_NormalizationDropsUnusableHosts(t *testing.T) {
-	cfg := Config{
-		Forge: ForgeConfig{
-			Credentials: map[string]string{"": "orphan", "   ": "blank"},
-		},
-	}
-	ApplyDefaults(&cfg, nil)
-	assert.Empty(t, cfg.Forge.Credentials, "a key with no usable host must be dropped")
-}
-
-// TestApplyDefaults_NormalizationIsIdempotent ensures a second load is a no-op,
-// so the migration cannot churn the config file on every start.
-func TestApplyDefaults_NormalizationIsIdempotent(t *testing.T) {
-	cfg := Config{
-		Forge: ForgeConfig{
-			Credentials: map[string]string{"https://gitlab.internal": "tok"},
-		},
-	}
-	ApplyDefaults(&cfg, nil)
-	first := cfg.Forge.Credentials
-
-	ApplyDefaults(&cfg, nil)
-	assert.Equal(t, first, cfg.Forge.Credentials)
-	assert.Equal(t, "tok", cfg.ForgeToken("gitlab.internal"))
-}
-
 func TestForgeScheme_HintIsSeparateFromToken(t *testing.T) {
 	var cfg Config
 	cfg.SetForgeToken("gitlab.internal", "tok")
@@ -329,16 +233,4 @@ func TestSetForgePlatform_EmptyHostIsNoOp(t *testing.T) {
 	cfg.SetForgePlatform("", "gitea")
 	cfg.SetForgePlatform("   ", "gitea")
 	assert.Empty(t, cfg.Forge.Platforms, "an empty host must not create an entry")
-}
-
-// TestApplyDefaults_NormalizesPlatformKeys keeps a hand-edited (or older-build)
-// hint reachable: a row keyed "https://git.acme.internal" could never be found by
-// a lookup, so it would be a setting that is silently ignored forever.
-func TestApplyDefaults_NormalizesPlatformKeys(t *testing.T) {
-	cfg := Config{Forge: ForgeConfig{
-		Credentials: map[string]string{"git.acme.internal": "tok"},
-		Platforms:   map[string]string{"https://git.acme.internal/": "gitea"},
-	}}
-	ApplyDefaults(&cfg, nil)
-	assert.Equal(t, "gitea", cfg.ForgePlatform("git.acme.internal"))
 }

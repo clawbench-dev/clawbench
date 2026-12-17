@@ -1,0 +1,117 @@
+/*
+ * The one tooltip chip — rendered by directives/tip.ts.
+ *
+ * Global (not scoped) because the chip is teleported to <body>: a scoped rule
+ * would never match it (design-guide red line 1 — teleported/injected DOM
+ * carries no data-v).
+ *
+ * Colour FOLLOWS THE THEME. The first cut inverted the chip (`--text-bold` as
+ * the fill, `--bg-primary` as the text) so it could never blend into a panel;
+ * that read as a white box on every dark theme, which is wrong — a tooltip is
+ * part of the interface, not a system callout. So the fill is the theme's own
+ * surface lifted toward its own text colour:
+ *
+ *   fill = color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))
+ *
+ * The mix direction is correct by construction in every theme (dark themes get
+ * a slightly lighter dark chip, light themes a slightly darker light one) —
+ * `--bg-elevated` / `--bg-tertiary` cannot be used for this, because 15 of the
+ * 36 themes have them within 1.12 of `--bg-primary` and github-light has
+ * `--bg-elevated` identical to it (measured 1.00), so the chip would dissolve
+ * into the page (design-guide red line 4).
+ *
+ * Measured across all 36 themes with this recipe: text (`--text-bold`) on the
+ * fill never drops below 4.55:1, and the 1px `--border-color` + `--shadow-md`
+ * define the edge where the fill sits close to the panel behind it (worst 1.10)
+ * — the same recipe PopupMenu and `.context-menu` use for floating surfaces.
+ */
+.tip-chip {
+    /* One declaration of the fill: the arrow inherits it. */
+    --tip-chip-bg: color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary));
+    position: fixed;
+    z-index: var(--z-popover);
+    max-width: min(calc(240 * var(--dp)), calc(100vw - calc(16 * var(--dp))));
+    padding: calc(5 * var(--dp)) calc(9 * var(--dp));
+    border-radius: var(--radius-sm);
+    background: var(--tip-chip-bg);
+    color: var(--text-bold);
+    border: 1px solid var(--border-color);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-snug);
+    box-shadow: var(--shadow-md);
+    /* Long explanations wrap instead of being cut off — that is the whole
+       reason a chip may carry more than a button's short name. */
+    white-space: normal;
+    /* `anywhere` rather than the deprecated `break-word`: long paths/URLs have
+       to wrap inside a 240dp chip instead of widening it past the viewport. */
+    overflow-wrap: anywhere;
+    /* Never steal the hover that produced it. */
+    pointer-events: none;
+    /* `visibility` (not `display`) so the chip can be measured while hidden —
+       the position is computed from its own size before it fades in. */
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.96);
+    transition:
+        opacity var(--duration-fast) ease,
+        transform var(--duration-fast) ease;
+}
+
+.tip-chip.is-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: scale(1);
+}
+
+.tip-chip-text {
+    display: block;
+}
+
+/* The arrow is a rotated square of the chip's own fill, half outside the box.
+   Its cross-axis offset is written inline by the directive so it keeps pointing
+   at the anchor even after the chip has been clamped to the viewport edge.
+   It takes the SAME custom property as the chip, so the two can never drift.
+   A rotated square exposes two of its four edges, and WHICH two depends on the
+   placement — so the border is set per side below, one edge pair per direction. */
+.tip-chip-arrow {
+    position: absolute;
+    width: calc(8 * var(--dp));
+    height: calc(8 * var(--dp));
+    background: var(--tip-chip-bg);
+    transform: rotate(45deg);
+}
+
+/* top: the arrow hangs below the chip, so its bottom-left pair shows. */
+.tip-chip[data-place="top"] .tip-chip-arrow {
+    bottom: calc(-4 * var(--dp));
+    border-left: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+}
+
+/* bottom: the arrow sticks up, so its top-right pair shows. */
+.tip-chip[data-place="bottom"] .tip-chip-arrow {
+    top: calc(-4 * var(--dp));
+    border-top: 1px solid var(--border-color);
+    border-right: 1px solid var(--border-color);
+}
+
+/* left: the arrow sticks out to the right, so its top-right pair shows. */
+.tip-chip[data-place="left"] .tip-chip-arrow {
+    right: calc(-4 * var(--dp));
+    border-top: 1px solid var(--border-color);
+    border-right: 1px solid var(--border-color);
+}
+
+/* right: the arrow sticks out to the left, so its bottom-left pair shows. */
+.tip-chip[data-place="right"] .tip-chip-arrow {
+    left: calc(-4 * var(--dp));
+    border-left: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tip-chip {
+        transition: none;
+    }
+}

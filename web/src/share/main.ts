@@ -60,11 +60,17 @@ import '../assets/hljs-light-override.css'
 // class from the backend; on a dark theme several of those fills are near-black
 // without this sheet, so the avatar in the share topbar disappears.
 import '../assets/mono-icon-colors.css'
+// The shared tooltip chip (directives/tip.ts). The share page renders the same
+// ChatMessageItem, whose meta bar carries `v-tip`; without the sheet the chip
+// would be an unstyled body-level div. Listed here (not in APP_ONLY) because
+// the share entry really does render it.
+import '../assets/tooltip.css'
 
 import { createApp } from 'vue'
 import ShareRoot from './ShareRoot.vue'
 import i18n from '../i18n'
 import { LongPressDirective } from '../directives/longPress'
+import { TipDirective } from '../directives/tip'
 import { configureMarkedRenderer } from '../utils/markedConfig'
 import { installLocalMediaFallback } from '../utils/localMediaFallback'
 import { installMediaFullscreenGuard } from '../utils/mediaFullscreenGuard'
@@ -118,4 +124,5 @@ applyShareUIScale()
 const app = createApp(ShareRoot)
 app.use(i18n)
 app.directive('long-press', LongPressDirective)
+app.directive('tip', TipDirective)
 app.mount('#app')

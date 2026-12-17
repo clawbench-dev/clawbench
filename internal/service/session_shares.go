@@ -288,7 +288,7 @@ type SessionShare struct {
 // Scoped by project, unlike ListFileShares: a conversation title is private
 // content, so listing another project's shares would disclose it. The JOIN is
 // an inner one because a share cannot outlive its session — both
-// HardDeleteSession and store.PurgeArchivedData revoke shares in the same
+// HardDeleteSession and store.PurgeDeletedData revoke shares in the same
 // transaction that removes the session row, so every share has a session to
 // join against. (Archiving is NOT a delete: an archived session keeps both its
 // row and its share.)

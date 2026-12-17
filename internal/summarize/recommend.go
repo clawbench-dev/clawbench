@@ -185,11 +185,11 @@ func AskAboutContextStream(ctx context.Context, s Summarizer, systemPrompt, cont
 	return sp.DoAskPassStream(ctx, systemPrompt, contextBlock, question, maxTokens, onDelta)
 }
 
-// NewAISummarizer builds an LLM summarizer from the shared AISummaryConfig.
+// NewAISummarizer builds an LLM summarizer from the shared HelperModelConfig.
 // Returns nil when no provider is bound (or the legacy endpoint is empty). The
 // format comes from the provider's protocol; a legacy config with no format is
 // auto-detected from the URL.
-func NewAISummarizer(cfg model.AISummaryConfig) Summarizer {
+func NewAISummarizer(cfg model.HelperModelConfig) Summarizer {
 	baseURL, key, format, ok := cfg.SummaryEndpoint()
 	if !ok {
 		return nil

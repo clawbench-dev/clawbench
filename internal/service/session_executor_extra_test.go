@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"os"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +12,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/ws"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,10 +118,28 @@ func TestSessionExecutor_HandleNonTerminalEvent_IncrementalPersistence(t *testin
 	assert.Contains(t, content, "msg")
 }
 
+// subscribeExecutorClient installs a test WS manager, connects one client and
+// subscribes it to the session so events forwarded by the executor land in
+// that client's buffer. It returns the subscription and a cleanup func.
+func subscribeExecutorClient(t *testing.T, sessionID string) (*ws.ClientSubscription, func()) {
+	t.Helper()
+	orig := ws.GetManager()
+	mgr := ws.NewManagerForTest()
+	ws.SetManagerForTest(mgr)
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "executor-extra-client", "")
+	mgr.StreamHub().Subscribe("executor-extra-client", sessionID)
+	cleanup := func() {
+		mgr.StreamHub().UnsubscribeAll("executor-extra-client")
+		ws.SetManagerForTest(orig)
+	}
+	return sub, cleanup
+}
+
 func TestSessionExecutor_HandleNonTerminalEvent_InteractiveSSEForward(t *testing.T) {
-	// After removing StreamCh, events are forwarded to StreamHub instead.
-	// With no StreamHub subscribers, handleNonTerminalEvent just does nothing.
-	// This test verifies no panic occurs in interactive mode.
+	sub, cleanup := subscribeExecutorClient(t, "sess-sse")
+	defer cleanup()
+
 	ctx := context.Background()
 	cfg := RunConfig{
 		Mode:        ModeInteractive,
@@ -134,13 +153,36 @@ func TestSessionExecutor_HandleNonTerminalEvent_InteractiveSSEForward(t *testing
 
 	event := ai.StreamEvent{Type: "content", Content: "hello SSE"}
 	executor.handleNonTerminalEvent(event)
-	// No panic = success
+
+	// Content deltas are coalesced on the way out; flush so the frame reaches
+	// the subscribed client, then assert it really was forwarded.
+	executor.flushCoalesced()
+	require.Eventually(t, func() bool {
+		return clientReceivedContent(sub, "hello SSE")
+	}, 2*time.Second, 10*time.Millisecond, "content event must be forwarded to subscribed WS client")
+}
+
+// clientReceivedContent reports whether the client's replay buffer holds a
+// chat_stream content frame carrying want.
+func clientReceivedContent(sub *ws.ClientSubscription, want string) bool {
+	for _, ev := range sub.GetBufferedEvents() {
+		data, ok := ev.Data.(ws.ChatStreamData)
+		if !ok || data.EventType != "content" {
+			continue
+		}
+		if m, ok := data.Payload.(map[string]string); ok && m["content"] == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestSessionExecutor_HandleNonTerminalEvent_SSESendFailure(t *testing.T) {
-	// After removing StreamCh, handleNonTerminalEvent is void and always
-	// forwards to StreamHub. With no subscribers, it simply does nothing.
-	// This test verifies no panic occurs when StreamHub has no subscribers.
+	// A cancelled executor context must not stop handleNonTerminalEvent from
+	// accumulating/forwarding what the backend already emitted.
+	sub, cleanup := subscribeExecutorClient(t, "sess-sse-fail")
+	defer cleanup()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -153,13 +195,20 @@ func TestSessionExecutor_HandleNonTerminalEvent_SSESendFailure(t *testing.T) {
 		ChatRequest: ai.ChatRequest{Prompt: "hello"},
 	}
 	executor := NewSessionExecutor(ctx, cfg)
+	cancel()
 
 	event := ai.StreamEvent{Type: "content", Content: "hello"}
 	executor.handleNonTerminalEvent(event)
-	// No panic = success
+	executor.flushCoalesced()
+
+	assert.True(t, clientReceivedContent(sub, "hello"),
+		"event emitted before ctx cancellation must still be forwarded")
 }
 
 func TestSessionExecutor_HandleNonTerminalEvent_ToolUseMetaExtraction(t *testing.T) {
+	sub, cleanup := subscribeExecutorClient(t, "sess-tool-meta")
+	defer cleanup()
+
 	ctx := context.Background()
 	cfg := RunConfig{
 		Mode:        ModeInteractive,
@@ -171,17 +220,26 @@ func TestSessionExecutor_HandleNonTerminalEvent_ToolUseMetaExtraction(t *testing
 	}
 	executor := NewSessionExecutor(ctx, cfg)
 
-	// tool_use event should have meta extracted and forwarded to StreamHub
 	event := ai.StreamEvent{
 		Type: "tool_use",
 		Tool: &ai.ToolCall{Name: "Read", ID: "tool-1", Input: `{"file_path":"/src/main.go"}`},
 	}
 	executor.handleNonTerminalEvent(event)
 
-	// Verify ToolMeta was extracted correctly on the event
-	meta := ai.ExtractToolCallMeta(event)
-	assert.Equal(t, "tool-1", meta.ToolID)
-	assert.Equal(t, "/src/main.go", meta.FilePath) // extracted from tool_use Input
+	// The forwarded tool_use frame must carry ToolMeta extracted from Input.
+	var frame ws.ChatStreamData
+	found := false
+	for _, ev := range sub.GetBufferedEvents() {
+		if d, ok := ev.Data.(ws.ChatStreamData); ok && d.EventType == "tool_use" {
+			frame = d
+			found = true
+		}
+	}
+	require.True(t, found, "tool_use must be forwarded to the subscribed client")
+	payload, ok := frame.Payload.(map[string]any)
+	require.True(t, ok, "payload type %T", frame.Payload)
+	assert.Equal(t, "tool-1", payload["id"])
+	assert.Equal(t, "/src/main.go", payload["file_path"], "ToolMeta.FilePath must be attached to the forwarded frame")
 }
 
 // --- SessionExecutor RunWithChannel additional coverage ---
@@ -204,15 +262,21 @@ func TestSessionExecutor_RunWithChannel_ErrorEvent(t *testing.T) {
 	assert.True(t, found, "expected warning block to be accumulated from error event")
 }
 
-func TestSessionExecutor_RunWithChannel_FirstContentMs(t *testing.T) {
+func TestSessionExecutor_RunWithChannel_ContentProducesTextBlock(t *testing.T) {
 	events := []ai.StreamEvent{
 		{Type: "content", Content: "first content"},
 		{Type: "done"},
 	}
 	result := runExecutorWithEvents(t, events, ModeScheduled)
 
-	// FirstContentMs should be non-negative
-	assert.GreaterOrEqual(t, result.FirstContentMs, 0)
+	require.True(t, result.ReceivedTerminal)
+	require.Len(t, result.Blocks, 1)
+	assert.Equal(t, "text", result.Blocks[0].Type)
+	assert.Equal(t, "first content", result.Blocks[0].Text)
+	// A non-empty completed turn must not be classified empty and carries no
+	// cancel reason in scheduled mode.
+	assert.False(t, result.Empty)
+	assert.Empty(t, result.CancelReason)
 }
 
 // --- drainRemainingEvents ---
@@ -225,6 +289,11 @@ func TestDrainRemainingEvents_NilAndEmptyChannel(t *testing.T) {
 	executor := NewSessionExecutor(ctx, cfg)
 	executor.drainRemainingEvents(nil)
 	assert.Empty(t, executor.blocks)
+	// drainAndPersistCancelledMetadata must also treat a nil channel as a no-op
+	// (it can be called from a cancel path whose event channel was never
+	// created), without touching responseMetadata.
+	executor.drainAndPersistCancelledMetadata(nil)
+	assert.Nil(t, executor.responseMetadata)
 
 	// closed empty channel: loop exits immediately, no panic.
 	executor2 := NewSessionExecutor(ctx, cfg)
@@ -752,14 +821,43 @@ func TestSessionExecutor_CaptureExternalSessionID_AlreadySet(t *testing.T) {
 
 // --- upsertToolCallToDB coverage ---
 
-func TestSessionExecutor_UpsertToolCallToDB_EmptySessionIDEarlyReturn(t *testing.T) {
+// A tool_result frame forwarded to clients must carry the extracted ToolMeta
+// (file_path etc.) on its chat_stream payload — that is what the frontend uses
+// to render the tool card without re-parsing input.
+func TestSessionExecutor_HandleNonTerminalEvent_ToolResultMetaExtraction(t *testing.T) {
+	sub, cleanup := subscribeExecutorClient(t, "sess-tool-result")
+	defer cleanup()
+
 	ctx := context.Background()
-	cfg := RunConfig{SessionID: "", StreamingMessageID: 1}
+	cfg := RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "test",
+		SessionID:   "sess-tool-result",
+		AgentID:     "test",
+		ChatRequest: ai.ChatRequest{Prompt: "hello"},
+	}
 	executor := NewSessionExecutor(ctx, cfg)
 
-	event := ai.StreamEvent{Type: "tool_use", Tool: &ai.ToolCall{Name: "Read", ID: "t1"}}
-	executor.upsertToolCallToDB(event)
-	// Early return — no panic, no DB call
+	event := ai.StreamEvent{
+		Type: "tool_result",
+		Tool: &ai.ToolCall{Name: "Read", ID: "tool-2", Output: "file contents", Input: `{"file_path":"/src/main.go"}`, Done: true, Status: "success"},
+	}
+	executor.handleNonTerminalEvent(event)
+
+	var frame ws.ChatStreamData
+	found := false
+	for _, ev := range sub.GetBufferedEvents() {
+		if d, ok := ev.Data.(ws.ChatStreamData); ok && d.EventType == "tool_result" {
+			frame = d
+			found = true
+		}
+	}
+	require.True(t, found, "tool_result must be forwarded to the subscribed client")
+	payload, ok := frame.Payload.(map[string]any)
+	require.True(t, ok, "payload type %T", frame.Payload)
+	assert.Equal(t, "tool-2", payload["id"])
+	assert.Equal(t, "/src/main.go", payload["file_path"], "ToolMeta.FilePath must be attached to the forwarded frame")
 }
 
 // --- Finalize with metadata save ---
@@ -951,16 +1049,6 @@ func TestSessionExecutor_UpsertToolCallToDB_NoMatchingBlock(t *testing.T) {
 	assert.Nil(t, record, "should not persist tool call without matching block")
 }
 
-func TestSessionExecutor_UpsertToolCallToDB_EmptySessionID(t *testing.T) {
-	ctx := context.Background()
-	cfg := RunConfig{SessionID: "", StreamingMessageID: 1}
-	executor := NewSessionExecutor(ctx, cfg)
-
-	event := ai.StreamEvent{Type: "tool_use", Tool: &ai.ToolCall{Name: "Read", ID: "t1"}}
-	executor.upsertToolCallToDB(event)
-	// Early return — no panic, no DB call
-}
-
 // --- buildResult AskUserQuestion persistence ---
 
 func TestSessionExecutor_BuildResult_AskUserQuestionPersisted(t *testing.T) {
@@ -1006,32 +1094,6 @@ func TestSessionExecutor_BuildResult_AskUserQuestionPersisted(t *testing.T) {
 	require.NotNil(t, record, "AskUserQuestion tool call should be persisted after persistToolCalls")
 	assert.Equal(t, "AskUserQuestion", record.Name)
 	_ = result
-}
-
-// --- tool_result SSE forwarding with meta extraction ---
-
-func TestSessionExecutor_HandleNonTerminalEvent_ToolResultMetaExtraction(t *testing.T) {
-	ctx := context.Background()
-	cfg := RunConfig{
-		Mode:        ModeInteractive,
-		ProjectPath: "/test",
-		BackendName: "test",
-		SessionID:   "sess-tool-result",
-		AgentID:     "test",
-		ChatRequest: ai.ChatRequest{Prompt: "hello"},
-	}
-	executor := NewSessionExecutor(ctx, cfg)
-
-	// tool_result event should have meta extracted and forwarded to StreamHub
-	event := ai.StreamEvent{
-		Type: "tool_result",
-		Tool: &ai.ToolCall{Name: "Read", ID: "tool-2", Output: "file contents"},
-	}
-	executor.handleNonTerminalEvent(event)
-
-	// Verify ToolMeta was extracted correctly on the event
-	meta := ai.ExtractToolCallMeta(event)
-	assert.Equal(t, "tool-2", meta.ToolID)
 }
 
 // --- handleNonTerminalEvent upserts tool call when StreamingMessageID set ---
@@ -1273,6 +1335,21 @@ func TestGetToolCall_NotFound(t *testing.T) {
 
 	record, err := GetToolCall("nonexistent", 99999)
 	require.NoError(t, err)
+	assert.Nil(t, record)
+}
+
+// A database failure must surface as an error, not as (nil, nil) — which a
+// caller would read as "this tool call does not exist".
+func TestGetToolCall_ClosedDBError(t *testing.T) {
+	setupExecutorDB(t)
+
+	closedDB, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	require.NoError(t, closedDB.Close())
+	t.Cleanup(store.SetReadDBForTest(closedDB))
+
+	record, err := GetToolCall("toolu_err", 1)
+	assert.Error(t, err)
 	assert.Nil(t, record)
 }
 
@@ -1567,47 +1644,91 @@ func TestDrainAndPersistCancelledMetadata_NoUsageWritesNothing(t *testing.T) {
 	assert.Zero(t, count, "a turn with no usage must not write a metadata row")
 }
 
-func TestDrainAndPersistCancelledMetadata_NilChannelIsSafe(t *testing.T) {
-	ctx := context.Background()
-	executor := NewSessionExecutor(ctx, RunConfig{
-		SessionID: "test", BackendName: "test", ProjectPath: "/test", AgentID: "test",
-		ChatRequest: ai.ChatRequest{Prompt: "hello"},
+// A cancelled turn that carried KB references must keep them: the drain stamps
+// them onto the metadata it persists because Finalize never runs on this path.
+func TestDrainAndPersistCancelledMetadata_StampsKBRefs(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "test-agent")
+	msgID, err := AddChatMessage("/test", "test", sid, "assistant", `{"blocks":[]}`, nil, true, "")
+	require.NoError(t, err)
+
+	refs := []ai.KBRef{{DocumentID: 7, DocumentTitle: "doc-a"}, {DocumentID: 8, DocumentTitle: "doc-b"}}
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:               ModeInteractive,
+		ProjectPath:        "/test",
+		BackendName:        "test",
+		SessionID:          sid,
+		AgentID:            "test-agent",
+		ChatRequest:        ai.ChatRequest{Prompt: "hello", KBRefs: refs},
+		StreamingMessageID: msgID,
 	})
-	assert.NotPanics(t, func() { executor.drainAndPersistCancelledMetadata(nil) })
+
+	ch := make(chan ai.StreamEvent, 1)
+	ch <- ai.StreamEvent{Type: "metadata", Meta: &ai.Metadata{InputTokens: 10, StopReason: "cancelled"}}
+	close(ch)
+	executor.drainAndPersistCancelledMetadata(ch)
+
+	require.NotNil(t, executor.responseMetadata)
+	require.Len(t, executor.responseMetadata.KBRefs, 2, "drained metadata must keep the turn's KB refs")
+	assert.Equal(t, "doc-a", executor.responseMetadata.KBRefs[0].DocumentTitle)
+	assert.Equal(t, "doc-b", executor.responseMetadata.KBRefs[1].DocumentTitle)
+
+	// The row was persisted (usage was non-zero).
+	var count int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM chat_metadata WHERE message_id = ?", msgID,
+	).Scan(&count))
+	assert.Equal(t, 1, count)
 }
 
 // The abandoned-turn drain is only useful if the cancel path actually calls it.
-// A unit test of drainAndPersistCancelledMetadata itself stays green when the
-// call site is reverted to discarding the channel (the original bug), so the
-// wiring is pinned in source — same rationale as
-// TestPrompt_CancelPathEmitsUsage in the ai package.
+// Driving abandonTurn end-to-end with a metadata event still sitting in the
+// closed channel pins that wiring behaviorally: if the call site reverted to
+// discarding the channel, no chat_metadata row would exist for the turn.
 func TestAbandonTurn_DrainsMetadataInsteadOfDiscarding(t *testing.T) {
-	src, err := os.ReadFile("scheduler.go")
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "test-agent")
+	msgID, err := AddChatMessage("/test", "test", sid, "assistant", `{"blocks":[]}`, nil, true, "")
 	require.NoError(t, err)
-	// Normalize CRLF: the repo is checked out with `core.autocrlf` on Windows,
-	// so a source-scanning guard that matches "\n" literals passes on Linux and
-	// macOS and fails on the Windows runner with a -1 index (the line endings
-	// are "\r\n"). Every newline-sensitive guard in this package must do this.
-	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
-	start := strings.Index(body, "func abandonTurn(")
-	require.GreaterOrEqual(t, start, 0, "abandonTurn is gone; this guard needs updating")
-	rest := body[start:]
-	end := strings.Index(rest, "\n}\n")
-	require.Greater(t, end, 0)
-	fn := rest[:end]
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:               ModeScheduled,
+		ProjectPath:        "/test",
+		BackendName:        "test",
+		SessionID:          sid,
+		AgentID:            "test-agent",
+		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
+		StreamingMessageID: msgID,
+	})
 
-	assert.Contains(t, fn, "executor.drainAndPersistCancelledMetadata(eventCh)",
-		"abandonTurn must drain and persist the turn's metadata; discarding the "+
-			"channel drops a cancelled turn's tokens and cost, leaving an all-zero "+
-			"metadata row")
-	// The drain must run to channel close (it is the producer's only guarantee
-	// that its sends cannot block forever). Assert on the executable shape, not
-	// on the text `for range eventCh {}`: the comment above deliberately quotes
-	// the old loop to explain what was wrong, so a plain substring check would
-	// match the documentation.
-	assert.NotContains(t, fn, "go func() {\n\t\tfor range eventCh",
-		"a bare discarding goroutine would drop the usage event this function exists to keep")
+	// The producer's final metadata event arrives after RunWithChannel exited.
+	ch := make(chan ai.StreamEvent, 1)
+	ch <- ai.StreamEvent{Type: "metadata", Meta: &ai.Metadata{
+		InputTokens:  777,
+		OutputTokens: 33,
+		StopReason:   "cancelled",
+	}}
+	close(ch)
+
+	abandonTurn(executor, ch, sid, cancelReasonUser, nil)
+
+	var input, output int
+	err = store.ReadDB().QueryRow(
+		"SELECT input_tokens, output_tokens FROM chat_metadata WHERE message_id = ?", msgID,
+	).Scan(&input, &output)
+	require.NoError(t, err, "abandonTurn must persist the drained usage metadata")
+	assert.Equal(t, 777, input)
+	assert.Equal(t, 33, output)
 }
 
 // --- terminal reason: a turn ended by a stall watchdog ---
@@ -1674,4 +1795,37 @@ func TestSessionExecutor_BuildContentJSON_CleanFinishAddsNoWarning(t *testing.T)
 	require.Len(t, finalBlocks, 1, "a clean finish must not gain a warning block")
 	assert.Equal(t, "text", finalBlocks[0].Type)
 	assert.Empty(t, classifyTurnAbnormality("", true, false, finalBlocks), "a clean turn is not abnormal")
+}
+
+// A turn that timed out (deadline exceeded) with partial blocks already
+// accumulated must get a timeout warning appended; this covers the deadline
+// branch of buildContentJSON deterministically (no wall-clock race).
+func TestSessionExecutor_BuildContentJSON_WithBlocks_DeadlineExceeded(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "test-agent")
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	executor := NewSessionExecutor(ctx, RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "test",
+		SessionID:   sid,
+		AgentID:     "test-agent",
+		ChatRequest: ai.ChatRequest{Prompt: "hello"},
+	})
+
+	blocks := []model.ContentBlock{{Type: "text", Text: "partial"}}
+	content, finalBlocks := executor.buildContentJSON(blocks, RunResult{Blocks: blocks}, &ai.Metadata{})
+
+	require.Len(t, finalBlocks, 2, "partial text + timeout warning")
+	assert.Equal(t, "text", finalBlocks[0].Type)
+	assert.Equal(t, blockTypeWarning, finalBlocks[1].Type)
+	assert.Equal(t, ai.ReasonTimeout, finalBlocks[1].Reason)
+	assert.Contains(t, content, "timed out")
 }

@@ -285,9 +285,6 @@ export function markInlineSvgs(html: string): string {
   return result.join('')
 }
 
-/** @deprecated Renamed to markInlineSvgs — kept as an alias for callers/tests. */
-export const wrapInlineSvgs = markInlineSvgs
-
 /**
  * Find the end offset (just past the closing </svg>) of the svg element whose
  * open tag ends at `from`. Counts nesting depth so inner <svg> elements are

@@ -107,6 +107,20 @@ export interface UseChatStreamOptions {
    * Receives the finalized message id so the host can resolve its speaker.
    */
   onMemberFinalize?: (messageId: number) => void
+  /**
+   * Fires for every LIVE text delta of the current session's reply, before the
+   * turn is over.
+   *
+   * 「输出过程中朗读」需要这段文字才能边输出边读：它不做摘要，只在流上把文字
+   * 按句切段送 TTS。放在这里而不是让朗读自己去读 messages 数组，是因为增量只有
+   * 这一处能拿到（数组里是拼好的整段文本，逐帧 diff 反而更容易错）。
+   *
+   * 重放（replayed）的增量不回调：那是断线期间发生的内容，回来再从头念一遍就是
+   * 又一次过期播报（与 `onMemberFinalize` 同一个理由）。
+   */
+  onStreamContent?: (delta: string, messageId?: number) => void
+  /** 回复被重置（重试）时回调：流式朗读要丢掉已经攒下的半段文字。 */
+  onStreamContentReset?: (messageId?: number) => void
 }
 
 export function useChatStream(options: UseChatStreamOptions) {
@@ -131,6 +145,8 @@ export function useChatStream(options: UseChatStreamOptions) {
     onToolUpdate,
     onReplayDone,
     onMemberFinalize,
+    onStreamContent,
+    onStreamContentReset,
   } = options
 
   const renderScheduler = new StreamFrameScheduler()
@@ -904,6 +920,9 @@ export function useChatStream(options: UseChatStreamOptions) {
         // would otherwise serve reasoning from the attempt that was thrown away.
         clearThinkingCache()
         dispatch({ type: 'ws_content_reset', messageId: streamMsgId })
+        // 重试会重发整段内容：流式朗读必须丢掉已攒下的半段，否则重试后的正文
+        // 会接在被丢弃的那次尝试后面读出来。
+        onStreamContentReset?.(streamMsgId)
         onRenderNeeded()
         break
       }
@@ -913,6 +932,12 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (!resolveStreamingMsg(messages.value, streamMsgId)) { bufferEvent(sessionId, 'content', payload, streamMsgId); noteDroppedEvent('content', 'buffered until placeholder'); return }
         const contentData = payload as unknown as ContentEventData
         dispatch({ type: 'ws_content', text: contentData.content ?? '', messageId: streamMsgId, parentToolCallId: contentData.parent_tool_call_id, memberName: contentData.member_name, memberColor: contentData.member_color })
+        // 边输出边朗读：把这一段增量交给宿主。重放的增量不送（见 onStreamContent）。
+        // 子智能体的旁白（parent_tool_call_id 非空）也跳过：它不是主回复，读出来
+        // 会把主线的句子切碎。
+        if (onStreamContent && !isReplayingEvents.value && !contentData.parent_tool_call_id) {
+          onStreamContent(contentData.content ?? '', streamMsgId)
+        }
         debouncedRender()
         break
       }
@@ -1205,7 +1230,7 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (sessionChanged()) return
         const modeData = payload as Record<string, unknown>
         if (modeData.currentModeId || (modeData.availableModes as unknown[])?.length > 0) {
-          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string; tier?: number }[])
+          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string; level?: string }[])
         }
         break
       }
@@ -1243,7 +1268,10 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (sessionChanged()) return
         const effortData = payload as Record<string, unknown>
         if (effortData.currentId || (effortData.availableLevels as unknown[])?.length > 0) {
-          const levels = ((effortData.availableLevels as Record<string, string>[]) || []).map((l) => ({ id: l.id, name: l.name || l.id }))
+          // `level` must ride along: it is what the drawer names each row by,
+          // and dropping it here made every list arriving over WS fall back to
+          // the agent's raw ids ("xhigh").
+          const levels = ((effortData.availableLevels as Record<string, string>[]) || []).map((l) => ({ id: l.id, name: l.name || l.id, level: l.level }))
           const currentId = (effortData.currentId as string) || ''
           // A WS event always carries the AGENT's own value (its per-model
           // default included). Adopting it verbatim would overwrite the user's
