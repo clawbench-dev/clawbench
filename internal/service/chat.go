@@ -338,7 +338,7 @@ func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 // session_id alone. It is the streaming-free variant used by callers that must
 // not see an in-flight row (fork context injection, summary-free history).
 func GetMessagesBySessionIDRaw(sessionID string) ([]model.ChatMessage, error) {
-	return getMessagesBySessionIDRaw(sessionID, false)
+	return store.GetMessagesBySessionIDRaw(sessionID)
 }
 
 // GetMessagesBySessionIDRawIncludingStreaming is GetMessagesBySessionIDRaw plus
@@ -351,21 +351,7 @@ func GetMessagesBySessionIDRaw(sessionID string) ([]model.ChatMessage, error) {
 // half-written reply injected as history would be indistinguishable from a
 // finished answer.
 func GetMessagesBySessionIDRawIncludingStreaming(sessionID string) ([]model.ChatMessage, error) {
-	return getMessagesBySessionIDRaw(sessionID, true)
-}
-
-func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model.ChatMessage, error) {
-	const base = "SELECT " + chatMessageColumns + " FROM chat_history WHERE session_id = ?"
-	query := base + " AND streaming = 0 ORDER BY id ASC"
-	if includeStreaming {
-		query = base + " ORDER BY id ASC"
-	}
-	rows, err := store.ReadDB().Query(query, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanChatMessageRows(rows, sessionID)
+	return store.GetMessagesBySessionIDRawIncludingStreaming(sessionID)
 }
 
 // GetFinalizedMessageIDs returns the ids of a session's finalized messages, in
@@ -467,15 +453,7 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 // Callers that genuinely need the whole history (fork context, share payload)
 // must keep using GetMessagesBySessionIDRaw.
 func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.ChatMessage, error) {
-	rows, err := store.ReadDB().Query(
-		"SELECT "+chatMessageColumns+" FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
-		sessionID, afterID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanChatMessageRows(rows, sessionID)
+	return store.GetMessagesBySessionIDRawAfter(sessionID, afterID)
 }
 
 // GetAssistantRawContents returns the raw (unmodified) content JSON of the
@@ -1796,29 +1774,13 @@ func UpdateLastRead(sessionID string) {
 	EmitSessionEventWSOnly(sessionID, "read", false)
 }
 
-// GetSessionBackend returns the backend of a session, or empty string if not found or archived.
-func GetSessionBackend(sessionID string) string {
-	var backend string
-	err := store.ReadDB().QueryRow("SELECT backend FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&backend)
-	if err != nil {
-		return ""
-	}
-	return backend
-}
-
-// GetSessionProjectPath returns the project path of a session, or empty string if not found.
-func GetSessionProjectPath(sessionID string) string {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ? AND s.archived = 0`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return ""
-	}
-	return projectPath
-}
+// GetSessionBackend / GetSessionProjectPath: read-only session lookups, now in
+// internal/store (session_reads.go) so a module that does not import service can
+// use them.
+var (
+	GetSessionBackend     = store.GetSessionBackend
+	GetSessionProjectPath = store.GetSessionProjectPath
+)
 
 // SessionLookupOutcome classifies a project-path lookup so callers can tell a
 // missing session from a failing database.
@@ -1859,22 +1821,9 @@ func LookupSessionProjectPathActive(sessionID string) (string, SessionLookupOutc
 	}
 }
 
-// GetSessionProjectPathIncludeArchived returns the project path of a session
-// regardless of archived status, or empty string if not found. Used by
-// read-only lookups that must work for archived sessions too (e.g. session
-// search's lazy first-message preview).
-func GetSessionProjectPathIncludeArchived(sessionID string) string {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return ""
-	}
-	return projectPath
-}
+// GetSessionProjectPathIncludeArchived is GetSessionProjectPath without the
+// archived filter. Implementation in internal/store.
+var GetSessionProjectPathIncludeArchived = store.GetSessionProjectPathIncludeArchived
 
 // GetLatestSessionID returns the ID and backend of the most recently updated chat session
 // for a project. Returns sql.ErrNoRows if no sessions exist.
@@ -2594,77 +2543,22 @@ func GetSessionFirstMessage(sessionID string) (*FirstMessage, error) {
 	return &msg, nil
 }
 
-// GetSessionTitle returns the title of an active (non-archived) session.
-func GetSessionTitle(sessionID string) (string, error) {
-	var title string
-	err := store.ReadDB().QueryRow("SELECT title FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&title)
-	if err != nil {
-		return "", err
-	}
-	return title, nil
-}
+// GetSessionTitle / GetSessionTitleRenamed: read-only lookups, now in
+// internal/store.
+var (
+	GetSessionTitle        = store.GetSessionTitle
+	GetSessionTitleRenamed = store.GetSessionTitleRenamed
+)
 
-// GetSessionTitleRenamed reports whether the session title was set manually by
-// the user (title_source='custom'), which suppresses first-message
-// auto-titling. Derived from title_source, the source of truth.
-func GetSessionTitleRenamed(sessionID string) (bool, error) {
-	var source string
-	err := store.ReadDB().QueryRow("SELECT COALESCE(title_source, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&source)
-	if err != nil {
-		return false, err
-	}
-	return source == TitleSourceCustom, nil
-}
-
-// GetSessionTitlesBatch fetches titles for multiple sessions in a single query.
-func GetSessionTitlesBatch(sessionIDs []string) (map[string]string, error) {
-	if len(sessionIDs) == 0 {
-		return map[string]string{}, nil
-	}
-
-	placeholders := ""
-	args := make([]any, len(sessionIDs))
-	for i, id := range sessionIDs {
-		if i > 0 {
-			placeholders += ","
-		}
-		placeholders += "?"
-		args[i] = id
-	}
-
-	rows, err := store.ReadDB().Query("SELECT id, title FROM chat_sessions WHERE id IN ("+placeholders+") AND archived = 0", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	titles := make(map[string]string, len(sessionIDs))
-	for rows.Next() {
-		var id, title string
-		if err := rows.Scan(&id, &title); err != nil {
-			continue
-		}
-		if title != "" {
-			titles[id] = title
-		}
-	}
-	return titles, rows.Err()
-}
+// GetSessionTitlesBatch fetches titles for multiple active sessions in a single
+// query. Implementation in internal/store.
+var GetSessionTitlesBatch = store.GetSessionTitlesBatch
 
 // SessionInfo contains session metadata for the chat view.
-type SessionInfo struct {
-	Title       string
-	Backend     string
-	AgentID     string
-	Model       string
-	AutoApprove bool
-	ProjectPath string // populated by GetSessionFullInfo only
-	// SessionType is the raw chat_sessions.session_type ('chat' / 'group' /
-	// 'scheduled' / 'group_member'), COALESCEd to '' when NULL. Carried on the
-	// same snapshot as the rest so a caller that must branch on it does not need
-	// a second query — and cannot see a different row between the two reads.
-	SessionType string
-}
+// SessionInfo is store.SessionInfo: the metadata snapshot of one session, read
+// by GetSessionFullInfo. The type lives in internal/store now so the query and
+// the shape it returns stay together.
+type SessionInfo = store.SessionInfo
 
 // ContextState holds persisted session context info (mode, thinking effort, usage)
 // for restoring display after server restart. Stored as JSON in chat_sessions.context_state.
@@ -3489,8 +3383,10 @@ func GetSessionInfo(sessionID string) (*SessionInfo, error) {
 // This replaces the common pattern of calling GetSessionBackend + GetSessionProjectPath +
 // GetSessionInfo (3 separate PK lookups on the same row) with a single query.
 // Returns nil if the session is not found or archived.
+// GetSessionFullInfo / GetSessionFullInfoAny: the session metadata snapshot,
+// now in internal/store. The type is aliased below so both packages agree.
 func GetSessionFullInfo(sessionID string) *SessionInfo {
-	return sessionFullInfo(sessionID, false)
+	return store.GetSessionFullInfo(sessionID)
 }
 
 // GetSessionFullInfoAny is GetSessionFullInfo WITHOUT the archived filter.
@@ -3500,53 +3396,15 @@ func GetSessionFullInfo(sessionID string) *SessionInfo {
 // way to learn the project root. Ownership checks must NOT use this — they go
 // through requireOwnedSession, which keeps rejecting archived sessions.
 func GetSessionFullInfoAny(sessionID string) *SessionInfo {
-	return sessionFullInfo(sessionID, true)
+	return store.GetSessionFullInfoAny(sessionID)
 }
 
-func sessionFullInfo(sessionID string, includeArchived bool) *SessionInfo {
-	info := &SessionInfo{}
-	query := `SELECT s.backend, COALESCE(p.path, ''), s.title, s.agent_id, s.model, s.auto_approve, COALESCE(s.session_type, '')
-		   FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`
-	if !includeArchived {
-		query += " AND s.archived = 0"
-	}
-	err := store.ReadDB().QueryRow(query, sessionID).
-		Scan(&info.Backend, &info.ProjectPath, &info.Title, &info.AgentID, &info.Model, &info.AutoApprove, &info.SessionType)
-	if err != nil {
-		return nil
-	}
-	return info
-}
-
-// GetSessionProjectPathAny returns a session's project_path whether or not the
-// session is archived, plus whether the session exists at all.
-//
-// This exists for ownership/attribution checks that must still work on an
-// archived session: GetSessionFullInfo filters archived=0, so using it to
-// resolve "which project owns this session" would silently degrade to an empty
-// path for an archived row (which is how a tag could get filed under no project
-// at all and become unreachable).
-func GetSessionProjectPathAny(sessionID string) (string, bool) {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return "", false
-	}
-	return projectPath, true
-}
-
-// GetSessionAgentID returns the agent_id of an active (non-archived) session.
-func GetSessionAgentID(sessionID string) string {
-	var agentID string
-	store.ReadDB().QueryRow("SELECT agent_id FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&agentID)
-	return agentID
-}
+// GetSessionProjectPathAny / GetSessionAgentID: read-only lookups, now in
+// internal/store.
+var (
+	GetSessionProjectPathAny = store.GetSessionProjectPathAny
+	GetSessionAgentID        = store.GetSessionAgentID
+)
 
 // SessionHasAssistant checks if a session already has finalized assistant replies (for Claude --resume).
 func SessionHasAssistant(sessionID string) bool {
@@ -4039,17 +3897,8 @@ func ConsumeSessionCompacted(sessionID string) bool {
 }
 
 // GetExternalSessionID returns the external session ID for a ClawBench session.
-func GetExternalSessionID(sessionID string) string {
-	if !store.ReadDBReady() {
-		return ""
-	}
-	var externalID string
-	err := store.ReadDB().QueryRow("SELECT external_session_id FROM chat_sessions WHERE id = ?", sessionID).Scan(&externalID)
-	if err != nil {
-		return ""
-	}
-	return externalID
-}
+// Implementation in internal/store.
+var GetExternalSessionID = store.GetExternalSessionID
 
 // HardDeleteSession removes a session and all its associated data regardless
 // of deletion status. Used by ACP LoadSession to clean up existing sessions

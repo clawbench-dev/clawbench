@@ -387,3 +387,27 @@ service 里留 `share_aliases.go`（13 个文件了，这一个 70 行），30 �
 批次 4（chat.go 读函数）、5（handler 白名单）待做。
 
 **下一步 4 的现状**：`chat.go` 4206 行还在原地，那 14 个只读会话查询（`GetSessionFullInfo`、`GetSessionBackend`、`GetSessionProjectPath`、`GetSessionAgentID`、`GetSessionTitle*`、`GetMessagesBySessionIDRaw*`）是 `group` / `scheduler` 那几块以后能搬的基础。它们不碰运行时状态，搬去 `internal/store` 即可，service 留一行转发。
+
+**批次 4** — chat.go 的只读会话查询搬进 `internal/store`
+
+新增 `internal/store/session_reads.go`（约 300 行）+ `session_reads_test.go`（约 190 行）。
+
+搬走的 14 个只读查询：`GetSessionFullInfo` / `GetSessionFullInfoAny`（+ `SessionInfo` 类型）、`GetSessionBackend`、`GetSessionProjectPath`、`GetSessionProjectPathIncludeArchived`、`GetSessionProjectPathAny`、`GetSessionAgentID`、`GetExternalSessionID`、`GetSessionTitle`、`GetSessionTitleRenamed`、`GetSessionTitlesBatch`、`GetMessagesBySessionIDRaw` / `IncludingStreaming` / `After`。
+
+还顺带搬了它们依赖的三个扫描辅助：`ChatMessageColumns`、`ScanChatMessage`、`ScanChatMessageRows`、`UnmarshalFilesJSON`。
+
+三个要注意的点：
+
+- **语义必须逐个对齐**，不是照抄名字：`GetSessionTitle` 在 service 里带 `archived = 0` 过滤，`GetSessionTitleRenamed` 读的是 `title_source`（不是 `title_renamed` 列），`GetExternalSessionID` 有 `ReadDBReady()` 守卫——都原样搬过去。
+- **`TitleSourceCustom` 常量**：`GetSessionTitleRenamed` 要用它，所以它在 store 里定义了一份，service 的那个指向它（避免两个包各写一个 `"custom"`）。
+- **`GetSessionTitlesBatch` 与已有的 `GetSessionTitlesBatchIncludeArchived`**：前者过滤 archived，后者不过滤，两个并存（语义不同，不是重复）。
+
+service 侧：`chat.go` 里的函数体改成一行转发（或 `var X = store.X`），`SessionInfo` 改成类型别名。**101 个导出符号、18 个包内调用点、外部 15 个文件全部零改动**。
+
+`chat.go` 从 4206 行降到 4055 行——搬走的是「查询逻辑」，转发桩占了几十行，所以行数没怎么少。**这一批的价值不在行数，在于这些查询的依赖方向固定下来了**：store 是底层，group / scheduler 以后要搬的时候可以直接用。
+
+**验证**：`go build ./...`、`go vet ./internal/... ./cmd/...` 全过；`go test` 通过 `internal/store`（91.3% 覆盖，新文件每个函数都测到了 80% 以上）、`internal/archguard`、`internal/service` 全量（219s）；lint 只剩原有 5 条。
+
+### 未做
+
+批次 5（handler 白名单）待做。
