@@ -1,4 +1,4 @@
-package service
+package drawio
 
 import (
 	"archive/zip"
@@ -55,9 +55,9 @@ const (
 	// It changes whenever drawioVersion changes; update both together.
 	drawioSHA256 = "a57b06b3b6a876a351dacfe65d027d9509319cd030e9bacf6ae04a034d66a38f"
 
-	// drawioStateFailed is the terminal state of a failed install. Named (and
-	// deliberately separate from the live-notes status constants) because the
-	// same literal appears in more than one service file.
+	// drawioStateFailed is the terminal state of a failed install. Spelled as a
+	// named constant so it cannot drift from the "failed" the status payload
+	// documents.
 	drawioStateFailed = "failed"
 )
 

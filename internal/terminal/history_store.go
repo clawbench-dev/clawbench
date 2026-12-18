@@ -1,4 +1,4 @@
-package service
+package terminal
 
 import (
 	"log/slog"
@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"clawbench/internal/store"
-	"clawbench/internal/terminal"
 )
 
 // TerminalHistoryDDL creates the command-history table.
@@ -57,10 +56,10 @@ func RecordTerminalCommand(command, projectPath string) (bool, error) {
 	if command == "" || len(command) > 4096 {
 		return false, nil
 	}
-	if terminal.IsSensitiveCommand(command) {
+	if IsSensitiveCommand(command) {
 		return false, nil
 	}
-	if !terminal.LooksLikeCommand(command) {
+	if !LooksLikeCommand(command) {
 		return false, nil
 	}
 	if !store.DBReady() {
@@ -195,7 +194,7 @@ func ClearTerminalHistory() error {
 }
 
 // SyncTerminalHistory imports commands read from the local shells' history
-// files. The caller does the file reading (internal/terminal.ReadShellHistory)
+// files. The caller does the file reading (ReadShellHistory, in this package)
 // so this function stays a pure DB operation and can be tested without touching
 // the real home directory.
 //
@@ -219,7 +218,7 @@ func SyncTerminalHistory(commands []string) (int, error) {
 		if cmd == "" || len(cmd) > 4096 || seen[cmd] {
 			continue
 		}
-		if terminal.IsSensitiveCommand(cmd) || !terminal.LooksLikeCommand(cmd) {
+		if IsSensitiveCommand(cmd) || !LooksLikeCommand(cmd) {
 			continue
 		}
 		seen[cmd] = true

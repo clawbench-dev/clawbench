@@ -1,4 +1,4 @@
-package service
+package ttsjob
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package service
+package terminal
 
 import (
 	"database/sql"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 )
 
@@ -22,7 +23,7 @@ func setupTestDBForTerminalHistory(t *testing.T) func() {
 	db.Exec("PRAGMA busy_timeout=5000")
 
 	_, _ = db.Exec(store.ProjectsDDL)
-	_, err = db.Exec(TerminalHistoryDDL)
+	_, err = db.Exec(dbschema.TerminalHistoryDDL)
 	require.NoError(t, err)
 
 	cleanup := store.SetDBForTest(db, db)

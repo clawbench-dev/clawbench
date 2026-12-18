@@ -1,4 +1,4 @@
-package service
+package wallpaper
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/wallpaper"
 )
 
 // bingArchiveURL is the Bing daily-image metadata endpoint. It returns a small
@@ -33,13 +32,13 @@ const bingFetchTimeout = 30 * time.Second
 var bingHTTPClient = http.DefaultClient
 
 // persistBingStateFn persists the fetch outcome into config. It is injected by
-// main.go (handler.PersistBingWallpaperState) because the service package must
-// not import the handler package.
-var persistBingStateFn func(wallpaper.BingState) error
+// main.go (handler.PersistBingWallpaperState) because this package must not
+// import the handler package.
+var persistBingStateFn func(BingState) error
 
 // SetPersistBingStateFn wires the config persistence callback for the Bing
 // wallpaper worker. Called from main.go during startup.
-func SetPersistBingStateFn(fn func(wallpaper.BingState) error) {
+func SetPersistBingStateFn(fn func(BingState) error) {
 	persistBingStateFn = fn
 }
 
@@ -175,8 +174,9 @@ func (w *BingWallpaperWorker) run() {
 // disk for whoever wants it. A failure leaves the previously cached image and
 // its attribution untouched, so the last good image keeps serving.
 func (w *BingWallpaperWorker) work() {
-	// Read the live config the same way other service code does (see
-	// session_runtime.go); config writes are serialized by the handler's mutex.
+	// Read the live config the way the rest of the server does (see
+	// service/session_runtime.go); config writes are serialized by the handler's
+	// mutex.
 	bing := model.ConfigInstance.Appearance.Bing
 
 	today := time.Now().Format("20060102")
@@ -187,7 +187,7 @@ func (w *BingWallpaperWorker) work() {
 	// The market follows the server's UI language: there is no separate
 	// wallpaper market setting to keep in step, and a per-device choice would
 	// not make sense for a single shared cache.
-	mkt := wallpaper.BingMktForLocale(model.ConfigInstance.Language)
+	mkt := BingMktForLocale(model.ConfigInstance.Language)
 
 	state, err := fetchBingWallpaper(mkt, today)
 	state.Mkt = mkt
@@ -217,7 +217,7 @@ func (w *BingWallpaperWorker) work() {
 		// Also retain whatever the live config still references, in case the
 		// persisted state lags behind (e.g. another writer updated the config
 		// between our persist and this sweep).
-		wallpaper.RemoveOldBingFiles(state.File, model.ConfigInstance.Appearance.Bing.File)
+		RemoveOldBingFiles(state.File, model.ConfigInstance.Appearance.Bing.File)
 	}
 }
 
@@ -258,18 +258,18 @@ func bingImageURLs(meta bingArchiveImage) []string {
 // fetchBingWallpaper resolves and downloads the current Bing image for the
 // given market, returning the state to record on success. On failure the
 // returned state carries only what is known (copyright/title may be empty).
-func fetchBingWallpaper(mkt, today string) (wallpaper.BingState, error) {
+func fetchBingWallpaper(mkt, today string) (BingState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), bingFetchTimeout)
 	defer cancel()
 
 	meta, err := fetchBingMetadata(ctx, mkt)
 	if err != nil {
-		return wallpaper.BingState{}, err
+		return BingState{}, err
 	}
 
 	candidates := bingImageURLs(meta)
 	if len(candidates) == 0 {
-		return wallpaper.BingState{}, fmt.Errorf("bing response contained no image url")
+		return BingState{}, fmt.Errorf("bing response contained no image url")
 	}
 
 	// Try each rendition in order: a missing UHD variant must not cost us the
@@ -285,24 +285,24 @@ func fetchBingWallpaper(mkt, today string) (wallpaper.BingState, error) {
 			slog.String("url", imgURL), slog.String("err", lastErr.Error()))
 	}
 	if lastErr != nil {
-		return wallpaper.BingState{}, lastErr
+		return BingState{}, lastErr
 	}
 
 	// Reuse the shared pipeline so the Bing image gets the same validation as an
 	// upload, but keep its native 4K size: the source is 3840x2160, and
 	// downscaling it to the upload cap costs more CPU and RAM than encoding the
 	// original while looking softer on hi-DPI displays.
-	processed, err := wallpaper.ProcessWithMaxEdge(data, "bing.jpg", wallpaper.BingMaxLongEdge)
+	processed, err := ProcessWithMaxEdge(data, "bing.jpg", BingMaxLongEdge)
 	if err != nil {
-		return wallpaper.BingState{}, fmt.Errorf("invalid bing image: %w", err)
+		return BingState{}, fmt.Errorf("invalid bing image: %w", err)
 	}
 
 	fileName := "bing-" + today + processed.Ext
-	if err := wallpaper.WriteAtomic(wallpaper.BingDir(), fileName, processed.Data); err != nil {
-		return wallpaper.BingState{}, err
+	if err := WriteAtomic(BingDir(), fileName, processed.Data); err != nil {
+		return BingState{}, err
 	}
 
-	return wallpaper.BingState{
+	return BingState{
 		File:            fileName,
 		LastSuccessDate: today,
 		Copyright:       meta.Copyright,
@@ -353,11 +353,11 @@ func downloadBingImage(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("bing image returned status %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, wallpaper.MaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("cannot read bing image: %w", err)
 	}
-	if int64(len(data)) > wallpaper.MaxBytes {
+	if int64(len(data)) > MaxBytes {
 		return nil, fmt.Errorf("bing image too large")
 	}
 	return data, nil

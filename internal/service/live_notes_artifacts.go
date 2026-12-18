@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
+	"clawbench/internal/dbutil"
 	"clawbench/internal/store"
 )
 
@@ -190,12 +190,10 @@ func defaultArtifactStates(token string) map[ArtifactKind]ArtifactState {
 	return out
 }
 
-func placeholders(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
-}
+// placeholders is dbutil.Placeholders under the name 13 service files already
+// call it by. It was defined here (it is three lines) and every module that
+// wanted an IN list had to import this file's package to get it.
+var placeholders = dbutil.Placeholders
 
 // ClaimArtifactJob reserves the meeting for one plan.
 //

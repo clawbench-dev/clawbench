@@ -1,4 +1,4 @@
-package service
+package wallpaper
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/wallpaper"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -39,7 +38,7 @@ func bigJPEG(t *testing.T, w, h int) []byte {
 
 // bingTestEnv points model.DataDir at a temp dir and stubs the HTTP client plus
 // the config-persistence callback, returning the recorded Bing states.
-func bingTestEnv(t *testing.T) (*[]wallpaper.BingState, func()) {
+func bingTestEnv(t *testing.T) (*[]BingState, func()) {
 	t.Helper()
 
 	origDataDir := model.DataDir
@@ -50,8 +49,8 @@ func bingTestEnv(t *testing.T) (*[]wallpaper.BingState, func()) {
 	model.DataDir = t.TempDir()
 	model.ConfigInstance = model.Config{}
 
-	var persisted []wallpaper.BingState
-	persistBingStateFn = func(s wallpaper.BingState) error {
+	var persisted []BingState
+	persistBingStateFn = func(s BingState) error {
 		persisted = append(persisted, s)
 		// Mirror the handler: apply to the live config so follow-up work() runs
 		// observe the outcome.
@@ -167,7 +166,7 @@ func TestBingWorker_FetchSuccess_WritesFileAndState(t *testing.T) {
 	}
 
 	// The image must actually be on disk.
-	abs, ok := wallpaper.FilePath(state.File)
+	abs, ok := FilePath(state.File)
 	if !ok {
 		t.Fatalf("cached file %q does not resolve", state.File)
 	}
@@ -460,11 +459,11 @@ func TestBingWorker_KeepsNativeResolution(t *testing.T) {
 	w := NewBingWallpaperWorker()
 	w.work()
 
-	entries, err := os.ReadDir(wallpaper.BingDir())
+	entries, err := os.ReadDir(BingDir())
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("no cached bing image: %v", err)
 	}
-	f, err := os.Open(filepath.Join(wallpaper.BingDir(), entries[0].Name()))
+	f, err := os.Open(filepath.Join(BingDir(), entries[0].Name()))
 	if err != nil {
 		t.Fatalf("open cached image: %v", err)
 	}
@@ -474,11 +473,11 @@ func TestBingWorker_KeepsNativeResolution(t *testing.T) {
 		t.Fatalf("decode cached image: %v", err)
 	}
 
-	if cfg.Width != wallpaper.BingMaxLongEdge {
+	if cfg.Width != BingMaxLongEdge {
 		t.Errorf("cached width = %d, want %d (native-ish 4K, not the upload cap %d)",
-			cfg.Width, wallpaper.BingMaxLongEdge, wallpaper.MaxLongEdge)
+			cfg.Width, BingMaxLongEdge, MaxLongEdge)
 	}
-	if cfg.Width == wallpaper.MaxLongEdge {
+	if cfg.Width == MaxLongEdge {
 		t.Error("the Bing image was downscaled to the upload cap — option A regressed")
 	}
 }
@@ -567,7 +566,7 @@ func TestBingWorker_DownloadSizeGuard(t *testing.T) {
 		// Stream more than the wallpaper cap; the worker must stop reading.
 		w.Header().Set("Content-Type", "image/png")
 		chunk := make([]byte, 1<<20)
-		for range (wallpaper.MaxBytes >> 20) + 2 {
+		for range (MaxBytes >> 20) + 2 {
 			if _, err := w.Write(chunk); err != nil {
 				return
 			}
@@ -603,14 +602,14 @@ func TestBingWorker_PrunesOldBingFiles(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"bing-20260801.jpg", "bing-20260802.jpg", "bing-20260803.jpg"} {
-		require(wallpaper.WriteAtomic(wallpaper.BingDir(), n, []byte("x")))
+		require(WriteAtomic(BingDir(), n, []byte("x")))
 	}
 
 	w := NewBingWallpaperWorker()
 	w.work()
 
 	// Only the newest few survive.
-	entries, err := os.ReadDir(wallpaper.BingDir())
+	entries, err := os.ReadDir(BingDir())
 	require(err)
 	var names []string
 	for _, e := range entries {
@@ -622,7 +621,7 @@ func TestBingWorker_PrunesOldBingFiles(t *testing.T) {
 		t.Errorf("bing cache has %d files (%v), want at most 3", len(names), names)
 	}
 	// The oldest must be gone.
-	if _, err := os.Stat(filepath.Join(wallpaper.BingDir(), "bing-20260801.jpg")); err == nil {
+	if _, err := os.Stat(filepath.Join(BingDir(), "bing-20260801.jpg")); err == nil {
 		t.Error("oldest cached bing image was not pruned")
 	}
 }
@@ -738,7 +737,7 @@ func TestBingWorker_PersistErrorDoesNotPanic(t *testing.T) {
 	pointBingAt(t, srv)
 
 	// Persistence fails — the fetch itself must still be reported and not panic.
-	persistBingStateFn = func(wallpaper.BingState) error {
+	persistBingStateFn = func(BingState) error {
 		return fmt.Errorf("disk full")
 	}
 
@@ -764,13 +763,13 @@ func TestBingWorker_DoesNotPruneWhenPersistFails(t *testing.T) {
 
 	// Seed several older cached images plus the one config references.
 	for _, n := range []string{"bing-20260801.jpg", "bing-20260802.jpg", "bing-20260803.jpg", "bing-20260804.jpg"} {
-		if err := wallpaper.WriteAtomic(wallpaper.BingDir(), n, []byte("x")); err != nil {
+		if err := WriteAtomic(BingDir(), n, []byte("x")); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
 	model.ConfigInstance.Appearance.Bing.File = "bing-20260801.jpg"
 
-	persistBingStateFn = func(wallpaper.BingState) error {
+	persistBingStateFn = func(BingState) error {
 		return fmt.Errorf("config unwritable")
 	}
 
@@ -778,7 +777,7 @@ func TestBingWorker_DoesNotPruneWhenPersistFails(t *testing.T) {
 	w.work()
 
 	// Nothing may have been pruned while the config still references the old image.
-	assert.FileExists(t, filepath.Join(wallpaper.BingDir(), "bing-20260801.jpg"),
+	assert.FileExists(t, filepath.Join(BingDir(), "bing-20260801.jpg"),
 		"the config-referenced image must not be pruned when the state write failed")
 }
 
@@ -793,14 +792,14 @@ func TestBingWorker_PruneRetainsConfigReferencedFile(t *testing.T) {
 	// Many old images, plus one the config references but the fetch will NOT
 	// replace (simulating a config whose state lags the cache).
 	for _, n := range []string{"bing-20260101.jpg", "bing-20260102.jpg", "bing-20260103.jpg", "bing-20260104.jpg", "bing-20260105.jpg"} {
-		if err := wallpaper.WriteAtomic(wallpaper.BingDir(), n, []byte("x")); err != nil {
+		if err := WriteAtomic(BingDir(), n, []byte("x")); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
 
 	// Persistence keeps the config pointing at the old image (as it would if
 	// another writer had just set it), so the sweep must not delete it.
-	persistBingStateFn = func(s wallpaper.BingState) error {
+	persistBingStateFn = func(s BingState) error {
 		model.ConfigInstance.Appearance.Bing.File = "bing-20260101.jpg"
 		return nil
 	}
@@ -809,7 +808,7 @@ func TestBingWorker_PruneRetainsConfigReferencedFile(t *testing.T) {
 	w := NewBingWallpaperWorker()
 	w.work()
 
-	assert.FileExists(t, filepath.Join(wallpaper.BingDir(), "bing-20260101.jpg"),
+	assert.FileExists(t, filepath.Join(BingDir(), "bing-20260101.jpg"),
 		"an image the live config still references must survive the sweep")
 }
 
@@ -818,14 +817,14 @@ func TestSetPersistBingStateFn(t *testing.T) {
 	defer func() { persistBingStateFn = orig }()
 
 	called := false
-	SetPersistBingStateFn(func(wallpaper.BingState) error {
+	SetPersistBingStateFn(func(BingState) error {
 		called = true
 		return nil
 	})
 	if persistBingStateFn == nil {
 		t.Fatal("SetPersistBingStateFn did not install the callback")
 	}
-	_ = persistBingStateFn(wallpaper.BingState{})
+	_ = persistBingStateFn(BingState{})
 	if !called {
 		t.Error("installed callback was not invoked")
 	}

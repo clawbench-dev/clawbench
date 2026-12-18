@@ -1,4 +1,4 @@
-package service
+package drawio
 
 import (
 	"archive/zip"

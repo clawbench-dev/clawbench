@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/filewatch"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -146,9 +147,9 @@ func TestFileWatchWS_WatcherNotAvailable(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	orig := service.GlobalFileWatcher
-	service.GlobalFileWatcher = nil
-	defer func() { service.GlobalFileWatcher = orig }()
+	orig := filewatch.GlobalFileWatcher
+	filewatch.GlobalFileWatcher = nil
+	defer func() { filewatch.GlobalFileWatcher = orig }()
 
 	req := newRequest(t, http.MethodGet, "/api/file/watch/ws?dir=.", nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -587,12 +588,12 @@ func TestResolveWatchMediaPaths(t *testing.T) {
 	})
 
 	t.Run("list is capped", func(t *testing.T) {
-		rels := make([]string, service.MaxMediaWatchPaths+25)
+		rels := make([]string, filewatch.MaxMediaWatchPaths+25)
 		for i := range rels {
 			rels[i] = fmt.Sprintf("assets/img-%d.png", i)
 		}
 		got := resolveWatchMediaPaths(project, rels)
-		assert.Len(t, got, service.MaxMediaWatchPaths)
+		assert.Len(t, got, filewatch.MaxMediaWatchPaths)
 	})
 
 	// An ABSOLUTE media path is project-external (a markdown file may embed an
