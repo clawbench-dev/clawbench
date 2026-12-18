@@ -194,10 +194,12 @@ export interface UseChatSessionOptions {
    *  return) that must repair a server-side-dropped subscription needs this
    *  force re-subscribe instead. */
   onResubscribeStream?: (sessionId: string) => void
-  /** Called right before a resume-driven rebuild of the CURRENT session, while
-   *  the old list is still on screen. The owner saves the reading position here
+  /** Called at the start of every rebuild of the CURRENT session (the refresh
+   *  button and the resume-driven reopen), while the old list is still on
+   *  screen. The owner saves the reading position AND arms the restore here
    *  (ChatMessageList only saves on a session change, and a rebuild keeps the
-   *  id), so the rebuilt list returns the reader to where they were. */
+   *  id), so the rebuilt list returns the reader to where they were instead of
+   *  the top. */
   onBeforeRebuild?: () => void
 }
 
@@ -1107,11 +1109,9 @@ export function useChatSession(options: UseChatSessionOptions) {
       // bubble, so a returning reader keeps their place; a finished session
       // shows the newest reply once, rebuilt, instead of filling in later.
       if (afterHide && !wasRunning) {
-        // switchSession restores a saved reading position on the way in, but a
-        // resume never saves one (ChatMessageList only does that on a session
-        // change): hand it the current place so the rebuild does not park the
-        // reader at the bottom (issue #580).
-        onBeforeRebuild?.()
+        // The reading position is saved by reopenCurrentSession itself (it also
+        // arms the restore), so the rebuild returns the reader to where they
+        // were instead of parking them at the top or the bottom (#580, #805).
         await reopenCurrentSession().catch(() => {})
         // The set this branch decided on may be stale (a turn that ended while
         // hidden leaves its entry behind when the terminal event is dropped), so
@@ -1268,6 +1268,11 @@ export function useChatSession(options: UseChatSessionOptions) {
   async function reopenCurrentSession() {
     const sid = currentSessionId.value
     if (!sid) return
+    // The rebuild keeps the session id, so the list's own save (which runs only
+    // on a session change) would miss it — hand it the reading position while
+    // the old list is still mounted. It also arms the restore, so the refetched
+    // history returns the reader to where they were instead of the top.
+    onBeforeRebuild?.()
     await switchSession(sid)
     // The user may have switched sessions while the reload was in flight.
     // resubscribe() sends a real unsubscribe for whatever is currently

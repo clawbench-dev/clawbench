@@ -260,6 +260,31 @@ describe('ChatMessageList — saving the position of the session being left', ()
     wrapper.unmount()
   })
 
+  it('a same-id rebuild restores the position it just saved', async () => {
+    // The resume rebuild (#805) and the refresh button clear the array and
+    // refetch it while the session id STAYS the same, so the session watcher
+    // never runs and nothing armed the restore: the reader was parked back at
+    // the top of the conversation (scrollTop reset) after every window switch.
+    const wrapper = mountList({ messages: msgs(1, 2, 3) })
+    const el = containerOf(wrapper)
+    const geo = fakeGeometry(el, { scrollHeight: 2000, clientHeight: 500, scrollTop: 700 })
+    const vm = wrapper.vm as unknown as { savePositionNow: () => void }
+
+    vm.savePositionNow()
+    // switchSession clears the array before the refetch. A real browser clamps
+    // scrollTop to the now-zero scroll range; jsdom does not, so the clamp is
+    // modelled here — without it the offset would survive by accident and the
+    // test would pass no matter what the component does.
+    await wrapper.setProps({ messages: [] })
+    geo.scrollTop = 0
+    // The authoritative snapshot lands (same session id).
+    await wrapper.setProps({ messages: msgs(1, 2, 3) })
+    await flushRestore()
+
+    expect(geo.scrollTop).toBe(700)
+    wrapper.unmount()
+  })
+
   it('never remembers a running session (its output is the point)', async () => {
     // shouldRestoreChatScroll refuses to restore into a running session, so an
     // entry written for one could only ever be ignored — or worse, restored

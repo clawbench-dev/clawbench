@@ -1778,10 +1778,26 @@ function saveCurrentPosition(sid) {
   })
 }
 
-/** Save the current session's position now (exposed for the project switch). */
+/**
+ * Save the current session's position now. Called before a teardown the
+ * session watcher cannot see: the hot project switch (App.vue) and the
+ * resume-driven rebuild (#805).
+ *
+ * Also ARMS the restore for the same id. The session watcher below is the only
+ * other place that arms it, and it fires only when the id CHANGES — but a
+ * resume rebuild (window switched away and back) and the refresh button both
+ * clear the array and refetch it while the id stays the same. Without arming
+ * here, the freshly fetched list was never restored and the reader was dropped
+ * at the top of the conversation on every window switch: the browser clamps
+ * scrollTop to 0 as soon as the cleared array takes the content away.
+ */
 function savePositionNow() {
   const sid = props.currentSessionId
-  if (sid) saveCurrentPosition(sid)
+  if (!sid) return
+  saveCurrentPosition(sid)
+  // Mirrors the watcher: nothing to restore when the position was forgotten
+  // (at the bottom, or a running session), otherwise restore on the way back.
+  pendingRestoreSessionId = hasChatScrollPosition(sid) ? sid : null
 }
 
 // Watch session switch to reset scroll state and user msg index.

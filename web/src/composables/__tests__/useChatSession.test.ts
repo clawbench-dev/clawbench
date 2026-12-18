@@ -6482,6 +6482,53 @@ describe('handleManualRefresh', () => {
     vi.restoreAllMocks()
   })
 
+  it('saves the reading position before a rebuild of the same session', async () => {
+    // The reopen keeps the session id, so ChatMessageList's own save (which
+    // runs only on a session change) never fires. Without this the refetched
+    // history was shown from the top after a window switch.
+    const onBeforeRebuild = vi.fn()
+    const options = {
+      currentSessionId: ref('s1'),
+      messages: ref([]),
+      dispatch: (action: any) => { options.messages.value = chatMessageReducer(options.messages.value, action) },
+      loading: ref(false),
+      inputDisabled: ref(false),
+      blockTasks: {},
+      blockAskQuestions: {},
+      expandedTools: ref({}),
+      onParseAssistantContent: vi.fn(),
+      onExtractScheduledTasks: vi.fn(),
+      onRenderUpdate: vi.fn(),
+      onScrollBottom: vi.fn(),
+      onConnectStream: vi.fn(),
+      onDisconnectStream: vi.fn(),
+      onResubscribeStream: vi.fn(),
+      onBeforeRebuild,
+      onOpen: vi.fn(),
+    }
+    lastSessionOptions = options
+    const session = useChatSession(options)
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/sessions')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ sessions: [{ id: 's1', running: false }], totalCount: 1 }),
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ sessionId: 's1', messages: [], total: 0, running: false }),
+      })
+    })
+
+    await session.handleManualRefresh()
+
+    expect(onBeforeRebuild).toHaveBeenCalledTimes(1)
+
+    vi.restoreAllMocks()
+  })
+
   it('when no currentSessionId: does nothing', async () => {
     const options = {
       currentSessionId: ref(''),

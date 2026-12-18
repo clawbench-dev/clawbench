@@ -1382,9 +1382,10 @@ const session = useChatSession({
   onStreamDone: playNotificationSound,
   onEnsureStreamingPlaceholder: () => stream.ensureStreamingPlaceholder({ reuseExistingStreaming: true }),
   onResubscribeStream: (sid) => stream.resubscribe(sid),
-  // A resume-driven rebuild keeps the session id, so the list's own save (which
-  // only runs on a session change) would miss it — hand it the reading position
-  // while the old list is still mounted.
+  // A rebuild of the current session (resume return, refresh button) keeps the
+  // session id, so the list's own save — which only runs on a session change —
+  // would miss it. Hand it the reading position while the old list is still
+  // mounted; it saves it and arms the restore for the refetched history.
   onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
