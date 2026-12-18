@@ -336,7 +336,7 @@ async function startRename() {
   if (!target) return
   const opts = buildWorkflowRenamePromptOptions({
     currentName: target.name,
-    summaryConfigured: isSummaryModelConfigured(serverConfig.value),
+    summaryConfigured: isSummaryModelConfigured(serverConfig.value, 'auto_rename'),
     labels: {
       title: t('common.rename'),
       placeholder: t('workflow.list.namePlaceholder'),

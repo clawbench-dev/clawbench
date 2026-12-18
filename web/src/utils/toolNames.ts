@@ -94,6 +94,7 @@ export const TOOL_NAME_KEYS: Readonly<Record<string, string>> = Object.freeze({
   multiedit: 'tool.name.multiEdit',
   git: 'tool.name.git',
   wait: 'tool.name.wait',
+  workflowconfirm: 'tool.name.workflowConfirm',
   ...TASK_TOOL_TITLE_KEYS,
 })
 

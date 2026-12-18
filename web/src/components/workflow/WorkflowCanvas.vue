@@ -568,7 +568,7 @@ async function renameFromCanvas() {
   if (locked.value) return
   const opts = buildWorkflowRenamePromptOptions({
     currentName: name.value,
-    summaryConfigured: isSummaryModelConfigured(serverConfig.value),
+    summaryConfigured: isSummaryModelConfigured(serverConfig.value, 'auto_rename'),
     labels: {
       title: t('common.rename'),
       placeholder: t('workflow.list.namePlaceholder'),

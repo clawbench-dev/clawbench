@@ -68,7 +68,7 @@ describe('mergeDockOrder', () => {
     // `appcenter` is deliberately absent: it has no left-column tab any more
     // (`dockTab: false`), so it is not part of the order's vocabulary.
     const stored: DockTabId[] = [
-      'settings', 'browse', 'view', 'history', 'forge', 'browser', 'tasks', 'terminal',
+      'settings', 'browse', 'view', 'history', 'forge', 'browser', 'tasks', 'workflow', 'terminal',
       'stats', 'mail', 'kb', 'selfimprove', 'live', 'share', 'proxy', 'connections', 'notifications',
     ]
     expect(mergeDockOrder(stored)).toEqual(stored)
@@ -93,7 +93,7 @@ describe('mergeDockOrder', () => {
     // selfimprove is not in the legacy order, so it keeps its default slot.
     // selfimprove is not in the legacy order, so it keeps its default slot
     // (after kb) instead of being appended at the end.
-    expect(merged.slice(3, 14).filter((id) => id !== 'selfimprove' && id !== 'browser')).toEqual(legacy)
+    expect(merged.slice(3, 15).filter((id) => id !== 'selfimprove' && id !== 'browser' && id !== 'workflow')).toEqual(legacy)
     expect(merged.indexOf('selfimprove')).toBe(merged.indexOf('kb') + 1)
     expect(merged).toHaveLength(dockTabIdsInDefaultOrder().length)
   })

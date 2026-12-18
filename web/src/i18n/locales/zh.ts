@@ -4026,6 +4026,7 @@ export default {
       multiEdit: '批量编辑',
       git: 'Git 操作',
       wait: '等待子任务',
+      workflowConfirm: '等待确认',
     },
     write: {
       badge: '写入',
@@ -8110,6 +8111,8 @@ export default {
       followAgentDefault: '跟随智能体默认',
       capabilities: '能力（MCP / 技能）',
       configure: '配置',
+      capabilityLine: '{label}：{value}',
+      varStepTitle: '{hint}：{name}',
       defaultModel: '智能体默认模型',
       prompt: '提示词',
       vars: '插入变量：',

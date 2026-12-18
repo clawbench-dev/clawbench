@@ -93,11 +93,11 @@
       <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.capabilities') }}</label>
         <div class="wf-cap-row">
-          <span class="wf-cap-text">{{ t('settings.items.mcpAgentSection') }}：{{ mcpSummary || '—' }}</span>
+          <span class="wf-cap-text">{{ t('workflow.node.capabilityLine', { label: t('settings.items.mcpAgentSection'), value: mcpSummary || '—' }) }}</span>
           <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef" @click="mcpDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
         </div>
         <div class="wf-cap-row">
-          <span class="wf-cap-text">{{ t('settings.items.skillsAgentSection') }}：{{ skillsSummary || '—' }}</span>
+          <span class="wf-cap-text">{{ t('workflow.node.capabilityLine', { label: t('settings.items.skillsAgentSection'), value: skillsSummary || '—' }) }}</span>
           <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef" @click="skillsDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
         </div>
       </div>
@@ -252,9 +252,10 @@ import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
 import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
 import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useHostApps } from '@/composables/useHostApps'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
-import { modeDisplayName } from '@/utils/modeDisplay'
-import { enabledMcpCount, mcpServerRows, normalizeMcpMode } from '@/utils/agentCapabilities'
+import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
+import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
 import type { FlowNodeData } from './graphAdapter'
 
@@ -286,7 +287,7 @@ const thinkingOptions = computed(() => {
   const levels = props.node.agentId ? getAgentThinkingEffortLevelsIncludingACP(props.node.agentId) : []
   return [
     { value: '', label: t('workflow.node.followAgentDefault') },
-    ...levels.map((l) => ({ value: l, label: l })),
+    ...levels.map((l) => ({ value: l, label: effortDisplayName({ id: l }) })),
   ]
 })
 const modeOptions = computed(() => {
@@ -299,19 +300,18 @@ const modeOptions = computed(() => {
 
 const mcpDrawerOpen = ref(false)
 const skillsDrawerOpen = ref(false)
-const mcpServers = computed(() => mcpServerRows(getServerValue('mcp.servers')))
+const hostApps = useHostApps()
+// 候选服务清单与设置页同一口径：内置 + 全局 + 这个智能体能看到的应用服务。
+const mcpServers = computed(() =>
+  mcpServersWithApps(getServerValue('mcp.servers'), hostApps.apps.value ?? [], agentRef.value?.sourceApp),
+)
 const mcpSummary = computed(() => {
   const a = agentRef.value
   if (!a) return ''
   if (a.mcpUnsupportedBackend === true) return t('settings.items.agentCapabilityMcpUnsupported')
-  if (a.sourceApp) return t('settings.items.agentCapabilityMcpApp')
-  const total = mcpServers.value.length
-  const mode = normalizeMcpMode(a.mcpServers?.mode)
-  if (mode === 'all') return t('settings.items.agentCapabilityMcpAll', { count: total })
-  if (mode === 'none') return t('settings.items.agentCapabilityMcpNone', { count: total })
-  return t('settings.items.agentCapabilityMcpSelected', {
-    count: enabledMcpCount(a, mcpServers.value),
-    total,
+  return t('settings.items.mcpAgentCount', {
+    enabled: enabledMcpCount(a, mcpServers.value),
+    total: mcpServers.value.length,
   })
 })
 
@@ -367,7 +367,7 @@ const promptVars = computed(() => {
   for (const m of text.matchAll(/\{\{step:([^}]+)\}\}/g)) {
     const id = m[1].trim()
     const name = props.prevNodes.find((n) => n.id === id)?.name || id
-    push(m[0], `${t('workflow.node.varStepHint')}：${name}`)
+    push(m[0], t('workflow.node.varStepTitle', { hint: t('workflow.node.varStepHint'), name }))
   }
   return out
 })
@@ -472,7 +472,7 @@ function insertText(text: string) {
   border-radius: 50%;
   border: 1px solid var(--border-color);
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   cursor: help;
   flex: none;
 }

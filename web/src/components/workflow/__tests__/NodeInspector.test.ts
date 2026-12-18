@@ -5,7 +5,11 @@ import NodeInspector from '@/components/workflow/NodeInspector.vue'
 
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  // The key IS the rendered text here; params are appended so a test can still
+  // see what was interpolated into a parameterised message.
+  const t = (key: string, params?: Record<string, unknown>) =>
+    params ? `${key}(${Object.values(params).join(',')})` : key
+  return { ...actual, useI18n: () => ({ t }) }
 })
 
 vi.mock('@/composables/useAgents', () => ({
@@ -75,7 +79,7 @@ describe('NodeInspector', () => {
     expect(chips.map((c) => c.text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
     expect(chips[0].attributes('title')).toBe('workflow.node.varInputHint')
     expect(chips[1].attributes('title')).toBe('workflow.node.varPrevHint')
-    expect(chips[2].attributes('title')).toContain('workflow.node.varStepHint')
+    expect(chips[2].attributes('title')).toContain('workflow.node.varStepTitle')
     expect(chips[2].attributes('title')).toContain('准备')
   })
 

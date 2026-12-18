@@ -4017,6 +4017,7 @@ export default {
       multiEdit: 'Multi-edit',
       git: 'Git operation',
       wait: 'Wait for sub-agent',
+      workflowConfirm: 'Awaiting confirmation',
     },
     write: {
       badge: 'Write',
@@ -8100,6 +8101,8 @@ export default {
       followAgentDefault: 'Agent default',
       capabilities: 'Capabilities (MCP / Skills)',
       configure: 'Configure',
+      capabilityLine: '{label}: {value}',
+      varStepTitle: '{hint}: {name}',
       defaultModel: "Agent's default model",
       prompt: 'Prompt',
       vars: 'Insert variable:',

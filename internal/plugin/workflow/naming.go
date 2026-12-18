@@ -60,14 +60,21 @@ func workflowDefinitionText(wf *Workflow) string {
 	return b.String()
 }
 
+// workflowNameTask 是工作流自动命名走哪个辅助模型场景。
+//
+// 会话标题、会议标题、工作流名是同一件事——给一段内容起个短名字——主线把
+// 它们放在同一个 auto_rename 场景里（见 internal/model/summary_task.go），
+// 所以工作流命名也跟随那一份配置：用户配一次就对所有命名入口生效。
+const workflowNameTask = model.SummaryTaskAutoRename
+
 func generateWorkflowNameRoute(w http.ResponseWriter, r *http.Request, wf *Workflow) {
-	if serviceConfigSummaryMissing() {
+	if !model.HelperModelConfiguredFor(workflowNameTask) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(workflowNameTask))
 	if summarizer == nil {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
 		return
@@ -82,10 +89,4 @@ func generateWorkflowNameRoute(w http.ResponseWriter, r *http.Request, wf *Workf
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"name": name})
-}
-
-// serviceConfigSummaryMissing 与 service.ConfigSummaryModelMissing 同口径，避免
-// 在命名文件里再 import 一次 service（该包已在别处引用）。
-func serviceConfigSummaryMissing() bool {
-	return !model.ConfigInstance.AISummary.SummaryConfigured()
 }
