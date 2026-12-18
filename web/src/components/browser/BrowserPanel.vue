@@ -223,6 +223,7 @@ import {
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
 import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
 import { browserErrorReason, normalizeAddressInput } from '@/utils/browserAddress'
+import { parseLoopbackTarget } from '@/utils/loopbackUrl'
 import {
   createAndroidBrowserView,
   hideAndroidBrowser,
@@ -566,11 +567,40 @@ const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
  * 这里做的三件事都不能省：把输入补成网址（`天气` → 搜索，`localhost:3000`
  * → http://localhost:3000）；导航失败要看得见——`loadURL` 会抛错，吞掉它
  * 就变成「回车毫无反应」；成功时地址栏写成规范化后的网址。
+ *
+ * 本机地址（`127.0.0.1:3000` / `localhost:5173`）在客户端里指的是**用户那台
+ * 电脑**，而用户想看的东西常常长在服务端那台机器上：先补一条端口映射并把
+ * 地址改到客户端本地监听的那个端口再打开。不是本机地址时同步直开，不绕这
+ * 一圈。
  */
 function navigateFromAddress(): void {
   const url = normalizeAddressInput(address.value)
   if (!url) return
   address.value = url
+  if (!parseLoopbackTarget(url)) {
+    navigateTo(url)
+    return
+  }
+  void resolveLoopbackUrl(url).then(navigateTo)
+}
+
+/**
+ * 本机地址 → 该真正打开的那个地址（失败时原样返回，让浏览器把真实的失败
+ * 报出来）。动态 import 是为了不把端口映射那一整串依赖拖进这个面板的静态
+ * 依赖图——与 `useBrowserPanel.ensureLocalPortFor` 同一个做法。
+ */
+async function resolveLoopbackUrl(url: string): Promise<string> {
+  try {
+    const { usePortForward } = await import('@/composables/usePortForward')
+    return await usePortForward().ensureBrowserLoopbackUrl(url)
+  } catch (err) {
+    appLog.w(TAG, 'resolveLoopbackUrl failed', err)
+    return url
+  }
+}
+
+/** 真的把当前标签导航到 `url`。 */
+function navigateTo(url: string): void {
   const tab = activeTab()
   if (tab) {
     tab.src = url

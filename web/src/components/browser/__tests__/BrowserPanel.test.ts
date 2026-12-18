@@ -30,6 +30,14 @@ vi.mock('@/composables/useGlobalEvents', () => ({
   }),
 }))
 
+// 地址栏里的本机地址会走端口映射（usePortForward.ensureBrowserLoopbackUrl）。
+// 那个组合式函数要原生桥与注册表，这里只验「地址栏这条路有没有调它、打开
+// 的是不是它返回的地址」。
+const ensureBrowserLoopbackUrl = vi.fn()
+vi.mock('@/composables/usePortForward', () => ({
+  usePortForward: () => ({ ensureBrowserLoopbackUrl }),
+}))
+
 import BrowserPanel from '@/components/browser/BrowserPanel.vue'
 import { _resetBrowserPanelForTesting, useBrowserPanel } from '@/composables/useBrowserPanel'
 import { _resetBrowserOpenForTest, parkBrowserUrl } from '@/composables/useBrowserOpen'
@@ -94,6 +102,9 @@ beforeEach(() => {
   apiPost.mockReset()
   apiPost.mockResolvedValue({ ok: true, owner: 'dev-1', paused: false })
   apiGet.mockReset()
+  ensureBrowserLoopbackUrl.mockReset()
+  // 默认原样返回：不关心端口映射的用例里，地址就该原样打开。
+  ensureBrowserLoopbackUrl.mockImplementation(async (url: string) => url)
   localStorage.setItem('clawbench_client_id', 'dev-1')
   // The panel reads /api/browser/state through fetch (not apiGet); stub it.
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ owner: '', paused: false }) })))
@@ -369,6 +380,49 @@ describe('the address bar', () => {
     await input.trigger('keydown.enter')
     await nextTick()
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('about:blank')
+  })
+})
+
+describe('a loopback address typed into the address bar', () => {
+  // 浏览器跑在客户端里，127.0.0.1 指的是用户那台电脑；用户想看的东西常常长在
+  // 服务端那台机器上。所以地址栏里的本机地址要先补一条端口映射、把地址改到
+  // 客户端本地监听的那个端口，再打开。
+  it('goes through the port mapping and opens the rewritten address', async () => {
+    ensureBrowserLoopbackUrl.mockImplementation(async () => 'http://localhost:13000/a?x=1')
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:3000/a?x=1')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
+        .toBe('http://localhost:13000/a?x=1')
+    })
+    expect(ensureBrowserLoopbackUrl).toHaveBeenCalledWith('http://127.0.0.1:3000/a?x=1')
+  })
+
+  it('leaves an ordinary address alone (no mapping is asked for)', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(ensureBrowserLoopbackUrl).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
+  })
+
+  it('opens the original address when the mapping cannot be made', async () => {
+    // 映射建不起来不打断导航：原样打开，让浏览器把真实的失败报出来。
+    ensureBrowserLoopbackUrl.mockImplementation(async (url: string) => url)
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('127.0.0.1:22')
+    await input.trigger('keydown.enter')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('http://127.0.0.1:22')
+    })
   })
 })
 

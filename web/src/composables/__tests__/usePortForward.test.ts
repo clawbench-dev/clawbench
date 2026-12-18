@@ -3797,6 +3797,171 @@ describe('usePortForward', () => {
         })
     })
 
+    describe('ensureBrowserLoopbackUrl', () => {
+        // 地址栏里敲本机地址的那条路：服务端只在 AI 的 browser_navigate 上
+        // 建映射并改写地址，用户自己敲的地址不经过那条路。这里补上同样的
+        // 两件事：登记一条 auto 映射，再把地址改到客户端本地监听的那个端口。
+        //
+        // jsdom 的默认页面地址就是 http://localhost:3000，会被读成「服务端与
+        // 客户端在同一台机器」；这里把页面地址钉成一个远程主机，模拟真实的
+        // 跨机器场景（同机那条单独一条用例验）。
+        const originalLocation = window.location
+        beforeEach(() => {
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: { ...originalLocation, hostname: 'clawbench.example.com' },
+            })
+        })
+        afterEach(() => {
+            Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+        })
+
+        it('registers an auto mapping and rewrites the URL onto the local port', async () => {
+            mockIsAppMode.value = true
+            const add = vi.fn().mockResolvedValue({ ok: true, port: 13000 })
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: add,
+                testPortReachable: vi.fn().mockResolvedValue(false),
+            }
+            mockApiGet.mockResolvedValue({ ports: [] })
+            mockApiPost.mockResolvedValue({ localPort: 13000 })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://127.0.0.1:3000/a?x=1')
+
+            expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
+                port: 3000, host: '', name: '', protocol: 'http', direction: 'forward', source: 'auto',
+            })
+            expect(got).toBe('http://localhost:13000/a?x=1')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('binds the local listener for the mapping it just created', async () => {
+            // 注册表里有记录不等于这台机器上有人在听：地址改成
+            // localhost:<端口> 之后浏览器打开仍是「拒绝连接」。
+            mockIsAppMode.value = true
+            const add = vi.fn().mockResolvedValue({ ok: true, port: 4173 })
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: add,
+                testPortReachable: vi.fn().mockResolvedValue(false),
+            }
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 4173, localPort: 4173, host: '', direction: 'forward', enabled: true }],
+            })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://localhost:4173/')
+
+            expect(got).toBe('http://localhost:4173/')
+            expect(add).toHaveBeenCalledWith(4173, 4173, '')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('reuses an existing mapping instead of creating a second one', async () => {
+            mockIsAppMode.value = true
+            const add = vi.fn().mockResolvedValue({ ok: true, port: 15173 })
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: add,
+                testPortReachable: vi.fn().mockResolvedValue(true),
+            }
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 5173, localPort: 15173, host: '', direction: 'forward', enabled: true }],
+            })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://127.0.0.1:5173/')
+
+            expect(mockApiPost).not.toHaveBeenCalled()
+            expect(got).toBe('http://localhost:15173/')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('leaves a non-loopback URL alone', async () => {
+            mockIsAppMode.value = true
+            ;(window as any).ClawBenchNative = { addForwardedPort: vi.fn() }
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('https://example.com:443/x')
+
+            expect(mockApiPost).not.toHaveBeenCalled()
+            expect(got).toBe('https://example.com:443/x')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('leaves a loopback URL without a port alone', async () => {
+            // 没写端口的不猜：那通常是服务端自己那个网页服务。
+            mockIsAppMode.value = true
+            ;(window as any).ClawBenchNative = { addForwardedPort: vi.fn() }
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://localhost/')
+
+            expect(mockApiPost).not.toHaveBeenCalled()
+            expect(got).toBe('http://localhost/')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('does nothing when the server is on this same machine', async () => {
+            // 页面本身就是从回环地址加载的：服务端与客户端同机，地址栏里的
+            // 127.0.0.1 对两边是同一个东西，建映射多余还会撞上真实服务的端口。
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: { ...originalLocation, hostname: 'localhost' },
+            })
+            mockIsAppMode.value = true
+            ;(window as any).ClawBenchNative = { addForwardedPort: vi.fn() }
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://127.0.0.1:3000/')
+
+            expect(mockApiPost).not.toHaveBeenCalled()
+            expect(got).toBe('http://127.0.0.1:3000/')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('does nothing in web mode (the page is on the server side already)', async () => {
+            mockIsAppMode.value = false
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://127.0.0.1:3000/')
+
+            expect(mockApiPost).not.toHaveBeenCalled()
+            expect(got).toBe('http://127.0.0.1:3000/')
+        })
+
+        it('opens the original URL when the mapping cannot be created', async () => {
+            // 建不起来不打断导航：原样打开，让浏览器把真实的失败报出来。
+            mockIsAppMode.value = true
+            ;(window as any).ClawBenchNative = { addForwardedPort: vi.fn() }
+            mockApiGet.mockResolvedValue({ ports: [] })
+            mockApiPost.mockRejectedValue(new Error('port 22 is not in the allowed range'))
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const got = await usePortForward().ensureBrowserLoopbackUrl('http://127.0.0.1:22/')
+
+            expect(got).toBe('http://127.0.0.1:22/')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+    })
+
     describe('auto-created mappings reclaimed when idle', () => {
         it('drops this device\'s listeners and refreshes on a reclaimed event', async () => {
             mockIsAppMode.value = true

@@ -5,6 +5,7 @@ import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
 import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort } from '@/utils/portForwardUtils.ts'
 import type { PortDirection, PortSource } from '@/utils/portForwardUtils.ts'
+import { parseLoopbackTarget, rewriteUrlToLocalPort, pageIsLoopbackOrigin } from '@/utils/loopbackUrl.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
 import { useSettingsConfig } from './useSettingsConfig'
@@ -302,6 +303,22 @@ watch(ports, () => {
  */
 function tunnelStatusFromPorts(_hasPorts: boolean): 'ok' | 'degraded' {
   return tunnelStatusFromPortsUtil(effectivePorts())
+}
+
+/**
+ * 服务端与客户端是不是同一台机器——页面本身就是从回环地址加载的时候。
+ *
+ * 与服务端那条路同一条判断：`internal/plugin/browser/loopback.go` 的
+ * `sameMachine` 看 WS 订阅时记下的远端地址，这里看页面自己的 origin。同机时
+ * 地址栏里的 127.0.0.1 对两边是同一个东西，建映射不但多余，还会让原生桥去
+ * 绑一个已经被真实服务占着的本地端口。
+ */
+function serverIsOnThisMachine(): boolean {
+  try {
+    return pageIsLoopbackOrigin(window.location)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -1599,6 +1616,46 @@ export function usePortForward() {
     return registerPort(port, '', protocol, host, 'forward', 'auto')
   }
 
+  /**
+   * 浏览器地址栏里输入本机地址（`127.0.0.1:3000` / `localhost:5173`）时，把
+   * 要打开的地址变成客户端能访问的那个本地地址。
+   *
+   * 服务端只在 `browser_navigate`（AI 调工具）那条路上建映射并改写地址（见
+   * internal/plugin/browser/loopback.go）；用户在**自己的地址栏**里敲的地址
+   * 不经过那条路，所以这里补同样的两件事：登记一条 auto 映射（空闲 30 分钟
+   * 后回收），再把地址改写到客户端本地监听的那个端口。
+   *
+   * 四条边界，与服务端那条路一致：
+   *   - **不是本机地址**（或没写端口）：原样返回，什么都不做；
+   *   - **两端不在同一台机器上才需要**（页面本身就是从回环地址加载的，说明
+   *     服务端与客户端在同一台机器上，地址栏里的 127.0.0.1 就是那一台，不建
+   *     映射——服务端那条路用 WS 订阅时记下的远端地址判同一件事）；
+   *   - **宿主没有隧道能力**（老壳）：映射建了也没人监听，原样打开；
+   *   - **建不起来不打断导航**：原样打开，让浏览器把真实的失败报出来。
+   *
+   * 返回的就是该打开的那个地址。
+   */
+  async function ensureBrowserLoopbackUrl(raw: string): Promise<string> {
+    if (!isAppMode.value) return raw
+    const target = parseLoopbackTarget(raw)
+    if (!target) return raw
+    if (serverIsOnThisMachine()) return raw
+    // 原生宿主没有隧道能力（老壳）：映射建了也没人监听，原样打开。
+    if (getNative()?.getCapabilities?.().tunnel === false) return raw
+    try {
+      // 列表可能还没加载过（服务端刚登记的那条不在里面），先拉一次。
+      await loadPorts(true)
+      const localPort = await ensurePortRegistered(target.port, target.protocol)
+      const rewritten = rewriteUrlToLocalPort(raw, localPort)
+      // 注册表里有记录不等于这台机器上有人在听：让原生桥把本地监听建起来。
+      await ensureLocalListener(localPort)
+      return rewritten
+    } catch (e) {
+      appLog.w(TAG, `ensureBrowserLoopbackUrl(${raw}) failed`, e)
+      return raw
+    }
+  }
+
   return {
     ports,
     detectedPorts,
@@ -1644,5 +1701,6 @@ export function usePortForward() {
     reconnectPort,
     ensurePortRegistered,
     ensureLocalListener,
+    ensureBrowserLoopbackUrl,
   }
 }
