@@ -151,12 +151,19 @@
       }
       .ehandle {
         position: absolute;
-        width: 9px;
-        height: 9px;
-        background: #fff;
-        border: 1px solid var(--accent);
-        border-radius: 2px;
+        /* A small round dot, deliberately smaller and lighter than the
+           region's 9px square handles: the region owns the whole picture, the
+           element's handles sit inside it and must read as secondary. */
+        width: 7px;
+        height: 7px;
+        background: rgba(255, 255, 255, 0.6);
+        border: 1px solid rgba(77, 163, 255, 0.75);
+        border-radius: 50%;
         pointer-events: auto;
+      }
+      .ehandle:hover {
+        background: #fff;
+        border-color: var(--accent);
       }
       /* The handles sit INSIDE the picked box rather than centred on its
          border. A picked element that fills the region puts its box exactly on
@@ -164,26 +171,26 @@
          own handles — one of the two could not be dragged. Inset, both stay
          reachable: the region's on the border, the element's just inside it. */
       .ehandle[data-eh='nw'] { left: 0; top: 0; margin: 5px 0 0 5px; cursor: nwse-resize; }
-      .ehandle[data-eh='n'] { left: 50%; top: 0; margin: 5px 0 0 -5px; cursor: ns-resize; }
-      .ehandle[data-eh='ne'] { left: 100%; top: 0; margin: 5px 0 0 -14px; cursor: nesw-resize; }
-      .ehandle[data-eh='e'] { left: 100%; top: 50%; margin: -5px 0 0 -14px; cursor: ew-resize; }
-      .ehandle[data-eh='se'] { left: 100%; top: 100%; margin: -14px 0 0 -14px; cursor: nwse-resize; }
-      .ehandle[data-eh='s'] { left: 50%; top: 100%; margin: -14px 0 0 -5px; cursor: ns-resize; }
-      .ehandle[data-eh='sw'] { left: 0; top: 100%; margin: -14px 0 0 5px; cursor: nesw-resize; }
-      .ehandle[data-eh='w'] { left: 0; top: 50%; margin: -5px 0 0 5px; cursor: ew-resize; }
-      /* A box too small for eight inset handles: their insets would overlap
-         (they need ~44px), so each handle moves OUTSIDE the border instead of
-         sitting on it — on the border it would be under the region's own
-         handle and could not be grabbed. The id in this selector outranks the
+      .ehandle[data-eh='n'] { left: 50%; top: 0; margin: 5px 0 0 -3.5px; cursor: ns-resize; }
+      .ehandle[data-eh='ne'] { left: 100%; top: 0; margin: 5px 0 0 -12px; cursor: nesw-resize; }
+      .ehandle[data-eh='e'] { left: 100%; top: 50%; margin: -3.5px 0 0 -12px; cursor: ew-resize; }
+      .ehandle[data-eh='se'] { left: 100%; top: 100%; margin: -12px 0 0 -12px; cursor: nwse-resize; }
+      .ehandle[data-eh='s'] { left: 50%; top: 100%; margin: -12px 0 0 -3.5px; cursor: ns-resize; }
+      .ehandle[data-eh='sw'] { left: 0; top: 100%; margin: -12px 0 0 5px; cursor: nesw-resize; }
+      .ehandle[data-eh='w'] { left: 0; top: 50%; margin: -3.5px 0 0 5px; cursor: ew-resize; }
+      /* A box too small for eight inset dots: they would overlap (they need
+         ~31px), so each dot moves OUTSIDE the border instead of sitting on
+         it — on the border it would be under the region's own handle and
+         could not be grabbed. The id in this selector outranks the
          per-handle rules above, so these rules win. */
-      #elBox.tiny .ehandle[data-eh='nw'] { margin: -13px 0 0 -13px; }
-      #elBox.tiny .ehandle[data-eh='n'] { margin: -13px 0 0 -5px; }
-      #elBox.tiny .ehandle[data-eh='ne'] { margin: -13px 0 0 4px; }
-      #elBox.tiny .ehandle[data-eh='e'] { margin: -5px 0 0 4px; }
-      #elBox.tiny .ehandle[data-eh='se'] { margin: 4px 0 0 4px; }
-      #elBox.tiny .ehandle[data-eh='s'] { margin: 4px 0 0 -5px; }
-      #elBox.tiny .ehandle[data-eh='sw'] { margin: 4px 0 0 -13px; }
-      #elBox.tiny .ehandle[data-eh='w'] { margin: -5px 0 0 -13px; }
+      #elBox.tiny .ehandle[data-eh='nw'] { margin: -12px 0 0 -12px; }
+      #elBox.tiny .ehandle[data-eh='n'] { margin: -12px 0 0 -3.5px; }
+      #elBox.tiny .ehandle[data-eh='ne'] { margin: -12px 0 0 5px; }
+      #elBox.tiny .ehandle[data-eh='e'] { margin: -3.5px 0 0 5px; }
+      #elBox.tiny .ehandle[data-eh='se'] { margin: 5px 0 0 5px; }
+      #elBox.tiny .ehandle[data-eh='s'] { margin: 5px 0 0 -3.5px; }
+      #elBox.tiny .ehandle[data-eh='sw'] { margin: 5px 0 0 -12px; }
+      #elBox.tiny .ehandle[data-eh='w'] { margin: -3.5px 0 0 -12px; }
       #hint {
         position: fixed;
         top: 24px;
@@ -1382,10 +1389,10 @@
             const right0 = sel ? sel.x + sel.w : window.innerWidth
             boxW = Math.max(b.w, Math.min(a.maxWidth || b.w, right0 - b.x))
           }
-          // A box too small for eight inset handles (they need ~44px) moves
-          // them outside the border — inset they would pile on top of each
-          // other and the wrong handle would take the click.
-          elBox.classList.toggle('tiny', boxW < 44 || b.h < 44)
+          // A box too small for eight inset dots (they need ~31px) moves them
+          // outside the border — inset they would pile on top of each other
+          // and the wrong handle would take the click.
+          elBox.classList.toggle('tiny', boxW < 32 || b.h < 32)
           elBox.classList.add('on')
           elBox.style.left = `${b.x}px`
           elBox.style.top = `${b.y}px`
@@ -2090,8 +2097,11 @@
 
         // Wheel over the screenshot adjusts the brush size. The toolbar and the
         // text input keep their own wheel behaviour (the slider is dragged).
-        // Over a placed annotation the wheel changes THAT element's weight (or
-        // font size) instead, leaving the brush alone.
+        // With an element PICKED the wheel changes THAT element's weight (or
+        // font size) wherever the pointer is — the pick is the user's statement
+        // of what they are working on, and the pointer drifts off it all the
+        // time. Otherwise, over a placed annotation the wheel changes the one
+        // under the pointer; on empty space it is the brush.
         window.addEventListener(
           'wheel',
           (e) => {
@@ -2103,9 +2113,11 @@
             // Only the pointer tool changes an element with the wheel: with a
             // drawing tool the wheel is the brush size, even when the pointer
             // happens to rest on something already drawn.
+            const picked = tool === 'select' && sel ? annotations[selectedIndex] : null
             const hit = tool === 'select' && sel && inside(at) ? annotationAt(at) : null
-            if (hit) {
-              adjustAnnotationWeight(hit.a, e.deltaY < 0 ? 1 : -1)
+            const targetEl = picked || (hit ? hit.a : null)
+            if (targetEl) {
+              adjustAnnotationWeight(targetEl, e.deltaY < 0 ? 1 : -1)
               drawInk()
               updateElBox()
               updateHoverBox()

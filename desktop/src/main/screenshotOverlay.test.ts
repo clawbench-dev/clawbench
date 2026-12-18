@@ -160,7 +160,7 @@ describe('screenshot picker document', () => {
 
   it('changes a hovered annotation with the wheel, the brush when off one', () => {
     expect(html).toContain('function adjustAnnotationWeight(')
-    expect(html).toContain('adjustAnnotationWeight(hit.a,')
+    expect(html).toContain('adjustAnnotationWeight(targetEl,')
     // The brush path is still there for the empty area.
     expect(html).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
   })
@@ -189,6 +189,23 @@ describe('screenshot picker document', () => {
     // press that is meant for the drawing surface underneath.
     expect(html).toMatch(/#elBox \{[^}]*pointer-events: none/)
     expect(html).toMatch(/#hoverBox \{[^}]*pointer-events: none/)
+    // A small round dot, smaller and lighter than the region's 9px square
+    // handles: the region's own handles stay the heavy ones, the element's
+    // read as secondary. Hovering one brings it up to full weight.
+    const eh = /\n      \.ehandle \{([^}]*)\}/.exec(html)
+    expect(eh, 'missing .ehandle').toBeTruthy()
+    expect(eh![0]).toMatch(/width: 7px/)
+    expect(eh![0]).toMatch(/height: 7px/)
+    expect(eh![0]).toMatch(/border-radius: 50%/)
+    expect(eh![0]).toMatch(/background: rgba\(255, 255, 255, 0\.6\)/)
+    expect(eh![0]).toMatch(/border: 1px solid rgba\(77, 163, 255, 0\.75\)/)
+    expect(html).toMatch(/\.ehandle:hover \{[^}]*background: #fff/)
+    // The region's handles are unchanged: solid white squares, full strength.
+    const handle = /\.handle \{[^}]*\}/.exec(html)
+    expect(handle, 'missing .handle').toBeTruthy()
+    expect(handle![0]).toMatch(/width: 9px/)
+    expect(handle![0]).toMatch(/background: #fff/)
+    expect(handle![0]).toMatch(/border: 1px solid var\(--accent\)/)
   })
 
   it('drops the pick when a drawing tool starts and clears stale indices', () => {
@@ -224,35 +241,36 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/#sel\s*\{[^}]*z-index:\s*4/)
     // Inset, not centred on the border: a centred handle would sit under the
     // region's own handle and could not be grabbed. All eight must be inset —
-    // one that is not drags the box edge onto the region's handle.
+    // one that is not drags the box edge onto the region's handle. A 7px dot
+    // inset 5px: the offsets are 5px in from each edge, minus the 7px size.
     const insets = {
       nw: '5px 0 0 5px',
-      n: '5px 0 0 -5px',
-      ne: '5px 0 0 -14px',
-      e: '-5px 0 0 -14px',
-      se: '-14px 0 0 -14px',
-      s: '-14px 0 0 -5px',
-      sw: '-14px 0 0 5px',
-      w: '-5px 0 0 5px',
+      n: '5px 0 0 -3.5px',
+      ne: '5px 0 0 -12px',
+      e: '-3.5px 0 0 -12px',
+      se: '-12px 0 0 -12px',
+      s: '-12px 0 0 -3.5px',
+      sw: '-12px 0 0 5px',
+      w: '-3.5px 0 0 5px',
     }
     for (const [eh, margin] of Object.entries(insets)) {
       expect(html, `handle ${eh} is not inset`).toMatch(
         new RegExp(`\\.ehandle\\[data-eh='${eh}'\\] \\{[^}]*margin: ${margin}`),
       )
     }
-    // A box too small for eight inset handles (they need ~44px) moves them
+    // A box too small for eight inset dots (they need ~31px) moves them
     // OUTSIDE the border: on the border they would sit under the region's own
     // handle, and inset they would pile on top of each other.
-    expect(html).toContain("elBox.classList.toggle('tiny', boxW < 44 || b.h < 44)")
+    expect(html).toContain("elBox.classList.toggle('tiny', boxW < 32 || b.h < 32)")
     const outsets = {
-      nw: '-13px 0 0 -13px',
-      n: '-13px 0 0 -5px',
-      ne: '-13px 0 0 4px',
-      e: '-5px 0 0 4px',
-      se: '4px 0 0 4px',
-      s: '4px 0 0 -5px',
-      sw: '4px 0 0 -13px',
-      w: '-5px 0 0 -13px',
+      nw: '-12px 0 0 -12px',
+      n: '-12px 0 0 -3.5px',
+      ne: '-12px 0 0 5px',
+      e: '-3.5px 0 0 5px',
+      se: '5px 0 0 5px',
+      s: '5px 0 0 -3.5px',
+      sw: '5px 0 0 -12px',
+      w: '-3.5px 0 0 -12px',
     }
     for (const [eh, margin] of Object.entries(outsets)) {
       expect(html, `tiny handle ${eh} is not outside the border`).toMatch(
@@ -286,6 +304,23 @@ describe('screenshot picker document', () => {
     const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
     expect(wheel, 'missing the wheel listener').toBeTruthy()
     expect(wheel![0]).toContain("const hit = tool === 'select' && sel && inside(at) ? annotationAt(at) : null")
+  })
+
+  it('changes the PICKED element with the wheel, wherever the pointer is', () => {
+    // The pick is the user's statement of what they are working on, and the
+    // pointer drifts off it all the time. Before this the wheel went back to
+    // the brush as soon as the pointer left the element, so a picked element
+    // could only be resized with the pointer parked on top of it.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    expect(wheel![0]).toContain('const picked = tool === \'select\' && sel ? annotations[selectedIndex] : null')
+    expect(wheel![0]).toContain('const targetEl = picked || (hit ? hit.a : null)')
+    // One branch for both, so the picked element wins over the hovered one and
+    // the brush path is still reached on empty space.
+    expect(wheel![0]).toContain('if (targetEl) {')
+    expect(wheel![0]).not.toContain('if (hit) {')
+    expect(wheel![0]).toContain('adjustAnnotationWeight(targetEl,')
+    expect(wheel![0]).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
   })
 
   it('sizes a picked text box by its wrap column, so the handle follows the pointer', () => {
@@ -330,9 +365,9 @@ describe('screenshot picker document', () => {
     // Without the return the wheel would change the element AND the brush.
     const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
     expect(wheel, 'missing the wheel listener').toBeTruthy()
-    const branch = /if \(hit\) \{[\s\S]*?return\n\s*\}/.exec(wheel![0])
+    const branch = /if \(targetEl\) \{[\s\S]*?return\n\s*\}/.exec(wheel![0])
     expect(branch, 'the wheel branch must return after adjustAnnotationWeight').toBeTruthy()
-    expect(branch![0]).toContain('adjustAnnotationWeight(hit.a,')
+    expect(branch![0]).toContain('adjustAnnotationWeight(targetEl,')
     // The brush path must still be there for the empty area.
     expect(wheel![0]).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
   })
