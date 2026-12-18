@@ -723,18 +723,11 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 		return
 	}
 
-	// Runtime-only fields, populated BEFORE publishing — same publish-then-mutate
-	// rule as the duplicate path. A custom-acp agent has no spec, so
+	// AddAgent recomputes every backend-derived field before publishing (see
+	// model.applyBackendDerived), so this path assigns none of them by hand. A
+	// custom-acp agent's backend is deliberately absent from the registry, so
 	// CanRefreshModels/ThinkingEffortLevels stay at their zero values and every
 	// capability arrives from the agent itself over ACP.
-	created.SupportsMidTurn = model.BackendSupportsMidTurn(created.Backend)
-	created.SupportsQRLogin = model.BackendSupportsQRLogin(created.Backend)
-	created.LoginHint = model.BackendLoginHint(created.Backend)
-	created.LoginCmd = model.BackendLoginCmd(created.Backend)
-	// A custom agent's backend is deliberately absent from the registry, so
-	// discovery does not own its command and the settings UI may edit it.
-	created.BackendHasSpec = model.FindSpecByBackend(created.Backend) != nil
-
 	model.AddAgent(created)
 
 	writeJSON(w, http.StatusOK, created)
@@ -769,26 +762,10 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 		return
 	}
 
-	// Populate runtime-only fields BEFORE publishing. AddAgent hands the pointer
-	// to every later GetAgent/GetAgentList caller, and those readers read these
-	// fields without holding agentsMu (serveAgentsGet marshals the handed-out
-	// pointers after releasing configMutex), so assigning them afterwards would
-	// be the same publish-then-mutate race this file was fixed for elsewhere.
-	if spec := model.FindSpecByBackend(clone.Backend); spec != nil {
-		clone.BackendHasSpec = true
-		clone.SupportsQRLogin = spec.QRLoginCmd != ""
-		clone.LoginHint = spec.LoginHint
-		clone.LoginCmd = spec.LoginCmd
-		if model.CanDiscoverModels(*spec) {
-			clone.CanRefreshModels = true
-		}
-		if len(clone.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
-			clone.ThinkingEffortLevels = spec.ThinkingEffortLevels
-		}
-	}
-	clone.SupportsMidTurn = model.BackendSupportsMidTurn(clone.Backend)
-
-	// Add to in-memory maps for immediate reflection — last, fully formed.
+	// AddAgent recomputes every backend-derived field BEFORE publishing, so
+	// readers that hold the handed-out pointer never observe a half-populated
+	// copy. Assigning them here instead is what left a duplicate with no model
+	// source at all (the model-source row read all three answers as false).
 	model.AddAgent(clone)
 
 	writeJSON(w, http.StatusOK, clone)
@@ -928,8 +905,12 @@ func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 		slog.Info("closed ACP connections after agent delete", "agent", req.ID)
 	}
 
-	// Remove from in-memory maps
+	// Remove from in-memory maps. The capability record goes with it: the agent
+	// id is reused by a later re-scan, and the row's own columns were deleted
+	// with the agent, so keeping the cached record would serve the deleted
+	// backend's model list as the re-created agent's own.
 	model.DeleteAgent(req.ID)
+	ai.GetAgentCapabilityRegistry().Forget(req.ID)
 
 	slog.Info("agent deleted with takeover",
 		"agent", req.ID,
@@ -1686,11 +1667,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			agent.AvatarSeed = *ap.AvatarSeed
 		}
 		if ap.CustomSystemPrompt != nil {
+			// The composed prompt is derived from this text; UpdateAgent
+			// recomposes it after this closure returns.
 			agent.CustomSystemPrompt = *ap.CustomSystemPrompt
-			// Keep the in-memory runtime prompt in step with the new text. The
-			// stored value is CustomSystemPrompt; this composition is derived and
-			// is redone from scratch on the next load.
-			agent.RuntimeSystemPrompt = model.ComposeSystemPrompt(agent.CustomSystemPrompt, agent.BuiltinBackend)
 		}
 		if ap.SortOrder != nil {
 			agent.SortOrder = *ap.SortOrder

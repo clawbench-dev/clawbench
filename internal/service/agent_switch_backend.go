@@ -47,7 +47,7 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		return agent, nil
 	}
 
-	acpCommand, builtin, hasSpec, err := switchTarget(backend, in.AcpCommand)
+	acpCommand, err := switchTarget(backend, in.AcpCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,15 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	// The transaction cleared the persisted fork capability; drop the in-process
 	// "already probed" guard too, or the new backend would never be probed.
 	ai.ResetForkProbe(agent.ID)
+	// Forget what the OLD backend reported about this agent (its model list,
+	// modes, thinking levels, commands). Without this the new backend inherits
+	// the previous AI's answers, and its first handshake is skipped as "already
+	// refreshed" — the agent then shows the old backend's models indefinitely.
+	ai.GetAgentCapabilityRegistry().Forget(agent.ID)
 
+	// Only the backend's own state is assigned here: every field that is a
+	// property of the backend (model sources, provider protocols, login hints,
+	// transport, the composed prompt …) is recomputed by UpdateAgent itself.
 	updated := model.UpdateAgent(agent.ID, func(a *model.Agent) {
 		a.Backend = backend
 		a.AcpCommand = acpCommand
@@ -143,13 +151,6 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		a.PreferredConfigOptions = nil
 		a.PreferredMode = ""
 		a.ACPInitialized = false
-		a.BuiltinBackend = builtin
-		a.BackendHasSpec = hasSpec
-		a.SupportsMidTurn = model.BackendSupportsMidTurn(backend)
-		a.SupportsQRLogin = model.BackendSupportsQRLogin(backend)
-		a.LoginHint = model.BackendLoginHint(backend)
-		a.Transport = a.DeriveTransport()
-		a.RuntimeSystemPrompt = model.ComposeSystemPrompt(a.CustomSystemPrompt, a.BuiltinBackend)
 	})
 	slog.Info("agent backend switched", "agent", agent.ID, "from", agent.Backend, "to", backend)
 	return updated, nil
@@ -166,24 +167,25 @@ func isSameBackend(agent *model.Agent, backend, acpCmd string) bool {
 	return agent.AcpCommand == strings.TrimSpace(acpCmd)
 }
 
-// switchTarget resolves the command a backend runs on, and whether it is the
-// in-process backend and has a registered spec.
-func switchTarget(backend, acpCmd string) (acpCommand string, builtin, hasSpec bool, err error) {
+// switchTarget resolves the command a backend runs on. Whether the backend is
+// the in-process one, and whether it has a registered spec, is a property of
+// the backend itself and is derived by model.Agent when the agent is updated.
+func switchTarget(backend, acpCmd string) (acpCommand string, err error) {
 	spec := model.FindSpecByBackend(backend)
 	if spec == nil && backend != model.CustomACPBackend {
-		return "", false, false, fmt.Errorf("unknown backend %q", backend)
+		return "", fmt.Errorf("unknown backend %q", backend)
 	}
 	if spec != nil {
-		return spec.AcpCommand, spec.Builtin, true, nil
+		return spec.AcpCommand, nil
 	}
 	cmd := strings.TrimSpace(acpCmd)
 	if cmd == "" {
-		return "", false, false, fmt.Errorf("custom ACP backend requires a command")
+		return "", fmt.Errorf("custom ACP backend requires a command")
 	}
 	if len(cmd) > 4096 {
-		return "", false, false, fmt.Errorf("ACP command is too long")
+		return "", fmt.Errorf("ACP command is too long")
 	}
-	return cmd, false, false, nil
+	return cmd, nil
 }
 
 // retainedProviderID keeps the provider binding only when the new backend can

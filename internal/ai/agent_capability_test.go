@@ -754,6 +754,7 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 	_, err = db.Exec(`CREATE TABLE agents (
 		id TEXT PRIMARY KEY,
 		transport TEXT NOT NULL DEFAULT 'cli',
+		backend TEXT NOT NULL DEFAULT '',
 		acp_available_modes TEXT NOT NULL DEFAULT '[]',
 		acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',
 		acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',

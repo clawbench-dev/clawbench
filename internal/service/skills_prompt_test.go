@@ -201,6 +201,11 @@ func TestSkillsSectionWiredIntoBothProducers(t *testing.T) {
 //     the path — wording it with skill_read would point at a tool that is not
 //     installed.
 func TestAppendSkillsSection_WordingFollowsTheTool(t *testing.T) {
+	// This test swaps the process-wide backend registry for two fake specs, so
+	// it has to put the real one back: leaving it replaced made every later test
+	// in this package see a world where only these two backends exist (they
+	// started failing with "unknown backend").
+	t.Cleanup(model.SetBackendRegistryForTest(nil))
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 

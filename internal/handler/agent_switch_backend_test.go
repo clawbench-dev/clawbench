@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
@@ -88,4 +89,55 @@ func TestServeAgentSwitchBackend_RunningSessions(t *testing.T) {
 
 	rec := switchBackend(t, "claude", `{"backend":"codex"}`)
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+}
+
+// The reported symptom: after switching the built-in agent to another AI and
+// back, the settings page kept listing the OTHER agent's models — and deleting
+// the agent and re-scanning it brought the same stale list back. Both come from
+// the same place: a recorded capability that outlived the agent's identity.
+func TestServeAgentSwitchBackend_DoesNotServeTheOldBackendsModels(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.Forget("claude")
+	t.Cleanup(func() { reg.Forget("claude") })
+
+	// The backend currently in effect has reported its models.
+	reg.UpdateModels("claude", []model.AgentModel{{ID: "sonnet", Name: "Sonnet"}})
+	require.NotNil(t, reg.GetModelListState("claude", ""))
+
+	rec := switchBackend(t, "claude", `{"backend":"codex"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	assert.Nil(t, reg.GetModelListState("claude", ""),
+		"the switched agent must not report the previous backend's model list")
+	got := fetchAgentFromAPI(t, "claude")
+	assert.Empty(t, got.Models, "the API must not serve the previous backend's models either")
+}
+
+// A deleted agent's recorded capability must go with it: a re-scan re-creates
+// the agent with the SAME id AND the same backend, so nothing else would notice
+// the leftover record — the deleted backend's models would simply be served as
+// the new agent's own.
+func TestAgentDelete_ForgetsTheCapabilityRecord(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	model.DefaultAgentID = "codebuddy"
+
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.Forget("claude")
+	t.Cleanup(func() { reg.Forget("claude") })
+	reg.UpdateModels("claude", []model.AgentModel{{ID: "sonnet", Name: "Sonnet"}})
+
+	body := map[string]any{"id": "claude"}
+	req := newRequest(t, http.MethodDelete, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// A re-scan brings the agent back under the same id and backend.
+	model.AddAgent(&model.Agent{ID: "claude", Name: "Claude", Backend: "claude"})
+	t.Cleanup(func() { model.DeleteAgent("claude") })
+
+	assert.Nil(t, reg.GetModelListState("claude", ""),
+		"the deleted agent's recorded models must not come back with a re-created agent")
 }

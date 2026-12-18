@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -193,4 +194,69 @@ func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 		AgentID: "a", Backend: model.CustomACPBackend, AcpCommand: "other --acp",
 	})
 	require.NoError(t, err)
+}
+
+// The reported defect: after switching the backend the settings page kept
+// showing the PREVIOUS backend's model-source answers, because only a handful
+// of the backend-derived fields were recomputed by hand.
+func TestSwitchAgentBackend_RedrivesModelSourceAndBackendFields(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(service.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
+		VALUES ('a', 'A', 'claude', 'claude --acp')`)
+	require.NoError(t, err)
+
+	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
+	installTestAgent(t, agent)
+
+	updated, err := service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "a", Backend: "codex",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, updated)
+
+	// Claude offers a login and an official token; codex offers a login but no
+	// official token, and its provider binding writes a config file.
+	assert.Equal(t, "codex", updated.Backend)
+	assert.Equal(t, "运行 codex login", updated.LoginHint,
+		"the new backend's login hint must replace the old one")
+	assert.False(t, updated.ModelSources.Official,
+		"the previous backend's official-token source must not survive the switch")
+	assert.Empty(t, updated.OfficialTokenName)
+	assert.True(t, updated.ProviderConfigBackend,
+		"codex takes its provider through a config file")
+	assert.True(t, updated.BackendHasSpec)
+	assert.False(t, updated.BuiltinBackend)
+}
+
+// The old backend's recorded model list must not be served after a switch, and
+// the new backend's first handshake must not be skipped as "already refreshed".
+func TestSwitchAgentBackend_ForgetsTheOldBackendsCapabilityRecord(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(service.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
+		VALUES ('a', 'A', 'claude', 'claude --acp')`)
+	require.NoError(t, err)
+
+	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
+	installTestAgent(t, agent)
+
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.Forget("a")
+	t.Cleanup(func() { reg.Forget("a") })
+	reg.UpdateModels("a", []model.AgentModel{{ID: "sonnet", Name: "Sonnet"}})
+	require.NotNil(t, reg.GetModelListState("a", ""), "precondition: the old list is served")
+
+	_, err = service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "a", Backend: "codex",
+	})
+	require.NoError(t, err)
+
+	assert.Nil(t, reg.GetModelListState("a", ""),
+		"the previous backend's model list must not be served as the new backend's")
+	assert.True(t, reg.ForceUpdate("a", &ai.AgentCapability{
+		AvailableModels: []model.AgentModel{{ID: "gpt-5"}},
+	}), "the new backend's first handshake must be allowed to write")
 }

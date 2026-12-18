@@ -724,6 +724,14 @@ var (
 func ReplaceAgents(m map[string]*Agent, list []*Agent) {
 	agentsMu.Lock()
 	defer agentsMu.Unlock()
+	for _, a := range list {
+		a.applyBackendDerived()
+	}
+	for _, a := range m {
+		if a != nil {
+			a.applyBackendDerived()
+		}
+	}
 	Agents = m
 	AgentList = list
 }
@@ -754,6 +762,10 @@ func UpdateAgent(id string, fn func(*Agent)) *Agent {
 	}
 	updated := *old
 	fn(&updated)
+	// The edit may have changed the backend (or the prompt the composed prompt
+	// is built from), so the backend-derived fields are recomputed here rather
+	// than by each caller. See applyBackendDerived.
+	updated.applyBackendDerived()
 	Agents[id] = &updated
 	for i, a := range AgentList {
 		if a.ID == id {
@@ -832,8 +844,12 @@ func SetDefaultAgentID(id string) {
 
 // AddAgent inserts an agent into the map and appends it to the ordered list.
 func AddAgent(a *Agent) {
+	if a == nil {
+		return
+	}
 	agentsMu.Lock()
 	defer agentsMu.Unlock()
+	a.applyBackendDerived()
 	Agents[a.ID] = a
 	AgentList = append(AgentList, a)
 }

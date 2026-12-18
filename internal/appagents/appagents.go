@@ -207,11 +207,12 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 		SourceKey:               a.ID,
 		BuiltinBackend:          def.BuiltinBackend,
 	}
-	agent.RuntimeSystemPrompt = model.ComposeSystemPrompt(prompt, agent.BuiltinBackend)
 
 	if err := agentstore.SaveAgent(store.WriteDB(), agent); err != nil {
 		return err
 	}
+	// AddAgent recomputes the backend-derived fields (including the composed
+	// prompt) before publishing, so nothing has to be assigned here.
 	model.AddAgent(agent)
 	slog.Info("app agent created", "agent", agent.ID, "app", m.ID, "backend", agent.Backend)
 	return nil
@@ -266,7 +267,6 @@ func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, 
 		if mergedTools != nil {
 			x.ToolPolicy = *mergedTools
 		}
-		x.RuntimeSystemPrompt = model.ComposeSystemPrompt(prompt, x.BuiltinBackend)
 	})
 	// 勾选清单真的变了：注入缓存只按 agentID+projectPath 存，不自动感知清单变化，
 	// 必须显式清一次，否则已缓存的会话继续按旧勾选跑。
@@ -313,6 +313,9 @@ func DeleteForApp(appID string) error {
 			ai.GetACPConnManager().CloseConnsByAgentID(a.ID)
 		}
 		model.DeleteAgent(a.ID)
+		// The cached capability record outlives the row; a re-install reuses
+		// the id, so it must not be served as the new agent's model list.
+		ai.GetAgentCapabilityRegistry().Forget(a.ID)
 		slog.Info("app agent deleted with app", "agent", a.ID, "app", appID)
 	}
 	return nil

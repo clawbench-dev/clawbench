@@ -119,6 +119,22 @@ type AgentCapability struct {
 	// AvailableModels) remain the canonical source of truth.
 	AvailableOptions map[string][]SelectOptionDef
 
+	// Backend is the AI backend that reported this entry.
+	//
+	// One entry is one backend's answer to "what can you run": its model list,
+	// modes and thinking levels are what THAT agent said over its handshake.
+	// After the agent is switched to a different AI those answers describe an
+	// agent that no longer exists, and serving them is what made a switched
+	// agent show the previous backend's models. Reads compare this with the
+	// agent's current backend (see capForRead), so a stale entry is
+	// indistinguishable from "nothing recorded yet" no matter which path
+	// forgot to clear it — including a delete followed by a re-scan, where the
+	// id comes back.
+	//
+	// Stamped on every write; nothing new is persisted, because the agents row
+	// already carries the backend column (LoadFromDB reads it back).
+	Backend string `json:"-"`
+
 	// refreshedInProcess marks whether this capability has already been
 	// refreshed from the current agent process instance. Each agent process
 	// should trigger exactly one full refresh (via ForceUpdate) when it first
@@ -264,9 +280,7 @@ func GetAgentCapabilityRegistry() *AgentCapabilityRegistry {
 // anything at runtime, which is what makes the built-in agent's mode and
 // thinking pickers appear on a fresh session. Returns nil if nothing is known.
 func (r *AgentCapabilityRegistry) Get(agentID string) *AgentCapability {
-	r.mu.RLock()
-	caps := r.caps[agentID]
-	r.mu.RUnlock()
+	caps := r.capForRead(agentID)
 
 	static := staticCapabilitiesForAgent(agentID)
 	if caps == nil {
@@ -308,12 +322,69 @@ func (r *AgentCapabilityRegistry) ResetForTest(agentID string) {
 	r.mu.Unlock()
 }
 
+// Forget drops the recorded capability for one agent.
+//
+// Called when what was recorded no longer describes anything real: the agent
+// was switched to a different AI, or it was deleted. Dropping the entry also
+// clears the "already refreshed in this process" guard, which is what lets the
+// new backend's first handshake write its own lists instead of being skipped.
+//
+// The persisted columns are NOT touched here: a switch clears them in its own
+// transaction and a delete removes the row, so the cache is the only thing
+// that outlives them.
+func (r *AgentCapabilityRegistry) Forget(agentID string) {
+	if agentID == "" {
+		return
+	}
+	r.mu.Lock()
+	delete(r.caps, agentID)
+	r.mu.Unlock()
+}
+
+// capForRead returns the recorded capability for agentID, but only when it was
+// reported by the backend the agent runs on NOW.
+//
+// The agent lookup happens AFTER the registry lock is released on purpose: no
+// registry method acquires a second lock while holding r.mu, so the order
+// stays one-way (registry -> agents).
+func (r *AgentCapabilityRegistry) capForRead(agentID string) *AgentCapability {
+	if agentID == "" {
+		return nil
+	}
+	r.mu.RLock()
+	agentCap, ok := r.caps[agentID]
+	reported := ""
+	if ok && agentCap != nil {
+		reported = agentCap.Backend
+	}
+	r.mu.RUnlock()
+	if !ok || agentCap == nil {
+		return nil
+	}
+	// An empty stamp means "written before the agent was in memory" (a probe
+	// that ran while the row was being set up, or a fixture). It carries no
+	// claim about WHICH backend reported it, so it is accepted as-is; a
+	// non-empty stamp must match the backend the agent runs on now.
+	if reported != "" && reported != backendIDOfAgent(agentID) {
+		return nil
+	}
+	return agentCap
+}
+
 // Update updates the capability for an agent and persists to DB.
 // Only non-nil/non-empty fields are overwritten; others are preserved.
 func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapability) {
+	if agentID == "" || agentCap == nil {
+		return
+	}
+	// A write is always the CURRENT backend answering, so stamp it. An entry
+	// left behind by a previous AI is REPLACED rather than merged into: its
+	// modes and model list describe an agent that no longer exists.
+	current := backendIDOfAgent(agentID)
+	agentCap.Backend = current
 	r.mu.Lock()
 	existing, ok := r.caps[agentID]
-	if !ok || existing == nil {
+	if !ok || existing == nil || existing.Backend != current {
 		r.caps[agentID] = agentCap
 		r.mu.Unlock()
 	} else {
@@ -332,6 +403,9 @@ func (r *AgentCapabilityRegistry) merge(agentID string, src *AgentCapability) {
 	if !ok || existing == nil {
 		r.caps[agentID] = src
 		return
+	}
+	if existing.Backend == "" {
+		existing.Backend = src.Backend
 	}
 
 	if len(src.AvailableModes) > 0 {
@@ -433,13 +507,11 @@ func (r *AgentCapabilityRegistry) UpdateThinkingEffortsForModel(agentID, modelID
 // ThinkingEffortsForModel returns the level list recorded for this model, if
 // one was ever reported.
 func (r *AgentCapabilityRegistry) ThinkingEffortsForModel(agentID, modelID string) ([]ThinkingEffortDef, bool) {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
+	agentCap := r.capForRead(agentID)
 	var levels []ThinkingEffortDef
-	if ok && agentCap != nil {
+	if agentCap != nil {
 		levels = agentCap.ThinkingEffortsByModel[modelID]
 	}
-	r.mu.RUnlock()
 	if len(levels) == 0 {
 		return nil, false
 	}
@@ -583,9 +655,18 @@ func carryAccumulatedCapabilities(existing, next *AgentCapability) {
 // Returns true if the update was applied, false if skipped because the current
 // process instance already refreshed this agent.
 func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCapability) bool {
+	current := backendIDOfAgent(agentID)
+	agentCap.Backend = current
 	r.mu.Lock()
 	existing, ok := r.caps[agentID]
-	if ok && existing != nil && existing.refreshedInProcess {
+	// An entry reported by a DIFFERENT backend is not "already refreshed" for
+	// this one: the new backend has said nothing yet, so it must be allowed to
+	// write — and it must not inherit the old backend's accumulated knowledge
+	// (per-model level lists, probe results) either.
+	if ok && existing != nil && existing.Backend != current {
+		existing = nil
+	}
+	if existing != nil && existing.refreshedInProcess {
 		r.mu.Unlock()
 		slog.Debug("acp capability: skipping ForceUpdate, already refreshed in this process", "agent", agentID)
 		return false
@@ -720,10 +801,8 @@ func (r *AgentCapabilityRegistry) GetThinkingEffortState(agentID, currentID stri
 // WithPrices returns a COPY, which is required: AvailableModels is persisted to
 // agents.acp_available_models, and a price must never reach the database.
 func (r *AgentCapabilityRegistry) GetModelListState(agentID, currentModelID string) *ModelListState {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil || len(agentCap.AvailableModels) == 0 {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil || len(agentCap.AvailableModels) == 0 {
 		// An in-process backend never reports models over a handshake, so this
 		// is its ONLY model list. Without it the picker was empty until the
 		// first turn, and the chip had to guess. The answer depends only on the
@@ -763,10 +842,8 @@ func HasConfirmedACPModels(agentID string) bool {
 
 // GetCommands returns the available commands for an agent.
 func (r *AgentCapabilityRegistry) GetCommands(agentID string) []AvailableCommandInfo {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return nil
 	}
 	return agentCap.AvailableCommands
@@ -804,10 +881,8 @@ func (r *AgentCapabilityRegistry) UpdateExtraConfigOptions(agentID, modelID stri
 // A non-nil empty slice means "learned, and this model offers none" — the same
 // distinction GetExtraConfigOptions on a connection makes.
 func (r *AgentCapabilityRegistry) GetExtraConfigOptions(agentID, modelID string) []ExtraConfigOption {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return nil
 	}
 	return agentCap.ExtraConfigOptionsByModel[modelID]
@@ -815,10 +890,8 @@ func (r *AgentCapabilityRegistry) GetExtraConfigOptions(agentID, modelID string)
 
 // GetConfigState returns the config option state for an agent.
 func (r *AgentCapabilityRegistry) GetConfigState(agentID string) *ConfigOptionState {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return nil
 	}
 	return agentCap.ConfigOptionState
@@ -826,18 +899,14 @@ func (r *AgentCapabilityRegistry) GetConfigState(agentID string) *ConfigOptionSt
 
 // GetLoadSession returns whether the agent supports LoadSession.
 func (r *AgentCapabilityRegistry) GetLoadSession(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	return ok && agentCap != nil && agentCap.LoadSession != nil && *agentCap.LoadSession
+	agentCap := r.capForRead(agentID)
+	return agentCap != nil && agentCap.LoadSession != nil && *agentCap.LoadSession
 }
 
 // GetListSessions returns whether the agent supports ListSessions.
 func (r *AgentCapabilityRegistry) GetListSessions(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	return ok && agentCap != nil && agentCap.ListSessions != nil && *agentCap.ListSessions
+	agentCap := r.capForRead(agentID)
+	return agentCap != nil && agentCap.ListSessions != nil && *agentCap.ListSessions
 }
 
 // GetMCPCapabilities returns the EFFECTIVE MCP transports for an agent: what it
@@ -855,14 +924,12 @@ func (r *AgentCapabilityRegistry) GetListSessions(agentID string) bool {
 // does not support fails the whole session/new. Only HTTP has a spec override;
 // SSE stays purely advertisement-driven.
 func (r *AgentCapabilityRegistry) GetMCPCapabilities(agentID string) model.MCPCapabilities {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
+	agentCap := r.capForRead(agentID)
 	var caps model.MCPCapabilities
-	if ok && agentCap != nil {
+	if agentCap != nil {
 		caps.HTTP = agentCap.McpHTTP != nil && *agentCap.McpHTTP
 		caps.SSE = agentCap.McpSSE != nil && *agentCap.McpSSE
 	}
-	r.mu.RUnlock()
 
 	// The agent lookup happens AFTER releasing the registry lock on purpose: it
 	// takes model.agentsMu, and no registry method acquires a second lock while
@@ -884,10 +951,8 @@ func (r *AgentCapabilityRegistry) GetMCPCapabilities(agentID string) model.MCPCa
 // False when the advertisement already said yes (nothing to wait for) and when
 // the probe already answered.
 func (r *AgentCapabilityRegistry) DeleteSessionProbePending(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	if agentCap.DeleteSessionProbed != nil && *agentCap.DeleteSessionProbed {
@@ -904,10 +969,8 @@ func (r *AgentCapabilityRegistry) DeleteSessionProbePending(agentID string) bool
 // advertised flag get used — that is the pre-probe state on a fresh install,
 // where an agent that DOES advertise the capability must not lose it.
 func (r *AgentCapabilityRegistry) GetDeleteSession(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	if agentCap.DeleteSessionProbed != nil && *agentCap.DeleteSessionProbed &&
@@ -921,10 +984,8 @@ func (r *AgentCapabilityRegistry) GetDeleteSession(agentID string) bool {
 // by an actual probe, as opposed to only advertised. The capability view needs
 // to distinguish "known false" from "not measured yet".
 func (r *AgentCapabilityRegistry) GetDeleteSessionProbed(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	return agentCap.DeleteSessionProbed != nil && *agentCap.DeleteSessionProbed
@@ -957,10 +1018,8 @@ func (r *AgentCapabilityRegistry) RecordForkSessionProbe(agentID string, confirm
 // The advertisement is the pre-probe answer on a fresh install, where an agent
 // that DOES advertise the capability must not lose it before the probe lands.
 func (r *AgentCapabilityRegistry) GetForkSession(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	if agentCap.ForkSessionProbed != nil && *agentCap.ForkSessionProbed &&
@@ -979,10 +1038,8 @@ func (r *AgentCapabilityRegistry) GetForkSession(agentID string) bool {
 // implementing it). Callers that must distinguish "known false" from "not
 // measured yet" read this, not GetForkSession.
 func (r *AgentCapabilityRegistry) GetForkSessionProbed(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	return agentCap.ForkSessionProbed != nil && *agentCap.ForkSessionProbed
@@ -990,10 +1047,8 @@ func (r *AgentCapabilityRegistry) GetForkSessionProbed(agentID string) bool {
 
 // HasAvailableModes checks whether an agent has available modes in the registry.
 func (r *AgentCapabilityRegistry) HasAvailableModes(agentID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	return ok && agentCap != nil && len(agentCap.AvailableModes) > 0
+	agentCap := r.capForRead(agentID)
+	return agentCap != nil && len(agentCap.AvailableModes) > 0
 }
 
 // IsModeAvailable checks whether a specific mode ID exists in the agent's
@@ -1013,10 +1068,8 @@ func (r *AgentCapabilityRegistry) HasAvailableModes(agentID string) bool {
 // A registry with no entry for the agent (capabilities not yet extracted)
 // returns false: callers must treat that as "unknown", not "unavailable".
 func (r *AgentCapabilityRegistry) IsModelAvailable(agentID, modelID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	agentCap, ok := r.caps[agentID]
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return false
 	}
 	for _, m := range agentCap.AvailableModels {
@@ -1033,10 +1086,8 @@ func (r *AgentCapabilityRegistry) IsModelAvailable(agentID, modelID string) bool
 // yet" must not be treated as "this model is unavailable", or the first turn of
 // every session would skip its model selection.
 func (r *AgentCapabilityRegistry) HasModelList(agentID string) bool {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if ok && agentCap != nil && len(agentCap.AvailableModels) > 0 {
+	agentCap := r.capForRead(agentID)
+	if agentCap != nil && len(agentCap.AvailableModels) > 0 {
 		return true
 	}
 	// An in-process backend's list is derived, never stored: asking the same
@@ -1061,10 +1112,8 @@ func (r *AgentCapabilityRegistry) IsModeAvailable(agentID, modeID string) bool {
 // HasNewAvailableModes returns true if the given modes list contains IDs
 // not present in the registry's available modes for this agent.
 func (r *AgentCapabilityRegistry) HasNewAvailableModes(agentID string, newModes []ModeDef) bool {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil || len(agentCap.AvailableModes) == 0 {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil || len(agentCap.AvailableModes) == 0 {
 		return len(newModes) > 0
 	}
 	seen := make(map[string]struct{}, len(agentCap.AvailableModes))
@@ -1089,10 +1138,8 @@ func (r *AgentCapabilityRegistry) HasNewAvailableModes(agentID string, newModes 
 // wider list, so a level the current model cannot run would look valid and be
 // pushed on every turn, only to be rejected with -32602.
 func (r *AgentCapabilityRegistry) HasNewAvailableThinkingEfforts(agentID string, newLevels []ThinkingEffortDef) bool {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil || len(agentCap.AvailableThinkingEfforts) == 0 {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil || len(agentCap.AvailableThinkingEfforts) == 0 {
 		return len(newLevels) > 0
 	}
 	if len(agentCap.AvailableThinkingEfforts) != len(newLevels) {
@@ -1113,10 +1160,8 @@ func (r *AgentCapabilityRegistry) HasNewAvailableThinkingEfforts(agentID string,
 // HasNewAvailableModels returns true if the given models contain IDs
 // not present in the registry.
 func (r *AgentCapabilityRegistry) HasNewAvailableModels(agentID string, newModels []model.AgentModel) bool {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil || len(agentCap.AvailableModels) == 0 {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil || len(agentCap.AvailableModels) == 0 {
 		return len(newModels) > 0
 	}
 	seen := make(map[string]struct{}, len(agentCap.AvailableModels))
@@ -1139,10 +1184,8 @@ func (r *AgentCapabilityRegistry) HasNewAvailableModels(agentID string, newModel
 // agent-level available options with the session-level current ID.
 // Returns nil if no options are available for the category.
 func (r *AgentCapabilityRegistry) GetSelectState(agentID, category, currentID string) *SelectState {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return nil
 	}
 
@@ -1193,10 +1236,8 @@ func (r *AgentCapabilityRegistry) GetSelectState(agentID, category, currentID st
 // For well-known categories, it converts the legacy fields to SelectOptionDef.
 // Returns nil if no options are available.
 func (r *AgentCapabilityRegistry) GetAvailableOptions(agentID, category string) []SelectOptionDef {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil {
+	agentCap := r.capForRead(agentID)
+	if agentCap == nil {
 		return nil
 	}
 
@@ -1287,10 +1328,8 @@ func (r *AgentCapabilityRegistry) HasNewAvailableOptions(agentID, category strin
 		return r.HasNewAvailableModels(agentID, models)
 	default:
 		// Custom categories
-		r.mu.RLock()
-		agentCap, ok := r.caps[agentID]
-		r.mu.RUnlock()
-		if !ok || agentCap == nil || len(agentCap.AvailableOptions[category]) == 0 {
+		agentCap := r.capForRead(agentID)
+		if agentCap == nil || len(agentCap.AvailableOptions[category]) == 0 {
 			return len(newOpts) > 0
 		}
 		existing := agentCap.AvailableOptions[category]
@@ -1310,13 +1349,7 @@ func (r *AgentCapabilityRegistry) HasNewAvailableOptions(agentID, category strin
 // agentCapForRead returns the agent capability by ID under a read lock.
 // Returns nil if not found.
 func (r *AgentCapabilityRegistry) agentCapForRead(agentID string) *AgentCapability {
-	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
-	r.mu.RUnlock()
-	if !ok || agentCap == nil {
-		return nil
-	}
-	return agentCap
+	return r.capForRead(agentID)
 }
 
 // IsOptionAvailable checks whether a specific option ID exists in the
@@ -1519,7 +1552,7 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 // gate below.
 func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 	rows, err := db.Query(`
-		SELECT id, acp_available_modes,
+		SELECT id, backend, acp_available_modes,
 		       acp_thinking_efforts_by_model,
 		       acp_available_commands, acp_available_models, acp_extra_config_options, acp_config_options,
 		       acp_load_session, acp_list_sessions, acp_mcp_http, acp_mcp_sse,
@@ -1538,7 +1571,7 @@ func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 
 	for rows.Next() {
 		var row capabilityRow
-		if err := rows.Scan(&row.agentID, &row.modes, &row.effortsByModel, &row.commands,
+		if err := rows.Scan(&row.agentID, &row.backend, &row.modes, &row.effortsByModel, &row.commands,
 			&row.models, &row.extrasByModel, &row.config, &row.loadSession, &row.listSessions,
 			&row.mcpHTTP, &row.mcpSSE, &row.deleteProbed, &row.deleteConfirmed,
 			&row.forkProbed, &row.forkConfirmed); err != nil {
@@ -1564,7 +1597,12 @@ func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 
 // capabilityRow is one raw agents row, with the JSON columns still as strings.
 type capabilityRow struct {
-	agentID         string
+	agentID string
+	// backend is the agents.backend column: the AI that reported this row's
+	// capability. Stamped onto the loaded entry so a row left behind by a
+	// previous AI (the agent was switched while the server was down) is ignored
+	// instead of being served as the new backend's answer.
+	backend         string
 	modes           string
 	effortsByModel  string
 	commands        string
@@ -1585,6 +1623,7 @@ type capabilityRow struct {
 // than failing the row: the other capability fields are still worth loading.
 func (row *capabilityRow) toCapability() *AgentCapability {
 	capability := &AgentCapability{
+		Backend:                   row.backend,
 		AvailableModes:            decodeJSONSlice[ModeDef](row.modes),
 		ThinkingEffortsByModel:    decodeEffortsByModel(row.effortsByModel),
 		AvailableCommands:         decodeJSONSlice[AvailableCommandInfo](row.commands),

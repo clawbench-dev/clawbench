@@ -644,42 +644,64 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 	newAgentsMap := make(map[string]*Agent, len(agents))
 
 	for _, agent := range agents {
-		if spec := FindSpecByBackend(agent.Backend); spec != nil {
-			agent.CanRefreshModels = HasModelSource(agent.Backend)
-			agent.SupportsQRLogin = spec.QRLoginCmd != ""
-			agent.LoginHint = spec.LoginHint
-			agent.LoginCmd = spec.LoginCmd
-			agent.ModelSources = AgentModelSources{
-				Login:    spec.LoginHint != "" || spec.LoginCmd != "" || spec.QRLoginCmd != "",
-				Custom:   BackendSupportsCustomProvider(agent.Backend),
-				Official: spec.OfficialToken,
-			}
-			agent.OfficialTokenName = BackendOfficialTokenName(agent.Backend)
-			agent.OfficialTokenProtocol = BackendOfficialTokenProtocol(agent.Backend)
-			agent.BackendHasSpec = true
-			agent.BuiltinBackend = spec.Builtin
-			if len(agent.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
-				agent.ThinkingEffortLevels = spec.ThinkingEffortLevels
-			}
-		}
-		agent.Transport = agent.DeriveTransport()
-		agent.SupportsMidTurn = BackendSupportsMidTurn(agent.Backend)
-		agent.MCPUnsupportedBackend = !BackendSupportsMCP(agent.Backend)
-		agent.MCPRejectsSSE = BackendRejectsMCPTransport(agent.Backend, "sse")
-		agent.MCPAttachesAsync = BackendMCPAttachesAsync(agent.Backend)
-		agent.ListSessionsOmitsEmptyTitle = BackendListSessionsOmitsEmptyTitle(agent.Backend)
-		agent.ProviderProtocols = SupportedProtocols(agent.Backend)
-		agent.ProviderKeyOnly = BackendIsKeyOnly(agent.Backend)
-		agent.ProviderConfigBackend = ProviderUsesConfigFile(agent.Backend)
-		agent.ProviderConfigDirBackend = ProviderUsesConfigDir(agent.Backend)
-		agent.ProviderConfigSecretInFile = ProviderConfigSecretInFile(agent.Backend)
-		agent.ProviderConfigPath = ProviderConfigDisplayPath(agent.Backend, agent.ID)
-		agent.RuntimeSystemPrompt = ComposeSystemPrompt(agent.CustomSystemPrompt, agent.BuiltinBackend)
+		agent.applyBackendDerived()
 		newAgentsMap[agent.ID] = agent
 	}
 
 	ReplaceAgents(newAgentsMap, agents)
 	return nil
+}
+
+// applyBackendDerived recomputes every field that is a property of the agent's
+// CURRENT backend rather than of the agent itself.
+//
+// These facts (what the backend can sign in with, which protocols it accepts,
+// whether a provider binding writes a config file, whether a model list can be
+// refreshed, how the transport is reached …) used to be assigned in one place —
+// the load path — and copied by hand in the two others that put an agent into
+// memory. Every copy was incomplete: a switched agent kept the previous
+// backend's "model source" answers, and a duplicated one had none at all.
+//
+// So the assignment lives here, and the three in-memory entry points (AddAgent,
+// UpdateAgent, ReplaceAgents) call it: whatever path changes the backend, the
+// derived fields follow without anyone having to remember them.
+//
+// Must not call back into the agents registry (the callers hold agentsMu). All
+// inputs are the backend registries, which take their own locks.
+func (a *Agent) applyBackendDerived() {
+	if a == nil {
+		return
+	}
+	spec := FindSpecByBackend(a.Backend)
+	a.BackendHasSpec = spec != nil
+	a.BuiltinBackend = spec != nil && spec.Builtin
+	a.CanRefreshModels = HasModelSource(a.Backend)
+	a.SupportsQRLogin = BackendSupportsQRLogin(a.Backend)
+	a.LoginHint = BackendLoginHint(a.Backend)
+	a.LoginCmd = BackendLoginCmd(a.Backend)
+	a.ModelSources = AgentModelSources{
+		Login:    a.LoginHint != "" || a.LoginCmd != "" || a.SupportsQRLogin,
+		Custom:   BackendSupportsCustomProvider(a.Backend),
+		Official: spec != nil && spec.OfficialToken,
+	}
+	a.OfficialTokenName = BackendOfficialTokenName(a.Backend)
+	a.OfficialTokenProtocol = BackendOfficialTokenProtocol(a.Backend)
+	if spec != nil && len(a.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
+		a.ThinkingEffortLevels = spec.ThinkingEffortLevels
+	}
+	a.Transport = a.DeriveTransport()
+	a.SupportsMidTurn = BackendSupportsMidTurn(a.Backend)
+	a.MCPUnsupportedBackend = !BackendSupportsMCP(a.Backend)
+	a.MCPRejectsSSE = BackendRejectsMCPTransport(a.Backend, "sse")
+	a.MCPAttachesAsync = BackendMCPAttachesAsync(a.Backend)
+	a.ListSessionsOmitsEmptyTitle = BackendListSessionsOmitsEmptyTitle(a.Backend)
+	a.ProviderProtocols = SupportedProtocols(a.Backend)
+	a.ProviderKeyOnly = BackendIsKeyOnly(a.Backend)
+	a.ProviderConfigBackend = ProviderUsesConfigFile(a.Backend)
+	a.ProviderConfigDirBackend = ProviderUsesConfigDir(a.Backend)
+	a.ProviderConfigSecretInFile = ProviderConfigSecretInFile(a.Backend)
+	a.ProviderConfigPath = ProviderConfigDisplayPath(a.Backend, a.ID)
+	a.RuntimeSystemPrompt = ComposeSystemPrompt(a.CustomSystemPrompt, a.BuiltinBackend)
 }
 
 // ComposeSystemPrompt builds the runtime prompt from the built-in agent base,
