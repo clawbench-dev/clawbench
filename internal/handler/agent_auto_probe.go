@@ -90,6 +90,29 @@ func autoProbeAttemptNo(agentID string) int {
 	return autoProbeAttempt[agentID]
 }
 
+// resetAutoProbeBookkeeping forgets everything remembered about this agent's probes.
+//
+// Called when the agent's identity changes under us — its backend was switched,
+// its ACP command was edited, or it was deleted. What is remembered describes
+// the agent that WAS: a failure message naming the previous backend's login
+// command would otherwise stay on the new one until a probe succeeds, and a
+// leftover "in flight" slot would keep the waiting mask up for an agent that
+// will never report again.
+//
+// The in-flight slot is cleared too: a probe still running belongs to the old
+// backend and its result is dropped by the capability registry (see
+// AgentCapabilityRegistry.attributeWrite), so nothing would ever clear the slot.
+func resetAutoProbeBookkeeping(agentID string) {
+	if agentID == "" {
+		return
+	}
+	autoProbeMu.Lock()
+	delete(autoProbeLastError, agentID)
+	delete(autoProbeInFlight, agentID)
+	delete(autoProbeAttempt, agentID)
+	autoProbeMu.Unlock()
+}
+
 // maybeAutoProbeAgentState starts a background capability probe when the agent
 // has never reported anything, and returns immediately.
 //
@@ -214,6 +237,44 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 		autoProbeMu.Unlock()
 		broadcastAgentsUpdated()
 	}()
+}
+
+// clearACPInitialized forgets that the runtime was ever asked, in both the
+// persistent row and the in-memory record — the mirror image of
+// markACPInitialized, for when the agent's ACP surface changes (a different
+// command, a different backend).
+//
+// Without it the automatic probe skips the new runtime as "already asked", and
+// the pickers stay empty until a real turn happens.
+func clearACPInitialized(agentID string) {
+	if agentID == "" {
+		return
+	}
+	if err := service.ClearAgentACPInitialized(agentID); err != nil {
+		slog.Warn("failed to clear acp_initialized", "agent", agentID, "error", err)
+	}
+	model.UpdateAgent(agentID, func(a *model.Agent) {
+		a.ACPInitialized = false
+	})
+}
+
+// resetAgentRuntimeState drops everything the OLD runtime of this agent left
+// behind: its reported capability (models, modes, thinking levels, commands),
+// the probe bookkeeping (failure message, in-flight slot, attempt counter) and
+// the "already asked" flag.
+//
+// One helper because the three belong together: every path that changes which
+// AI the agent runs on needs all of them, and a caller that remembers two out of
+// three leaves a different stale answer behind. `switch-backend` does its own
+// version of this (its row update clears the columns in the same transaction),
+// so this covers the paths that swap the agent program in place.
+func resetAgentRuntimeState(agentID string) {
+	if agentID == "" {
+		return
+	}
+	ai.GetAgentCapabilityRegistry().Forget(agentID)
+	resetAutoProbeBookkeeping(agentID)
+	clearACPInitialized(agentID)
 }
 
 // markACPInitialized records that the runtime ANSWERED a capability probe —

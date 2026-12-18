@@ -1458,10 +1458,10 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 		// we send — see its doc comment for why.
 		mcpHTTP := initResp.AgentCapabilities.McpCapabilities.Http
 		mcpSSE := initResp.AgentCapabilities.McpCapabilities.Sse
-		reg.UpdateListSessions(c.agent.ID, listSessions)
-		reg.UpdateDeleteSession(c.agent.ID, deleteSession)
-		reg.UpdateForkSession(c.agent.ID, forkSession)
-		reg.UpdateMCPCapabilities(c.agent.ID, mcpHTTP, mcpSSE)
+		reg.UpdateListSessions(c.agent.ID, listSessions, c.CapabilityOrigin())
+		reg.UpdateDeleteSession(c.agent.ID, deleteSession, c.CapabilityOrigin())
+		reg.UpdateForkSession(c.agent.ID, forkSession, c.CapabilityOrigin())
+		reg.UpdateMCPCapabilities(c.agent.ID, mcpHTTP, mcpSSE, c.CapabilityOrigin())
 		slog.Info("acp conn: extracted capabilities from Initialize",
 			"agent_id", c.agent.ID,
 			"loadSession", "skipped (use BackendSpec)",
@@ -1483,7 +1483,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 			agentID := c.agent.ID
 			existing := GetAgentCapabilityRegistry().GetCommands(agentID)
 			merged := MergeCommands(existing, pluginCmds)
-			GetAgentCapabilityRegistry().UpdateCommands(agentID, merged)
+			GetAgentCapabilityRegistry().UpdateCommands(agentID, merged, c.CapabilityOrigin())
 			client.MergeCommandsFromScan(pluginCmds)
 			slog.Info("acp: pre-scanned CodeBuddy plugin commands",
 				"agent", agentID, "plugin_count", len(pluginCmds), "merged_count", len(merged))
@@ -1504,7 +1504,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 			skillCmds := skillCommands(own)
 			existing := GetAgentCapabilityRegistry().GetCommands(agentID)
 			merged := MergeCommands(existing, skillCmds)
-			GetAgentCapabilityRegistry().UpdateCommands(agentID, merged)
+			GetAgentCapabilityRegistry().UpdateCommands(agentID, merged, c.CapabilityOrigin())
 			client.MergeCommandsFromScan(skillCmds)
 			slog.Info("acp: registered native skills as commands",
 				"agent", agentID, "skill_count", len(own), "command_count", len(skillCmds))
@@ -1919,13 +1919,13 @@ func (c *ACPConn) applyConfigOptionsFromSetResponse(opts []acp.SessionConfigOpti
 			// Record it against the model it belongs to (issue #637): this is
 			// the authoritative list for the model this session just switched
 			// to, and every other session on that model should see it too.
-			reg.UpdateThinkingEffortsForModel(agentID, modelID, levelsFromSelect(sel))
+			reg.UpdateThinkingEffortsForModel(agentID, modelID, levelsFromSelect(sel), c.CapabilityOrigin())
 		case string(acp.SessionConfigOptionCategoryMode):
 			category = "mode"
 		case string(acp.SessionConfigOptionCategoryModel):
 			category = "model"
 		}
-		reg.UpdateAvailableOptions(agentID, category, sel.Available)
+		reg.UpdateAvailableOptions(agentID, category, sel.Available, c.CapabilityOrigin())
 	}
 }
 
@@ -1958,7 +1958,7 @@ func (c *ACPConn) cacheExtrasForModel(agentID, modelID string, extras []ExtraCon
 	if agentID == "" || len(extras) == 0 {
 		return
 	}
-	GetAgentCapabilityRegistry().UpdateExtraConfigOptions(agentID, modelID, extras)
+	GetAgentCapabilityRegistry().UpdateExtraConfigOptions(agentID, modelID, extras, c.CapabilityOrigin())
 }
 
 // modelIDFromConfigOptions returns the model named by a config-option set, or

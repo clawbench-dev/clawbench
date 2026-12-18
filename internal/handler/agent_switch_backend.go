@@ -58,5 +58,11 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// The probe bookkeeping lives in this package, not in the service: the
+	// service cleared the persisted capability and the registry record, and this
+	// drops what the handler remembers about the OLD backend's probe (a failure
+	// message naming its login command, a leftover in-flight slot, the attempt
+	// counter the client keys its dismissal on).
+	resetAutoProbeBookkeeping(agentID)
 	writeJSON(w, http.StatusOK, updated)
 }

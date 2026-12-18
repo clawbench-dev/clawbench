@@ -910,7 +910,7 @@ func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 	// with the agent, so keeping the cached record would serve the deleted
 	// backend's model list as the re-created agent's own.
 	model.DeleteAgent(req.ID)
-	ai.GetAgentCapabilityRegistry().Forget(req.ID)
+	resetAgentRuntimeState(req.ID)
 
 	slog.Info("agent deleted with takeover",
 		"agent", req.ID,
@@ -1744,6 +1744,11 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// cannot race a turn into spawning a replacement.
 	if closeACPConns {
 		ai.GetACPConnManager().CloseConnsByAgentID(agentID)
+		// A different command means a different agent program: what the old one
+		// reported (models, modes, commands) describes something that is no
+		// longer installed here, and "already asked" must not stop the new one
+		// from being asked. Same treatment as a backend switch.
+		resetAgentRuntimeState(agentID)
 		slog.Info("closed ACP connections", "agent", agentID, "reason", "acp command changed")
 	}
 

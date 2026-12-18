@@ -154,12 +154,20 @@ func TestRegistry_Forget_DropsTheRecordSoARecreatedAgentStartsClean(t *testing.T
 	reg.UpdateModels("deleted", []model.AgentModel{{ID: "stale-model"}})
 	require.NotNil(t, reg.GetModelListState("deleted", ""))
 
+	// A first write from this backend is already "refreshed in this process".
+	require.True(t, reg.ForceUpdate("deleted", &AgentCapability{
+		AvailableModels: []model.AgentModel{{ID: "fresh"}},
+	}))
+	require.False(t, reg.ForceUpdate("deleted", &AgentCapability{}),
+		"precondition: the guard is set")
+
 	reg.Forget("deleted")
 
 	assert.Nil(t, reg.GetModelListState("deleted", ""))
 	assert.Nil(t, reg.Get("deleted"))
-	assert.False(t, reg.ForceUpdate("deleted", &AgentCapability{}) == false,
-		"the refreshed-in-this-process guard goes with the record")
+	assert.True(t, reg.ForceUpdate("deleted", &AgentCapability{
+		AvailableModels: []model.AgentModel{{ID: "fresh-again"}},
+	}), "the refreshed-in-this-process guard goes with the record")
 }
 
 // A row restored from the database is only trusted for the backend it was
@@ -196,4 +204,63 @@ func TestRegistry_LoadFromDB_KeepsARowFromTheCurrentBackend(t *testing.T) {
 	require.NotNil(t, state)
 	require.Len(t, state.Models, 1)
 	assert.Equal(t, "kept-model", state.Models[0].ID)
+}
+
+// An in-flight answer from the backend the agent just LEFT must not be stored:
+// stamping it with the new backend would resurrect the very lists the switch
+// cleared. The caller says which backend it reported from; a mismatch drops it.
+func TestRegistry_ReportFromABackendTheAgentLeftIsDropped(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+	agent := &model.Agent{ID: "in-flight", Backend: "new-backend", AcpCommand: "new acp"}
+	installAgent(t, agent)
+
+	// A probe/connection that started before the switch reports its old list.
+	reg.UpdateModels("in-flight", []model.AgentModel{{ID: "old-model"}},
+		CapabilityOrigin{Backend: "old-backend"})
+
+	assert.Nil(t, reg.GetModelListState("in-flight", ""),
+		"the late report must not be served as the new backend's list")
+	assert.Nil(t, reg.Get("in-flight"), "nothing may have been recorded")
+
+	// The same report from the backend the agent runs on now is stored.
+	reg.UpdateModels("in-flight", []model.AgentModel{{ID: "new-model"}},
+		CapabilityOrigin{Backend: "new-backend"})
+	state := reg.GetModelListState("in-flight", "")
+	require.NotNil(t, state)
+	require.Len(t, state.Models, 1)
+	assert.Equal(t, "new-model", state.Models[0].ID)
+}
+
+// The second half of the same hole: a report that was already in flight when
+// the agent was deleted must not resurrect the record. The writer reads the
+// forget generation before it starts; a mismatch discards its answer.
+func TestRegistry_ReportThatOutlivedAForgetIsDropped(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+	agent := &model.Agent{ID: "forgotten", Backend: "same-backend", AcpCommand: "same acp"}
+	installAgent(t, agent)
+
+	origin := CapabilityOrigin{Backend: "same-backend", Generation: reg.Generation("forgotten")}
+
+	// The agent is deleted (and its record forgotten) while the report is on its
+	// way back.
+	reg.Forget("forgotten")
+
+	reg.UpdateModels("forgotten", []model.AgentModel{{ID: "stale-model"}}, origin)
+
+	assert.Nil(t, reg.GetModelListState("forgotten", ""),
+		"an answer that outlived a delete must not come back with the agent")
+	assert.Nil(t, reg.Get("forgotten"))
+}
+
+// The generation is read per agent and only moves on Forget.
+func TestRegistry_GenerationTracksForget(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+	installAgent(t, &model.Agent{ID: "gen", Backend: "b", AcpCommand: "cmd"})
+
+	first := reg.Generation("gen")
+	assert.Equal(t, first, reg.Generation("gen"), "a generation only moves on Forget")
+	assert.Equal(t, first, reg.Generation("nobody"), "an unknown agent reads the zero generation")
+
+	reg.Forget("gen")
+	assert.NotEqual(t, first, reg.Generation("gen"), "Forget must move the generation")
 }

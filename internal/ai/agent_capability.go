@@ -218,6 +218,17 @@ type AgentCapabilityRegistry struct {
 	mu   sync.RWMutex
 	caps map[string]*AgentCapability // agentID -> capability
 
+	// forgotten counts how many times each agent was forgotten in this process.
+	//
+	// It exists so an in-flight write cannot resurrect a deleted record: a probe
+	// or a connection that was running when the agent was deleted (or switched)
+	// still holds the entry it read before writing, and storing that answer would
+	// hand the deleted backend's lists to whatever re-creates the same id next —
+	// a re-scan restores the agent under the SAME id and backend, so nothing else
+	// would notice. Writers read the generation before they start and pass it
+	// back; a mismatch means "the record was dropped while you were away".
+	forgotten map[string]uint64
+
 	// persistMu serializes the background DB writes. Each update spawns a
 	// goroutine, and without this an older snapshot could land last and drop a
 	// newer entry — the per-model level map accumulates knowledge, so a lost
@@ -338,7 +349,24 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 	}
 	r.mu.Lock()
 	delete(r.caps, agentID)
+	if r.forgotten == nil {
+		r.forgotten = make(map[string]uint64)
+	}
+	r.forgotten[agentID]++
 	r.mu.Unlock()
+}
+
+// Generation returns the forget counter for an agent.
+//
+// A writer that reads this BEFORE it starts and passes it back to Update /
+// ForceUpdate is discarded if the agent was forgotten in between: that is the
+// in-flight answer from a runtime the user has already moved away from.
+func (r *AgentCapabilityRegistry) Generation(agentID string) uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// 1-based so a reader can never get the zero value that means "not checked"
+	// — an agent that was never forgotten still has a generation to compare.
+	return r.forgotten[agentID] + 1
 }
 
 // capForRead returns the recorded capability for agentID, but only when it was
@@ -361,49 +389,142 @@ func (r *AgentCapabilityRegistry) capForRead(agentID string) *AgentCapability {
 	if !ok || agentCap == nil {
 		return nil
 	}
-	// An empty stamp means "written before the agent was in memory" (a probe
-	// that ran while the row was being set up, or a fixture). It carries no
-	// claim about WHICH backend reported it, so it is accepted as-is; a
-	// non-empty stamp must match the backend the agent runs on now.
-	if reported != "" && reported != backendIDOfAgent(agentID) {
-		return nil
+	current := backendIDOfAgent(agentID)
+	// The agent is not in memory (deleted, or a fixture): there is nothing to
+	// compare against, so the entry stands as recorded.
+	if current == "" || stampMatches(reported, current) {
+		return agentCap
 	}
-	return agentCap
+	return nil
+}
+
+// stampMatches reports whether a recorded stamp describes the backend an agent
+// runs on now.
+//
+// An EMPTY stamp is "unknown": a row written before the agent was in memory, or
+// a fixture. It is accepted, because nothing recorded claims otherwise — but it
+// is never PRODUCED any more (every write stamps), so it cannot let a stale
+// record through in production.
+//
+// The same predicate is used on the write side (see attributeWrite): an entry
+// left behind by another backend is replaced rather than merged into.
+func stampMatches(stamped, current string) bool {
+	if stamped == "" {
+		return true
+	}
+	return stamped == current
+}
+
+// CapabilityOrigin says where a report came from: the backend it describes, and
+// the forget generation the writer saw when it started.
+//
+// Both close the same hole from different sides. A report that arrives AFTER
+// the agent was switched to another AI (or deleted) is an in-flight answer from
+// a runtime the user has already moved away from; storing it would resurrect
+// the very lists the switch cleared, because the agent id is unchanged.
+type CapabilityOrigin struct {
+	// Backend is the AI that produced this report. Empty means "not stated" —
+	// the agent's current backend is used, which is what every caller that has
+	// no snapshot at hand means.
+	Backend string
+	// Generation is AgentCapabilityRegistry.Generation read BEFORE the report
+	// was produced. Zero means "not checked" (no in-flight window to close).
+	Generation uint64
 }
 
 // Update updates the capability for an agent and persists to DB.
 // Only non-nil/non-empty fields are overwritten; others are preserved.
-func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapability) {
+func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapability, from ...CapabilityOrigin) {
 	if agentID == "" || agentCap == nil {
 		return
 	}
-	// A write is always the CURRENT backend answering, so stamp it. An entry
-	// left behind by a previous AI is REPLACED rather than merged into: its
-	// modes and model list describe an agent that no longer exists.
-	current := backendIDOfAgent(agentID)
-	agentCap.Backend = current
+	origin := firstOrigin(from)
+	reported, ok := r.attributeWrite(agentID, origin)
+	if !ok {
+		return
+	}
+	agentCap.Backend = reported
 	r.mu.Lock()
+	if r.forgottenSince(agentID, origin.Generation) {
+		r.mu.Unlock()
+		slog.Debug("acp capability: dropping a report that outlived a forget",
+			"agent", agentID, "reported", reported)
+		return
+	}
 	existing, ok := r.caps[agentID]
-	if !ok || existing == nil || existing.Backend != current {
+	if !ok || existing == nil || !stampMatches(existing.Backend, reported) {
 		r.caps[agentID] = agentCap
 		r.mu.Unlock()
 	} else {
+		// Merged under the same lock the comparison was made in: releasing it
+		// in between let another goroutine replace the entry with a different
+		// backend's, and the merge would then write the old backend's fields
+		// into it.
+		r.mergeLocked(existing, agentCap)
 		r.mu.Unlock()
-		r.merge(agentID, agentCap)
 	}
 	r.persistAsync(agentID)
 }
 
-// merge overlays non-empty fields from src onto the existing capability.
-func (r *AgentCapabilityRegistry) merge(agentID string, src *AgentCapability) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	existing, ok := r.caps[agentID]
-	if !ok || existing == nil {
-		r.caps[agentID] = src
-		return
+// attributeWrite decides which backend a write belongs to and whether it may be
+// stored at all.
+//
+// Two things are compared: the backend the caller says it reported FROM, and the
+// one the agent runs on now.
+//
+//   - Neither is known (the agent is not in memory — a fixture, or a unit test
+//     with a bare connection): the write is stored with an empty stamp, which
+//     reads accept as "unknown".
+//   - Both are known and differ: this is an in-flight answer from a backend the
+//     agent has LEFT. Storing it under the new backend's name would resurrect
+//     the very lists the switch cleared, so it is dropped.
+//   - Only the caller knows: that is the truth about who reported it, so it is
+//     stamped as given. (The agent may be missing from memory right now — a
+//     probe that ran while the roster was being rebuilt.)
+//   - Only the agent knows: the caller had no snapshot at hand; attribute to the
+//     agent's current backend, which is what every pre-existing call site means.
+func (r *AgentCapabilityRegistry) attributeWrite(agentID string, origin CapabilityOrigin) (string, bool) {
+	reported := origin.Backend
+	current := backendIDOfAgent(agentID)
+	switch {
+	case reported == "" && current == "":
+		return "", true
+	case reported == "":
+		return current, true
+	case current == "":
+		return reported, true
+	case reported != current:
+		slog.Debug("acp capability: dropping a report from a backend the agent no longer runs on",
+			"agent", agentID, "reported", reported, "current", current)
+		return "", false
 	}
+	return reported, true
+}
+
+// forgottenSince reports whether the agent was forgotten after the writer read
+// its generation (0 means the writer did not read one — every pre-existing call
+// site, which has no in-flight window to close).
+func (r *AgentCapabilityRegistry) forgottenSince(agentID string, generation uint64) bool {
+	if generation == 0 {
+		return false
+	}
+	// Compared against the same 1-based value Generation() hands out (the caller
+	// holds r.mu, so it cannot go through Generation()).
+	return r.forgotten[agentID]+1 != generation
+}
+
+// firstOrigin returns the origin a caller passed, or the zero one when it
+// omitted it (which means "the agent's current backend, no generation check").
+func firstOrigin(from []CapabilityOrigin) CapabilityOrigin {
+	if len(from) > 0 {
+		return from[0]
+	}
+	return CapabilityOrigin{}
+}
+
+// mergeLocked overlays non-empty fields from src onto an existing capability.
+// The caller must hold r.mu.
+func (r *AgentCapabilityRegistry) mergeLocked(existing, src *AgentCapability) {
 	if existing.Backend == "" {
 		existing.Backend = src.Backend
 	}
@@ -479,13 +600,13 @@ func overlayBool(dst **bool, src *bool) {
 }
 
 // UpdateModes updates only the available modes for an agent.
-func (r *AgentCapabilityRegistry) UpdateModes(agentID string, modes []ModeDef) {
-	r.Update(agentID, &AgentCapability{AvailableModes: modes})
+func (r *AgentCapabilityRegistry) UpdateModes(agentID string, modes []ModeDef, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{AvailableModes: modes}, from...)
 }
 
 // UpdateThinkingEfforts updates only the available thinking effort levels.
-func (r *AgentCapabilityRegistry) UpdateThinkingEfforts(agentID string, levels []ThinkingEffortDef) {
-	r.Update(agentID, &AgentCapability{AvailableThinkingEfforts: levels})
+func (r *AgentCapabilityRegistry) UpdateThinkingEfforts(agentID string, levels []ThinkingEffortDef, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{AvailableThinkingEfforts: levels}, from...)
 }
 
 // UpdateThinkingEffortsForModel records the level list ONE model advertised
@@ -495,13 +616,13 @@ func (r *AgentCapabilityRegistry) UpdateThinkingEfforts(agentID string, levels [
 // `thought_level` but no model option at all (OpenClaw), so their levels are
 // agent-wide and are stored under "". Readers that have no model for the
 // session use the same empty key.
-func (r *AgentCapabilityRegistry) UpdateThinkingEffortsForModel(agentID, modelID string, levels []ThinkingEffortDef) {
+func (r *AgentCapabilityRegistry) UpdateThinkingEffortsForModel(agentID, modelID string, levels []ThinkingEffortDef, from ...CapabilityOrigin) {
 	if len(levels) == 0 {
 		return
 	}
 	copied := make([]ThinkingEffortDef, len(levels))
 	copy(copied, levels)
-	r.Update(agentID, &AgentCapability{ThinkingEffortsByModel: map[string][]ThinkingEffortDef{modelID: copied}})
+	r.Update(agentID, &AgentCapability{ThinkingEffortsByModel: map[string][]ThinkingEffortDef{modelID: copied}}, from...)
 }
 
 // ThinkingEffortsForModel returns the level list recorded for this model, if
@@ -552,33 +673,33 @@ func (r *AgentCapabilityRegistry) GetThinkingEffortStateForModel(agentID, modelI
 }
 
 // UpdateModels updates only the available models.
-func (r *AgentCapabilityRegistry) UpdateModels(agentID string, models []model.AgentModel) {
-	r.Update(agentID, &AgentCapability{AvailableModels: models})
+func (r *AgentCapabilityRegistry) UpdateModels(agentID string, models []model.AgentModel, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{AvailableModels: models}, from...)
 }
 
 // UpdateCommands updates only the available commands.
-func (r *AgentCapabilityRegistry) UpdateCommands(agentID string, cmds []AvailableCommandInfo) {
-	r.Update(agentID, &AgentCapability{AvailableCommands: cmds})
+func (r *AgentCapabilityRegistry) UpdateCommands(agentID string, cmds []AvailableCommandInfo, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{AvailableCommands: cmds}, from...)
 }
 
 // UpdateConfigState updates only the config option state.
-func (r *AgentCapabilityRegistry) UpdateConfigState(agentID string, state *ConfigOptionState) {
-	r.Update(agentID, &AgentCapability{ConfigOptionState: state})
+func (r *AgentCapabilityRegistry) UpdateConfigState(agentID string, state *ConfigOptionState, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{ConfigOptionState: state}, from...)
 }
 
 // UpdateLoadSession updates only the LoadSession capability flag.
-func (r *AgentCapabilityRegistry) UpdateLoadSession(agentID string, val bool) {
-	r.Update(agentID, &AgentCapability{LoadSession: &val})
+func (r *AgentCapabilityRegistry) UpdateLoadSession(agentID string, val bool, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{LoadSession: &val}, from...)
 }
 
 // UpdateListSessions updates only the ListSessions capability flag.
-func (r *AgentCapabilityRegistry) UpdateListSessions(agentID string, val bool) {
-	r.Update(agentID, &AgentCapability{ListSessions: &val})
+func (r *AgentCapabilityRegistry) UpdateListSessions(agentID string, val bool, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{ListSessions: &val}, from...)
 }
 
 // UpdateDeleteSession updates the ADVERTISED DeleteSession capability flag.
-func (r *AgentCapabilityRegistry) UpdateDeleteSession(agentID string, val bool) {
-	r.Update(agentID, &AgentCapability{DeleteSession: &val})
+func (r *AgentCapabilityRegistry) UpdateDeleteSession(agentID string, val bool, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{DeleteSession: &val}, from...)
 }
 
 // RecordDeleteSessionProbe stores the outcome of the session/delete probe
@@ -589,11 +710,11 @@ func (r *AgentCapabilityRegistry) UpdateDeleteSession(agentID string, val bool) 
 //
 // The CONFIRMED value, not the advertised one, is what GetDeleteSession gates
 // on: CodeBuddy implements session/delete without advertising it.
-func (r *AgentCapabilityRegistry) RecordDeleteSessionProbe(agentID string, confirmed, answered bool) {
+func (r *AgentCapabilityRegistry) RecordDeleteSessionProbe(agentID string, confirmed, answered bool, from ...CapabilityOrigin) {
 	if !answered {
 		return
 	}
-	r.Update(agentID, &AgentCapability{DeleteSessionConfirmed: &confirmed, DeleteSessionProbed: &answered})
+	r.Update(agentID, &AgentCapability{DeleteSessionConfirmed: &confirmed, DeleteSessionProbed: &answered}, from...)
 }
 
 // UpdateMCPCapabilities updates only the advertised MCP transports.
@@ -602,8 +723,8 @@ func (r *AgentCapabilityRegistry) RecordDeleteSessionProbe(agentID string, confi
 // ForceUpdateIfNeeded from the registry on every first-session — the Initialize
 // response is the authoritative source and it runs before that path, so the
 // merge (not full replace) is what preserves it.
-func (r *AgentCapabilityRegistry) UpdateMCPCapabilities(agentID string, http, sse bool) {
-	r.Update(agentID, &AgentCapability{McpHTTP: &http, McpSSE: &sse})
+func (r *AgentCapabilityRegistry) UpdateMCPCapabilities(agentID string, http, sse bool, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{McpHTTP: &http, McpSSE: &sse}, from...)
 }
 
 // carryAccumulatedCapabilities copies knowledge that accumulates across
@@ -654,16 +775,29 @@ func carryAccumulatedCapabilities(existing, next *AgentCapability) {
 // first session — the ACP response is the authoritative source of truth.
 // Returns true if the update was applied, false if skipped because the current
 // process instance already refreshed this agent.
-func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCapability) bool {
-	current := backendIDOfAgent(agentID)
-	agentCap.Backend = current
+func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCapability, from ...CapabilityOrigin) bool {
+	if agentID == "" || agentCap == nil {
+		return false
+	}
+	origin := firstOrigin(from)
+	reported, ok := r.attributeWrite(agentID, origin)
+	if !ok {
+		return false
+	}
+	agentCap.Backend = reported
 	r.mu.Lock()
-	existing, ok := r.caps[agentID]
+	if r.forgottenSince(agentID, origin.Generation) {
+		r.mu.Unlock()
+		slog.Debug("acp capability: dropping a report that outlived a forget",
+			"agent", agentID, "reported", reported)
+		return false
+	}
+	existing, exists := r.caps[agentID]
 	// An entry reported by a DIFFERENT backend is not "already refreshed" for
 	// this one: the new backend has said nothing yet, so it must be allowed to
 	// write — and it must not inherit the old backend's accumulated knowledge
 	// (per-model level lists, probe results) either.
-	if ok && existing != nil && existing.Backend != current {
+	if exists && existing != nil && !stampMatches(existing.Backend, reported) {
 		existing = nil
 	}
 	if existing != nil && existing.refreshedInProcess {
@@ -703,7 +837,7 @@ func (r *AgentCapabilityRegistry) MarkStale(agentID string) {
 // response and calls ForceUpdate. This is the single entry point for full capability
 // refresh — called once when an ACP connection first establishes a session.
 // The update is synchronous on the registry but DB persistence is async.
-func (r *AgentCapabilityRegistry) ForceUpdateIfNeeded(agentID string, modes []ModeDef, efforts []ThinkingEffortDef, models []model.AgentModel, cmds []AvailableCommandInfo, configState *ConfigOptionState, loadSession, listSessions, mcpHTTP, mcpSSE bool) bool {
+func (r *AgentCapabilityRegistry) ForceUpdateIfNeeded(agentID string, modes []ModeDef, efforts []ThinkingEffortDef, models []model.AgentModel, cmds []AvailableCommandInfo, configState *ConfigOptionState, loadSession, listSessions, mcpHTTP, mcpSSE bool, from ...CapabilityOrigin) bool {
 	return r.ForceUpdate(agentID, &AgentCapability{
 		AvailableModes:           modes,
 		AvailableThinkingEfforts: efforts,
@@ -714,7 +848,7 @@ func (r *AgentCapabilityRegistry) ForceUpdateIfNeeded(agentID string, modes []Mo
 		ListSessions:             &listSessions,
 		McpHTTP:                  &mcpHTTP,
 		McpSSE:                   &mcpSSE,
-	})
+	}, from...)
 }
 
 // GetModeState returns a ModeState combining agent-level available modes
@@ -856,7 +990,7 @@ func (r *AgentCapabilityRegistry) GetCommands(agentID string) []AvailableCommand
 // offers none, so the model's entry is replaced by an empty slice and readers
 // stop offering the tab for it (switching back to a model that has the option
 // repopulates the entry).
-func (r *AgentCapabilityRegistry) UpdateExtraConfigOptions(agentID, modelID string, extras []ExtraConfigOption) {
+func (r *AgentCapabilityRegistry) UpdateExtraConfigOptions(agentID, modelID string, extras []ExtraConfigOption, from ...CapabilityOrigin) {
 	if agentID == "" {
 		return
 	}
@@ -872,7 +1006,7 @@ func (r *AgentCapabilityRegistry) UpdateExtraConfigOptions(agentID, modelID stri
 	}
 	r.Update(agentID, &AgentCapability{
 		ExtraConfigOptionsByModel: map[string][]ExtraConfigOption{modelID: copied},
-	})
+	}, from...)
 }
 
 // GetExtraConfigOptions returns the generic config options recorded for this
@@ -992,8 +1126,8 @@ func (r *AgentCapabilityRegistry) GetDeleteSessionProbed(agentID string) bool {
 }
 
 // UpdateForkSession updates the ADVERTISED SessionCapabilities.Fork flag.
-func (r *AgentCapabilityRegistry) UpdateForkSession(agentID string, val bool) {
-	r.Update(agentID, &AgentCapability{ForkSession: &val})
+func (r *AgentCapabilityRegistry) UpdateForkSession(agentID string, val bool, from ...CapabilityOrigin) {
+	r.Update(agentID, &AgentCapability{ForkSession: &val}, from...)
 }
 
 // RecordForkSessionProbe stores the outcome of the session/fork probe.
@@ -1005,11 +1139,11 @@ func (r *AgentCapabilityRegistry) UpdateForkSession(agentID string, val bool) {
 // GetForkSession gates on the CONFIRMED value, not the advertisement: several
 // agents implement session/fork without advertising the unstable
 // sessionCapabilities.fork field.
-func (r *AgentCapabilityRegistry) RecordForkSessionProbe(agentID string, confirmed, answered bool) {
+func (r *AgentCapabilityRegistry) RecordForkSessionProbe(agentID string, confirmed, answered bool, from ...CapabilityOrigin) {
 	if !answered {
 		return
 	}
-	r.Update(agentID, &AgentCapability{ForkSessionConfirmed: &confirmed, ForkSessionProbed: &answered})
+	r.Update(agentID, &AgentCapability{ForkSessionConfirmed: &confirmed, ForkSessionProbed: &answered}, from...)
 }
 
 // GetForkSession returns whether the agent supports session/fork.
@@ -1277,30 +1411,30 @@ func (r *AgentCapabilityRegistry) GetAvailableOptions(agentID, category string) 
 // UpdateAvailableOptions updates the available options for the given category.
 // For well-known categories, this delegates to the existing legacy methods.
 // For other categories, it uses the AvailableOptions map.
-func (r *AgentCapabilityRegistry) UpdateAvailableOptions(agentID, category string, opts []SelectOptionDef) {
+func (r *AgentCapabilityRegistry) UpdateAvailableOptions(agentID, category string, opts []SelectOptionDef, from ...CapabilityOrigin) {
 	switch category {
 	case "mode":
 		modes := make([]ModeDef, len(opts))
 		for i, o := range opts {
 			modes[i] = ModeDef{ID: o.ID, Name: o.Name}
 		}
-		r.UpdateModes(agentID, modes)
+		r.UpdateModes(agentID, modes, from...)
 	case "thought_level":
 		levels := make([]ThinkingEffortDef, len(opts))
 		for i, o := range opts {
 			levels[i] = ThinkingEffortDef{ID: o.ID, Name: o.Name}
 		}
-		r.UpdateThinkingEfforts(agentID, levels)
+		r.UpdateThinkingEfforts(agentID, levels, from...)
 	case "model":
 		models := make([]model.AgentModel, len(opts))
 		for i, o := range opts {
 			models[i] = model.AgentModel{ID: o.ID, Name: o.Name}
 		}
-		r.UpdateModels(agentID, models)
+		r.UpdateModels(agentID, models, from...)
 	default:
 		r.Update(agentID, &AgentCapability{
 			AvailableOptions: map[string][]SelectOptionDef{category: opts},
-		})
+		}, from...)
 	}
 }
 

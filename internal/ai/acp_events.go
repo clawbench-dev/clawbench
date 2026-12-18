@@ -487,7 +487,7 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 					existing := GetAgentCapabilityRegistry().GetCommands(agentID)
 					infos = MergeCommands(infos, existing)
 				}
-				GetAgentCapabilityRegistry().UpdateCommands(agentID, infos)
+				GetAgentCapabilityRegistry().UpdateCommands(agentID, infos, conn.CapabilityOrigin())
 			}
 		}
 		send(StreamEvent{
@@ -561,7 +561,7 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 				// Update agent-level config state in registry (used by REST API / agent list)
 				if conn != nil && configState != nil {
 					configState.CurrentID = ""
-					GetAgentCapabilityRegistry().UpdateConfigState(conn.AgentID(), configState)
+					GetAgentCapabilityRegistry().UpdateConfigState(conn.AgentID(), configState, conn.CapabilityOrigin())
 				}
 
 			case acp.SessionConfigOptionCategoryThoughtLevel:
@@ -578,7 +578,7 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 						// Diff-check: only forward WS if available models actually changed.
 						if reg.HasNewAvailableModels(agentID, modelList.Models) {
 							// Update agent-level models in registry
-							reg.UpdateModels(agentID, modelList.Models)
+							reg.UpdateModels(agentID, modelList.Models, conn.CapabilityOrigin())
 							send(StreamEvent{Type: "model_list_update", ModelList: enrichModelList(conn, modelList)})
 						}
 						conn.SetCachedModelListState(modelList)
@@ -841,7 +841,7 @@ func handleConfigOptionSelect(sel SelectState, conn *ACPConn, ch chan<- StreamEv
 
 	// Update available options in registry only when options actually changed.
 	if newOpts {
-		reg.UpdateAvailableOptions(agentID, sel.Category, sel.Available)
+		reg.UpdateAvailableOptions(agentID, sel.Category, sel.Available, conn.CapabilityOrigin())
 	}
 
 	// Forward WS event and mirror the value into the session cache — except
@@ -909,7 +909,7 @@ func applyConfigSelectToSessionCache(sel SelectState, conn *ACPConn, reg *AgentC
 		// through this notification (rather than inside the set_config_option
 		// response) must be recorded against the model it belongs to.
 		if newOpts {
-			reg.UpdateThinkingEffortsForModel(conn.AgentID(), conn.GetCurrentModelID(), levelsFromSelect(sel))
+			reg.UpdateThinkingEffortsForModel(conn.AgentID(), conn.GetCurrentModelID(), levelsFromSelect(sel), conn.CapabilityOrigin())
 		}
 		// Only update session cache when the value actually changed,
 		// to avoid overwriting the user's selection with the agent's default

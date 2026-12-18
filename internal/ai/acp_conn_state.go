@@ -358,7 +358,7 @@ func (c *ACPConn) applyExtractedState(ext sessionStateExtracted) {
 	// The level LIST is per MODEL (OpenCode reports a different set for each
 	// model), so record it under the model it belongs to. The agent-level list
 	// stays as the fallback for agents whose levels are model-independent.
-	GetAgentCapabilityRegistry().UpdateThinkingEffortsForModel(c.AgentID(), reportedModelID, ext.efforts)
+	GetAgentCapabilityRegistry().UpdateThinkingEffortsForModel(c.AgentID(), reportedModelID, ext.efforts, c.CapabilityOrigin())
 
 	// Force-update agent-level registry (full overwrite, once per process instance)
 	// LoadSession comes from BackendSpec (authoritative), ListSessions from the
@@ -376,7 +376,7 @@ func (c *ACPConn) applyExtractedState(ext sessionStateExtracted) {
 	// agent advertised them (observed pattern for listSessions before it was
 	// carried through).
 	mcpCaps := reg.GetMCPCapabilities(agentID)
-	reg.ForceUpdateIfNeeded(agentID, ext.modes, ext.efforts, ext.models, nil, ext.configState, loadSession, listSessions, mcpCaps.HTTP, mcpCaps.SSE)
+	reg.ForceUpdateIfNeeded(agentID, ext.modes, ext.efforts, ext.models, nil, ext.configState, loadSession, listSessions, mcpCaps.HTTP, mcpCaps.SSE, c.CapabilityOrigin())
 
 	// Generic agent options (codex-acp's Fast mode) are SESSION-scoped: the
 	// agent only advertises them for models that support them, so they must not
@@ -401,7 +401,7 @@ func (c *ACPConn) applyExtractedState(ext sessionStateExtracted) {
 	// empty list when the option is gone).
 	if ext.extrasKnown && agentID != "" &&
 		(len(ext.extras) > 0 || len(reg.GetExtraConfigOptions(agentID, reportedModelID)) > 0) {
-		reg.UpdateExtraConfigOptions(agentID, reportedModelID, ext.extras)
+		reg.UpdateExtraConfigOptions(agentID, reportedModelID, ext.extras, c.CapabilityOrigin())
 	}
 }
 
@@ -541,7 +541,7 @@ func (c *ACPConn) EmitCommandsUpdate(ch chan<- StreamEvent) {
 			clientCmds := client.GetCommandsAsInfo()
 			if len(clientCmds) > 0 {
 				cmds = clientCmds
-				GetAgentCapabilityRegistry().UpdateCommands(agentID, cmds)
+				GetAgentCapabilityRegistry().UpdateCommands(agentID, cmds, c.CapabilityOrigin())
 			}
 		}
 	}

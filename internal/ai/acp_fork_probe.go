@@ -177,7 +177,7 @@ func refreshForkSessionCapability(ctx context.Context, conn *ACPConn, agentID, s
 			forkProbeSettled.Delete(agentID)
 			return
 		}
-		GetAgentCapabilityRegistry().RecordForkSessionProbe(agentID, confirmed, true)
+		GetAgentCapabilityRegistry().RecordForkSessionProbe(agentID, confirmed, true, conn.CapabilityOrigin())
 		slog.Info("acp: session/fork probe",
 			"agent_id", agentID, "session_id", sessionID, "confirmed", confirmed)
 	}()

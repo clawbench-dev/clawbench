@@ -724,13 +724,25 @@ var (
 func ReplaceAgents(m map[string]*Agent, list []*Agent) {
 	agentsMu.Lock()
 	defer agentsMu.Unlock()
-	for _, a := range list {
-		a.applyBackendDerived()
-	}
+	// The list holds the same pointers as the map, so deriving both would do
+	// each agent twice (and each derive is ~20 locked registry lookups). Walk
+	// the map once and cover any entry that is in the list only.
+	derived := make(map[string]struct{}, len(m))
 	for _, a := range m {
-		if a != nil {
-			a.applyBackendDerived()
+		if a == nil {
+			continue
 		}
+		a.applyBackendDerived()
+		derived[a.ID] = struct{}{}
+	}
+	for _, a := range list {
+		if a == nil {
+			continue
+		}
+		if _, ok := derived[a.ID]; ok {
+			continue
+		}
+		a.applyBackendDerived()
 	}
 	Agents = m
 	AgentList = list

@@ -669,6 +669,20 @@ func safeProjectPath(projectPath, rel string) (string, bool) {
 	return abs, true
 }
 
+// appOwnedAgentIDs lists the agents an app owns right now.
+//
+// Read BEFORE the delete: afterwards there is nothing left to ask, and the
+// probe bookkeeping keyed by those ids has to be dropped too.
+func appOwnedAgentIDs(appID string) []string {
+	var ids []string
+	for _, a := range model.GetAgentList() {
+		if a.SourceApp == appID {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids
+}
+
 // appIDFromPath 从 /api/apps/<id><suffix> 里取出 id。
 func appIDFromPath(r *http.Request, suffix string) string {
 	p := strings.TrimPrefix(r.URL.Path, appPrefixPath)
@@ -810,9 +824,16 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 	// 先收回这个应用的智能体，再删目录。反过来会留下「目录没了、智能体还在、
 	// 技能 / MCP 全失效」的半坏状态；而删智能体失败（有会话在跑、它正好是默认）
 	// 时目录还在，用户可以处理完再删。
+	//
+	// 记下删前的 id：探测状态（失败原因 / 在飞标记 / 已问过标记）按智能体 id
+	// 挂在内存里，重装应用会拿回同一个 id，旧答案会跟着回来。
+	appAgentIDs := appOwnedAgentIDs(id)
 	if err := appagents.DeleteForApp(id); err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{strReqError: err.Error()})
 		return
+	}
+	for _, agentID := range appAgentIDs {
+		resetAutoProbeBookkeeping(agentID)
 	}
 
 	if err := appHost.Registry.Remove(id); err != nil {

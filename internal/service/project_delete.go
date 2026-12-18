@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/dbschema"
 
 	"clawbench/internal/agentstore"
+	"clawbench/internal/ai"
 	"clawbench/internal/kb"
 	"clawbench/internal/rag"
 	"clawbench/internal/skill"
@@ -110,7 +111,8 @@ func DeleteProjectData(id int64) error {
 		return ErrProjectNotFound
 	}
 
-	if err := deleteProjectRows(id); err != nil {
+	deletedAgentIDs, err := deleteProjectRows(id)
+	if err != nil {
 		return err
 	}
 
@@ -119,6 +121,13 @@ func DeleteProjectData(id int64) error {
 	// they would linger until the next rescan and remain selectable in pickers
 	// (the /api/agents list reads the in-memory list, not the DB). Failures are
 	// logged, not returned — the rows are already gone.
+	for _, agentID := range deletedAgentIDs {
+		// A deleted agent's recorded capability outlives its row, and a re-scan
+		// re-creates the agent under the SAME id and backend — nothing else
+		// would notice the leftover record, so the old model list would come
+		// back with it.
+		ai.GetAgentCapabilityRegistry().Forget(agentID)
+	}
 	if err := LoadAgentsIntoMemory(); err != nil {
 		slog.Warn("failed to reload agents after project delete",
 			slog.Int64("project_id", id), slog.String("err", err.Error()))
@@ -166,47 +175,48 @@ func DeleteProjectData(id int64) error {
 // rather than only in the caller: between the caller's check and this lock a run
 // could have started, and deleting the session rows out from under a live
 // runner is exactly the orphan the guard exists to prevent.
-func deleteProjectRows(id int64) error {
+func deleteProjectRows(id int64) ([]string, error) {
 	tx, err := store.WriteBegin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer store.WriteUnlock()
 	defer func() { _ = tx.Rollback() }()
 
 	hasRunning, err := projectHasRunningSession(id)
 	if err != nil {
-		return fmt.Errorf("check running sessions: %w", err)
+		return nil, fmt.Errorf("check running sessions: %w", err)
 	}
 	if hasRunning {
-		return ErrProjectHasRunningSessions
+		return nil, ErrProjectHasRunningSessions
 	}
 
 	ctx := context.Background()
 	if err := deleteSessionOwnedRows(ctx, tx, id); err != nil {
-		return err
+		return nil, err
 	}
 	if err := deleteProjectOwnedRows(ctx, tx, id); err != nil {
-		return err
+		return nil, err
 	}
 
 	// The project's own sessions, then the registry row.
 	if _, err := tx.ExecContext(ctx, "DELETE FROM chat_sessions WHERE project_id = ?", id); err != nil {
-		return fmt.Errorf("delete chat sessions: %w", err)
+		return nil, fmt.Errorf("delete chat sessions: %w", err)
 	}
 
-	if err := deleteScopedAgents(ctx, tx, id); err != nil {
-		return err
+	deletedAgents, err := deleteScopedAgents(ctx, tx, id)
+	if err != nil {
+		return nil, err
 	}
 
 	if _, err := tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id); err != nil {
-		return fmt.Errorf("delete project row: %w", err)
+		return nil, fmt.Errorf("delete project row: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit project delete: %w", err)
+		return nil, fmt.Errorf("commit project delete: %w", err)
 	}
-	return nil
+	return deletedAgents, nil
 }
 
 // historyPredicate matches a chat_history row that belongs to the project.
@@ -304,19 +314,44 @@ func deleteProjectOwnedRows(ctx context.Context, tx *sql.Tx, id int64) error {
 //
 // Called AFTER this project's chat_sessions are deleted, so the references the
 // promote step matches are necessarily from OTHER projects.
-func deleteScopedAgents(ctx context.Context, tx *sql.Tx, id int64) error {
+func deleteScopedAgents(ctx context.Context, tx *sql.Tx, id int64) ([]string, error) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE agents SET project_id = NULL
 		WHERE project_id = ?
 		  AND (id IN (SELECT agent_id FROM chat_sessions WHERE agent_id <> '')
 		       OR id IN (SELECT agent_id FROM scheduled_tasks WHERE agent_id <> ''))
 	`, id); err != nil {
-		return fmt.Errorf("promote still-referenced project-scoped agents: %w", err)
+		return nil, fmt.Errorf("promote still-referenced project-scoped agents: %w", err)
+	}
+	// Collected BEFORE the delete: the ids are what the caller must forget from
+	// the capability registry afterwards.
+	deleted, err := agentIDsScopedTo(ctx, tx, id)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM agents WHERE project_id = ?", id); err != nil {
-		return fmt.Errorf("delete project-scoped agents: %w", err)
+		return nil, fmt.Errorf("delete project-scoped agents: %w", err)
 	}
-	return nil
+	return deleted, nil
+}
+
+// agentIDsScopedTo lists the agents a project owns right now, i.e. the ones the
+// following DELETE is about to remove.
+func agentIDsScopedTo(ctx context.Context, tx *sql.Tx, id int64) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM agents WHERE project_id = ?", id)
+	if err != nil {
+		return nil, fmt.Errorf("list project-scoped agents: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var agentID string
+		if err := rows.Scan(&agentID); err != nil {
+			return nil, fmt.Errorf("scan project-scoped agent: %w", err)
+		}
+		ids = append(ids, agentID)
+	}
+	return ids, rows.Err()
 }
 
 // projectHasRunningSession reports whether any session of the project is

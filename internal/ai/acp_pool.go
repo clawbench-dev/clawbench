@@ -1101,6 +1101,14 @@ type ACPConn struct {
 	agent        *model.Agent
 	clawbenchSID string
 
+	// capabilityOrigin says where this connection's reports come from: the
+	// backend it was spawned for, and the capability-registry generation at that
+	// moment. A connection outlives a backend switch (its process keeps running
+	// until the switch closes it) and an agent delete; without this, a
+	// notification arriving from it would be stored as if the current runtime had
+	// reported it, resurrecting the lists the switch just cleared.
+	capabilityOrigin CapabilityOrigin
+
 	cwd string // project working directory, set on first ensureAliveWithSession
 	mu  sync.Mutex
 
@@ -1850,12 +1858,28 @@ func (c *ACPConn) Cwd() string {
 
 // newACPConn creates a new (uninitialized) ACPConn.
 func newACPConn(agent *model.Agent, clawbenchSID string) *ACPConn {
-	return &ACPConn{
+	c := &ACPConn{
 		agent:        agent,
 		clawbenchSID: clawbenchSID,
 		lastUsed:     time.Now(),
 		alive:        false,
 	}
+	if agent != nil {
+		// Snapshot the backend and the forget generation at spawn time: this
+		// connection's reports describe THIS runtime, and they stop counting the
+		// moment the agent is switched or deleted (see CapabilityOrigin).
+		c.capabilityOrigin = CapabilityOrigin{
+			Backend:    agent.Backend,
+			Generation: GetAgentCapabilityRegistry().Generation(agent.ID),
+		}
+	}
+	return c
+}
+
+// CapabilityOrigin reports where this connection's capability reports come from.
+// Safe to call from any goroutine (the field is immutable after construction).
+func (c *ACPConn) CapabilityOrigin() CapabilityOrigin {
+	return c.capabilityOrigin
 }
 
 // ---------------------------------------------------------------------------
@@ -2994,7 +3018,7 @@ func (c *ACPConn) SetCachedModeState(state *ModeState) {
 	c.currentModeID = state.CurrentModeID
 	c.stateMu.Unlock()
 	if agentID != "" && len(state.AvailableModes) > 0 {
-		GetAgentCapabilityRegistry().UpdateModes(agentID, state.AvailableModes)
+		GetAgentCapabilityRegistry().UpdateModes(agentID, state.AvailableModes, c.CapabilityOrigin())
 	}
 }
 
@@ -3016,7 +3040,7 @@ func (c *ACPConn) SetCachedConfigState(state *ConfigOptionState) {
 	reg := GetAgentCapabilityRegistry()
 	if !reg.HasAvailableModes(agentID) {
 		if derived := modeStateFromConfigState(state); derived != nil && len(derived.AvailableModes) > 0 {
-			reg.UpdateModes(agentID, derived.AvailableModes)
+			reg.UpdateModes(agentID, derived.AvailableModes, c.CapabilityOrigin())
 			c.stateMu.Lock()
 			if c.currentModeID == "" {
 				c.currentModeID = derived.CurrentModeID
@@ -3026,7 +3050,7 @@ func (c *ACPConn) SetCachedConfigState(state *ConfigOptionState) {
 	}
 	stored := *state
 	stored.CurrentID = ""
-	reg.UpdateConfigState(agentID, &stored)
+	reg.UpdateConfigState(agentID, &stored, c.CapabilityOrigin())
 }
 
 // SetCachedThinkingEffortState updates the session's current thinking effort ID
@@ -3040,7 +3064,7 @@ func (c *ACPConn) SetCachedThinkingEffortState(state *ThinkingEffortState) {
 	c.currentThinkingEffortID = state.CurrentID
 	c.stateMu.Unlock()
 	if agentID != "" && len(state.AvailableLevels) > 0 {
-		GetAgentCapabilityRegistry().UpdateThinkingEfforts(agentID, state.AvailableLevels)
+		GetAgentCapabilityRegistry().UpdateThinkingEfforts(agentID, state.AvailableLevels, c.CapabilityOrigin())
 	}
 }
 
@@ -3055,7 +3079,7 @@ func (c *ACPConn) SetCachedModelListState(state *ModelListState) {
 	c.currentModelID = state.CurrentModelID
 	c.stateMu.Unlock()
 	if agentID != "" && len(state.Models) > 0 {
-		GetAgentCapabilityRegistry().UpdateModels(agentID, state.Models)
+		GetAgentCapabilityRegistry().UpdateModels(agentID, state.Models, c.CapabilityOrigin())
 	}
 }
 

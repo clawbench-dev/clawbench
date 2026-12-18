@@ -673,7 +673,7 @@ func (c *ClawBenchACPClient) mergeAndSyncCommands(acpCmds []acp.AvailableCommand
 				}
 				infos = append(infos, info)
 			}
-			GetAgentCapabilityRegistry().UpdateCommands(agentID, infos)
+			GetAgentCapabilityRegistry().UpdateCommands(agentID, infos, c.connRef.CapabilityOrigin())
 		}
 	}
 }

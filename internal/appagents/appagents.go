@@ -205,7 +205,6 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 		SkillUnpicked:           skillsOff,
 		SourceApp:               m.ID,
 		SourceKey:               a.ID,
-		BuiltinBackend:          def.BuiltinBackend,
 	}
 
 	if err := agentstore.SaveAgent(store.WriteDB(), agent); err != nil {

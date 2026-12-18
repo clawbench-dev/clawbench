@@ -111,7 +111,7 @@ func refreshDeleteSessionCapability(ctx context.Context, conn *ACPConn, agentID 
 		if !answered {
 			return
 		}
-		GetAgentCapabilityRegistry().RecordDeleteSessionProbe(agentID, confirmed, true)
+		GetAgentCapabilityRegistry().RecordDeleteSessionProbe(agentID, confirmed, true, conn.CapabilityOrigin())
 		slog.Info("acp: session/delete probe", "agent_id", agentID, "confirmed", confirmed)
 	}()
 }

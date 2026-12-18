@@ -661,6 +661,20 @@ func MarkAgentACPInitialized(id string) error {
 	return nil
 }
 
+// ClearAgentACPInitialized undoes MarkAgentACPInitialized.
+//
+// Needed whenever the agent's ACP surface changes under us (a different
+// command, a different backend): the flag says "we already asked THIS runtime",
+// and the next runtime has not been asked yet. Leaving it set made the
+// automatic probe skip an agent that had nothing to show.
+func ClearAgentACPInitialized(id string) error {
+	_, err := store.WriteExec("UPDATE agents SET acp_initialized = 0 WHERE id = ?", id)
+	if err != nil {
+		return fmt.Errorf("clear agent acp_initialized: %w", err)
+	}
+	return nil
+}
+
 // PatchAgent updates only the original user-editable fields (preferred_model,
 // preferred_thinking_effort). Returns nil even if the agent doesn't exist (no
 // rows affected). Delegates to PatchAgentFields.
