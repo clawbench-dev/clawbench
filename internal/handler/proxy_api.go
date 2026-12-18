@@ -62,6 +62,10 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		Protocol  string `json:"protocol"`
 		Direction string `json:"direction"`
+		// Source is "auto" only for mappings the client creates on the user's
+		// behalf (the localhost-link click handler). Absent/anything else is
+		// "manual", which is never reclaimed.
+		Source string `json:"source"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -76,7 +80,7 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localPort, err := service.ProxyService.RegisterPort(req.Port, req.Host, req.Name, req.Protocol, req.Direction)
+	localPort, err := service.ProxyService.RegisterPortWithSource(req.Port, req.Host, req.Name, req.Protocol, req.Direction, req.Source)
 	if err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return

@@ -183,6 +183,7 @@
               :name="p.name"
               :protocol="p.protocol"
               :direction="p.direction || 'forward'"
+              :source="p.source || 'manual'"
               :active="p.active"
               :enabled="p.enabled"
               :tunnel-disconnected="tunnelStatus === 'disconnected'"

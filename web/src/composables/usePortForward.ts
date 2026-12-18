@@ -4,7 +4,7 @@ import { useAppMode } from './useAppMode.ts'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
 import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort } from '@/utils/portForwardUtils.ts'
-import type { PortDirection } from '@/utils/portForwardUtils.ts'
+import type { PortDirection, PortSource } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
 import { useSettingsConfig } from './useSettingsConfig'
@@ -21,6 +21,9 @@ interface ForwardedPort {
   name: string
   protocol: string
   direction?: PortDirection
+  /** 'manual' (user-created, stays until deleted) or 'auto' (created on the
+   *  user's behalf, reclaimed after 30 minutes idle). Absent = manual. */
+  source?: PortSource
   active: boolean
   enabled: boolean
 }
@@ -218,6 +221,26 @@ function ensurePortReboundListener() {
   }) as EventListener)
 }
 
+// Server-side idle reaper reclaimed one or more auto-created mappings (they sat
+// idle for 30 minutes). The registry entry is gone, but the local listener this
+// device bound for it is not — so drop it and refresh instead of waiting for the
+// next poll. The server broadcasts `port_mapping_reclaimed`; useGlobalEvents
+// re-emits it as this window event.
+let onPortsReclaimed: ((localPorts: number[]) => void) | null = null
+let portReclaimedListenerInitialized = false
+
+function ensurePortReclaimedListener() {
+  if (portReclaimedListenerInitialized) return
+  portReclaimedListenerInitialized = true
+
+  window.addEventListener('clawbench-port-mapping-reclaimed', ((e: CustomEvent) => {
+    const localPorts = (e.detail as { localPorts?: unknown } | null)?.localPorts
+    if (onPortsReclaimed && Array.isArray(localPorts)) {
+      onPortsReclaimed(localPorts.filter((p): p is number => typeof p === 'number'))
+    }
+  }) as EventListener)
+}
+
 /** Returns true if any enabled port has an active backend. */
 function hasActivePorts(): boolean {
   return effectivePorts().some(p => p.enabled && p.active)
@@ -361,6 +384,23 @@ export function usePortForward() {
         }
         loadPorts(true)
       })()
+    }
+  }
+
+  // Auto mappings reclaimed by the server's idle reaper: release this device's
+  // local listeners for them and refresh the list.
+  //
+  // The listener is installed here rather than only in registerPort: an auto
+  // mapping can arrive from the DB at startup (a previous run's), with no
+  // registerPort call in this session at all — and that listener is exactly
+  // what cleans up after it is reclaimed.
+  if (!onPortsReclaimed) {
+    ensurePortReclaimedListener()
+    onPortsReclaimed = (localPorts: number[]) => {
+      for (const lp of localPorts) {
+        removeNativeForward(lp)
+      }
+      void loadPorts(true)
     }
   }
 
@@ -669,8 +709,8 @@ export function usePortForward() {
     toast.show(gt('portForward.portUnreachable'), { icon: 'blocked', type: 'error' })
   }
 
-  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection): Promise<number> {
-    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', { port, host: host || '', name: name || '', protocol: protocol || 'http', direction: direction || 'forward' })
+  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection, source?: PortSource): Promise<number> {
+    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', { port, host: host || '', name: name || '', protocol: protocol || 'http', direction: direction || 'forward', source: source || 'manual' })
     // PRIVILEGED PORT POLICY: localPort may differ from port when the target port is
     // privileged (< 1024) — the backend remaps it to >= 1024 for Android/non-root.
     // Do NOT change this to assume localPort === port.
@@ -683,6 +723,7 @@ export function usePortForward() {
     // no-op and the port gets stuck yellow forever.
     ensurePortForwardListener()
     ensurePortReboundListener()
+    ensurePortReclaimedListener()
     connectingPorts.value.add(localPort)
     connectingPorts.value = new Set(connectingPorts.value)
     // Register with the native layer: pass localPort, targetPort, host.
@@ -1540,6 +1581,10 @@ export function usePortForward() {
    * If the existing port is currently disabled, it is re-enabled so the caller
    * (e.g. the localhost URL click handler) can actually open it.
    * Used by localhost URL click handler to auto-setup port forwarding.
+   *
+   * A mapping registered here is AUTO: the user clicked a link, not "add this
+   * port for good", so it is reclaimed after 30 minutes idle. If they later add
+   * the same port from the panel, the server promotes the entry to manual.
    */
   async function ensurePortRegistered(port: number, protocol: string, host?: string): Promise<number> {
     // Only forward mappings can satisfy a localhost URL click: a reverse entry
@@ -1551,7 +1596,7 @@ export function usePortForward() {
       }
       return existing.localPort
     }
-    return registerPort(port, '', protocol, host, 'forward')
+    return registerPort(port, '', protocol, host, 'forward', 'auto')
   }
 
   return {

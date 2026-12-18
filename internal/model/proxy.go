@@ -29,6 +29,35 @@ type ForwardedPort struct {
 	Direction string `json:"direction"` // "forward" (default) or "reverse"
 	Active    bool   `json:"active"`    // Whether the mapping is currently live
 	Enabled   bool   `json:"enabled"`   // User-controlled enable/disable; disabled stops forwarding
+	// Source records who created the mapping. Manual ("manual", the default)
+	// mappings stay until the user deletes them; auto ones (created on the
+	// user's behalf when AI opens a server-local URL in the browser, or when a
+	// localhost link in chat is clicked) are reclaimed once they go idle. See
+	// ReapIdleAutoPorts in internal/portregistry.
+	Source string `json:"source"`
+}
+
+// Port mapping origins. Source is a one-way ladder: a manual registration may
+// take over an auto entry (the user now wants it for good), but an automatic
+// one never downgrades a mapping the user created or edited.
+const (
+	PortSourceManual = "manual"
+	PortSourceAuto   = "auto"
+)
+
+// NormalizePortSource maps any input to a valid source, defaulting to
+// "manual" — the conservative side, since manual mappings are never reclaimed.
+func NormalizePortSource(source string) string {
+	if source == PortSourceAuto {
+		return PortSourceAuto
+	}
+	return PortSourceManual
+}
+
+// IsAuto reports whether this mapping was created automatically and may be
+// reclaimed once idle.
+func (p *ForwardedPort) IsAuto() bool {
+	return p.Source == PortSourceAuto
 }
 
 // NormalizeDirection maps any input to a valid direction, defaulting to

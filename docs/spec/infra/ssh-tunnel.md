@@ -5,6 +5,8 @@ ClawBench 的端口转发有**两种传输方式**：传统的 **SSH 通道**，
 SSH 隧道让移动端的 ClawBench App 通过加密隧道访问局域网内的开发服务（数据库管理界面、API 文档、内部工具等）。隧道使用 SSH direct-tcpip 通道转发端口，配合密码认证和自动 host key，用户只需输入密码即可建立隧道，不需要预配置 SSH 密钥。
 
 > **状态说明**：SSH 服务器与 h2 隧道**都不发布任何 WebSocket 事件**（`internal/tunnel/` 与 `internal/handler/tunnel_*.go` 均不引用 `ws.Manager` / `StreamHub`）。前端通过 `GET /api/ssh/info/full` 端点轮询获取连接状态，而非订阅推送。h2 传输只是把同样的转发流量改走 20000 主端口上的 HTTP/2 流，不改变「状态靠轮询」这一模型。
+>
+> 唯一一条端口相关的事件是 `port_mapping_reclaimed`（空闲回收自动映射），它由注册表的回收钩子在 `cmd/server/main.go` 广播，不是这两个包发出的——见 [代理注册表](proxy.md) 的「来源区分与空闲回收」。
 
 ## 流程图
 

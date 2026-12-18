@@ -3276,6 +3276,8 @@ export default {
     directionReverse: '本地 → 服务器',
     directionForwardHint: '在本机访问服务器上的服务（ssh -L）',
     directionReverseHint: '把本机服务暴露到服务器，供服务器上的程序访问（ssh -R）',
+    autoCreated: '自动',
+    autoCreatedHint: '自动创建的映射：空闲 30 分钟后会自动删除。在面板里手动添加或编辑同一条会转为常驻',
     portLabelForward: '服务器端口',
     portLabelReverse: '本机端口',
     hostLabelForward: '目标主机（可选，如 192.168.1.1）',

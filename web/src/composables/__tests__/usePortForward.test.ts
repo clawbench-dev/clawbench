@@ -1202,7 +1202,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000, 'App', 'http')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: 'App', protocol: 'http', direction: 'forward',
+                port: 3000, host: '', name: 'App', protocol: 'http', direction: 'forward', source: 'manual',
             })
             // Port should be in connecting state
             expect(connectingPorts.value.has(3000)).toBe(true)
@@ -1235,7 +1235,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000, 'App', 'http', '192.168.1.1')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward',
+                port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward', source: 'manual',
             })
             expect(mockAddForwardedPort).toHaveBeenCalledWith(3000, 3000, '192.168.1.1')
             expect(result).toBe(3000)
@@ -1254,7 +1254,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000)
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: '', protocol: 'http', direction: 'forward',
+                port: 3000, host: '', name: '', protocol: 'http', direction: 'forward', source: 'manual',
             })
             // When API returns no localPort, falls back to port number
             expect(result).toBe(3000)
@@ -2051,7 +2051,7 @@ describe('usePortForward', () => {
             const result = await ensurePortRegistered(5173, 'http')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 5173, host: '', name: '', protocol: 'http', direction: 'forward',
+                port: 5173, host: '', name: '', protocol: 'http', direction: 'forward', source: 'auto',
             })
             expect(result).toBe(5173)
         })
@@ -3567,7 +3567,7 @@ describe('usePortForward', () => {
             const localPort = await registerPort(3000, 'svc', 'http', '', 'reverse')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: 'svc', protocol: 'http', direction: 'reverse',
+                port: 3000, host: '', name: 'svc', protocol: 'http', direction: 'reverse', source: 'manual',
             })
             expect(localPort).toBe(9000)
         })
@@ -3794,6 +3794,39 @@ describe('usePortForward', () => {
             const { usePortForward } = await import('@/composables/usePortForward')
             const api = usePortForward()
             expect((api as any).copyServerAddress).toBeUndefined()
+        })
+    })
+
+    describe('auto-created mappings reclaimed when idle', () => {
+        it('drops this device\'s listeners and refreshes on a reclaimed event', async () => {
+            mockIsAppMode.value = true
+            const remove = vi.fn().mockResolvedValue(undefined)
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: vi.fn().mockResolvedValue({ ok: true, port: 3000 }),
+                removeForwardedPort: remove,
+            }
+            mockApiPost.mockResolvedValue({ localPort: 3000 })
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { registerPort } = usePortForward()
+            // registerPort arms the reclaimed listener alongside the others.
+            await registerPort(3000, '浏览器页签', 'http')
+            mockApiGet.mockClear()
+            remove.mockClear()
+
+            window.dispatchEvent(new CustomEvent('clawbench-port-mapping-reclaimed', {
+                detail: { localPorts: [3000, 5173] },
+            }))
+
+            await vi.waitFor(() => {
+                expect(remove).toHaveBeenCalledWith(3000)
+                expect(remove).toHaveBeenCalledWith(5173)
+                expect(mockApiGet).toHaveBeenCalledWith('/api/proxy/ports')
+            })
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
         })
     })
 

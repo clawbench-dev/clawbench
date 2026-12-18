@@ -10,6 +10,11 @@
           :class="direction === 'reverse' ? 'reverse' : 'forward'"
           :title="direction === 'reverse' ? t('proxy.directionReverseHint') : t('proxy.directionForwardHint')"
         >{{ direction === 'reverse' ? '↓' : '↑' }}</span>
+        <span
+          v-if="isAuto"
+          class="port-source"
+          :title="t('proxy.autoCreatedHint')"
+        >{{ t('proxy.autoCreated') }}</span>
         <span class="port-status" :class="statusClass" :title="statusTitle"></span>
       </div>
       <div class="port-toggle">
@@ -76,7 +81,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
-import { buildServerAddress } from '@/utils/portForwardUtils.ts'
+import { buildServerAddress, isAutoPort } from '@/utils/portForwardUtils.ts'
 
 const { t } = useI18n()
 
@@ -88,6 +93,8 @@ const props = defineProps({
   protocol: { type: String, default: 'http' },
   /** 'forward' (ssh -L) or 'reverse' (ssh -R). */
   direction: { type: String, default: 'forward' },
+  /** 'manual' (stays until deleted) or 'auto' (reclaimed after 30 min idle). */
+  source: { type: String, default: 'manual' },
   active: { type: Boolean, default: false },
   enabled: { type: Boolean, default: true },
   tunnelDisconnected: { type: Boolean, default: false },
@@ -112,6 +119,10 @@ defineEmits(['open', 'openExternal', 'reconnect', 'edit', 'remove', 'toggleEnabl
 // state — the emit-based version could only show a toast (there was no button
 // element for the parent to flash).
 const serverAddress = computed(() => buildServerAddress(props.localPort, props.protocol))
+
+// Shared predicate so the badge and any future consumer agree on what "auto"
+// means (an absent source is manual — the side that is never reclaimed).
+const isAuto = computed(() => isAutoPort({ source: props.source }))
 
 const statusClass = computed(() => computeStatusClass())
 
@@ -229,6 +240,18 @@ const statusTitle = computed(() => {
 .port-direction.reverse {
   background: rgba(139, 92, 246, 0.14);
   color: #8b5cf6;
+}
+
+/* Auto-created mappings are reclaimed after 30 minutes idle — the badge says so
+   so a row disappearing later is not a mystery. */
+.port-source {
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  padding: var(--space-1) var(--space-3);
+  border-radius: 0;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  line-height: 1;
 }
 
 .port-status {

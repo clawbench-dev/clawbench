@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasActivePort, tunnelStatusFromPorts, buildPortUrl, buildServerAddress, isReversePort, enabledPorts, sshInstallHint, portForwardUnavailable } from '@/utils/portForwardUtils'
+import { hasActivePort, tunnelStatusFromPorts, buildPortUrl, buildServerAddress, isReversePort, isAutoPort, enabledPorts, sshInstallHint, portForwardUnavailable } from '@/utils/portForwardUtils'
 import type { ForwardedPort } from '@/utils/portForwardUtils'
 
 describe('portForwardUtils', () => {
@@ -202,6 +202,17 @@ describe('buildServerAddress', () => {
 
   it('defaults to http for an unknown protocol', () => {
     expect(buildServerAddress(8080, undefined)).toBe('http://127.0.0.1:8080')
+  })
+})
+
+describe('isAutoPort', () => {
+  const base = { port: 3000, localPort: 3000, host: '', name: '', protocol: 'http', active: true, enabled: true }
+  it('is true only for source === auto', () => {
+    expect(isAutoPort({ ...base, source: 'auto' })).toBe(true)
+    expect(isAutoPort({ ...base, source: 'manual' })).toBe(false)
+  })
+  it('treats an absent source as manual', () => {
+    expect(isAutoPort(base)).toBe(false)
   })
 })
 

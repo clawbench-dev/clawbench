@@ -1013,6 +1013,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			name TEXT NOT NULL DEFAULT '',
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
+			source TEXT NOT NULL DEFAULT 'manual',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
@@ -2223,6 +2224,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasForwardedPortDirection == 0 {
 		if _, err := store.WriteExec("ALTER TABLE forwarded_ports ADD COLUMN direction TEXT NOT NULL DEFAULT 'forward'"); err != nil {
 			return fmt.Errorf("failed to add direction column to forwarded_ports: %w", err)
+		}
+	}
+
+	// Migrate: add source column (manual / auto) so idle auto-created mappings
+	// can be reclaimed. Existing rows are user-created mappings, so they default
+	// to manual — the side that is never reclaimed.
+	var hasForwardedPortSource int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('forwarded_ports') WHERE name='source'").Scan(&hasForwardedPortSource)
+	if hasForwardedPortSource == 0 {
+		if _, err := store.WriteExec("ALTER TABLE forwarded_ports ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"); err != nil {
+			return fmt.Errorf("failed to add source column to forwarded_ports: %w", err)
 		}
 	}
 

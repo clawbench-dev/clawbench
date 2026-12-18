@@ -112,6 +112,12 @@ func TunnelStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = backend.Close() }()
 
+	// Record the connection against the mapping it belongs to: this is what
+	// keeps an auto-created mapping alive while it is being used, and starts
+	// its idle clock when the last connection closes (see ReapIdleAutoPorts).
+	endConn := service.ProxyService.BeginForwardConnection(target.Host, target.Port)
+	defer endConn()
+
 	// Release the target when the client goes away, so the response pump
 	// unblocks instead of leaking a goroutine and a socket per abandoned
 	// stream. AfterFunc returns a stop func that must be called to avoid

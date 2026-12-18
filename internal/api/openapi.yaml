@@ -12306,6 +12306,9 @@ paths:
 
         反向映射的 `active` 表示服务器侧 `127.0.0.1:{localPort}` 是否已由客户端 SSH 会话绑定，
         与正向映射（探测目标端口）的语义不同。
+
+        每项还含 `source`：`manual`（用户创建，常驻）或 `auto`（自动补建，空闲 30 分钟后
+        由服务端回收并广播 `port_mapping_reclaimed` 事件）。
       responses:
         "200":
           description: 端口列表
@@ -12314,8 +12317,12 @@ paths:
       summary: 新增端口转发
       operationId: proxyPortsCreate
       description: |
-        请求体：`{port, host, name, protocol, direction}`。
+        请求体：`{port, host, name, protocol, direction, source}`。
         `direction` 为 `forward`（默认）或 `reverse`；非法值按 `forward` 处理。
+        `source` 为 `manual`（默认）或 `auto`；非法值按 `manual` 处理。
+        `auto` 表示由客户端替用户自动补建的映射（AI 用浏览器打开服务端本机地址、
+        聊天里点 localhost 链接），空闲 30 分钟且没有活动连接时由服务端回收；
+        `manual` 常驻，只能由用户删除。手动注册同一条会把已有的 auto 条目升为 manual。
         返回 `{status, localPort}` —— `localPort` 是实际分配的监听端口（正向为客户端侧，
         反向为服务器侧；端口被占用时会自动改分配，故不要假定与 `port` 相同）。
       responses:

@@ -18,6 +18,8 @@ const i18n = createI18n({
         copyServerAddress: '复制服务器侧地址',
         directionForwardHint: '在本机访问服务器上的服务（ssh -L）',
         directionReverseHint: '把本机服务暴露到服务器（ssh -R）',
+        autoCreated: '自动',
+        autoCreatedHint: '自动创建的映射：空闲 30 分钟后会自动删除',
         reverseInactiveHint: '等待客户端建立反向隧道',
         portItem: { active: '活跃', connecting: '连接中', tunnelDown: '隧道断开', inactive: '离线', disabled: '已禁用' },
       },
@@ -240,6 +242,26 @@ describe('ProxyPortItem', () => {
       // Reverse mappings have no local listener, so the probe is never populated.
       const wrapper = mountItem({ direction: 'reverse', active: true, tunnelReady: null })
       expect(wrapper.find('.port-status').classes()).toContain('active')
+    })
+  })
+
+  describe('source badge', () => {
+    it('marks an auto-created mapping so a later disappearance is not a mystery', () => {
+      const wrapper = mountItem({ source: 'auto' })
+      const badge = wrapper.find('.port-source')
+      expect(badge.exists()).toBe(true)
+      expect(badge.text()).toBe('自动')
+      expect(badge.attributes('title')).toContain('30 分钟')
+    })
+
+    it('does not badge a manual mapping', () => {
+      const wrapper = mountItem({ source: 'manual' })
+      expect(wrapper.find('.port-source').exists()).toBe(false)
+    })
+
+    it('treats an absent source as manual', () => {
+      const wrapper = mountItem({})
+      expect(wrapper.find('.port-source').exists()).toBe(false)
     })
   })
 })

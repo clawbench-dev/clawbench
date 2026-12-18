@@ -778,3 +778,65 @@ func TestServeProxyRebind_RejectsGet(t *testing.T) {
 
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
+
+// --- source (manual / auto) ---
+
+// The create endpoint must forward `source` to the registry, so an auto mapping
+// created by the localhost-link handler is reclaimable while a panel-created one
+// is not.
+func TestRegisterPort_SourceAutoIsRecorded(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":     5173,
+		"name":     "浏览器页签",
+		"protocol": "http",
+		"source":   "auto",
+	})
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+
+	ports := service.ProxyService.ListPorts()
+	require.Len(t, ports, 1)
+	assert.Equal(t, model.PortSourceAuto, ports[0].Source)
+}
+
+// An absent source is the panel path and must register a manual mapping.
+func TestRegisterPort_SourceDefaultsToManual(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port": 5173,
+		"name": "Vite",
+	})
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+
+	ports := service.ProxyService.ListPorts()
+	require.Len(t, ports, 1)
+	assert.Equal(t, model.PortSourceManual, ports[0].Source)
+}
+
+// The list response must expose `source` so the panel can mark auto mappings.
+func TestServeProxyPorts_ExposesSource(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	_, err := service.ProxyService.RegisterPortWithSource(5173, "", "浏览器页签", "http", model.DirectionForward, model.PortSourceAuto)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodGet, "/api/proxy/ports", nil)
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+
+	var result struct {
+		Ports []struct {
+			Source string `json:"source"`
+		} `json:"ports"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Len(t, result.Ports, 1)
+	assert.Equal(t, "auto", result.Ports[0].Source)
+}

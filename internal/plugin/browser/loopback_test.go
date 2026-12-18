@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/ws"
 
@@ -380,6 +381,14 @@ func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "注册表里应当有这条映射")
+
+	// 这条映射是 AI 替用户补的，不是用户在面板里点的：必须登记成 auto，
+	// 空闲 30 分钟后才回收得掉（见 portregistry.ReapIdleAutoPorts）。
+	for _, p := range service.ProxyService.ListPorts() {
+		if p.Port == port {
+			assert.Equal(t, model.PortSourceAuto, p.Source, "浏览器补的映射必须标记为自动创建")
+		}
+	}
 }
 
 // 没有在线的主人时不建端口映射：那条映射会留在注册表里，而用户从来没要过它

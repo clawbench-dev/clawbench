@@ -3265,6 +3265,8 @@ export default {
     directionReverse: 'Local → Server',
     directionForwardHint: 'Access a service on the server from this device (ssh -L)',
     directionReverseHint: 'Expose a service on this device to the server (ssh -R)',
+    autoCreated: 'Auto',
+    autoCreatedHint: 'Created automatically: deleted after 30 minutes idle. Adding or editing the same mapping in the panel keeps it permanently',
     portLabelForward: 'Server port',
     portLabelReverse: 'Local port',
     hostLabelForward: 'Target host (optional, e.g. 192.168.1.1)',

@@ -2171,6 +2171,61 @@ func TestSchema_ForwardedPortsColumns(t *testing.T) {
 	assert.Contains(t, columns, "name", "forwarded_ports should have name column")
 	assert.Contains(t, columns, "protocol", "forwarded_ports should have protocol column")
 	assert.Contains(t, columns, "direction", "forwarded_ports should have direction column")
+	assert.Contains(t, columns, "source", "forwarded_ports should have source column")
+}
+
+// TestSchema_ForwardedPortsMigration_SourceColumn drives the real migration
+// against an old table that predates the source column: the column must be
+// added and every pre-existing row must come out manual, so an upgrade can
+// never turn a mapping the user created into a reclaimable one.
+func TestSchema_ForwardedPortsMigration_SourceColumn(t *testing.T) {
+	tmpDir := t.TempDir()
+	origBinDir := model.BinDir
+	origDataDir := model.DataDir
+	origDB := store.UnsafeDBForTest()
+	origDBRead := store.UnsafeReadDBForTest()
+	model.BinDir = tmpDir
+	model.DataDir = filepath.Join(tmpDir, ".clawbench")
+	defer func() {
+		model.BinDir = origBinDir
+		model.DataDir = origDataDir
+		store.SetDBForTest(origDB, origDBRead)
+	}()
+
+	dbDir := filepath.Join(tmpDir, ".clawbench")
+	assert.NoError(t, os.MkdirAll(dbDir, 0o755))
+	oldDB, err := sql.Open("sqlite", filepath.Join(dbDir, "ClawBench.db"))
+	assert.NoError(t, err)
+	oldDB.SetMaxOpenConns(1)
+	oldDB.Exec("PRAGMA journal_mode=WAL")
+	oldDB.Exec("PRAGMA busy_timeout=5000")
+	_, err = oldDB.Exec(`
+		CREATE TABLE IF NOT EXISTS forwarded_ports (
+			local_port INTEGER PRIMARY KEY,
+			port INTEGER NOT NULL,
+			host TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL DEFAULT '',
+			protocol TEXT NOT NULL DEFAULT 'http',
+			direction TEXT NOT NULL DEFAULT 'forward',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+	`)
+	assert.NoError(t, err)
+	_, err = oldDB.Exec("INSERT INTO forwarded_ports (local_port, port, host, name, protocol, direction, enabled) VALUES (5173, 5173, '', 'vite', 'http', 'forward', 1)")
+	assert.NoError(t, err)
+	assert.NoError(t, oldDB.Close())
+
+	assert.NoError(t, InitDB())
+	defer store.Close()
+
+	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	assert.Contains(t, columns, "source", "source column should exist after migration")
+
+	var source string
+	err = store.UnsafeDBForTest().QueryRow("SELECT source FROM forwarded_ports WHERE local_port = 5173").Scan(&source)
+	assert.NoError(t, err)
+	assert.Equal(t, "manual", source, "pre-existing rows must default to manual (never reclaimed)")
 }
 
 // TestSchema_ForwardedPortsMigration_DirectionColumn drives the real migration

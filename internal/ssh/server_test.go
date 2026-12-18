@@ -1889,3 +1889,53 @@ func TestSSHServer_CloseDuringPublishDoesNotLeakListener(t *testing.T) {
 	}
 	_ = ln.Close()
 }
+
+// TestSSHPortForward_RecordsConnectionActivityForIdleReaper pins the SSH data
+// plane's half of the idle contract: a direct-tcpip connection must count as
+// usage, so an auto-created mapping is never reclaimed while a tunnel is open.
+//
+// It keeps the default 30-minute window and passes a far-future `now` to the
+// reaper instead. Shrinking the window would make the test race the registry's
+// own 5-second background reaper: between registration and the channel being
+// established the mapping legitimately looks idle, so a tick landing in that
+// gap would reap it before the connection could be recorded — and the
+// "must not be reclaimed" assertion would then pass vacuously.
+func TestSSHPortForward_RecordsConnectionActivityForIdleReaper(t *testing.T) {
+	portReg := newTestRegistry(t)
+	echoPort := startEchoServer(t)
+	_, err := portReg.RegisterPortWithSource(echoPort, "", "浏览器页签", "http", model.DirectionForward, model.PortSourceAuto)
+	require.NoError(t, err)
+
+	srv := testServerHelper(t, "test-password", portReg)
+	client := testSSHClient(t, srv.addr, "clawbench", "test-password")
+
+	conn, err := client.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", echoPort))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// Round-trip one message first. Dial returns as soon as the channel is
+	// accepted, which is BEFORE the server has dialed the target and recorded
+	// the connection — asserting at that point would race the record (and a
+	// reaper call landing in the gap would reap the mapping for real). A
+	// completed echo proves the relay is up, i.e. the connection was counted.
+	testMsg := []byte("activity")
+	_, err = conn.Write(testMsg)
+	require.NoError(t, err)
+	buf := make([]byte, len(testMsg))
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	require.Equal(t, string(testMsg), string(buf))
+
+	// Far past the idle window while the channel is open: an open connection is
+	// usage, so the mapping must survive.
+	assert.Empty(t, portReg.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
+		"an open direct-tcpip channel must count as usage — the mapping must not be reclaimed")
+
+	// Closing the channel restarts the clock, so the same far-future `now`
+	// reaps it.
+	_ = conn.Close()
+	require.Eventually(t, func() bool {
+		return len(portReg.ReapIdleAutoPorts(time.Now().Add(time.Hour))) == 1
+	}, 5*time.Second, 20*time.Millisecond, "after the channel closed the mapping must become reclaimable")
+}
