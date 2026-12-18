@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 )
 
@@ -17,25 +18,25 @@ import (
 func TestMailStoreLookupsReportNotFound(t *testing.T) {
 	setupMailDB(t)
 
-	if _, err := GetMailFolder(999); err == nil {
-		t.Error("GetMailFolder should report not-found")
+	if _, err := mailstore.GetMailFolder(999); err == nil {
+		t.Error("mailstore.GetMailFolder should report not-found")
 	}
-	if _, err := GetMailFolderByPath(1, "INBOX"); err == nil {
-		t.Error("GetMailFolderByPath should report not-found")
+	if _, err := mailstore.GetMailFolderByPath(1, "INBOX"); err == nil {
+		t.Error("mailstore.GetMailFolderByPath should report not-found")
 	}
-	if _, err := GetMailMessage(999); err == nil {
-		t.Error("GetMailMessage should report not-found")
+	if _, err := mailstore.GetMailMessage(999); err == nil {
+		t.Error("mailstore.GetMailMessage should report not-found")
 	}
-	if _, err := GetMailAttachment(999); err == nil {
-		t.Error("GetMailAttachment should report not-found")
+	if _, err := mailstore.GetMailAttachment(999); err == nil {
+		t.Error("mailstore.GetMailAttachment should report not-found")
 	}
-	if _, err := GetMailDraft(999); err == nil {
-		t.Error("GetMailDraft should report not-found")
+	if _, err := mailstore.GetMailDraft(999); err == nil {
+		t.Error("mailstore.GetMailDraft should report not-found")
 	}
-	if _, err := GetMailAccount(999); err == nil {
-		t.Error("GetMailAccount should report not-found")
+	if _, err := mailstore.GetMailAccount(999); err == nil {
+		t.Error("mailstore.GetMailAccount should report not-found")
 	}
-	if _, err := ListMailFolders(999); err != nil {
+	if _, err := mailstore.ListMailFolders(999); err != nil {
 		t.Errorf("an account with no folders is empty, not an error: %v", err)
 	}
 }
@@ -43,16 +44,16 @@ func TestMailStoreLookupsReportNotFound(t *testing.T) {
 func TestUpdateMailFolderState(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
-	id, err := UpsertMailFolder(MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
+	id, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// UIDVALIDITY / UIDNEXT / LASTSEEN are what the next sync compares against;
 	// losing them silently re-downloads the whole mailbox.
-	if err := UpdateMailFolderState(id, 11, 42, 40, 3, 100); err != nil {
+	if err := mailstore.UpdateMailFolderState(id, 11, 42, 40, 3, 100); err != nil {
 		t.Fatalf("update state: %v", err)
 	}
-	got, err := GetMailFolder(id)
+	got, err := mailstore.GetMailFolder(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestUpdateMailFolderState(t *testing.T) {
 
 func TestUpsertMailMessagesEmptyIsANoop(t *testing.T) {
 	setupMailDB(t)
-	rows, err := UpsertMailMessages(nil)
+	rows, err := mailstore.UpsertMailMessages(nil)
 	if err != nil {
 		t.Fatalf("empty upsert: %v", err)
 	}
@@ -80,17 +81,17 @@ func TestMailBodyLookups(t *testing.T) {
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 
-	text, html, fetched, err := GetMailMessageBody(msg.ID)
+	text, html, fetched, err := mailstore.GetMailMessageBody(msg.ID)
 	if err != nil {
 		t.Fatalf("body: %v", err)
 	}
 	if fetched || text != "" || html != "" {
 		t.Fatalf("a fresh row has no body: %q %q %v", text, html, fetched)
 	}
-	if err := SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"); err != nil {
+	if err := mailstore.SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"); err != nil {
 		t.Fatal(err)
 	}
-	text, html, fetched, err = GetMailMessageBody(msg.ID)
+	text, html, fetched, err = mailstore.GetMailMessageBody(msg.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,14 +104,14 @@ func TestMarkMailFolderReadLocally(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
-	if err := AdjustMailFolderUnread(folder.ID, 5); err != nil {
+	if err := mailstore.AdjustMailFolderUnread(folder.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := MarkMailFolderReadLocally(folder.ID); err != nil {
+	if err := mailstore.MarkMailFolderReadLocally(folder.ID); err != nil {
 		t.Fatalf("mark locally: %v", err)
 	}
-	after, err := GetMailFolder(folder.ID)
+	after, err := mailstore.GetMailFolder(folder.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +124,13 @@ func TestSaveMailDraftUpdatePath(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 
-	d, err := SaveMailDraft(MailDraft{AccountID: acc.ID, Subject: "草稿", To: "a@example.com"})
+	d, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: acc.ID, Subject: "草稿", To: "a@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.Subject = "改过"
 	d.BodyText = "内容"
-	updated, err := SaveMailDraft(d)
+	updated, err := mailstore.SaveMailDraft(d)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -137,33 +138,33 @@ func TestSaveMailDraftUpdatePath(t *testing.T) {
 		t.Fatalf("update did not apply: %+v", updated)
 	}
 
-	if err := DeleteMailDraft(d.ID); err != nil {
+	if err := mailstore.DeleteMailDraft(d.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := GetMailDraft(d.ID); err == nil {
+	if _, err := mailstore.GetMailDraft(d.ID); err == nil {
 		t.Fatal("the draft should be gone")
 	}
 }
 
 func TestMailAddrEncoding(t *testing.T) {
-	if got := marshalAddrs(nil); got != "[]" {
-		t.Fatalf("marshalAddrs(nil) = %q", got)
+	if got := mailstore.MarshalAddrs(nil); got != "[]" {
+		t.Fatalf("mailstore.MarshalAddrs(nil) = %q", got)
 	}
-	addrs := []MailAddr{{Name: "张三", Addr: "z@example.com"}, {Addr: "l@example.com"}}
-	encoded := marshalAddrs(addrs)
-	decoded := unmarshalAddrs(encoded)
+	addrs := []mailstore.MailAddr{{Name: "张三", Addr: "z@example.com"}, {Addr: "l@example.com"}}
+	encoded := mailstore.MarshalAddrs(addrs)
+	decoded := mailstore.UnmarshalAddrs(encoded)
 	if len(decoded) != 2 || decoded[0].Name != "张三" || decoded[1].Addr != "l@example.com" {
 		t.Fatalf("round trip = %+v", decoded)
 	}
-	if got := unmarshalAddrs(""); len(got) != 0 {
+	if got := mailstore.UnmarshalAddrs(""); len(got) != 0 {
 		t.Fatalf("empty string should decode to nothing, got %+v", got)
 	}
 	// Corrupt JSON must not take the whole message down.
-	if got := unmarshalAddrs("{not json"); len(got) != 0 {
+	if got := mailstore.UnmarshalAddrs("{not json"); len(got) != 0 {
 		t.Fatalf("corrupt json should decode to nothing, got %+v", got)
 	}
-	if got := FormatMailAddrs(addrs); got != "z@example.com, l@example.com" {
-		t.Fatalf("FormatMailAddrs = %q", got)
+	if got := mailstore.FormatMailAddrs(addrs); got != "z@example.com, l@example.com" {
+		t.Fatalf("mailstore.FormatMailAddrs = %q", got)
 	}
 }
 
@@ -173,18 +174,18 @@ func TestOpenMailAttachmentMissingMessage(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "a.txt", ContentType: "text/plain", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, err := ListMailAttachments(msg.ID)
+	atts, err := mailstore.ListMailAttachments(msg.ID)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("list attachments: %v %d", err, len(atts))
 	}
 	// The message row disappears but the attachment row stays: opening must
 	// report not-found rather than panic on a nil message.
-	if err := DeleteMailMessageRow(msg.ID); err != nil {
+	if err := mailstore.DeleteMailMessageRow(msg.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := OpenMailAttachment(context.Background(), atts[0].ID); err == nil {
@@ -298,7 +299,7 @@ func TestMoveMailMessageToUnknownFolder(t *testing.T) {
 	if err := MoveMailMessage(context.Background(), msg.ID, 999); err == nil {
 		t.Fatal("moving into an unknown folder should fail")
 	}
-	if _, err := GetMailMessage(msg.ID); err != nil {
+	if _, err := mailstore.GetMailMessage(msg.ID); err != nil {
 		t.Fatal("a failed move must not drop the local row")
 	}
 }
@@ -330,20 +331,20 @@ func TestSendMailWithoutSentFolderStillSucceeds(t *testing.T) {
 // --- fixtures ---
 
 // seedOneMessage inserts a folder and one message without touching the network.
-func seedOneMessage(t *testing.T, accountID int64) (MailFolder, MailMessage) {
+func seedOneMessage(t *testing.T, accountID int64) (mailstore.MailFolder, mailstore.MailMessage) {
 	t.Helper()
-	folderID, err := UpsertMailFolder(MailFolder{
+	folderID, err := mailstore.UpsertMailFolder(mailstore.MailFolder{
 		AccountID: accountID, Path: "INBOX", Name: "INBOX", Delimiter: "/",
 		SpecialUse: mail.SpecialUseInbox, Unread: 1, Total: 1,
 	})
 	if err != nil {
 		t.Fatalf("upsert folder: %v", err)
 	}
-	folder, err := GetMailFolder(folderID)
+	folder, err := mailstore.GetMailFolder(folderID)
 	if err != nil {
 		t.Fatalf("get folder: %v", err)
 	}
-	rows, err := UpsertMailMessages([]MailMessage{{
+	rows, err := mailstore.UpsertMailMessages([]mailstore.MailMessage{{
 		AccountID: accountID, FolderID: folderID, UID: 1, MessageID: "m1@example.com",
 		Subject: "周报", FromName: "Boss", FromAddr: "boss@example.com",
 		SentAt: time.Now().Unix(), Size: 42,

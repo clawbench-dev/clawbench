@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -24,18 +25,18 @@ func mailAttachmentsDir(messageID int64) string {
 
 // GetMailMessageDetail returns the reader view, fetching and decoding the body
 // on first open.
-func GetMailMessageDetail(ctx context.Context, id int64, markSeen bool) (MailMessageDetail, error) {
-	msg, err := GetMailMessage(id)
+func GetMailMessageDetail(ctx context.Context, id int64, markSeen bool) (mailstore.MailMessageDetail, error) {
+	msg, err := mailstore.GetMailMessage(id)
 	if err != nil {
-		return MailMessageDetail{}, err
+		return mailstore.MailMessageDetail{}, err
 	}
 	if !msg.BodyFetched {
-		if ferr := fetchAndStoreMailBody(ctx, msg, true); ferr != nil {
-			return MailMessageDetail{}, ferr
+		if ferr := FetchAndStoreMailBody(ctx, msg, true); ferr != nil {
+			return mailstore.MailMessageDetail{}, ferr
 		}
-		msg, err = GetMailMessage(id)
+		msg, err = mailstore.GetMailMessage(id)
 		if err != nil {
-			return MailMessageDetail{}, err
+			return mailstore.MailMessageDetail{}, err
 		}
 	} else if markSeen && !msg.Seen {
 		if ferr := setMailMessageFlags(ctx, msg, true, msg.Flagged); ferr != nil {
@@ -45,15 +46,15 @@ func GetMailMessageDetail(ctx context.Context, id int64, markSeen bool) (MailMes
 		}
 	}
 
-	text, htmlBody, _, err := GetMailMessageBody(id)
+	text, htmlBody, _, err := mailstore.GetMailMessageBody(id)
 	if err != nil {
-		return MailMessageDetail{}, err
+		return mailstore.MailMessageDetail{}, err
 	}
-	atts, err := ListMailAttachments(id)
+	atts, err := mailstore.ListMailAttachments(id)
 	if err != nil {
-		return MailMessageDetail{}, err
+		return mailstore.MailMessageDetail{}, err
 	}
-	return MailMessageDetail{
+	return mailstore.MailMessageDetail{
 		MailMessage: msg,
 		BodyText:    text,
 		BodyHTML:    htmlBody,
@@ -61,12 +62,12 @@ func GetMailMessageDetail(ctx context.Context, id int64, markSeen bool) (MailMes
 	}, nil
 }
 
-func fetchAndStoreMailBody(ctx context.Context, msg MailMessage, markSeen bool) error {
-	folder, err := GetMailFolder(msg.FolderID)
+func FetchAndStoreMailBody(ctx context.Context, msg mailstore.MailMessage, markSeen bool) error {
+	folder, err := mailstore.GetMailFolder(msg.FolderID)
 	if err != nil {
 		return err
 	}
-	acc, err := GetMailAccount(msg.AccountID)
+	acc, err := mailstore.GetMailAccount(msg.AccountID)
 	if err != nil {
 		return err
 	}
@@ -87,10 +88,10 @@ func fetchAndStoreMailBody(ctx context.Context, msg MailMessage, markSeen bool) 
 		if err := client.StoreFlags(ctx, folder.Path, msg.UID, []string{"\\Seen"}, nil); err != nil {
 			return err
 		}
-		if err := UpdateMailMessageFlags(msg.ID, true, msg.Flagged, msg.Answered); err != nil {
+		if err := mailstore.UpdateMailMessageFlags(msg.ID, true, msg.Flagged, msg.Answered); err != nil {
 			return err
 		}
-		if err := AdjustMailFolderUnread(msg.FolderID, -1); err != nil {
+		if err := mailstore.AdjustMailFolderUnread(msg.FolderID, -1); err != nil {
 			slog.Debug("mail: adjust unread failed", "folder", msg.FolderID, "error", err)
 		}
 	}
@@ -100,19 +101,19 @@ func fetchAndStoreMailBody(ctx context.Context, msg MailMessage, markSeen bool) 
 // storeMailBody decodes a raw message and persists its body, snippet and
 // attachment metadata. writeFiles=false is used by the sync prefetch, which
 // only needs the preview text.
-func storeMailBody(msg MailMessage, raw []byte, writeFiles bool) error {
+func storeMailBody(msg mailstore.MailMessage, raw []byte, writeFiles bool) error {
 	pm, err := mail.Parse(raw)
 	if err != nil {
 		return err
 	}
 	snippet := mail.Snippet(pm.Text, pm.HTML, 200)
-	if err := SaveMailMessageBody(msg.ID, pm.Text, pm.HTML, snippet); err != nil {
+	if err := mailstore.SaveMailMessageBody(msg.ID, pm.Text, pm.HTML, snippet); err != nil {
 		return err
 	}
 
-	atts := make([]MailAttachment, 0, len(pm.Attachments))
+	atts := make([]mailstore.MailAttachment, 0, len(pm.Attachments))
 	for _, a := range pm.Attachments {
-		row := MailAttachment{
+		row := mailstore.MailAttachment{
 			MessageID:   msg.ID,
 			PartID:      a.PartID,
 			Filename:    sanitizeMailFilename(a.Filename),
@@ -130,11 +131,11 @@ func storeMailBody(msg MailMessage, raw []byte, writeFiles bool) error {
 		}
 		atts = append(atts, row)
 	}
-	if err := SaveMailAttachments(msg.ID, atts); err != nil {
+	if err := mailstore.SaveMailAttachments(msg.ID, atts); err != nil {
 		return err
 	}
 	if len(atts) > 0 && !msg.HasAttachments {
-		if err := SetMailMessageHasAttachments(msg.ID); err != nil {
+		if err := mailstore.SetMailMessageHasAttachments(msg.ID); err != nil {
 			slog.Debug("mail: mark attachments failed", "message", msg.ID, "error", err)
 		}
 	}
@@ -150,11 +151,11 @@ func prefetchMailBodies(ctx context.Context, client mail.Client, folderID int64,
 	if limit <= 0 {
 		return
 	}
-	rows, err := ListMailMessages(MailMessageFilter{FolderID: folderID, Limit: 50})
+	rows, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folderID, Limit: 50})
 	if err != nil {
 		return
 	}
-	var todo []MailMessage
+	var todo []mailstore.MailMessage
 	for _, m := range rows {
 		if m.BodyFetched || m.Size > mailPrefetchMaxSize {
 			continue
@@ -190,10 +191,10 @@ func prefetchMailBodies(ctx context.Context, client mail.Client, folderID int64,
 
 // OpenMailAttachment returns a path to the attachment's bytes, materializing
 // the file if it was not written when the message was first decoded.
-func OpenMailAttachment(ctx context.Context, attachmentID int64) (MailAttachment, string, error) {
-	att, err := GetMailAttachment(attachmentID)
+func OpenMailAttachment(ctx context.Context, attachmentID int64) (mailstore.MailAttachment, string, error) {
+	att, err := mailstore.GetMailAttachment(attachmentID)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
 	if att.LocalPath != "" {
 		if _, serr := os.Stat(att.LocalPath); serr == nil {
@@ -201,31 +202,31 @@ func OpenMailAttachment(ctx context.Context, attachmentID int64) (MailAttachment
 		}
 	}
 
-	msg, err := GetMailMessage(att.MessageID)
+	msg, err := mailstore.GetMailMessage(att.MessageID)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
-	folder, err := GetMailFolder(msg.FolderID)
+	folder, err := mailstore.GetMailFolder(msg.FolderID)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
-	acc, err := GetMailAccount(msg.AccountID)
+	acc, err := mailstore.GetMailAccount(msg.AccountID)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
 	client, err := mailDialer(ctx, acc.ProtocolAccount())
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
 	defer func() { _ = client.Close() }()
 
 	raw, err := client.FetchRaw(ctx, folder.Path, msg.UID)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
 	pm, err := mail.Parse(raw)
 	if err != nil {
-		return MailAttachment{}, "", err
+		return mailstore.MailAttachment{}, "", err
 	}
 	for _, a := range pm.Attachments {
 		if !sameAttachment(att, a) {
@@ -233,15 +234,15 @@ func OpenMailAttachment(ctx context.Context, attachmentID int64) (MailAttachment
 		}
 		path, err := writeMailAttachmentFile(msg.ID, att.Filename, a.Content)
 		if err != nil {
-			return MailAttachment{}, "", err
+			return mailstore.MailAttachment{}, "", err
 		}
 		_, _ = store.WriteExec(`UPDATE mail_attachments SET local_path = ? WHERE id = ?`, path, att.ID)
 		return att, path, nil
 	}
-	return MailAttachment{}, "", ErrMailAttachmentNotFound
+	return mailstore.MailAttachment{}, "", mailstore.ErrMailAttachmentNotFound
 }
 
-func sameAttachment(row MailAttachment, part mail.Attachment) bool {
+func sameAttachment(row mailstore.MailAttachment, part mail.Attachment) bool {
 	if row.PartID != "" && part.PartID != "" {
 		return row.PartID == part.PartID
 	}

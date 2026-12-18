@@ -3,13 +3,12 @@ package service
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
 )
 
@@ -236,11 +235,10 @@ func TestLoadMailBodyForGateCachedAndMissing(t *testing.T) {
 	// Not fetched and no server: the gate must yield "" so the message is
 	// skipped instead of firing on an unverifiable match.
 	unfetched := MailMessage{ID: msg.ID, AccountID: acc.ID, FolderID: msg.FolderID, UID: msg.UID}
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) {
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) {
 		return nil, errNoDial
-	}
-	t.Cleanup(func() { mailDialer = prev })
+	})
+	t.Cleanup(restore)
 	if got := loadMailBodyForGate(unfetched); got != "" {
 		t.Fatalf("a failed fetch should yield an empty body, got %q", got)
 	}
@@ -279,9 +277,8 @@ func TestSetMailMessageFlagsDialFailure(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial }
-	t.Cleanup(func() { mailDialer = prev })
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
+	t.Cleanup(restore)
 
 	seen := true
 	if _, err := SetMailMessageFlags(context.Background(), msg.ID, MailFlagPatch{Seen: &seen}); err == nil {
@@ -300,9 +297,8 @@ func TestMarkMailFolderReadDialFailure(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial }
-	t.Cleanup(func() { mailDialer = prev })
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
+	t.Cleanup(restore)
 
 	if err := MarkMailFolderRead(context.Background(), folder.ID); err == nil {
 		t.Fatal("expected the dial failure to surface")
@@ -345,42 +341,6 @@ func TestMoveMailMessageServerFailureKeepsRow(t *testing.T) {
 	}
 	if _, err := GetMailMessage(msg.ID); err != nil {
 		t.Fatal("a failed move must keep the cached row")
-	}
-}
-
-func TestReadOutgoingAttachmentRejectsDirectoryAndOversize(t *testing.T) {
-	dir := t.TempDir()
-	if _, _, err := readOutgoingAttachment(MailOutgoingAttachment{Filename: "dir", Path: dir}); err == nil {
-		t.Fatal("a directory is not an attachment")
-	}
-
-	big := filepath.Join(dir, "big.bin")
-	f, err := os.Create(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(mailMaxAttachmentBytes + 1); err != nil {
-		t.Fatal(err)
-	}
-	_ = f.Close()
-	if _, _, err := readOutgoingAttachment(MailOutgoingAttachment{Filename: "big.bin", Path: big}); err == nil {
-		t.Fatal("an oversized attachment must be rejected")
-	}
-
-	small := filepath.Join(dir, "note.txt")
-	if err := os.WriteFile(small, []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	data, name, err := readOutgoingAttachment(MailOutgoingAttachment{Path: small})
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(data) != "hi" {
-		t.Fatalf("data = %q", data)
-	}
-	// An empty display name falls back to the file's base name.
-	if name != "note.txt" {
-		t.Fatalf("name = %q", name)
 	}
 }
 

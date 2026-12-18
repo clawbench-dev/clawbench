@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/store"
 )
 
@@ -21,7 +22,7 @@ var ErrMailAccountInvalid = errors.New("invalid mail account")
 // that never brings any mail. Opening a folder is the first thing a sync does,
 // so it belongs in the test.
 func TestMailAccount(ctx context.Context, id int64) error {
-	acc, err := GetMailAccount(id)
+	acc, err := mailstore.GetMailAccount(id)
 	if err != nil {
 		return err
 	}

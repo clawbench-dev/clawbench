@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -107,14 +107,14 @@ func SyncMailAccount(ctx context.Context, accountID int64) (MailSyncResult, erro
 	}
 	defer mu.Unlock()
 
-	acc, err := GetMailAccount(accountID)
+	acc, err := mailstore.GetMailAccount(accountID)
 	if err != nil {
 		return result, err
 	}
 
 	client, err := mailDialer(ctx, acc.ProtocolAccount())
 	if err != nil {
-		_ = SetMailAccountSyncResult(accountID, err.Error())
+		_ = mailstore.SetMailAccountSyncResult(accountID, err.Error())
 		return result, err
 	}
 	// Close whatever client is current at return time: a dead connection is
@@ -124,7 +124,7 @@ func SyncMailAccount(ctx context.Context, accountID int64) (MailSyncResult, erro
 
 	folders, err := client.ListFolders(ctx)
 	if err != nil {
-		_ = SetMailAccountSyncResult(accountID, err.Error())
+		_ = mailstore.SetMailAccountSyncResult(accountID, err.Error())
 		return result, err
 	}
 
@@ -132,7 +132,7 @@ func SyncMailAccount(ctx context.Context, accountID int64) (MailSyncResult, erro
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		folderID, err := UpsertMailFolder(MailFolder{
+		folderID, err := mailstore.UpsertMailFolder(mailstore.MailFolder{
 			AccountID:  accountID,
 			Path:       f.Path,
 			Name:       f.Name,
@@ -170,7 +170,7 @@ func SyncMailAccount(ctx context.Context, accountID int64) (MailSyncResult, erro
 	if len(result.Errors) > 0 {
 		lastErr = strings.Join(result.Errors, "; ")
 	}
-	_ = SetMailAccountSyncResult(accountID, lastErr)
+	_ = mailstore.SetMailAccountSyncResult(accountID, lastErr)
 	return result, nil
 }
 
@@ -204,7 +204,7 @@ func syncMailFolder(ctx context.Context, client mail.Client, accountID, folderID
 		return 0, err
 	}
 
-	cached, err := GetMailFolder(folderID)
+	cached, err := mailstore.GetMailFolder(folderID)
 	if err != nil {
 		return 0, err
 	}
@@ -212,7 +212,7 @@ func syncMailFolder(ctx context.Context, client mail.Client, accountID, folderID
 	// message. There is no way to reconcile that incrementally.
 	reset := cached.UIDValidity != 0 && st.UIDValidity != 0 && cached.UIDValidity != st.UIDValidity
 	if reset {
-		if cerr := ClearMailFolderMessages(folderID); cerr != nil {
+		if cerr := mailstore.ClearMailFolderMessages(folderID); cerr != nil {
 			return 0, cerr
 		}
 	}
@@ -223,7 +223,7 @@ func syncMailFolder(ctx context.Context, client mail.Client, accountID, folderID
 	}
 	msgs := cacheableRows(accountID, folderID, headers)
 	firstSync := cached.LastSeenUID == 0 || reset
-	inserted, err := UpsertMailMessages(msgs)
+	inserted, err := mailstore.UpsertMailMessages(msgs)
 	if err != nil {
 		return 0, err
 	}
@@ -233,7 +233,7 @@ func syncMailFolder(ctx context.Context, client mail.Client, accountID, folderID
 	}
 
 	lastSeen := newestUID(headers)
-	if err := UpdateMailFolderState(folderID, st.UIDValidity, st.UIDNext, lastSeen,
+	if err := mailstore.UpdateMailFolderState(folderID, st.UIDValidity, st.UIDNext, lastSeen,
 		int(st.Unseen), int(st.Messages)); err != nil {
 		return len(inserted), err
 	}
@@ -253,8 +253,8 @@ func syncMailFolder(ctx context.Context, client mail.Client, accountID, folderID
 // cacheableRows turns a fetched window into rows, dropping messages another
 // client already flagged for removal (or that we flagged ourselves on a server
 // without UIDPLUS): caching one would put it back in the list on every pass.
-func cacheableRows(accountID, folderID int64, headers []mail.MessageHeader) []MailMessage {
-	msgs := make([]MailMessage, 0, len(headers))
+func cacheableRows(accountID, folderID int64, headers []mail.MessageHeader) []mailstore.MailMessage {
+	msgs := make([]mailstore.MailMessage, 0, len(headers))
 	for _, h := range headers {
 		if h.Deleted {
 			continue
@@ -281,20 +281,20 @@ func newestUID(headers []mail.MessageHeader) uint32 {
 // firstSync is the guard that makes a new mailbox safe to connect: the initial
 // sync caches the newest 100 messages, and without it every email task would
 // fire once per pre-existing message the moment an account is added.
-func dispatchMailTriggers(accountID int64, folderPath string, inserted []MailMessage, firstSync bool) {
+func dispatchMailTriggers(accountID int64, folderPath string, inserted []mailstore.MailMessage, firstSync bool) {
 	if firstSync || len(inserted) == 0 {
 		return
 	}
-	FireMailTaskTriggers(accountID, folderPath, inserted)
+	fireMailTaskTriggers(accountID, folderPath, inserted)
 }
 
 func refreshFolderFlags(ctx context.Context, client mail.Client, folderID int64, path string) error {
-	cached, err := ListMailMessages(MailMessageFilter{FolderID: folderID, Limit: mailFlagRefreshWindow})
+	cached, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folderID, Limit: mailFlagRefreshWindow})
 	if err != nil || len(cached) == 0 {
 		return err
 	}
 	uids := make([]uint32, 0, len(cached))
-	byUID := make(map[uint32]MailMessage, len(cached))
+	byUID := make(map[uint32]mailstore.MailMessage, len(cached))
 	for _, m := range cached {
 		uids = append(uids, m.UID)
 		byUID[m.UID] = m
@@ -312,7 +312,7 @@ func refreshFolderFlags(ctx context.Context, client mail.Client, folderID int64,
 			// Expunged elsewhere, or flagged by us on a server that cannot
 			// expunge a single UID (see imapClient.expungeOne). Either way it
 			// must leave the cache, or the next sync re-adds it.
-			if err := DeleteMailMessageRow(old.ID); err != nil {
+			if err := mailstore.DeleteMailMessageRow(old.ID); err != nil {
 				return err
 			}
 			DeleteMailAttachmentFiles(old.ID)
@@ -321,27 +321,27 @@ func refreshFolderFlags(ctx context.Context, client mail.Client, folderID int64,
 		if old.Seen == h.Seen && old.Flagged == h.Flagged && old.Answered == h.Answered {
 			continue
 		}
-		if err := UpdateMailMessageFlags(old.ID, h.Seen, h.Flagged, h.Answered); err != nil {
+		if err := mailstore.UpdateMailMessageFlags(old.ID, h.Seen, h.Flagged, h.Answered); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func headerToRow(accountID, folderID int64, h mail.MessageHeader) MailMessage {
-	to := make([]MailAddr, 0, len(h.To))
+func headerToRow(accountID, folderID int64, h mail.MessageHeader) mailstore.MailMessage {
+	to := make([]mailstore.MailAddr, 0, len(h.To))
 	for _, a := range h.To {
-		to = append(to, MailAddr{Name: a.Name, Addr: a.Addr})
+		to = append(to, mailstore.MailAddr{Name: a.Name, Addr: a.Addr})
 	}
-	cc := make([]MailAddr, 0, len(h.Cc))
+	cc := make([]mailstore.MailAddr, 0, len(h.Cc))
 	for _, a := range h.Cc {
-		cc = append(cc, MailAddr{Name: a.Name, Addr: a.Addr})
+		cc = append(cc, mailstore.MailAddr{Name: a.Name, Addr: a.Addr})
 	}
 	sentAt := h.Date.Unix()
 	if h.Date.IsZero() {
 		sentAt = 0
 	}
-	return MailMessage{
+	return mailstore.MailMessage{
 		AccountID:      accountID,
 		FolderID:       folderID,
 		UID:            h.UID,
@@ -374,12 +374,12 @@ func firstMailAddr(addrs []mail.Address) string {
 // FetchOlderMailMessages loads one page of messages older than the oldest
 // cached row. The list endpoint calls this when the user scrolls past what is
 // already cached.
-func FetchOlderMailMessages(ctx context.Context, folderID int64) ([]MailMessage, error) {
-	folder, err := GetMailFolder(folderID)
+func FetchOlderMailMessages(ctx context.Context, folderID int64) ([]mailstore.MailMessage, error) {
+	folder, err := mailstore.GetMailFolder(folderID)
 	if err != nil {
 		return nil, err
 	}
-	acc, err := GetMailAccount(folder.AccountID)
+	acc, err := mailstore.GetMailAccount(folder.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -411,20 +411,20 @@ func FetchOlderMailMessages(ctx context.Context, folderID int64) ([]MailMessage,
 	if err != nil {
 		return nil, err
 	}
-	msgs := make([]MailMessage, 0, len(headers))
+	msgs := make([]mailstore.MailMessage, 0, len(headers))
 	for _, h := range headers {
 		msgs = append(msgs, headerToRow(folder.AccountID, folderID, h))
 	}
-	if _, err := UpsertMailMessages(msgs); err != nil {
+	if _, err := mailstore.UpsertMailMessages(msgs); err != nil {
 		return nil, err
 	}
-	return ListMailMessages(MailMessageFilter{
+	return mailstore.ListMailMessages(mailstore.MailMessageFilter{
 		FolderID: folderID, Limit: 50,
 		BeforeAt: oldest.SentAt, BeforeID: oldest.ID,
 	})
 }
 
-func oldestCachedMessage(folderID int64) (*MailMessage, error) {
+func oldestCachedMessage(folderID int64) (*mailstore.MailMessage, error) {
 	row := store.ReadDB().QueryRow(`SELECT `+mailstore.MailMessageColumns+` FROM mail_messages
 		WHERE folder_id = ? ORDER BY sent_at ASC, id ASC LIMIT 1`, folderID)
 	m, err := mailstore.ScanMailMessage(row)

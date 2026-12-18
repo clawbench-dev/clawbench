@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/i18n"
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 )
 
 // MailFlagPatch is a partial flag update from the reader's action bar.
@@ -23,10 +25,10 @@ type MailFlagPatch struct {
 // SetMailMessageFlags pushes a flag change to the server and mirrors it
 // locally. The server is the source of truth: if it rejects the change the
 // local row is left alone and the caller sees the error.
-func SetMailMessageFlags(ctx context.Context, id int64, patch MailFlagPatch) (MailMessage, error) {
-	msg, err := GetMailMessage(id)
+func SetMailMessageFlags(ctx context.Context, id int64, patch MailFlagPatch) (mailstore.MailMessage, error) {
+	msg, err := mailstore.GetMailMessage(id)
 	if err != nil {
-		return MailMessage{}, err
+		return mailstore.MailMessage{}, err
 	}
 	seen, flagged := msg.Seen, msg.Flagged
 	if patch.Seen != nil {
@@ -39,17 +41,17 @@ func SetMailMessageFlags(ctx context.Context, id int64, patch MailFlagPatch) (Ma
 		return msg, nil
 	}
 	if err := setMailMessageFlags(ctx, msg, seen, flagged); err != nil {
-		return MailMessage{}, err
+		return mailstore.MailMessage{}, err
 	}
-	return GetMailMessage(id)
+	return mailstore.GetMailMessage(id)
 }
 
-func setMailMessageFlags(ctx context.Context, msg MailMessage, seen, flagged bool) error {
-	folder, err := GetMailFolder(msg.FolderID)
+func setMailMessageFlags(ctx context.Context, msg mailstore.MailMessage, seen, flagged bool) error {
+	folder, err := mailstore.GetMailFolder(msg.FolderID)
 	if err != nil {
 		return err
 	}
-	acc, err := GetMailAccount(msg.AccountID)
+	acc, err := mailstore.GetMailAccount(msg.AccountID)
 	if err != nil {
 		return err
 	}
@@ -77,7 +79,7 @@ func setMailMessageFlags(ctx context.Context, msg MailMessage, seen, flagged boo
 	if err := client.StoreFlags(ctx, folder.Path, msg.UID, add, remove); err != nil {
 		return err
 	}
-	if err := UpdateMailMessageFlags(msg.ID, seen, flagged, msg.Answered); err != nil {
+	if err := mailstore.UpdateMailMessageFlags(msg.ID, seen, flagged, msg.Answered); err != nil {
 		return err
 	}
 	if seen != msg.Seen {
@@ -85,7 +87,7 @@ func setMailMessageFlags(ctx context.Context, msg MailMessage, seen, flagged boo
 		if seen {
 			delta = -1
 		}
-		if err := AdjustMailFolderUnread(msg.FolderID, delta); err != nil {
+		if err := mailstore.AdjustMailFolderUnread(msg.FolderID, delta); err != nil {
 			return err
 		}
 	}
@@ -99,11 +101,11 @@ func setMailMessageFlags(ctx context.Context, msg MailMessage, seen, flagged boo
 // The cache update then mirrors the result so the list and the unread counter
 // do not wait for the next sync.
 func MarkMailFolderRead(ctx context.Context, folderID int64) error {
-	folder, err := GetMailFolder(folderID)
+	folder, err := mailstore.GetMailFolder(folderID)
 	if err != nil {
 		return err
 	}
-	acc, err := GetMailAccount(folder.AccountID)
+	acc, err := mailstore.GetMailAccount(folder.AccountID)
 	if err != nil {
 		return err
 	}
@@ -116,29 +118,29 @@ func MarkMailFolderRead(ctx context.Context, folderID int64) error {
 	if err := client.MarkAllSeen(ctx, folder.Path); err != nil {
 		return err
 	}
-	return MarkMailFolderReadLocally(folderID)
+	return mailstore.MarkMailFolderReadLocally(folderID)
 }
 
 // MoveMailMessage moves one message to another folder. The local row is
 // dropped rather than rewritten: the destination folder picks it up on its next
 // sync with the destination's own UID.
 func MoveMailMessage(ctx context.Context, id, destFolderID int64) error {
-	msg, err := GetMailMessage(id)
+	msg, err := mailstore.GetMailMessage(id)
 	if err != nil {
 		return err
 	}
-	src, err := GetMailFolder(msg.FolderID)
+	src, err := mailstore.GetMailFolder(msg.FolderID)
 	if err != nil {
 		return err
 	}
-	dest, err := GetMailFolder(destFolderID)
+	dest, err := mailstore.GetMailFolder(destFolderID)
 	if err != nil {
 		return err
 	}
 	if src.ID == dest.ID {
 		return nil
 	}
-	acc, err := GetMailAccount(msg.AccountID)
+	acc, err := mailstore.GetMailAccount(msg.AccountID)
 	if err != nil {
 		return err
 	}
@@ -151,12 +153,12 @@ func MoveMailMessage(ctx context.Context, id, destFolderID int64) error {
 	if err := client.Move(ctx, src.Path, msg.UID, dest.Path); err != nil {
 		return err
 	}
-	if err := DeleteMailMessageRow(id); err != nil {
+	if err := mailstore.DeleteMailMessageRow(id); err != nil {
 		return err
 	}
 	DeleteMailAttachmentFiles(id)
 	if !msg.Seen {
-		_ = AdjustMailFolderUnread(src.ID, -1)
+		_ = mailstore.AdjustMailFolderUnread(src.ID, -1)
 	}
 	return nil
 }
@@ -164,11 +166,11 @@ func MoveMailMessage(ctx context.Context, id, destFolderID int64) error {
 // DeleteMailMessage removes a message. Unless permanent is set and the account
 // has a Trash folder, it is moved there instead of being expunged.
 func DeleteMailMessage(ctx context.Context, id int64, permanent bool) error {
-	msg, err := GetMailMessage(id)
+	msg, err := mailstore.GetMailMessage(id)
 	if err != nil {
 		return err
 	}
-	folder, err := GetMailFolder(msg.FolderID)
+	folder, err := mailstore.GetMailFolder(msg.FolderID)
 	if err != nil {
 		return err
 	}
@@ -179,7 +181,7 @@ func DeleteMailMessage(ctx context.Context, id int64, permanent bool) error {
 		}
 	}
 
-	acc, err := GetMailAccount(msg.AccountID)
+	acc, err := mailstore.GetMailAccount(msg.AccountID)
 	if err != nil {
 		return err
 	}
@@ -192,27 +194,27 @@ func DeleteMailMessage(ctx context.Context, id int64, permanent bool) error {
 	if err := client.Delete(ctx, folder.Path, msg.UID); err != nil {
 		return err
 	}
-	if err := DeleteMailMessageRow(id); err != nil {
+	if err := mailstore.DeleteMailMessageRow(id); err != nil {
 		return err
 	}
 	DeleteMailAttachmentFiles(id)
 	if !msg.Seen {
-		_ = AdjustMailFolderUnread(folder.ID, -1)
+		_ = mailstore.AdjustMailFolderUnread(folder.ID, -1)
 	}
 	return nil
 }
 
-func findSpecialFolder(accountID int64, special string) (MailFolder, bool) {
-	folders, err := ListMailFolders(accountID)
+func findSpecialFolder(accountID int64, special string) (mailstore.MailFolder, bool) {
+	folders, err := mailstore.ListMailFolders(accountID)
 	if err != nil {
-		return MailFolder{}, false
+		return mailstore.MailFolder{}, false
 	}
 	for _, f := range folders {
 		if f.SpecialUse == special {
 			return f, true
 		}
 	}
-	return MailFolder{}, false
+	return mailstore.MailFolder{}, false
 }
 
 // MailOutgoingAttachment is a file already on disk, referenced by the composer.
@@ -248,7 +250,7 @@ func SendMail(ctx context.Context, req MailSendRequest) error {
 	if len(req.To) == 0 && len(req.Cc) == 0 && len(req.Bcc) == 0 {
 		return ErrMailNoRecipients
 	}
-	acc, err := GetMailAccount(req.AccountID)
+	acc, err := mailstore.GetMailAccount(req.AccountID)
 	if err != nil {
 		return err
 	}
@@ -294,7 +296,7 @@ func SendMail(ctx context.Context, req MailSendRequest) error {
 	}
 
 	if req.DraftID > 0 {
-		_ = DeleteMailDraft(req.DraftID)
+		_ = mailstore.DeleteMailDraft(req.DraftID)
 	}
 	return nil
 }
@@ -388,11 +390,11 @@ type MailReplyContext struct {
 
 // BuildMailReplyContext derives the composer defaults for reply/reply-all/forward.
 func BuildMailReplyContext(id int64, mode string) (MailReplyContext, error) {
-	msg, err := GetMailMessage(id)
+	msg, err := mailstore.GetMailMessage(id)
 	if err != nil {
 		return MailReplyContext{}, err
 	}
-	text, _, _, err := GetMailMessageBody(id)
+	text, _, _, err := mailstore.GetMailMessageBody(id)
 	if err != nil {
 		return MailReplyContext{}, err
 	}
@@ -427,7 +429,7 @@ func BuildMailReplyContext(id int64, mode string) (MailReplyContext, error) {
 	case "reply", "replyAll":
 		ctx.To = msg.FromAddr
 		if mode == "replyAll" {
-			ctx.Cc = FormatMailAddrs(msg.To)
+			ctx.Cc = mailstore.FormatMailAddrs(msg.To)
 		}
 	case "forward":
 		ctx.InReplyTo = ""
@@ -439,20 +441,20 @@ func BuildMailReplyContext(id int64, mode string) (MailReplyContext, error) {
 	return ctx, nil
 }
 
-func buildQuote(msg MailMessage, text string) string {
+func buildQuote(msg mailstore.MailMessage, text string) string {
 	var b strings.Builder
 	b.WriteString("\n\n")
-	b.WriteString(backgroundText("MailQuoteHeader") + "\n")
-	from := backgroundText("MailQuoteFrom") + ": "
+	b.WriteString(i18n.BackgroundText("MailQuoteHeader") + "\n")
+	from := i18n.BackgroundText("MailQuoteFrom") + ": "
 	if msg.FromName != "" {
 		b.WriteString(from + msg.FromName + " <" + msg.FromAddr + ">\n")
 	} else if msg.FromAddr != "" {
 		b.WriteString(from + msg.FromAddr + "\n")
 	}
 	if msg.SentAt > 0 {
-		b.WriteString(backgroundText("MailQuoteDate") + ": " + time.Unix(msg.SentAt, 0).Format("2006-01-02 15:04") + "\n")
+		b.WriteString(i18n.BackgroundText("MailQuoteDate") + ": " + time.Unix(msg.SentAt, 0).Format("2006-01-02 15:04") + "\n")
 	}
-	b.WriteString(backgroundText("MailQuoteSubject") + ": " + msg.Subject + "\n\n")
+	b.WriteString(i18n.BackgroundText("MailQuoteSubject") + ": " + msg.Subject + "\n\n")
 	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
 		b.WriteString("> " + line + "\n")
 	}

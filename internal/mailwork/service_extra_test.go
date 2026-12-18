@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 )
 
 // --- accounts: connectivity probe and cleanup ---
@@ -149,7 +150,7 @@ func TestSyncMailAccountDialFailure(t *testing.T) {
 		t.Fatal("expected the dial failure to abort the sync")
 	}
 	// The failure is remembered so the settings row can show it.
-	got, err := GetMailAccount(acc.ID)
+	got, err := mailstore.GetMailAccount(acc.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestFetchOlderMailMessages(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +207,7 @@ func TestFetchOlderMailMessages(t *testing.T) {
 		if err != nil || row == nil {
 			t.Fatalf("oldest: %v", err)
 		}
-		if err := DeleteMailMessageRow(row.ID); err != nil {
+		if err := mailstore.DeleteMailMessageRow(row.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -243,7 +244,7 @@ func TestFetchOlderMailMessagesPassesUIDNextHint(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +256,7 @@ func TestFetchOlderMailMessagesPassesUIDNextHint(t *testing.T) {
 	if err != nil || row == nil {
 		t.Fatalf("oldest: %v", err)
 	}
-	if err := DeleteMailMessageRow(row.ID); err != nil {
+	if err := mailstore.DeleteMailMessageRow(row.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,7 +280,7 @@ func TestFetchOlderMailMessagesEmptyCache(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +303,7 @@ func TestFetchOlderMailMessagesFetchFailure(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +381,7 @@ func TestGetMailMessageDetailFetchesBodyAndMarksSeen(t *testing.T) {
 		t.Fatal("fixture: a message over the prefetch ceiling must not be decoded by the sync")
 	}
 	// The seed marks even UIDs seen; force the unread path.
-	if err := UpdateMailMessageFlags(msgs[0].ID, false, false, false); err != nil {
+	if err := mailstore.UpdateMailMessageFlags(msgs[0].ID, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -429,10 +430,10 @@ func TestGetMailMessageDetailAlreadyCachedOnlyPushesFlag(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 	msgs, _ := listAccountMessages(t, acc.ID)
-	if err := SaveMailMessageBody(msgs[0].ID, "cached", "", "cached"); err != nil {
+	if err := mailstore.SaveMailMessageBody(msgs[0].ID, "cached", "", "cached"); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateMailMessageFlags(msgs[0].ID, false, false, false); err != nil {
+	if err := mailstore.UpdateMailMessageFlags(msgs[0].ID, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	f.flagOps = nil
@@ -516,13 +517,13 @@ func TestOpenMailAttachmentLocalPathIsReused(t *testing.T) {
 	if err := os.WriteFile(path, []byte("hi"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveMailAttachments(msgs[0].ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msgs[0].ID, []mailstore.MailAttachment{{
 		MessageID: msgs[0].ID, Filename: "note.txt", ContentType: "text/plain",
 		Size: 2, LocalPath: path,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, err := ListMailAttachments(msgs[0].ID)
+	atts, err := mailstore.ListMailAttachments(msgs[0].ID)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("list attachments: %v %d", err, len(atts))
 	}
@@ -561,7 +562,7 @@ func TestSetMailMessageFlagsServerFailureKeepsLocalRow(t *testing.T) {
 	if _, err := SetMailMessageFlags(context.Background(), msgs[0].ID, MailFlagPatch{Seen: &seen}); err == nil {
 		t.Fatal("expected the server rejection to surface")
 	}
-	after, err := GetMailMessage(msgs[0].ID)
+	after, err := mailstore.GetMailMessage(msgs[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestMoveMailMessageToAnotherFolder(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 	msgs, _ := listAccountMessages(t, acc.ID)
-	archive, err := GetMailFolderByPath(acc.ID, "Archive")
+	archive, err := mailstore.GetMailFolderByPath(acc.ID, "Archive")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +594,7 @@ func TestMoveMailMessageToAnotherFolder(t *testing.T) {
 	if len(f.moved) != 1 || !strings.Contains(f.moved[0], "->Archive") {
 		t.Fatalf("move not pushed to the server: %+v", f.moved)
 	}
-	if _, err := GetMailMessage(msgs[0].ID); err == nil {
+	if _, err := mailstore.GetMailMessage(msgs[0].ID); err == nil {
 		t.Fatal("the local row should be dropped: the destination re-adds it with its own UID")
 	}
 }
@@ -661,7 +662,7 @@ func TestDeleteMailMessagePermanentExpunges(t *testing.T) {
 	if len(f.deleted) != 1 {
 		t.Fatalf("expected an expunge, got %+v", f.deleted)
 	}
-	if _, err := GetMailMessage(msgs[0].ID); err == nil {
+	if _, err := mailstore.GetMailMessage(msgs[0].ID); err == nil {
 		t.Fatal("the local row should be gone")
 	}
 }
@@ -711,7 +712,7 @@ func TestSendMailCarriesAttachmentsAndDropsDraft(t *testing.T) {
 	if err := os.WriteFile(attPath, []byte("attached"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	draft, err := SaveMailDraft(MailDraft{AccountID: acc.ID, Subject: "draft", To: "bob@example.com"})
+	draft, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: acc.ID, Subject: "draft", To: "bob@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,7 +745,7 @@ func TestSendMailCarriesAttachmentsAndDropsDraft(t *testing.T) {
 	if len(f.appended) != 1 || !strings.HasPrefix(f.appended[0], "Sent/") {
 		t.Fatalf("the sent copy should be appended: %+v", f.appended)
 	}
-	if _, err := GetMailDraft(draft.ID); err == nil {
+	if _, err := mailstore.GetMailDraft(draft.ID); err == nil {
 		t.Fatal("the draft should be deleted after a successful send")
 	}
 }
@@ -891,7 +892,7 @@ func TestBodyDecodeBackfillsHasAttachments(t *testing.T) {
 	if _, err := GetMailMessageDetail(context.Background(), msgs[0].ID, false); err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	updated, err := GetMailMessage(msgs[0].ID)
+	updated, err := mailstore.GetMailMessage(msgs[0].ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -1061,24 +1062,24 @@ func TestMailStoreFolderHelpers(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatalf("by path: %v", err)
 	}
 	if folder.Total == 0 {
 		t.Fatal("folder counters should be populated by the sync")
 	}
-	if n, err := MailFolderCachedCount(folder.ID); err != nil || n == 0 {
+	if n, err := mailstore.MailFolderCachedCount(folder.ID); err != nil || n == 0 {
 		t.Fatalf("cached count = %d, %v", n, err)
 	}
 
-	if err := AdjustMailFolderUnread(folder.ID, -1); err != nil {
+	if err := mailstore.AdjustMailFolderUnread(folder.ID, -1); err != nil {
 		t.Fatalf("adjust: %v", err)
 	}
-	if err := ClearMailFolderMessages(folder.ID); err != nil {
+	if err := mailstore.ClearMailFolderMessages(folder.ID); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if n, _ := MailFolderCachedCount(folder.ID); n != 0 {
+	if n, _ := mailstore.MailFolderCachedCount(folder.ID); n != 0 {
 		t.Fatalf("expected an empty folder, got %d", n)
 	}
 }
@@ -1094,7 +1095,7 @@ func TestMailUnreadTotals(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 
-	rows, total, err := MailUnreadTotals()
+	rows, total, err := mailstore.MailUnreadTotals()
 	if err != nil {
 		t.Fatalf("unread totals: %v", err)
 	}
@@ -1109,21 +1110,21 @@ func TestMailUnreadTotals(t *testing.T) {
 func TestMailDraftListFiltersByAccount(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
-	other, err := CreateMailAccount(MailAccount{
+	other, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "其他", Email: "other@example.com", Username: "other@example.com",
 		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SaveMailDraft(MailDraft{AccountID: acc.ID, Subject: "mine"}); err != nil {
+	if _, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: acc.ID, Subject: "mine"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SaveMailDraft(MailDraft{AccountID: other.ID, Subject: "theirs"}); err != nil {
+	if _, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: other.ID, Subject: "theirs"}); err != nil {
 		t.Fatal(err)
 	}
 
-	mine, err := ListMailDrafts(acc.ID)
+	mine, err := mailstore.ListMailDrafts(acc.ID)
 	if err != nil {
 		t.Fatalf("list drafts: %v", err)
 	}
@@ -1132,7 +1133,7 @@ func TestMailDraftListFiltersByAccount(t *testing.T) {
 	}
 	// Drafts are account-scoped: an unset account id lists nothing rather
 	// than leaking another mailbox's drafts into the composer.
-	none, err := ListMailDrafts(0)
+	none, err := mailstore.ListMailDrafts(0)
 	if err != nil {
 		t.Fatalf("list drafts for account 0: %v", err)
 	}
@@ -1151,11 +1152,11 @@ func TestMarkMailFolderReadServerFailureKeepsLocal(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _, err := MailUnreadTotals()
+	before, _, err := mailstore.MailUnreadTotals()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1164,7 +1165,7 @@ func TestMarkMailFolderReadServerFailureKeepsLocal(t *testing.T) {
 	if err := MarkMailFolderRead(context.Background(), folder.ID); err == nil {
 		t.Fatal("expected the server failure to surface")
 	}
-	after, _, err := MailUnreadTotals()
+	after, _, err := mailstore.MailUnreadTotals()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1178,7 +1179,7 @@ func TestMarkMailFolderReadServerFailureKeepsLocal(t *testing.T) {
 func TestMailSyncWorkerTicksEnabledAccountsOnly(t *testing.T) {
 	setupMailDB(t)
 	enabled := newTestAccount(t)
-	disabled, err := CreateMailAccount(MailAccount{
+	disabled, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "停用", Email: "off@example.com", Username: "off@example.com",
 		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Enabled: false,
 	})
@@ -1200,11 +1201,11 @@ func TestMailSyncWorkerTicksEnabledAccountsOnly(t *testing.T) {
 	w.tick()
 
 	// Only the enabled account was synced; the disabled one keeps its zeroes.
-	on, err := GetMailAccount(enabled.ID)
+	on, err := mailstore.GetMailAccount(enabled.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	off, err := GetMailAccount(disabled.ID)
+	off, err := mailstore.GetMailAccount(disabled.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1240,15 +1241,15 @@ func TestMailSyncWorkerStartStopIsIdempotent(t *testing.T) {
 // listAccountMessages reads the cached messages of an account through its
 // folder: the message filter is folder-scoped on purpose (the list endpoint is
 // always opened from a folder).
-func listAccountMessages(t *testing.T, accountID int64) ([]MailMessage, error) {
+func listAccountMessages(t *testing.T, accountID int64) ([]mailstore.MailMessage, error) {
 	t.Helper()
-	folders, err := ListMailFolders(accountID)
+	folders, err := mailstore.ListMailFolders(accountID)
 	if err != nil {
 		return nil, err
 	}
-	var out []MailMessage
+	var out []mailstore.MailMessage
 	for _, f := range folders {
-		msgs, err := ListMailMessages(MailMessageFilter{FolderID: f.ID, Limit: 200})
+		msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: f.ID, Limit: 200})
 		if err != nil {
 			return nil, err
 		}

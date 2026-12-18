@@ -62,9 +62,3 @@ var (
 	UpsertMailFolder             = mailstore.UpsertMailFolder
 	UpsertMailMessages           = mailstore.UpsertMailMessages
 )
-
-// Address encoding helpers, kept addressable from the service tests.
-var (
-	marshalAddrs   = mailstore.MarshalAddrs
-	unmarshalAddrs = mailstore.UnmarshalAddrs
-)

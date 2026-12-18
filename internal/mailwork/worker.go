@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 )
 
@@ -135,7 +136,7 @@ func (w *MailSyncWorker) tick() {
 	if !model.ConfigInstance.Mail.Enabled {
 		return
 	}
-	accounts, err := ListMailAccounts()
+	accounts, err := mailstore.ListMailAccounts()
 	if err != nil {
 		slog.Warn("mail: list accounts failed", "error", err)
 		return

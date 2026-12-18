@@ -1,4 +1,4 @@
-package service
+package mailwork
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -100,12 +101,12 @@ func TestOpenMailAttachmentDanglingFolderAndAccount(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "a.txt", ContentType: "text/plain", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, err := ListMailAttachments(msg.ID)
+	atts, err := mailstore.ListMailAttachments(msg.ID)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("attachments: %v %d", err, len(atts))
 	}
@@ -130,16 +131,16 @@ func TestOpenMailAttachmentWithoutMatchingPart(t *testing.T) {
 			"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n",
 	)}
 	installFakeDialer(t, f)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "gone.pdf", ContentType: "application/pdf", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, _ := ListMailAttachments(msg.ID)
+	atts, _ := mailstore.ListMailAttachments(msg.ID)
 
 	_, _, err := OpenMailAttachment(context.Background(), atts[0].ID)
-	if !errors.Is(err, ErrMailAttachmentNotFound) {
-		t.Fatalf("expected ErrMailAttachmentNotFound, got %v", err)
+	if !errors.Is(err, mailstore.ErrMailAttachmentNotFound) {
+		t.Fatalf("expected mailstore.ErrMailAttachmentNotFound, got %v", err)
 	}
 }
 
@@ -150,12 +151,12 @@ func TestOpenMailAttachmentRawFailure(t *testing.T) {
 	f := newFakeClient()
 	f.raw[folder.Path] = map[uint32][]byte{msg.UID: []byte("x")}
 	installFakeDialer(t, f)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "a.txt", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, _ := ListMailAttachments(msg.ID)
+	atts, _ := mailstore.ListMailAttachments(msg.ID)
 	f.failOn = "raw"
 	if _, _, err := OpenMailAttachment(context.Background(), atts[0].ID); err == nil {
 		t.Fatal("expected the raw fetch failure to surface")
@@ -163,18 +164,18 @@ func TestOpenMailAttachmentRawFailure(t *testing.T) {
 }
 
 func TestSameAttachmentMatching(t *testing.T) {
-	row := MailAttachment{PartID: "1.2", ContentID: "cid1", Filename: "a.pdf"}
+	row := mailstore.MailAttachment{PartID: "1.2", ContentID: "cid1", Filename: "a.pdf"}
 	if !sameAttachment(row, mail.Attachment{PartID: "1.2"}) {
 		t.Error("part ids should match")
 	}
 	if sameAttachment(row, mail.Attachment{PartID: "9"}) {
 		t.Error("different part ids must not match")
 	}
-	byCID := MailAttachment{ContentID: "cid1", Filename: "a.pdf"}
+	byCID := mailstore.MailAttachment{ContentID: "cid1", Filename: "a.pdf"}
 	if !sameAttachment(byCID, mail.Attachment{ContentID: "cid1"}) {
 		t.Error("content ids should match when no part id is available")
 	}
-	byName := MailAttachment{Filename: "a.pdf"}
+	byName := mailstore.MailAttachment{Filename: "a.pdf"}
 	if !sameAttachment(byName, mail.Attachment{Filename: "a.pdf"}) {
 		t.Error("filenames are the last resort")
 	}
@@ -213,7 +214,7 @@ func TestStoreMailBodyRecordsInlineWithoutWritingFiles(t *testing.T) {
 	if err := storeMailBody(msg, raw, false); err != nil {
 		t.Fatalf("store body: %v", err)
 	}
-	atts, err := ListMailAttachments(msg.ID)
+	atts, err := mailstore.ListMailAttachments(msg.ID)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("attachments: %v %d", err, len(atts))
 	}
@@ -228,25 +229,25 @@ func TestDeleteMailAccountRemovesFoldersMessagesAndDrafts(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "a.txt", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SaveMailDraft(MailDraft{AccountID: acc.ID, Subject: "d"}); err != nil {
+	if _, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: acc.ID, Subject: "d"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := DeleteMailAccount(acc.ID); err != nil {
+	if err := mailstore.DeleteMailAccount(acc.ID); err != nil {
 		t.Fatalf("delete account: %v", err)
 	}
-	if _, err := GetMailFolder(folder.ID); err == nil {
+	if _, err := mailstore.GetMailFolder(folder.ID); err == nil {
 		t.Error("folders should be gone")
 	}
-	if _, err := GetMailMessage(msg.ID); err == nil {
+	if _, err := mailstore.GetMailMessage(msg.ID); err == nil {
 		t.Error("messages should be gone")
 	}
-	drafts, err := ListMailDrafts(acc.ID)
+	drafts, err := mailstore.ListMailDrafts(acc.ID)
 	if err != nil || len(drafts) != 0 {
 		t.Errorf("drafts should be gone: %v %d", err, len(drafts))
 	}
@@ -255,11 +256,11 @@ func TestDeleteMailAccountRemovesFoldersMessagesAndDrafts(t *testing.T) {
 func TestUpsertMailFolderUpdatesInPlace(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
-	first, err := UpsertMailFolder(MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
+	first, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := UpsertMailFolder(MailFolder{
+	second, err := mailstore.UpsertMailFolder(mailstore.MailFolder{
 		AccountID: acc.ID, Path: "INBOX", Name: "收件箱", Delimiter: "/", SpecialUse: mail.SpecialUseInbox,
 	})
 	if err != nil {
@@ -268,7 +269,7 @@ func TestUpsertMailFolderUpdatesInPlace(t *testing.T) {
 	if first != second {
 		t.Fatalf("the same path must keep its row: %d vs %d", first, second)
 	}
-	got, err := GetMailFolder(first)
+	got, err := mailstore.GetMailFolder(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestUpsertMailMessagesUpdatesExistingRow(t *testing.T) {
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 
-	rows, err := UpsertMailMessages([]MailMessage{{
+	rows, err := mailstore.UpsertMailMessages([]mailstore.MailMessage{{
 		AccountID: acc.ID, FolderID: folder.ID, UID: msg.UID, MessageID: "m1@example.com",
 		Subject: "改过", FromAddr: "boss@example.com", SentAt: msg.SentAt, Size: 42, Seen: true,
 	}})
@@ -302,10 +303,10 @@ func TestUpdateMailMessageFlagsByUID(t *testing.T) {
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 
-	if err := UpdateMailMessageFlagsByUID(folder.ID, msg.UID, true, true, true); err != nil {
+	if err := mailstore.UpdateMailMessageFlagsByUID(folder.ID, msg.UID, true, true, true); err != nil {
 		t.Fatalf("update by uid: %v", err)
 	}
-	got, err := GetMailMessage(msg.ID)
+	got, err := mailstore.GetMailMessage(msg.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,14 +317,14 @@ func TestUpdateMailMessageFlagsByUID(t *testing.T) {
 
 func TestListMailAccountsOrdersBySortOrder(t *testing.T) {
 	setupMailDB(t)
-	first, err := CreateMailAccount(MailAccount{
+	first, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "B", Email: "b@example.com", Username: "b@example.com",
 		IMAPHost: "imap", SMTPHost: "smtp", Enabled: true, SortOrder: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := CreateMailAccount(MailAccount{
+	second, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "A", Email: "a@example.com", Username: "a@example.com",
 		IMAPHost: "imap", SMTPHost: "smtp", Enabled: true, SortOrder: 1,
 	})
@@ -331,7 +332,7 @@ func TestListMailAccountsOrdersBySortOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	accounts, err := ListMailAccounts()
+	accounts, err := mailstore.ListMailAccounts()
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -346,14 +347,14 @@ func TestUpdateMailAccountKeepsPasswordWhenBlank(t *testing.T) {
 
 	acc.Name = "改名"
 	acc.Password = ""
-	updated, err := UpdateMailAccount(acc)
+	updated, err := mailstore.UpdateMailAccount(acc)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	if updated.Name != "改名" {
 		t.Fatalf("name not updated: %+v", updated)
 	}
-	full, err := GetMailAccount(acc.ID)
+	full, err := mailstore.GetMailAccount(acc.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

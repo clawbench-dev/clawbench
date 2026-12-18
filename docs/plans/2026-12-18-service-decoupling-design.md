@@ -126,12 +126,13 @@ mail 是内部内聚度最高的一块：8 个生产文件之间互相引用 72 
 
 所以「先搬 mail、后搬 scheduler」和「先搬 scheduler、后搬 mail」都走不通。破法是把这两个文件**留在 service 当适配层**，其余 6 个文件搬走：
 
-- 新建 `internal/mailwork`：`mail_accounts.go`、`mail_body.go`、`mail_attach.go`、`mail_sync.go`、`mail_worker.go`、`mail_actions.go`（约 1700 行 + 4789 行测试，25 个外部调用点）
+- 新建 `internal/mailwork`：`mail_accounts.go`、`mail_body.go`、`mail_attach.go`、`mail_sync.go`、`mail_worker.go`、`mail_actions.go`（1700 行 + 3724 行测试）
 - 留在 service：`mail_notify.go`（通知）、`mail_task_trigger.go`（任务触发）
-- 反向的那一个调用点用注入接上：`mail_sync.go:249` 调的 `notifyNewInboxMail` 改成 `mailwork.SetInboxNotifyHook(func(...))`，由 service 在启动时装配。**这是 `SetPersistBingStateFn` 的同一个形状**，不是新发明。
-- `backgroundText` 提到 `internal/i18n` 成为导出函数（它只有 3 行，`i18n` 已经 import `model`，不产生新的依赖方向）。
+- 两个调用点用注入接上（都在 `installDBHooks` 里装配）：`mailwork.SetInboxNotifyHook(notifyNewInboxMail)` 和 `mailwork.SetMailTriggerHook(FireMailTaskTriggers)`。**这是 `SetPersistBingStateFn` 的同一个形状**，不是新发明。
+- `backgroundText` 提到 `internal/i18n.BackgroundText`（`service` 里留一个同名的私有包装，其余调用点不动）。
+- `mail_body.go` 的 `fetchAndStoreMailBody` 要导出成 `mailwork.FetchAndStoreMailBody`（`mail_task_trigger.go` 的 body gate 调它）。
 
-做完之后 service 里剩 mail 的 2 个适配文件，`internal/mailwork` 对外只依赖 `internal/mail`（协议层，叶子包）、`internal/mailstore`（已搬出）、`internal/dbutil`、`internal/i18n`，一个都不在 service 的依赖者名单里，方向是对的。
+做完之后 service 里剩 mail 的 2 个适配文件，`internal/mailwork` 对外只依赖 `internal/mail`（协议层，叶子包）、`internal/mailstore`（已搬出）、`internal/i18n`、`internal/model`、`internal/store`，一个都不在 service 的依赖者名单里，方向是对的。
 
 ## 批次 3：先 share，再 live_notes
 
@@ -311,7 +312,39 @@ service 里留 `share_aliases.go`（13 个文件了，这一个 70 行），30 �
 
 **统计**：`internal/service` 143 个生产文件 / 59327 行 = 20 个运行时 + 13 个别名 + 110 个冻结例外。
 
+**批次 2** — mail 搬进 `internal/mailwork`
+
+| 新位置 | 来源 | 生产行 |
+|---|---|---|
+| `internal/mailwork/accounts.go` | `service/mail_accounts.go` | 89 |
+| `internal/mailwork/actions.go` | `service/mail_actions.go` | 460 |
+| `internal/mailwork/attach.go` | `service/mail_attach.go` | 249 |
+| `internal/mailwork/body.go` | `service/mail_body.go` | 328 |
+| `internal/mailwork/sync.go` | `service/mail_sync.go` | 438 |
+| `internal/mailwork/worker.go` | `service/mail_worker.go` | 164 |
+| `internal/mailwork/hooks.go`（新） | — | 45 |
+
+1799 行生产 + 3724 行测试。留在 service 的仍是 `mail_notify.go`（通知）和 `mail_task_trigger.go`（任务触发）——它们要调通知中心、IM 推送和调度器，那是运行时。
+
+三个新增的接缝：
+
+- `mailwork/hooks.go`：`SetInboxNotifyHook` / `SetMailTriggerHook` 两个注入点，在 `service/installDBHooks()` 里装配（那个 init 已经在做同一类事情：把 service 的能力交给不能 import service 的包）。
+- `internal/i18n/background.go`：`BackgroundText` 从 service 的私有函数提上来，`service/i18n_background.go` 变成一行转发，所有调用点不动。
+- `mailwork.FetchAndStoreMailBody` 导出（`mail_task_trigger.go` 的 body gate 要它）。
+
+测试的处理比 share 更费手脚，三件事：
+
+1. **七个测试文件整体跟走**（`mail_test.go` 连同它的 `fakeMailClient`、`setupMailDB`、`seedFolder`、`seedMessages`）。夹具改成自建内存库（`dbschema.MailDDL` + `MailTaskTriggerDDL`），不再依赖 `service.InitInMemoryDB`。
+2. **`mail_notify_test.go` / `mail_task_trigger_test.go` / `mail_trigger_helpers_test.go` 留在 service**——它们测的是通知与任务触发。为此新建 `internal/service/mail_helpers_test.go`：一份精简版的同一套夹具（假客户端 + 建表 + 账号种子），因为 mailwork 的测试夹具跨包不可见。
+3. **`TestReadOutgoingAttachmentRejectsDirectoryAndOversize` 搬到 mailwork**：它驱动的是 mailwork 的私有函数 `readOutgoingAttachment`，跟着代码走才对。为让 service 侧测试能替换拨号器，mailwork 加了一个 `SetDialerForTest`（生产代码里的一个显式测试钩子，和 `SetInboxNotifyHook` 同一个文件风格）。
+
+**验证**：`go build ./...`、`go vet ./internal/... ./cmd/...` 全过；`go test` 通过 `internal/mailwork`、`internal/i18n`、`internal/archguard`、`internal/sharestore`、`internal/dbutil`、`internal/service`（222s，全量）、`internal/plugin/mail`、`internal/handler -run 'Mail|mail|Notification'`。lint 只剩原有的 5 条。
+
+**统计**：`internal/service` 138 个生产文件 / 57645 行 = 20 个运行时 + 14 个别名 + 104 个冻结例外。
+
 ### 未做
 
-批次 2（mail）、3b（live_notes）、4（chat.go 读函数）、5（handler 白名单）待做。下一步最便宜仍是批次 2（mail 6 文件 → `internal/mailwork`）。
+批次 3b（live_notes）、4（chat.go 读函数）、5（handler 白名单）待做。
+
+**下一批 3b 的前提已经就绪**：share 的 4 个依赖解开了（批次 3a），剩下的 `BuiltinAgent*`、`ErrSummaryModelNotConfigured` 用注入即可——和批次 2 的 `hooks.go` 是同一个形状。
 

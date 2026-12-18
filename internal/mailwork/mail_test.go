@@ -1,7 +1,8 @@
-package service
+package mailwork
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -19,18 +22,15 @@ import (
 
 func setupMailDB(t *testing.T) {
 	t.Helper()
-	db, err := InitInMemoryDB()
+	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		t.Fatalf("init db: %v", err)
+		t.Fatalf("open db: %v", err)
 	}
-	if _, err := db.Exec(MailDDL); err != nil {
-		t.Fatalf("mail ddl: %v", err)
-	}
-	if _, err := db.Exec(MailTaskTriggerDDL); err != nil {
-		t.Fatalf("mail trigger ddl: %v", err)
-	}
-	if _, err := db.Exec(NotificationsDDL); err != nil {
-		t.Fatalf("notifications ddl: %v", err)
+	db.SetMaxOpenConns(1)
+	for _, ddl := range []string{dbschema.MailDDL, dbschema.MailTaskTriggerDDL} {
+		if _, err := db.Exec(ddl); err != nil {
+			t.Fatalf("ddl: %v", err)
+		}
 	}
 	cleanup := store.SetDBForTest(db, db)
 	prevDataDir := model.DataDir
@@ -54,9 +54,9 @@ func setupMailDB(t *testing.T) {
 	})
 }
 
-func newTestAccount(t *testing.T) MailAccount {
+func newTestAccount(t *testing.T) mailstore.MailAccount {
 	t.Helper()
-	acc, err := CreateMailAccount(MailAccount{
+	acc, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "工作邮箱", Email: "me@example.com", Username: "me@example.com",
 		Password: "secret", IMAPHost: "imap.example.com", IMAPPort: 993,
 		IMAPSecurity: "tls", SMTPHost: "smtp.example.com", SMTPPort: 465,
@@ -308,7 +308,7 @@ func TestMailAccountCRUDAndPasswordMasking(t *testing.T) {
 		t.Fatal("HasPassword should be true")
 	}
 
-	list, err := ListMailAccounts()
+	list, err := mailstore.ListMailAccounts()
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list: %v %d", err, len(list))
 	}
@@ -319,7 +319,7 @@ func TestMailAccountCRUDAndPasswordMasking(t *testing.T) {
 	// An empty password on update keeps the stored secret.
 	acc.Password = ""
 	acc.Name = "改名"
-	updated, err := UpdateMailAccount(acc)
+	updated, err := mailstore.UpdateMailAccount(acc)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -344,8 +344,8 @@ func TestSyncHonoursConfiguredSyncWindow(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 
-	folders, _ := ListMailFolders(acc.ID)
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID, Limit: 100})
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID, Limit: 100})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestSyncHonoursBodyPrefetchSetting(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
+	folders, _ := mailstore.ListMailFolders(acc.ID)
 	fetched := countFetchedBodies(t, folders[0].ID)
 	if fetched != 0 {
 		t.Fatalf("body_prefetch=0 decoded %d bodies, want 0", fetched)
@@ -391,7 +391,7 @@ func TestSyncHonoursBodyPrefetchSetting(t *testing.T) {
 
 func countFetchedBodies(t *testing.T, folderID int64) int {
 	t.Helper()
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: folderID, Limit: 100})
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folderID, Limit: 100})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -415,19 +415,19 @@ func TestDeleteMailAccountRemovesCachedRows(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
+	folders, _ := mailstore.ListMailFolders(acc.ID)
 	if len(folders) != 1 {
 		t.Fatalf("folders: %d", len(folders))
 	}
 
-	if err := DeleteMailAccount(acc.ID); err != nil {
+	if err := mailstore.DeleteMailAccount(acc.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	left, _ := ListMailAccounts()
+	left, _ := mailstore.ListMailAccounts()
 	if len(left) != 0 {
 		t.Fatalf("account not deleted")
 	}
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 	if len(msgs) != 0 {
 		t.Fatalf("messages not deleted: %d", len(msgs))
 	}
@@ -452,8 +452,8 @@ func TestSyncMailAccountStoresHeadersAndCounters(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 
-	folders, _ := ListMailFolders(acc.ID)
-	var inbox MailFolder
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	var inbox mailstore.MailFolder
 	for _, fo := range folders {
 		if fo.Path == "INBOX" {
 			inbox = fo
@@ -466,7 +466,7 @@ func TestSyncMailAccountStoresHeadersAndCounters(t *testing.T) {
 		t.Fatalf("uid window = %+v", inbox)
 	}
 
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: inbox.ID})
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: inbox.ID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -486,7 +486,7 @@ func TestSyncMailAccountStoresHeadersAndCounters(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
-	msgs, _ = ListMailMessages(MailMessageFilter{FolderID: inbox.ID})
+	msgs, _ = mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: inbox.ID})
 	if len(msgs) != 4 {
 		t.Fatalf("duplicated after resync: %d", len(msgs))
 	}
@@ -503,8 +503,8 @@ func TestSyncClearsCacheWhenUIDValidityChanges(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
-	before, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	before, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 	if len(before) != 3 {
 		t.Fatalf("setup: %d", len(before))
 	}
@@ -517,7 +517,7 @@ func TestSyncClearsCacheWhenUIDValidityChanges(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("resync: %v", err)
 	}
-	after, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	after, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 	if len(after) != 2 {
 		t.Fatalf("stale rows survived uidvalidity change: %d", len(after))
 	}
@@ -533,14 +533,14 @@ func TestListMailMessagesKeysetPaging(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
+	folders, _ := mailstore.ListMailFolders(acc.ID)
 
-	page1, err := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID, Limit: 2})
+	page1, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID, Limit: 2})
 	if err != nil || len(page1) != 2 {
 		t.Fatalf("page1: %v %d", err, len(page1))
 	}
 	last := page1[len(page1)-1]
-	page2, err := ListMailMessages(MailMessageFilter{
+	page2, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{
 		FolderID: folders[0].ID, Limit: 2, BeforeAt: last.SentAt, BeforeID: last.ID,
 	})
 	if err != nil || len(page2) != 2 {
@@ -586,8 +586,8 @@ func TestGetMailMessageDetailFetchesBodyAndAttachments(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 
 	detail, err := GetMailMessageDetail(context.Background(), msgs[0].ID, true)
 	if err != nil {
@@ -620,9 +620,9 @@ func TestSetMailMessageFlagsUpdatesLocalAndServer(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
-	var unseen MailMessage
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
+	var unseen mailstore.MailMessage
 	for _, m := range msgs {
 		if !m.Seen {
 			unseen = m
@@ -642,7 +642,7 @@ func TestSetMailMessageFlagsUpdatesLocalAndServer(t *testing.T) {
 	}
 	// seedMessages marks every even message seen, so exactly one was unread;
 	// marking it read takes the folder to zero.
-	folder, _ := GetMailFolder(folders[0].ID)
+	folder, _ := mailstore.GetMailFolder(folders[0].ID)
 	if folder.Unread != 0 {
 		t.Fatalf("unread should have dropped to 0, got %d", folder.Unread)
 	}
@@ -658,7 +658,7 @@ func TestMarkMailFolderReadMarksEveryMessage(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
+	folders, _ := mailstore.ListMailFolders(acc.ID)
 	if folders[0].Unread != 2 {
 		t.Fatalf("expected 2 unread after sync, got %d", folders[0].Unread)
 	}
@@ -676,13 +676,13 @@ func TestMarkMailFolderReadMarksEveryMessage(t *testing.T) {
 			t.Fatalf("server-side message %d still unseen", h.UID)
 		}
 	}
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 	for _, m := range msgs {
 		if !m.Seen {
 			t.Fatalf("cached message %d still unseen", m.ID)
 		}
 	}
-	folder, _ := GetMailFolder(folders[0].ID)
+	folder, _ := mailstore.GetMailFolder(folders[0].ID)
 	if folder.Unread != 0 {
 		t.Fatalf("unread should be 0, got %d", folder.Unread)
 	}
@@ -698,7 +698,7 @@ func TestMarkMailFolderReadLeavesCacheWhenServerFails(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
+	folders, _ := mailstore.ListMailFolders(acc.ID)
 
 	f.failOn = "mark all seen"
 	if err := MarkMailFolderRead(context.Background(), folders[0].ID); err == nil {
@@ -706,7 +706,7 @@ func TestMarkMailFolderReadLeavesCacheWhenServerFails(t *testing.T) {
 	}
 	f.failOn = ""
 
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: folders[0].ID})
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folders[0].ID})
 	unseen := 0
 	for _, m := range msgs {
 		if !m.Seen {
@@ -716,7 +716,7 @@ func TestMarkMailFolderReadLeavesCacheWhenServerFails(t *testing.T) {
 	if unseen != 2 {
 		t.Fatalf("cache must be untouched when the server rejects, got %d unseen", unseen)
 	}
-	folder, _ := GetMailFolder(folders[0].ID)
+	folder, _ := mailstore.GetMailFolder(folders[0].ID)
 	if folder.Unread != 2 {
 		t.Fatalf("unread counter must be untouched, got %d", folder.Unread)
 	}
@@ -733,14 +733,14 @@ func TestDeleteMailMessageMovesToTrash(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	folders, _ := ListMailFolders(acc.ID)
-	var inbox MailFolder
+	folders, _ := mailstore.ListMailFolders(acc.ID)
+	var inbox mailstore.MailFolder
 	for _, fo := range folders {
 		if fo.SpecialUse == mail.SpecialUseInbox {
 			inbox = fo
 		}
 	}
-	msgs, _ := ListMailMessages(MailMessageFilter{FolderID: inbox.ID})
+	msgs, _ := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: inbox.ID})
 
 	if err := DeleteMailMessage(context.Background(), msgs[0].ID, false); err != nil {
 		t.Fatalf("delete: %v", err)
@@ -805,9 +805,9 @@ func TestMailDraftRoundTrip(t *testing.T) {
 	setupMailDB(t)
 	acc := newTestAccount(t)
 
-	saved, err := SaveMailDraft(MailDraft{
+	saved, err := mailstore.SaveMailDraft(mailstore.MailDraft{
 		AccountID: acc.ID, To: "bob@example.com", Subject: "草稿",
-		BodyText: "内容", Attachments: []MailDraftFile{{Filename: "a.txt", Path: "/tmp/a.txt"}},
+		BodyText: "内容", Attachments: []mailstore.MailDraftFile{{Filename: "a.txt", Path: "/tmp/a.txt"}},
 	})
 	if err != nil {
 		t.Fatalf("save: %v", err)
@@ -817,19 +817,19 @@ func TestMailDraftRoundTrip(t *testing.T) {
 	}
 
 	saved.Subject = "改名"
-	updated, err := SaveMailDraft(saved)
+	updated, err := mailstore.SaveMailDraft(saved)
 	if err != nil || updated.Subject != "改名" {
 		t.Fatalf("update: %v %+v", err, updated)
 	}
 
-	list, _ := ListMailDrafts(acc.ID)
+	list, _ := mailstore.ListMailDrafts(acc.ID)
 	if len(list) != 1 {
 		t.Fatalf("list = %d", len(list))
 	}
-	if err := DeleteMailDraft(saved.ID); err != nil {
+	if err := mailstore.DeleteMailDraft(saved.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	list, _ = ListMailDrafts(acc.ID)
+	list, _ = mailstore.ListMailDrafts(acc.ID)
 	if len(list) != 0 {
 		t.Fatalf("draft not deleted")
 	}

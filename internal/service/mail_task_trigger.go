@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -334,7 +335,7 @@ func loadMailBodyForGate(msg MailMessage) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), mailTriggerBodyTimeout)
 	defer cancel()
-	if err := fetchAndStoreMailBody(ctx, msg, false); err != nil {
+	if err := mailwork.FetchAndStoreMailBody(ctx, msg, false); err != nil {
 		slog.Debug("mail task trigger: body fetch failed", "message", msg.ID, "error", err)
 		return ""
 	}

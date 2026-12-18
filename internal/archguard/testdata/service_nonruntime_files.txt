@@ -65,14 +65,8 @@ internal/service/live_notes_shots.go
 internal/service/live_notify.go
 internal/service/live_sfu.go
 internal/service/logger.go
-internal/service/mail_accounts.go
-internal/service/mail_actions.go
-internal/service/mail_attach.go
-internal/service/mail_body.go
 internal/service/mail_notify.go
-internal/service/mail_sync.go
 internal/service/mail_task_trigger.go
-internal/service/mail_worker.go
 internal/service/memory_prompt.go
 internal/service/midturn.go
 internal/service/notification_subjects.go

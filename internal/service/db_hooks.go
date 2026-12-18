@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"clawbench/internal/db"
+	"clawbench/internal/mailwork"
 )
 
 // The schema layer (internal/db) applies the data migrations that only touch
@@ -12,6 +13,12 @@ import (
 // through hooks instead of importing service (which would be a cycle).
 func installDBHooks() {
 	db.SetStartupRecovery(runStartupRecovery)
+	// The mail sync worker lives in internal/mailwork and must not import
+	// service, so the two things it has to call back into are injected here:
+	// announcing new inbox mail (notifications + IM push) and evaluating
+	// email-triggered tasks (the scheduler).
+	mailwork.SetInboxNotifyHook(notifyNewInboxMail)
+	mailwork.SetMailTriggerHook(FireMailTaskTriggers)
 	db.SetMigrationHooks(db.MigrationHooks{
 		SessionShares:       migrateSessionSharesToIDOnly,
 		NotificationSubjs:   migrateNotificationSubjects,

@@ -1,13 +1,15 @@
-package service
+package mailwork
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -73,11 +75,11 @@ func TestRefreshFolderFlagsPicksUpServerChanges(t *testing.T) {
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: folder.ID, Limit: 10})
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folder.ID, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +146,7 @@ func TestFetchOlderDialFailure(t *testing.T) {
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
 	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial }
+	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errors.New("no dial") }
 	t.Cleanup(func() { mailDialer = prev })
 
 	if _, err := FetchOlderMailMessages(context.Background(), folder.ID); err == nil {
@@ -177,7 +179,7 @@ func TestMailWorkerLoopStartsAndStops(t *testing.T) {
 	// Wait for at least one tick, then stop. The loop must exit promptly.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		got, err := GetMailAccount(acc.ID)
+		got, err := mailstore.GetMailAccount(acc.ID)
 		if err == nil && got.LastSyncAt > 0 {
 			break
 		}
@@ -185,7 +187,7 @@ func TestMailWorkerLoopStartsAndStops(t *testing.T) {
 	}
 	w.stop()
 
-	got, err := GetMailAccount(acc.ID)
+	got, err := mailstore.GetMailAccount(acc.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +257,7 @@ func TestMailWorkerTickSkipsWhenDisabled(t *testing.T) {
 	if dialed {
 		t.Fatal("the worker dialed IMAP while mail was disabled")
 	}
-	got, err := GetMailAccount(acc.ID)
+	got, err := mailstore.GetMailAccount(acc.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +298,7 @@ func TestStoreMailBodyWarnsOnUnwritableAttachmentDir(t *testing.T) {
 	if err := storeMailBody(msg, raw, true); err != nil {
 		t.Fatalf("store body: %v", err)
 	}
-	atts, err := ListMailAttachments(msg.ID)
+	atts, err := mailstore.ListMailAttachments(msg.ID)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("attachments: %v %d", err, len(atts))
 	}
@@ -312,12 +314,12 @@ func TestOpenMailAttachmentParseFailure(t *testing.T) {
 	f := newFakeClient()
 	f.raw[folder.Path] = map[uint32][]byte{msg.UID: []byte("not a message")}
 	installFakeDialer(t, f)
-	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
+	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "a.txt", Size: 1,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	atts, _ := ListMailAttachments(msg.ID)
+	atts, _ := mailstore.ListMailAttachments(msg.ID)
 
 	if _, _, err := OpenMailAttachment(context.Background(), atts[0].ID); err == nil {
 		t.Fatal("expected the parse failure to surface")
@@ -327,9 +329,9 @@ func TestOpenMailAttachmentParseFailure(t *testing.T) {
 // useClosedDB swaps in a handle that is already closed, so every query fails.
 func useClosedDB(t *testing.T) func() {
 	t.Helper()
-	db, err := InitInMemoryDB()
+	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		t.Fatalf("init db: %v", err)
+		t.Fatalf("open db: %v", err)
 	}
 	_ = db.Close()
 	return store.SetDBForTest(db, db)
