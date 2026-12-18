@@ -29,7 +29,6 @@ internal/service/db_hooks.go
 internal/service/dingtalk_subscribers.go
 internal/service/enterprise_auth.go
 internal/service/feishu_subscribers.go
-internal/service/file_shares.go
 internal/service/forge_event_context.go
 internal/service/forge_notification_recorder.go
 internal/service/forge_notify.go
@@ -98,12 +97,9 @@ internal/service/session_auto_title.go
 internal/service/session_cleanup.go
 internal/service/session_move.go
 internal/service/session_share_payload.go
-internal/service/session_shares.go
 internal/service/session_tag.go
 internal/service/setproc_unix.go
 internal/service/setproc_windows.go
-internal/service/share_security.go
-internal/service/share_switch.go
 internal/service/skills_prompt.go
 internal/service/speaker_identity.go
 internal/service/stream_coalescer.go

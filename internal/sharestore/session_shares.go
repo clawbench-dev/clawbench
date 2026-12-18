@@ -1,4 +1,4 @@
-package service
+package sharestore
 
 import (
 	"context"
@@ -41,7 +41,7 @@ import (
 // to what a fresh install gets from SessionSharesDDL (column order, NOT NULL,
 // defaults). DROP TABLE takes the index with it, so the index is recreated
 // inside the same transaction.
-func migrateSessionSharesToIDOnly() error {
+func MigrateSessionSharesToIDOnly() error {
 	ctx := context.Background()
 	tx, err := store.WriteBegin()
 	if err != nil {
@@ -90,7 +90,7 @@ func migrateSessionSharesToIDOnly() error {
 // into a constraint violation — or, before the index existed, leave two live
 // tokens where only one is reachable by session id.
 func UpsertSessionShare(sessionID string, messageIDs []int64) (token string, created bool, err error) {
-	return UpsertSessionShareWithSecurity(sessionID, messageIDs, "", shareLinkExpiry())
+	return UpsertSessionShareWithSecurity(sessionID, messageIDs, "", ShareLinkExpiry())
 }
 
 // UpsertSessionShareWithSecurity is UpsertSessionShare with a caller-chosen

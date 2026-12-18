@@ -1,4 +1,4 @@
-package service
+package sharestore
 
 import (
 	"crypto/rand"
@@ -23,13 +23,13 @@ import (
 // boundary. An empty root means "legacy row" — readers fall back to the shared
 // file's own directory (fail closed).
 
-// shareLinkExpiry returns the absolute expiry for a link created NOW, based on
+// ShareLinkExpiry returns the absolute expiry for a link created NOW, based on
 // the current share.link_ttl_days setting. nil means "never expires".
 //
 // The value is stored on the row rather than recomputed at read time: changing
 // the default must not retroactively kill (or extend) links that were handed
 // out under the old rule.
-func shareLinkExpiry() any {
+func ShareLinkExpiry() any {
 	days := model.ConfigInstance.Share.LinkTTLDays
 	if days <= 0 {
 		return nil
@@ -61,7 +61,7 @@ func GenerateShareToken() (string, error) {
 // same reason root is: the list is project-scoped and a row left on the 0
 // sentinel would be invisible in every project.
 func UpsertFileShare(path, name, root, projectPath string) (token string, created bool, err error) {
-	return UpsertFileShareWithSecurity(path, name, root, projectPath, "", shareLinkExpiry())
+	return UpsertFileShareWithSecurity(path, name, root, projectPath, "", ShareLinkExpiry())
 }
 
 // UpsertFileShareWithSecurity is UpsertFileShare with a caller-chosen access

@@ -1,10 +1,11 @@
-package service_test
+package sharestore_test
 
 import (
 	"database/sql"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,7 @@ func setupShareSwitchDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 
-	for _, ddl := range []string{store.ProjectsDDL, service.FileSharesDDL, service.SessionSharesDDL, service.LiveNotesDDL, service.ShareViewsDDL} {
+	for _, ddl := range []string{store.ProjectsDDL, dbschema.FileSharesDDL, dbschema.SessionSharesDDL, dbschema.LiveNotesDDL, dbschema.ShareViewsDDL} {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err)
 	}
@@ -48,7 +49,7 @@ func TestRevokeAllShares_RevokesAllThreeKinds(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	res, err := service.RevokeAllShares()
+	res, err := sharestore.RevokeAllShares()
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, res.FileShares)
 	assert.EqualValues(t, 1, res.SessionShares)
@@ -72,7 +73,7 @@ func TestRevokeAllShares_NoopWhenEmpty(t *testing.T) {
 	db := setupShareSwitchDB(t)
 	defer func() { _ = db.Close() }()
 
-	res, err := service.RevokeAllShares()
+	res, err := sharestore.RevokeAllShares()
 	require.NoError(t, err)
 	assert.Zero(t, res.FileShares)
 	assert.Zero(t, res.SessionShares)

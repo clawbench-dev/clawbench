@@ -1,4 +1,4 @@
-package service_test
+package sharestore_test
 
 import (
 	"database/sql"
@@ -6,7 +6,8 @@ import (
 
 	"clawbench/internal/store"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,9 +27,9 @@ func setupTestDBForSessionShares(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 
-	_, err = db.Exec(service.SessionSharesDDL)
+	_, err = db.Exec(dbschema.SessionSharesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.ShareViewsDDL)
+	_, err = db.Exec(dbschema.ShareViewsDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS projects (
@@ -86,12 +87,12 @@ func TestSessionShares_UpsertCreatesNewToken(t *testing.T) {
 
 	seedListedSessionTitled(t, db, "sess-1", "/proj", "My chat", "codebuddy")
 
-	token, created, err := service.UpsertSessionShare("sess-1", []int64{7, 9, 11, 13})
+	token, created, err := sharestore.UpsertSessionShare("sess-1", []int64{7, 9, 11, 13})
 	require.NoError(t, err)
 	assert.True(t, created)
 	assert.Len(t, token, 32, "token is 32 hex chars (128 bits)")
 
-	share, ok, err := service.GetSessionShareByToken(token)
+	share, ok, err := sharestore.GetSessionShareByToken(token)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, []int64{7, 9, 11, 13}, share.MessageIDs)
@@ -108,7 +109,7 @@ func TestSessionShares_UpsertRejectsEmptySelection(t *testing.T) {
 	db := setupTestDBForSessionShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, err := service.UpsertSessionShare("sess-1", nil)
+	_, _, err := sharestore.UpsertSessionShare("sess-1", nil)
 	require.Error(t, err)
 }
 
@@ -121,20 +122,20 @@ func TestSessionShares_UpsertRotatesToken(t *testing.T) {
 
 	seedListedSession(t, db, "sess-1", "/proj", false)
 
-	token1, created, err := service.UpsertSessionShare("sess-1", []int64{1})
+	token1, created, err := sharestore.UpsertSessionShare("sess-1", []int64{1})
 	require.NoError(t, err)
 	assert.True(t, created)
 
-	token2, created, err := service.UpsertSessionShare("sess-1", []int64{1, 2})
+	token2, created, err := sharestore.UpsertSessionShare("sess-1", []int64{1, 2})
 	require.NoError(t, err)
 	assert.False(t, created, "second upsert for the same session is a rotation")
 	assert.NotEqual(t, token1, token2)
 
-	_, ok, err := service.GetSessionShareByToken(token1)
+	_, ok, err := sharestore.GetSessionShareByToken(token1)
 	require.NoError(t, err)
 	assert.False(t, ok, "old token must be revoked after rotation")
 
-	share, ok, err := service.GetSessionShareByToken(token2)
+	share, ok, err := sharestore.GetSessionShareByToken(token2)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, []int64{1, 2}, share.MessageIDs)
@@ -149,15 +150,15 @@ func TestSessionShares_GetBySession(t *testing.T) {
 	db := setupTestDBForSessionShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, ok, err := service.GetSessionShareBySession("nope")
+	_, ok, err := sharestore.GetSessionShareBySession("nope")
 	require.NoError(t, err)
 	assert.False(t, ok)
 
 	seedListedSession(t, db, "sess-1", "/proj", false)
-	token, _, err := service.UpsertSessionShare("sess-1", []int64{1})
+	token, _, err := sharestore.UpsertSessionShare("sess-1", []int64{1})
 	require.NoError(t, err)
 
-	got, ok, err := service.GetSessionShareBySession("sess-1")
+	got, ok, err := sharestore.GetSessionShareBySession("sess-1")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, token, got)
@@ -170,7 +171,7 @@ func TestSessionShares_GetByTokenUnknownIsNotAnError(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	for _, token := range []string{"", "deadbeef"} {
-		share, ok, err := service.GetSessionShareByToken(token)
+		share, ok, err := sharestore.GetSessionShareByToken(token)
 		require.NoError(t, err, "token=%q", token)
 		assert.False(t, ok)
 		assert.Empty(t, share.Token)
@@ -185,10 +186,10 @@ func TestSessionShares_GetByTokenOrphanIsAMiss(t *testing.T) {
 	db := setupTestDBForSessionShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, _, err := service.UpsertSessionShare("orphan", []int64{1})
+	token, _, err := sharestore.UpsertSessionShare("orphan", []int64{1})
 	require.NoError(t, err)
 
-	_, ok, err := service.GetSessionShareByToken(token)
+	_, ok, err := sharestore.GetSessionShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -203,7 +204,7 @@ func TestSessionShares_GetByTokenBadMessageIDsSurfaces(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO session_shares (token, session_id, message_ids) VALUES ('t', 'sess-1', '{not json')`)
 	require.NoError(t, err)
 
-	_, _, err = service.GetSessionShareByToken("t")
+	_, _, err = sharestore.GetSessionShareByToken("t")
 	require.Error(t, err)
 }
 
@@ -212,12 +213,12 @@ func TestSessionShares_DeleteBySession(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	seedListedSession(t, db, "sess-1", "/proj", false)
-	token, _, err := service.UpsertSessionShare("sess-1", []int64{1})
+	token, _, err := sharestore.UpsertSessionShare("sess-1", []int64{1})
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteSessionShareBySession("sess-1"))
+	require.NoError(t, sharestore.DeleteSessionShareBySession("sess-1"))
 
-	_, ok, err := service.GetSessionShareByToken(token)
+	_, ok, err := sharestore.GetSessionShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -226,7 +227,7 @@ func TestSessionShares_ListEmptyIsNonNil(t *testing.T) {
 	db := setupTestDBForSessionShares(t)
 	defer func() { _ = db.Close() }()
 
-	shares, err := service.ListSessionShares("/proj")
+	shares, err := sharestore.ListSessionShares("/proj")
 	require.NoError(t, err)
 	assert.NotNil(t, shares, "must be non-nil so JSON encodes as []")
 	assert.Empty(t, shares)
@@ -238,12 +239,12 @@ func TestSessionShares_ListNewestFirst(t *testing.T) {
 
 	seedListedSessionTitled(t, db, "s1", "/proj", "first", "codebuddy")
 	seedListedSessionTitled(t, db, "s2", "/proj", "second", "claude")
-	_, _, err := service.UpsertSessionShare("s1", []int64{1})
+	_, _, err := sharestore.UpsertSessionShare("s1", []int64{1})
 	require.NoError(t, err)
-	_, _, err = service.UpsertSessionShare("s2", []int64{1, 2})
+	_, _, err = sharestore.UpsertSessionShare("s2", []int64{1, 2})
 	require.NoError(t, err)
 
-	shares, err := service.ListSessionShares("/proj")
+	shares, err := sharestore.ListSessionShares("/proj")
 	require.NoError(t, err)
 	require.Len(t, shares, 2)
 	assert.Equal(t, "s2", shares[0].SessionID, "newest first")
@@ -263,12 +264,12 @@ func TestSessionShares_ListIsProjectScoped(t *testing.T) {
 
 	seedListedSessionTitled(t, db, "mine", "/proj-a", "my conversation", "codebuddy")
 	seedListedSessionTitled(t, db, "theirs", "/proj-b", "their conversation", "codebuddy")
-	_, _, err := service.UpsertSessionShare("mine", []int64{1})
+	_, _, err := sharestore.UpsertSessionShare("mine", []int64{1})
 	require.NoError(t, err)
-	_, _, err = service.UpsertSessionShare("theirs", []int64{1})
+	_, _, err = sharestore.UpsertSessionShare("theirs", []int64{1})
 	require.NoError(t, err)
 
-	shares, err := service.ListSessionShares("/proj-a")
+	shares, err := sharestore.ListSessionShares("/proj-a")
 	require.NoError(t, err)
 	require.Len(t, shares, 1, "only this project's share may be listed")
 	assert.Equal(t, "mine", shares[0].SessionID)
@@ -284,16 +285,16 @@ func TestSessionShares_ListIncludesArchivedWithFlag(t *testing.T) {
 
 	seedListedSession(t, db, "live", "/proj", false)
 	seedListedSession(t, db, "gone", "/proj", true)
-	_, _, err := service.UpsertSessionShare("live", []int64{1})
+	_, _, err := sharestore.UpsertSessionShare("live", []int64{1})
 	require.NoError(t, err)
-	_, _, err = service.UpsertSessionShare("gone", []int64{1})
+	_, _, err = sharestore.UpsertSessionShare("gone", []int64{1})
 	require.NoError(t, err)
 
-	shares, err := service.ListSessionShares("/proj")
+	shares, err := sharestore.ListSessionShares("/proj")
 	require.NoError(t, err)
 	require.Len(t, shares, 2, "an archived session must not lose its revocable share")
 
-	byID := map[string]service.SessionShare{}
+	byID := map[string]sharestore.SessionShare{}
 	for _, s := range shares {
 		byID[s.SessionID] = s
 	}
@@ -310,10 +311,10 @@ func TestSessionShares_ListDropsSharesWithoutASessionRow(t *testing.T) {
 
 	// Insert a share with no matching chat_sessions row (simulates a share that
 	// somehow outlived its session).
-	_, _, err := service.UpsertSessionShare("orphan", []int64{1})
+	_, _, err := sharestore.UpsertSessionShare("orphan", []int64{1})
 	require.NoError(t, err)
 
-	shares, err := service.ListSessionShares("/proj")
+	shares, err := sharestore.ListSessionShares("/proj")
 	require.NoError(t, err)
 	assert.Empty(t, shares, "a share with no session row must not be listed")
 }
@@ -324,6 +325,6 @@ func TestSessionShares_UpsertRequiresSessionID(t *testing.T) {
 	db := setupTestDBForSessionShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, err := service.UpsertSessionShare("", []int64{1})
+	_, _, err := sharestore.UpsertSessionShare("", []int64{1})
 	require.Error(t, err)
 }

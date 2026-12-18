@@ -1,4 +1,4 @@
-package service_test
+package sharestore_test
 
 import (
 	"database/sql"
@@ -6,7 +6,8 @@ import (
 
 	"clawbench/internal/store"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,9 +30,9 @@ func setupTestDBForFileShares(t *testing.T) *sql.DB {
 	// resolver needs the table even in a fixture that never lists projects.
 	_, err = db.Exec(store.ProjectsDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.FileSharesDDL)
+	_, err = db.Exec(dbschema.FileSharesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.ShareViewsDDL)
+	_, err = db.Exec(dbschema.ShareViewsDDL)
 	require.NoError(t, err)
 
 	cleanup := store.SetDBForTest(db, db)
@@ -43,12 +44,12 @@ func TestFileShares_UpsertCreatesNewToken(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, created, err := service.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
+	token, created, err := sharestore.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
 	require.NoError(t, err)
 	assert.True(t, created)
 	assert.Len(t, token, 32)
 
-	path, name, _, ok, err := service.GetFileShareByToken(token)
+	path, name, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "/tmp/a.md", path)
@@ -59,20 +60,20 @@ func TestFileShares_UpsertRotatesToken(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token1, created, err := service.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
+	token1, created, err := sharestore.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
 	require.NoError(t, err)
 	assert.True(t, created)
 
-	token2, created, err := service.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
+	token2, created, err := sharestore.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.NotEqual(t, token1, token2, "rotating must issue a fresh token")
 
 	// Old token revoked, new token live.
-	_, _, _, ok, err := service.GetFileShareByToken(token1)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token1)
 	require.NoError(t, err)
 	assert.False(t, ok, "old token must be invalid after rotation")
-	_, _, _, ok, err = service.GetFileShareByToken(token2)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(token2)
 	require.NoError(t, err)
 	assert.True(t, ok)
 }
@@ -82,14 +83,14 @@ func TestFileShares_GetFileShareByPath(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	// No share yet.
-	_, _, ok, err := service.GetFileShareByPath("/tmp/none.md")
+	_, _, ok, err := sharestore.GetFileShareByPath("/tmp/none.md")
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	token, _, err := service.UpsertFileShare("/tmp/b.md", "b.md", "/tmp", testProject)
+	token, _, err := sharestore.UpsertFileShare("/tmp/b.md", "b.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	gotToken, name, ok, err := service.GetFileShareByPath("/tmp/b.md")
+	gotToken, name, ok, err := sharestore.GetFileShareByPath("/tmp/b.md")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, token, gotToken)
@@ -100,11 +101,11 @@ func TestFileShares_GetByTokenUnknownReturnsFalse(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, _, ok, err := service.GetFileShareByToken("deadbeefdeadbeefdeadbeefdeadbeef")
+	_, _, _, ok, err := sharestore.GetFileShareByToken("deadbeefdeadbeefdeadbeefdeadbeef")
 	require.NoError(t, err)
 	assert.False(t, ok)
 	// Empty token also resolves false without error.
-	_, _, _, ok, err = service.GetFileShareByToken("")
+	_, _, _, ok, err = sharestore.GetFileShareByToken("")
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -113,11 +114,11 @@ func TestFileShares_DeleteByToken(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, _, err := service.UpsertFileShare("/tmp/c.md", "c.md", "/tmp", testProject)
+	token, _, err := sharestore.UpsertFileShare("/tmp/c.md", "c.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileShareByToken(token))
-	_, _, _, ok, err := service.GetFileShareByToken(token)
+	require.NoError(t, sharestore.DeleteFileShareByToken(token))
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -126,11 +127,11 @@ func TestFileShares_DeleteByPath(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, _, err := service.UpsertFileShare("/tmp/d.md", "d.md", "/tmp", testProject)
+	token, _, err := sharestore.UpsertFileShare("/tmp/d.md", "d.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileShareByPath("/tmp/d.md"))
-	_, _, _, ok, err := service.GetFileShareByToken(token)
+	require.NoError(t, sharestore.DeleteFileShareByPath("/tmp/d.md"))
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -140,24 +141,24 @@ func TestFileShares_DeleteSharesUnderPath(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	// Shares at the dir itself, directly under it, and nested.
-	_, _, err := service.UpsertFileShare("/tmp/docs", "docs", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/docs", "docs", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/docs/readme.md", "readme.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/docs/readme.md", "readme.md", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/docs/sub/deep.txt", "deep.txt", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/docs/sub/deep.txt", "deep.txt", "/tmp", testProject)
 	require.NoError(t, err)
 	// Unrelated path sharing a prefix must survive.
-	unrelated, _, err := service.UpsertFileShare("/tmp/docs-other/x.md", "x.md", "/tmp", testProject)
+	unrelated, _, err := sharestore.UpsertFileShare("/tmp/docs-other/x.md", "x.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileSharesUnderPath("/tmp/docs"))
+	require.NoError(t, sharestore.DeleteFileSharesUnderPath("/tmp/docs"))
 
 	for _, p := range []string{"/tmp/docs", "/tmp/docs/readme.md", "/tmp/docs/sub/deep.txt"} {
-		_, _, ok, err := service.GetFileShareByPath(p)
+		_, _, ok, err := sharestore.GetFileShareByPath(p)
 		require.NoError(t, err)
 		assert.False(t, ok, "share for %s should be removed", p)
 	}
-	_, _, _, ok, err := service.GetFileShareByToken(unrelated)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(unrelated)
 	require.NoError(t, err)
 	assert.True(t, ok, "unrelated prefix share must survive")
 }
@@ -168,16 +169,16 @@ func TestFileShares_DeleteSharesUnderPath_EscapesLikeWildcards(t *testing.T) {
 
 	// A directory containing SQL LIKE wildcards — must still be literal.
 	dir := "/tmp/doc_100%/readme.md"
-	token, _, err := service.UpsertFileShare(dir, "readme.md", "/tmp", testProject)
+	token, _, err := sharestore.UpsertFileShare(dir, "readme.md", "/tmp", testProject)
 	require.NoError(t, err)
 
 	// A share under a directory that would match if wildcards were not escaped.
-	_, _, err = service.UpsertFileShare("/tmp/docX100Xreadme.md", "readme.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/docX100Xreadme.md", "readme.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileSharesUnderPath("/tmp/doc_100%"))
+	require.NoError(t, sharestore.DeleteFileSharesUnderPath("/tmp/doc_100%"))
 
-	_, _, _, ok, err := service.GetFileShareByToken(token)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok, "literal-prefix share should be removed")
 
@@ -201,23 +202,23 @@ func TestFileShares_DeleteSharesUnderPath_WindowsBackslashChildren(t *testing.T)
 	childFile := dir + `\a.md`
 	nestedFile := dir + `\sub\b.md`
 
-	childTok, _, err := service.UpsertFileShare(childFile, "a.md", "/tmp", testProject)
+	childTok, _, err := sharestore.UpsertFileShare(childFile, "a.md", "/tmp", testProject)
 	require.NoError(t, err)
-	nestedTok, _, err := service.UpsertFileShare(nestedFile, "b.md", "/tmp", testProject)
+	nestedTok, _, err := sharestore.UpsertFileShare(nestedFile, "b.md", "/tmp", testProject)
 	require.NoError(t, err)
 	// Sibling sharing a prefix (docs-other) must survive.
-	otherTok, _, err := service.UpsertFileShare(dir+`-other\x.md`, "x.md", "/tmp", testProject)
+	otherTok, _, err := sharestore.UpsertFileShare(dir+`-other\x.md`, "x.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileSharesUnderPath(dir))
+	require.NoError(t, sharestore.DeleteFileSharesUnderPath(dir))
 
-	_, _, _, ok, err := service.GetFileShareByToken(childTok)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(childTok)
 	require.NoError(t, err)
 	assert.False(t, ok, "direct child share must be revoked")
-	_, _, _, ok, err = service.GetFileShareByToken(nestedTok)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(nestedTok)
 	require.NoError(t, err)
 	assert.False(t, ok, "nested child share must be revoked")
-	_, _, _, ok, err = service.GetFileShareByToken(otherTok)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(otherTok)
 	require.NoError(t, err)
 	assert.True(t, ok, "prefix sibling share must survive")
 }
@@ -226,27 +227,27 @@ func TestFileShares_DeleteByPaths(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, err := service.UpsertFileShare("/tmp/e1.md", "e1.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/e1.md", "e1.md", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/e2.md", "e2.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/e2.md", "e2.md", "/tmp", testProject)
 	require.NoError(t, err)
-	keepToken, _, err := service.UpsertFileShare("/tmp/keep.md", "keep.md", "/tmp", testProject)
+	keepToken, _, err := sharestore.UpsertFileShare("/tmp/keep.md", "keep.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteFileShareByPaths([]string{"/tmp/e1.md", "/tmp/e2.md", ""}))
+	require.NoError(t, sharestore.DeleteFileShareByPaths([]string{"/tmp/e1.md", "/tmp/e2.md", ""}))
 
-	_, _, ok, err := service.GetFileShareByPath("/tmp/e1.md")
+	_, _, ok, err := sharestore.GetFileShareByPath("/tmp/e1.md")
 	require.NoError(t, err)
 	assert.False(t, ok)
-	_, _, ok, err = service.GetFileShareByPath("/tmp/e2.md")
+	_, _, ok, err = sharestore.GetFileShareByPath("/tmp/e2.md")
 	require.NoError(t, err)
 	assert.False(t, ok)
-	_, _, _, ok, err = service.GetFileShareByToken(keepToken)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(keepToken)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
 	// Empty input is a no-op.
-	require.NoError(t, service.DeleteFileShareByPaths(nil))
+	require.NoError(t, sharestore.DeleteFileShareByPaths(nil))
 }
 
 // ─── DB error branches ───────────────────────────────────────────────────────
@@ -268,7 +269,7 @@ func TestFileShares_Upsert_GetByPathReadError(t *testing.T) {
 	cleanup := store.SetDBForTest(db, closedSQLite(t))
 	defer cleanup()
 
-	_, _, err := service.UpsertFileShare("/tmp/err.md", "err.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/err.md", "err.md", "/tmp", testProject)
 	assert.Error(t, err, "read failure in UpsertFileShare must surface")
 }
 
@@ -281,7 +282,7 @@ func TestFileShares_Upsert_WriteErrorOnInsert(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	_, _, err := service.UpsertFileShare("/tmp/err2.md", "err2.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/err2.md", "err2.md", "/tmp", testProject)
 	assert.Error(t, err, "write failure in UpsertFileShare must surface")
 }
 
@@ -289,7 +290,7 @@ func TestFileShares_Upsert_RotateWriteError(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 
 	// Pre-create an existing share so the rotate path (DELETE then INSERT) runs.
-	token, created, err := service.UpsertFileShare("/tmp/rot.md", "rot.md", "/tmp", testProject)
+	token, created, err := sharestore.UpsertFileShare("/tmp/rot.md", "rot.md", "/tmp", testProject)
 	require.NoError(t, err)
 	require.True(t, created)
 	require.NotEmpty(t, token)
@@ -298,7 +299,7 @@ func TestFileShares_Upsert_RotateWriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	_, _, err = service.UpsertFileShare("/tmp/rot.md", "rot.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/rot.md", "rot.md", "/tmp", testProject)
 	assert.Error(t, err, "rotate DELETE failure must surface")
 }
 
@@ -313,7 +314,7 @@ func TestFileShares_GetByToken_ScanError(t *testing.T) {
 	_, err = db.Exec("INSERT INTO file_shares (token, path) VALUES (?, ?)", "tok1", "/tmp/t.md")
 	require.NoError(t, err)
 
-	_, _, _, ok, err := service.GetFileShareByToken("tok1")
+	_, _, _, ok, err := sharestore.GetFileShareByToken("tok1")
 	assert.False(t, ok)
 	assert.Error(t, err, "scan failure must surface as an error")
 }
@@ -325,7 +326,7 @@ func TestFileShares_GetByToken_SQLQueryError(t *testing.T) {
 	cleanup := store.SetDBForTest(db, closedSQLite(t))
 	defer cleanup()
 
-	_, _, _, _, err := service.GetFileShareByToken("abc")
+	_, _, _, _, err := sharestore.GetFileShareByToken("abc")
 	assert.Error(t, err, "query on a closed read DB must error")
 }
 
@@ -336,7 +337,7 @@ func TestFileShares_GetByPath_SQLQueryError(t *testing.T) {
 	cleanup := store.SetDBForTest(db, closedSQLite(t))
 	defer cleanup()
 
-	_, _, _, err := service.GetFileShareByPath("/tmp/x.md")
+	_, _, _, err := sharestore.GetFileShareByPath("/tmp/x.md")
 	assert.Error(t, err, "query on a closed read DB must error")
 }
 
@@ -347,7 +348,7 @@ func TestFileShares_DeleteByToken_WriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	assert.Error(t, service.DeleteFileShareByToken("abc"))
+	assert.Error(t, sharestore.DeleteFileShareByToken("abc"))
 }
 
 func TestFileShares_DeleteByPath_WriteError(t *testing.T) {
@@ -357,7 +358,7 @@ func TestFileShares_DeleteByPath_WriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	assert.Error(t, service.DeleteFileShareByPath("/tmp/x.md"))
+	assert.Error(t, sharestore.DeleteFileShareByPath("/tmp/x.md"))
 }
 
 func TestFileShares_DeleteUnderPath_WriteError(t *testing.T) {
@@ -367,7 +368,7 @@ func TestFileShares_DeleteUnderPath_WriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	assert.Error(t, service.DeleteFileSharesUnderPath("/tmp/docs"))
+	assert.Error(t, sharestore.DeleteFileSharesUnderPath("/tmp/docs"))
 }
 
 func TestFileShares_DeleteByPaths_WriteError(t *testing.T) {
@@ -377,7 +378,7 @@ func TestFileShares_DeleteByPaths_WriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	assert.Error(t, service.DeleteFileShareByPaths([]string{"/tmp/a.md"}))
+	assert.Error(t, sharestore.DeleteFileShareByPaths([]string{"/tmp/a.md"}))
 }
 
 func TestFileShares_DeleteAll_WriteError(t *testing.T) {
@@ -387,7 +388,7 @@ func TestFileShares_DeleteAll_WriteError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), db)
 	defer cleanup()
 
-	assert.Error(t, service.DeleteAllFileShares(testProject))
+	assert.Error(t, sharestore.DeleteAllFileShares(testProject))
 }
 
 func TestFileShares_List_QueryError(t *testing.T) {
@@ -397,7 +398,7 @@ func TestFileShares_List_QueryError(t *testing.T) {
 	cleanup := store.SetDBForTest(db, closedSQLite(t))
 	defer cleanup()
 
-	_, err := service.ListFileShares(testProject)
+	_, err := sharestore.ListFileShares(testProject)
 	assert.Error(t, err, "list on a closed read DB must error")
 }
 
@@ -407,7 +408,7 @@ func TestGenerateShareToken_IsUniqueAndHex(t *testing.T) {
 
 	seen := map[string]bool{}
 	for range 200 {
-		token, err := service.GenerateShareToken()
+		token, err := sharestore.GenerateShareToken()
 		require.NoError(t, err)
 		assert.Len(t, token, 32)
 		seen[token] = true
@@ -419,7 +420,7 @@ func TestListFileShares_Empty(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	shares, err := service.ListFileShares(testProject)
+	shares, err := sharestore.ListFileShares(testProject)
 	require.NoError(t, err)
 	require.NotNil(t, shares, "empty list must be a non-nil slice so JSON encodes as []")
 	assert.Empty(t, shares)
@@ -429,12 +430,12 @@ func TestListFileShares_ReturnsAllNewestFirst(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, err := service.UpsertFileShare("/tmp/l1.md", "l1.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/l1.md", "l1.md", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/l2.md", "l2.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/l2.md", "l2.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	shares, err := service.ListFileShares(testProject)
+	shares, err := sharestore.ListFileShares(testProject)
 	require.NoError(t, err)
 	require.Len(t, shares, 2)
 
@@ -453,19 +454,19 @@ func TestDeleteAllFileShares_RemovesEveryShare(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	_, _, err := service.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/a.md", "a.md", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/b.md", "b.md", "/tmp", testProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/b.md", "b.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteAllFileShares(testProject))
+	require.NoError(t, sharestore.DeleteAllFileShares(testProject))
 
-	shares, err := service.ListFileShares(testProject)
+	shares, err := sharestore.ListFileShares(testProject)
 	require.NoError(t, err)
 	assert.Empty(t, shares)
 
 	// Double delete is a no-op, not an error.
-	require.NoError(t, service.DeleteAllFileShares(testProject))
+	require.NoError(t, sharestore.DeleteAllFileShares(testProject))
 }
 
 // ─── root confinement column ─────────────────────────────────────────────────
@@ -474,10 +475,10 @@ func TestFileShares_UpsertPersistsRoot(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, _, err := service.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj", testProject)
+	token, _, err := sharestore.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj", testProject)
 	require.NoError(t, err)
 
-	path, name, root, ok, err := service.GetFileShareByToken(token)
+	path, name, root, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "/proj/docs/a.md", path)
@@ -489,17 +490,17 @@ func TestFileShares_RotateUpdatesRoot(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	tok1, _, err := service.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj", testProject)
+	tok1, _, err := sharestore.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj", testProject)
 	require.NoError(t, err)
 
 	// Re-sharing the same path rotates the token AND refreshes the boundary:
 	// the project may have been re-selected since the first share.
-	tok2, created, err := service.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj/sub", testProject)
+	tok2, created, err := sharestore.UpsertFileShare("/proj/docs/a.md", "a.md", "/proj/sub", testProject)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.NotEqual(t, tok1, tok2)
 
-	_, _, root, ok, err := service.GetFileShareByToken(tok2)
+	_, _, root, ok, err := sharestore.GetFileShareByToken(tok2)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "/proj/sub", root)
@@ -516,7 +517,7 @@ func TestFileShares_RootDefaultsEmptyForLegacyRows(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	_, _, root, ok, err := service.GetFileShareByToken("legacytoken")
+	_, _, root, ok, err := sharestore.GetFileShareByToken("legacytoken")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Empty(t, root, "legacy rows must read back an empty root so readers fail closed")
@@ -539,10 +540,10 @@ func TestGetFileShareProjectByToken_ResolvesOwningProject(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	token, _, err := service.UpsertFileShare("/tmp/owned.md", "owned.md", "/tmp", testProject)
+	token, _, err := sharestore.UpsertFileShare("/tmp/owned.md", "owned.md", "/tmp", testProject)
 	require.NoError(t, err)
 
-	owner, ok, err := service.GetFileShareProjectByToken(token)
+	owner, ok, err := sharestore.GetFileShareProjectByToken(token)
 	require.NoError(t, err)
 	assert.True(t, ok, "an existing token must resolve")
 	assert.Equal(t, store.NormalizeProjectPath(testProject), owner)
@@ -552,7 +553,7 @@ func TestGetFileShareProjectByToken_UnknownToken(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	owner, ok, err := service.GetFileShareProjectByToken("deadbeefdeadbeefdeadbeefdeadbeef")
+	owner, ok, err := sharestore.GetFileShareProjectByToken("deadbeefdeadbeefdeadbeefdeadbeef")
 	require.NoError(t, err)
 	assert.False(t, ok, "an unknown token must not resolve to a project")
 	assert.Empty(t, owner)
@@ -562,7 +563,7 @@ func TestGetFileShareProjectByToken_EmptyTokenIsNoOp(t *testing.T) {
 	db := setupTestDBForFileShares(t)
 	defer func() { _ = db.Close() }()
 
-	owner, ok, err := service.GetFileShareProjectByToken("")
+	owner, ok, err := sharestore.GetFileShareProjectByToken("")
 	require.NoError(t, err)
 	assert.False(t, ok)
 	assert.Empty(t, owner)
@@ -575,7 +576,7 @@ func TestGetFileShareProjectByToken_QueryError(t *testing.T) {
 	cleanup := store.SetDBForTest(db, closedSQLite(t))
 	defer cleanup()
 
-	_, _, err := service.GetFileShareProjectByToken("anytoken")
+	_, _, err := sharestore.GetFileShareProjectByToken("anytoken")
 	assert.Error(t, err, "query on a closed read DB must error")
 }
 
@@ -593,7 +594,7 @@ func TestGetFileShareProjectByToken_GlobalScopeRow(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	owner, ok, err := service.GetFileShareProjectByToken("globaltoken")
+	owner, ok, err := sharestore.GetFileShareProjectByToken("globaltoken")
 	require.NoError(t, err)
 	assert.True(t, ok, "the row exists, so it must resolve (to an empty owner)")
 	assert.Empty(t, owner, "a global-scope row has no projects entry; the join must yield ''")
@@ -608,17 +609,17 @@ func TestListFileShares_ScopedToProject(t *testing.T) {
 
 	const otherProject = "/tmp/other-project"
 
-	_, _, err := service.UpsertFileShare("/tmp/mine.md", "mine.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/mine.md", "mine.md", "/tmp", testProject)
 	require.NoError(t, err)
-	_, _, err = service.UpsertFileShare("/tmp/other-project/theirs.md", "theirs.md", otherProject, otherProject)
+	_, _, err = sharestore.UpsertFileShare("/tmp/other-project/theirs.md", "theirs.md", otherProject, otherProject)
 	require.NoError(t, err)
 
-	mine, err := service.ListFileShares(testProject)
+	mine, err := sharestore.ListFileShares(testProject)
 	require.NoError(t, err)
 	require.Len(t, mine, 1, "project A must see only its own share")
 	assert.Equal(t, "/tmp/mine.md", mine[0].Path)
 
-	theirs, err := service.ListFileShares(otherProject)
+	theirs, err := sharestore.ListFileShares(otherProject)
 	require.NoError(t, err)
 	require.Len(t, theirs, 1, "project B must see only its own share")
 	assert.Equal(t, "theirs.md", theirs[0].Name)
@@ -633,20 +634,20 @@ func TestDeleteAllFileShares_IsProjectScoped(t *testing.T) {
 
 	const otherProject = "/tmp/other-project"
 
-	mineToken, _, err := service.UpsertFileShare("/tmp/mine.md", "mine.md", "/tmp", testProject)
+	mineToken, _, err := sharestore.UpsertFileShare("/tmp/mine.md", "mine.md", "/tmp", testProject)
 	require.NoError(t, err)
-	otherToken, _, err := service.UpsertFileShare("/tmp/other-project/theirs.md", "theirs.md", otherProject, otherProject)
+	otherToken, _, err := sharestore.UpsertFileShare("/tmp/other-project/theirs.md", "theirs.md", otherProject, otherProject)
 	require.NoError(t, err)
 
-	require.NoError(t, service.DeleteAllFileShares(testProject))
+	require.NoError(t, sharestore.DeleteAllFileShares(testProject))
 
 	// A's link is gone.
-	_, _, _, ok, err := service.GetFileShareByToken(mineToken)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(mineToken)
 	require.NoError(t, err)
 	assert.False(t, ok, "the active project's share must be revoked")
 
 	// B's link survives.
-	_, _, _, ok, err = service.GetFileShareByToken(otherToken)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(otherToken)
 	require.NoError(t, err)
 	assert.True(t, ok, "another project's share must survive the clear")
 }
@@ -664,7 +665,7 @@ func TestUpsertFileShare_ProjectIDResolutionError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), closedSQLite(t))
 	defer cleanup()
 
-	_, _, err := service.UpsertFileShare("/tmp/x.md", "x.md", "/tmp", testProject)
+	_, _, err := sharestore.UpsertFileShare("/tmp/x.md", "x.md", "/tmp", testProject)
 	assert.Error(t, err, "a failed project-id resolution must surface")
 }
 
@@ -679,7 +680,7 @@ func TestListFileShares_ProjectIDResolutionError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), closedSQLite(t))
 	defer cleanup()
 
-	_, err := service.ListFileShares(testProject)
+	_, err := sharestore.ListFileShares(testProject)
 	assert.Error(t, err)
 }
 
@@ -693,5 +694,5 @@ func TestDeleteAllFileShares_ProjectIDResolutionError(t *testing.T) {
 	cleanup := store.SetDBForTest(closedSQLite(t), closedSQLite(t))
 	defer cleanup()
 
-	assert.Error(t, service.DeleteAllFileShares(testProject))
+	assert.Error(t, sharestore.DeleteAllFileShares(testProject))
 }

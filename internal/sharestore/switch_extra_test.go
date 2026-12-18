@@ -1,10 +1,11 @@
-package service_test
+package sharestore_test
 
 import (
 	"database/sql"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,7 @@ func TestRevokeAllShares_IsAtomic(t *testing.T) {
 
 	// live_notes is DELIBERATELY missing: the meeting step fails after the two
 	// deletes have already run inside the transaction.
-	for _, ddl := range []string{store.ProjectsDDL, service.FileSharesDDL, service.SessionSharesDDL} {
+	for _, ddl := range []string{store.ProjectsDDL, dbschema.FileSharesDDL, dbschema.SessionSharesDDL} {
 		_, err := db.Exec(ddl)
 		require.NoError(t, err)
 	}
@@ -35,7 +36,7 @@ func TestRevokeAllShares_IsAtomic(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO session_shares (token, session_id, message_ids) VALUES ('stoken', 'sess-1', '[1]')`)
 	require.NoError(t, err)
 
-	_, err = service.RevokeAllShares()
+	_, err = sharestore.RevokeAllShares()
 	require.ErrorContains(t, err, "revoke meeting shares")
 
 	var files, sessions int
@@ -63,7 +64,7 @@ func TestRevokeAllShares_ReportsEveryKindIndependently(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('unpublished', 1, 'M', 'ready', 0)`)
 	require.NoError(t, err)
 
-	res, err := service.RevokeAllShares()
+	res, err := sharestore.RevokeAllShares()
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, res.FileShares)
 	assert.Zero(t, res.SessionShares)

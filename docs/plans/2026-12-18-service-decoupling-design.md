@@ -135,14 +135,13 @@ mail 是内部内聚度最高的一块：8 个生产文件之间互相引用 72 
 
 ## 批次 3：先 share，再 live_notes
 
-**3a. `internal/share`**（3 个文件 732 行 + 655 行测试）
+**3a. `internal/sharestore`**（4 个文件 1102 行 + 1750 行测试）
 
-`share_security.go`（352）、`share_switch.go`（65）、`file_shares.go`（315）。这三个互相引用，对外只有两个洞：
+`share_security.go`（352）、`share_switch.go`（65）、`file_shares.go`（315）、`session_shares.go`（370）。这四个互相引用，对外零依赖（`placeholders` 在批次 1 已经搬去 `internal/dbutil`，这里自然解开）。
 
-- `placeholders`（批次 1 已经搬去 `internal/dbutil`，这里自然解开）
-- 无其他
+新包名用 `sharestore` 而不是 `share`：`internal/sharecore` 已经存在（密码哈希与令牌，无数据库），`sharestore` 是它的数据库层，和 `mail` / `mailstore` 一路。
 
-外部调用点 17 个（`handler/security.go` 7、`live_share.go` 3、`session_share.go` 3）。**这一步做完，live_notes 的一个依赖就没了。**
+**这一步做完，live_notes 的 4 个依赖就没了。**
 
 **3b. `internal/livenotes`**（14 个文件 9583 行 + 23 个测试文件 8490 行）—— 单笔最大收益
 
@@ -150,7 +149,7 @@ mail 是内部内聚度最高的一块：8 个生产文件之间互相引用 72 
 
 | 需要的符号 | 处理 |
 |---|---|
-| `ShareViewSummaries`、`FormatShareTime`、`ShareViewSummary`、`ShareKindMeeting`、`shareLinkExpiry` | 3a 之后变成 import `internal/share` |
+| `ShareViewSummaries`、`FormatShareTime`、`ShareViewSummary`、`ShareKindMeeting`、`shareLinkExpiry` | 3a 之后变成 import `internal/sharestore`（`shareLinkExpiry` 现在是 `sharestore.ShareLinkExpiry`） |
 | `BuiltinAgentAvailable`、`BuiltinAgentTask`、`RunBuiltinAgentTask`（4 处） | 注入两个函数变量。`builtin_task.go` 自己依赖 `chat.go` 和 `session_executor.go` 的常量，现在搬不动（见「不搬的部分」） |
 | `ErrSummaryModelNotConfigured`（`session_auto_title.go:154`） | 注入或在新包里按 retryable 语义重定义 |
 | `sourceManual`、`sourceAuto`（`session_executor.go:128`）、`i18nNameKey`（`group_store.go:30`） | 私有常量，在新包里本地定义一份即可 |
@@ -247,7 +246,7 @@ go test ./internal/service/ -run '<受影响的测试名>'   # 用 -run 收窄
 | 0 | archguard 两条规则 + golden 名单 | ~120 | — | 否 |
 | 1 | 7 个叶子模块 + `placeholders` → dbutil | 2677 | 4483 | 否 |
 | 2 | mail 6 文件 → `internal/mailwork` | ~1700 | 4789 | 1 个回调钩子 |
-| 3a | share 3 文件 → `internal/share` | 732 | 655 | 否 |
+| 3a | share 4 文件 → `internal/sharestore` | 1102 | 1750 | 否 |
 | 3b | live_notes 14 文件 → `internal/livenotes` | 9583 | 8490 | 2 个函数变量 |
 | 4 | chat.go 读函数 → `internal/store`、`ExtractPlainText` → `internal/textutil` | ~800（迁移，总量不变） | 随行 | 否 |
 | 5 | handler 清 14 条白名单 | — | — | 否 |
@@ -263,7 +262,7 @@ go test ./internal/service/ -run '<受影响的测试名>'   # 用 -run 收窄
 | 规则 | 判据 | 冻结清单 |
 |---|---|---|
 | 4 | 直接 import `internal/service` 的包必须在白名单里 | `serviceImporterAllowlist`，13 条，`TestServiceImporterAllowlistOnlyShrinks` 钉住只减不增 |
-| 5 | `internal/service/*.go` 必须引用运行时锚点（`*_aliases.go` 除外） | `testdata/service_nonruntime_files.txt`，114 条 |
+| 5 | `internal/service/*.go` 必须引用运行时锚点（`*_aliases.go` 除外） | `testdata/service_nonruntime_files.txt`，114 条（批次 3a 后 110 条） |
 
 锚点表 `serviceRuntimeAnchors` 共 9 个，守卫自测会检查每个锚点都还有文件在用（防止名单烂掉）。守卫自己的回归测试 `TestServiceScopeGuardCatchesKnownShapes` 覆盖四种形状：新文件不碰运行时、只在注释里提到锚点、新包 import service、名单里残留已删文件。
 
@@ -289,7 +288,30 @@ service 留下 7 个别名文件（`drawio_aliases.go`、`filewatch_aliases.go`�
 
 **统计**：`internal/service` 146 个生产文件 / 60358 行，其中 20 个引用运行时锚点、12 个别名文件、114 个冻结例外。
 
+**批次 3a** — share 搬进 `internal/sharestore`
+
+| 新位置 | 来源 | 生产行 | 测试行 |
+|---|---|---|---|
+| `internal/sharestore/security.go` | `service/share_security.go` | 352 | — |
+| `internal/sharestore/switch.go` | `service/share_switch.go` | 65 | — |
+| `internal/sharestore/file_shares.go` | `service/file_shares.go` | 315 | — |
+| `internal/sharestore/session_shares.go` | `service/session_shares.go` | 370 | — |
+
+测试 1750 行跟着走，但有一处必须拆开：`share_security_test.go` 和 `share_ttl_test.go` 里混着三条**会议**分享测试（`TestUpdateShareSecurity_FileSessionMeeting`、`TestMeetingShare_ExplicitExpirySurvivesPublishToggle`、`TestMeetingShare_ExpiresAfterTTL`），它们要往 `live_notes` 表里写行、调 `StartLiveNote` / `SetMeetingShareEnabled` / `ListMeetingRecords`——那是留在 service 的运行时数据。这三条拆到 `internal/service/share_meeting_test.go`，连同它们用的 `setupShareTTLDB` / `withShareTTL` 两个辅助的 service 侧副本；其余测试进 `internal/sharestore/`。
+
+`session_share_payload.go`（661 行）**留在 service**：它读 chat_history、群成员、工具调用、thinking 块，全是会话数据。所以拆的只是「分享的存取与开关」，不是「分享快照怎么拼」。
+
+两个符号顺手改了名（原来只在包内用）：
+- `shareLinkExpiry()` → `sharestore.ShareLinkExpiry()`（`live_notes.go:823` 要调它，必须导出）
+- `migrateSessionSharesToIDOnly()` → `sharestore.MigrateSessionSharesToIDOnly()`（`db_hooks.go` 的迁移钩子要它）
+
+service 里留 `share_aliases.go`（13 个文件了，这一个 70 行），30 个导出符号全部转发，外部调用方零改动：`handler`、`plugin/share`、`plugin/live` 的 49 个调用点一个字没改。
+
+**验证**：`go build ./...`、`go vet ./internal/... ./cmd/...` 全过；`go test` 通过 `internal/sharestore`、`internal/archguard`、`internal/dbutil`、`internal/service`（234s，全量）、`internal/plugin/share`、`internal/handler -run 'Share|FileShare|SessionShare'`。lint 只剩原有的 5 条（都在没动过的文件里）。
+
+**统计**：`internal/service` 143 个生产文件 / 59327 行 = 20 个运行时 + 13 个别名 + 110 个冻结例外。
+
 ### 未做
 
-批次 2~5 全部原样待做。下一步最便宜仍是批次 2（mail 6 文件 → `internal/mailwork`）。
+批次 2（mail）、3b（live_notes）、4（chat.go 读函数）、5（handler 白名单）待做。下一步最便宜仍是批次 2（mail 6 文件 → `internal/mailwork`）。
 
