@@ -172,6 +172,12 @@ export interface AgentRecord {
   skillAllow?: string[]
   skillUnpicked?: string[]
   /**
+   * Per-agent knowledge-base checklist: collection ids explicitly ticked and
+   * explicitly unticked. An id in neither list follows the default table
+   * (ticked), so a knowledge base added later reaches every agent.
+   */
+  kbCollections?: { picked?: number[]; unpicked?: number[] }
+  /**
    * Per-agent MCP checklist: picked / unpicked names. Legacy rows may still
    * carry mode / names / builtinDisabled; the server converts them on read.
    */

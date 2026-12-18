@@ -5,6 +5,7 @@
        own config file, so the hint below says so. -->
   <div class="mcp-setting">
     <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
+    <div class="mcp-hint mcp-hint--agent-id">{{ t('settings.items.mcpAgentIdPlaceholderHint') }}</div>
 
     <!-- Which markets are connected, and the door into them. The manual form
          below stays: the market only fills the same fields for you. -->

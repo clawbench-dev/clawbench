@@ -115,7 +115,7 @@
              used to sit inline in their own cards and made this page very long;
              the row now carries the state and opens the drawer. -->
         <button
-          v-else-if="item.type === 'mcp-policy' || item.type === 'skills-policy'"
+          v-else-if="item.type === 'mcp-policy' || item.type === 'skills-policy' || item.type === 'kb-policy'"
           class="settings-agent-detail__nav-row settings-agent-detail__cap-row"
           :class="{ 'settings-agent-detail__cap-row--muted': item.disabled }"
           :data-action="item.key"
@@ -124,7 +124,8 @@
         >
           <span class="settings-agent-detail__cap-icon">
             <Plug v-if="item.type === 'mcp-policy'" :size="15" />
-            <Sparkles v-else :size="15" />
+            <Sparkles v-else-if="item.type === 'skills-policy'" :size="15" />
+            <BookOpen v-else :size="15" />
           </span>
           <span class="settings-agent-detail__nav-text">
             <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
@@ -184,6 +185,19 @@
          capability card: both lists are long and were crowding the page. Each
          opens a drawer built on the same shell (AgentCapabilityDrawer). -->
     <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agent ?? null" @close="mcpDrawerOpen = false" />
+    <AgentKBDrawer
+      :open="kbDrawerOpen"
+      :rows="kbRows"
+      :project-path="kbProjectPath"
+      :loaded="kbLoaded"
+      :loading="kbLoading"
+      :saving="kbSaving"
+      :error="kbError"
+      :selected-count="kbSelectedCount"
+      @close="kbDrawerOpen = false"
+      @toggle="toggleKb"
+      @bulk="bulkKb"
+    />
     <AgentSkillsDrawer
       :open="skillsDrawerOpen"
       :builtin="skillBuiltin"
@@ -377,11 +391,12 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { Activity, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
 import AgentMCPDrawer from './AgentMCPDrawer.vue'
+import AgentKBDrawer from './AgentKBDrawer.vue'
 import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
@@ -401,6 +416,7 @@ import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecor
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useAgentKb } from '@/composables/useAgentKb'
 import {
   enabledMcpCount,
   mcpServersWithApps,
@@ -538,11 +554,13 @@ const sourceAppName = computed(() => {
 // The two capability rows are drill-downs; the checklists live in drawers.
 const mcpDrawerOpen = ref(false)
 const skillsDrawerOpen = ref(false)
+const kbDrawerOpen = ref(false)
 const { getServerValue } = useSettingsConfig()
 
 function openCapabilityRow(key: string) {
   if (key === 'mcp_policy') mcpDrawerOpen.value = true
   else if (key === 'skills_policy') skillsDrawerOpen.value = true
+  else if (key === 'kb_policy') kbDrawerOpen.value = true
 }
 
 const mcpServers = computed(() =>
@@ -587,6 +605,31 @@ const skillsSummary = computed(() => {
   return t('settings.items.agentCapabilitySkills', {
     selected: skillsSelectedCount.value,
     total: skillRows.value.length,
+  })
+})
+
+/**
+ * 知识库清单也在这里加载（不是等抽屉打开才拉）：能力那一行要显示
+ * 「已勾选 N / M」，总数必须在抽屉打开前就存在。
+ */
+const {
+  rows: kbRows,
+  projectPath: kbProjectPath,
+  loaded: kbLoaded,
+  loading: kbLoading,
+  saving: kbSaving,
+  error: kbError,
+  selectedCount: kbSelectedCount,
+  toggle: toggleKb,
+  bulk: bulkKb,
+} = useAgentKb(agent)
+
+const kbSummary = computed(() => {
+  if (kbLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!kbLoaded.value) return ''
+  return t('settings.items.kbAgentCount', {
+    selected: kbSelectedCount.value,
+    total: kbRows.value.length,
   })
 })
 
@@ -647,7 +690,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy' | 'kb-policy'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -993,6 +1036,19 @@ const items = computed<AgentItem[]>(() => {
     description: t('settings.items.agentCapabilitySkillsDesc'),
     type: 'skills-policy',
     value: skillsSummary.value,
+  })
+
+  result.push({
+    key: 'kb_policy',
+    label: t('settings.items.kbAgentSection'),
+    // 知识库是通过内置 MCP 服务访问的：后端挂不上 MCP 时这份清单不生效，
+    // 照 mcp_policy 那一行一样置灰并说明原因，否则用户会以为勾了就管用。
+    description: agent.value?.mcpUnsupportedBackend === true
+      ? t('settings.items.kbAgentUnsupported')
+      : t('settings.items.kbAgentDrawerDesc'),
+    type: 'kb-policy',
+    value: kbSummary.value,
+    disabled: agent.value?.mcpUnsupportedBackend === true,
   })
 
   // -- Usage preference section: how this agent behaves when it is picked,

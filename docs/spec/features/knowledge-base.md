@@ -45,6 +45,16 @@ flowchart TD
 - 归属创建后不可修改：改归属意味着整库文件在别的项目里突然可见或消失，风险大于收益。
 - 删项目时，该项目的知识库、文件、索引与磁盘副本一起删除（`service.DeleteProjectData` 调 `kb.DeleteProjectData`）。
 
+### 按智能体绑定（第三级：哪个智能体能碰哪些库）
+
+- 每个智能体记一份**知识库勾选清单**（`agents.kb_collections`，形状与 MCP / 技能的清单一样：显式勾上 / 显式取消两份名单），条目是**知识库编号**（库可以改名，存名字改一次名绑定就断）。
+- 判定只有一条（`model.CollectionPicked`）：在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → **勾**。最后一条是产品决定：新建一个知识库自动对所有智能体生效，不想要的逐个取消。
+- **它同时是权限，不只是提示**：内置 MCP 服务的启动命令里带 `--agent-id <智能体 id>`（`internal/mcpserver/builtin.go` 的 `builtinServerArgs`），子进程回调主进程时带 `X-ClawBench-Agent-ID` 头；`kbRequireCollectionAccess` 在原有的「项目归属」之上再加一层「这个智能体勾没勾这个库」，列表接口也按名单收窄，搜索时 `collection_ids` 为空则只搜勾上的库。
+- **身份走启动命令而不是工具参数**：命令是平台生成的、模型改不了；工具参数模型自己能填（`clawbench_agent_id` 那种只能用来记来源，不能当权限依据）。
+- **不带身份头的请求不受这份清单限制**（浏览器、没写 `{{AGENT_ID}}` 的第三方 MCP 服务）：它们只按项目归属校验，否则知识库面板会直接不可用。
+- 第三方 MCP 服务的参数 / 环境变量里可以写 `{{AGENT_ID}}` 占位符，解析时替换成真实 id；不写 = 不带身份 = 不做智能体级限制。
+- 删库时把该编号从所有智能体的清单里摘掉（`agentstore.PruneKBCollections`），打开智能体列表时还会兜底清一次（`handler/checklist_prune.go`）——否则以后新建的库万一拿到同一个编号，旧勾选会套到新库上。
+
 ### 面板与交互
 
 - **搜索是面板级的**，不在某个库里面：搜索框常驻在库列表上方，没选库时默认搜「全部」，选中库后默认「当前库」。手机上不点进任何库也能直接搜。
@@ -130,18 +140,14 @@ flowchart TD
 - `vector_score` / `fts_score` 保留各通道原始分，便于调用方对「仅语义命中」施加相似度门槛。
 - 面板里**逐字输入走关键词**（便宜且即时），**回车走所选模式**（默认混合）。响应里的 `mode` 是实际使用的模式，界面照实显示；`total` 是本次返回条数（默认上限 10），所以文案写「前 N 条」而不是「命中 N 条」。
 
-### 聊天自动带片段
+### 智能体怎么用（MCP 工具）
 
-- 总开关 `kb.auto_inject`（默认关，opt-in）+ 每个库的 `auto_inject` 开关。
-- 时机：每次用户发消息，用这句话检索「当前项目库 + 全局库」。
-- 预算：`inject_top_n`（默认 4 段）、`inject_max_chars`（默认 2000 字）、同一文件最多 2 段、纯语义命中低于 `inject_min_similarity`（默认 0.35）不带。
-- 时限：1.5 秒。超时、嵌入服务不可用或没有命中都返回空，**绝不阻塞聊天**。
-- 注入位置是**本轮 prompt**，不是系统提示词：续聊时系统提示词不一定重发，放那里只有第一句生效。prompt 是瞬态的，不会进入用户气泡或历史。
-- 斜杠命令豁免（前缀会破坏 ACP 的命令识别）。自动续轮、`/compact`、群成员压缩等内部回合默认不注入。
-- 群聊：每轮用户消息只给**第一个非主持人发言的成员**带一次（`sync.Once`，并行组安全）；主持人的回合只做路由，不浪费片段。
-- 定时任务：在用户消息落库**之后**才把片段拼到发给模型的 prompt 上，转录里保留任务原文。
+- **框架不再自动注入**：没有 `kb.auto_inject` 之类的开关，也没有任何把片段拼进 prompt 的路径（聊天、定时任务、群聊都不注入）。查不查、查几次由智能体自己决定。
+- 只读工具（`internal/mcpserver/tools_search.go`）：`search_knowledge_base`、`list_kb_collections`、`list_kb_documents`。
+- 写工具（`internal/mcpserver/tools_kb_write.go`）：`create_kb_collection`、`delete_kb_collection`、`add_kb_document`、`delete_kb_document`、`reindex_kb_collection`。**全部标 `Dangerous`**，执行前由 `internal/confirm` 的 `confirm.Guard` 强制弹窗（知识库写接口已登记进 `dangerousRules`）；网页上真人自己操作不弹窗。检索接口 `POST /api/kb/search` 不弹——它是只读的。
+- 引用统计：**搜索结果命中**即记一笔（`kb_document_usage`，同一次搜索里同一文档只记一次）。面板手动搜（回车/按钮）一次、智能体搜一次，各算一次；面板逐字输入的防抖搜索传 `count_usage:false` 不计。`session_id` 只有 MCP 调用方（内置智能体）会带，面板搜索留空。删除文档/知识库时对应的统计行一并清掉。
 - **从聊天沉淀**：助手回复的「存为知识」按钮把这条回复（`quotableMessageText`，去掉工具/思考噪声）作为一篇 Markdown 上传到指定知识库，走的是普通上传路径，因此大小限制、去重、解析、索引全部一致。入口受 `kb.enabled` 门控，只出现在已定稿的助手消息上。
-- 引用可追溯：拼进 prompt 的片段同时写进该条助手消息的 `metadata.kbRefs`（含 `chunkId`、文档标题、库名、语言中立定位与原文片段），气泡下方显示「参考了知识库 · N 段」；点开是片段内容，并可**跳到知识库打开该文档**（新消息定位到命中片段；早于 `chunkId` 的历史消息打开文档开头）。数据随消息持久化，刷新、切会话后都还在。**分享链接会剥掉 `kbRefs`**——匿名读者没有知识库权限，片段与标记都不随快照外泄。
+- 历史消息里可能仍带 `metadata.kbRefs`（自动注入时代的产物）；前端不再渲染它，分享快照仍会剥掉。
 
 ### 为什么单独建表
 
@@ -151,7 +157,7 @@ flowchart TD
 
 | 表 | 说明 |
 |---|---|
-| `kb_collections` | 知识库：名称、说明、`scope`、`project_id`、`auto_inject` |
+| `kb_collections` | 知识库：名称、说明、`scope`、`project_id` |
 | `kb_documents` | 文件：所属库、标题、原路径、副本路径、扩展名、大小、内容指纹、状态、错误/警告、片段数、`fts_ready` / `vector_ready` |
 | `kb_chunks` | 片段：文档、库、项目（冗余用于检索过滤）、序号、原文、分词文本、定位、token 数、向量 BLOB、是否已嵌入 |
 | `kb_chunks_fts` | FTS5 external-content 表（`content='kb_chunks'`，`unicode61`） |
