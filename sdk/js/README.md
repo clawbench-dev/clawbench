@@ -18,6 +18,7 @@ ClawBench 应用页面用的浏览器 SDK：让应用页面调用平台能力（
 - `hosted-apps-dev/AGENTS.md` — 写应用之前先读的规约（让 AI 写时一并交给它）
 - `hosted-apps-dev/scaffold/` — 复制走就能跑的最小应用
 - `hosted-apps-dev/todo-app/` — 带后端、页面、卡片、智能体、MCP 的完整样例
+- `hosted-apps-dev/expert-app/` — 纯前端样例：一个应用带多个专家（各有提示词、技能、工具权限）
 
 路径在 `node_modules/@xulongzhe/clawbench-app-sdk/` 下。
 

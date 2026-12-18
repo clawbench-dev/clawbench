@@ -47,15 +47,17 @@
 
 
 
-## 一个完整示例
+## 完整示例
 
 - [`todo-app`](../todo-app)：带后端 + 左栏页面 + 聊天卡片 + 智能体开场页 + 自带 MCP 服务的完整样例
+- [`expert-app`](../expert-app)：纯前端样例，一个应用带多个专家（提示词、技能、工具权限各一份）
 
-**它不随安装包分发**：装上程序之后左栏里是空的（这是有意的——示例的作用是"照着写"，不是占着左栏）。想跑它就把目录拷进数据目录：
+**它们都不随安装包分发**：装上程序之后左栏里是空的（这是有意的——示例的作用是"照着写"，不是占着左栏）。想跑就拷进数据目录：
 
 ```bash
 cd hosted-apps-dev
 cp -r todo-app ~/.clawbench/apps/
+cp -r expert-app ~/.clawbench/apps/
 ```
 
 想看最小的起点，用 [`scaffold`](../scaffold)，规约在 [`AGENTS.md`](../AGENTS.md)。

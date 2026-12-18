@@ -174,7 +174,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 页面怎么用：`app.self` 会返回这个应用的 `agents` 摘要（`id` / `agentId` /
 `name` / `description` / `avatar` / `welcome`），页面据此渲染专家卡片；点击时调
 `clawbench.openChat({ agent: id, text })`，宿主会打开这个智能体的聊天，把
-`text` 放进输入框（不自动发送）。见 `expert-app/`。
+`text` 放进输入框（不自动发送）。完整样例见 [`expert-app/`](../expert-app)。
 
 ## 校验是严格的
 
