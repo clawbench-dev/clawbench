@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.mockito.Mockito.*;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 import android.view.View;
@@ -90,8 +91,7 @@ public class WebViewLifecycleTest {
 
     /**
      * 主界面把当前主题 id 随 Intent 带给浏览器页面；页面优先用它，而不是
-     * 去读偏好——页面跑在 :browser 独立进程，偏好文件里刚写进去的新值不一定
-     * 立刻看得到。
+     * 去读偏好——偏好是异步落盘的，刚写进去的新值不保证马上读得到。
      */
     @Test
     public void browserActivity_currentThemeId_prefersTheIntentValue() throws Exception {
@@ -442,6 +442,57 @@ public class WebViewLifecycleTest {
         assertEquals("http://localhost:8080/dashboard", lastOpenedUrl());
     }
 
+    // =====================================================
+    // 标签归属：这一页自己管标签，桥接入口按 id 来要对得上
+    // =====================================================
+
+    /**
+     * 认不得的 id（前端那套 `tab-1`）不能凭空建出一个新标签：那会让 AI 的
+     * browserLoad 落在一个看不见的视图上——模型说「已经打开了」，用户屏幕上
+     * 还是旧页面，标签条上还多一个「新标签页」。
+     */
+    @Test
+    public void browserActivity_resolveTab_unknownIdFallsBackToTheActiveTab() throws Exception {
+        initFragmentController();
+        putOneTabWithView(mock(android.webkit.WebView.class));
+        setField(browserActivity, "activeTabId", "t1");
+
+        Object resolved = invokeMethodWithArg(browserActivity, "resolveTab", String.class, "tab-1");
+
+        assertNotNull("认不得的 id 要落到当前标签上", resolved);
+        assertEquals("t1", getField(resolved.getClass(), "id").get(resolved));
+    }
+
+    /** 认得的 id 就用它（标签条上点标签就是这么找的）。 */
+    @Test
+    public void browserActivity_resolveTab_knownIdReturnsThatTab() throws Exception {
+        initFragmentController();
+        putOneTabWithView(mock(android.webkit.WebView.class));
+        setField(browserActivity, "activeTabId", "t1");
+
+        Object resolved = invokeMethodWithArg(browserActivity, "resolveTab", String.class, "t1");
+
+        assertEquals("t1", getField(resolved.getClass(), "id").get(resolved));
+    }
+
+    /**
+     * 前端的 hideAndroidBrowser 不能把这一页的网页藏掉。
+     *
+     * 那条指令是给「网页盖在主界面页签上」那套用的；现在网页在这一页自己的
+     * 布局里，照做的话用户从主界面点回来就是一片空白（面板那边空白标签一直在
+     * 报「藏起来」）。
+     */
+    @Test
+    public void browserActivity_hideTabs_doesNotHideThePagesOwnWebViews() throws Exception {
+        initFragmentController();
+        android.webkit.WebView mockWebView = mock(android.webkit.WebView.class);
+        putOneTabWithView(mockWebView);
+
+        invokeMethod(browserActivity, "hideTabs");
+
+        verify(mockWebView, never()).setVisibility(View.GONE);
+    }
+
     /**
      * 放一个「有网页视图的标签」进浏览器页面的标签表（不真的建视图——
      * Unsafe 分配出来的 Activity 没有可用的 Context）。
@@ -504,6 +555,13 @@ public class WebViewLifecycleTest {
         if (field == null) throw new NoSuchFieldException(fieldName);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    private static Object invokeMethodWithArg(Object target, String methodName,
+                                               Class<?> paramType, Object arg) throws Exception {
+        Method method = findMethod(target.getClass(), methodName, paramType);
+        method.setAccessible(true);
+        return method.invoke(target, arg);
     }
 
     private static void invokeMethod(Object target, String methodName) throws Exception {

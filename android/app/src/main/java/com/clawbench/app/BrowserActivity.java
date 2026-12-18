@@ -60,7 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 菜单里的「关闭」才是真的关掉这一页。
  * - 主界面再次打开同一个地址时复用这一页（singleTask + onNewIntent）。
  */
-public class BrowserActivity extends AppCompatActivity implements BrowserHost {
+public class BrowserActivity extends AppCompatActivity {
 
     private static final String TAG = "ClawBench-Browser";
 
@@ -68,8 +68,10 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
     static final String EXTRA_THEME = "theme";
 
     /**
-     * 主界面换主题时发这条广播。浏览器页面在独立进程（:browser），读偏好文件
-     * 拿不到刚写进去的新值，所以主题变化走广播通知，而不是让这边轮询偏好。
+     * 主界面换主题时发这条广播。
+     *
+     * 页面与主界面现在同进程，本来可以直接读偏好——但偏好是异步落盘的，刚写进去
+     * 的值不保证马上读得到；广播是同步送达的，所以主题变化走这条，不靠轮询。
      */
     static final String ACTION_THEME_CHANGED = "com.clawbench.app.ACTION_THEME_CHANGED";
 
@@ -187,62 +189,68 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
     // 这一页里，所以那些入口把请求转给当前活着的那一页（见 MainActivity 里
     // `currentBrowserPage()`）。
     //
-    // 标签 id 两边是同一套（前端的 `tab-1`、`tab-2`…）：这一页的标签表按前端
-    // 报来的 id 建，不自己编号，AI 手里的标签号才对得上。
+    // **标签是这一页自己管的**（原生标签条）：前端那一套 `tab-1`、`tab-2`… 只是
+    // 它自己的簿记，和这里的 `t1`、`t2` 不是同一套。所以按 id 来的调用一律走
+    // {@link #resolveTab}：认得那个 id 就用它，认不得就落到当前标签上。
+    //
+    // 早先是「认不得就新建一个」——后果是 AI 的 browserLoad("tab-1", url) 建出
+    // 一个视图为 GONE 的新标签：模型说「已经打开了」，用户屏幕上还是旧页面，
+    // 标签条上还凭空多一个「新标签页」。
 
     /**
-     * 前端报来「显示这个标签」：确保标签存在、切过去、把网页视图摆到那块
-     * 区域上。
+     * 按 id 找标签；找不到就落到当前标签上（没有就开一个空白标签）。
      *
-     * 独立页面里网页区是整块容器，所以位置由页面自己算（容器在屏幕上的位置），
-     * 不再用前端量出来的坐标——但保留 rectJson 参数：前端报来的坐标仍然用来
-     * 判断「这块现在是不是真在屏幕上」（0×0 = 没显示，那就把网页藏起来）。
+     * @param tabId 前端/桥接入口报来的 id，可能不是这一页认识的
+     */
+    private Tab resolveTab(String tabId) {
+        if (tabId != null && !tabId.isEmpty()) {
+            Tab t = tabs.get(tabId);
+            if (t != null) return t;
+        }
+        Tab active = activeTab();
+        if (active == null) active = openTab("");
+        return active;
+    }
+
+    /**
+     * 前端报来「显示这个标签」。
+     *
+     * 只认这一页自己的标签（认得就切过去）；前端那一套 id 不认识就什么也不做。
+     * 早先这里会「按前端的 id 新建标签」——那是把两套标签混在一起的源头。
+     *
+     * rectJson 已经不用了：网页视图摆在这一页自己的容器里，位置由布局决定。
+     * 参数留着是为了不改桥的签名（老版本前端还在传）。
      */
     void showTab(String tabId, String rectJson) {
         if (tabId == null || tabId.isEmpty()) return;
-        Tab tab = tabs.get(tabId);
-        if (tab == null) {
-            tab = new Tab(tabId);
-            tabs.put(tabId, tab);
-        }
-        switchTab(tabId);
-        // 0×0 或没尺寸 = 前端那边这一块现在不显示（切走了/被盖住）→ 藏起来。
-        boolean visible = true;
-        try {
-            org.json.JSONObject r = new org.json.JSONObject(rectJson == null ? "{}" : rectJson);
-            visible = r.optDouble("w", 0) > 0 && r.optDouble("h", 0) > 0;
-        } catch (Exception e) {
-            AppLog.w(TAG, "showTab: bad rect " + rectJson, e);
-        }
-        if (tab.view != null) {
-            tab.view.setVisibility(visible ? View.VISIBLE : View.GONE);
-        }
+        if (tabs.containsKey(tabId)) switchTab(tabId);
     }
 
-    /** 前端说「都藏起来」（切走页签 / 关掉页签）。 */
+    /**
+     * 前端说「都藏起来」（切走页签 / 关掉页签）——**这里什么也不做**。
+     *
+     * 这条指令是给「网页盖在主界面页签上」那套用的：那时不藏的话，一块网页会
+     * 浮在别的界面上。现在网页在这一页自己的布局里，只有当前标签可见，不存在
+     * 盖住别人的问题。反过来，照做的话会把这一页的网页全藏掉——用户从主界面
+     * 再点回来就是一片空白（面板那边空白标签一直在报「藏起来」）。
+     */
     void hideTabs() {
-        for (Tab t : tabs.values()) {
-            if (t.view != null) t.view.setVisibility(View.GONE);
-        }
+        AppLog.d(TAG, "hideTabs: ignored (page owns its own visibility)");
     }
 
     /** 关掉一个标签（前端关标签时调）。 */
     void closeTabById(String tabId) {
-        closeTab(tabId);
+        if (tabId != null && tabs.containsKey(tabId)) closeTab(tabId);
     }
 
     /** 载入一个网址到某个标签。 */
     void loadInTab(String tabId, String url) {
-        if (tabId == null || tabId.isEmpty() || url == null || url.isEmpty()) return;
+        if (url == null || url.isEmpty()) return;
         if (!EmbeddedBrowser.isAllowedUrl(url)) {
             AppLog.w(TAG, "loadInTab: refused " + url);
             return;
         }
-        Tab tab = tabs.get(tabId);
-        if (tab == null) {
-            tab = new Tab(tabId);
-            tabs.put(tabId, tab);
-        }
+        Tab tab = resolveTab(tabId);
         tab.url = url;
         tab.error = "";
         loadNow(tab, url);
@@ -250,32 +258,32 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
 
     /** 刷新某个标签。 */
     void reloadTab(String tabId) {
-        Tab t = tabs.get(tabId);
-        if (t != null && t.view != null) t.view.reload();
+        Tab t = resolveTab(tabId);
+        if (t.view != null) t.view.reload();
     }
 
     /** 停止加载某个标签。 */
     void stopTab(String tabId) {
-        Tab t = tabs.get(tabId);
-        if (t != null && t.view != null) t.view.stopLoading();
+        Tab t = resolveTab(tabId);
+        if (t.view != null) t.view.stopLoading();
     }
 
     /** 某个标签后退。 */
     void goBackTab(String tabId) {
-        Tab t = tabs.get(tabId);
-        if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
+        Tab t = resolveTab(tabId);
+        if (t.view != null && t.view.canGoBack()) t.view.goBack();
     }
 
     /** 某个标签前进。 */
     void goForwardTab(String tabId) {
-        Tab t = tabs.get(tabId);
-        if (t != null && t.view != null && t.view.canGoForward()) t.view.goForward();
+        Tab t = resolveTab(tabId);
+        if (t.view != null && t.view.canGoForward()) t.view.goForward();
     }
 
     /** 页内查找（结果写回标签状态）。 */
     void findInTab(String tabId, String query) {
-        Tab t = tabs.get(tabId);
-        if (t == null || t.view == null) return;
+        Tab t = resolveTab(tabId);
+        if (t.view == null) return;
         if (query == null || query.isEmpty()) {
             t.view.clearMatches();
             t.findCount = "";
@@ -288,15 +296,26 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
         t.view.findAllAsync(query);
     }
 
+    /**
+     * AI 正在动这一页：把工具条上那个小机器人亮出来（demo 里的 AI 状态）。
+     * 一条命令执行完就熄掉——它不是常驻指示灯。
+     */
+    private void setAiWorking(boolean working) {
+        if (aiBadge == null) return;
+        aiBadge.setVisibility(working ? View.VISIBLE : View.GONE);
+    }
+
     /** 在某个标签的网页里跑一段脚本；结果经 BrowserHost.dispatchBrowserResult 交回。 */
     void evalInTab(String tabId, String reqId, String code) {
-        Tab t = tabs.get(tabId);
-        if (t == null || t.view == null) {
+        Tab t = resolveTab(tabId);
+        if (t.view == null) {
             dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
         if (code == null) code = "";
+        setAiWorking(true);
         t.view.evaluateJavascript(code, value -> {
+            setAiWorking(false);
             String v = value == null ? "null" : value;
             dispatchBrowserResult(reqId, "{\"ok\":true,\"value\":" + v + "}");
         });
@@ -304,11 +323,12 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
 
     /** 截一张某个标签网页的图（JPEG base64）。 */
     void captureTab(String tabId, String reqId) {
-        Tab t = tabs.get(tabId);
-        if (t == null || t.view == null) {
+        Tab t = resolveTab(tabId);
+        if (t.view == null) {
             dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
+        setAiWorking(true);
         try {
             int w = t.view.getWidth();
             int h = t.view.getHeight();
@@ -337,13 +357,14 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
         } catch (Exception e) {
             AppLog.w(TAG, "captureTab failed", e);
             dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"captureFailed\"}");
+        } finally {
+            setAiWorking(false);
         }
     }
 
     /** 某个标签当前状态的 JSON（前端对齐用）。 */
     String tabStateJson(String tabId) {
-        Tab t = tabs.get(tabId);
-        if (t == null) return "{}";
+        Tab t = resolveTab(tabId);
         org.json.JSONObject o = new org.json.JSONObject();
         try {
             o.put("tabId", t.id);
@@ -361,28 +382,37 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
         return o.toString();
     }
 
-    // ── 宿主接口（BrowserHost）──────────────────────────────────────────────
+    // ── 状态与结果 ──────────────────────────────────────────────────────────
     //
-    // 网页视图的管理（建视图、执行脚本、截图、状态 JSON）与主界面那一套是同一
-    // 份 {@link EmbeddedBrowser} 的逻辑；这一页自己管是因为两个 Activity 不能
-    // 共用一个视图容器。下面的方法与 EmbeddedBrowser 里的方法一一对应。
+    // 网页视图的管理（建视图、执行脚本、截图、状态 JSON）与主界面那一套
+    // {@link EmbeddedBrowser} 是两份实现——两个 Activity 不能共用一个视图容器。
+    // 这一页不 new EmbeddedBrowser（容器、标签、chrome 都是它自己的），所以它不
+    // 实现 {@link BrowserHost}：那个接口只有主界面用得上。
 
-    @Override
-    public FrameLayout browserRootContainer() {
-        return webContainer;
-    }
-
-    @Override
-    public void dispatchBrowserState(String stateJson) {
-        // 这一页的界面是原生的：状态直接刷到控件上（地址栏、前进后退能不能点）。
+    /** 状态变了：刷到这一页自己的控件上（地址栏、前进后退能不能点）。 */
+    void dispatchBrowserState(String stateJson) {
         runOnUiThread(() -> applyStateToChrome());
     }
 
-    @Override
-    public void dispatchBrowserResult(String reqId, String payloadJson) {
-        // 原生页面里没有前端那一层「等结果」的调用方（AI 的命令走原生执行，
-        // 见 MainActivity 的 browserEval 转发），这里只记一条日志。
-        AppLog.d(TAG, "browserResult " + reqId + ": " + payloadJson);
+    /**
+     * 把一次异步请求（执行脚本 / 截图）的结果交回前端。
+     *
+     * 必须回灌主界面那个 WebView：前端 `androidBrowserBridge.ask()` 建了一个
+     * Promise 等它 resolve（window.__clawbenchBrowserResult），只有主界面能
+     * evaluateJavascript。只记日志的话，AI 的每条 browser_* 命令都会卡死在
+     * await 上，服务端 60 秒后报超时，串行队列里后面的命令全堵住。
+     */
+    void dispatchBrowserResult(String reqId, String payloadJson) {
+        // 结果必须回灌主界面那个 WebView：前端 `androidBrowserBridge.ask()` 建了
+        // 一个 Promise 等它 resolve（window.__clawbenchBrowserResult），只有主界面
+        // 能 evaluateJavascript。这里只记日志的话，AI 的每条 browser_* 命令都会
+        // 卡死在 await 上，服务端 60 秒后报超时，串行队列里后面的命令全堵住。
+        MainActivity main = MainActivity.instance;
+        if (main != null) {
+            main.dispatchBrowserResult(reqId, payloadJson);
+        } else {
+            AppLog.w(TAG, "dispatchBrowserResult: no main activity to deliver " + reqId);
+        }
     }
 
     // ── 生命周期 ────────────────────────────────────────────────────────────
@@ -421,6 +451,8 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
         if (port > 0 && protocol != null) {
             String urlPath = (path != null && !path.isEmpty()) ? path : "/";
             String initialUrl = protocol + "://localhost:" + port + urlPath;
+            // 记下「上一次要打开的地址」：onNewIntent 靠它判「同一个地址，别重复加载」。
+            pendingUrl = initialUrl;
             openTab(initialUrl);
         } else {
             // 没有地址（比如用户从主界面底部导航点进来）：给一个空白标签。
@@ -452,11 +484,15 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
         localPort = port;
 
         // 同一个地址且当前标签就是它：不重复加载（用户只是切回来）。
+        // 比较的是「上一次要打开的那个地址」而不是 tab.url——后者会被重定向
+        // 后的最终地址覆盖，那样同一个地址再来时经常判不相等，多开一个标签。
         Tab cur = activeTab();
-        if (cur != null && newUrl.equals(cur.url)) {
+        if (cur != null && newUrl.equals(pendingUrl)) {
             AppLog.i(TAG, "onNewIntent: same URL, skip reload: " + newUrl);
+            switchTab(cur.id);
             return;
         }
+        pendingUrl = newUrl;
         openTab(newUrl);
     }
 
@@ -625,6 +661,7 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
             close.setTextColor(p.textHint);
             close.setGravity(Gravity.CENTER);
             close.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
+            close.setContentDescription(getString(R.string.browser_tab_close));
             close.setOnClickListener(v -> closeTab(tab.id));
             chip.addView(close);
 
@@ -1084,6 +1121,8 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
     }
 
     private void showLogBottomSheet() {
+        // 连点两次菜单会叠出两个面板：已经有开着的那一个就不再新建。
+        if (logBottomSheet != null && logBottomSheet.isAdded()) return;
         LogBottomSheet sheet = LogBottomSheet.newInstance();
         logBottomSheet = sheet;
         sheet.show(getSupportFragmentManager(), "log_bottom_sheet");
@@ -1099,19 +1138,72 @@ public class BrowserActivity extends AppCompatActivity implements BrowserHost {
                 .show();
     }
 
-    /** 清 Cookie / 站点存储 / 缓存 / 表单 / 历史，然后重新载入当前页。 */
+    /**
+     * 清这一页访问过的那些站点的 Cookie / 站点存储 / 缓存 / 历史，然后重载当前页。
+     *
+     * **不能用 `removeAllCookies` / `deleteAllData`**：那两个是进程级的，而浏览器
+     * 页面与主界面现在同进程——照做会把 ClawBench 自己的会话 Cookie（下一个请求
+     * 401，用户被踢回登录页）和同源 localStorage（dock 顺序、面板状态、设置项）
+     * 一起清掉。改成按「这一页打开过的 origin」逐个清，并跳过主界面那个服务端。
+     */
     private void clearBrowsingData() {
-        CookieManager.getInstance().removeAllCookies(null);
-        WebStorage.getInstance().deleteAllData();
+        java.util.Set<String> origins = new java.util.LinkedHashSet<>();
+        for (Tab t : tabs.values()) {
+            String origin = originOf(t.url);
+            if (origin != null) origins.add(origin);
+        }
+        String own = ownServerOrigin();
+        CookieManager cm = CookieManager.getInstance();
+        for (String origin : origins) {
+            if (origin.equals(own)) continue; // 主界面自己的登录态不动
+            WebStorage.getInstance().deleteOrigin(origin);
+            clearCookiesFor(cm, origin);
+        }
         Tab t = activeTab();
         if (t != null && t.view != null) {
             t.view.clearCache(true);
-            t.view.clearFormData();
             t.view.clearHistory();
         }
         Toast.makeText(this, R.string.browser_clear_done, Toast.LENGTH_SHORT).show();
         if (t != null && t.view != null && t.view.getUrl() != null) {
             t.view.reload();
+        }
+    }
+
+    /** 取一个网址的 origin（scheme://host[:port]）；取不到返回 null。 */
+    private static String originOf(String url) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (scheme == null || host == null) return null;
+            int port = u.getPort();
+            return scheme + "://" + host + (port > 0 ? ":" + port : "");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 主界面连的那个服务端的 origin（它自己的 Cookie 与站点存储不能清）。 */
+    private String ownServerOrigin() {
+        android.content.SharedPreferences sp =
+                getSharedPreferences(ThemePalette.PREFS_NAME, android.content.Context.MODE_PRIVATE);
+        return originOf(sp.getString("server_url", ""));
+    }
+
+    /** 把一个 origin 上的 Cookie 逐个过期掉（CookieManager 没有「按域全清」的接口）。 */
+    private void clearCookiesFor(CookieManager cm, String origin) {
+        String existing = cm.getCookie(origin);
+        if (existing == null || existing.isEmpty()) return;
+        boolean secure = origin.startsWith("https://");
+        String suffix = "=; Path=/; Max-Age=0" + (secure ? "; Secure" : "");
+        for (String pair : existing.split(";")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            String name = pair.substring(0, eq).trim();
+            if (name.isEmpty()) continue;
+            cm.setCookie(origin, name + suffix);
         }
     }
 

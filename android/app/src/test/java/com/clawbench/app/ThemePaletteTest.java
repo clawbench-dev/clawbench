@@ -206,6 +206,19 @@ public class ThemePaletteTest {
                 p.textMuted, p.textHint);
     }
 
+    /**
+     * 三个浅色主题的 text-secondary 曾经和 variables.css 不一致（抄表时抄错）。
+     *
+     * 浏览器页面的整个界面都按这张表上色，抄错的值会让「次要文字」这一层
+     * 用上一个网页里根本没有的颜色。这条钉住修好的那三个值。
+     */
+    @Test
+    public void lightThemes_textSecondaryMatchesVariablesCss() {
+        assertEquals(0xFF5C6166, ThemePalette.forId("ayu-light").textSecondary);
+        assertEquals(0xFF5C6A72, ThemePalette.forId("everforest-light").textSecondary);
+        assertEquals(0xFF4D6160, ThemePalette.forId("solarized-light").textSecondary);
+    }
+
     @Test
     public void everyTheme_hasOpaqueColors() {
         for (ThemePalette p : ThemePalette.all()) {

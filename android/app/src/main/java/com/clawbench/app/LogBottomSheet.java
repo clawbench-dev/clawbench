@@ -293,8 +293,7 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
      * 面板开着时主题变了：按传进来的主题 id 刷一遍颜色。
      *
      * 由 {@link BrowserActivity} 收到主题变化广播后调用。主题 id 是那边传过来
-     * 的，不在这里读偏好——本页面跑在 :browser 独立进程，偏好文件里刚写进去的
-     * 新值不一定看得到。
+     * 的，不在这里读偏好——偏好是异步落盘的，刚写进去的新值不保证马上读得到。
      *
      * @param themeId 新的主题 id；null 或空表示没拿到，保持原样不动
      */

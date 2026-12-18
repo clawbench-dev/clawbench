@@ -1279,11 +1279,15 @@ export function useGlobalEvents() {
         const now = Date.now()
         // 从浏览器页面回来：连接一直活着（网页只是被另一页盖住），只做一次
         // 存活探测就够——重新拨号会白等一轮握手，用户感觉是「切回来卡一下」。
+        // 但 `clawbench-foreground` 这条广播照发：它必须在**每次**进入前台时发，
+        // 别的 composable 靠它同步自己的状态（overlay 计时器、会话重开），漏发
+        // 就是之前那个「计时器对着一条不会变的 socket 倒数」的 bug。
         if (info?.light && ws && ws.readyState === WebSocket.OPEN) {
             probeAlive(() => {
                 appLog.w('GlobalEvents', 'resume(light): probe timed out — reconnecting')
                 connect()
             })
+            window.dispatchEvent(new CustomEvent('clawbench-foreground'))
             return
         }
         const mobileApp = isAppMode.value && !isDesktopApp.value

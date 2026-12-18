@@ -821,6 +821,32 @@ describe('useGlobalEvents', () => {
             expect(ws.readyState).toBe(MockWebSocket.OPEN)
         })
 
+        it('still emits clawbench-foreground on a light resume from the browser page', () => {
+            // 「从浏览器页面回来」那次是轻量恢复：不重新拨号，但前台广播必须照发
+            // ——别的 composable 靠它同步自己的状态（overlay 计时器、会话重开）。
+            events.init()
+            const ws = connectAndGetWs()
+            expect(events.wsStatus.value).toBe('connected')
+
+            let foregroundEvents = 0
+            const onForeground = () => { foregroundEvents++ }
+            window.addEventListener('clawbench-foreground', onForeground)
+            try {
+                // 轻量恢复：回调收到 { light: true }（测试里的 mock 把参数丢掉了，
+                // 这里直接按真实签名调一次）。
+                for (const cb of [...resumeListeners]) {
+                    (cb as unknown as (info?: { light?: boolean }) => void)({ light: true })
+                }
+            } finally {
+                window.removeEventListener('clawbench-foreground', onForeground)
+            }
+
+            expect(foregroundEvents).toBe(1)
+            // 轻量恢复不该把还活着的 socket 换掉。
+            expect(getLatestWs()).toBe(ws)
+            expect(ws.readyState).toBe(MockWebSocket.OPEN)
+        })
+
         it('re-arms a socket that died while backgrounded in browser mode too', () => {
             // Browser/desktop: visibilitychange is reliable, but the native
             // resume signal is also a valid "we are back" cue. A socket that

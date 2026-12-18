@@ -73,7 +73,7 @@
             android:layout_height="28dp"
             android:src="@drawable/ic_browser_home"
             android:background="@drawable/bg_toolbar_btn"
-            android:contentDescription="@string/browser_back"
+            android:contentDescription="@string/browser_exit"
             android:padding="5dp"
             android:scaleType="fitCenter"
             app:tint="@color/browser_accent_blue" />
@@ -274,7 +274,10 @@
 
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-    <!-- 隧道等待提示（打开端口时等隧道，失败点一下重试） -->
+    <!-- 隧道等待提示（打开端口时等隧道，失败点一下重试）。
+         默认藏着：只有真的在等隧道（waitForTunnelAndLoad）才显示，否则从底栏
+         点进来会一直看到它，而且它和网页区都占 layout_weight=1，会把网页区
+         挤掉一半。 -->
     <LinearLayout
         android:id="@+id/tunnelWaitingOverlay"
         android:layout_width="match_parent"
@@ -282,7 +285,8 @@
         android:layout_weight="1"
         android:orientation="vertical"
         android:gravity="center"
-        android:background="@color/browser_background">
+        android:background="@color/browser_background"
+        android:visibility="gone">
 
         <ProgressBar
             android:layout_width="40dp"

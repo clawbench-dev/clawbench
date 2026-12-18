@@ -5,15 +5,15 @@ import android.os.Build;
 import android.webkit.WebView;
 
 /**
- * Custom Application to handle multi-process initialization.
+ * 应用入口。
  *
- * The app runs two processes:
- * - :default  — MainActivity with the main ClawBench WebView
- * - :browser  — BrowserActivity with the sandbox WebView
+ * 现在只有一个进程（主界面与浏览器页面都在里面）：两个 WebView 同进程是允许的，
+ * 被禁的是「两个进程共用同一份 WebView 数据目录」。
  *
- * Android 9+ (API 28) prohibits multiple processes from using the same
- * WebView data directory. This class detects the :browser process and
- * assigns it a separate data directory suffix via WebView.setDataDirectorySuffix().
+ * 下面的 `:browser` 分支是那道禁令的保险：万一以后又有一个 Activity 声明
+ * `android:process=":browser"`（比如为了 Cookie 隔离重新拆进程），Android 9+
+ * （API 28）会因为两个进程共用 WebView 数据目录直接崩，这里检测到 `:browser`
+ * 进程就给它单独的数据目录后缀。目前没有 Activity 用它，所以这段不执行。
  */
 public class ClawBenchApp extends Application {
 
@@ -42,8 +42,9 @@ public class ClawBenchApp extends Application {
     }
 
     /**
-     * Check if the current process is the :browser sandbox process.
-     * Detects by checking whether the process name ends with ":browser".
+     * 当前进程是不是 `:browser`（浏览器页面的独立进程）。
+     * 现在没有 Activity 声明这个进程，所以实际恒为 false —— 留着是给「重新拆
+     * 进程」时的兜底（见类注释）。
      */
     private boolean isBrowserProcess() {
         return getProcessNameSuffix().equals(":browser");

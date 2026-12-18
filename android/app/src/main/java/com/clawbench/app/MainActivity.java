@@ -3190,15 +3190,18 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
     }
 
     void notifyFrontendAppResume() {
+        // 标记要先读、先清，再判 webView：早退那一次（页面还在加载 / 渲染进程
+        // 崩过）如果不消费掉，后面用户真的从后台回来时会被当成「从浏览器页面
+        // 回来」走轻量分支，消息列表和文件状态停在旧内容直到手动刷新。
+        final boolean light = resumedFromBrowserPage;
+        resumedFromBrowserPage = false;
         if (webView == null || !webViewConnected) {
             AppLog.w(TAG, "notifyFrontendAppResume skipped — webView=" + (webView != null)
-                    + " connected=" + webViewConnected);
+                    + " connected=" + webViewConnected + " light=" + light);
             return;
         }
         // 从浏览器页面回来的那一次只做轻量同步（检查连接活着 + 刷未读）：
         // 网页没被冻结、事件没丢，整套重同步只会让界面卡一下。
-        final boolean light = resumedFromBrowserPage;
-        resumedFromBrowserPage = false;
         AppLog.i(TAG, "notifyFrontendAppResume dispatched (light=" + light + ")");
         try {
             webView.evaluateJavascript(
@@ -4734,7 +4737,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         /** 读一次某个标签的当前状态（JSON），给前端对齐用。 */
         @JavascriptInterface
         public String browserState(String tabId) {
-            BrowserActivity page = BrowserActivity.current();
+            BrowserActivity page = currentBrowserPage();
             if (page != null) return page.tabStateJson(tabId);
             EmbeddedBrowser b = activity.embeddedBrowser;
             return b == null ? "{}" : b.stateJson(tabId);
@@ -4861,13 +4864,13 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         }
 
         /**
-         * Open a forwarded port in the sandbox browser (BrowserActivity).
-         * Runs in a separate process for full Cookie/Storage isolation from the main app.
-         * Called from the port forwarding panel "open" button (preferred over openInBrowser).
+         * 在浏览器页面（{@link BrowserActivity}）里打开一个端口映射。
          *
-         * BrowserActivity uses singleTask launchMode, so if an instance already exists,
-         * Android brings it to the foreground and calls onNewIntent instead of creating
-         * a new Activity (which would reload the WebView).
+         * 与主界面同一个进程（不再有 Cookie 隔离——浏览器要看的本来就是用户自己那些
+         * 服务）。singleTask：页面已经开着时系统会把它提到前台并走 onNewIntent，
+         * 不新建 Activity（也就不会重新加载网页）。
+         *
+         * 端口映射面板的「打开」按钮走这里（优先于 openInBrowser）。
          */
         @JavascriptInterface
         public void openInSandbox(int port, String protocol, String host, String path, String sessionId) {
@@ -4879,8 +4882,8 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 intent.putExtra("protocol", scheme);
                 intent.putExtra("host", host != null ? host : "");
                 intent.putExtra("path", path != null ? path : "");
-                // 浏览器页面是独立进程（:browser），偏好文件跨进程不保证立即可见；
-                // 当前主题随 Intent 带过去，保证打开时就是 Web 现在的主题。
+                // 主题随 Intent 带过去：保证打开那一刻就是 Web 现在的主题（偏好是
+                // 异步落盘的，刚写进去的值不保证读得到）。
                 intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
                 activity.startActivity(intent);
             });
@@ -5790,8 +5793,8 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             // Apply theme to native views (splash overlay, status/nav bar)
             activity.runOnUiThread(() -> {
                 activity.applyThemeColors();
-                // 浏览器页面在独立进程（:browser），读偏好拿不到刚写进去的值，
-                // 主题变化走广播通知它（页面开着时也能立刻换色）。
+                // 主题变化走广播通知浏览器页面（页面开着时也能立刻换色）——
+                // 偏好是异步落盘的，刚写进去的值不保证马上读得到。
                 Intent themeIntent = new Intent(BrowserActivity.ACTION_THEME_CHANGED);
                 themeIntent.setPackage(activity.getPackageName());
                 themeIntent.putExtra(BrowserActivity.EXTRA_THEME, id);
