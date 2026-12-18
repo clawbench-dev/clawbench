@@ -159,6 +159,26 @@
           <LoadingIndicator size="sm" inline />
           <span class="settings-agent-detail__sync-text">{{ t('settings.items.agentBackendSyncing') }}</span>
         </div>
+        <!-- Preferred model with nothing to pick (built-in agent and no model
+             provider configured). A dedicated row because it has to carry a
+             warning mark AND lead somewhere: the generic SettingsItem row has
+             no clickable warning. -->
+        <button
+          v-else-if="item.type === 'model-missing'"
+          class="settings-agent-detail__model-missing-row"
+          data-action="agent-model-missing"
+          @click="emit('navigate', 'providers')"
+        >
+          <AlertTriangle :size="16" class="settings-agent-detail__model-missing-icon" />
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value settings-agent-detail__model-missing-action">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
         <SettingsItem
           v-else
           :label="item.label || ''"
@@ -391,7 +411,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Activity, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { Activity, AlertTriangle, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
@@ -451,6 +471,12 @@ const emit = defineEmits<{
    * rather than inside a card.
    */
   openSessions: [agentId: string]
+  /**
+   * Go to another settings category (a push on the nav stack). Used by the
+   * "no model configured" warning on the preferred-model row, which leads to
+   * the model providers page.
+   */
+  navigate: [categoryId: string]
 }>()
 
 const { t } = useI18n()
@@ -690,7 +716,7 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy' | 'kb-policy'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'model-missing' | 'capabilities' | 'mcp-policy' | 'skills-policy' | 'kb-policy'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -837,7 +863,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_model',
       label: t('settings.items.agentPreferredModel'),
-      description: usingCatalogModels ? t('settings.items.agentCatalogModelsDesc') : undefined,
+      description: usingCatalogModels
+        ? t('settings.items.agentCatalogModelsDesc')
+        : t('settings.items.agentPreferredModelDesc'),
       note: usingCatalogModels ? t('settings.items.agentCatalogModelsNote') : undefined,
       type: 'select',
       options: modelChoices.map((m: { name: string; id: string; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }) => ({
@@ -872,6 +900,24 @@ const items = computed<AgentItem[]>(() => {
       // the picker always keeps a free-form escape.
       ...(a.providerId != null ? [{ label: t('settings.items.customModelOption'), value: CUSTOM_OPTION_VALUE }] : []),
       patchField: 'preferred_model',
+    })
+  }
+
+  // Built-in agent with nothing to pick: its models come from the model
+  // providers the user configured, so an empty list means "no provider set up
+  // yet", not "still loading". The row stays in place with a warning that leads
+  // to the provider settings page — otherwise the whole row vanishes and the
+  // page gives no clue about what is missing.
+  //
+  // Not for an ACP agent: an empty list there means the agent has not reported
+  // its models yet, and sending the user to model providers would be wrong.
+  if (!syncingBackend.value && modelChoices.length === 0 && a.builtinBackend) {
+    result.push({
+      key: 'preferred_model',
+      label: t('settings.items.agentPreferredModel'),
+      description: t('settings.items.agentPreferredModelMissingDesc'),
+      type: 'model-missing',
+      value: t('settings.items.agentPreferredModelMissingAction'),
     })
   }
 
@@ -1514,7 +1560,8 @@ async function handleDelete() {
    completely — background, border, font, text-align, padding. It mirrors the
    avatar row's geometry so it sits flush with the other card rows. */
 .settings-agent-detail__nav-row,
-.settings-agent-detail__model-source-row {
+.settings-agent-detail__model-source-row,
+.settings-agent-detail__model-missing-row {
   display: flex;
   align-items: center;
   gap: var(--space-6);
@@ -1531,7 +1578,8 @@ async function handleDelete() {
 }
 
 .settings-agent-detail__nav-row::after,
-.settings-agent-detail__model-source-row::after {
+.settings-agent-detail__model-source-row::after,
+.settings-agent-detail__model-missing-row::after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -1625,7 +1673,8 @@ async function handleDelete() {
 }
 
 .settings-agent-detail__nav-row:active,
-.settings-agent-detail__model-source-row:active {
+.settings-agent-detail__model-source-row:active,
+.settings-agent-detail__model-missing-row:active {
   background: var(--bg-tertiary);
 }
 
@@ -1663,6 +1712,21 @@ async function handleDelete() {
 .settings-agent-detail__nav-chevron {
   flex-shrink: 0;
   color: var(--text-muted);
+}
+
+/* "No model configured" row: the warning mark and the action both carry the
+   theme's yellow, matching the settings panel's other not-configured pills. */
+.settings-agent-detail__model-missing-icon {
+  flex-shrink: 0;
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__model-missing-row .settings-agent-detail__nav-label {
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__model-missing-action {
+  color: var(--color-yellow);
 }
 
 .settings-agent-detail__avatar-btn {

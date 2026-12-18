@@ -277,7 +277,22 @@ let loadPromise: Promise<void> | null = null
 // group member add). Disabled agents are filtered out here so every picker
 // (AgentSelectorDrawer) hides them from one place. Existing sessions/tasks
 // keep their disabled agent — this only gates creation.
-const selectableAgents = computed(() => agents.value.filter(a => !a.disabled))
+//
+// A built-in agent with no usable model is hidden as well: its models come
+// from the model providers the user configured, so with none configured it can
+// not run a turn and picking it would only produce a dead session. Other
+// backends keep their old behaviour — an ACP agent whose list has not been
+// reported yet is "unknown", not "unusable".
+const selectableAgents = computed(() =>
+  agents.value.filter(a => !a.disabled && !(a.builtinBackend && !hasUsableModel(a))),
+)
+
+/** Whether the picker can offer at least one model for this agent. */
+function hasUsableModel(a: AgentRecord): boolean {
+  return (a.models?.length ?? 0) > 0
+    || (a.catalogModels?.length ?? 0) > 0
+    || (a.providerModels?.length ?? 0) > 0
+}
 
 // Whether the agent list has been fetched successfully. The list starts empty,
 // so "id not in list" is ambiguous between "not loaded yet" and "deleted" —

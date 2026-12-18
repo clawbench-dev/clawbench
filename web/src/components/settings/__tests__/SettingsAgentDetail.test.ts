@@ -57,6 +57,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
     t: (key: string, params?: any) => {
       const map: Record<string, string> = {
         'settings.items.agentPreferredModel': 'Preferred Model',
+        'settings.items.agentPreferredModelDesc': 'The model new sessions start with',
+        'settings.items.agentPreferredModelMissingDesc': 'No model is available yet',
+        'settings.items.agentPreferredModelMissingAction': 'Set up',
         'settings.items.agentModelsGroupProvider': 'Model provider',
         'settings.items.agentModelsGroupAgent': 'Agent defaults',
         'settings.items.agentPreferredThinkingEffort': 'Thinking Effort',
@@ -1084,6 +1087,63 @@ describe('SettingsAgentDetail', () => {
         .find((it: any) => it.props('label') === 'Preferred Model')
       const options = item!.props('options') as Array<{ groupKey?: string }>
       expect(options[0].groupKey).toBeUndefined()
+    })
+
+    it('explains what the field is for on every agent (not only the catalog fallback)', () => {
+      const wrapper = mountDetail({
+        models: [{ id: 'cli-a', name: 'CLI A', default: true }],
+      })
+      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')
+      expect(item!.props('description')).toBe('The model new sessions start with')
+    })
+
+    it('keeps the catalog caveat as the description while the list is still the fallback', () => {
+      const wrapper = mountDetail({
+        models: [],
+        catalogModels: [{ id: 'cat-a', name: 'Catalog A', default: true }],
+      })
+      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')
+      expect(item!.props('description')).toBe('settings.items.agentCatalogModelsDesc')
+    })
+  })
+
+  // ─── Built-in agent with no model configured ───────────────
+  describe('preferred model with no model available', () => {
+    it('shows a warning row that leads to the model providers page', async () => {
+      const wrapper = mountDetail({
+        builtinBackend: true,
+        models: [],
+        catalogModels: [],
+        providerModels: [],
+      })
+      const row = wrapper.find('[data-action="agent-model-missing"]')
+      expect(row.exists()).toBe(true)
+      expect(row.text()).toContain('Preferred Model')
+      expect(row.text()).toContain('No model is available yet')
+      expect(row.find('.settings-agent-detail__model-missing-icon').exists()).toBe(true)
+
+      await row.trigger('click')
+      expect(wrapper.emitted('navigate')).toEqual([['providers']])
+    })
+
+    it('does not show it once the agent has a model to pick', () => {
+      const wrapper = mountDetail({
+        builtinBackend: true,
+        models: [{ id: 'p1:gpt-4o', name: 'gpt-4o', default: true, provider: 'MiniMax', providerId: 1 }],
+      })
+      expect(wrapper.find('[data-action="agent-model-missing"]').exists()).toBe(false)
+      expect(wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')).toBeTruthy()
+    })
+
+    // An ACP agent with an empty list is waiting for the agent to report its
+    // models — sending the user to model providers would point at the wrong
+    // thing entirely.
+    it('is not shown for an external agent whose list is still empty', () => {
+      const wrapper = mountDetail({ models: [], catalogModels: [], providerModels: [] })
+      expect(wrapper.find('[data-action="agent-model-missing"]').exists()).toBe(false)
     })
   })
 

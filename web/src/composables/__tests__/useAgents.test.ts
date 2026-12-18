@@ -170,6 +170,41 @@ describe('useAgents', () => {
       expect(agents.value).toHaveLength(3)
       expect(selectableAgents.value).toHaveLength(2)
     })
+
+    // A built-in agent runs on the model providers the user configured, so with
+    // none configured it cannot answer a turn: offering it in the picker only
+    // creates a session that fails on the first message.
+    it('hides a built-in agent that has no usable model', () => {
+      agents.value = [{
+        id: 'builtin-empty',
+        name: 'ClawBench Agent',
+        backend: 'builtin',
+        builtinBackend: true,
+        models: [],
+      }] as typeof agents.value
+      expect(selectableAgents.value).toHaveLength(0)
+    })
+
+    it('keeps a built-in agent that has models, and keeps a non-built-in agent whose list is still empty', () => {
+      agents.value = [
+        {
+          id: 'builtin-ready',
+          name: 'ClawBench Agent',
+          backend: 'builtin',
+          builtinBackend: true,
+          models: [{ id: 'p1:gpt-4o', name: 'gpt-4o', default: true }],
+        },
+        {
+          // An ACP agent whose list has not been reported yet is "unknown",
+          // not "unusable" — it must stay selectable.
+          id: 'acp-unreported',
+          name: 'Claude',
+          backend: 'claude',
+          models: [],
+        },
+      ] as typeof agents.value
+      expect(selectableAgents.value.map(a => a.id)).toEqual(['builtin-ready', 'acp-unreported'])
+    })
   })
 
   // --- loadAgents ---

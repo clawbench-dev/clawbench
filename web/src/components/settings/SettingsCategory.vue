@@ -451,6 +451,8 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
         // @navigate-replace), so they must match the child's declared emit names.
         navigateReplace: ((cid: string) => emit('navigateReplace', cid)),
         openSessions: ((aid: string) => emit('navigate', `agentSessions:${aid}`)),
+        // The "no model configured" row leads to the model providers page.
+        navigate: ((cid: string) => emit('navigate', cid)),
       },
     } as SpecialSettingsPage
   }
