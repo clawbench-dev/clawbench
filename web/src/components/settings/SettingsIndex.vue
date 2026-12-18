@@ -70,7 +70,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import {
   Palette,
   LayoutGrid,
@@ -103,6 +103,7 @@ import SettingsCard from './SettingsCard.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import SettingsHighlight from './SettingsHighlight.vue'
 import { searchSettings, groupHitsByCategory, type SettingsHit } from './settingsSearch'
+import { SETTINGS_GROUPS } from './settingsGroups'
 import {
   DOCK_SETTINGS_PAGES,
   dockCategoryTitleKey,
@@ -129,112 +130,52 @@ const { t } = useI18n()
 const { isNativeApp } = usePlatformDetect()
 
 /**
- * Rows of the 功能 group that do NOT come from a dock plugin.
- *
- * The manager is the one page that configures every plugin. 聊天会话, 会话列表
- * and 会话索引 are settings pages of the right-pane chat (chat is not a dock
- * entry), so they are listed explicitly right under the manager. Message push /
- * usage meter are features with a settings page but no dock entry. Everything
- * between them is derived from the plugin registry (see `DOCK_SETTINGS_PAGES`),
- * in DOCK order.
+ * Icons for the categories that are NOT dock features. Dock pages carry their
+ * own icon on the plugin manifest (`DOCK_SETTINGS_PAGES`), which is also what
+ * the manager row and the panel header show.
  */
-const DOCK_MODULE_ITEMS = [
-  { id: 'dockPlugins', icon: LayoutGrid },
-  { id: 'chat', icon: MessageSquare },
-  { id: 'sessions', icon: MessagesSquare },
-  { id: 'rag', icon: Brain },
-  ...DOCK_SETTINGS_PAGES.filter((page) => page.group === 'dockModules').map((page) => ({
-    id: page.categoryId,
-    icon: page.icon,
-  })),
-  { id: 'notification', icon: Bell },
-  { id: 'usageMeter', icon: Gauge },
-]
+const CATEGORY_ICONS: Record<string, Component> = {
+  project: FolderGit2,
+  appearance: Palette,
+  identity: UserRound,
+  agents: Bot,
+  skills: Wand2,
+  mcp: Plug,
+  providers: Boxes,
+  helperModel: Sparkles,
+  embedding: ScanText,
+  tts: Volume2,
+  stt: Mic,
+  voiceprint: Fingerprint,
+  dockPlugins: LayoutGrid,
+  chat: MessageSquare,
+  sessions: MessagesSquare,
+  rag: Brain,
+  notification: Bell,
+  usageMeter: Gauge,
+  client: MonitorSmartphone,
+  tools: Wrench,
+  debug: Bug,
+  security: Shield,
+  secrets: KeyRound,
+  about: Info,
+}
+
+const DOCK_PAGE_ICONS = new Map(DOCK_SETTINGS_PAGES.map((page) => [page.categoryId, page.icon]))
 
 /**
- * Category → group layout for the settings home page. Grouping is purely
- * presentational: the category IDs are unchanged, so deep links and the
- * navigation stack keep working (only the display labels are translated).
- *
- * Every category defined in `categoryItems` (settingsFieldMap.ts) must appear
- * here exactly once; `SettingsIndex.test.ts` enforces both directions, because a
- * category with no row is unreachable and a row with no category is a blank
- * page.
+ * Category → group layout for the settings home page. The grouping and order
+ * live in `settingsGroups.ts` so the generated settings reference
+ * (`scripts/gen-settings-index.mjs`) reads the same list instead of keeping a
+ * second hand-written copy that would drift.
  */
-const groupDefs = [
-  {
-    id: 'projectAppearance',
-    items: [
-      { id: 'project', icon: FolderGit2 },
-      { id: 'appearance', icon: Palette },
-    ],
-  },
-  {
-    // 智能体 is the SECOND group, ahead of 模型: configuring an agent (which
-    // backend it runs, its model, its prompt) is the first thing a new user
-    // does, and the model group is where those choices are looked up rather
-    // than where the work starts.
-    id: 'aiChat',
-    items: [
-      // 身份 first: the nickname and self-description are the context every
-      // agent sees, and they are not specific to chat or group chat.
-      { id: 'identity', icon: UserRound },
-      { id: 'agents', icon: Bot },
-      { id: 'skills', icon: Wand2 },
-      { id: 'mcp', icon: Plug },
-    ],
-  },
-  {
-    // Model capability is its own top-level group: every agent setting depends
-    // on a model/engine being configured (provider credentials, the shared
-    // embedding service, speech synthesis and recognition).
-    id: 'modelCapability',
-    items: [
-      { id: 'providers', icon: Boxes },
-      // 辅助模型排在模型提供商下面（独立一页）：这一页选的是「用哪个模型」，
-      // 和提供商是同一件事的两步 —— 先有服务商，再挑模型。
-      { id: 'helperModel', icon: Sparkles },
-      // The embedding service sits next to the providers because it IS one:
-      // one endpoint, one model, one key. Both 会话索引 and 知识库 call it, so it
-      // owns its own page instead of living inside either consumer.
-      { id: 'embedding', icon: ScanText },
-      { id: 'tts', icon: Volume2 },
-      { id: 'stt', icon: Mic },
-      { id: 'voiceprint', icon: Fingerprint },
-    ],
-  },
-  {
-    // 功能: everything that configures a left-dock feature lives in one
-    // group. The manager comes first (it is where those switches live), then
-    // the right-pane chat's own three pages, then one page per plugin in DOCK
-    // order — DERIVED from the plugin manifests, so a new plugin's settings
-    // page appears here without touching this file — then the two pages that
-    // configure a feature without owning a dock entry (message push, usage
-    // meter).
-    //
-    // These pages stay listed even when their plugin is hidden or switched
-    // off: the user needs them to configure the feature back on.
-    id: 'dockModules',
-    items: DOCK_MODULE_ITEMS,
-  },
-  {
-    // 客户端 first: it is the page a user opens to change how the app itself
-    // behaves on this device (floating capsule, close button, screenshots,
-    // Android Live Updates), which is more everyday than the debug/security
-    // pages next to it.
-    id: 'system',
-    items: [
-      { id: 'client', icon: MonitorSmartphone },
-      // 工具：截图 + 翻译。截图从「客户端」搬来了（客户端管的是这个应用自身
-      // 的行为，截图是工具）；翻译本来就没有自己的页面。
-      { id: 'tools', icon: Wrench },
-      { id: 'debug', icon: Bug },
-      { id: 'security', icon: Shield },
-      { id: 'secrets', icon: KeyRound },
-      { id: 'about', icon: Info },
-    ],
-  },
-]
+const groupDefs = SETTINGS_GROUPS.map((group) => ({
+  id: group.id,
+  items: group.categoryIds.map((id) => ({
+    id,
+    icon: DOCK_PAGE_ICONS.get(id) ?? CATEGORY_ICONS[id],
+  })),
+}))
 
 /**
  * A settings category whose master switch lives in 功能编排.
