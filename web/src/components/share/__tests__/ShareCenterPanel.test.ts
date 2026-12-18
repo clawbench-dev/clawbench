@@ -143,7 +143,6 @@ const i18n = createI18n({
         expiresIn: '{time} ({days}d left)',
         expiredAt: 'Expired {time}',
         expired: 'Expired',
-        openPageShort: 'Open',
         securityTitle: 'Access settings',
         saveSettings: 'Save',
         settingsSaved: 'Saved',
@@ -832,31 +831,21 @@ describe('ShareCenterPanel — card facts and the access-settings dialog', () =>
     expect(body).toMatchObject({ kind: 'file', token: 'f1', password: 'newpass', ttlDays: 30 })
   })
 
-  it('renders the text actions with an icon and a short label, and the single-action ones icon-only', async () => {
+  it('renders every action button icon-only, with a title carrying its meaning', async () => {
     stubWithFacts()
     const wrapper = mountPanel()
     await flushPromises()
     await rowByName(wrapper, 'report.md').find('.share-row-main').trigger('click')
     await flushPromises()
 
-    const openPage = wrapper.find('[data-action="open-page"]')
-    expect(openPage.text()).toBe('Open')
-    expect(openPage.find('svg').exists()).toBe(true)
-
-    for (const action of ['mail', 'revoke', 'share-settings']) {
-      const btn = wrapper.find(`[data-action="${action}"]`)
-      expect(btn.find('svg').exists(), `${action} must carry an icon`).toBe(true)
-      expect(btn.text().length, `${action} keeps a text label`).toBeGreaterThan(0)
-    }
-
-    // Single-action controls are icon-only (they carry a title for hover).
-    // copy-direct is asserted on the password-less row below: a link with a
-    // password hides it, because the direct URL cannot be unlocked.
-    for (const action of ['open-source', 'refresh-views']) {
+    // 整行都是图标（用户要求：都图标）。文字标签不再出现，含义全靠 title。
+    // copy-direct 只在无密码的文件行上断言，见下面那条用例。
+    for (const action of ['open-page', 'share-settings', 'mail', 'revoke', 'open-source', 'refresh-views']) {
       const btn = wrapper.find(`[data-action="${action}"]`)
       expect(btn.exists(), `${action} must exist`).toBe(true)
+      expect(btn.find('svg').exists(), `${action} must carry an icon`).toBe(true)
       expect(btn.text(), `${action} must be icon-only`).toBe('')
-      expect(btn.attributes('title')).toBeTruthy()
+      expect(btn.attributes('title'), `${action} needs a hover title`).toBeTruthy()
     }
   })
 
@@ -871,5 +860,46 @@ describe('ShareCenterPanel — card facts and the access-settings dialog', () =>
     expect(btn.exists(), 'a password-less file link offers the direct URL').toBe(true)
     expect(btn.text()).toBe('')
     expect(btn.attributes('title')).toBeTruthy()
+  })
+
+  it('speaks the shared pill language: every action button is an .fbtn, icon ones the .fbtn-icon variant', async () => {
+    // Design-guide §按钮: no per-panel button shapes. The action row used to
+    // mix bordered square `.icon-btn`s with pills — two visual languages in
+    // one row. The refresh button uses the global `.icon-btn` primitive.
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    // cwd is `web/` for a bare vitest run and the repo root under
+    // scripts/vitest-run.sh — probe both, like the other CSS guards do.
+    let src = ''
+    for (const base of [process.cwd(), join(process.cwd(), 'web')]) {
+      try {
+        src = readFileSync(join(base, 'src/components/share/ShareCenterPanel.vue'), 'utf8')
+        break
+      } catch {
+        // try the next candidate root
+      }
+    }
+    expect(src, 'ShareCenterPanel.vue must be readable').not.toBe('')
+    // 整行动作按钮（含带文字那三个改过的）一律是 .fbtn-icon 药丸。
+    for (const action of [
+      'open-source',
+      'open-page',
+      'share-settings',
+      'copy-direct',
+      'share-to',
+      'mail',
+      'revoke',
+    ]) {
+      // `<button[^>]*>` stays inside one tag, so this finds the tag that
+      // CARRIES the action regardless of attribute order.
+      const tag = src.match(new RegExp(`<button[^>]*data-action="${action}"[^>]*>`))
+      expect(tag, `${action} must exist in the template`).toBeTruthy()
+      const cls = /class="([^"]+)"/.exec(tag![0])
+      expect(cls, `${action} must declare a class`).toBeTruthy()
+      expect(cls![1], `${action} must use the shared pill`).toContain('fbtn-icon')
+    }
+    // The old bordered-square local copy must stay gone.
+    expect(src).not.toMatch(/^\.icon-btn \{/m)
+    expect(src).toContain('class="icon-btn"') // the visit-log refresh keeps the global primitive
   })
 })

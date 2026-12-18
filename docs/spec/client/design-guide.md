@@ -361,7 +361,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是弹窗/底部抽屉的**药丸按钮语言**：24px 高、圆角 12px、内边距 `0 var(--space-5)`。变体：`.fbtn-primary`（实心强调色）、`.fbtn-danger`、`.fbtn-warn`、`.fbtn-success`。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是弹窗/底部抽屉的**药丸按钮语言**：24px 高、圆角 12px、内边距 `0 var(--space-5)`。变体：`.fbtn-primary`（实心强调色）、`.fbtn-danger`、`.fbtn-warn`、`.fbtn-success`、`.fbtn-icon`（单动作只带图标的药丸：高度、圆角、边框、hover 全部继承，只把宽度收成 24dp 方形——正文动作行里混排文字药丸与图标按钮时用它，不要再写一份带边框的小方块；分享中心的动作行是样例）。
 
 - 次要按钮的边框从**文字色**混出来（`color-mix(--text-secondary 40%)`），不用 `--border-color`——后者在浅色主题上太接近 `--bg-tertiary`，按钮会融进面板。
 - 深色主题下 hover 用 `--text-primary` 提亮而非换灰，否则浅色文字压在同色底上。

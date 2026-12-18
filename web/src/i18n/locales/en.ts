@@ -7459,7 +7459,6 @@ export default {
     expiresIn: '{time} ({days}d left)',
     expiredAt: 'Expired {time}',
     expired: 'Expired',
-    openPageShort: 'Open',
     viewCount: '{count} visits',
     securityTitle: 'Access settings',
     saveSettings: 'Save settings',

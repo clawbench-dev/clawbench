@@ -16,7 +16,7 @@
         <button
           v-if="mode === 'edit' && hasPassword && !clearPassword"
           type="button"
-          class="share-security-clear"
+          class="fbtn share-security-clear"
           data-action="clear-share-password"
           @click="emit('update:clearPassword', true)"
         >
@@ -25,7 +25,7 @@
         <button
           v-if="clearPassword"
           type="button"
-          class="share-security-clear"
+          class="fbtn share-security-clear"
           @click="emit('update:clearPassword', false); emit('update:password', '')"
         >
           {{ t('shareSecurity.undoClear') }}
@@ -57,6 +57,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+// 「清除 / 撤销」走共享的 .fbtn 药丸：形状与配色都在这张表里，组件不再自己画一份。
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   password: string
@@ -119,7 +121,7 @@ const ttlPlaceholder = computed(() => {
 .share-security-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: calc(28 * var(--dp));
+  height: calc(24 * var(--dp));
   padding: 0 var(--space-4, 8px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm, 6px);
@@ -140,19 +142,6 @@ const ttlPlaceholder = computed(() => {
 
 .share-security-clear {
   flex: 0 0 auto;
-  height: calc(28 * var(--dp));
-  padding: 0 var(--space-4, 8px);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm, 6px);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs, 12px);
-  cursor: pointer;
-}
-
-.share-security-clear:hover {
-  color: var(--text-primary);
-  border-color: var(--accent-color);
 }
 
 .share-security-hint {
