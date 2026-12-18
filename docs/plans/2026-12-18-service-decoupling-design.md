@@ -144,20 +144,22 @@ mail 是内部内聚度最高的一块：8 个生产文件之间互相引用 72 
 
 **这一步做完，live_notes 的 4 个依赖就没了。**
 
-**3b. `internal/livenotes`**（14 个文件 9583 行 + 23 个测试文件 8490 行）—— 单笔最大收益
+**3b. `internal/livenotes`**（14 个文件 9581 行 + 23 个测试文件 8490 行）—— 单笔最大收益
 
-它对外只要 4 类东西，其中两类在 3a 之后消失，剩下两类用注入解决：
+它对外只要 4 类东西，其中两类在 3a 之后消失：
 
 | 需要的符号 | 处理 |
 |---|---|
 | `ShareViewSummaries`、`FormatShareTime`、`ShareViewSummary`、`ShareKindMeeting`、`shareLinkExpiry` | 3a 之后变成 import `internal/sharestore`（`shareLinkExpiry` 现在是 `sharestore.ShareLinkExpiry`） |
-| `BuiltinAgentAvailable`、`BuiltinAgentTask`、`RunBuiltinAgentTask`（4 处） | 注入两个函数变量。`builtin_task.go` 自己依赖 `chat.go` 和 `session_executor.go` 的常量，现在搬不动（见「不搬的部分」） |
-| `ErrSummaryModelNotConfigured`（`session_auto_title.go:154`） | 注入或在新包里按 retryable 语义重定义 |
-| `sourceManual`、`sourceAuto`（`session_executor.go:128`）、`i18nNameKey`（`group_store.go:30`） | 私有常量，在新包里本地定义一份即可 |
+| `BuiltinAgentAvailable`、`BuiltinAgentTask`、`RunBuiltinAgentTask`（4 处） | 把 `builtin_task.go` 先搬成 `internal/builtintask`，于是直接 import（见下） |
+| `ErrSummaryModelNotConfigured`（`session_auto_title.go:154`） | 在 livenotes 里定义、service 侧改指向它（`errors.Is` 两边都认） |
+| `sourceManual`、`sourceAuto`、`i18nNameKey` | 私有常量，在新包里本地定义一份（`deps.go`） |
 
 外部调用点 198 个，其中 `handler/live_notes.go` 90 个、`live_notes_diarize.go` 23 个、`live_notes_reasr.go` 22 个——**全部靠别名顶着，不改**。
 
 注意方向：`internal/plugin/live` 有 90 个调用点，它本来就在 service 的依赖者白名单里，`plugin/live → livenotes` 不成环，安全。
+
+**一个计划外的前置步骤**：原计划把 `BuiltinAgent*` 用注入接上，实际做的时候发现 `builtin_task.go`（290 行）**对外零依赖**——它不引用 service 的任何内部符号（`serviceMessage` 是它自己的）。所以直接把它搬成 `internal/builtintask`，livenotes 直接 import，比注入干净。它自己的两个测试（`builtin_task_e2e_test.go`、`builtin_task_provider_test.go`）跟着走；service 里留 `builtintask_aliases.go` 转发，`btw.go` 和 `selfimprove_learner.go` 不动。
 
 ## 批次 4：把 chat.go 里那批「会话元数据读函数」抽到 store
 
@@ -348,3 +350,40 @@ service 里留 `share_aliases.go`（13 个文件了，这一个 70 行），30 �
 
 **下一批 3b 的前提已经就绪**：share 的 4 个依赖解开了（批次 3a），剩下的 `BuiltinAgent*`、`ErrSummaryModelNotConfigured` 用注入即可——和批次 2 的 `hooks.go` 是同一个形状。
 
+
+**批次 3b** — live_notes 搬进 `internal/livenotes`，外加 `internal/builtintask`
+
+| 新位置 | 来源 | 生产行 |
+|---|---|---|
+| `internal/livenotes/`（14 个文件） | `service/live_notes*.go` | 9607 |
+| `internal/livenotes/deps.go`（新） | — | 18 |
+| `internal/builtintask/task.go` | `service/builtin_task.go` | 290 |
+
+**这一批是单笔最大收益：service 从 57645 行降到 48039 行（-9606）。**
+
+搬走的内容：录制、分轨（diarize）、制品状态机、转写/校对/纪要生成、截图、分享相关的查询。
+
+新增的接缝：
+
+- `internal/livenotes/deps.go` 本地定义三个常量（`i18nNameKey`、`sourceManual`、`ErrSummaryModelNotConfigured`）。前两个只在包内用；`ErrSummaryModelNotConfigured` 需要两处认同一个值，所以 service 的 `session_auto_title.go` 改成指向 livenotes 的定义，`errors.Is` 两边都成立。
+- `internal/builtintask`：`builtin_task.go` 对外零依赖（`serviceMessage` 是它自己的），直接搬出去比注入干净。`btw.go`、`selfimprove_learner.go` 通过 `builtintask_aliases.go` 不动。
+- 四个私有辅助函数导出（跨包调用）：`LiveNoteT`、`LiveNoteDocIdentifier`、`LiveNoteBacktickSpan`、`LiveNoteLooksLikeTerm`、`LiveNoteIsTermLike`。
+- `internal/service/livenotes_aliases.go`：164 个导出符号 + 5 个私有名转发。
+
+测试处理（23 个文件 8490 行跟着走）：
+
+1. 全部测试文件搬到 `internal/livenotes/`，改 `package livenotes`（`live_notes_diarize_db_test.go` 原本是 `package service_test`，改成包内测试并自带 `setupDiarizeDB`——它原来借用 service 的 `setupDB`，现在自建最小内存库）。
+2. `internal/livenotes/fixtures_test.go` 放三份复制夹具：`setupGroupDB`（完整 schema 的私有数据目录）、`resolveCanon`、`withLanguage`、`getTableColumns`——都在 service 的测试里，跨包不可见。
+3. `setupGroupDB` 里调 `db.InitDB()` 需要迁移钩子，livenotes 装不了（钩子在 service 的 `db_hooks.go`），用 `db.InstallNoopMigrationHooksForTest()`——这些测试只验 schema，空操作钩子正是对的。
+4. `internal/builtintask/helpers_test.go` 复制了 `withAgentMap`；service 也补了一份（`agent_map_helpers_test.go`），因为 `btw_test.go`、`selfimprove_model_test.go` 还在用。
+5. `internal/service/i18n_hardcoded_guard_test.go` 的允许清单里 4 个 live_notes 路径改到 `internal/livenotes/`。
+
+**验证**：`go build ./...`、`go vet ./internal/... ./cmd/...` 全过；`go test` 通过 `internal/livenotes`（8s）、`internal/builtintask`、`internal/archguard`、`internal/service`（207s，全量）、`internal/plugin/live`（17s）、`internal/handler`（153s，全量）。lint 只剩原有的 5 条。
+
+**统计**：`internal/service` 125 个生产文件 / 48039 行 = 20 个运行时 + 16 个别名 + 89 个冻结例外。
+
+### 未做
+
+批次 4（chat.go 读函数）、5（handler 白名单）待做。
+
+**下一步 4 的现状**：`chat.go` 4206 行还在原地，那 14 个只读会话查询（`GetSessionFullInfo`、`GetSessionBackend`、`GetSessionProjectPath`、`GetSessionAgentID`、`GetSessionTitle*`、`GetMessagesBySessionIDRaw*`）是 `group` / `scheduler` 那几块以后能搬的基础。它们不碰运行时状态，搬去 `internal/store` 即可，service 留一行转发。

@@ -83,11 +83,11 @@ var allowedCJKFiles = map[string]string{
 	// Live meeting-notes summarisation: the chunk and final-minute prompts are
 	// instructions to the model (section headings, "mark uncertain parts"),
 	// never rendered to a user. The transcript itself is model output.
-	"internal/service/live_notes.go": "AI meeting-minutes prompts (chunk + final summary)",
+	"internal/livenotes/live_notes.go": "AI meeting-minutes prompts (chunk + final summary)",
 	// Agent-mode minutes/proofreading: the same prompts, plus the role
 	// instructions for the agent run. AI-facing like the rows above; nothing
 	// here is rendered to a user.
-	"internal/service/live_notes_agent.go": "AI meeting-minutes prompts, agent mode (role + chunk + final)", // Shipped VALUES of `stt.trigger_words` / `stt.barge_in_words`: written into
+	"internal/livenotes/live_notes_agent.go": "AI meeting-minutes prompts, agent mode (role + chunk + final)", // Shipped VALUES of `stt.trigger_words` / `stt.barge_in_words`: written into
 	// config.yaml and compared against recognized speech, never rendered. The
 	// labels the settings page shows come from the locale tables.
 	"internal/model/defaults.go": "default trigger / barge-in word values (config data, not UI copy)",
@@ -97,8 +97,8 @@ var allowedCJKFiles = map[string]string{
 	// labels the settings page shows come from the locale tables.
 	"web/src/utils/audioTuning.ts":             "default trigger / barge-in word values (config data, not UI copy)",
 	"web/src/composables/useSettingsConfig.ts": "the same defaults mirrored for the client-side fallback",
-	"internal/service/live_notes_revise.go":    "AI proofreading prompt (replacement-pair format) and its NO_CHANGES sentinel",
-	"internal/service/live_notes_context.go":   "AI prompt blocks (glossary, meeting info, chat, key frames, previous todos); not user-visible",
+	"internal/livenotes/live_notes_revise.go":  "AI proofreading prompt (replacement-pair format) and its NO_CHANGES sentinel",
+	"internal/livenotes/live_notes_context.go": "AI prompt blocks (glossary, meeting info, chat, key frames, previous todos); not user-visible",
 	// Speech recognition enhancement: the context prompt is an instruction to
 	// the summary model, and the heading filter list is matched against a
 	// project document — neither is rendered. The user-facing labels live in

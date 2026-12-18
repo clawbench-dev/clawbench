@@ -26,13 +26,9 @@ const (
 	ShareKindMeeting = sharestore.ShareKindMeeting
 )
 
-// lower-case names the rest of this package still calls by:
-//   - live_notes.go builds a meeting link's expiry with shareLinkExpiry();
-//   - db_hooks.go wires the table rebuild migration as a migration hook.
-var (
-	shareLinkExpiry              = sharestore.ShareLinkExpiry
-	migrateSessionSharesToIDOnly = sharestore.MigrateSessionSharesToIDOnly
-)
+// lower-case name the rest of this package still calls by: db_hooks.go wires
+// the table rebuild migration as a migration hook.
+var migrateSessionSharesToIDOnly = sharestore.MigrateSessionSharesToIDOnly
 
 var (
 	ShareExpiryForDays               = sharestore.ShareExpiryForDays

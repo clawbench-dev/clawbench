@@ -151,8 +151,7 @@ func quoteTitleBlocks(files []model.FileEntry) string {
 // do" outcomes, distinguishable from a real model failure via errors.Is so
 // callers do not match on message text.
 var (
-	ErrSummaryModelNotConfigured = errors.New("summary model not configured")
-	ErrNoUserMessages            = errors.New("no user messages to summarize")
+	ErrNoUserMessages = errors.New("no user messages to summarize")
 )
 
 // ConfigSummaryModelMissing reports whether the shared AI summary model is
