@@ -1289,12 +1289,22 @@ export function useGlobalEvents() {
     // counting down against a socket that was never going to change.
     function resyncForeground(info?: { light?: boolean }) {
         const now = Date.now()
+        // One question, the same one the liveness tick asks — plus, when the
+        // passive signals all say "fine", one round trip to prove it. Asked
+        // ONCE here, before the light branch: the light path needs the same
+        // verdict ("OPEN and fresh" is exactly `probe`), and asking it here is
+        // what keeps this function from reading `readyState` itself.
+        const failure = socketFailure(now, true)
         // 从浏览器页面回来：连接一直活着（网页只是被另一页盖住），只做一次
         // 存活探测就够——重新拨号会白等一轮握手，用户感觉是「切回来卡一下」。
         // 但 `clawbench-foreground` 这条广播照发：它必须在**每次**进入前台时发，
         // 别的 composable 靠它同步自己的状态（overlay 计时器、会话重开），漏发
         // 就是之前那个「计时器对着一条不会变的 socket 倒数」的 bug。
-        if (info?.light && ws && ws.readyState === WebSocket.OPEN) {
+        //
+        // `failure === 'probe'` 而不是自己比 `readyState`：轻量恢复只对「开着
+        // 且不静默」的连接生效；socket 已死 / 在静默 / 握手卡住都落到下面的
+        // 完整路径去重拨。
+        if (info?.light && failure === 'probe') {
             probeAlive(() => {
                 appLog.w('GlobalEvents', 'resume(light): probe timed out — reconnecting')
                 connect()
@@ -1308,9 +1318,6 @@ export function useGlobalEvents() {
         // the OS killed. Must run on every foreground entry.
         reconnect.reset(mobileApp ? { baseDelay: RESUME_RECONNECT_BASE_DELAY_MS } : undefined)
 
-        // One question, the same one the liveness tick asks — plus, when the
-        // passive signals all say "fine", one round trip to prove it.
-        const failure = socketFailure(now, true)
         // Logged BEFORE acting, and with the state it was judged on: the
         // decision (keep / probe / redial) is only meaningful next to whether
         // there was a socket at all and in what state.

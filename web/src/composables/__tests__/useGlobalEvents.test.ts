@@ -879,6 +879,28 @@ describe('useGlobalEvents', () => {
             expect(ws.readyState).toBe(MockWebSocket.OPEN)
         })
 
+        it('light resume redials when the socket is silent instead of probing a dead one', () => {
+            // The light branch asks the SAME classifier as every other resume
+            // path. A socket that is OPEN locally but has gone silent is not
+            // "alive" — probing it would cost PROBE_TIMEOUT_MS and then redial
+            // anyway, and it would make the light path a second liveness
+            // detector (see singleLivenessCheck.test.ts).
+            vi.useFakeTimers()
+            events.init()
+            const ws = connectAndGetWs()
+            vi.setSystemTime(Date.now() + MESSAGE_STALE * 2)
+
+            for (const cb of [...resumeListeners]) {
+                (cb as unknown as (info?: { light?: boolean }) => void)({ light: true })
+            }
+
+            // Redialled immediately — no probe was put on the wire.
+            const rebuilt = getLatestWs()
+            expect(rebuilt).not.toBe(ws)
+            expect(ws.readyState).toBe(MockWebSocket.CLOSED)
+            vi.useRealTimers()
+        })
+
         it('re-arms a socket that died while backgrounded in browser mode too', () => {
             // Browser/desktop: visibilitychange is reliable, but the native
             // resume signal is also a valid "we are back" cue. A socket that
