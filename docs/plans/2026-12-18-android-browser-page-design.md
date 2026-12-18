@@ -34,6 +34,14 @@
 
 demo 顶部的「手机 / 横屏」和五种状态（普通 / AI 操作中 / 页内查找 / 菜单 / 控制台日志）只是演示用的切换，不属于最终界面——最终界面上这些东西是真实交互出现的。
 
+![浏览器页面 demo（普通状态）](../screenshots/android-browser-page-demo.png)
+
+![浏览器页面 demo（控制台日志）](../screenshots/android-browser-page-demo-log.png)
+
+![浏览器页面 demo（ClawBench 主界面那一屏）](../screenshots/android-browser-page-demo-main.png)
+
+![浏览器页面 demo（从主界面点「浏览器」回来）](../screenshots/android-browser-page-demo-back.png)
+
 ## 功能合并：旧原生浏览器留什么、丢什么
 
 旧的 `BrowserActivity`（界面丑、只允许 localhost）**界面整个丢掉**，但里面的功能按下面合并进新页面：
