@@ -91,12 +91,16 @@ export const BRIDGE_CONTRACT_PATH = 'web/src/utils/clawbenchNative.ts'
 export const DESKTOP_BRIDGE_IMPLEMENTATION_PATH = 'desktop/src/preload/index.ts'
 
 /**
- * The other two preloads. Each is its own window's whole bridge
- * (`AnnotateHost` for the annotation overlay, `FloatingHost` for the capsule),
- * so it grows the same way: an old shell without the new verb simply returns
- * `undefined` and the page degrades. They used to be judged all-or-nothing
- * along with the rest of `desktop/src/preload`, which made an additive verb —
- * e.g. the overlay's 留存画面 / 录制 buttons — fail the release as "breaking".
+ * The other preloads. Each is its own window's whole bridge
+ * (`AnnotateHost` for the annotation overlay, `FloatingHost` for the capsule,
+ * `ScreenshotHost` for the screenshot picker and `PinHost` for a pinned
+ * picture), so it grows the same way: an old shell without the new verb simply
+ * returns `undefined` and the page degrades. They used to be judged
+ * all-or-nothing along with the rest of `desktop/src/preload`, which made an
+ * additive verb — e.g. the overlay's 留存画面 / 录制 buttons — fail the release
+ * as "breaking". The v0.156.0 screenshot tool added two more (screenshot.ts /
+ * pin.ts), and an unregistered preload would fail the release for the same
+ * reason.
  *
  * `index.ts` is never listed here: its bridge is `ClawBenchNative`, judged
  * against the page's interface, and that comparison is the stricter one.
@@ -104,6 +108,8 @@ export const DESKTOP_BRIDGE_IMPLEMENTATION_PATH = 'desktop/src/preload/index.ts'
 export const AUX_PRELOAD_BRIDGES = [
   { path: 'desktop/src/preload/annotate.ts', global: 'AnnotateHost' },
   { path: 'desktop/src/preload/floating.ts', global: 'FloatingHost' },
+  { path: 'desktop/src/preload/screenshot.ts', global: 'ScreenshotHost' },
+  { path: 'desktop/src/preload/pin.ts', global: 'PinHost' },
 ]
 
 /**
