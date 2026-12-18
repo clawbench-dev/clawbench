@@ -1371,6 +1371,21 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 			r.usage.OutputTokens += ev.Usage.OutputTokens
 			r.usage.CacheReadTokens += ev.Usage.CacheReadTokens
 			r.usage.CacheWriteTokens += ev.Usage.CacheWriteTokens
+			r.usage.CacheMissTokens += ev.Usage.CacheMissTokens
+			r.usage.ThoughtTokens += ev.Usage.ThoughtTokens
+			// Identity, not a counter: the LAST round that named a model wins.
+			// A gateway may route round 1 to one model and round 2 to another,
+			// and the message's "what answered" should be the one that wrote
+			// the reply the user reads.
+			if ev.Usage.ResponseModelID != "" {
+				r.usage.ResponseModelID = ev.Usage.ResponseModelID
+			}
+			if ev.Usage.RequestID != "" {
+				r.usage.RequestID = ev.Usage.RequestID
+			}
+			if ev.Usage.FinishReason != "" {
+				r.usage.FinishReason = ev.Usage.FinishReason
+			}
 			// The provider's own count for THIS request: the anchor every later
 			// context-size number is computed from. Recorded before the turn's
 			// reply is appended, so the anchor indexes the messages the provider

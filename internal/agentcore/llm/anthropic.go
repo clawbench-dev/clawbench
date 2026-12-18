@@ -153,6 +153,11 @@ type anStreamEvent struct {
 	Type string `json:"type"`
 	// message_start
 	Message *struct {
+		// ID is the provider's response id and Model the model that actually
+		// answered — both ride message_start. They are what the message detail
+		// modal shows as the request id and the responding model.
+		ID    string `json:"id"`
+		Model string `json:"model"`
 		Usage *struct {
 			InputTokens              int `json:"input_tokens"`
 			OutputTokens             int `json:"output_tokens"`
@@ -533,6 +538,10 @@ type anStreamState struct {
 	// tell parallel calls apart.
 	openToolBlock int
 	sawAny        bool
+	// responseID / responseModel identify the response that is streaming; both
+	// arrive on message_start.
+	responseID    string
+	responseModel string
 	// stopReason arrives on message_delta, one event before message_stop.
 	stopReason string
 }
@@ -625,6 +634,10 @@ func (st *anStreamState) messageStart(ev anStreamEvent) {
 		st.cacheReadTokens = ev.Message.Usage.CacheReadInputTokens
 		st.cacheWriteTokens = ev.Message.Usage.CacheCreationInputTokens
 	}
+	if ev.Message != nil {
+		st.responseID = ev.Message.ID
+		st.responseModel = ev.Message.Model
+	}
 	st.sawAny = true
 }
 
@@ -703,7 +716,10 @@ func (st *anStreamState) messageDelta(ctx context.Context, ch chan<- Event, ev a
 			CacheWriteTokens: st.cacheWriteTokens,
 			// Anthropic's input_tokens excludes the cache counters, so the
 			// prompt is all three added up.
-			PromptTotal: st.inputTokens + st.cacheReadTokens + st.cacheWriteTokens,
+			PromptTotal:     st.inputTokens + st.cacheReadTokens + st.cacheWriteTokens,
+			ResponseModelID: st.responseModel,
+			RequestID:       st.responseID,
+			FinishReason:    st.stopReason,
 		}})
 	}
 }

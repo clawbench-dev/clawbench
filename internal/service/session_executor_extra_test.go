@@ -768,6 +768,91 @@ func TestSessionExecutor_InjectSessionMetadata_WithSessionModel(t *testing.T) {
 	assert.Equal(t, "custom-model", meta.Model)
 }
 
+// TestSessionExecutor_InjectSessionMetadata_FromTheTurnRequest pins the fix for
+// the blank "模式" and "思考深度" rows in the message detail modal of a built-in
+// agent: it has no ACP connection, so the connection cache was always empty.
+// The turn's own request carries what it actually ran with.
+func TestSessionExecutor_InjectSessionMetadata_FromTheTurnRequest(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"builtin-test": {ID: "builtin-test", Name: "Builtin", Backend: "builtin", BuiltinBackend: true},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "builtin-test")
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "builtin",
+		SessionID:   sid,
+		AgentID:     "builtin-test",
+		ChatRequest: ai.ChatRequest{Prompt: "hi", Mode: model.ModeRead, ThinkingEffort: "high"},
+	})
+
+	meta := &ai.Metadata{}
+	executor.injectSessionMetadata(meta)
+
+	assert.Equal(t, model.ModeRead, meta.Mode)
+	assert.Equal(t, "high", meta.ThinkingEffort)
+	assert.Equal(t, model.TransportInProcess, meta.Transport)
+}
+
+// An empty mode/effort in the request must stay empty: a turn that ran with no
+// effort must not be recorded as if the user had picked one.
+func TestSessionExecutor_InjectSessionMetadata_EmptyRequestLeavesThemEmpty(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"builtin-test": {ID: "builtin-test", Name: "Builtin", Backend: "builtin", BuiltinBackend: true},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "builtin-test")
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "builtin",
+		SessionID:   sid,
+		AgentID:     "builtin-test",
+		ChatRequest: ai.ChatRequest{Prompt: "hi"},
+	})
+
+	meta := &ai.Metadata{}
+	executor.injectSessionMetadata(meta)
+
+	assert.Equal(t, "", meta.ThinkingEffort)
+	// The mode falls back to the built-in agent's own default (the one a turn
+	// with no explicit mode narrows its grant with), so a scheduled task — which
+	// builds its request without a mode — is not recorded blank.
+	assert.Equal(t, model.ModeFull, meta.Mode)
+}
+
+// ACP agents keep reporting their own mode: the request-carried fallback must
+// not overwrite it, and an agent that is not built-in must not get a guessed
+// mode when nothing else knows one.
+func TestSessionExecutor_InjectSessionMetadata_NonBuiltinDoesNotGuessMode(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"acp-test": {ID: "acp-test", Name: "ACP", Backend: "codebuddy", AcpCommand: "x acp", PreferredMode: "code"},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "acp-test")
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "codebuddy",
+		SessionID:   sid,
+		AgentID:     "acp-test",
+		ChatRequest: ai.ChatRequest{Prompt: "hi"},
+	})
+
+	meta := &ai.Metadata{}
+	executor.injectSessionMetadata(meta)
+
+	assert.Equal(t, "", meta.Mode)
+	assert.Equal(t, "", meta.ThinkingEffort)
+}
+
 // A backend that reports no metadata leaves responseMetadata nil; Finalize calls
 // this unconditionally. Dereferencing it took the whole turn down, so a nil
 // metadata must be an explicit no-op rather than "impossible".
@@ -1525,6 +1610,47 @@ func TestDrainAndPersistCancelledMetadata_SavesUsage(t *testing.T) {
 	assert.Equal(t, 1200, input)
 	assert.Equal(t, 340, output)
 	assert.Equal(t, 1540, total)
+}
+
+// A cancelled turn writes the same session-level fields as one that finished.
+// The drain path never ran injectSessionMetadata before, so its message detail
+// modal showed mode / thinking effort / transport blank.
+func TestDrainAndPersistCancelledMetadata_StampsSessionFields(t *testing.T) {
+	setupExecutorDB(t)
+	model.Agents = map[string]*model.Agent{
+		"builtin-test": {ID: "builtin-test", Name: "Builtin", Backend: "builtin", BuiltinBackend: true},
+	}
+	defer func() { model.Agents = nil }()
+
+	sid := setupExecutorSession(t, "builtin-test")
+	msgID, err := AddChatMessage("/test", "builtin", sid, "assistant", `{"blocks":[]}`, nil, true, "")
+	require.NoError(t, err)
+
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:               ModeInteractive,
+		ProjectPath:        "/test",
+		BackendName:        "builtin",
+		SessionID:          sid,
+		AgentID:            "builtin-test",
+		ChatRequest:        ai.ChatRequest{Prompt: "hello", Mode: model.ModeWrite, ThinkingEffort: "low"},
+		StreamingMessageID: msgID,
+	})
+
+	ch := make(chan ai.StreamEvent, 1)
+	ch <- ai.StreamEvent{Type: "metadata", Meta: &ai.Metadata{
+		InputTokens: 10, OutputTokens: 5, StopReason: "cancelled",
+	}}
+	close(ch)
+
+	executor.drainAndPersistCancelledMetadata(ch)
+
+	var mode, effort, transport string
+	require.NoError(t, store.ReadDB().QueryRow(
+		`SELECT COALESCE(mode, ''), COALESCE(thinking_effort, ''), COALESCE(backend, '')
+		   FROM chat_metadata WHERE message_id = ?`, msgID,
+	).Scan(&mode, &effort, &transport))
+	assert.Equal(t, model.ModeWrite, mode)
+	assert.Equal(t, "low", effort)
 }
 
 func TestDrainAndPersistCancelledMetadata_StampsWallClock(t *testing.T) {

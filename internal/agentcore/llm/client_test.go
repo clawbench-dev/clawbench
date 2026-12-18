@@ -1063,6 +1063,81 @@ func TestOpenAI_UsageCarriesTheCacheHit(t *testing.T) {
 	}
 }
 
+// TestOpenAI_UsageCarriesThoughtTokensAndResponseIdentity pins the rest of what
+// the provider returns and the message detail modal shows: the thinking-token
+// breakdown and the response's own id/model/finish reason. All of it was
+// parsed-and-dropped before, so the built-in agent's modal had no such rows.
+func TestOpenAI_UsageCarriesThoughtTokensAndResponseIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[{"delta":{"content":"ok"}}]}`,
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[{"delta":{},"finish_reason":"stop"}]}`,
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_cache_miss_tokens":20,"completion_tokens_details":{"reasoning_tokens":12}}}`,
+			`[DONE]`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.ThoughtTokens != 12 {
+		t.Fatalf("thinking tokens = %d, want 12", usage.ThoughtTokens)
+	}
+	if usage.CacheMissTokens != 20 {
+		t.Fatalf("the provider's own miss counter must be read, got %d", usage.CacheMissTokens)
+	}
+	if usage.OutputTokens != 40 {
+		t.Fatalf("thinking tokens are a breakdown of output, not an addition to it: output = %d, want 40", usage.OutputTokens)
+	}
+	if usage.ResponseModelID != "gpt-x-2025" || usage.RequestID != "resp-1" || usage.FinishReason != "stop" {
+		t.Fatalf("response identity lost: %+v", usage)
+	}
+}
+
+// TestAnthropic_UsageCarriesResponseIdentity pins the same three fields on the
+// Anthropic protocol, where they arrive on message_start / message_delta.
+func TestAnthropic_UsageCarriesResponseIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"type":"message_start","message":{"id":"msg-1","model":"claude-x-2025","usage":{"input_tokens":10}}}`,
+			`{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}`,
+			`{"type":"message_stop"}`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.ResponseModelID != "claude-x-2025" || usage.RequestID != "msg-1" || usage.FinishReason != "end_turn" {
+		t.Fatalf("response identity lost: %+v", usage)
+	}
+}
+
 // TestOpenAI_PromptCacheKeyIsScopedToOpenAI pins the compatibility guard: an
 // unknown field on a strict gateway is a 400, which would break every turn.
 func TestOpenAI_PromptCacheKeyIsScopedToOpenAI(t *testing.T) {

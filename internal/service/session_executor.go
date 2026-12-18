@@ -1895,7 +1895,7 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 	}
 }
 
-// injectSessionMetadata populates ACP mode, thinking effort, transport, and model
+// injectSessionMetadata populates mode, thinking effort, transport, and model
 // into the response metadata from session-level state.
 func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 	// Metadata may be absent: a backend that reports none leaves responseMetadata
@@ -1911,6 +1911,34 @@ func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 		}
 		if s.Effort != nil && s.Effort.CurrentID != "" {
 			meta.ThinkingEffort = s.Effort.CurrentID
+		}
+	}
+	// The built-in agent has no ACP connection, so the cache above is always
+	// empty for it and both rows stayed blank in the message detail modal. The
+	// turn's own request already carries the mode and effort it actually ran
+	// with (BuildChatRequest resolved pick > session > agent default), so that
+	// is the truthful source — it describes what this turn did rather than what
+	// the session happens to have stored now.
+	//
+	// Filled only when still empty: an ACP agent can change its own mode during
+	// a turn (a tool that leaves plan mode), and its reported value is newer
+	// than the one the request carried.
+	if meta.Mode == "" && e.cfg.ChatRequest.Mode != "" {
+		meta.Mode = e.cfg.ChatRequest.Mode
+	}
+	if meta.ThinkingEffort == "" && e.cfg.ChatRequest.ThinkingEffort != "" {
+		meta.ThinkingEffort = e.cfg.ChatRequest.ThinkingEffort
+	}
+	// One more source for the built-in agent: the scheduled-task path builds its
+	// own request and carries no mode at all, so it would still read blank. A
+	// built-in turn narrows the grant with exactly this value (ToolPolicy.ForMode,
+	// with the agent's default standing in for "unspecified"), so naming it
+	// describes what the turn really ran with. ACP agents are deliberately left
+	// alone here — their mode comes from the connection, and guessing the
+	// agent's preferred mode would claim something the turn never applied.
+	if meta.Mode == "" {
+		if agent := model.GetAgent(e.cfg.AgentID); agent != nil && agent.BuiltinBackend {
+			meta.Mode = agent.EffectiveModeID()
 		}
 	}
 	meta.Transport = ""
@@ -2122,6 +2150,10 @@ func (e *SessionExecutor) drainAndPersistCancelledMetadata(eventCh <-chan ai.Str
 		meta.TokensPerSecond = rate
 	}
 	PersistSessionTokenRate(e.cfg.SessionID, meta)
+	// Same session-level fields the normal path stamps (mode, effort, transport,
+	// model). Without them a cancelled turn's message detail modal showed those
+	// rows blank while the identical turn that finished showed them.
+	e.injectSessionMetadata(meta)
 	if err := SaveMetadata(msgID, meta); err != nil {
 		slog.Warn("failed to save cancelled turn metadata",
 			slog.Int64("msg_id", msgID), slog.String("err", err.Error()))

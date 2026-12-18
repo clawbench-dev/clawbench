@@ -200,6 +200,8 @@ func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
 				usage.OutputTokens += ev.Usage.OutputTokens
 				usage.CacheReadTokens += ev.Usage.CacheReadTokens
 				usage.CacheWriteTokens += ev.Usage.CacheWriteTokens
+				usage.CacheMissTokens += ev.Usage.CacheMissTokens
+				usage.ThoughtTokens += ev.Usage.ThoughtTokens
 			}
 
 		case EventCompacted:
@@ -219,6 +221,8 @@ func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
 	t.r.usage.OutputTokens += usage.OutputTokens
 	t.r.usage.CacheReadTokens += usage.CacheReadTokens
 	t.r.usage.CacheWriteTokens += usage.CacheWriteTokens
+	t.r.usage.CacheMissTokens += usage.CacheMissTokens
+	t.r.usage.ThoughtTokens += usage.ThoughtTokens
 
 	// The child's terminal event was swallowed, so close its reasoning block
 	// explicitly; otherwise the UI keeps a spinner with no body.

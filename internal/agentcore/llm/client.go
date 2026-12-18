@@ -272,6 +272,23 @@ type Usage struct {
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// ThoughtTokens is the part of OutputTokens the model spent thinking.
+	// Providers that report it (OpenAI's completion_tokens_details
+	// .reasoning_tokens, DeepSeek, Kimi) nest it INSIDE the output count, so
+	// this is a breakdown of OutputTokens, never an addition to it. Anthropic
+	// does not report it separately and leaves it zero.
+	ThoughtTokens int
+	// CacheMissTokens is the prompt portion the provider billed as UNCACHED,
+	// when it reports that counter itself (DeepSeek's prompt_cache_miss_tokens).
+	// Zero means the provider did not say, and the caller derives the miss from
+	// the prompt size minus the cache counters instead.
+	CacheMissTokens int
+	// Response identity, copied from the provider's response so the message
+	// detail modal can show what actually answered. These are NOT counters:
+	// they describe the response and are overwritten, never summed.
+	ResponseModelID string
+	RequestID       string
+	FinishReason    string
 	// PromptTotal is the whole prompt the provider measured for this request:
 	// fresh input PLUS whatever it served from (or wrote to) its prompt cache.
 	//

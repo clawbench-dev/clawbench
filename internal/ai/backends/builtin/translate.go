@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"clawbench/internal/agentcore"
+	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/ai"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
@@ -316,32 +317,110 @@ func (t *translator) doneEvents(ev agentcore.Event) []ai.StreamEvent {
 	// It goes BEFORE the done event: the turn's terminal frame is what makes the
 	// UI finalize the reply, and a usage frame arriving after it would land on a
 	// turn the client already closed.
+	u := newTurnUsage(ev.TotalUsage)
 	if ev.WindowTokens > 0 {
 		out = append(out, ai.StreamEvent{
-			Type: "usage_update",
-			Usage: &ai.UsageState{
-				Used:         ev.ContextTokens,
-				Size:         ev.WindowTokens,
-				InputTokens:  ev.TotalUsage.InputTokens,
-				OutputTokens: ev.TotalUsage.OutputTokens,
-				TotalTokens:  ev.TotalUsage.InputTokens + ev.TotalUsage.OutputTokens,
-			},
+			Type:  "usage_update",
+			Usage: u.usageState(ev.ContextTokens, ev.WindowTokens),
 		})
 	}
-	return append(out, ai.StreamEvent{Type: "done", Meta: &ai.Metadata{
-		Transport:    "builtin",
-		StopReason:   ev.StopReason,
-		InputTokens:  ev.TotalUsage.InputTokens,
-		OutputTokens: ev.TotalUsage.OutputTokens,
-		TotalTokens:  ev.TotalUsage.InputTokens + ev.TotalUsage.OutputTokens,
-		// The cache split rides the message metadata so the ledger records what
-		// the prompt cache actually saved. Without it every built-in turn looked
-		// like a total miss (all four columns zero) even when the provider
-		// reported a hit.
-		CachedReadTokens:  ev.TotalUsage.CacheReadTokens,
-		CachedWriteTokens: ev.TotalUsage.CacheWriteTokens,
-		CacheHitTokens:    ev.TotalUsage.CacheReadTokens,
-	}})
+	return append(out, ai.StreamEvent{Type: "done", Meta: u.metadata(ev.StopReason)})
+}
+
+// turnUsage is the built-in backend's token accounting for one turn, in the
+// shape every other backend reports.
+//
+// The engine keeps the provider's raw counters per protocol: OpenAI-style
+// prompt_tokens already INCLUDES the cached part, Anthropic's input_tokens
+// does not. The ledger, the usage stats page and the context panel all read one
+// convention instead — full prompt in inputTokens, cacheHit = the cached part,
+// cacheMiss = the rest of the prompt — so the numbers are normalized here, once,
+// where the raw counters are still available. Without it a built-in turn's hit
+// rate was computed against the uncached remainder on the Anthropic protocol
+// (reading 100%) and its miss column stayed 0 in the ledger.
+type turnUsage struct {
+	// Input is the FULL prompt the provider measured, cached part included.
+	Input int
+	// Output is the provider's output count; Thought is the thinking part of it.
+	Output  int
+	Thought int
+	// CacheRead / CacheWrite are the provider's cache counters as reported.
+	CacheRead  int
+	CacheWrite int
+	// CacheHit / CacheMiss split the prompt: read from cache vs. billed fresh.
+	CacheHit  int
+	CacheMiss int
+	// Response identity, copied from the provider's response: which model
+	// actually answered, the provider's request id, and why the reply ended.
+	ResponseModelID string
+	RequestID       string
+	FinishReason    string
+}
+
+func newTurnUsage(u llm.Usage) turnUsage {
+	prompt := u.PromptSize()
+	t := turnUsage{
+		Input:           prompt,
+		Output:          u.OutputTokens,
+		Thought:         u.ThoughtTokens,
+		CacheRead:       u.CacheReadTokens,
+		CacheWrite:      u.CacheWriteTokens,
+		CacheHit:        u.CacheReadTokens,
+		ResponseModelID: u.ResponseModelID,
+		RequestID:       u.RequestID,
+		FinishReason:    u.FinishReason,
+	}
+	// The provider's own miss counter wins when it reports one (DeepSeek does);
+	// otherwise the miss is the rest of the prompt. A provider that reports no
+	// prompt size at all leaves the split unknown rather than inventing a miss
+	// count (the panel then hides the hit-rate row instead of showing a
+	// fabricated 0%).
+	switch {
+	case u.CacheMissTokens > 0:
+		t.CacheMiss = u.CacheMissTokens
+	case prompt > 0:
+		if miss := prompt - u.CacheReadTokens - u.CacheWriteTokens; miss > 0 {
+			t.CacheMiss = miss
+		}
+	}
+	return t
+}
+
+// usageState renders the turn's accounting for the usage_update frame, which is
+// what the bottom bar's context panel reads.
+func (t turnUsage) usageState(used, size int) *ai.UsageState {
+	return &ai.UsageState{
+		Used:              used,
+		Size:              size,
+		InputTokens:       t.Input,
+		OutputTokens:      t.Output,
+		TotalTokens:       t.Input + t.Output,
+		CachedReadTokens:  t.CacheRead,
+		CachedWriteTokens: t.CacheWrite,
+		ThoughtTokens:     t.Thought,
+		CacheHitTokens:    t.CacheHit,
+		CacheMissTokens:   t.CacheMiss,
+	}
+}
+
+// metadata renders the same accounting for the terminal frame, which is what
+// the message metadata (and the chat_metadata ledger) persists.
+func (t turnUsage) metadata(stopReason string) *ai.Metadata {
+	return &ai.Metadata{
+		Transport:         "builtin",
+		StopReason:        stopReason,
+		InputTokens:       t.Input,
+		OutputTokens:      t.Output,
+		TotalTokens:       t.Input + t.Output,
+		CachedReadTokens:  t.CacheRead,
+		CachedWriteTokens: t.CacheWrite,
+		ThoughtTokens:     t.Thought,
+		CacheHitTokens:    t.CacheHit,
+		CacheMissTokens:   t.CacheMiss,
+		ResponseModelID:   t.ResponseModelID,
+		RequestID:         t.RequestID,
+		FinishReason:      t.FinishReason,
+	}
 }
 
 // doneNotices renders the system lines a turn's ending needs.

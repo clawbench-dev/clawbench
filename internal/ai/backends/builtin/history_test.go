@@ -382,6 +382,120 @@ func TestTranslate_DoneCarriesTheCacheSplit(t *testing.T) {
 	if last.Meta.CacheHitTokens != 700 {
 		t.Fatalf("the hit column must mirror the read side, got %d", last.Meta.CacheHitTokens)
 	}
+	if last.Meta.CacheMissTokens != 180 {
+		t.Fatalf("the miss column must be the rest of the prompt (900-700-20), got %d", last.Meta.CacheMissTokens)
+	}
+}
+
+// TestTranslate_ProviderReportedMissWins pins the precedence: DeepSeek reports
+// its own uncached counter, and that number is what the provider billed, so it
+// is used as-is instead of being re-derived from the prompt size.
+func TestTranslate_ProviderReportedMissWins(t *testing.T) {
+	tr := &translator{}
+	out := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventDone,
+		StopReason: agentcore.StopComplete,
+		TotalUsage: llm.Usage{
+			InputTokens:     1000,
+			OutputTokens:    20,
+			CacheReadTokens: 800,
+			CacheMissTokens: 150,
+			PromptTotal:     1000,
+		},
+	})
+	meta := out[len(out)-1].Meta
+	if meta == nil {
+		t.Fatal("expected metadata on the done frame")
+	}
+	if meta.CacheMissTokens != 150 {
+		t.Fatalf("the provider's own miss counter must win over the derived one, got %d", meta.CacheMissTokens)
+	}
+}
+
+// TestTranslate_AnthropicPromptIsNormalized pins the convention every other
+// backend reports: inputTokens is the FULL prompt and cacheHit/cacheMiss split
+// it. Anthropic's raw input_tokens excludes the cache counters, so passing it
+// through made the hit rate read 100% (cached / uncached-remainder) and left
+// the ledger's miss column at 0.
+func TestTranslate_AnthropicPromptIsNormalized(t *testing.T) {
+	tr := &translator{}
+	out := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventDone,
+		StopReason: agentcore.StopComplete,
+		TotalUsage: llm.Usage{
+			InputTokens:      100,
+			OutputTokens:     20,
+			CacheReadTokens:  700,
+			CacheWriteTokens: 50,
+			PromptTotal:      850,
+		},
+	})
+	last := out[len(out)-1]
+	meta := last.Meta
+	if meta == nil {
+		t.Fatalf("expected metadata, got %+v", last)
+	}
+	if meta.InputTokens != 850 {
+		t.Fatalf("inputTokens must be the full prompt, got %d", meta.InputTokens)
+	}
+	if meta.CacheHitTokens != 700 || meta.CacheMissTokens != 100 {
+		t.Fatalf("hit/miss must split the prompt, got %d/%d", meta.CacheHitTokens, meta.CacheMissTokens)
+	}
+	if meta.TotalTokens != 870 {
+		t.Fatalf("total must be prompt + output, got %d", meta.TotalTokens)
+	}
+}
+
+// TestTranslate_UsageFrameCarriesTheTokenDetail pins the other half of the
+// normalization: the bottom bar's context panel reads the usage_update frame,
+// so the cache split has to ride it too (it carried only input/output/total,
+// which hid the hit-rate row for every built-in agent).
+func TestTranslate_UsageFrameCarriesTheTokenDetail(t *testing.T) {
+	tr := &translator{}
+	out := tr.translate(agentcore.Event{
+		Kind:          agentcore.EventDone,
+		StopReason:    agentcore.StopComplete,
+		TotalUsage:    llm.Usage{InputTokens: 1000, OutputTokens: 40, CacheReadTokens: 800, ThoughtTokens: 15},
+		ContextTokens: 1100,
+		WindowTokens:  128000,
+	})
+	u := out[0].Usage
+	if u == nil {
+		t.Fatal("expected a usage frame")
+	}
+	if u.CachedReadTokens != 800 || u.CacheHitTokens != 800 || u.CacheMissTokens != 200 {
+		t.Fatalf("cache split must ride the usage frame, got %+v", u)
+	}
+	if u.ThoughtTokens != 15 {
+		t.Fatalf("thinking tokens must ride the usage frame, got %d", u.ThoughtTokens)
+	}
+	if u.InputTokens != 1000 || u.TotalTokens != 1040 {
+		t.Fatalf("turn totals must ride the usage frame, got %+v", u)
+	}
+}
+
+// TestTranslate_DoneCarriesResponseIdentity pins the rest of the provider's
+// response: which model answered, its request id and why it stopped.
+func TestTranslate_DoneCarriesResponseIdentity(t *testing.T) {
+	tr := &translator{}
+	out := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventDone,
+		StopReason: agentcore.StopComplete,
+		TotalUsage: llm.Usage{
+			InputTokens:     10,
+			OutputTokens:    2,
+			ResponseModelID: "gpt-x-2025",
+			RequestID:       "resp-1",
+			FinishReason:    "stop",
+		},
+	})
+	meta := out[len(out)-1].Meta
+	if meta == nil {
+		t.Fatal("expected metadata on the done frame")
+	}
+	if meta.ResponseModelID != "gpt-x-2025" || meta.RequestID != "resp-1" || meta.FinishReason != "stop" {
+		t.Fatalf("response identity lost in translation: %+v", meta)
+	}
 }
 
 // TestHistoryReplay_DropsIncompleteTrailingToolRound pins the one shape we do
