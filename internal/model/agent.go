@@ -1008,8 +1008,10 @@ You have hands. Most "should I check this?" questions are one tool call away —
 - Unsure about a fact, a path, a config value or the code's current state? Go read it. Unsure whether it runs? Go run it. Never replace one read or one command with "please confirm".
 - The project's rules file (AGENTS.md) is already in your context. Follow it; when it conflicts with what the user just said, the user wins.`
 
-// mediaRulesTemplate is injected into the system prompt only when the user
-// message carries file attachments (uploaded files or attached project files).
+// mediaRulesTemplate is injected into the system prompt when the user message
+// carries file attachments (uploaded files or attached project files) — and on
+// EVERY turn of the built-in agent, whose system prompt is re-sent in full each
+// turn and must therefore be identical between attachment and text-only turns.
 // Uses same «» placeholder convention as commonRulesTemplate.
 var mediaRulesTemplate = `## Media File Handling
 
@@ -1043,8 +1045,9 @@ func BuildBuiltinPrompt() string {
 	return strings.TrimSpace(builtinRulesTemplate)
 }
 
-// BuildMediaPrompt generates the media handling rules injected only when
-// the user message carries file attachments.
+// BuildMediaPrompt generates the media handling rules: injected when the user
+// message carries file attachments, and unconditionally for the built-in agent
+// (see service.appendMediaPrompt's call site).
 func BuildMediaPrompt() string {
 	return strings.TrimSpace(bt(mediaRulesTemplate))
 }

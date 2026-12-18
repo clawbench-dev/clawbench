@@ -56,9 +56,9 @@ const (
 	// arrived with an app); only SourceShipped sits below it.
 	SourceApp SourceKind = 6
 	// SourceShipped is a skill that ships WITH ClawBench itself
-	// ({DataDir}/shipped-skills/<version>/, extracted from the binary on
-	// startup). It is the factory default content: it ranks last of all so any
-	// skill the user installed or wrote themselves wins on a name clash.
+	// ({DataDir}/shipped-skills/, extracted from the binary on startup). It is
+	// the factory default content: it ranks last of all so any skill the user
+	// installed or wrote themselves wins on a name clash.
 	SourceShipped SourceKind = 7
 )
 

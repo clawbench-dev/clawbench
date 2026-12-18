@@ -1197,15 +1197,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	slog.SetDefault(slog.New(multiHandler))
 	slog.Info("server starting")
 
-	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/<版本>/。
-	// 用户手册也是从这里出去的：它在编译前被生成成一个出厂技能（见
-	// internal/cmd/genshippedskills），不再有单独的手册解压逻辑。
-	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
-		slog.Warn("failed to extract shipped skills", "error", ssErr)
-	} else {
-		slog.Info("shipped skills extracted", "dir", dir)
-	}
-
 	// Ensure $SHELL reflects the user's login shell (from /etc/passwd).
 	// On Debian/Ubuntu, $SHELL may be /bin/sh (dash) when started from
 	// non-login contexts (systemd, cron, nohup), but AI CLI tools read
@@ -1280,6 +1271,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(1) //nolint:gocritic // nothing is open yet: no defer would run meaningfully
 	}
 	defer instanceLock.Release()
+
+	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/（目录名
+	// 固定、不带版本号，版本写在目录里的 .version 文件）。
+	// 用户手册也是从这里出去的：它在编译前被生成成一个出厂技能（见
+	// internal/cmd/genshippedskills），不再有单独的手册解压逻辑。
+	//
+	// AFTER the lock, not before: the extractor stages and swaps a shared tree
+	// (and clears leftovers from an interrupted run), which a second instance
+	// that is about to be refused must not be doing to the live one's directory.
+	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
+		slog.Warn("failed to extract shipped skills", "error", ssErr)
+	} else {
+		slog.Info("shipped skills extracted", "dir", dir)
+	}
 
 	// Record the PID only after the lock: before it, another process owns this
 	// data directory and a PID file would point a future recovery at the wrong

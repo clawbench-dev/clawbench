@@ -112,6 +112,64 @@ func TestShouldInjectSystemPrompt(t *testing.T) {
 	}
 }
 
+// TestShouldInjectSystemPrompt_BuiltinAgentAlwaysInjects pins the in-process
+// agent's rule: it has no agent-side session that could already hold the system
+// prompt, so every turn re-sends it — even on a resumed session, where the ACP
+// rule would say "don't".
+//
+// Two things depend on it. The identity section stays in the system prompt
+// (moving it into the user message on every resumed turn duplicated it and
+// changed the cached prefix), and the prompt the provider caches is the same
+// text on every turn of the conversation.
+func TestShouldInjectSystemPrompt_BuiltinAgentAlwaysInjects(t *testing.T) {
+	origAgents := model.Agents
+	model.Agents = map[string]*model.Agent{
+		"builtin-a": {ID: "builtin-a", Backend: "builtin", BuiltinBackend: true},
+		"acp-a":     {ID: "acp-a", Backend: "codebuddy", AcpCommand: "x acp"},
+	}
+	t.Cleanup(func() { model.Agents = origAgents })
+
+	original := model.ChatSystemPromptInterval
+	model.ChatSystemPromptInterval = 0
+	defer func() { model.ChatSystemPromptInterval = original }()
+
+	resumed := ChatRequest{
+		SystemPrompt:          "you are helpful",
+		AgentID:               "builtin-a",
+		Resume:                true,
+		AssistantMessageCount: 7,
+	}
+	assert.True(t, resumed.ShouldInjectSystemPrompt(),
+		"the built-in agent re-sends its system prompt on every turn")
+
+	// The same request for an ACP agent keeps the old rule.
+	acp := resumed
+	acp.AgentID = "acp-a"
+	assert.False(t, acp.ShouldInjectSystemPrompt(),
+		"an ACP agent's resumed turn must not re-send the system prompt")
+
+	// An unknown agent (deleted) falls back to the ACP rule rather than
+	// assuming anything about a session it cannot see.
+	unknown := resumed
+	unknown.AgentID = "gone"
+	assert.False(t, unknown.ShouldInjectSystemPrompt())
+
+	// The BuiltinBackend field BuildChatRequest sets is authoritative on its
+	// own: a request that carries it keeps the built-in rule even when the
+	// agent row cannot be resolved (a session whose agent was just deleted, or
+	// a request built before the registry was reloaded). One answer, not two
+	// lookups that can disagree.
+	flagged := ChatRequest{
+		SystemPrompt:          "you are helpful",
+		AgentID:               "gone",
+		Resume:                true,
+		AssistantMessageCount: 7,
+		BuiltinBackend:        true,
+	}
+	assert.True(t, flagged.ShouldInjectSystemPrompt(),
+		"the built-in flag set at build time must not depend on a later lookup")
+}
+
 // TestQueueEventDataMessageIDJSON guards the queue_drain / queue_inject payload
 // shape: camelCase keys, and no content fields. The message's text and files
 // travel in its own user_message event (it is a real chat_history row by then),

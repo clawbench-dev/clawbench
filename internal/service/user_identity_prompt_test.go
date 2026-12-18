@@ -212,3 +212,43 @@ func TestBuildChatRequest_UserIdentityFollowsInjectionPoint(t *testing.T) {
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(slash.Prompt), "/compact"),
 		"a slash command must not be prefixed, got %q", slash.Prompt)
 }
+
+// The built-in agent re-sends its whole system prompt on every turn, so its
+// identity section must stay there — including on a resumed session, where the
+// ACP rule moves it into the user message. Moving it changed the prompt prefix
+// the provider had cached (and paid for the identity tokens again each turn).
+func TestBuildChatRequest_BuiltinKeepsIdentityInSystemPrompt(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	origAgents := model.Agents
+	model.Agents = map[string]*model.Agent{
+		"builtin-identity": {
+			ID:                  "builtin-identity",
+			Name:                "Builtin",
+			Backend:             "builtin",
+			BuiltinBackend:      true,
+			RuntimeSystemPrompt: "BASE PROMPT",
+		},
+	}
+	t.Cleanup(func() { model.Agents = origAgents })
+	setUserIdentity(t, "老板", "做后端，偏好简洁回答")
+
+	_, err := db.Exec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type) VALUES (?, 1, 'builtin', 'T', 'builtin-identity', 'chat')`,
+		"sess-builtin-identity",
+	)
+	require.NoError(t, err)
+	_, err = db.Exec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, backend) VALUES (1, ?, 'assistant', '{"blocks":[{"type":"text","text":"hello"}]}', 'builtin')`,
+		"sess-builtin-identity",
+	)
+	require.NoError(t, err)
+
+	req := BuildChatRequest("hello", "sess-builtin-identity", "/proj", "builtin", "builtin-identity", "", "", "", "/proj", false)
+	require.True(t, req.Resume, "the session has history, so this is a resumed turn")
+	assert.Contains(t, req.SystemPrompt, "## About the User",
+		"the identity stays in the system prompt for the built-in agent")
+	assert.Equal(t, "hello", req.Prompt,
+		"the user message must not be prefixed with the identity section")
+}

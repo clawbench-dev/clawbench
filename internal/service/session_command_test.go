@@ -1107,6 +1107,43 @@ func TestBuildChatRequest_NoAttachments(t *testing.T) {
 	assert.False(t, req.HasAttachments)
 }
 
+// The built-in agent gets the media rules on EVERY turn, attachment or not.
+//
+// Its system prompt is re-sent in full each turn, so a rule that appeared only
+// on attachment turns made the prompt differ from the cached one — and on the
+// Anthropic protocol the whole system block is then re-billed. External agents
+// keep the conditional form: they rarely re-send the system prompt, so saving
+// the two lines is the real win there.
+func TestBuildChatRequest_BuiltinAlwaysCarriesMediaRules(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+	withAgents(t, map[string]*model.Agent{
+		"builtin-media": {ID: "builtin-media", Backend: "builtin", BuiltinBackend: true, RuntimeSystemPrompt: "BASE"},
+	})
+
+	mediaPrompt := model.BuildMediaPrompt()
+	if mediaPrompt == "" {
+		t.Skip("BuildMediaPrompt returns empty")
+	}
+
+	plain := BuildChatRequest("hello", "sess-media-plain", "/proj", "builtin", "builtin-media", "", "", "", "/proj", false)
+	assert.False(t, plain.HasAttachments)
+	assert.Contains(t, plain.SystemPrompt, mediaPrompt,
+		"a text-only built-in turn must carry the same system prompt as an attachment turn")
+
+	withFiles := BuildChatRequest("hello", "sess-media-files", "/proj", "builtin", "builtin-media", "", "", "", "/proj", true)
+	assert.Equal(t, plain.SystemPrompt, withFiles.SystemPrompt,
+		"the system prompt must not change when a turn happens to carry attachments")
+
+	// The two "is this the built-in agent" rules (media rules here, system
+	// prompt injection in ai.ShouldInjectSystemPrompt) must agree: they used to
+	// read different sources (the session's backend name vs the agent row), so
+	// a mismatch produced a request with the media rules added but the identity
+	// section moved into the user message.
+	assert.True(t, plain.BuiltinBackend, "the request records the built-in decision once, for both rules")
+	assert.True(t, plain.ShouldInjectSystemPrompt(), "the built-in agent always injects its system prompt")
+}
+
 func TestBuildChatRequest_WithModelOverride(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()

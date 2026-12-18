@@ -30,10 +30,20 @@ type ChatRequest struct {
 	// before the prompt like mode/effort, so a pick made while the agent was
 	// busy takes effect on the next turn instead of being lost. Ids the agent
 	// does not advertise for the model now running are skipped.
-	ConfigOptions          map[string]string
-	Resume                 bool   // If true, resume an existing session instead of creating new
-	ScheduledExecution     bool   // If true, this is a task execution — skill-level anti-recursion block
-	HasAttachments         bool   // If true, the user message carries file attachments (triggers media rules injection)
+	ConfigOptions      map[string]string
+	Resume             bool // If true, resume an existing session instead of creating new
+	ScheduledExecution bool // If true, this is a task execution — skill-level anti-recursion block
+	HasAttachments     bool // If true, the user message carries file attachments (triggers media rules injection)
+	// BuiltinBackend records that this turn runs on the in-process built-in
+	// agent, decided ONCE when the request is built.
+	//
+	// It exists so the per-turn rules that depend on it (always inject the
+	// system prompt, always carry the media rules) read the same answer instead
+	// of each re-deriving it — from the session's backend name in one place and
+	// from the agent row in another, which can disagree after a takeover or on a
+	// hand-built request. False for a hand-built request that did not set it:
+	// ShouldInjectSystemPrompt falls back to the agent lookup then.
+	BuiltinBackend         bool
 	AssistantMessageCount  int    // Number of finalized assistant messages in the session (0 for new sessions). Used for logging and periodic summary logic.
 	HasConversationHistory bool   // True if the session has any messages in DB (user + assistant, finalized + streaming). Drives shouldNewSessionFallback: true blocks silent fallback to NewSession on recovery failure (amnesia prevention). Differs from AssistantMessageCount: a session with only an in-flight user prompt has AssistantMessageCount=0 but HasConversationHistory=true.
 	ForkContext            string // Formatted history from parent session, injected on fork's first message so the AI has context
@@ -183,9 +193,18 @@ type HistoryToolCall struct {
 // On the first message (!Resume): always inject.
 // On resume: inject every N assistant turns (configured via chat.system_prompt_interval),
 // and always on the turn right after a context compaction — see ChatRequest.Compacted.
+//
+// The built-in (in-process) agent is always true: it has no agent-side session
+// that could already hold the system prompt, so every one of its turns sends the
+// whole thing. That also keeps the identity section where it belongs — in the
+// system prompt — instead of being moved into the user message on every resumed
+// turn, which duplicated it AND changed the prefix the provider had cached.
 func (r ChatRequest) ShouldInjectSystemPrompt() bool {
 	if r.SystemPrompt == "" {
 		return false
+	}
+	if r.isBuiltin() {
+		return true
 	}
 	if !r.Resume {
 		return true
@@ -201,6 +220,17 @@ func (r ChatRequest) ShouldInjectSystemPrompt() bool {
 		return false
 	}
 	return r.AssistantMessageCount > 0 && r.AssistantMessageCount%interval == 0
+}
+
+// isBuiltin reports whether this turn runs on the in-process agent. The field
+// BuildChatRequest set wins; a hand-built request (the scheduler builds its own,
+// tests build bare ones) falls back to the agent row.
+func (r ChatRequest) isBuiltin() bool {
+	if r.BuiltinBackend {
+		return true
+	}
+	a := model.GetAgent(r.AgentID)
+	return a != nil && a.BuiltinBackend
 }
 
 // Metadata contains additional information about the AI response

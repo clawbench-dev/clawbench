@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -199,15 +200,20 @@ func (p *Pool) Acquire(ctx context.Context, key string, servers []model.MCPServe
 			// Retire rather than close: another turn may still hold this bundle,
 			// and an HTTP session that failed one request can have a call in
 			// flight. release closes them when the last reference goes away.
-			e.servers = alive
+			before := e.servers
 			e.retired = append(e.retired, dead...)
 			specs := make([]model.MCPServer, 0, len(dead))
 			for _, cs := range dead {
 				specs = append(specs, cs.spec)
 			}
 			dialed, dialNotes := dialAll(ctx, specs, opts)
-			e.servers = append(e.servers, dialed...)
-			e.notes = append(e.notes, dialNotes...)
+			// Re-insert each redialed connection at its predecessor's own slot
+			// instead of appending: the server order decides the tool order,
+			// which lands in the system prompt's <tools> section. Appending a
+			// reconnected server rewrote that block — and voided the provider's
+			// prompt cache — every time a stdio server crashed and came back.
+			e.servers = replaceInPlace(before, alive, dialed)
+			e.notes = replaceNotes(e.notes, specs, dialNotes)
 		}
 
 		e.refs++
@@ -437,6 +443,82 @@ func splitAlive(servers []*ConnectedServer) (alive, dead []*ConnectedServer) {
 		dead = append(dead, cs)
 	}
 	return alive, dead
+}
+
+// replaceInPlace rebuilds the server list with each redialed connection back in
+// its predecessor's slot, so the server order — and the tool order derived from
+// it, which lands in the system prompt's <tools> section — survives a
+// reconnect. Appending instead rewrote that whole block (and voided the
+// provider's prompt cache) whenever a stdio server crashed and came back.
+//
+// before is the list as it was (alive and dead interleaved in their original
+// order), alive is the surviving subset, dialed the replacements. A server that
+// failed to redial simply leaves a hole; what remains keeps its order.
+func replaceInPlace(before, alive, dialed []*ConnectedServer) []*ConnectedServer {
+	byName := make(map[string]*ConnectedServer, len(dialed))
+	for _, cs := range dialed {
+		byName[cs.Name] = cs
+	}
+	isAlive := make(map[*ConnectedServer]bool, len(alive))
+	for _, cs := range alive {
+		isAlive[cs] = true
+	}
+	out := make([]*ConnectedServer, 0, len(before))
+	placed := make(map[string]bool, len(dialed))
+	for _, old := range before {
+		if isAlive[old] {
+			out = append(out, old)
+			continue
+		}
+		if cs, ok := byName[old.Name]; ok {
+			out = append(out, cs)
+			placed[cs.Name] = true
+		}
+	}
+	// A redial under a name with no dead predecessor still gets in rather than
+	// being dropped.
+	for _, cs := range dialed {
+		if !placed[cs.Name] {
+			out = append(out, cs)
+		}
+	}
+	return out
+}
+
+// replaceNotes updates the cached failure notes for a set of servers that were
+// just redialed: whatever those servers said last time is dropped and replaced
+// by what this redial reported.
+//
+// Without this the notes only ever GREW — a stdio server that crashes and
+// reconnects every few turns appended one more line per failure — and the whole
+// list is rendered into the system prompt's <unavailable> section. That made
+// the prompt (and the provider's prompt cache) drift on every reconnect instead
+// of settling once the server came back.
+//
+// A note is keyed by the server name prefix dialAll writes ("<name>: <err>").
+// Notes belonging to other servers are kept: they still describe those servers.
+func replaceNotes(notes []string, redialed []model.MCPServer, fresh []string) []string {
+	if len(redialed) == 0 {
+		return notes
+	}
+	prefixes := make([]string, 0, len(redialed))
+	for _, s := range redialed {
+		prefixes = append(prefixes, s.Name+":")
+	}
+	kept := make([]string, 0, len(notes))
+	for _, n := range notes {
+		stale := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(n, p) {
+				stale = true
+				break
+			}
+		}
+		if !stale {
+			kept = append(kept, n)
+		}
+	}
+	return append(kept, fresh...)
 }
 
 func closeServers(servers []*ConnectedServer) {

@@ -6,7 +6,7 @@
 //
 // 它跟「自我提升托管技能」是两回事：
 //   - 托管技能在 {DataDir}/self-improve/skills/，由自我提升整理写入，可改可删；
-//   - 出厂技能嵌在二进制里，启动时解到 {DataDir}/shipped-skills/<版本>/，只读，
+//   - 出厂技能嵌在二进制里，启动时解到 {DataDir}/shipped-skills/，只读，
 //     自我提升只能改托管目录，碰不到它。
 //
 // 注入上两者同属「ClawBench 自带」：默认勾上，能在智能体清单里取消。
@@ -16,7 +16,6 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,8 +28,17 @@ import (
 //go:embed all:shipped
 var shippedFS embed.FS
 
-// shippedBaseDir 是出厂技能在数据目录下的父目录。
+// shippedBaseDir 是出厂技能在数据目录下的目录名。
+//
+// 名字固定，**不带版本号**：每个技能的路径都会进系统提示词的技能表，而系统
+// 提示词是每次请求的最前面。目录名带版本号时，升级一次就等于把整段前缀换掉，
+// 提供方的提示缓存整轮作废（实测：重启换版本后的第一轮命中率 76.8%，稳态
+// 99.6%）。内容变化仍然在启动时整体替换，见 ExtractShippedSkills。
 const shippedBaseDir = "shipped-skills"
+
+// shippedVersionFile records which build wrote the extracted tree. Diagnostic
+// only — it is not part of any path, so it can change freely between builds.
+const shippedVersionFile = ".version"
 
 var (
 	shippedMu  sync.RWMutex
@@ -67,23 +75,42 @@ func ShippedSkillsDir() string {
 }
 
 // ExtractShippedSkills writes the embedded shipped skills to
-// <dataDir>/shipped-skills/<version>/ and removes every other version directory.
+// <dataDir>/shipped-skills/ and replaces whatever was there.
 //
-// 与用户手册的 Extract 同一套做法：每次启动都解一遍（内容很小），版本目录名
-// 带版本号，升级后旧目录被清掉。失败不致命：记一条日志，出厂技能这一来源为空，
+// The directory name is FIXED (no version in it) because every skill's path
+// lands in the system prompt's skill table: a versioned directory made each
+// upgrade change the whole prompt prefix and void the provider's prompt cache.
+// What a build wrote is recorded in the tree's .version file instead, and the
+// tree is swapped atomically so a reader never sees a half-written copy.
+//
+// 每次启动都解一遍（内容很小）。失败不致命：记一条日志，出厂技能这一来源为空，
 // 其余技能照常工作。
 func ExtractShippedSkills(dataDir, version string) (string, error) {
 	if dataDir == "" {
 		return "", fmt.Errorf("skill: empty data dir")
 	}
-	parent := filepath.Join(dataDir, shippedBaseDir)
-	final := filepath.Join(parent, safeShippedVersion(version))
+	final := filepath.Join(dataDir, shippedBaseDir)
+	want := safeShippedVersion(version)
 
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", fmt.Errorf("skill: create %s: %w", parent, err)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return "", fmt.Errorf("skill: create %s: %w", dataDir, err)
+	}
+	// A run killed between staging and the swap leaves a staging dir behind.
+	// Cleared on EVERY start — the fast path below returns without touching the
+	// tree, so cleaning only the slow path let a crash loop pile them up.
+	pruneStaleShippedStaging(dataDir)
+
+	// Same build already extracted: leave the tree (and its mtime) alone, so a
+	// restart does not make the skill scanner think the source changed. The
+	// leftovers of an interrupted swap are still cleared: the tree itself is
+	// verified good by the .version file, so a sibling .old is pure garbage.
+	if have, err := os.ReadFile(filepath.Join(final, shippedVersionFile)); err == nil && strings.TrimSpace(string(have)) == want {
+		_ = os.RemoveAll(final + ".old")
+		SetShippedSkillsDir(final)
+		return final, nil
 	}
 
-	tmp, err := os.MkdirTemp(parent, ".tmp-*")
+	tmp, err := os.MkdirTemp(dataDir, ".tmp-shipped-*")
 	if err != nil {
 		return "", fmt.Errorf("skill: temp dir: %w", err)
 	}
@@ -92,20 +119,52 @@ func ExtractShippedSkills(dataDir, version string) (string, error) {
 	if err := writeShippedFiles(shippedFS, "shipped", tmp); err != nil {
 		return "", err
 	}
+	if err := os.WriteFile(filepath.Join(tmp, shippedVersionFile), []byte(want+"\n"), 0o644); err != nil {
+		return "", fmt.Errorf("skill: write version: %w", err)
+	}
 
-	// Re-extracting the same version (a rebuilt dev binary) must replace the
-	// existing copy: os.Rename onto a non-empty directory fails, so clear it
-	// first.
-	if err := os.RemoveAll(final); err != nil {
-		return "", fmt.Errorf("skill: clear %s: %w", final, err)
+	// Swap the fresh tree into place. The old one is moved aside first and only
+	// removed once the rename succeeded, so a failed rename cannot leave the
+	// install with no shipped skills at all.
+	//
+	// This also migrates the older per-version layout: that one wrote
+	// shipped-skills/<version>/, so the directory we replace is the parent and
+	// the stale version subdirectories go with it.
+	backup := final + ".old"
+	_ = os.RemoveAll(backup)
+	hadPrevious := false
+	if _, statErr := os.Stat(final); statErr == nil {
+		if err := os.Rename(final, backup); err != nil {
+			return "", fmt.Errorf("skill: move aside old shipped skills: %w", err)
+		}
+		hadPrevious = true
 	}
 	if err := os.Rename(tmp, final); err != nil {
-		return "", fmt.Errorf("skill: rename into %s: %w", final, err)
+		if hadPrevious {
+			_ = os.Rename(backup, final) // restore
+		}
+		return "", fmt.Errorf("skill: install shipped skills: %w", err)
 	}
+	_ = os.RemoveAll(backup)
 
-	pruneShippedVersions(parent, safeShippedVersion(version))
 	SetShippedSkillsDir(final)
 	return final, nil
+}
+
+// pruneStaleShippedStaging removes staging directories left by an interrupted
+// extract. Only our own prefix is touched, and only direct children of the data
+// dir, so nothing a user put there can be deleted by it.
+func pruneStaleShippedStaging(dataDir string) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), ".tmp-shipped-") {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dataDir, e.Name()))
+	}
 }
 
 // writeShippedFiles copies the embedded tree under src into dst.
@@ -134,20 +193,4 @@ func writeShippedFiles(fsys embed.FS, src, dst string) error {
 		}
 		return nil
 	})
-}
-
-// pruneShippedVersions removes every sibling of keep under parent.
-func pruneShippedVersions(parent, keep string) {
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || e.Name() == keep || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if rmErr := os.RemoveAll(filepath.Join(parent, e.Name())); rmErr != nil {
-			slog.Warn("skill: could not prune old shipped skills", "dir", e.Name(), "error", rmErr)
-		}
-	}
 }

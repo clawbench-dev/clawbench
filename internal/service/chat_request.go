@@ -207,9 +207,18 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		resume = false
 	}
 
-	// Inject media handling rules only when the user message carries attachments.
-	// These rules are omitted for text-only messages to save tokens.
-	if hasAttachments {
+	// Media handling rules ride the system prompt.
+	//
+	// The built-in agent gets them ALWAYS, not only on turns that carry
+	// attachments. Its system prompt is resent in full on every turn, so a rule
+	// that appeared only on attachment turns made the prompt differ from the
+	// one the provider had cached — and on the Anthropic protocol the whole
+	// system block (and everything anchored after it) is re-billed. The rules
+	// are two lines; the cache is not.
+	//
+	// External agents keep the conditional form: they rarely re-send the system
+	// prompt, so there the token saving is the real win.
+	if hasAttachments || isBuiltinBackend(backendName) {
 		systemPrompt = appendMediaPrompt(systemPrompt)
 	}
 
@@ -275,6 +284,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		ConfigOptions:             resolveConfigOptionPicks(sessionID, agentID, agentModel),
 		Resume:                    resume,
 		HasAttachments:            hasAttachments,
+		BuiltinBackend:            isBuiltinBackend(backendName),
 		AssistantMessageCount:     GetAssistantMessageCount(sessionID),
 		HasConversationHistory:    hasConversationHistory,
 		ForkContext:               forkContext,

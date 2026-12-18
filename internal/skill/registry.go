@@ -281,8 +281,8 @@ func (r *Registry) sourceRoots() []string {
 	if root := managedSkillsRoot(); root != "" {
 		dirs = append(dirs, root)
 	}
-	// The shipped-skills tree is versioned (extract replaces it on upgrade), so
-	// its stamp is what makes a new build's skills show up.
+	// The shipped-skills tree is replaced on upgrade (same path, new content),
+	// so its stamp is what makes a new build's skills show up.
 	if dir := ShippedSkillsDir(); dir != "" {
 		dirs = append(dirs, dir)
 	}

@@ -107,6 +107,76 @@ func TestPool_RefcountKeepsLiveConnections(t *testing.T) {
 	assert.Error(t, err, "an idle connection must be closed")
 }
 
+// TestPool_RedialsDeadSessionKeepsServerOrder pins the slot rule: a reconnected
+// server goes back where its dead predecessor sat, not at the end.
+//
+// The order matters beyond the pool: mcptools.Build derives the tool list from
+// it, and that list is rendered into the system prompt's <tools> section. A
+// reconnected server appended at the end rewrote that block — and voided the
+// provider's prompt cache — every time a stdio server crashed and came back.
+func TestPool_RedialsDeadSessionKeepsServerOrder(t *testing.T) {
+	p := NewPool(time.Minute)
+	ctx := testCtx(t)
+
+	first := helperServer(t, "server")
+	first.Name = "srv-a"
+	second := helperServer(t, "server")
+	second.Name = "srv-b"
+	servers := []model.MCPServer{first, second}
+
+	got := p.Acquire(ctx, "agent-order", servers, DialOptions{})
+	require.Len(t, got.Servers, 2)
+	require.Equal(t, []string{"srv-a", "srv-b"}, names(got.Servers))
+	deadA := got.Servers[0].Session
+	got.Release()
+
+	// Kill ONLY the first server: its redial must land back at index 0.
+	require.NoError(t, deadA.Close())
+	require.False(t, deadA.Alive())
+
+	again := p.Acquire(ctx, "agent-order", servers, DialOptions{})
+	require.Len(t, again.Servers, 2)
+	assert.Equal(t, []string{"srv-a", "srv-b"}, names(again.Servers),
+		"the reconnected server must keep its slot, not move to the end")
+	assert.NotSame(t, deadA, again.Servers[0].Session, "the dead session is replaced")
+	again.Release()
+	p.CloseAll()
+}
+
+func names(servers []*ConnectedServer) []string {
+	out := make([]string, 0, len(servers))
+	for _, s := range servers {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// replaceNotes must REPLACE a redialed server's old failure line, not append
+// another one: the notes are rendered into the system prompt's <unavailable>
+// section, so a server that crashes every few turns would otherwise make that
+// block grow forever (and the cached prompt prefix drift with it).
+func TestReplaceNotes_ReplacesRatherThanAppends(t *testing.T) {
+	old := []string{"srv-a: connection closed", "srv-b: dial tcp: timeout"}
+	redialed := []model.MCPServer{{Name: "srv-a"}}
+
+	got := replaceNotes(old, redialed, nil) // srv-a came back cleanly
+	assert.Equal(t, []string{"srv-b: dial tcp: timeout"}, got,
+		"srv-a's old failure line is dropped once it reconnects; srv-b's stays")
+
+	got = replaceNotes(old, redialed, []string{"srv-a: still broken"})
+	assert.Equal(t, []string{"srv-b: dial tcp: timeout", "srv-a: still broken"}, got,
+		"a fresh failure replaces the old one instead of piling up")
+
+	// A server whose name merely STARTS with another's must not be caught by the
+	// prefix match (srv-a: vs srv-ab:).
+	other := []string{"srv-ab: dial tcp: refused"}
+	assert.Equal(t, other, replaceNotes(other, redialed, nil),
+		"the match is on the '<name>:' prefix, not a bare name prefix")
+
+	// Nothing redialed: notes are untouched.
+	assert.Equal(t, old, replaceNotes(old, nil, nil))
+}
+
 // TestPool_RedialsDeadSession is the recovery path: a server that crashed
 // between turns must be replaced on the next Acquire, not handed out forever.
 func TestPool_RedialsDeadSession(t *testing.T) {
