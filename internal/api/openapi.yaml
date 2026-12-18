@@ -15634,6 +15634,14 @@ paths:
       responses:
         "200":
           description: 运行已创建（runId + sessionId）
+  /api/workflows/{id}/generate-name:
+    post:
+      tags: [Workflows]
+      summary: AI 自动命名工作流（返回候选名称，不落库）
+      operationId: workflowsGenerateName
+      responses:
+        "200":
+          description: 候选名称
   /api/workflow-runs:
     get:
       tags: [Workflows]
@@ -15658,6 +15666,14 @@ paths:
       responses:
         "200":
           description: 已取消
+  /api/workflow-runs/{id}/pause:
+    post:
+      tags: [Workflows]
+      summary: 暂停运行（可继续）
+      operationId: workflowRunsPause
+      responses:
+        "200":
+          description: 已暂停
   /api/workflow-runs/{id}/resume:
     post:
       tags: [Workflows]
@@ -15682,6 +15698,14 @@ paths:
       responses:
         "200":
           description: 已处理
+  /api/workflow-runs/{id}/nodes/{nodeId}/chat:
+    post:
+      tags: [Workflows]
+      summary: 在节点会话里追问该步骤的智能体
+      operationId: workflowRunsChatNode
+      responses:
+        "200":
+          description: 已发送
   /api/workflow-runs/{id}/nodes/{nodeId}/retry:
     post:
       tags: [Workflows]

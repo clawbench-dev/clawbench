@@ -259,7 +259,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// session's context_state so the frontend's toggle reflects the persisted
 		// truth on load.
 		sessionCruise := service.GetSessionCruise(sessionID)
-		running := service.IsSessionRunning(sessionID)
+		running := service.IsSessionRunning(sessionID) || service.IsWorkflowRunSessionRunning(sessionID)
 
 		// Session-scoped capability snapshot (mode / thinking effort / models /
 		// plan / usage / commands), shared with the member-context endpoint so

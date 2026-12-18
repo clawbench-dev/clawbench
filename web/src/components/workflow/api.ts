@@ -12,7 +12,7 @@ import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 
 export type NodeType = 'agent' | 'script'
 export type EdgeWhen = 'success' | 'failure' | 'always'
-export type ConditionType = 'none' | 'route'
+export type ConditionType = 'none' | 'route' | 'prompt'
 export type ScriptLanguage = 'shell' | 'python'
 
 export interface ConfirmConfig {
@@ -32,10 +32,13 @@ export interface WorkflowNode {
   // ── agent ──
   agentId?: string
   model?: string
+  /** 本步骤的思考深度覆盖（空 = 跟智能体默认）。 */
+  thinkingEffort?: string
+  /** 本步骤的模式覆盖（空 = 跟智能体默认）。 */
+  modeId?: string
   prompt?: string
   allowQuestion?: boolean
-  /** 入口澄清：运行开始时先跟用户聊清楚再往下走（规格 9.5.1）。 */
-  clarify?: boolean
+  /** 旧版入口澄清开关：仅为兼容老数据保留，新界面改用 allowQuestion + 提示词。 */
   // ── script ──
   scriptLanguage?: ScriptLanguage
   script?: string
@@ -48,7 +51,10 @@ export interface WorkflowNode {
 
 export interface WorkflowCondition {
   type: ConditionType
+  /** 旧版标签匹配（只读兼容）。 */
   values?: string[]
+  /** 条件提示词：用户写的白话条件。 */
+  prompt?: string
 }
 
 export interface WorkflowEdge {
@@ -64,6 +70,8 @@ export interface WorkflowEdge {
 
 export interface WorkflowGraph {
   version: number
+  /** 工作流级「自动同意审批」开关。 */
+  autoApprove?: boolean
   nodes: WorkflowNode[]
   edges: WorkflowEdge[]
 }
@@ -79,6 +87,7 @@ export type RunStatus =
   | 'failed'
   | 'cancelled'
   | 'interrupted'
+  | 'paused'
 
 export type NodeStatus =
   | 'pending'
@@ -152,6 +161,10 @@ export interface WorkflowRun {
   counts?: RunCounts
   /** 详情接口才有：节点执行记录。 */
   nodes?: RunNode[]
+  /** 详情接口才有：运行快照图（全景图用）。 */
+  graph?: WorkflowGraph
+  /** 详情接口才有：快照里每个节点当前状态（含跳过的节点）。 */
+  nodeStatuses?: Record<string, NodeStatus>
   /** 由 `counts` 现算的进度分解（见 computeProgress）。 */
   progress?: WorkflowProgress
 }
@@ -287,6 +300,11 @@ export async function renameWorkflow(id: string, name: string): Promise<void> {
   await saveWorkflow(id, { name, description: detail.description, graph: detail.graph })
 }
 
+export async function generateWorkflowName(id: string): Promise<string> {
+  const data = await apiPost<{ name?: string }>(`/api/workflows/${encodeURIComponent(id)}/generate-name`, {})
+  return String(data?.name ?? '').trim()
+}
+
 export async function duplicateWorkflow(id: string, name: string): Promise<WorkflowDetail> {
   const src = await getWorkflow(id)
   return createWorkflow({ name, description: src.description, graph: src.graph })
@@ -365,6 +383,16 @@ export async function cancelRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/cancel`, {})
 }
 
+export async function pauseRun(runId: string): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
+}
+
+export async function chatWithNode(runId: string, nodeId: string, message: string, iteration?: number): Promise<void> {
+  const body: { message: string; iteration?: number } = { message }
+  if (iteration !== undefined) body.iteration = iteration
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
+}
+
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
 }
@@ -410,6 +438,8 @@ export function runStatusKey(status: RunStatus | NodeStatus | string): string {
       return 'cancelled'
     case 'interrupted':
       return 'interrupted'
+    case 'paused':
+      return 'paused'
     case 'skipped':
       return 'skipped'
     case 'stale':
@@ -432,6 +462,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
     case 'failed':
       return 'bad'
     case 'interrupted':
+    case 'paused':
       return 'waiting'
     default:
       return 'muted'
@@ -439,7 +470,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'waiting_approval'
+  return status === 'pending' || status === 'running' || status === 'waiting_input' || status === 'waiting_approval' || status === 'paused'
 }
 
 

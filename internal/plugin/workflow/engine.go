@@ -39,6 +39,10 @@ type engine struct {
 	jobs    chan nodeJob
 	// terminal 记录调度期间已经定下的终态结论（循环超限这类），收尾后照它返回。
 	terminal *runResult
+	// aborted 表示调度 ctx 被取消（暂停/终止）：在跑的节点不再写回失败，
+	// 留给调用方按暂停/取消收尾。
+	aborted      bool
+	abortedNodes []string
 
 	// mu 保护下面这些只在调度协程里读写的字段。
 	mu    sync.Mutex
@@ -83,7 +87,8 @@ func (e *engine) drive(ctx context.Context, run *Run) runResult {
 
 	for {
 		if ctx.Err() != nil {
-			// 取消：停止启动，等在跑的收尾（各自按 ctx 取消返回），再报 cancelled。
+			// 取消/暂停：停止启动，等在跑的收尾（不写回失败），由调用方决定结局。
+			e.aborted = true
 			e.drainRunning(run, state)
 			e.persistProgress(run, state)
 			return runResult{status: RunCancelled}
@@ -255,7 +260,9 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		WorkflowName: run.WorkflowName,
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
-		Interactive:  n.AllowQuestion || (n.Clarify && run.Trigger == TriggerManual),
+		// 旧入口澄清节点在定时触发时仍然不进入交互等待（没人回答）。
+		Interactive: n.AllowQuestion && !(n.Clarify && run.Trigger == TriggerCron),
+		AutoApprove: run.Snapshot.AutoApprove,
 	}
 	e.running[nodeID] = row
 	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
@@ -321,6 +328,13 @@ func (e *engine) drainRunning(run *Run, state *runState) {
 	for len(e.running) > 0 {
 		job := <-e.jobs
 		delete(e.running, job.n.ID)
+		if e.aborted {
+			// 暂停/终止：先记下被中止的节点并按失败落账（直接调 drive 的取消
+			// 语义）；暂停时由 executeRun 把这些节点改回 pending。
+			e.abortedNodes = append(e.abortedNodes, job.n.ID)
+			state.NodeStatuses[job.n.ID] = NodeFailed
+			continue
+		}
 		if !job.finished && !e.writeBack(run, state, job) {
 			continue
 		}
@@ -352,16 +366,8 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 	state.Rounds[n.ID] = iter
 	// 提问卡片：模型提问时节点停在这里，等人回答（规格 9.5）。
 	if nodeAsked(n, run, out) {
-		// 入口澄清可以多轮，但到上限还在追问就强制收尾（规格 9.5.1）。
-		if n.Clarify && run.Trigger == TriggerManual && state.AskCounts[n.ID] >= maxClarifyRounds-1 {
-			forceFinishClarify(run, state, n, row, &out)
-		} else {
-			return true, e.enterAskCard(run, state, n, row, out), false
-		}
+		return true, e.enterAskCard(run, state, n, row, out), false
 	}
-
-	// 入口澄清：模型说够了 → 这一步的产出就是材料（规格 9.5.1）。
-	applyClarifyOutput(run, n, &out)
 
 	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
 	if out.Status == NodeSucceeded && n.Confirm.Enabled {
@@ -777,11 +783,6 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 		return "", err
 	}
 	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
-	// 入口澄清只对手动运行生效：定时跑没人回答，按普通节点一次跑完（9.5.1）。
-	if n.Clarify && run.Trigger == TriggerManual {
-		round := state.AskCounts[n.ID] + 1
-		prompt = injectClarifyInstruction(prompt, round >= maxClarifyRounds)
-	}
 	return prompt, nil
 }
 
@@ -934,36 +935,14 @@ func startRunClock(state *runState) {
 // allowQuestion 的节点一直算；入口澄清只在手动运行时算——定时跑没人回答，
 // 提问会被忽略（规格 9.5.1）。
 func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
+	if n.Clarify && run != nil && run.Trigger == TriggerCron {
+		return false
+	}
 	if out.Status == NodeWaitingInput {
 		return true
 	}
 	if out.Status != NodeSucceeded || !out.Asked {
 		return false
 	}
-	return n.AllowQuestion || (n.Clarify && run.Trigger == TriggerManual)
-}
-
-// forceFinishClarify 在问满轮次还在追问时收尾：用用户说过的话当材料，
-// 节点算成功、继续往下走，而不是让整条运行失败。
-func forceFinishClarify(run *Run, state *runState, n Node, row *RunNode, out *nodeOutcome) {
-	out.Status = NodeSucceeded
-	out.Asked = false
-	state.NodeStatuses[n.ID] = NodeSucceeded
-	out.Output = clarifyMaterialFromManual(run.Manual[n.ID])
-	applyClarifyMaterial(run, out.Output)
-	if _, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, out.Output, "", out.MsgID); err != nil {
-		slog.Warn("workflow: force-finish clarify node failed", "node_row", row.ID, "err", err)
-	}
-}
-
-// applyClarifyOutput 把「够了」的结论写进运行输入，下游 {{input}} 与 {{prev}}
-// 拿到的是同一份材料。真实执行器已在 cleanNodeOutput 里删过标记；这里再兜一次，
-// 假执行器和以后新增的执行路径都能走通。
-func applyClarifyOutput(run *Run, n Node, out *nodeOutcome) {
-	if !n.Clarify || (!out.ClarifyDone && !hasClarifyDone(out.Output)) {
-		return
-	}
-	out.ClarifyDone = true
-	out.Output = stripClarifyDone(out.Output)
-	applyClarifyMaterial(run, out.Output)
+	return n.AllowQuestion
 }

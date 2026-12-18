@@ -46,6 +46,8 @@ type nodeStart struct {
 	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片）。
 	// allowQuestion 的节点一直是；入口澄清只在手动运行时才是（定时没人回答）。
 	Interactive bool
+	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
+	AutoApprove bool
 }
 
 // nodeOutcome 是一次节点执行的结局。
@@ -128,6 +130,12 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	if serr := service.SetMemberAgentName(nodeSess, st.Node.Name); serr != nil {
 		slog.Warn("workflow: set node session name failed", "session", nodeSess, "err", serr)
 	}
+	// 流程级「自动同意审批」：打开后该节点遇到的权限申请自动通过，不卡流程。
+	if st.AutoApprove {
+		if aerr := service.UpdateSessionAutoApprove(nodeSess, true); aerr != nil {
+			slog.Warn("workflow: enable auto approve failed", "session", nodeSess, "err", aerr)
+		}
+	}
 	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
 		slog.Warn("workflow: record node session failed", "node_row", st.RunNodeID, "err", uerr)
 	}
@@ -151,7 +159,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 
 	fileDir := service.ResolveFileDir(st.ProjectPath)
 	req := service.BuildChatRequest(st.Prompt, nodeSess, st.ProjectPath, backend, agentID,
-		st.Node.Model, "", "", fileDir, false)
+		st.Node.Model, st.Node.ThinkingEffort, st.Node.ModeID, fileDir, false)
 	// 节点会话没有 chat_history，BuildChatRequest 会判 SessionHasMissing → 不 resume，
 	// 第二轮（回答提问 / 重试）就会开新会话、丢上下文。按 external_session_id 修正。
 	service.ApplyNodeResumeOverrides(&req, nodeSess, agentID)

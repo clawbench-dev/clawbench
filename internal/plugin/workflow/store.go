@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -438,11 +439,6 @@ func updateRun(id string, u runUpdate) error {
 	return err
 }
 
-// setRunInput 写运行输入（入口澄清的结论就是它）。
-func setRunInput(runID, input string) error {
-	return updateRun(runID, runUpdate{Input: &input})
-}
-
 // setRunStatusIf 是带前置状态的条件更新（状态机守卫）。
 // 返回是否真的更新了一行——false 表示前端拿到的状态已经变了（409）。
 func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdate) (bool, error) {
@@ -496,7 +492,7 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 func activeRunsForTask(triggerRef string) (int, error) {
 	var n int
 	err := readDB().QueryRow(
-		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted')`,
+		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
 		triggerRef,
 	).Scan(&n)
 	return n, err
@@ -683,6 +679,93 @@ func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
 	args = append(args, iteration)
 	_, err := writeExec(q, args...)
 	return err
+}
+
+// latestNodeWithSession 取某节点最新一条带会话 id 的记录（追问/继续对话用）。
+func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND session_id != ''
+		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
+		runID, nodeID,
+	)
+	return scanRunNode(row)
+}
+
+// nodeRowWithSession 取某节点指定轮次（iteration=nil 取最新）带会话的记录。
+func nodeRowWithSession(runID, nodeID string, iteration *int) (*RunNode, error) {
+	if iteration == nil {
+		return latestNodeWithSession(runID, nodeID)
+	}
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND iteration = ? AND session_id != ''
+		  ORDER BY exec_seq DESC LIMIT 1`,
+		runID, nodeID, *iteration,
+	)
+	return scanRunNode(row)
+}
+
+// allNodeSessions 返回某次运行用过的全部节点会话（去重；暂停/取消时全部尝试取消）。
+func allNodeSessions(runID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT DISTINCT session_id FROM workflow_run_nodes WHERE run_id = ? AND session_id != ''`,
+		runID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, err
+		}
+		out = append(out, sid)
+	}
+	return out, rows.Err()
+}
+
+// markRunningNodesFailed 把仍在 running 的节点记录标失败（取消收尾用）。
+func markRunningNodesFailed(runID string) {
+	if _, err := writeExec(
+		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status = 'running'`,
+		now(), runID,
+	); err != nil {
+		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
+	}
+}
+
+// resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。
+func resetRunningNodesPending(runID string) {
+	if _, err := writeExec(
+		`UPDATE workflow_run_nodes SET status = 'pending', finished_at = '' WHERE run_id = ? AND status = 'running'`,
+		runID,
+	); err != nil {
+		slog.Warn("workflow: reset running nodes failed", "run", runID, "err", err)
+	}
+}
+
+// activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
+func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		workflowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // nodesWithSession 返回某次运行里所有用过的节点会话（取消用，规格 9.6）。

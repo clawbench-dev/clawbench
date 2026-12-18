@@ -18,14 +18,16 @@ import (
 // streamHooks 是本包写运行会话的接缝。生产直接调 service；测试换成假实现，
 // 免得引擎用例依赖 chat_history / 会话表 / WS。每次都读，不缓存旧值。
 var streamHooks = struct {
-	system func(projectPath, sessionID, text string)
-	user   func(projectPath, sessionID, text string)
-	done   func(sessionID string)
-	finup  func(sessionID string, msgID int64)
-	card   func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
+	system   func(projectPath, sessionID, text string)
+	user     func(projectPath, sessionID, text string)
+	nodeUser func(projectPath, sessionID, speakerID, text string)
+	done     func(sessionID string)
+	finup    func(sessionID string, msgID int64)
+	card     func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
 }{
-	system: defaultSystemMessage,
-	user:   defaultUserMessage,
+	system:   defaultSystemMessage,
+	user:     defaultUserMessage,
+	nodeUser: defaultNodeUserMessage,
 	done: func(sessionID string) {
 		if sessionID != "" {
 			ws.EmitToSession(sessionID, ai.StreamEvent{Type: "done"})
@@ -46,6 +48,15 @@ func emitUser(projectPath, runSessionID, text string) {
 		return
 	}
 	streamHooks.user(projectPath, runSessionID, text)
+}
+
+// emitNodeUser 写一条归属于某个节点的用户消息（节点追问 / 回答），让节点
+// 会话视图能按 speaker 过滤出完整对话。
+func emitNodeUser(projectPath, runSessionID, speakerID, text string) {
+	if text == "" {
+		return
+	}
+	streamHooks.nodeUser(projectPath, runSessionID, speakerID, text)
 }
 
 func defaultSystemMessage(projectPath, runSessionID, text string) {
@@ -69,6 +80,18 @@ func defaultUserMessage(projectPath, runSessionID, text string) {
 	ws.EmitToSession(runSessionID, ai.StreamEvent{
 		Type:        "user_message",
 		UserMessage: &ai.UserMessageData{MessageID: id, Content: text},
+	})
+}
+
+func defaultNodeUserMessage(projectPath, runSessionID, speakerID, text string) {
+	id, err := service.AddChatMessageWithAgent(projectPath, "workflow", runSessionID, "user", text, nil, false, "", speakerID)
+	if err != nil {
+		slog.Warn("workflow: write node user message failed", "session", runSessionID, "err", err)
+		return
+	}
+	ws.EmitToSession(runSessionID, ai.StreamEvent{
+		Type:        "user_message",
+		UserMessage: &ai.UserMessageData{MessageID: id, Content: text, SpeakerID: speakerID},
 	})
 }
 

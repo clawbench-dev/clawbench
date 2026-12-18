@@ -10,8 +10,7 @@
     <div
       class="wf-edge-label"
       :class="{ 'is-traversed': traversed, 'is-error': hasError }"
-      :style="{ pointerEvents: 'all', transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }"
-      @dblclick.stop
+      :style="{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }"
     >
       {{ data.label || fallbackLabel }}
     </div>
@@ -70,6 +69,8 @@ const labelY = computed(() => props.sourceY + (props.targetY - props.sourceY) / 
 <style scoped>
 .wf-edge-label {
   position: absolute;
+  /* 标签只是显示：不能吃掉点击，否则点连线中点（标签所在处）永远选不中连线。 */
+  pointer-events: none;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
   background: var(--bg-secondary);

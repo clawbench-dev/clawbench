@@ -313,6 +313,10 @@ func validateEdgeShape(e Edge) []Issue {
 		if len(e.Condition.Values) == 0 {
 			add("标签条件至少要一个标签")
 		}
+	case ConditionPrompt:
+		if strings.TrimSpace(e.Condition.Prompt) == "" {
+			add("条件提示词不能为空")
+		}
 	default:
 		add("未知的条件类型：%q", e.Condition.Type)
 	}
@@ -515,14 +519,17 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	// 没命中任何出边：源节点失败。有 route 边时列出可用标签（方便用户改图或
 	// 让模型重新提交）；同时把节点实际提交、但不属于任何出边的标签也点出来。
 	var needRoutes []string
+	var promptEdges []string
 	for _, e := range out {
-		if e.Condition.Type != ConditionRoute {
-			continue
-		}
-		for _, v := range e.Condition.Values {
-			if !slices.Contains(needRoutes, v) {
-				needRoutes = append(needRoutes, v)
+		switch e.Condition.Type {
+		case ConditionRoute:
+			for _, v := range e.Condition.Values {
+				if !slices.Contains(needRoutes, v) {
+					needRoutes = append(needRoutes, v)
+				}
 			}
+		case ConditionPrompt:
+			promptEdges = append(promptEdges, e.ID)
 		}
 	}
 	sort.Strings(needRoutes)
@@ -530,7 +537,10 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	if len(needRoutes) > 0 {
 		msg += "，可用标签：" + strings.Join(needRoutes, ", ")
 	}
-	if stray := strayRoutes(sig.routes, needRoutes); len(stray) > 0 {
+	if len(promptEdges) > 0 {
+		msg += "，带条件提示词的出边：" + strings.Join(promptEdges, ", ")
+	}
+	if stray := strayRoutes(sig.routes, needRoutes); len(stray) > 0 && len(promptEdges) == 0 {
 		msg += "（提交的标签不在可用列表里：" + strings.Join(stray, ", ") + "）"
 	}
 	return nil, &GraphError{
@@ -576,6 +586,9 @@ func edgeMatches(e *Edge, sig edgeSignal) bool {
 			}
 		}
 		return false
+	case ConditionPrompt:
+		// 条件提示词在注入提示词时用边 id 作为隐藏标签值，模型命中即走这条边。
+		return slices.Contains(sig.routes, e.ID)
 	}
 	return false
 }

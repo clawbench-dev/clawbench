@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useAgents } from '@/composables/useAgents'
-import { createNode } from '../graphAdapter'
+import { createNode, flowToGraph, normalizeEdgeData, normalizeNodeData } from '../graphAdapter'
 import { buildTemplateGraph } from '../templates'
 
 const { agents, defaultAgentId } = useAgents()
@@ -55,5 +55,45 @@ describe('templates prefill the default agent', () => {
   it('stays empty when there is no agent to pick', () => {
     const graph = buildTemplateGraph('blank')
     expect(graph.nodes[0].agentId).toBe('')
+  })
+})
+
+
+describe('revision: condition prompt, auto approve, node overrides', () => {
+  it('migrates legacy route conditions to an editable condition prompt', () => {
+    const edge = normalizeEdgeData({
+      id: 'e1', from: 'a', to: 'b', when: 'success',
+      condition: { type: 'route', values: ['需修改', '没问题'] },
+      maxLoops: 3,
+    } as never)
+    expect(edge.condition).toEqual({ type: 'prompt', prompt: '需修改 或 没问题' })
+  })
+
+  it('keeps condition prompt text as typed', () => {
+    const edge = normalizeEdgeData({
+      id: 'e1', from: 'a', to: 'b', when: 'success',
+      condition: { type: 'prompt', prompt: '检查后发现需要修改时走这条' },
+      maxLoops: 3,
+    } as never)
+    expect(edge.condition).toEqual({ type: 'prompt', prompt: '检查后发现需要修改时走这条' })
+  })
+
+  it('saves the workflow-level autoApprove flag into the graph', () => {
+    const graph = flowToGraph([], [], true)
+    expect(graph.autoApprove).toBe(true)
+  })
+
+  it('carries per-node thinking effort and mode overrides', () => {
+    const node = normalizeNodeData({ id: 'n1', type: 'agent', name: '步骤', thinkingEffort: 'high', modeId: 'plan' })
+    expect(node.thinkingEffort).toBe('high')
+    expect(node.modeId).toBe('plan')
+  })
+
+  it('entry templates use allowQuestion instead of the removed clarify switch', () => {
+    for (const id of ['makerReviewer', 'parallelReview', 'blank'] as const) {
+      const first = buildTemplateGraph(id).nodes[0]
+      expect(first.allowQuestion).toBe(true)
+      expect(first.clarify).toBeUndefined()
+    }
   })
 })

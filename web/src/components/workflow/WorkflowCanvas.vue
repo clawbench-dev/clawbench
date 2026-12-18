@@ -20,19 +20,25 @@ import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ArrowLeft, ListChecks, Maximize, Play, Save, X } from 'lucide-vue-next'
+import { ArrowLeft, ListChecks, Maximize, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
+import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
 import NodePalette from './NodePalette.vue'
+import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import NodeInspector from './NodeInspector.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import IssuePanel from './IssuePanel.vue'
 import {
   checkWorkflow,
+  generateWorkflowName,
   getWorkflow,
   issuesFromError,
   listRuns,
@@ -64,6 +70,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const TAG = 'WorkflowCanvas'
+const dialog = useDialog()
+const toast = useToast()
+const { serverConfig } = useSettingsConfig()
 
 // Vue Flow types these as accepting its node/edge props; our SFCs declare only
 // the subset they read, so the registry is cast once here instead of widening
@@ -109,6 +118,8 @@ const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
 const readonly = ref(false)
+/** 工作流级「自动同意审批」开关。 */
+const autoApprove = ref(false)
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
 /** 编辑相关的锁定：运行中只读 或 来自应用。 */
@@ -119,6 +130,9 @@ let suppressDirty = false
 
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
+// 连线 data 对象不在 Vue 的深度追踪里（Vue Flow 内部持有），靠这个计数让
+// currentGraph 重新取一次值、让未保存提示亮起来。
+const edgeEditTick = ref(0)
 const nodeErrors = ref<Record<string, string>>({})
 const edgeErrors = ref<Record<string, string>>({})
 
@@ -133,25 +147,27 @@ const selectedNode = computed((): Node<FlowNodeData> | null => nodes.value.find(
 const selectedNodeData = computed((): FlowNodeData | null => selectedNode.value?.data ?? null)
 const selectedEdge = computed((): WorkflowEdge | null => {
   const e = edges.value.find((x) => x.id === selectedEdgeId.value)
-  return e ? normalizeEdgeForInspector(e) : null
+  // 直接返回连线自己的 data 对象（不是副本）：EdgeInspector 就地修改它，才能
+  // 真正写回画布并触发保存。旧实现每次拼新对象，改什么都像没反应。
+  if (!e) return null
+  if (!e.data) e.data = { ...createEdge(e.source, e.target), id: e.id }
+  const d = e.data as WorkflowEdge
+  d.id = e.id
+  d.from = e.source
+  d.to = e.target
+  if (!d.condition) d.condition = { type: 'none', prompt: '' }
+  if (d.when === undefined) d.when = 'success'
+  if (d.default === undefined) d.default = false
+  if (d.label === undefined) d.label = ''
+  if (d.maxLoops === undefined) d.maxLoops = 3
+  return d
 })
 
 /** The plain graph the server sees (see flowToGraphFromRefs for the cast). */
-const currentGraph = computed((): WorkflowGraph => flowToGraphFromRefs(nodes, edges))
-
-function normalizeEdgeForInspector(e: Edge): WorkflowEdge {
-  const d = (e.data ?? {}) as WorkflowEdge
-  return {
-    id: e.id,
-    from: e.source,
-    to: e.target,
-    when: d.when ?? 'success',
-    condition: { type: d.condition?.type ?? 'none', values: d.condition?.values ?? [] },
-    default: d.default ?? false,
-    label: d.label ?? '',
-    maxLoops: d.maxLoops ?? 3,
-  }
-}
+const currentGraph = computed((): WorkflowGraph => {
+  void edgeEditTick.value
+  return flowToGraphFromRefs(nodes, edges, autoApprove.value)
+})
 
 
 const upstreamAgents = computed(() => {
@@ -204,6 +220,7 @@ async function load() {
     const detail = await getWorkflow(props.workflowId)
     name.value = detail.name
     description.value = detail.description
+    autoApprove.value = !!detail.graph?.autoApprove
     appOwned.value = !!detail.sourceApp
     const flow = graphToFlow(detail.graph)
     suppressDirty = true
@@ -238,7 +255,7 @@ async function checkActiveRun() {
   try {
     const runs = await listRuns({ workflowId: props.workflowId })
     readonly.value = runs.some((r) =>
-      ['pending', 'running', 'waiting_input', 'waiting_approval', 'interrupted'].includes(r.status),
+      ['pending', 'running', 'waiting_input', 'waiting_approval', 'interrupted', 'paused'].includes(r.status),
     )
   } catch {
     readonly.value = false
@@ -251,6 +268,7 @@ async function checkActiveRun() {
 const wide = getWideScreenState()
 let autoMaximized = false
 let fitTimer = 0
+let runPollTimer = 0
 let ro: ResizeObserver | null = null
 onMounted(() => {
   void load()
@@ -266,6 +284,11 @@ onMounted(() => {
     })
     ro.observe(hostEl.value)
   }
+  // 运行停止/结束后画布要恢复可编辑：没有刷新按钮时用户只能退出重进。
+  // 只读期间每 5 秒悄悄核对一次运行状态。
+  runPollTimer = window.setInterval(() => {
+    if (readonly.value) void checkActiveRun()
+  }, 5000)
 })
 
 // ── Dirty tracking ──
@@ -339,6 +362,11 @@ function onNodeMoved() {
   markDirty()
 }
 
+function onEdgeChanged() {
+  edgeEditTick.value++
+  markDirty()
+}
+
 
 const confirmDeleteOpen = ref(false)
 const confirmDeleteText = computed(() =>
@@ -379,6 +407,7 @@ onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   clearTimeout(fitTimer)
+  clearInterval(runPollTimer)
   ro?.disconnect()
   if (autoMaximized && wide.chatCollapsed.value) toggleChatPane()
 })
@@ -535,6 +564,42 @@ async function startRunFromCanvas() {
   }
 }
 
+async function renameFromCanvas() {
+  if (locked.value) return
+  const opts = buildWorkflowRenamePromptOptions({
+    currentName: name.value,
+    summaryConfigured: isSummaryModelConfigured(serverConfig.value),
+    labels: {
+      title: t('common.rename'),
+      placeholder: t('workflow.list.namePlaceholder'),
+      confirmText: t('common.save'),
+      cancelText: t('common.cancel'),
+      generateText: t('workflow.list.generateName'),
+    },
+    generate: () => generateWorkflowName(props.workflowId),
+    onError: (err) => {
+      if (err) appLog.w(TAG, 'generate workflow name failed', err)
+      toast.show(t('workflow.list.generateFailed'), { type: 'error', icon: 'error', duration: 3000 })
+    },
+  })
+  const next = await dialog.prompt(t('workflow.list.renamePrompt'), opts)
+  if (!next || !next.trim() || next.trim() === name.value) return
+  name.value = next.trim()
+}
+
+async function refreshCanvas() {
+  if (dirty.value && !locked.value) {
+    const ok = await dialog.confirm(t('workflow.canvas.refreshDirtyConfirm'), {
+      title: t('workflow.canvas.refresh'),
+      confirmText: t('workflow.canvas.refresh'),
+      cancelText: t('common.cancel'),
+      dangerous: true,
+    })
+    if (!ok) return
+  }
+  await load()
+}
+
 // ── Leave guard ──
 const leaveDialogOpen = ref(false)
 
@@ -578,17 +643,28 @@ function onDrop(e: DragEvent) {
       <button class="wf-icon-btn" :title="t('common.back')" data-action="workflow-back" @click="requestBack">
         <ArrowLeft :size="16" />
       </button>
-      <input
-        v-model="name"
-        class="wf-name-input"
+      <button
+        class="wf-name-btn"
         :disabled="locked"
-        :placeholder="t('workflow.list.namePlaceholder')"
-      />
+        :title="t('workflow.list.renamePrompt')"
+        @click="renameFromCanvas"
+      >
+        <span class="wf-name-text">{{ name || t('workflow.list.namePlaceholder') }}</span>
+        <Pencil v-if="!locked" :size="12" />
+      </button>
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')"></span>
 
       <div class="wf-header-actions">
         <span v-if="readonly" class="wf-run-banner">{{ t('workflow.canvas.runReadonly') }}</span>
         <span v-else-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+        <button class="wf-btn" data-action="workflow-refresh" :title="t('workflow.canvas.refresh')" @click="refreshCanvas">
+          <RefreshCw :size="13" />
+          <span>{{ t('workflow.canvas.refresh') }}</span>
+        </button>
+        <label v-if="!appOwned" class="wf-auto-approve" :title="t('workflow.canvas.autoApproveHint')">
+          <input v-model="autoApprove" type="checkbox" :disabled="locked" data-role="workflow-auto-approve" />
+          <span>{{ t('workflow.canvas.autoApprove') }}</span>
+        </label>
         <template v-if="!readonly">
           <button ref="checkBtn" class="wf-btn" data-action="workflow-check" :disabled="saving" @click="toggleIssues">
             <ListChecks :size="13" />
@@ -674,6 +750,7 @@ function onDrop(e: DragEvent) {
           :is-back-edge="isBackEdge(selectedEdge)"
           :readonly="locked"
           @delete="deleteSelected"
+          @change="onEdgeChanged"
         />
         <NodeInspector
           v-else-if="selectedNodeData"
@@ -746,9 +823,12 @@ function onDrop(e: DragEvent) {
   padding: 2px;
 }
 
-.wf-name-input {
+.wf-name-btn {
   flex: 0 1 calc(220 * var(--dp));
   min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -756,13 +836,25 @@ function onDrop(e: DragEvent) {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   padding: calc(3 * var(--dp)) var(--space-2);
+  cursor: pointer;
 }
 
-.wf-name-input:hover:not(:disabled),
-.wf-name-input:focus {
+.wf-name-btn:hover:not(:disabled),
+.wf-name-btn:focus-visible {
   border-color: var(--border-color);
-  background: var(--bg-primary);
+  background: var(--bg-hover);
   outline: none;
+}
+
+.wf-name-btn:disabled {
+  cursor: default;
+}
+
+.wf-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wf-dirty-dot {

@@ -23,13 +23,38 @@
       <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.agent') }} <span class="wf-required">*</span></label>
         <MenuSelect
+          ref="agentSelectRef"
           :model-value="node.agentId || ''"
           :options="agentOptions"
           block
           :disabled="readonly"
           :placeholder="t('workflow.node.selectAgent')"
           @update:model-value="onAgentChange"
-        />
+        >
+          <template #trigger="{ label }">
+            <span class="wf-agent-option">
+              <AgentIcon v-if="node.agentId" :backend="getAgentBackend(node.agentId)" :name="label" size="sm" />
+              <span class="menu-select-label">{{ label }}</span>
+            </span>
+          </template>
+          <template #options>
+            <button
+              v-for="a in agentOptions"
+              :key="a.value"
+              type="button"
+              class="menu-select-item"
+              :class="{ active: a.value === (node.agentId || '') }"
+              :title="a.label"
+              @click="onAgentPick(a.value)"
+            >
+              <span class="wf-agent-option">
+                <AgentIcon :backend="getAgentBackend(a.value)" :name="a.label" size="sm" />
+                <span class="menu-select-item-label">{{ a.label }}</span>
+              </span>
+              <Check v-if="a.value === (node.agentId || '')" class="menu-select-item-check" :size="14" />
+            </button>
+          </template>
+        </MenuSelect>
       </div>
       <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.model') }}</label>
@@ -44,20 +69,76 @@
       </div>
 
       <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.thinkingEffort') }}</label>
+        <MenuSelect
+          :model-value="node.thinkingEffort || ''"
+          :options="thinkingOptions"
+          block
+          :disabled="readonly || !node.agentId"
+          :placeholder="t('workflow.node.followAgentDefault')"
+          @update:model-value="(v: unknown) => (node.thinkingEffort = String(v))"
+        />
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.mode') }}</label>
+        <MenuSelect
+          :model-value="node.modeId || ''"
+          :options="modeOptions"
+          block
+          :disabled="readonly || !node.agentId"
+          :placeholder="t('workflow.node.followAgentDefault')"
+          @update:model-value="(v: unknown) => (node.modeId = String(v))"
+        />
+      </div>
+      <div class="wf-field">
+        <label class="wf-label">{{ t('workflow.node.capabilities') }}</label>
+        <div class="wf-cap-row">
+          <span class="wf-cap-text">{{ t('settings.items.mcpAgentSection') }}：{{ mcpSummary || '—' }}</span>
+          <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef" @click="mcpDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+        </div>
+        <div class="wf-cap-row">
+          <span class="wf-cap-text">{{ t('settings.items.skillsAgentSection') }}：{{ skillsSummary || '—' }}</span>
+          <button type="button" class="wf-var-btn" :disabled="readonly || !agentRef" @click="skillsDrawerOpen = true">{{ t('workflow.node.configure') }}</button>
+        </div>
+      </div>
+
+      <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.prompt') }} <span class="wf-required">*</span></label>
         <textarea ref="promptEl" v-model="node.prompt" class="wf-textarea wf-textarea-prompt" :disabled="readonly" rows="8"></textarea>
+        <div v-if="promptVars.length" class="wf-prompt-vars">
+          <span
+            v-for="v in promptVars"
+            :key="v.token"
+            class="wf-var-chip"
+            :title="v.hint"
+          >{{ v.token }}</span>
+        </div>
         <div class="wf-var-bar">
           <span class="wf-var-hint">{{ t('workflow.node.vars') }}</span>
-          <button type="button" class="wf-var-btn" :disabled="readonly" @click="insertVar('{{input}}')">input</button>
-          <button type="button" class="wf-var-btn" :disabled="readonly" @click="insertVar('{{prev}}')">prev</button>
+          <button
+            type="button"
+            class="wf-var-btn"
+            :disabled="readonly"
+            :title="t('workflow.node.varInputHint')"
+            @click="insertVar('{{input}}')"
+          >{{ INPUT_VAR_LABEL }}</button>
+          <button
+            type="button"
+            class="wf-var-btn"
+            :disabled="readonly"
+            :title="t('workflow.node.varPrevHint')"
+            @click="insertVar('{{prev}}')"
+          >{{ PREV_VAR_LABEL }}</button>
           <MenuSelect
             v-if="prevNodeOptions.length"
             :model-value="''"
             :options="prevNodeOptions"
             :disabled="readonly"
             :placeholder="t('workflow.node.insertStepVar')"
+            :trigger-title="t('workflow.node.varStepHint')"
             @update:model-value="(v: unknown) => insertStepVar(String(v))"
           />
+          <span class="wf-var-tip" :title="t('workflow.node.varStepHint')">?</span>
         </div>
       </div>
 
@@ -70,15 +151,6 @@
       </label>
       <p class="wf-hint">{{ t('workflow.node.allowQuestionHint') }}</p>
 
-      <!-- 入口澄清：一般只开在第一步。开了它就不需要运行前填输入，开跑先聊。 -->
-      <label class="wf-switch-row">
-        <span class="wf-switch">
-          <input v-model="node.clarify" type="checkbox" :disabled="readonly" data-role="node-clarify" />
-          <span class="wf-switch-track"></span>
-        </span>
-        <span class="wf-switch-label">{{ t('workflow.node.clarify') }}</span>
-      </label>
-      <p class="wf-hint">{{ t('workflow.node.clarifyHint') }}</p>
     </template>
 
     <template v-else>
@@ -144,6 +216,21 @@
         </div>
       </template>
     </template>
+
+    <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agentRef as any" @close="mcpDrawerOpen = false" />
+    <AgentSkillsDrawer
+      :open="skillsDrawerOpen"
+      :builtin="skillBuiltin"
+      :others="skillRows"
+      :project-path="skillsProjectPath"
+      :loaded="skillsLoaded"
+      :loading="skillsLoading"
+      :saving="skillsSaving"
+      :error="skillsError"
+      :selected-count="skillsSelectedCount"
+      @close="skillsDrawerOpen = false"
+      @toggle="toggleSkill"
+    />
   </aside>
 </template>
 
@@ -157,10 +244,17 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, TerminalSquare, Trash2 } from 'lucide-vue-next'
+import { Bot, Check, TerminalSquare, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
+import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
+import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
+import AgentSkillsDrawer from '@/components/settings/AgentSkillsDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
+import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { modeDisplayName } from '@/utils/modeDisplay'
+import { enabledMcpCount, mcpServerRows, normalizeMcpMode } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
 import type { FlowNodeData } from './graphAdapter'
 
@@ -177,9 +271,74 @@ const props = defineProps<{
 defineEmits<{ delete: [] }>()
 
 const { t } = useI18n()
-const { selectableAgents, getAgentModels } = useAgents()
+const {
+  selectableAgents,
+  getAgentModels,
+  getAgentBackend,
+  getAgent,
+  getAgentThinkingEffortLevelsIncludingACP,
+  getAgentAvailableModes,
+} = useAgents()
+const { getServerValue } = useSettingsConfig()
 
+const agentRef = computed(() => (props.node.agentId ? getAgent(props.node.agentId) ?? null : null))
+const thinkingOptions = computed(() => {
+  const levels = props.node.agentId ? getAgentThinkingEffortLevelsIncludingACP(props.node.agentId) : []
+  return [
+    { value: '', label: t('workflow.node.followAgentDefault') },
+    ...levels.map((l) => ({ value: l, label: l })),
+  ]
+})
+const modeOptions = computed(() => {
+  const modes = props.node.agentId ? getAgentAvailableModes(props.node.agentId) : []
+  return [
+    { value: '', label: t('workflow.node.followAgentDefault') },
+    ...modes.map((m) => ({ value: m.id, label: modeDisplayName(m) })),
+  ]
+})
+
+const mcpDrawerOpen = ref(false)
+const skillsDrawerOpen = ref(false)
+const mcpServers = computed(() => mcpServerRows(getServerValue('mcp.servers')))
+const mcpSummary = computed(() => {
+  const a = agentRef.value
+  if (!a) return ''
+  if (a.mcpUnsupportedBackend === true) return t('settings.items.agentCapabilityMcpUnsupported')
+  if (a.sourceApp) return t('settings.items.agentCapabilityMcpApp')
+  const total = mcpServers.value.length
+  const mode = normalizeMcpMode(a.mcpServers?.mode)
+  if (mode === 'all') return t('settings.items.agentCapabilityMcpAll', { count: total })
+  if (mode === 'none') return t('settings.items.agentCapabilityMcpNone', { count: total })
+  return t('settings.items.agentCapabilityMcpSelected', {
+    count: enabledMcpCount(a, mcpServers.value),
+    total,
+  })
+})
+
+const {
+  builtin: skillBuiltin,
+  rows: skillRows,
+  projectPath: skillsProjectPath,
+  loaded: skillsLoaded,
+  loading: skillsLoading,
+  saving: skillsSaving,
+  error: skillsError,
+  selectedCount: skillsSelectedCount,
+  toggle: toggleSkill,
+} = useAgentSkills(agentRef)
+const skillsSummary = computed(() => {
+  if (skillsLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!skillsLoaded.value) return ''
+  return t('settings.items.agentCapabilitySkills', {
+    selected: skillsSelectedCount.value,
+    total: skillRows.value.length,
+  })
+})
+
+const INPUT_VAR_LABEL = '{{input}}'
+const PREV_VAR_LABEL = '{{prev}}'
 const promptEl = ref<HTMLTextAreaElement | null>(null)
+const agentSelectRef = ref<{ close: () => void } | null>(null)
 
 const agentOptions = computed(() =>
   (selectableAgents.value as Array<{ id: string; name: string }>).map((a) => ({ value: a.id, label: a.name })),
@@ -194,11 +353,38 @@ const modelOptions = computed(() => {
 const rejectTargetOptions = computed(() => props.upstreamAgents.map((n) => ({ value: n.id, label: n.name })))
 const prevNodeOptions = computed(() => props.prevNodes.map((n) => ({ value: n.id, label: n.name })))
 
+const promptVars = computed(() => {
+  const text = props.node.prompt || ''
+  const out: Array<{ token: string; hint: string }> = []
+  const seen = new Set<string>()
+  const push = (token: string, hint: string) => {
+    if (seen.has(token)) return
+    seen.add(token)
+    out.push({ token, hint })
+  }
+  if (text.includes(INPUT_VAR_LABEL)) push(INPUT_VAR_LABEL, t('workflow.node.varInputHint'))
+  if (text.includes(PREV_VAR_LABEL)) push(PREV_VAR_LABEL, t('workflow.node.varPrevHint'))
+  for (const m of text.matchAll(/\{\{step:([^}]+)\}\}/g)) {
+    const id = m[1].trim()
+    const name = props.prevNodes.find((n) => n.id === id)?.name || id
+    push(m[0], `${t('workflow.node.varStepHint')}：${name}`)
+  }
+  return out
+})
+
+function onAgentPick(v: string) {
+  agentSelectRef.value?.close()
+  if (v === (props.node.agentId || '')) return
+  onAgentChange(v)
+}
+
 function onAgentChange(v: unknown) {
   props.node.agentId = String(v)
-  // A model belongs to its agent; keeping the old id would silently pin a model
-  // the new agent does not have.
+  // A model / effort / mode belongs to its agent; keeping the old id would
+  // silently pin values the new agent does not have.
   props.node.model = ''
+  props.node.thinkingEffort = ''
+  props.node.modeId = ''
 }
 
 function insertVar(token: string) {
@@ -251,6 +437,44 @@ function insertText(text: string) {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+}
+
+.wf-cap-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.wf-cap-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-agent-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wf-var-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  font-size: 10px;
+  cursor: help;
+  flex: none;
 }
 
 .wf-inspector-delete {
@@ -323,6 +547,26 @@ function insertText(text: string) {
 
 .wf-textarea-script {
   font-family: var(--font-mono, monospace);
+}
+
+.wf-prompt-vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.wf-var-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  font-size: calc(10 * var(--dp));
+  font-family: var(--font-mono, monospace);
+  padding: 1px 5px;
+  cursor: help;
 }
 
 .wf-var-bar {

@@ -143,8 +143,10 @@ type runSummary struct {
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
 type runDetail struct {
 	runSummary
-	Input string     `json:"input"`
-	Nodes []*RunNode `json:"nodes"`
+	Input        string                `json:"input"`
+	Nodes        []*RunNode            `json:"nodes"`
+	Graph        Graph                 `json:"graph"`
+	NodeStatuses map[string]NodeStatus `json:"nodeStatuses"`
 }
 
 // MountWorkflowRoutes 把工作流接口挂到插件路由表。
@@ -286,6 +288,9 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 		if rejectAppOwnedWorkflow(w, r, wf) {
 			return
 		}
+		// 先停掉该流程所有未结束的运行，再删流程：否则阻塞中的运行会话会
+		// 一直占着，画布永远只读。
+		cancelRunsForWorkflow(wf.ID)
 		if err := deleteWorkflow(wf.ID); err != nil {
 			writeWorkflowError(w, r, err)
 			return
@@ -311,6 +316,12 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 			return
 		}
 		startWorkflowRun(w, r, project, wf)
+	case "generate-name":
+		if r.Method != http.MethodPost {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		generateWorkflowNameRoute(w, r, wf)
 	default:
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
 	}
@@ -485,7 +496,17 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 			writeWorkflowError(w, r, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, runDetail{runSummary: toRunSummary(run), Input: run.Input, Nodes: nodes})
+		statuses := run.State.NodeStatuses
+		if statuses == nil {
+			statuses = map[string]NodeStatus{}
+		}
+		httpx.WriteJSON(w, http.StatusOK, runDetail{
+			runSummary:   toRunSummary(run),
+			Input:        run.Input,
+			Nodes:        nodes,
+			Graph:        run.Snapshot,
+			NodeStatuses: statuses,
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -499,6 +520,11 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 	switch sub {
 	case "cancel":
 		if err := CancelRun(run.ID); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "pause":
+		if err := PauseRun(run.ID); err != nil {
 			writeWorkflowError(w, r, err)
 			return
 		}
@@ -542,10 +568,38 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 			}
 			break
 		}
+		// nodes/{nodeId}/chat
+		if nodeID, ok := nodeChatID(sub); ok {
+			var in struct {
+				Message   string `json:"message"`
+				Iteration *int   `json:"iteration"`
+			}
+			if !httpx.DecodeJSON(w, r, &in) {
+				return
+			}
+			if err := ChatWithNode(run.ID, nodeID, in.Message, in.Iteration); err != nil {
+				writeWorkflowError(w, r, err)
+				return
+			}
+			break
+		}
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// nodeChatID 从 "nodes/{nodeId}/chat" 里取节点 id。
+func nodeChatID(sub string) (string, bool) {
+	rest, ok := strings.CutPrefix(sub, "nodes/")
+	if !ok {
+		return "", false
+	}
+	nodeID, tail, _ := strings.Cut(rest, "/")
+	if nodeID == "" || tail != "chat" {
+		return "", false
+	}
+	return nodeID, true
 }
 
 // retryNodeID 从 "nodes/{nodeId}/retry" 里取节点 id。

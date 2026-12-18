@@ -46,8 +46,9 @@ const (
 type ConditionType string
 
 const (
-	ConditionNone  ConditionType = "none"
-	ConditionRoute ConditionType = "route"
+	ConditionNone   ConditionType = "none"
+	ConditionRoute  ConditionType = "route"
+	ConditionPrompt ConditionType = "prompt"
 )
 
 // Graph 是 graph_json 的顶层结构。
@@ -55,6 +56,9 @@ type Graph struct {
 	Version int    `json:"version"`
 	Nodes   []Node `json:"nodes"`
 	Edges   []Edge `json:"edges"`
+	// AutoApprove 是工作流级「自动同意审批」开关：开着的流程里，所有节点
+	// 智能体的权限申请都自动通过，避免无人值守时卡在审批上。
+	AutoApprove bool `json:"autoApprove,omitempty"`
 }
 
 // Node 是一个步骤。
@@ -66,10 +70,12 @@ type Node struct {
 	Y    float64  `json:"y"`
 
 	// agent 节点。
-	AgentID       string `json:"agentId,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Prompt        string `json:"prompt,omitempty"`
-	AllowQuestion bool   `json:"allowQuestion,omitempty"`
+	AgentID        string `json:"agentId,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ThinkingEffort string `json:"thinkingEffort,omitempty"`
+	ModeID         string `json:"modeId,omitempty"`
+	Prompt         string `json:"prompt,omitempty"`
+	AllowQuestion  bool   `json:"allowQuestion,omitempty"`
 	// Clarify 让入口节点在运行开始时先跟用户聊清楚（规格 9.5.1）：
 	// 可以连续追问，聊够了输出结束标记才往下走；定时触发时自动失效。
 	Clarify bool `json:"clarify,omitempty"`
@@ -106,9 +112,14 @@ type Edge struct {
 }
 
 // Condition 是边的附加条件。
+//
+//	none   — 无附加条件
+//	route  — 旧版「标签匹配」，保留兼容；新配置不再产生
+//	prompt — 条件提示词：用户写一句白话条件，引擎仍用隐藏标签让模型选择走向
 type Condition struct {
 	Type   ConditionType `json:"type"`
 	Values []string      `json:"values,omitempty"`
+	Prompt string        `json:"prompt,omitempty"`
 }
 
 // 默认值与上限（规格 7.3 / 9.7）。
@@ -133,6 +144,11 @@ const (
 
 // normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
 func (n Node) normalize() Node {
+	// 旧的「先聊清楚再开工」开关已并入「允许提问」：兼容老图，统一按允许提问
+	// 处理；保留 Clarify 标记只为让定时触发仍按旧行为跳过等待（见 engine.launch）。
+	if n.Clarify {
+		n.AllowQuestion = true
+	}
 	if n.MaxRetries < 0 {
 		n.MaxRetries = DefaultMaxRetries
 	}
@@ -176,13 +192,18 @@ func parseGraph(raw []byte) (Graph, error) {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return Graph{}, fmt.Errorf("invalid graph json: %w", err)
 	}
-	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges"); err != nil {
+	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges", "autoApprove"); err != nil {
 		return Graph{}, err
 	}
 	var g Graph
 	if v, ok := top["version"]; ok {
 		if err := json.Unmarshal(v, &g.Version); err != nil {
 			return Graph{}, fmt.Errorf("invalid graph json: version: %w", err)
+		}
+	}
+	if v, ok := top["autoApprove"]; ok {
+		if err := json.Unmarshal(v, &g.AutoApprove); err != nil {
+			return Graph{}, fmt.Errorf("invalid graph json: autoApprove: %w", err)
 		}
 	}
 	if err := decodeStrictList(top["nodes"], "node", nodeKeys, func(raw json.RawMessage) (Node, error) {
@@ -203,7 +224,7 @@ func parseGraph(raw []byte) (Graph, error) {
 }
 
 var nodeKeys = []string{
-	"id", "type", "name", "x", "y", "agentId", "model", "prompt",
+	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
 	"allowQuestion", "clarify", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
 	"timeoutSec", "confirm",
 }
@@ -212,7 +233,7 @@ var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "lab
 
 var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
 
-var conditionKeys = []string{"type", "values"}
+var conditionKeys = []string{"type", "values", "prompt"}
 
 // decodeStrictList 逐项核对未知键后解码一个数组。
 func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, decode func(json.RawMessage) (T, error), add func(T)) error {
@@ -278,7 +299,7 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 
 // normalized 返回补齐缺省值后的图副本。
 func (g Graph) normalized() Graph {
-	out := Graph{Version: g.Version, Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges))}
+	out := Graph{Version: g.Version, AutoApprove: g.AutoApprove, Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges))}
 	for i, n := range g.Nodes {
 		out.Nodes[i] = n.normalize()
 	}
@@ -304,6 +325,7 @@ const (
 	RunFailed          RunStatus = "failed"
 	RunCancelled       RunStatus = "cancelled"
 	RunInterrupted     RunStatus = "interrupted"
+	RunPaused          RunStatus = "paused"
 )
 
 // IsTerminal 报告运行是否已结束。
@@ -319,6 +341,9 @@ func (s RunStatus) IsTerminal() bool {
 func (s RunStatus) IsWaiting() bool {
 	return s == RunWaitingInput || s == RunWaitingApproval
 }
+
+// IsPaused 报告运行是否被用户暂停（可继续）。
+func (s RunStatus) IsPaused() bool { return s == RunPaused }
 
 // NodeStatus 是 workflow_run_nodes.status 的取值。
 type NodeStatus string

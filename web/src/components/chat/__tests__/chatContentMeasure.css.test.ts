@@ -52,6 +52,7 @@ const PLAN = readWebFile('src/components/chat/PlanPanel.vue')
 const TEAM = readWebFile('src/components/chat/TeamPanel.vue')
 const QUEUED = readWebFile('src/components/chat/QueuedMessageBar.vue')
 const PANEL = readWebFile('src/components/chat/ChatPanelContent.vue')
+const WORKFLOW_FOOTER = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
 const APP = readWebFile('src/App.vue')
 const SHARE = readWebFile('src/share/SessionShareView.vue')
 
@@ -283,6 +284,20 @@ describe('every content box spends the shared gutter', () => {
     )
     expect(rule, 'a literal side inset cannot follow the measure').not.toMatch(
       /margin:[^;]*calc\(\d+\s*\*\s*var\(--dp\)\)\s+calc\(\d+\s*\*\s*var\(--dp\)\)\s+0/,
+    )
+  })
+
+  it('the workflow run footer is inset by it', () => {
+    // Reported as a wide-screen bug: the run footer takes the composer's slot in
+    // a workflow session, so its hint text sat at the pane's left edge and the
+    // stop button at the right edge while the message column and composer were
+    // centred on the measure. Same slot, same gutter.
+    const rule = decls(WORKFLOW_FOOTER, '.wf-run-footer')
+    expect(rule, 'the footer must use the shared composer gutter').toMatch(
+      /padding:[^;]*var\(--chat-content-gutter\)/,
+    )
+    expect(rule, 'a literal side inset cannot follow the measure').not.toMatch(
+      /padding:\s*var\(--space-3\)\s+var\(--space-4\)\s*;/,
     )
   })
 

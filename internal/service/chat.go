@@ -3481,7 +3481,7 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	// A group turn registers its runner under the GROUP id (RunGroupTurnDrain
 	// registers there, not per member row), so one check on the session id
 	// covers every concurrent member stream on that timeline.
-	if len(states) > 0 && !IsSessionRunning(sessionID) {
+	if len(states) > 0 && !IsSessionRunning(sessionID) && !IsWorkflowRunSessionRunning(sessionID) {
 		return nil
 	}
 
@@ -3543,6 +3543,41 @@ func queryLiveStreamRows(sessionID string) []ws.LiveStreamState {
 		return nil
 	}
 	return states
+}
+
+// isWorkflowRunSessionRunning reports whether a workflow RUN session still has
+// an active node turn. A workflow turn registers its runner under the hidden
+// NODE session id, not the run timeline id — without this check
+// GetLiveRunStates treated every workflow run as dead and dropped the
+// subscribe-time stream_start recovery (the permission card only appeared
+// after switching away and back).
+func IsWorkflowRunSessionRunning(runSessionID string) bool {
+	if runSessionID == "" || !store.ReadDBReady() {
+		return false
+	}
+	if GetSessionType(runSessionID) != "workflow" {
+		return false
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT n.session_id FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE r.session_id = ? AND n.status = 'running' AND n.session_id != ''`,
+		runSessionID,
+	)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			continue
+		}
+		if IsSessionRunning(sid) {
+			return true
+		}
+	}
+	return false
 }
 
 // UpdateMessageContent updates the content of a specific message by its ID.

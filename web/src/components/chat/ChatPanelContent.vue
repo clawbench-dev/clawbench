@@ -16,12 +16,17 @@
       :session-id="identity.currentSessionId.value"
       :active="props.active"
       :enabled="isWorkflowSession"
+      :node-chat="workflowNode"
       @refresh-history="onWorkflowRunStatusChanged"
       @waiting-change="workflowWaiting = $event"
+      @open-node="openWorkflowNode"
+      @close-node="closeWorkflowNode"
+      @select-round="selectWorkflowNodeRound"
+      @run-change="workflowRun = $event"
     >
     <ChatMessageList
       ref="messageListRef"
-      :messages="renderedMessages"
+      :messages="visibleMessages"
       :expandedTools="render.expandedTools.value"
       :blockTasks="render.blockTasks"
       :staticBlockCache="render.staticBlockCache"
@@ -246,7 +251,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowWaiting)"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -255,7 +260,7 @@
       :attachedFiles="attachedFiles"
       :quotes="stagedQuotes"
       :mentions="stagedMentions"
-      :messages="renderedMessages"
+      :messages="visibleMessages"
       :autoSpeechEnabled="autoSpeech.enabled.value"
       :freeDialogPhase="freeDialog.phase.value"
       :freeDialogTranscript="freeDialog.liveTranscript.value"
@@ -280,7 +285,7 @@
       :groupCruise="props.groupCruise"
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
-      :placeholderOverride="isWorkflowSession ? t('workflow.run.clarifyPlaceholder') : ''"
+      :placeholderOverride="isWorkflowSession ? workflowInputPlaceholder : ''"
       @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
@@ -505,7 +510,8 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  * the run poller in the first-screen graph for everyone.
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
-import { answerQuestion } from '@/components/workflow/api'
+import { filterMessagesForNode, nodeRounds } from '@/components/workflow/nodeChat'
+import { answerQuestion, chatWithNode } from '@/components/workflow/api'
 
 const WorkflowRunPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
@@ -831,8 +837,64 @@ const isGroupSession = computed(() => identity.currentSessionType.value === 'gro
  *  instead of the composer: the only way to interact is the cards in the stream,
  *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
 const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
-// 工作流运行是否停在「等你回答」（入口澄清 / 提问）。只有这时才放出输入框。
+// 工作流运行是否停在「等你回答」（提问卡片）。
 const workflowWaiting = ref(false)
+// 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
+const workflowRun = ref(null)
+const workflowNode = ref(null)
+
+/** 某节点历次执行的轮次列表（每轮一个节点会话）。 */
+function workflowNodeRounds(nodeId) {
+  return nodeRounds(workflowRun.value, nodeId)
+}
+
+/** 节点会话视图只显示这个节点的对话；整条运行视图显示全部消息。 */
+const visibleMessages = computed(() => {
+  if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
+  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionId)
+})
+
+const workflowInputPlaceholder = computed(() => {
+  if (workflowRun.value?.status === 'waiting_input') return t('workflow.run.clarifyPlaceholder')
+  return t('workflow.run.chatPlaceholder')
+})
+
+function openWorkflowNode(payload) {
+  const rounds = workflowNodeRounds(payload.nodeId)
+  if (!rounds.length) return
+  const latest = rounds[rounds.length - 1]
+  workflowNode.value = {
+    nodeId: payload.nodeId,
+    name: payload.name,
+    sessionId: latest.sessionId,
+    iteration: latest.iteration,
+    rounds,
+  }
+  void nextTick(() => scrollBottom(true))
+}
+
+/** 在节点视图顶部切换循环轮次（历史轮次也能看、能追问）。 */
+function selectWorkflowNodeRound(sessionId) {
+  if (!workflowNode.value) return
+  const round = (workflowNode.value.rounds || []).find((r) => r.sessionId === sessionId)
+  if (!round) return
+  workflowNode.value = { ...workflowNode.value, sessionId: round.sessionId, iteration: round.iteration }
+  void nextTick(() => scrollBottom(true))
+}
+
+function closeWorkflowNode() {
+  workflowNode.value = null
+  void nextTick(() => scrollBottom(true))
+}
+
+// 切换会话时清掉节点视图与运行缓存。
+watch(
+  () => identity.currentSessionId.value,
+  () => {
+    workflowNode.value = null
+    workflowRun.value = null
+  },
+)
 
 /**
  * 按会话类型选解析器，不能 `||` 串联：App 对群聊也总是传 resolveGroupSpeaker，
@@ -3031,14 +3093,53 @@ function onComposerSend(text) {
 async function sendWorkflowAnswer(text) {
   const raw = String(text ?? '').trim()
   if (!raw) return
-  const target = currentWorkflowAnswerTarget()
-  if (!target) return
+  const run = workflowRun.value
+  // 运行停在提问上：仍走 answer 接口续跑那一轮（节点会话视图/整条运行视图都一样）。
+  const waiting = currentWorkflowAnswerTarget()
+  const waitingRow = waiting
+    ? (run?.nodes ?? [])
+        .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
+        .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
+    : null
+  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.sessionId === waitingRow.sessionId)
+  if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
+    try {
+      await answerQuestion(waiting.runId, waiting.nodeId, raw)
+      inputBarRef.value?.clearAll?.()
+      scrollBottom(true)
+    } catch (err) {
+      appLog.w('ChatPanel', 'workflow answer failed', err)
+      toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+    }
+    return
+  }
+  if (!run) return
+  // 节点会话视图：像单聊一样追问该步骤的智能体；未选节点时默认找当前在跑/最近有会话的节点。
+  let targetNode = workflowNode.value
+  if (!targetNode) {
+    const latest = new Map()
+    for (const n of run.nodes ?? []) {
+      if (!n.sessionId) continue
+      const prev = latest.get(n.nodeId)
+      if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+        latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration })
+      }
+    }
+    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input', 'waiting_approval'].includes(n.status))
+      ?? [...latest.values()][0]
+      ?? null
+  }
+  if (!targetNode) {
+    toast.show(t('workflow.run.noNodeToChat'), { type: 'error', icon: 'error' })
+    return
+  }
   try {
-    await answerQuestion(target.runId, target.nodeId, raw)
+    await chatWithNode(run.id, targetNode.nodeId, raw, targetNode.iteration)
     inputBarRef.value?.clearAll?.()
+    await session.loadHistory(false, false, true)
     scrollBottom(true)
   } catch (err) {
-    appLog.w('ChatPanel', 'workflow clarify answer failed', err)
+    appLog.w('ChatPanel', 'workflow node chat failed', err)
     toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
   }
 }

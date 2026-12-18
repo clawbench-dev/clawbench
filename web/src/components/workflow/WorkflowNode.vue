@@ -1,10 +1,10 @@
 <template>
   <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
-  <div class="wf-node" :class="[`wf-node--${type}`, `is-${runStatus || 'idle'}`, { 'is-selected': selected, 'has-error': hasError }]">
+  <div class="wf-node" :class="[`wf-node--${type}`, `is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError }]">
     <div class="wf-node-head">
       <component :is="type === 'script' ? TerminalSquare : Bot" class="wf-node-icon" :size="13" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
-      <span v-if="hasError" class="wf-node-error" :title="errorText">!</span>
+      <span v-if="hasError" class="wf-node-error" :title="errorMessage">!</span>
     </div>
     <div class="wf-node-meta">
       <span v-if="type === 'agent'" class="wf-node-agent">
@@ -14,8 +14,8 @@
       <span v-else class="wf-node-agent">
         <span class="wf-node-agent-name">{{ data.scriptLanguage === 'python' ? 'Python' : 'Shell' }}</span>
       </span>
-      <span v-if="runStatus && runStatus !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(runStatus)">
-        {{ t(`workflow.status.${runStatusKey(runStatus)}`) }}
+      <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
+        {{ t(`workflow.status.${runStatusKey(status)}`) }}
       </span>
       <Lock v-if="data.confirm?.enabled" class="wf-node-badge" :size="11" :title="t('workflow.node.confirmEnabled')" />
       <MessageCircleQuestion v-if="data.allowQuestion" class="wf-node-badge" :size="11" :title="t('workflow.node.allowQuestion')" />
@@ -54,7 +54,10 @@ const { t } = useI18n()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
 const type = computed(() => (props.type === 'workflowNode' ? props.data.type : props.type ?? props.data.type))
-const hasError = computed(() => !!props.errorText)
+// 运行全景图把状态/错误挂在 data 上（Vue Flow 只透传 data/type/selected）。
+const status = computed(() => props.runStatus || ((props.data as FlowNodeData & { runStatus?: string })?.runStatus ?? ''))
+const errorMessage = computed(() => props.errorText || ((props.data as FlowNodeData & { errorText?: string })?.errorText ?? ''))
+const hasError = computed(() => !!errorMessage.value)
 
 function backendOf(id: string) {
   return getAgent(id) ? getAgentBackend(id) : ''

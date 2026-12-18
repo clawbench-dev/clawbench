@@ -43,26 +43,10 @@ func (e *engine) enterConfirm(run *Run, state *runState, n Node, row *RunNode, o
 
 // enterAskCard 把节点停进「等回答」（规格 9.5）。
 //
-// 普通节点最多问一次：回答后必须完成。第二次提问按失败处理，而不是再停一次
-// ——内置智能体没有外部会话，连续追问要在提示词里不断累加，而且定时运行会
-// 一直卡到等待超时。入口澄清节点例外（9.5.1）：它最多问 5 轮。
+// 允许提问的节点可以连续多轮问答：每回答一次就续跑，直到模型不再提问。
+// 不再限制最多一次或固定轮数——聊多久由用户和智能体自己决定。
 func (e *engine) enterAskCard(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome) runResult {
 	state.AskCounts[n.ID]++
-	// 入口澄清就是靠多轮对话干活的，轮次上限由 finishNode 判定；普通节点仍
-	// 然只允许问一次。
-	if state.AskCounts[n.ID] > 1 && !n.Clarify {
-		msg := fmt.Sprintf("「%s」回答后仍继续提问，已失败", n.Name)
-		state.NodeStatuses[n.ID] = NodeFailed
-		e.countNode(state, n.ID)
-		e.persistProgress(run, state)
-		if err := writeExec1(
-			`UPDATE workflow_run_nodes SET status = 'failed', error = ? WHERE id = ? AND exec_seq = ?`,
-			msg, row.ID, row.ExecSeq,
-		); err != nil {
-			slog.Warn("workflow: mark repeated-ask node failed", "node_row", row.ID, "err", err)
-		}
-		return runResult{status: RunFailed, errMsg: msg}
-	}
 	state.NodeStatuses[n.ID] = NodeWaitingInput
 	enterWait(state, clockNow())
 	run.Status = RunWaitingInput

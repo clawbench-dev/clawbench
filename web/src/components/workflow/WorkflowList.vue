@@ -132,23 +132,6 @@
     </ModalDialog>
 
     <ModalDialog
-      :open="renameOpen"
-      :title="t('common.rename')"
-      @close="renameOpen = false"
-    >
-      <input
-        v-model="renameValue"
-        class="workflow-rename-input"
-        :placeholder="t('workflow.list.namePlaceholder')"
-        @keydown.enter="submitRename"
-      />
-      <template #footer>
-        <button class="fbtn" @click="renameOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" :disabled="!renameValue.trim()" @click="submitRename">{{ t('common.save') }}</button>
-      </template>
-    </ModalDialog>
-
-    <ModalDialog
       :open="deleteOpen"
       :title="t('workflow.list.deleteTitle')"
       @close="deleteOpen = false"
@@ -202,13 +185,19 @@ import {
   createWorkflow,
   deleteWorkflow,
   duplicateWorkflow,
+  generateWorkflowName,
   listWorkflows,
   renameWorkflow,
   type WorkflowSummary,
 } from './api'
 import { buildTemplateGraph, TEMPLATE_OPTIONS, type TemplateId } from './templates'
 import { newWorkflowRequest } from './newRequest'
+import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import { useAgents } from '@/composables/useAgents'
+import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 
 const { t } = useI18n()
 const TAG = 'WorkflowList'
@@ -224,15 +213,15 @@ const creating = ref(false)
 const busy = ref(false)
 
 const pickerOpen = ref(false)
-const renameOpen = ref(false)
-const renameValue = ref('')
-const renameTarget = ref<WorkflowSummary | null>(null)
 const deleteOpen = ref(false)
 const deleteTarget = ref<WorkflowSummary | null>(null)
 
 const menu = ref({ visible: false, x: 0, y: 0, target: null as WorkflowSummary | null })
 
 const { getAgent, getAgentName } = useAgents()
+const dialog = useDialog()
+const toast = useToast()
+const { serverConfig } = useSettingsConfig()
 
 /** Agent ids → display names. Unknown ids (deleted agent) show the raw id. */
 const agentNames = (wf: WorkflowSummary): string[] => wf.agents.slice(0, 3).map((id) => (getAgent(id) ? getAgentName(id) : id))
@@ -252,7 +241,7 @@ function runTone(wf: WorkflowSummary): 'ok' | 'bad' | 'running' | 'waiting' | 'm
   if (status === 'succeeded') return 'ok'
   if (status === 'failed') return 'bad'
   if (status === 'running') return 'running'
-  if (status.startsWith('waiting')) return 'waiting'
+  if (status.startsWith('waiting') || status === 'paused') return 'waiting'
   return 'muted'
 }
 
@@ -341,21 +330,32 @@ function closeMenu() {
 
 const menuTarget = computed(() => menu.value.target)
 
-function startRename() {
-  renameTarget.value = menuTarget.value
-  renameValue.value = menuTarget.value?.name || ''
+async function startRename() {
+  const target = menuTarget.value
   closeMenu()
-  renameOpen.value = true
-}
-
-async function submitRename() {
-  const target = renameTarget.value
-  if (!target || !renameValue.value.trim()) return
+  if (!target) return
+  const opts = buildWorkflowRenamePromptOptions({
+    currentName: target.name,
+    summaryConfigured: isSummaryModelConfigured(serverConfig.value),
+    labels: {
+      title: t('common.rename'),
+      placeholder: t('workflow.list.namePlaceholder'),
+      confirmText: t('common.save'),
+      cancelText: t('common.cancel'),
+      generateText: t('workflow.list.generateName'),
+    },
+    generate: () => generateWorkflowName(target.id),
+    onError: (err) => {
+      if (err) appLog.w(TAG, 'generate workflow name failed', err)
+      toast.show(t('workflow.list.generateFailed'), { type: 'error', icon: 'error', duration: 3000 })
+    },
+  })
+  const newName = await dialog.prompt(t('workflow.list.renamePrompt'), opts)
+  if (!newName || !newName.trim() || newName.trim() === target.name) return
   busy.value = true
   try {
-    await renameWorkflow(target.id, renameValue.value.trim())
-    target.name = renameValue.value.trim()
-    renameOpen.value = false
+    await renameWorkflow(target.id, newName.trim())
+    target.name = newName.trim()
   } catch (err) {
     appLog.w(TAG, 'rename failed', err)
   } finally {

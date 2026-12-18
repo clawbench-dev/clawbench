@@ -1054,6 +1054,9 @@ type UserMessageData struct {
 	// this conversation ("in-chat" mode). Empty when the user typed it here.
 	// Mirrors chat_history.source so the bubble can say where it came from.
 	Source string `json:"source,omitempty"`
+	// SpeakerID attributes a user message to a workflow node session (node chat
+	// / answer cards), so live node views can filter it without a reload.
+	SpeakerID string `json:"speakerId,omitempty"`
 }
 
 // QueueReorderedData announces the new manual order of a session's queue.

@@ -447,9 +447,8 @@ func TestWaitTimeout_ReplacedOnReEnterAndStopped(t *testing.T) {
 	require.False(t, still)
 }
 
-// 规格 9.5：一个节点最多问一次。回答后再次提问必须失败，而不是再停一次
-// （内置智能体没有外部会话，连续追问会无限累加；定时运行会卡到超时）。
-func TestEnterAskCard_SecondAskFailsRun(t *testing.T) {
+// 允许提问的节点可以连续多轮问答：再次提问仍停在 waiting_input，不再判失败。
+func TestEnterAskCard_SecondAskStaysWaiting(t *testing.T) {
 	useFixtureDB(t)
 	quietStreams(t)
 	g := lineGraph("a").normalized()
@@ -464,9 +463,9 @@ func TestEnterAskCard_SecondAskFailsRun(t *testing.T) {
 	require.Equal(t, 1, run.State.AskCounts["a"])
 
 	second := e.enterAskCard(run, &run.State, n, row, nodeOutcome{Status: NodeWaitingInput, MsgID: 2})
-	require.Equal(t, RunFailed, second.status)
-	require.Contains(t, second.errMsg, "仍继续提问")
-	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"])
+	require.Equal(t, RunWaitingInput, second.status)
+	require.Equal(t, 2, run.State.AskCounts["a"])
+	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
 }
 
 // 返工预算用完后，确认点必须出「放行还是中止」那张卡（规格 8.5.5）。

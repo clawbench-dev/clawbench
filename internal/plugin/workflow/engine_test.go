@@ -191,13 +191,15 @@ type fakeExec struct {
 	mu      sync.Mutex
 	results map[string]nodeOutcome
 	// seq 按调用顺序返回同一节点的不同结局（入口澄清的多轮）。
-	seq   map[string][]nodeOutcome
-	calls []string
+	seq    map[string][]nodeOutcome
+	calls  []string
+	starts []nodeStart
 }
 
 func (f *fakeExec) run(_ context.Context, st nodeStart) nodeOutcome {
 	f.mu.Lock()
 	f.calls = append(f.calls, st.Node.ID)
+	f.starts = append(f.starts, st)
 	var res nodeOutcome
 	var ok bool
 	if q := f.seq[st.Node.ID]; len(q) > 0 {
@@ -222,6 +224,13 @@ func (f *fakeExec) called() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// started 返回每次执行的 nodeStart（副本；并发用例在 drive 返回后读）。
+func (f *fakeExec) started() []nodeStart {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]nodeStart(nil), f.starts...)
 }
 
 // quietStreams 把运行会话的写入换成空实现（进度断言只看账本，不看广播）。

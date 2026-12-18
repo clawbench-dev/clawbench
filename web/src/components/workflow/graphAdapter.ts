@@ -8,7 +8,6 @@
 import type { Edge, Node } from '@vue-flow/core'
 import type { Ref } from 'vue'
 import type {
-  ConditionType,
   EdgeWhen,
   NodeType,
   WorkflowEdge,
@@ -78,7 +77,7 @@ export function createEdge(from: string, to: string): Omit<WorkflowEdge, 'id'> {
     from,
     to,
     when: 'success',
-    condition: { type: 'none' },
+    condition: { type: 'none', prompt: '' },
     default: false,
     label: '',
     maxLoops: 3,
@@ -117,16 +116,18 @@ export function graphToFlow(graph: WorkflowGraph): { nodes: Node<FlowNodeData>[]
 export function flowToGraphFromRefs(
   nodesRef: unknown,
   edgesRef: unknown,
+  autoApprove = false,
 ): WorkflowGraph {
   const ns = (nodesRef as Ref<Node<FlowNodeData>[]>).value
   const es = (edgesRef as Ref<Edge[]>).value
-  return flowToGraph(ns, es)
+  return flowToGraph(ns, es, autoApprove)
 }
 
 /** Vue Flow 节点/边 → 服务端图（坐标写进 x/y，其余从 data 搬回）。 */
-export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[]): WorkflowGraph {
+export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoApprove = false): WorkflowGraph {
   return {
     version: CURRENT_GRAPH_VERSION,
+    autoApprove: autoApprove || undefined,
     nodes: nodes.map((n) => ({
       ...(n.data as FlowNodeData),
       id: n.id,
@@ -153,6 +154,8 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     name: data.name || data.id,
     agentId: data.agentId ?? '',
     model: data.model ?? '',
+    thinkingEffort: data.thinkingEffort ?? '',
+    modeId: data.modeId ?? '',
     prompt: data.prompt ?? '',
     allowQuestion: data.allowQuestion ?? false,
     scriptLanguage: data.scriptLanguage ?? 'shell',
@@ -169,12 +172,22 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
 }
 
 export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
+  // 旧版「标签匹配」在界面里统一呈现为「条件提示词」：把原来的标签拼成一句
+  // 可编辑的条件，保存后就是新的 prompt 条件。
+  let condition: WorkflowEdge['condition']
+  if (e.condition?.type === 'route') {
+    condition = { type: 'prompt', prompt: (e.condition.values ?? []).join(' 或 ') }
+  } else if (e.condition?.type === 'prompt') {
+    condition = { type: 'prompt', prompt: e.condition.prompt ?? '' }
+  } else {
+    condition = { type: 'none', prompt: '' }
+  }
   return {
     id: e.id,
     from: e.from,
     to: e.to,
     when: (e.when ?? 'success') as EdgeWhen,
-    condition: { type: (e.condition?.type ?? 'none') as ConditionType, values: e.condition?.values ?? [] },
+    condition,
     default: e.default ?? false,
     label: e.label ?? '',
     maxLoops: e.maxLoops ?? 3,
@@ -185,6 +198,10 @@ export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
 export function edgeDisplayLabel(e: WorkflowEdge, t: (key: string) => string): string {
   if (e.label) return e.label
   if (e.default) return t('workflow.edge.whenAlways') + ' · ' + t('workflow.edge.isDefault')
+  if (e.condition?.type === 'prompt' && e.condition.prompt?.trim()) {
+    const cond = e.condition.prompt.trim()
+    return cond.length > 16 ? cond.slice(0, 16) + '…' : cond
+  }
   if (e.condition?.type === 'route' && e.condition.values?.length) {
     return t('workflow.edge.condRoute') + ' ' + e.condition.values.join('/')
   }

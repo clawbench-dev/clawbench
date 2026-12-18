@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
@@ -156,7 +157,7 @@ func StartRun(run *Run) {
 	stopWaitTimeout(run.ID)
 	resumeClock(run)
 	running := RunRunning
-	if _, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunWaitingApproval}, running, runUpdate{}); err != nil {
+	if _, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunWaitingApproval, RunPaused}, running, runUpdate{}); err != nil {
 		slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
 	}
 	run.Status = running
@@ -202,9 +203,38 @@ func executeRun(ctx context.Context, run *Run) {
 
 	res := e.drive(ctx, run)
 
-	// 取消：不管是协程发现 ctx 被取消，还是外部置 cancelled，都落 cancelled。
-	if ctx.Err() != nil && !res.status.IsTerminal() {
-		res = runResult{status: RunCancelled}
+	// 暂停：取消前先把运行状态置成 paused；取消则落 cancelled。
+	paused := false
+	if ctx.Err() != nil {
+		if latest, _ := getRun(run.ID); latest != nil && latest.Status == RunPaused {
+			paused = true
+			res = runResult{status: RunPaused}
+		} else if !res.status.IsTerminal() {
+			res = runResult{status: RunCancelled}
+		}
+	}
+	if paused {
+		// 在跑节点回到 pending，等「继续」时重新执行；被取消的旧结果不写失败。
+		for _, id := range e.abortedNodes {
+			run.State.NodeStatuses[id] = NodePending
+		}
+		for id, st := range run.State.NodeStatuses {
+			if st == NodeRunning || st == NodeWaitingInput || st == NodeWaitingApproval {
+				run.State.NodeStatuses[id] = NodePending
+			}
+		}
+		resetRunningNodesPending(run.ID)
+		run.Status = RunPaused
+		e.persistProgress(run, &run.State)
+		e.streamRunEnd(run, "运行已暂停")
+		return
+	}
+	if ctx.Err() != nil {
+		// 取消：被中止的在跑节点按失败落账（与原先逐节点写回的结果一致）。
+		for _, id := range e.abortedNodes {
+			run.State.NodeStatuses[id] = NodeFailed
+		}
+		markRunningNodesFailed(run.ID)
 	}
 
 	e.persistProgress(run, &run.State)
@@ -283,9 +313,13 @@ func CancelRun(runID string) error {
 	if run.Status.IsTerminal() {
 		return &GraphError{Status: 409, Msg: "run already finished"}
 	}
-	if run.Status == RunWaitingInput || run.Status == RunWaitingApproval {
-		// 等待态没有调度协程：直接落 cancelled 并发一次 done。
-		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunWaitingApproval, RunInterrupted, RunPending}, RunCancelled, runUpdate{})
+	if run.Status == RunWaitingInput || run.Status == RunWaitingApproval || run.Status == RunPaused {
+		// 等待/暂停态没有调度协程：直接落 cancelled 并发一次 done；同时取消可能
+		// 正在进行的节点追问。
+		for _, sid := range mustAllNodeSessions(run.ID) {
+			service.CancelSession(sid)
+		}
+		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunWaitingApproval, RunInterrupted, RunPending, RunPaused}, RunCancelled, runUpdate{})
 		if setErr != nil {
 			return setErr
 		}
@@ -303,8 +337,8 @@ func CancelRun(runID string) error {
 	if h != nil {
 		// 先停调度，再取消节点会话（会话的 ctx 是调度 ctx 的子）。
 		h.cancel()
-		for _, n := range mustNodesWithSession(run.ID) {
-			service.CancelSession(n.SessionID)
+		for _, sid := range mustAllNodeSessions(run.ID) {
+			service.CancelSession(sid)
 		}
 		<-h.done
 		return nil
@@ -313,7 +347,7 @@ func CancelRun(runID string) error {
 	for _, n := range mustNodesWithSession(run.ID) {
 		service.CancelSession(n.SessionID)
 	}
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted}, RunCancelled, runUpdate{})
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted, RunPaused}, RunCancelled, runUpdate{})
 	if err != nil {
 		return err
 	}
@@ -334,6 +368,164 @@ func mustNodesWithSession(runID string) []*RunNode {
 	return nodes
 }
 
+func mustAllNodeSessions(runID string) []string {
+	sids, err := allNodeSessions(runID)
+	if err != nil {
+		slog.Warn("workflow: list all node sessions failed", "run", runID, "err", err)
+		return nil
+	}
+	return sids
+}
+
+// PauseRun 暂停一次运行：停调度、取消在跑节点会话，节点回 pending，可再继续。
+func PauseRun(runID string) error {
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return &GraphError{Status: 409, Msg: "run already finished"}
+	}
+	if run.Status == RunPaused {
+		// 暂停态下可能正在节点会话里追问：停止按钮要能打断这次追问。
+		for _, sid := range mustAllNodeSessions(run.ID) {
+			service.CancelSession(sid)
+		}
+		return nil
+	}
+	// 等待态 / 还没起调度：直接改状态即可（等待态保留等待节点，继续时回到等待）。
+	if run.Status != RunRunning {
+		if run.Status == RunWaitingInput || run.Status == RunWaitingApproval {
+			stopWaitTimeout(run.ID)
+		}
+		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunWaitingInput, RunWaitingApproval, RunInterrupted}, RunPaused, runUpdate{})
+		if err != nil {
+			return err
+		}
+		if ok {
+			emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
+		}
+		return nil
+	}
+	// 先落 paused，再取消调度：executeRun 据此把结局判成暂停而不是取消。
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, RunPaused, runUpdate{})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &GraphError{Status: 409, Msg: "run status changed"}
+	}
+	engineRegistry.Lock()
+	h := engineRegistry.runs[run.ID]
+	engineRegistry.Unlock()
+	if h != nil {
+		h.cancel()
+		for _, sid := range mustAllNodeSessions(run.ID) {
+			service.CancelSession(sid)
+		}
+		<-h.done
+		return nil
+	}
+	// 没有调度协程（例如刚重启）：直接复位在跑节点。
+	resetRunningNodesPending(run.ID)
+	emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
+	return nil
+}
+
+// cancelRunsForWorkflow 取消某流程所有未结束的运行（删除流程前调用）。
+func cancelRunsForWorkflow(workflowID string) {
+	ids, err := activeRunIDsForWorkflow(workflowID)
+	if err != nil {
+		slog.Warn("workflow: list active runs failed", "workflow", workflowID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		if err := CancelRun(id); err != nil {
+			slog.Warn("workflow: cancel run before delete failed", "run", id, "err", err)
+		}
+	}
+}
+
+// ChatWithNode 在节点自己的会话里发一条消息（像单聊一样追问该步骤的智能体）。
+//
+// 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
+// 都落在运行会话里，并带该节点的 speaker 归属，节点视图据此过滤。
+func ChatWithNode(runID, nodeID, message string, iteration *int) error {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return &GraphError{Status: 400, Msg: "message is empty"}
+	}
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status == RunRunning {
+		if err := PauseRun(run.ID); err != nil {
+			return err
+		}
+		if run, err = getRun(runID); err != nil {
+			return err
+		}
+		if run == nil {
+			return errNotFound
+		}
+	}
+	row, err := nodeRowWithSession(runID, nodeID, iteration)
+	if err != nil {
+		return err
+	}
+	if row == nil || row.SessionID == "" {
+		return errRunError(409, "该节点还没有可对话的会话", nodeID)
+	}
+	backend := backendForAgent(row.AgentID)
+	if backend == "" {
+		return errRunError(409, "智能体不存在："+row.AgentID, nodeID)
+	}
+	nodeSess := row.SessionID
+	timeoutSec := DefaultTimeoutSec
+	if n := nodeByID(run.Snapshot, nodeID); n != nil && n.TimeoutSec > 0 {
+		timeoutSec = n.TimeoutSec
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+	claimed, created := service.TryClaimSessionRun(nodeSess)
+	if !created {
+		return errRunError(409, "节点会话正忙，请稍后再试", nodeID)
+	}
+	defer service.FinishClaimedSessionRun(claimed, nodeSess)
+
+	emitNodeUser(runProjectPath(run), run.SessionID, nodeSess, message)
+	fileDir := service.ResolveFileDir(runProjectPath(run))
+	effort, modeID := "", ""
+	if n := nodeByID(run.Snapshot, nodeID); n != nil {
+		effort, modeID = n.ThinkingEffort, n.ModeID
+	}
+	req := service.BuildChatRequest(message, nodeSess, runProjectPath(run), backend, row.AgentID, row.Model, effort, modeID, fileDir, false)
+	service.ApplyNodeResumeOverrides(&req, nodeSess, row.AgentID)
+	res := service.RunTurn(service.TurnSpec{
+		Ctx:                    ctx,
+		Mode:                   service.ModeInteractive,
+		ProjectPath:            runProjectPath(run),
+		BackendName:            backend,
+		SessionID:              nodeSess,
+		AgentID:                row.AgentID,
+		TimelineSessionID:      run.SessionID,
+		SpeakerID:              nodeSess,
+		SuppressRecommendation: true,
+		DrainOnFinalize:        true,
+		ChatReq:                req,
+		FileDir:                fileDir,
+	})
+	emitNodeFinalize(run.SessionID, res.MsgID)
+	return nil
+}
+
 // ResumeRun 继续一次中断/等待中的运行（规格 9.6）。
 //
 // 只重跑 pending / interrupted / stale 的节点；已成功的复用产出；边计数与
@@ -348,6 +540,34 @@ func ResumeRun(runID string) (*Run, error) {
 	}
 	if run.Status.IsTerminal() {
 		return nil, &GraphError{Status: 409, Msg: "run already finished"}
+	}
+	// 从等待态暂停的运行：继续时回到原来的等待态，而不是把等待节点当跳过。
+	if run.Status == RunPaused {
+		var waitingInput, waitingApproval bool
+		for _, id := range newNodeIndex(run.Snapshot).nodeID {
+			switch run.State.NodeStatuses[id] {
+			case NodeWaitingInput:
+				waitingInput = true
+			case NodeWaitingApproval:
+				waitingApproval = true
+			}
+		}
+		if waitingInput || waitingApproval {
+			target := RunWaitingInput
+			reason := "等你回答"
+			if waitingApproval {
+				target = RunWaitingApproval
+				reason = "待你确认"
+			}
+			if _, err := setRunStatusIf(run.ID, []RunStatus{RunPaused}, target, runUpdate{WaitReason: &reason, State: &run.State}); err != nil {
+				return nil, err
+			}
+			run.Status = target
+			run.WaitReason = reason
+			emitSystem(runProjectPath(run), run.SessionID, "运行已继续")
+			scheduleWaitTimeout(run)
+			return run, nil
+		}
 	}
 	// 把没跑完的节点回 pending（成功/跳过的保留）。
 	var reset []string
@@ -471,7 +691,11 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	if strings.TrimSpace(answer) == "" {
 		return nil, &GraphError{Status: 400, Msg: "answer is empty"}
 	}
-	emitUser(runProjectPath(run), run.SessionID, answer)
+	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.SessionID != "" {
+		emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, answer)
+	} else {
+		emitUser(runProjectPath(run), run.SessionID, answer)
+	}
 	// 把节点当前轮标记回 pending，人工补充进下一轮提示词。
 	appendManual(run, nodeID, answer)
 	run.State.NodeStatuses[nodeID] = NodePending

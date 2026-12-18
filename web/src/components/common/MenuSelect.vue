@@ -253,6 +253,9 @@ function choose(value: string | number) {
   emit('update:modelValue', value)
   emit('change', value)
 }
+
+// 自定义 #options 插槽的调用方需要自己收菜单（内置列表项由 choose 收）。
+defineExpose({ close })
 </script>
 
 <style scoped>

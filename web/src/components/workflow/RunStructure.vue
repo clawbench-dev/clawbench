@@ -13,7 +13,6 @@
         <button v-if="showResume" class="wf-structure-btn wf-structure-btn-primary" data-action="workflow-run-resume" @click="resume">
           {{ t('workflow.run.resume') }}
         </button>
-        <button class="wf-structure-btn" @click="$emit('close')">{{ t('common.back') }}</button>
       </div>
     </div>
 
@@ -34,13 +33,23 @@
 
     <div v-if="run.error" class="wf-structure-error">{{ run.error }}</div>
 
+    <!-- 运行全景图：节点图关系 + 当前状态，点节点进入对应会话。 -->
+    <RunGraph v-if="hasGraph" :run="run" :rows="rows" @open-node="openNode" />
+
     <div class="wf-structure-list">
-      <div v-for="row in rows" :key="row.nodeId" class="wf-structure-row" :data-status="row.status">
+      <div
+        v-for="row in rows"
+        :key="row.nodeId"
+        class="wf-structure-row"
+        :class="{ 'is-clickable': !!row.sessionId }"
+        :data-status="row.status"
+        @click="openNode(row)"
+      >
         <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
         <div class="wf-structure-row-main">
           <div class="wf-structure-row-title">
             <span class="wf-structure-row-name">{{ row.name }}</span>
-            <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration }) }}</span>
+            <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
             <span class="wf-structure-row-status">{{ t(`workflow.status.${runStatusKey(row.status)}`) }}</span>
           </div>
           <div class="wf-structure-row-meta">
@@ -53,10 +62,18 @@
         </div>
         <div class="wf-structure-row-actions">
           <button
+            v-if="row.sessionId"
+            class="wf-structure-btn wf-structure-btn-small"
+            data-action="workflow-open-node"
+            @click.stop="openNode(row)"
+          >
+            {{ t('workflow.run.openNode') }}
+          </button>
+          <button
             v-if="canRetry(row.status)"
             class="wf-structure-btn wf-structure-btn-small"
             :title="t('workflow.run.retryHint')"
-            @click="retry(row.nodeId)"
+            @click.stop="retry(row.nodeId)"
           >
             {{ t('workflow.run.retry') }}
           </button>
@@ -80,6 +97,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
+import RunGraph from './RunGraph.vue'
 import {
   cancelRun,
   computeProgress,
@@ -99,8 +117,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  close: []
   refresh: []
+  'open-node': [payload: { nodeId: string; name: string }]
 }>()
 
 const { t } = useI18n()
@@ -116,24 +134,49 @@ interface Row {
   durationMs: number
   output: string
   error: string
+  sessionId: string
 }
 
 const progress = computed(() => computeProgress(props.run))
 const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
 const percent = computed(() => (progress.value.total ? Math.round((progress.value.done / progress.value.total) * 100) : 0))
 
-const showCancel = computed(() => props.active)
-const showResume = computed(() => props.run.status === 'interrupted')
+const showCancel = computed(() => props.active || props.run.status === 'paused')
+const showResume = computed(() => props.run.status === 'interrupted' || props.run.status === 'paused')
 const showRetryHint = computed(() => rows.value.some((r) => canRetry(r.status)))
 
-/** 每个节点取最新一次执行（iteration 大者优先，其次 execSeq）。 */
-const rows = computed<Row[]>(() => {
+const latestByNode = computed(() => {
   const latest = new Map<string, RunNode>()
   for (const n of props.run.nodes ?? []) {
     const prev = latest.get(n.nodeId)
     if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
       latest.set(n.nodeId, n)
     }
+  }
+  return latest
+})
+
+/** 每个节点取最新一次执行；有快照图时按图里全部节点列（含未开始/跳过）。 */
+const rows = computed<Row[]>(() => {
+  const latest = latestByNode.value
+  const graphNodes = props.run.graph?.nodes ?? []
+  if (graphNodes.length) {
+    return graphNodes.map((gn) => {
+      const n = latest.get(gn.id)
+      const status = (n?.status ?? props.run.nodeStatuses?.[gn.id] ?? 'pending') as NodeStatus
+      return {
+        nodeId: gn.id,
+        name: n?.nodeName || gn.name || gn.id,
+        agentId: n?.agentId || gn.agentId || '',
+        status,
+        iteration: n?.iteration ?? 0,
+        attempt: n?.attempt ?? 0,
+        durationMs: n?.startedAt && n?.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
+        output: n?.output || '',
+        error: n?.error || '',
+        sessionId: n?.sessionId || '',
+      }
+    })
   }
   return [...latest.values()].map((n) => ({
     nodeId: n.nodeId,
@@ -145,8 +188,16 @@ const rows = computed<Row[]>(() => {
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
     error: n.error || '',
+    sessionId: n.sessionId || '',
   }))
 })
+
+const hasGraph = computed(() => !!props.run.graph?.nodes?.length)
+
+function openNode(n: { nodeId: string; name: string; sessionId?: string }) {
+  if (n.sessionId === '') return
+  emit('open-node', { nodeId: n.nodeId, name: n.name })
+}
 
 function canRetry(status: NodeStatus): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'stale'
@@ -332,6 +383,49 @@ async function retry(nodeId: string) {
   border: 1px solid var(--color-danger, #d33);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
+}
+
+.wf-overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.wf-overview-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  padding: 2px 6px;
+  cursor: default;
+}
+
+.wf-overview-node.is-clickable {
+  cursor: pointer;
+}
+
+.wf-overview-node.is-clickable:hover {
+  border-color: var(--accent-color);
+}
+
+.wf-overview-node.is-current {
+  border-color: var(--color-warning, #e08a00);
+  background: var(--bg-hover);
+}
+
+.wf-overview-name {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-structure-row.is-clickable {
+  cursor: pointer;
 }
 
 .wf-structure-list {

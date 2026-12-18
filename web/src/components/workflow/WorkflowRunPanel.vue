@@ -2,40 +2,60 @@
   <div class="wf-run-panel">
     <!-- 吸顶状态条（非运行会话不显示，见 enabled） -->
     <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
-      <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
-      <span class="wf-run-status-text">{{ statusLabel }}</span>
-      <template v-if="run">
-        <span class="wf-run-meta">· {{ t('workflow.run.steps', { done: progress.done, total: progress.total }) }}</span>
-        <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round }) }}</span>
-        <span v-if="progress.skipped > 0" class="wf-run-meta">· {{ t('workflow.run.skippedCount', { n: progress.skipped }) }}</span>
+      <template v-if="nodeChat">
+        <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
+          <ArrowLeft :size="13" />
+          <span>{{ t('workflow.run.backToOverview') }}</span>
+        </button>
+        <span class="wf-run-status-text">{{ t('workflow.run.chattingWith', { name: nodeChat.name }) }}</span>
+        <select
+          v-if="nodeChat.rounds && nodeChat.rounds.length > 1"
+          class="wf-run-round-select"
+          data-role="workflow-node-round"
+          :value="nodeChat.sessionId"
+          @change="onRoundChange"
+        >
+          <option v-for="r in nodeChat.rounds" :key="r.sessionId" :value="r.sessionId">
+            {{ t('workflow.run.round', { n: r.iteration + 1 }) }}
+          </option>
+        </select>
       </template>
-      <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
-      <button class="wf-run-structure-btn" data-action="workflow-structure" @click="structureOpen = !structureOpen">
-        <LayoutList :size="13" />
-        <span>{{ structureOpen ? t('workflow.run.backToChat') : t('workflow.run.structure') }}</span>
-      </button>
+      <template v-else>
+        <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
+        <span class="wf-run-status-text">{{ statusLabel }}</span>
+        <template v-if="run">
+          <span class="wf-run-meta">· {{ t('workflow.run.steps', { done: progress.done, total: progress.total }) }}</span>
+          <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
+          <span v-if="progress.skipped > 0" class="wf-run-meta">· {{ t('workflow.run.skippedCount', { n: progress.skipped }) }}</span>
+        </template>
+        <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
+      </template>
     </div>
 
-    <!-- 结构视图 -->
-    <RunStructure
-      v-if="enabled && structureOpen && run"
-      class="wf-run-structure"
-      :run="run"
-      :active="isActive"
-      @close="structureOpen = false"
-      @refresh="reload"
-    />
-
-    <!-- 主视图：会话消息由 ChatPanelContent 负责渲染，这里只负责底部提示 -->
+    <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
+    <template v-if="enabled && !nodeChat">
+      <RunStructure
+        v-if="run"
+        class="wf-run-structure"
+        :run="run"
+        :active="isActive && run.status !== 'paused'"
+        @refresh="reload"
+        @open-node="onOpenNode"
+      />
+      <div v-else class="wf-run-overview-empty">{{ resolveError ? t('workflow.run.loadFailed') : t('workflow.run.loading') }}</div>
+    </template>
     <div v-else class="wf-run-main">
       <slot />
     </div>
 
-    <!-- 底部：隐藏输入框，换成等待提示 -->
-    <div v-if="enabled && !structureOpen && !waitingInput" class="wf-run-footer" data-role="workflow-run-footer">
+    <!-- 底部：状态提示 + 始终可用的停止 / 继续入口 -->
+    <div v-if="enabled" class="wf-run-footer" data-role="workflow-run-footer">
       <template v-if="waitingHint">
         <MessageCircleQuestion v-if="isWaiting" :size="14" class="wf-run-footer-icon" />
         <span class="wf-run-footer-text">{{ waitingHint }}</span>
+      </template>
+      <template v-else-if="run && run.status === 'paused'">
+        <span class="wf-run-footer-text">{{ t('workflow.run.pausedHint') }}</span>
       </template>
       <template v-else-if="run && isActive">
         <LoadingIndicator size="sm" inline />
@@ -44,7 +64,6 @@
       <template v-else-if="run && run.status === 'interrupted'">
         <AlertTriangle :size="14" class="wf-run-footer-icon" />
         <span class="wf-run-footer-text">{{ t('workflow.run.interruptedHint') }}</span>
-        <button class="wf-run-footer-btn" data-action="workflow-run-resume" @click="resume">{{ t('workflow.run.resume') }}</button>
       </template>
       <template v-else-if="run">
         <span class="wf-run-footer-text">{{ endText }}</span>
@@ -52,6 +71,18 @@
       <template v-else>
         <span class="wf-run-footer-text">{{ t('workflow.run.noRun') }}</span>
       </template>
+      <button
+        v-if="showContinue"
+        class="wf-run-footer-btn wf-run-footer-btn-primary"
+        data-action="workflow-run-resume"
+        @click="resume"
+      >{{ t('workflow.run.resume') }}</button>
+      <button
+        v-if="showStop"
+        class="wf-run-footer-btn wf-run-footer-btn-stop"
+        data-action="workflow-run-pause"
+        @click="pause"
+      >{{ t('workflow.run.pause') }}</button>
     </div>
   </div>
 </template>
@@ -71,7 +102,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, LayoutList, MessageCircleQuestion } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, MessageCircleQuestion } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
@@ -82,9 +113,11 @@ import {
   computeProgress,
   getRunBySession,
   isActiveRun,
+  pauseRun,
   resumeRun,
   runStatusKey,
   runStatusTone,
+  type WorkflowRun,
 } from './api'
 
 const props = defineProps<{
@@ -100,6 +133,14 @@ const props = defineProps<{
    * 底部提示、轮询全部关掉。
    */
   enabled?: boolean
+  /** 当前选中的节点会话（为空表示看整条运行）。 */
+  nodeChat?: {
+    nodeId: string
+    name: string
+    sessionId: string
+    iteration: number
+    rounds: Array<{ iteration: number; sessionId: string; status?: string }>
+  } | null
 }>()
 
 /**
@@ -110,13 +151,19 @@ const props = defineProps<{
  * 丢掉。只靠 WS 的话卡片会「有时出现、有时要切走再切回」；状态变化是一次
  * 可靠的轮询结果，用它兜底重放历史。
  */
-const emit = defineEmits<{ 'refresh-history': []; 'waiting-change': [boolean] }>()
+const emit = defineEmits<{
+  'refresh-history': []
+  'waiting-change': [boolean]
+  'open-node': [payload: { nodeId: string; name: string }]
+  'select-round': [sessionId: string]
+  'close-node': []
+  'run-change': [run: WorkflowRun | null]
+}>()
 
 const { t } = useI18n()
 const TAG = 'WorkflowRunPanel'
 
 const runId = ref<string | null>(null)
-const structureOpen = ref(false)
 const resolveError = ref(false)
 
 /** 先用 sessionId 换 runId；换到后交给轮询按 runId 拉详情。 */
@@ -155,6 +202,7 @@ watch(
   run,
   (r) => {
     if (r && props.sessionId) setWorkflowSpeakerRuns(props.sessionId, r)
+    emit('run-change', r ?? null)
   },
   { immediate: true },
 )
@@ -179,6 +227,8 @@ const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
 const isActive = computed(() => (run.value ? isActiveRun(run.value.status) : false))
 const isWaiting = computed(() => run.value?.status === 'waiting_input' || run.value?.status === 'waiting_approval')
+const showContinue = computed(() => run.value?.status === 'paused' || run.value?.status === 'interrupted')
+const showStop = computed(() => !!run.value && (['pending', 'running', 'waiting_input', 'waiting_approval'].includes(run.value.status) || (run.value.status === 'paused' && !!props.nodeChat)))
 
 const statusLabel = computed(() => {
   if (!run.value) return resolveError.value ? t('workflow.run.loadFailed') : t('workflow.run.loading')
@@ -193,11 +243,21 @@ const waitingHint = computed(() => {
   const r = run.value
   if (!r) return ''
   if (r.status === 'waiting_input') {
+    if (!props.nodeChat) {
+      return r.currentNode
+        ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
+        : t('workflow.run.waitingInputOverviewNoNode')
+    }
     return r.currentNode
       ? t('workflow.run.waitingInputAt', { node: r.currentNode })
       : t('workflow.run.waitingInput')
   }
   if (r.status === 'waiting_approval') {
+    if (!props.nodeChat) {
+      return r.currentNode
+        ? t('workflow.run.waitingApprovalOverview', { node: r.currentNode })
+        : t('workflow.run.waitingApprovalOverviewNoNode')
+    }
     return r.currentNode
       ? t('workflow.run.waitingApprovalAt', { node: r.currentNode })
       : t('workflow.run.waitingApproval')
@@ -229,6 +289,25 @@ async function resume() {
   } catch (err) {
     appLog.w(TAG, 'resume failed', err)
   }
+}
+
+async function pause() {
+  const r = run.value
+  if (!r) return
+  try {
+    await pauseRun(r.id)
+    await reload(true)
+  } catch (err) {
+    appLog.w(TAG, 'pause failed', err)
+  }
+}
+
+function onOpenNode(payload: { nodeId: string; name: string }) {
+  emit('open-node', payload)
+}
+
+function onRoundChange(e: Event) {
+  emit('select-round', (e.target as HTMLSelectElement).value)
 }
 
 /**
@@ -356,12 +435,29 @@ defineExpose({ run, reload, waitingAnswerTarget })
   min-height: 0;
 }
 
+.wf-run-overview-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .wf-run-footer {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  padding: var(--space-3) var(--space-4);
+  /* The footer occupies the composer's slot in run sessions (the overview has
+     no input box), so its content must share the composer's gutter: on a wide
+     pane the message column and the composer island are centred on the reading
+     measure, and a full-bleed strip put its hint text at the pane's left edge
+     and the stop button at the right edge — both floating outside the content
+     column (reported as a wide-screen mismatch). The token floors at
+     --space-4, the inset this footer always had, so narrow panes are
+     unchanged. Guarded by chatContentMeasure.css.test.ts. */
+  padding: var(--space-3) var(--chat-content-gutter);
   border-top: 1px solid var(--border-color);
   background: var(--bg-secondary);
   color: var(--text-muted);
@@ -376,6 +472,43 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-footer-text {
   color: var(--text-secondary);
+}
+
+.wf-run-round-select {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  padding: 1px 4px;
+}
+
+.wf-run-node-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  padding: 1px var(--space-2);
+  cursor: pointer;
+  flex: none;
+}
+
+.wf-run-footer-btn-stop {
+  margin-left: auto;
+  border-color: var(--color-danger, #d33);
+  background: transparent;
+  color: var(--color-danger, #d33);
+}
+
+.wf-run-footer-btn-primary {
+  margin-left: auto;
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: #fff;
 }
 
 .wf-run-footer-btn {

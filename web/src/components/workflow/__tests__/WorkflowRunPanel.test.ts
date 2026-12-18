@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import WorkflowRunPanel from '@/components/workflow/WorkflowRunPanel.vue'
 
 /**
@@ -13,12 +13,21 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockGetRunBySession } = vi.hoisted(() => ({
+const { mockGetRunBySession, mockGetRun, mockPauseRun, mockResumeRun } = vi.hoisted(() => ({
   mockGetRunBySession: vi.fn(),
+  mockGetRun: vi.fn(),
+  mockPauseRun: vi.fn(),
+  mockResumeRun: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
-  return { ...actual, getRunBySession: mockGetRunBySession }
+  return {
+    ...actual,
+    getRunBySession: mockGetRunBySession,
+    getRun: mockGetRun,
+    pauseRun: mockPauseRun,
+    resumeRun: mockResumeRun,
+  }
 })
 
 function mountPanel(props: Record<string, unknown>) {
@@ -32,6 +41,9 @@ describe('WorkflowRunPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetRunBySession.mockResolvedValue(null)
+    mockGetRun.mockResolvedValue(null)
+    mockPauseRun.mockResolvedValue(undefined)
+    mockResumeRun.mockResolvedValue(undefined)
   })
 
   it('renders the message slot without any run chrome when disabled', () => {
@@ -45,9 +57,51 @@ describe('WorkflowRunPanel', () => {
 
   it('shows the status bar and footer for a run session', () => {
     const wrapper = mountPanel({ enabled: true })
-    expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
+  })
+
+  it('opens on the node-graph overview, not the chat timeline', () => {
+    const wrapper = mountPanel({ enabled: true })
+    // 默认是全景视图：不直接渲染聊天消息插槽，等用户点节点再进入会话。
+    expect(wrapper.find('.messages-stub').exists()).toBe(false)
+  })
+
+  it('renders the chat slot once a node is selected', () => {
+    const wrapper = mountPanel({
+      enabled: true,
+      nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1', iteration: 0, rounds: [{ iteration: 0, sessionId: 'ns1' }] },
+    })
+    expect(wrapper.find('.messages-stub').exists()).toBe(true)
+    expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(true)
+  })
+
+  it('keeps a pause button while running and calls pauseRun', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({ id: 'run-1', sessionId: 's1', status: 'running', totalNodes: 2, doneNodes: 0, skippedNodes: 0, nodes: [] })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const btn = wrapper.find('[data-action="workflow-run-pause"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockPauseRun).toHaveBeenCalledWith('run-1')
+    wrapper.unmount()
+  })
+
+  it('shows a continue button when paused and calls resumeRun', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({ id: 'run-1', sessionId: 's1', status: 'paused', totalNodes: 2, doneNodes: 1, skippedNodes: 0, nodes: [] })
+    const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    const btn = wrapper.find('[data-action="workflow-run-resume"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockResumeRun).toHaveBeenCalledWith('run-1')
+    wrapper.unmount()
   })
 })

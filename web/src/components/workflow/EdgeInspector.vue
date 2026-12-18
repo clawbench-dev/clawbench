@@ -24,36 +24,37 @@
           { value: 'failure', label: t('workflow.edge.whenFailure') },
           { value: 'always', label: t('workflow.edge.whenAlways') },
         ]"
-        @update:model-value="(v: string) => (edge.when = v as EdgeWhen)"
+        @update:model-value="(v: string) => { edge.when = v as EdgeWhen; emit('change') }"
       />
     </div>
 
     <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }}</label>
       <MenuSelect
-        :model-value="edge.condition.type"
+        :model-value="edge.condition.type === 'prompt' ? 'prompt' : 'none'"
         :options="[
           { value: 'none', label: t('workflow.edge.condNone') },
-          { value: 'route', label: t('workflow.edge.condRoute') },
+          { value: 'prompt', label: t('workflow.edge.condPrompt') },
         ]"
         block
         :disabled="readonly"
         @update:model-value="onConditionChange"
       />
-      <input
-        v-if="edge.condition.type === 'route'"
-        :value="(edge.condition.values || []).join(',')"
-        class="wf-input"
+      <textarea
+        v-if="edge.condition.type === 'prompt'"
+        v-model="edge.condition.prompt"
+        class="wf-input wf-condition-prompt"
+        rows="3"
         :disabled="readonly"
-        :placeholder="t('workflow.edge.condRoutePlaceholder')"
-        @input="onRouteInput"
-      />
-      <p v-if="edge.condition.type === 'route'" class="wf-hint">{{ t('workflow.edge.condRouteHint') }}</p>
+        :placeholder="t('workflow.edge.condPromptPlaceholder')"
+        @input="emit('change')"
+      ></textarea>
+      <p v-if="edge.condition.type === 'prompt'" class="wf-hint">{{ t('workflow.edge.condPromptHint') }}</p>
     </div>
 
     <label class="wf-switch-row">
       <span class="wf-switch">
-        <input v-model="edge.default" type="checkbox" :disabled="readonly" />
+        <input v-model="edge.default" type="checkbox" :disabled="readonly" @change="emit('change')" />
         <span class="wf-switch-track"></span>
       </span>
       <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
@@ -62,12 +63,12 @@
 
     <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.label') }}</label>
-      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" />
+      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" @input="emit('change')" />
     </div>
 
     <div v-if="isBackEdge" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.maxLoops') }}</label>
-      <input v-model.number="edge.maxLoops" type="number" class="wf-input" min="1" max="20" :disabled="readonly" />
+      <input v-model.number="edge.maxLoops" type="number" class="wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
       <p class="wf-hint">{{ t('workflow.edge.maxLoopsHint') }}</p>
     </div>
     <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
@@ -95,23 +96,21 @@ const props = defineProps<{
   readonly: boolean
 }>()
 
-defineEmits<{ delete: [] }>()
+const emit = defineEmits<{ delete: []; change: [] }>()
 
 const { t } = useI18n()
 
 const edge = computed(() => props.edge)
 
 function onConditionChange(v: unknown) {
-  props.edge.condition.type = String(v) === 'route' ? 'route' : 'none'
-  if (props.edge.condition.type === 'none') props.edge.condition.values = []
-}
-
-function onRouteInput(e: Event) {
-  const raw = (e.target as HTMLInputElement).value
-  props.edge.condition.values = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  props.edge.condition.type = String(v) === 'prompt' ? 'prompt' : 'none'
+  if (props.edge.condition.type === 'none') {
+    props.edge.condition.prompt = ''
+    props.edge.condition.values = []
+  } else if (props.edge.condition.prompt === undefined) {
+    props.edge.condition.prompt = ''
+  }
+  emit('change')
 }
 </script>
 
@@ -169,6 +168,12 @@ function onRouteInput(e: Event) {
   padding: calc(4 * var(--dp)) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--bg-hover);
+}
+
+.wf-condition-prompt {
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
 }
 
 .wf-input {

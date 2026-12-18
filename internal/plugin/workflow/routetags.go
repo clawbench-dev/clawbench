@@ -23,43 +23,82 @@ const routeTagOpen = "<clawbench-route"
 // 模型经常把引号写成单引号，中文输出里还会直接省掉。
 var routeTagRe = regexp.MustCompile(`(?s)<clawbench-route\s+value\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"/>]+))\s*/>`)
 
-// routeLabels 收集节点出边上的全部 route 标签（去重，按出边与 values 的顺序）。
-func (e *engine) routeLabels(nodeID string) []string {
-	var labels []string
-	seen := map[string]bool{}
-	for _, edge := range e.idx.out[nodeID] {
-		if edge.Condition.Type != ConditionRoute {
-			continue
-		}
-		for _, v := range edge.Condition.Values {
-			if v == "" || seen[v] {
-				continue
-			}
-			seen[v] = true
-			labels = append(labels, v)
-		}
-	}
-	return labels
+// routePrompt 是一条「条件提示词」出边的注入信息：用户写的条件 + 隐藏标签值
+// （用边 id，用户看不到）。
+type routePrompt struct {
+	edgeID    string
+	condition string
 }
 
-// injectRouteLabels 在有可选标签时给提示词追加一段说明；已经写过的不重复追加。
-func injectRouteLabels(prompt string, labels []string) string {
-	if len(labels) == 0 || strings.Contains(prompt, routeTagOpen) {
+// routeSpec 是注入给模型的路由说明素材：旧版 route 标签 + 新版条件提示词。
+type routeSpec struct {
+	labels  []string
+	prompts []routePrompt
+}
+
+func (s routeSpec) empty() bool { return len(s.labels) == 0 && len(s.prompts) == 0 }
+
+// routeLabels 收集节点出边上的全部路由条件（按出边顺序）。
+func (e *engine) routeLabels(nodeID string) routeSpec {
+	var spec routeSpec
+	seen := map[string]bool{}
+	for _, edge := range e.idx.out[nodeID] {
+		switch edge.Condition.Type {
+		case ConditionRoute:
+			for _, v := range edge.Condition.Values {
+				if v == "" || seen[v] {
+					continue
+				}
+				seen[v] = true
+				spec.labels = append(spec.labels, v)
+			}
+		case ConditionPrompt:
+			cond := strings.TrimSpace(edge.Condition.Prompt)
+			if cond == "" {
+				continue
+			}
+			spec.prompts = append(spec.prompts, routePrompt{edgeID: edge.ID, condition: cond})
+		}
+	}
+	return spec
+}
+
+// injectRouteLabels 在有路由条件时给提示词追加一段说明；已经写过的不重复追加。
+func injectRouteLabels(prompt string, spec routeSpec) string {
+	if spec.empty() || strings.Contains(prompt, routeTagOpen) {
 		return prompt
 	}
-	return prompt + "\n\n" + routeInstruction(labels)
+	return prompt + "\n\n" + routeInstruction(spec)
 }
 
 // routeInstruction 是追加给模型的说明。
-func routeInstruction(labels []string) string {
+func routeInstruction(spec routeSpec) string {
 	var b strings.Builder
-	b.WriteString("可选标签：")
-	b.WriteString(strings.Join(labels, " / "))
-	b.WriteString("\n完成这一步后，在回复末尾输出一个标签，例如 ")
-	b.WriteString(`<clawbench-route value="`)
-	b.WriteString(labels[0])
-	b.WriteString(`"/>`)
-	return b.String()
+	if len(spec.prompts) > 0 {
+		b.WriteString("完成这一步后，根据结果在回复末尾输出对应的标记（只输出命中的那个；都不满足就不输出）：\n")
+		for _, p := range spec.prompts {
+			b.WriteString("- 如果：")
+			b.WriteString(p.condition)
+			b.WriteString(" → ")
+			b.WriteString(`<clawbench-route value="`)
+			b.WriteString(p.edgeID)
+			b.WriteString(`"/>`)
+			b.WriteString("\n")
+		}
+	}
+	if len(spec.labels) > 0 {
+		if len(spec.prompts) > 0 {
+			b.WriteString("其他可选标签：")
+		} else {
+			b.WriteString("可选标签：")
+		}
+		b.WriteString(strings.Join(spec.labels, " / "))
+		b.WriteString("\n完成这一步后，在回复末尾输出一个标签，例如 ")
+		b.WriteString(`<clawbench-route value="`)
+		b.WriteString(spec.labels[0])
+		b.WriteString(`"/>`)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // parseRoutes 从正文里解析全部标签，去重（保持首次出现顺序）。
