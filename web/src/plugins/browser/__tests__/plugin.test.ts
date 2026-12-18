@@ -91,6 +91,33 @@ describe('browser dock plugin availability', () => {
   })
 })
 
+describe('browser entry on Android points at the native page', () => {
+  afterEach(() => {
+    setNative(undefined)
+    vi.clearAllMocks()
+  })
+
+  it('declares an external surface on Android, so the built-in tab never shows', async () => {
+    // 安卓有独立的原生浏览器页面：主界面里那套内置浏览器不该再出现
+    // （用户的原话：永远不再看到内置的那个浏览器）。
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(true)
+  })
+
+  it('does NOT declare one on the desktop shell (the tab IS the browser there)', async () => {
+    setNative({ isDesktopApp: () => true })
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(false)
+  })
+
+  it('does not declare one in a plain browser', async () => {
+    setNative(undefined)
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(false)
+  })
+})
+
 describe('browser deeplink (port mapping → open in browser tab)', () => {
   const deeplink = async () => {
     const plugin = await browserPlugin()

@@ -34,9 +34,17 @@ export default {
     // 谓词，它们本身是纯函数。
     return isDesktopHost() || isAndroidHost()
   },
+  /**
+   * 安卓上这个入口指向的是**另一页**（原生浏览器页面），主界面里那套内置浏览器
+   * 不该再出现：用户的要求是「永远不再看到内置的那个浏览器」。宿主据此不把它
+   * 当页签（左栏不画页签按钮、也不挂面板），但点入口仍然走 onClick 打开原生页。
+   *
+   * 桌面端没有这回事——那边左栏页签本身就是浏览器。
+   */
+  externalSurface: () => isAndroidHost(),
   unavailableReasonKey: 'settings.dockPlugins.unavailable.browser',
   /**
-   * 安卓上点这个页签 = 打开「浏览器页面」（独立的一页），不是在主界面里盖
+   * 安卓上点这个入口 = 打开「浏览器页面」（独立的一页），不是在主界面里盖
    * 一块网页——网页盖在所有浮层之上时，页面里任何弹层都挡不住它。
    *
    * 桌面端不动：那边是左栏里一个真页签（Electron 的 <webview>）。

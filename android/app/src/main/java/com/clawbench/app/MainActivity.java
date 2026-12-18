@@ -4764,6 +4764,49 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         }
 
         /**
+         * 全部标签的列表（JSON 数组）。
+         *
+         * 安卓上主界面里已经不再有浏览器页签（内置那个永远不出现），所以 AI 的
+         * 标签命令要有一条**不经过前端面板**的路：这一页自己就是标签数据的主人。
+         */
+        @JavascriptInterface
+        public String browserTabs() {
+            BrowserActivity page = currentBrowserPage();
+            return page == null ? "[]" : page.tabsJson();
+        }
+
+        /** 切到某个标签（AI 的 browser_tab）。 */
+        @JavascriptInterface
+        public void browserTabSwitch(String tabId) {
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.switchToTab(tabId);
+            });
+        }
+
+        /** 新开一个标签（AI 的 browser_new_tab）；返回新标签的 id，没开成返回空串。 */
+        @JavascriptInterface
+        public String browserNewTab(String url) {
+            final String[] out = {""};
+            final java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(1);
+            activity.runOnUiThread(() -> {
+                try {
+                    BrowserActivity page = currentBrowserPage();
+                    if (page != null) out[0] = page.newTabFromAi(url);
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(1, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return out[0];
+        }
+
+        /**
          * Connect to a server URL with the given password.
          * Called from the static login page's "连接" button.
          * Hides the WebView during the connection attempt so error pages don't flash.

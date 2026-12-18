@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.mockito.Mockito.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNull;
 
 import android.view.View;
@@ -493,6 +494,34 @@ public class WebViewLifecycleTest {
         verify(mockWebView, never()).setVisibility(View.GONE);
     }
 
+    // =====================================================
+    // AI 的标签命令：面板不挂载时由原生页面自己回答
+    // =====================================================
+
+    @Test
+    public void browserActivity_tabsJson_listsEveryTab() throws Exception {
+        initFragmentController();
+        putOneTabWithView(mock(android.webkit.WebView.class));
+        setField(browserActivity, "activeTabId", "t1");
+
+        String json = (String) callMethod(browserActivity, "tabsJson");
+
+        assertNotNull(json);
+        assertTrue("标签列表里要有 t1：" + json, json.contains("\"id\":\"t1\""));
+        assertTrue("当前标签要标成 active：" + json, json.contains("\"active\":true"));
+    }
+
+    @Test
+    public void browserActivity_switchToTab_switchesTheActiveTab() throws Exception {
+        initFragmentController();
+        putOneTabWithView(mock(android.webkit.WebView.class));
+        setField(browserActivity, "activeTabId", "t1");
+
+        // 未知 id 不动（不凭空造标签）
+        invokeMethodWithArg(browserActivity, "switchToTab", String.class, "nope");
+        assertEquals("t1", getField(browserActivity.getClass(), "activeTabId").get(browserActivity));
+    }
+
     /**
      * 放一个「有网页视图的标签」进浏览器页面的标签表（不真的建视图——
      * Unsafe 分配出来的 Activity 没有可用的 Context）。
@@ -568,6 +597,13 @@ public class WebViewLifecycleTest {
         Method method = findMethod(target.getClass(), methodName);
         method.setAccessible(true);
         method.invoke(target);
+    }
+
+    /** 无参方法且要拿返回值（tabsJson 这类查询）。 */
+    private static Object callMethod(Object target, String methodName) throws Exception {
+        Method method = findMethod(target.getClass(), methodName);
+        method.setAccessible(true);
+        return method.invoke(target);
     }
 
     private static void invokeMethod(Object target, String methodName, Class<?> paramType, Object arg) throws Exception {

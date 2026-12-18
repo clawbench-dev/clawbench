@@ -73,6 +73,100 @@ export interface WebviewElement extends HTMLElement {
   getWebContentsId?(): number
 }
 
+/**
+ * 安卓上「网页活在原生浏览器页面里」时用的替身视图。
+ *
+ * 主界面里已经没有浏览器页签（内置那个在安卓上永远不出现），面板不挂载时
+ * `currentWebview` 是空的，但 AI 的 browser_* 命令仍要能跑：网页在原生那一页
+ * 里，标签由它自己管。这个替身把命令层用到的几个方法转给原生桥（标签 id 传空
+ * 串——原生那边认不得就落到当前标签），于是注入脚本、截图、导航这些逻辑一行
+ * 都不用改。
+ *
+ * 只有浏览器页面真开着、并且桥上有那几个方法时才返回（老壳 / 页面没开时返回
+ * null，命令照旧报「还没准备好」）。
+ */
+function androidNativeWebview(): WebviewElement | null {
+  let native: {
+    browserEval?: (tabId: string, reqId: string, code: string) => void
+    browserCapture?: (tabId: string, reqId: string) => void
+    browserLoad?: (tabId: string, url: string) => void
+    browserGoBack?: (tabId: string) => void
+    browserReload?: (tabId: string) => void
+    browserState?: (tabId: string) => string
+  } | undefined
+  try {
+    native = getNative() as unknown as typeof native
+  } catch {
+    return null
+  }
+  if (!native || typeof native.browserEval !== 'function') return null
+
+  // 原生交回结果走 window.__clawbenchBrowserResult（由 androidBrowserBridge 装）。
+  const pending = new Map<string, (v: unknown) => void>()
+  let seq = 0
+  const ask = (send: (reqId: string) => void): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => {
+      const reqId = `a${++seq}`
+      pending.set(reqId, resolve as (v: unknown) => void)
+      const w = window as unknown as {
+        __clawbenchBrowserResult?: (id: string, payload: unknown) => void
+      }
+      const prev = w.__clawbenchBrowserResult
+      w.__clawbenchBrowserResult = (id, payload) => {
+        const cb = pending.get(id)
+        if (cb) {
+          pending.delete(id)
+          cb(payload)
+          return
+        }
+        prev?.(id, payload)
+      }
+      try {
+        send(reqId)
+      } catch {
+        pending.delete(reqId)
+        resolve({ ok: false, error: '原生桥调用失败' })
+      }
+    })
+
+  const state = () => {
+    try {
+      const raw = native?.browserState?.('') ?? '{}'
+      return JSON.parse(raw) as { url?: string; title?: string }
+    } catch {
+      return {}
+    }
+  }
+
+  const shim = {
+    loadURL: (url: string) => {
+      native?.browserLoad?.('', url)
+      return Promise.resolve()
+    },
+    executeJavaScript: async (code: string) => {
+      const res = await ask((id) => native?.browserEval?.('', id, code))
+      if (res.ok === false) throw new Error(String(res.error ?? 'executeJavaScript failed'))
+      return res.value
+    },
+    goBack: () => native?.browserGoBack?.(''),
+    goForward: () => {},
+    reload: () => native?.browserReload?.(''),
+    canGoBack: () => false,
+    canGoForward: () => false,
+    getURL: () => state().url ?? '',
+    getTitle: () => state().title ?? '',
+    capturePage: async () => {
+      const res = await ask((id) => native?.browserCapture?.('', id))
+      if (res.ok === false || !res.image) throw new Error(String(res.error ?? '截图失败'))
+      const dataUrl = `data:image/jpeg;base64,${String(res.image)}`
+      return { toDataURL: () => dataUrl }
+    },
+    insertCSS: async () => '',
+    addEventListener: () => {},
+  }
+  return shim as unknown as WebviewElement
+}
+
 /** 当前页签是否被这台设备认领着（认领成功后置 true）。 */
 const claimed = ref(false)
 /** 有 AI 命令正在执行（界面上那盏灯亮）。 */
@@ -356,6 +450,91 @@ async function notePendingDialog(webview: WebviewElement): Promise<string> {
 }
 
 /**
+ * 安卓原生的标签接口（面板不挂载时用它）。
+ *
+ * 只有浏览器页面开着、并且桥上有那三个新方法时才返回——老壳没有它们，
+ * 那时仍是「标签管理不可用」。
+ */
+function androidTabBridge(): {
+  browserTabs?: () => string
+  browserTabSwitch?: (tabId: string) => void
+  browserNewTab?: (url: string) => string
+  browserCloseTab?: (tabId: string) => void
+} | undefined {
+  try {
+    const native = getNative() as unknown as
+      | {
+          browserTabs?: () => string
+          browserTabSwitch?: (tabId: string) => void
+          browserNewTab?: (url: string) => string
+          browserCloseTab?: (tabId: string) => void
+        }
+      | undefined
+    if (!native) return undefined
+    if (typeof native.browserTabs !== 'function') return undefined
+    return native
+  } catch {
+    return undefined
+  }
+}
+
+/** 安卓上的标签命令（数据在原生浏览器页面里，不在前端面板里）。 */
+async function runAndroidTabCommand(
+  cmd: BrowserCommand,
+  bridge: {
+    browserTabs?: () => string
+    browserTabSwitch?: (tabId: string) => void
+    browserNewTab?: (url: string) => string
+    browserCloseTab?: (tabId: string) => void
+  },
+): Promise<{ ok: boolean; text: string; error: string }> {
+  const text = (key: string) => String(cmd.args?.[key] ?? '')
+  const listTabs = (): BrowserTabInfo[] => {
+    try {
+      const raw = bridge.browserTabs?.() ?? '[]'
+      const parsed = JSON.parse(raw) as BrowserTabInfo[]
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  switch (cmd.name) {
+    case 'tabs':
+      return { ok: true, text: formatTabList(listTabs()), error: '' }
+    case 'tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!listTabs().some((t) => t.id === tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      bridge.browserTabSwitch?.(tabId)
+      return { ok: true, text: `已切到标签 ${tabId}`, error: '' }
+    }
+    case 'new_tab': {
+      const url = text('url')
+      if (url && !/^https?:\/\//i.test(url)) {
+        return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
+      }
+      if (url) await ensureLocalPortFor(url)
+      const tabId = String(bridge.browserNewTab?.(url) ?? '')
+      if (!tabId) return { ok: false, text: '', error: '新开标签失败（安卓上要先打开浏览器页面）' }
+      return { ok: true, text: `已新开标签 ${tabId}`, error: '' }
+    }
+    case 'close_tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!listTabs().some((t) => t.id === tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      bridge.browserCloseTab?.(tabId)
+      return { ok: true, text: `已关掉标签 ${tabId}\n${formatTabList(listTabs())}`, error: '' }
+    }
+    default:
+      return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
+  }
+}
+
+/**
  * 把标签列表排成模型读的文字。
  *
  * 与快照同一个风格（`url:` / `title:` 那种一行一个字段），但标签列表要短：
@@ -376,6 +555,15 @@ function formatTabList(tabs: BrowserTabInfo[]): string {
 async function runTabCommand(
   cmd: BrowserCommand,
 ): Promise<{ ok: boolean; text: string; error: string }> {
+  // 安卓：面板不挂载时标签命令走原生桥。
+  //
+  // 安卓上主界面里已经没有浏览器页签（内置那个永远不出现），所以 AI 调
+  // browser_tabs / browser_tab / browser_new_tab 时前端那一套 tabBridge 根本
+  // 没登记。标签数据的主人是原生浏览器页面，直接问它就行。
+  const androidBridge = androidTabBridge()
+  if (!tabBridge && androidBridge) {
+    return runAndroidTabCommand(cmd, androidBridge)
+  }
   if (!tabBridge) {
     return { ok: false, text: '', error: '浏览器页签还没准备好（标签管理不可用）' }
   }
@@ -447,7 +635,10 @@ async function runCommand(
   if (cmd.name === 'tabs' || cmd.name === 'tab' || cmd.name === 'new_tab' || cmd.name === 'close_tab') {
     return runTabCommand(cmd)
   }
-  const webview = currentWebview
+  // 安卓：主界面里已经没有浏览器页签，面板不挂载时 currentWebview 是空的。
+  // 网页其实活在原生浏览器页面里，用一块只转发到原生桥的「替身视图」顶上，
+  // 命令执行层（注入脚本 / 截图 / 导航）一行都不用改。
+  const webview = currentWebview ?? androidNativeWebview()
   if (!webview) return { ok: false, text: '', error: '浏览器页签还没准备好' }
   if (driverBridge()?.browserAction) {
     return runCommandDesktop(webview, cmd)
@@ -812,6 +1003,40 @@ export function installBrowserListeners(
     unregisterOwnerChanged?.()
     unregisterCommand = null
     unregisterOwnerChanged = null
+  }
+}
+
+/**
+ * 安卓：面板不挂载时也要能接 AI 的浏览器命令。
+ *
+ * 安卓上主界面里已经没有浏览器页签（内置那个永远不出现），而 AI 的 browser_*
+ * 命令仍然要落到原生浏览器页面上。这条通道由主界面装一次：
+ *  - 认领这台设备（服务端据此把命令推过来）；
+ *  - 监听 browser_command（结果由 `runCommand` 的安卓替身视图执行）；
+ *  - 服务端请开页签（browser_open_tab）时打开原生浏览器页面。
+ *
+ * 只有桥上有 `openBrowserPage`（即真安卓壳）时才会装上——桌面端与纯浏览器
+ * 里由浏览器面板自己那条路负责。
+ */
+export function installAndroidBrowserChannel(
+  onEvent: (handler: (event: string, data: unknown) => void) => () => void,
+  openPage: () => void,
+): () => void {
+  const uninstall = installBrowserListeners(onEvent)
+  const unregisterOpenTab = onEvent((event) => {
+    if (event !== 'browser_open_tab') return
+    try {
+      openPage()
+    } catch (err) {
+      appLog.w(TAG, 'openBrowserPage from browser_open_tab failed', err)
+    }
+  })
+  void refreshState().then(() => {
+    if (!claimed.value) void claimBrowser()
+  })
+  return () => {
+    unregisterOpenTab()
+    uninstall()
   }
 }
 

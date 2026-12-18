@@ -31,6 +31,12 @@ interface AndroidBrowserBridge {
   browserState?(tabId: string): string
   browserEval?(tabId: string, reqId: string, code: string): void
   browserCapture?(tabId: string, reqId: string): void
+  /** 全部标签的列表（JSON 数组）——AI 的 browser_tabs 走它，不经过前端面板。 */
+  browserTabs?(): string
+  /** 切到某个标签（AI 的 browser_tab）。 */
+  browserTabSwitch?(tabId: string): void
+  /** 新开一个标签（AI 的 browser_new_tab）；返回新标签 id，没开成返回空串。 */
+  browserNewTab?(url: string): string
 }
 
 /** 原生推来的状态（`browser_state` 事件）。 */

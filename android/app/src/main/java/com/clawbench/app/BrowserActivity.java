@@ -382,6 +382,44 @@ public class BrowserActivity extends AppCompatActivity {
         return o.toString();
     }
 
+    /**
+     * 全部标签的列表（JSON 数组），给 AI 的 browser_tabs 用。
+     *
+     * 安卓上主界面里已经没有浏览器页签（内置那个不再出现），所以 AI 的标签
+     * 命令得有一条不经过前端面板的路——这一页自己就是那份数据的主人。
+     */
+    String tabsJson() {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (Tab t : tabs.values()) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("id", t.id);
+                o.put("title", t.title == null ? "" : t.title);
+                o.put("url", t.url == null ? "" : t.url);
+                o.put("active", t.id.equals(activeTabId));
+                arr.put(o);
+            } catch (Exception ignored) {
+                // 字段都是基本类型，不该发生。
+            }
+        }
+        return arr.toString();
+    }
+
+    /** 切到某个标签（AI 的 browser_tab 用）。 */
+    void switchToTab(String tabId) {
+        if (tabId != null && tabs.containsKey(tabId)) switchTab(tabId);
+    }
+
+    /** 新开一个标签（AI 的 browser_new_tab 用）；返回新标签的 id。 */
+    String newTabFromAi(String url) {
+        if (url != null && !url.isEmpty() && !EmbeddedBrowser.isAllowedUrl(url)) {
+            AppLog.w(TAG, "newTabFromAi: refused " + url);
+            return "";
+        }
+        Tab tab = openTab(url == null ? "" : url);
+        return tab == null ? "" : tab.id;
+    }
+
     // ── 状态与结果 ──────────────────────────────────────────────────────────
     //
     // 网页视图的管理（建视图、执行脚本、截图、状态 JSON）与主界面那一套
@@ -759,12 +797,21 @@ public class BrowserActivity extends AppCompatActivity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            String host = url.getHost();
-            // 沙箱只放行本机地址；外部的交给系统浏览器。
-            if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
+            if (url == null) return true;
+            // 这一页就是用户的浏览器：http/https 一律在这里打开（以前只放行
+            // 本机地址，别的丢给系统浏览器——用户在地址栏敲个网址回车就被
+            // 甩到手机自带浏览器去了）。只拦非 http/https（tel: / mailto: 之类），
+            // 那些还是交给系统。
+            String scheme = url.getScheme();
+            if (scheme != null
+                    && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
                 return false;
             }
-            startActivity(new Intent(Intent.ACTION_VIEW, url));
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, url));
+            } catch (Exception e) {
+                AppLog.w(TAG, "no activity for " + url, e);
+            }
             return true;
         }
 
@@ -912,7 +959,13 @@ public class BrowserActivity extends AppCompatActivity {
         });
     }
 
-    /** 地址栏回车：只在本机地址上加载，外部的交给系统浏览器。 */
+    /**
+     * 地址栏回车：在当前标签里打开这个网址。
+     *
+     * 这一页就是用户的浏览器，所以**不再按 host 分流**——以前只认 localhost /
+     * 127.0.0.1，别的地址交给系统浏览器，于是「输个网址回车」会跳到手机自带
+     * 浏览器。只有本机地址才需要等隧道（打开端口时隧道可能还没起来）。
+     */
     private void navigateToUrl() {
         String input = urlBar.getText().toString().trim();
         if (input.isEmpty()) return;
@@ -922,15 +975,23 @@ public class BrowserActivity extends AppCompatActivity {
         try {
             Uri uri = Uri.parse(input);
             String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                AppLog.w(TAG, "navigateToUrl: no host in " + input);
+                return;
+            }
+            Tab tab = activeTab();
+            if (tab == null) tab = openTab("");
             if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
                 int uriPort = uri.getPort();
                 if (uriPort > 0) localPort = uriPort;
-                Tab tab = activeTab();
-                if (tab == null) tab = openTab("");
                 tab.url = input;
                 waitForTunnelAndLoad(tab, input);
             } else {
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                // 外部站点：不用等隧道，直接加载。
+                localPort = 0;
+                tab.url = input;
+                tab.error = "";
+                loadNow(tab, input);
             }
         } catch (Exception e) {
             AppLog.w(TAG, "Invalid URL: " + input, e);

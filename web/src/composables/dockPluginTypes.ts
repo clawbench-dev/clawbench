@@ -201,6 +201,19 @@ export interface DockPluginRuntime {
    * visibility and availability.
    */
   startBackground?: () => () => void
+  /**
+   * 这台机器上这个页签有没有「自己的另一套界面」——有的话宿主**不把它当页签**：
+   * 左栏里不出现、也不挂面板，但点击那个入口仍然走 {@link onClick}。
+   *
+   * 安卓端的浏览器就是这种：那边有独立的原生浏览器页面（`BrowserActivity`），
+   * 主界面里那套「网页盖在页签上」的内置浏览器不该再露出来（用户的要求：
+   * 永远不再看到内置的那个浏览器）。桌面端没有这个说法——那边页签本身就是
+   * 浏览器。
+   *
+   * 与 {@link available} 的区别：`available()` 为 false 时页签连同入口一起消失，
+   * 而这里入口还在（点它打开原生页面），只是不切页签、不挂面板。
+   */
+  externalSurface?: () => boolean
   /** Button appearance states. See DockAppearance. */
   appearance?: DockAppearance
   /**

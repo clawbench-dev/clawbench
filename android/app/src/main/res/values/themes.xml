@@ -19,6 +19,41 @@
         <item name="android:navigationBarColor">@color/colorPrimary</item>
         <item name="android:windowBackground">@color/colorPrimary</item>
         <item name="alertDialogTheme">@style/Theme.ClawBench.Dialog</item>
+        <!-- 主界面 ↔ 浏览器页面之间不要过渡动画（见 Animation.ClawBench.NoTransition） -->
+        <item name="android:windowAnimationStyle">@style/Animation.ClawBench.NoTransition</item>
+    </style>
+
+    <!--
+      页面之间直接切过去，没有过渡动画。
+
+      浏览器页面与主界面是两个并列的 Activity，来回切的那一下系统默认会播一套
+      「淡入 + 位移」的过渡动画——用户的原话是「太啰嗦、不跟手」。这里把进入/退出
+      动画全设为 @null，系统就不再播任何过渡：切过去就是立刻看到目标页面。
+
+      两个页面都用这一套（Main 与 Browser 的 theme 都挂它），否则只改一边时系统
+      会拿「一边有动画、一边没有」去拼，反而更别扭。
+    -->
+    <style name="Animation.ClawBench.NoTransition" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
+        <item name="android:taskOpenEnterAnimation">@null</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@null</item>
+        <item name="android:taskToFrontEnterAnimation">@null</item>
+        <item name="android:taskToFrontExitAnimation">@null</item>
+        <item name="android:taskToBackEnterAnimation">@null</item>
+        <item name="android:taskToBackExitAnimation">@null</item>
+        <item name="android:wallpaperOpenEnterAnimation">@null</item>
+        <item name="android:wallpaperOpenExitAnimation">@null</item>
+        <item name="android:wallpaperCloseEnterAnimation">@null</item>
+        <item name="android:wallpaperCloseExitAnimation">@null</item>
+        <item name="android:wallpaperIntraOpenEnterAnimation">@null</item>
+        <item name="android:wallpaperIntraOpenExitAnimation">@null</item>
+        <item name="android:wallpaperIntraCloseEnterAnimation">@null</item>
+        <item name="android:wallpaperIntraCloseExitAnimation">@null</item>
     </style>
 
     <!-- Dark dialog theme -->
@@ -96,5 +131,7 @@
         <item name="android:navigationBarColor">@color/browser_background</item>
         <item name="android:windowBackground">@color/browser_background</item>
         <item name="alertDialogTheme">@style/Theme.ClawBench.Dialog</item>
+        <!-- 与主界面同一套：切页面不播过渡动画 -->
+        <item name="android:windowAnimationStyle">@style/Animation.ClawBench.NoTransition</item>
     </style>
 </resources>

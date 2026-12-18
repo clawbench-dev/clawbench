@@ -967,6 +967,7 @@ import { parseLineRanges, flattenLineNumbers } from './utils/lineRanges.ts'
 import { refreshCurrentFile } from './composables/useFileRefresh.ts'
 import { flashElement } from './utils/domFlash'
 import { useGlobalEvents, plainPreview, type ServerEvent, type ForgeEventIdentity } from './composables/useGlobalEvents'
+import { installAndroidBrowserChannel } from './composables/useBrowserPanel'
 import { eventKindLabel, unreadReasonLabel } from './utils/forgeEventLabels'
 
 /** Payload carried by a server event (see useGlobalEvents). */
@@ -1053,6 +1054,7 @@ import {
   dockTabTitleKey,
   dockTabs,
   isDockPluginAvailable,
+  isExternalDockSurface,
   resolveDockBadge,
   resolveDockTitle,
   runDockOnClick,
@@ -2603,11 +2605,30 @@ const removeSecretRequestHandler = onEvent((event, data) => {
 // AI 要动浏览器而当时没人开着浏览器页签：服务端会请一台在线的客户端把页签
 // 打开（browser_open_tab）。切到浏览器页签，面板挂载后自己会认领——用户不用
 // 先去点那个页签。
+//
+// 安卓上不再有那个页签（内置浏览器在那边永远不出现，见 plugin 的
+// `externalSurface`）：改成打开原生浏览器页面，命令通道由
+// `installAndroidBrowserChannel` 装的那条负责。
 const removeBrowserOpenTabHandler = onEvent((event) => {
     if (event !== 'browser_open_tab') return
     if (tabBlocked('browser')) return
+    if (isExternalDockSurface('browser')) {
+        openAndroidBrowserPage()
+        return
+    }
     switchTab('browser')
 })
+
+/** 安卓：打开原生浏览器页面（拿不到桥时什么也不做）。 */
+function openAndroidBrowserPage(): void {
+    try {
+        const native = getNative() as unknown as { openBrowserPage?: () => Promise<void> } | undefined
+        if (typeof native?.openBrowserPage !== 'function') return
+        void Promise.resolve(native.openBrowserPage()).catch(() => {})
+    } catch {
+        // 老壳没有这个方法：忽略。
+    }
+}
 
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
@@ -3445,6 +3466,23 @@ function registerAppEventListeners() {
     syncToNative().catch(() => {})
   })
 
+  // 安卓：从原生浏览器页面回来，直接落回聊天界面。
+  //
+  // 那边点「回到 ClawBench」/ 系统返回键回来时，用户想看的是对话——不该还停在
+  // 某个左栏页签上。只有「从浏览器页面回来」这一次（light）才这么做，从别的
+  // App 切回来不动（那是用户离开时的位置）。
+  onAppResume(({ light }) => {
+    if (!light) return
+    if (!isExternalDockSurface('browser')) return
+    if (isWideScreen.value) {
+      // 宽屏：聊天本来就一直在右边，收起左栏把整屏还给对话。
+      setLeftCollapsed(true)
+      setActivePane(PANE_RIGHT)
+      return
+    }
+    switchTab('chat')
+  })
+
   // Tell the desktop shell the notification-click listeners above are live.
   // Until this fires, a clicked notification is deferred by the main process
   // rather than sent into a page that has no listener yet — the page's
@@ -3514,6 +3552,11 @@ async function initializeApp() {
 
   // 2. Infrastructure — global events, rendering, config
   initGlobalEvents()
+  // 安卓：内置浏览器页签不再出现（externalSurface），所以 AI 的浏览器命令要由
+  // 主界面这条通道接住——认领这台设备、监听命令、被请开页签时打开原生页面。
+  if (isExternalDockSurface('browser')) {
+    stopAndroidBrowserChannel = installAndroidBrowserChannel(onEvent, openAndroidBrowserPage)
+  }
   loadTasks()
   loadConfig()
   // Preload custom fonts (Settings → Appearance → 自定义字体目录) so terminals,
@@ -4022,6 +4065,13 @@ const {
 /** Uninstaller for the plugin-declared window listeners (see onMounted). */
 let uninstallPluginDeeplinks: (() => void) | null = null
 
+/**
+ * 安卓浏览器命令通道的卸载句柄（见 initializeApp 里的
+ * `installAndroidBrowserChannel`）。主界面卸载时要摘掉，否则命令回调留在
+ * 已经拆掉的那棵树上。
+ */
+let stopAndroidBrowserChannel: (() => void) | null = null
+
 const dockPanelHost: DockPanelHostContext = {
   get projectPath() { return store.state.projectRoot },
   get isWideScreen() { return isWideScreen.value },
@@ -4170,8 +4220,13 @@ const visibleDockTabs = computed(() =>
 // Left-dock tabs rendered through the generic DockPanelHost. Browse and view
 // keep their explicit panels because they are core and need the file manager's
 // large prop surface; every other plugin supplies its panel in dock.ts.
+//
+// A plugin that declares `externalSurface()` (安卓的浏览器：入口指向原生页面)
+// 不在这里挂面板——挂上就把「网页盖在页签上」那套内置浏览器又露出来了。
 const genericDockTabs = computed(() =>
-  DOCK_TABS.map((tab) => tab.id).filter((id) => id !== 'browse' && id !== 'view'),
+  DOCK_TABS.map((tab) => tab.id).filter(
+    (id) => id !== 'browse' && id !== 'view' && !isExternalDockSurface(id),
+  ),
 )
 
 // Responsive dock overflow — ResizeObserver drives inline promotion
@@ -4394,6 +4449,9 @@ function activateDockTab(tab: string) {
   // A plugin may contribute work beyond switching. Runs first: the panel reads
   // that request on activation.
   runDockOnClick(tab, dockPanelHost, dockPanelExtras)
+  // 安卓的浏览器入口指向原生页面（externalSurface）：点它就只是打开那一页，
+  // 不切到内置浏览器页签——那一个在安卓上永远不该再出现。
+  if (isExternalDockSurface(tab)) return
   switchTab(tab)
 }
 
@@ -5660,6 +5718,8 @@ onUnmounted(() => {
     stopWideDockResize()
     removeTaskHandler()
     removeBrowserOpenTabHandler()
+    stopAndroidBrowserChannel?.()
+    stopAndroidBrowserChannel = null
     removeDataChangedHandler()
     removeMcpConfirmHandler()
     removeSecretRequestHandler()
