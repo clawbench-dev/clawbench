@@ -283,6 +283,41 @@ describe('useAppForeground', () => {
     expect(seen).toEqual([true])
   })
 
+  it('passes light=true when the native host says it came back from the browser page', async () => {
+    // 从浏览器页面回来：网页只是被另一页盖住、没被系统冻结，事件一条没丢。
+    // 监听者据此只做轻量同步（刷未读 / 检查连接），不做整套重建。
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: Array<{ afterHide: boolean; light?: boolean }> = []
+    onAppResume((info) => { seen.push(info) })
+
+    const resumeBridge = (window as unknown as {
+      __clawbenchAppResume: (info?: { light?: boolean }) => void
+    }).__clawbenchAppResume
+    resumeBridge({ light: true })
+
+    expect(seen.length).toBe(1)
+    expect(seen[0].light).toBe(true)
+  })
+
+  it('does NOT set light when the native host reports a plain resume', async () => {
+    // 普通恢复（从别的 App / 后台回来）必须保持整套同步，不能误判成轻量。
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: Array<{ afterHide: boolean; light?: boolean }> = []
+    onAppResume((info) => { seen.push(info) })
+
+    const resumeBridge = (window as unknown as {
+      __clawbenchAppResume: (info?: { light?: boolean }) => void
+    }).__clawbenchAppResume
+    resumeBridge()
+
+    expect(seen.length).toBe(1)
+    expect(seen[0].light).toBeUndefined()
+  })
+
   it('unsubscribed resume listeners stop receiving notifications', async () => {
     const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
     useFG()

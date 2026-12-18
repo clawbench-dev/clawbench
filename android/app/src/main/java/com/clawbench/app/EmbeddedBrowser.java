@@ -24,16 +24,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 安卓上的「浏览器」页签用的网页视图（每个标签一个）。
+ * 安卓上「浏览器」的网页视图（每个标签一个），由宿主页面托管。
  *
- * 安卓的 WebView 里放不了另一个 WebView，所以页签的界面（标签条、工具条、
- * 地址栏、空状态）还是前端那一套，网页本身由这里的原生视图盖在页签的网页区
- * 上面——位置由前端量好自己的空白区再报过来（{@link #show}）。
+ * 宿主有两个：独立页面 {@link BrowserActivity}（界面上那一条条 chrome 是原生
+ * 画的），以及主界面 {@link MainActivity}（老路径，网页仍盖在页签的空白区上）。
+ * 两者共用同一套「一个标签一个 WebView」的管理：标签按 id 管，切标签只是换
+ * 显示哪一个（跟桌面端用 `v-show` 保留页面状态是同一个意思）。
  *
  * 动作、快照、注入脚本全部是前端那一套（同一个 {@code browser_*} 工具链）；
- * 这里只负责把前端的请求转成 WebView 调用，再把状态和结果送回去。标签按
- * id 管：一个标签一个 WebView，切标签只是换显示哪一个（跟桌面端用
- * `v-show` 保留页面状态是同一个意思）。
+ * 这里只负责把宿主的请求转成 WebView 调用，再把状态和结果送回去。
  *
  * 存储：安卓的 WebView 没有独立存储分区的 API，所以这些视图和主界面共用
  * 一份 Cookie/存储。这是平台限制，不是选择。
@@ -61,15 +60,15 @@ public class EmbeddedBrowser {
         }
     }
 
-    private final MainActivity activity;
+    private final BrowserHost host;
     private final Map<String, Tab> tabs = new LinkedHashMap<>();
     /** 当前显示哪个标签（空 = 都没显示）。 */
     private String activeId = "";
-    /** 主界面是否还活着（销毁后所有回调都不该再碰视图）。 */
+    /** 宿主是否还活着（销毁后所有回调都不该再碰视图）。 */
     private boolean alive = true;
 
-    public EmbeddedBrowser(MainActivity activity) {
-        this.activity = activity;
+    public EmbeddedBrowser(BrowserHost host) {
+        this.host = host;
     }
 
     /** 有没有任何一个网页视图被建出来过（只有标签登记、还没建视图时为 false）。 */
@@ -99,16 +98,19 @@ public class EmbeddedBrowser {
     }
 
     /**
-     * 把某个标签的网页视图摆到前端报来的那块空白上并显示；其余标签的藏起来。
+     * 把某个标签的网页视图摆到宿主报来的那块空白上并显示；其余标签的藏起来。
      *
-     * rectJson 是 {@code {x,y,w,h,dpr}}：前四个是前端量到的 CSS 像素（相对
+     * rectJson 是 {@code {x,y,w,h,dpr}}：前四个是宿主量到的 CSS 像素（相对
      * 页面左上角），dpr 是设备像素比。原生按 dpr 换算成物理像素。
+     *
+     * 独立页面那边网页区是整块容器，报的 rect 就是容器的实际位置；主界面那边
+     * 报的是页签里量好的空白区——两边走同一条路。
      */
     public void show(String tabId, String rectJson) {
         if (tabId == null || tabId.isEmpty()) return;
         Tab tab = tabs.get(tabId);
         if (tab == null) {
-            // 前端报了一个我们还不认识的标签：先记下来，等它 load 时再建视图。
+            // 宿主报了一个我们还不认识的标签：先记下来，等它 load 时再建视图。
             tab = new Tab(tabId);
             tabs.put(tabId, tab);
         }
@@ -176,7 +178,7 @@ public class EmbeddedBrowser {
         if (!isAllowedUrl(url)) {
             AppLog.w(TAG, "load: refused " + url);
             tab.error = "schemeNotAllowed";
-            activity.dispatchBrowserState(stateJson(tab));
+            host.dispatchBrowserState(stateJson(tab));
             return;
         }
         WebView view = ensureView(tab);
@@ -198,13 +200,13 @@ public class EmbeddedBrowser {
         if (t != null && t.view != null && t.view.canGoForward()) t.view.goForward();
     }
 
-    /** 后退（前端工具条的后退按钮）。 */
+    /** 后退（工具条的后退按钮）。 */
     public void goBack(String tabId) {
         Tab t = tabs.get(tabId);
         if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
     }
 
-    /** 停止加载（前端刷新按钮在加载中变成「停止」）。 */
+    /** 停止加载（刷新按钮在加载中变成「停止」）。 */
     public void stopLoading(String tabId) {
         Tab t = tabs.get(tabId);
         if (t != null && t.view != null) {
@@ -238,21 +240,21 @@ public class EmbeddedBrowser {
     }
 
     /**
-     * 在网页里跑一段脚本，结果用 {@link MainActivity#dispatchBrowserResult} 交回去。
+     * 在网页里跑一段脚本，结果用 {@link BrowserHost#dispatchBrowserResult} 交回去。
      *
      * 结果直接拼进 JSON（{@code evaluateJavascript} 的回调本来就是一段合法
-     * JSON），不再二次转义——前端拿到就能直接解析。
+     * JSON），不再二次转义——宿主拿到就能直接解析。
      */
     public void eval(String tabId, String reqId, String code) {
         Tab t = tabs.get(tabId);
         if (t == null || t.view == null) {
-            activity.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
+            host.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
         if (code == null) code = "";
         t.view.evaluateJavascript(code, value -> {
             String v = value == null ? "null" : value;
-            activity.dispatchBrowserResult(reqId, "{\"ok\":true,\"value\":" + v + "}");
+            host.dispatchBrowserResult(reqId, "{\"ok\":true,\"value\":" + v + "}");
         });
     }
 
@@ -266,14 +268,14 @@ public class EmbeddedBrowser {
     public void capture(String tabId, String reqId) {
         Tab t = tabs.get(tabId);
         if (t == null || t.view == null) {
-            activity.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
+            host.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
         try {
             int w = t.view.getWidth();
             int h = t.view.getHeight();
             if (w <= 0 || h <= 0) {
-                activity.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notVisible\"}");
+                host.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notVisible\"}");
                 return;
             }
             Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -290,14 +292,14 @@ public class EmbeddedBrowser {
             bmp.compress(Bitmap.CompressFormat.JPEG, 60, out);
             bmp.recycle();
             String b64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
-            activity.dispatchBrowserResult(reqId, "{\"ok\":true,\"image\":\"" + b64 + "\"}");
+            host.dispatchBrowserResult(reqId, "{\"ok\":true,\"image\":\"" + b64 + "\"}");
         } catch (Exception e) {
             AppLog.w(TAG, "capture failed", e);
-            activity.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"captureFailed\"}");
+            host.dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"captureFailed\"}");
         }
     }
 
-    /** 某个标签当前状态的 JSON（前端同步用）。 */
+    /** 某个标签当前状态的 JSON（宿主同步用）。 */
     public String stateJson(String tabId) {
         Tab t = tabs.get(tabId);
         if (t == null) return "{}";
@@ -323,10 +325,10 @@ public class EmbeddedBrowser {
     }
 
     private void pushState(Tab t) {
-        activity.dispatchBrowserState(stateJson(t));
+        host.dispatchBrowserState(stateJson(t));
     }
 
-    /** 应用生命周期：主界面切后台时一起停，避免两个 WebView 抢资源。 */
+    /** 应用生命周期：宿主切后台时一起停，避免两个 WebView 抢资源。 */
     public void pause() {
         for (Tab t : tabs.values()) {
             if (t.view != null) t.view.onPause();
@@ -340,7 +342,7 @@ public class EmbeddedBrowser {
         }
     }
 
-    /** 主 Activity 销毁时释放全部视图。 */
+    /** 宿主销毁时释放全部视图。 */
     public void destroy() {
         alive = false;
         List<Tab> all = new ArrayList<>(tabs.values());
@@ -384,13 +386,23 @@ public class EmbeddedBrowser {
     private WebView ensureView(Tab tab) {
         if (tab.view != null) return tab.view;
         if (!alive) return null;
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return null;
-        FrameLayout root = activity.browserRootContainer();
+        android.content.Context ctx = host instanceof android.content.Context
+                ? (android.content.Context) host
+                : null;
+        if (ctx == null) {
+            AppLog.w(TAG, "ensureView: host is not a Context");
+            return null;
+        }
+        if (host instanceof android.app.Activity) {
+            android.app.Activity act = (android.app.Activity) host;
+            if (act.isFinishing() || act.isDestroyed()) return null;
+        }
+        FrameLayout root = host.browserRootContainer();
         if (root == null) {
             AppLog.w(TAG, "ensureView: root container not found");
             return null;
         }
-        WebView wv = new WebView(activity);
+        WebView wv = new WebView(ctx);
         wv.setBackgroundColor(Color.WHITE);
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);

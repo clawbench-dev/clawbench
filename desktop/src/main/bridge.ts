@@ -325,7 +325,7 @@ export function registerBridge(): void {
   // A forwarded port used to open a bare BrowserWindow of its own. It now opens
   // in the left dock's 「浏览器」 tab: the user sees the same page, and the AI
   // can drive it (browser_* MCP tools) because that tab is the browser.
-  ipcMain.handle('native:open-in-sandbox', (_e, port: number, protocol: string, _host: string, p: string, _sessionId?: string) => {
+  ipcMain.handle('native:open-in-sandbox', (_e, port: number, protocol: string, _host: string, p: string) => {
     const url = `${protocol}://localhost:${port}${p || '/'}`
     const win = getMainWindow()
     if (win && !win.isDestroyed()) {

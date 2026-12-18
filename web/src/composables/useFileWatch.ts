@@ -312,8 +312,11 @@ export function useFileWatch(options: UseFileWatchOptions) {
    * stale content. Browser/Electron hosts are not frozen, so they keep the
    * cheaper health check.
    */
-  function resyncOnResume() {
+  function resyncOnResume(info?: { light?: boolean }) {
     if (!shouldWatch()) return
+    // 从浏览器页面回来：网页没被冻结、连接还活着，不用把监视通道拆了重连
+    // （那是「切回来不跟手」的一部分）。只有真的断了才重建。
+    if (info?.light && ws && ws.readyState === WebSocket.OPEN) return
     const mobileApp = isAppMode.value && !isDesktopApp.value
     if (mobileApp) {
       rebuild()

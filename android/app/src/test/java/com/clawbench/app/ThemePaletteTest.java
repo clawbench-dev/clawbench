@@ -133,6 +133,8 @@ public class ThemePaletteTest {
         assertEquals(0xFF9D9188, p.textMuted);
         assertEquals(0xFF7C6F64, p.textHint);
         assertEquals(0xFFFE8019, p.accent);
+        assertEquals(0xFFFB4934, p.error);
+        assertEquals(0xFFFABD2F, p.warning);
         assertFalse(p.light);
     }
 
@@ -208,10 +210,25 @@ public class ThemePaletteTest {
     public void everyTheme_hasOpaqueColors() {
         for (ThemePalette p : ThemePalette.all()) {
             for (int c : new int[]{p.bgPrimary, p.bgSecondary, p.bgTertiary,
-                    p.textPrimary, p.textSecondary, p.textMuted, p.textHint, p.accent}) {
+                    p.textPrimary, p.textSecondary, p.textMuted, p.textHint, p.accent,
+                    p.error, p.warning}) {
                 assertEquals("theme " + p.id + " has a translucent colour",
                         0xFF, (c >>> 24) & 0xFF);
             }
+        }
+    }
+
+    /**
+     * 日志面板要用红（错误）和黄（警告）两种状态色——浏览器页面的日志行靠它们
+     * 区分级别。两个色都必须跟底（bg-secondary）能区分开，否则浅色主题下整片
+     * 糊在一起看不出哪行是错。
+     */
+    @Test
+    public void everyTheme_hasReadableStatusColors() {
+        for (ThemePalette p : ThemePalette.all()) {
+            assertNotEquals("theme " + p.id + " 的错误色与底色相同", p.bgSecondary, p.error);
+            assertNotEquals("theme " + p.id + " 的警告色与底色相同", p.bgSecondary, p.warning);
+            assertNotEquals("theme " + p.id + " 的红黄两色相同", p.error, p.warning);
         }
     }
 

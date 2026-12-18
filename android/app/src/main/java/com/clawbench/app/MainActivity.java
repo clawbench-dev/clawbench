@@ -108,7 +108,7 @@ import okhttp3.Response;
  * - Proper back navigation within WebView
  * - SSL error handling with user confirmation
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements BrowserHost {
 
     private static final String PREFS_NAME = "clawbench_prefs";
     private static final String KEY_SERVER_URL = "server_url";
@@ -154,7 +154,8 @@ public class MainActivity extends AppCompatActivity {
     EmbeddedBrowser embeddedBrowser;
 
     /** 根布局（网页视图要加到这里，位置按前端报来的空白区设）。 */
-    FrameLayout browserRootContainer() {
+    @Override
+    public FrameLayout browserRootContainer() {
         View root = findViewById(android.R.id.content);
         if (root instanceof FrameLayout) return (FrameLayout) root;
         return null;
@@ -3174,16 +3175,35 @@ public class MainActivity extends AppCompatActivity {
      *
      * Best-effort: no-op when the WebView isn't ready or JS is unavailable.
      */
+    /**
+     * 刚刚是不是从浏览器页面（{@link BrowserActivity}）回来的。
+     *
+     * 从浏览器页面回来与「从别的 App / 后台回来」不是一回事：前者网页只是
+     * 被另一页盖住、没被系统冻结，事件一条没丢，不需要整套重新同步（重建会话、
+     * 重连文件监视、探测连接……）——那正是「切回主界面不跟手」的原因。
+     */
+    private boolean resumedFromBrowserPage = false;
+
+    /** 浏览器页面把「我要回去了」告诉主界面（见 BrowserActivity.navigateBackToMain）。 */
+    void markResumedFromBrowserPage() {
+        resumedFromBrowserPage = true;
+    }
+
     void notifyFrontendAppResume() {
         if (webView == null || !webViewConnected) {
             AppLog.w(TAG, "notifyFrontendAppResume skipped — webView=" + (webView != null)
                     + " connected=" + webViewConnected);
             return;
         }
-        AppLog.i(TAG, "notifyFrontendAppResume dispatched");
+        // 从浏览器页面回来的那一次只做轻量同步（检查连接活着 + 刷未读）：
+        // 网页没被冻结、事件没丢，整套重同步只会让界面卡一下。
+        final boolean light = resumedFromBrowserPage;
+        resumedFromBrowserPage = false;
+        AppLog.i(TAG, "notifyFrontendAppResume dispatched (light=" + light + ")");
         try {
             webView.evaluateJavascript(
-                    "if (typeof window.__clawbenchAppResume === 'function') window.__clawbenchAppResume()",
+                    "if (typeof window.__clawbenchAppResume === 'function')"
+                            + " window.__clawbenchAppResume(" + (light ? "{ light: true }" : "") + ")",
                     null);
         } catch (Exception e) {
             AppLog.w(TAG, "MainActivity: notifyFrontendAppResume failed", e);
@@ -3231,7 +3251,8 @@ public class MainActivity extends AppCompatActivity {
      * 带网址/标题/能否前进后退/加载中。网页视图在原生这边，只有这里能知道
      * 它现在在哪儿，所以状态由这里往外推，而不是前端去问。
      */
-    void dispatchBrowserState(String stateJson) {
+    @Override
+    public void dispatchBrowserState(String stateJson) {
         if (stateJson == null) stateJson = "{}";
         final String detail = stateJson;
         runOnUiThread(() -> {
@@ -3254,7 +3275,8 @@ public class MainActivity extends AppCompatActivity {
      * 这一条路，没法直接 resolve 一个 Promise，所以约定一个全局函数
      * `window.__clawbenchBrowserResult(reqId, payload)`，由前端建好。
      */
-    void dispatchBrowserResult(String reqId, String payloadJson) {
+    @Override
+    public void dispatchBrowserResult(String reqId, String payloadJson) {
         if (reqId == null) return;
         final String id = jsString(reqId);
         final String payload = payloadJson == null ? "{}" : payloadJson;
@@ -4591,6 +4613,24 @@ public class MainActivity extends AppCompatActivity {
             return activity.prefs.getString(KEY_SERVER_URL, "");
         }
 
+        // ── 浏览器页面的转发 ────────────────────────────────────────────────
+        //
+        // 网页现在在独立的一页（BrowserActivity）里，这一组 @JavascriptInterface
+        // 入口把前端的请求转给当前活着的那一页。页面没开着时这些请求是空操作
+        // （前端那边会看到「没准备好」，而不是报错）。
+
+        /**
+         * 当前活着的那一页（没开着就是 null）。
+         *
+         * 页面没开着时这些入口回落到主界面自己盖的那块网页（老路径）——前端
+         * 点「浏览器」页签时面板仍然挂在这里，直接不显示就是「点开一片空白」。
+         */
+        private BrowserActivity currentBrowserPage() {
+            BrowserActivity page = BrowserActivity.current();
+            if (page == null || page.isFinishing() || page.isDestroyed()) return null;
+            return page;
+        }
+
         // ── 内嵌浏览器页签（左栏「浏览器」）───────────────────────────────
         //
         // 安卓的 WebView 里放不了另一个 WebView，所以页签的界面还是前端那一套
@@ -4604,14 +4644,20 @@ public class MainActivity extends AppCompatActivity {
         /** 显示某个标签的网页视图；rectJson = {x,y,w,h,dpr}（CSS 像素）。 */
         @JavascriptInterface
         public void browserShow(String tabId, String rectJson) {
-            activity.runOnUiThread(() -> activity.browser().show(tabId, rectJson));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.showTab(tabId, rectJson);
+                else activity.browser().show(tabId, rectJson);
+            });
         }
 
         /** 藏起来（切走页签、关掉页签）。 */
         @JavascriptInterface
         public void browserHide() {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.hide();
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.hideTabs();
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.hide();
             });
         }
 
@@ -4619,21 +4665,29 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserCloseTab(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.closeTab(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.closeTabById(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.closeTab(tabId);
             });
         }
 
         /** 载入一个网址（只认 http/https）。 */
         @JavascriptInterface
         public void browserLoad(String tabId, String url) {
-            activity.runOnUiThread(() -> activity.browser().load(tabId, url));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.loadInTab(tabId, url);
+                else activity.browser().load(tabId, url);
+            });
         }
 
         /** 停止加载（刷新按钮在加载中变成「停止」）。 */
         @JavascriptInterface
         public void browserStop(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.stopTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
             });
         }
 
@@ -4641,7 +4695,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserFind(String tabId, String query) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.findInTab(tabId, query);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
             });
         }
 
@@ -4649,7 +4705,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserReload(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.reload(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.reloadTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.reload(tabId);
             });
         }
 
@@ -4657,7 +4715,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserGoBack(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.goBack(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.goBackTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.goBack(tabId);
             });
         }
 
@@ -4665,13 +4725,17 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserGoForward(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.forward(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.goForwardTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.forward(tabId);
             });
         }
 
         /** 读一次某个标签的当前状态（JSON），给前端对齐用。 */
         @JavascriptInterface
         public String browserState(String tabId) {
+            BrowserActivity page = BrowserActivity.current();
+            if (page != null) return page.tabStateJson(tabId);
             EmbeddedBrowser b = activity.embeddedBrowser;
             return b == null ? "{}" : b.stateJson(tabId);
         }
@@ -4679,13 +4743,21 @@ public class MainActivity extends AppCompatActivity {
         /** 在某个标签的网页里跑一段脚本；结果经 `__clawbenchBrowserResult` 交回。 */
         @JavascriptInterface
         public void browserEval(String tabId, String reqId, String code) {
-            activity.runOnUiThread(() -> activity.browser().eval(tabId, reqId, code));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.evalInTab(tabId, reqId, code);
+                else activity.browser().eval(tabId, reqId, code);
+            });
         }
 
         /** 截一张某个标签网页的图（JPEG base64）；结果同上。 */
         @JavascriptInterface
         public void browserCapture(String tabId, String reqId) {
-            activity.runOnUiThread(() -> activity.browser().capture(tabId, reqId));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.captureTab(tabId, reqId);
+                else activity.browser().capture(tabId, reqId);
+            });
         }
 
         /**
@@ -4799,7 +4871,7 @@ public class MainActivity extends AppCompatActivity {
          */
         @JavascriptInterface
         public void openInSandbox(int port, String protocol, String host, String path, String sessionId) {
-            AppLog.i(TAG, "openInSandbox: port=" + port + ", protocol=" + protocol + ", host=" + host + ", path=" + path + ", sessionId=" + sessionId);
+            AppLog.i(TAG, "openInSandbox: port=" + port + ", protocol=" + protocol + ", host=" + host + ", path=" + path);
             activity.runOnUiThread(() -> {
                 String scheme = "https".equalsIgnoreCase(protocol) ? "https" : "http";
                 Intent intent = new Intent(activity, BrowserActivity.class);
@@ -4807,21 +4879,9 @@ public class MainActivity extends AppCompatActivity {
                 intent.putExtra("protocol", scheme);
                 intent.putExtra("host", host != null ? host : "");
                 intent.putExtra("path", path != null ? path : "");
-
-                // Pass session credentials securely via SharedPreferences (not Intent extras)
-                String sUrl = activity.prefs.getString(KEY_SERVER_URL, "");
-                String allCookies = null;
-                if (!sUrl.isEmpty()) {
-                    CookieManager.getInstance().flush();
-                    allCookies = CookieManager.getInstance().getCookie(sUrl);
-                }
-
-                // Write credentials to cross-process holder before launching
-                BrowserSessionCredentials.set(activity,
-                        sessionId != null ? sessionId : "",
-                        sUrl != null ? sUrl : "",
-                        allCookies != null ? allCookies : "");
-
+                // 浏览器页面是独立进程（:browser），偏好文件跨进程不保证立即可见；
+                // 当前主题随 Intent 带过去，保证打开时就是 Web 现在的主题。
+                intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
                 activity.startActivity(intent);
             });
         }
@@ -4830,6 +4890,21 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void openInSandbox(int port, String protocol, String host, String path) {
             openInSandbox(port, protocol, host, path, null);
+        }
+
+        /**
+         * 打开浏览器页面（独立的一页），不带地址就是空标签。
+         *
+         * 前端点左栏「浏览器」页签时调它：安卓上浏览器是独立的一页（两个并列
+         * Activity），不是在主界面里盖一块网页——那样网页永远盖在所有浮层之上。
+         */
+        @JavascriptInterface
+        public void openBrowserPage() {
+            activity.runOnUiThread(() -> {
+                Intent intent = new Intent(activity, BrowserActivity.class);
+                intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
+                activity.startActivity(intent);
+            });
         }
 
         /**
@@ -5713,7 +5788,15 @@ public class MainActivity extends AppCompatActivity {
                     .putString(KEY_THEME_ACCENT, accent != null ? accent : "")
                     .apply();
             // Apply theme to native views (splash overlay, status/nav bar)
-            activity.runOnUiThread(() -> activity.applyThemeColors());
+            activity.runOnUiThread(() -> {
+                activity.applyThemeColors();
+                // 浏览器页面在独立进程（:browser），读偏好拿不到刚写进去的值，
+                // 主题变化走广播通知它（页面开着时也能立刻换色）。
+                Intent themeIntent = new Intent(BrowserActivity.ACTION_THEME_CHANGED);
+                themeIntent.setPackage(activity.getPackageName());
+                themeIntent.putExtra(BrowserActivity.EXTRA_THEME, id);
+                activity.sendBroadcast(themeIntent);
+            });
         }
 
         /**

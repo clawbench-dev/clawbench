@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  安卓端浏览器页面（独立 Activity）。
+
+  界面完全照 .clawbench/generated/browser_page_demo.html：
+    标签条（最上面）→ 工具条（回到 ClawBench / 后退 / 前进 / 刷新 / 地址栏 /
+    AI 状态 / 查找 / 更多）→ 查找条 → 网页区。
+
+  颜色不写死：@color/browser_* 只是 gruvbox-dark 那一套的初值，页面一打开
+  BrowserActivity.applyThemeColors() 就按 Web 当前主题把每个控件重刷一遍。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -6,34 +16,112 @@
     android:orientation="vertical"
     android:background="@color/browser_background">
 
-    <!-- Toolbar -->
+    <!-- ── 标签条 ── -->
     <LinearLayout
+        android:id="@+id/tabStrip"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:background="@color/browser_toolbar_bg">
+
+        <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:scrollbars="none"
+            android:fillViewport="false">
+
+            <LinearLayout
+                android:id="@+id/tabRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical" />
+        </HorizontalScrollView>
+
+        <!-- 「+」新建标签 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/btnAddTab"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:src="@drawable/ic_browser_more"
+            android:background="@drawable/bg_toolbar_btn"
+            android:contentDescription="@string/browser_new_tab"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            app:tint="@color/browser_icon_tint" />
+    </LinearLayout>
+
+    <!-- ── 工具条 ── -->
+    <LinearLayout
+        android:id="@+id/browserToolbar"
         android:layout_width="match_parent"
         android:layout_height="44dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp"
-        android:paddingTop="0dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
         android:background="@color/browser_toolbar_bg">
 
-        <!-- Home button (navigate back to main app) -->
+        <!-- 回到 ClawBench（这一页唯一的出口，用强调色） -->
         <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/btnBack"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:id="@+id/btnHome"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:src="@drawable/ic_browser_home"
             android:background="@drawable/bg_toolbar_btn"
             android:contentDescription="@string/browser_back"
-            android:padding="6dp"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            app:tint="@color/browser_accent_blue" />
+
+        <!-- 后退 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/btnGoBack"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:src="@drawable/ic_browser_back"
+            android:background="@drawable/bg_toolbar_btn"
+            android:contentDescription="@string/browser_page_back"
+            android:padding="5dp"
             android:scaleType="fitCenter"
             app:tint="@color/browser_icon_tint" />
 
-        <!-- URL bar -->
+        <!-- 前进 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/btnGoForward"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:src="@drawable/ic_browser_forward"
+            android:background="@drawable/bg_toolbar_btn"
+            android:contentDescription="@string/browser_forward"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            app:tint="@color/browser_icon_tint" />
+
+        <!-- 刷新 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/btnRefresh"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:src="@drawable/ic_browser_refresh"
+            android:background="@drawable/bg_toolbar_btn"
+            android:contentDescription="@string/browser_refresh"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            app:tint="@color/browser_icon_tint" />
+
+        <!-- 地址栏（圆角胶囊） -->
         <EditText
             android:id="@+id/urlBar"
             android:layout_width="0dp"
-            android:layout_height="30dp"
+            android:layout_height="28dp"
             android:layout_weight="1"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"
@@ -41,53 +129,55 @@
             android:hint="@string/browser_url_hint"
             android:imeOptions="actionGo"
             android:inputType="textUri"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:selectAllOnFocus="true"
             android:singleLine="true"
             android:textColor="@color/browser_url_text"
             android:textColorHint="@color/browser_url_hint_color"
-            android:textSize="12sp"
-            android:fontFamily="monospace"
+            android:textSize="13sp"
             android:ellipsize="end" />
 
-        <!-- Refresh button -->
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/btnRefresh"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:src="@drawable/ic_browser_refresh"
-            android:background="@drawable/bg_toolbar_btn"
-            android:contentDescription="@string/browser_refresh"
+        <!-- AI 正在操作时出现的机器人（平时藏着） -->
+        <ImageView
+            android:id="@+id/aiBadge"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_browser_ai"
+            android:contentDescription="@string/browser_ai_working"
             android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone"
+            app:tint="@color/browser_accent_blue" />
+
+        <!-- 页内查找 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/btnFind"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:src="@drawable/ic_browser_find"
+            android:background="@drawable/bg_toolbar_btn"
+            android:contentDescription="@string/browser_find_in_page"
+            android:padding="5dp"
             android:scaleType="fitCenter"
             app:tint="@color/browser_icon_tint" />
 
-        <!-- Overflow menu button -->
+        <!-- 更多（溢出菜单） -->
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btnMore"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
             android:src="@drawable/ic_browser_more"
             android:background="@drawable/bg_toolbar_btn"
             android:contentDescription="@string/browser_more"
-            android:padding="6dp"
+            android:padding="5dp"
             android:scaleType="fitCenter"
             app:tint="@color/browser_icon_tint" />
-
     </LinearLayout>
 
-    <!-- Progress bar -->
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="2dp"
-        android:max="100"
-        android:progressDrawable="@drawable/bg_progress_bar"
-        android:visibility="gone" />
-
-    <!-- Find in page bar (hidden by default) -->
+    <!-- ── 查找条（点放大镜展开） ── -->
     <LinearLayout
         android:id="@+id/findBar"
         android:layout_width="match_parent"
@@ -95,14 +185,15 @@
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:paddingStart="8dp"
-        android:paddingEnd="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
         android:background="@color/browser_toolbar_bg"
         android:visibility="gone">
 
         <EditText
             android:id="@+id/findInput"
             android:layout_width="0dp"
-            android:layout_height="30dp"
+            android:layout_height="26dp"
             android:layout_weight="1"
             android:background="@drawable/bg_url_bar"
             android:hint="@string/browser_find_hint"
@@ -126,57 +217,64 @@
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btnFindPrev"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:src="@drawable/ic_browser_back"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_browser_find_up"
             android:background="@drawable/bg_toolbar_btn"
-            android:contentDescription="Previous"
-            android:padding="4dp"
+            android:contentDescription="@string/browser_find_prev"
+            android:padding="5dp"
             android:scaleType="fitCenter"
-            android:rotation="90"
             app:tint="@color/browser_icon_tint" />
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btnFindNext"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:src="@drawable/ic_browser_forward"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_browser_find_down"
             android:background="@drawable/bg_toolbar_btn"
-            android:contentDescription="Next"
-            android:padding="4dp"
+            android:contentDescription="@string/browser_find_next"
+            android:padding="5dp"
             android:scaleType="fitCenter"
-            android:rotation="90"
             app:tint="@color/browser_icon_tint" />
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btnFindClose"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:src="@drawable/ic_browser_close"
             android:background="@drawable/bg_toolbar_btn"
-            android:contentDescription="Close find"
-            android:padding="4dp"
+            android:contentDescription="@string/browser_find_close"
+            android:padding="5dp"
             android:scaleType="fitCenter"
             app:tint="@color/browser_icon_tint" />
-
     </LinearLayout>
 
-    <!-- WebView with pull-to-refresh (hidden until tunnel is ready) -->
+    <!-- 加载进度 -->
+    <ProgressBar
+        android:id="@+id/progressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:max="100"
+        android:progressDrawable="@drawable/bg_progress_bar"
+        android:visibility="gone" />
+
+    <!-- 网页区（下拉刷新包着网页容器；每个标签一个 WebView 摆在这个容器里；
+         隧道没好时换成等待提示） -->
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/swipeRefreshLayout"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <WebView
-            android:id="@+id/browserWebView"
+        <FrameLayout
+            android:id="@+id/webContainer"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:visibility="gone" />
+            android:layout_height="match_parent" />
 
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-    <!-- Tunnel waiting overlay (shown while waiting for SSH tunnel to become ready) -->
+    <!-- 隧道等待提示（打开端口时等隧道，失败点一下重试） -->
     <LinearLayout
         android:id="@+id/tunnelWaitingOverlay"
         android:layout_width="match_parent"

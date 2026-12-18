@@ -1057,9 +1057,16 @@ export function useChatSession(options: UseChatSessionOptions) {
   // us on the next resume that fires. Tracking it here would mean a second
   // listener on the same signal, disagreeing with the first whenever the dedupe
   // swallowed a round trip.
-  const removeForegroundReadListener = onAppResume(({ afterHide }) => {
+  const removeForegroundReadListener = onAppResume(({ afterHide, light }) => {
     const sid = currentSessionId.value
     if (!sid) return
+    if (light) {
+      // 从浏览器页面回来：网页没被冻结、事件没丢，不重建会话（重建是最重的
+      // 那一步，正是「切回来不跟手」的来源）。只刷一下未读与运行态。
+      void markVisibleSessionRead(sid, { onMarked: () => { void loadSessionsOnce() } })
+      void loadSessionsOnce().catch(() => {})
+      return
+    }
     if (isAppMode.value && !isDesktopApp.value) {
       // switchSession (inside reopenCurrentSession) already awaits
       // markSessionRead before loadSessionsOnce, so the badge clears in the

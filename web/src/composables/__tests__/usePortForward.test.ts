@@ -97,10 +97,6 @@ vi.mock('@/composables/useToast', () => ({
     useToast: () => ({ show: mockToastShow, dismiss: vi.fn(), visible: ref(false), message: ref(''), icon: ref(''), type: ref('success'), onClick: ref(null) }),
 }))
 
-vi.mock('@/composables/useSessionIdentity', () => ({
-    useSessionIdentity: () => ({ currentSessionId: ref('test-session-id') }),
-}))
-
 const mockTunnelStatusFromPorts = vi.fn(() => 'ok')
 
 vi.mock('@/utils/portForwardUtils', () => ({
@@ -886,7 +882,7 @@ describe('usePortForward', () => {
 
             openPort(3000, 'http')
 
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -905,7 +901,7 @@ describe('usePortForward', () => {
 
             // Should NOT call testPortReachable — just open WebView directly
             expect(mockTestPortReachable).not.toHaveBeenCalled()
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -921,7 +917,7 @@ describe('usePortForward', () => {
 
             openPort(3000, 'http', '192.168.1.1')
 
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '192.168.1.1', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '192.168.1.1', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -970,7 +966,7 @@ describe('usePortForward', () => {
             await openPortWithCheck(3000, 'http')
 
             expect(mockTestPortReachable).toHaveBeenCalledWith(3000)
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -991,7 +987,7 @@ describe('usePortForward', () => {
             await openPortWithCheck(3000, 'http')
 
             expect(mockTestPortReachable).not.toHaveBeenCalled()
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -1013,7 +1009,7 @@ describe('usePortForward', () => {
 
             expect(mockReconnectTunnel).toHaveBeenCalled()
             expect(mockToastShow).toHaveBeenCalledWith('portForward.tunnelReconnected', expect.objectContaining({ type: 'success' }))
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false
@@ -1063,7 +1059,7 @@ describe('usePortForward', () => {
 
             await openPortWithCheck(3000, 'http')
 
-            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '', 'test-session-id')
+            expect(mockOpenInSandbox).toHaveBeenCalledWith(3000, 'http', '', '')
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false

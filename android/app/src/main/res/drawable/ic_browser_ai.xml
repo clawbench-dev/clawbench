@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「AI 正在操作」的小机器人（与 demo 的 ai-badge 同形状） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#8b949e"
+        android:pathData="M12,8v4.5"
+        android:strokeWidth="2"
+        android:strokeColor="#8b949e"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#8b949e"
+        android:pathData="M6,10h12a2,2 0,0 1,2 2v6a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2v-6a2,2 0,0 1,2 -2z"
+        android:strokeWidth="2"
+        android:strokeColor="#8b949e"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#8b949e"
+        android:pathData="M9,14m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0M15,14m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+</vector>

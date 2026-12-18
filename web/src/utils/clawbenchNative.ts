@@ -505,7 +505,14 @@ export interface ClawBenchNative {
   downloadUrl(url: string, fileName: string): Promise<void>
   downloadBlob(base64: string, fileName: string): Promise<void>
   openInBrowser(port: number, protocol: string, host: string, path: string): Promise<void>
-  openInSandbox(port: number, protocol: string, host: string, path: string, sessionId?: string): Promise<void>
+  openInSandbox(port: number, protocol: string, host: string, path: string): Promise<void>
+  /**
+   * 安卓端：打开「浏览器页面」（独立的一页），不带地址就是空标签。
+   *
+   * 可选：老版本安卓壳没有它——那时仍走主界面里盖网页的老路（浏览器面板
+   * 还在，功能不丢）。
+   */
+  openBrowserPage?(): Promise<void>
   startLogCapture(): Promise<void>
   stopLogCapture(): Promise<void>
   shareText(text: string): Promise<void>

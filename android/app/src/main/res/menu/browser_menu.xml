@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 溢出菜单：完全照 demo（控制台日志 / 桌面模式（带勾）/ 清除浏览数据 / 关闭） -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
+
     <item
         android:id="@+id/action_log"
         android:title="@string/browser_console_log"
@@ -7,28 +9,10 @@
         android:showAsAction="never" />
 
     <item
-        android:id="@+id/action_page_back"
-        android:title="@string/browser_page_back"
-        android:icon="@drawable/ic_browser_page_back"
-        android:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_forward"
-        android:title="@string/browser_forward"
-        android:icon="@drawable/ic_browser_forward"
-        android:showAsAction="never" />
-
-    <item
         android:id="@+id/action_desktop_mode"
         android:title="@string/browser_desktop_mode"
         android:icon="@drawable/ic_browser_desktop"
         android:checkable="true"
-        android:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_find"
-        android:title="@string/browser_find_in_page"
-        android:icon="@drawable/ic_browser_find"
         android:showAsAction="never" />
 
     <item
@@ -42,4 +26,5 @@
         android:title="@string/browser_close"
         android:icon="@drawable/ic_browser_close"
         android:showAsAction="never" />
+
 </menu>

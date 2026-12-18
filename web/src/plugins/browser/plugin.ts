@@ -35,6 +35,22 @@ export default {
     return isDesktopHost() || isAndroidHost()
   },
   unavailableReasonKey: 'settings.dockPlugins.unavailable.browser',
+  /**
+   * 安卓上点这个页签 = 打开「浏览器页面」（独立的一页），不是在主界面里盖
+   * 一块网页——网页盖在所有浮层之上时，页面里任何弹层都挡不住它。
+   *
+   * 桌面端不动：那边是左栏里一个真页签（Electron 的 <webview>）。
+   */
+  onClick: () => {
+    if (!isAndroidHost()) return
+    const native = androidNative()
+    if (typeof native?.openBrowserPage !== 'function') return
+    try {
+      void Promise.resolve(native.openBrowserPage()).catch(() => {})
+    } catch {
+      // 老壳没有这个方法：忽略，面板仍会按老路显示。
+    }
+  },
   panel: {
     load: () => import('@/components/browser/BrowserPanel.vue'),
   },
@@ -79,6 +95,16 @@ function isDesktopHost(): boolean {
     return w.ClawBenchNative?.isDesktopApp?.() === true
   } catch {
     return false
+  }
+}
+
+/** 安卓原生桥（拿不到就是 undefined）。 */
+function androidNative(): { openBrowserPage?: () => Promise<void> } | undefined {
+  try {
+    const w = window as unknown as { ClawBenchNative?: { openBrowserPage?: () => Promise<void> } }
+    return w.ClawBenchNative
+  } catch {
+    return undefined
   }
 }
 

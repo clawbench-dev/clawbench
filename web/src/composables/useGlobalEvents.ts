@@ -1275,8 +1275,17 @@ export function useGlobalEvents() {
     // own state from it (the overlay timer, the chat session reopen), and
     // skipping it was how a double resume signal used to leave the overlay
     // counting down against a socket that was never going to change.
-    function resyncForeground() {
+    function resyncForeground(info?: { light?: boolean }) {
         const now = Date.now()
+        // 从浏览器页面回来：连接一直活着（网页只是被另一页盖住），只做一次
+        // 存活探测就够——重新拨号会白等一轮握手，用户感觉是「切回来卡一下」。
+        if (info?.light && ws && ws.readyState === WebSocket.OPEN) {
+            probeAlive(() => {
+                appLog.w('GlobalEvents', 'resume(light): probe timed out — reconnecting')
+                connect()
+            })
+            return
+        }
         const mobileApp = isAppMode.value && !isDesktopApp.value
         // Always clear the sticky disabled flag (set by the background branch)
         // and any stale attempt count left by backgrounded reconnect attempts

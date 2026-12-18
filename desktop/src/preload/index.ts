@@ -305,7 +305,7 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   downloadUrl: (url: string, fileName: string) => invoke('native:download-url', url, fileName),
   downloadBlob: (b64: string, fileName: string) => invoke('native:download-blob', b64, fileName),
   openInBrowser: (port: number, protocol: string, host: string, path: string) => invoke('native:open-in-browser', port, protocol, host, path),
-  openInSandbox: (port: number, protocol: string, host: string, path: string, sessionId?: string) => invoke('native:open-in-sandbox', port, protocol, host, path, sessionId),
+  openInSandbox: (port: number, protocol: string, host: string, path: string) => invoke('native:open-in-sandbox', port, protocol, host, path),
   startLogCapture: () => invoke('native:start-log-capture'),
   stopLogCapture: () => invoke('native:stop-log-capture'),
   shareText: (text: string) => invoke('native:share-text', text),

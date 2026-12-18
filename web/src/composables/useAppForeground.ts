@@ -17,6 +17,14 @@ export interface AppResumeInfo {
    *  window — where the DOM is complete and re-syncing would only cost the
    *  reader their place (issue #580). */
   afterHide: boolean
+  /**
+   * 安卓端：这一次是「从浏览器页面回来」。
+   *
+   * 网页只是被另一页盖住、没被系统冻结，事件一条没丢——不需要整套重新同步
+   * （重建会话、重连文件监视、探测连接）。只做轻量那几件（检查连接活着、刷
+   * 未读），否则用户感觉是「切回来卡了一下」。
+   */
+  light?: boolean
 }
 
 const resumeListeners: Array<(info: AppResumeInfo) => void> = []
@@ -89,7 +97,7 @@ function markHidden() {
   setForeground(false)
 }
 
-function fireResume() {
+function fireResume(light = false) {
   const now = Date.now()
   // Math.max guards against a backward wall-clock jump (NTP): a negative delta
   // would otherwise read as "within the dedupe window" and suppress resumes
@@ -108,10 +116,10 @@ function fireResume() {
   // reacted to.
   const afterHide = hiddenSinceLastResume
   hiddenSinceLastResume = false
-  appLog.i('AppForeground', `resume firing → ${resumeListeners.length} listener(s) (afterHide=${afterHide})`)
+  appLog.i('AppForeground', `resume firing → ${resumeListeners.length} listener(s) (afterHide=${afterHide}, light=${light})`)
   for (const cb of resumeListeners) {
     try {
-      cb({ afterHide })
+      cb(light ? { afterHide, light: true } : { afterHide })
     } catch {
       // A listener error must never break the resume signal chain.
     }
@@ -123,10 +131,11 @@ function fireResume() {
  * native host calls this on every onResume, whether or not the matching
  * onPause notification ever reached JS.
  */
-function notifyAppResume() {
-  appLog.i('AppForeground', 'native resume hook called')
+function notifyAppResume(info?: { light?: boolean }) {
+  const light = info?.light === true
+  appLog.i('AppForeground', `native resume hook called (light=${light})`)
   setForeground(true)
-  fireResume()
+  fireResume(light)
 }
 
 /**
@@ -163,7 +172,7 @@ export function useAppForeground() {
     initialized = true
     const w = window as unknown as {
       __setAppForeground?: (fg: boolean) => void
-      __clawbenchAppResume?: () => void
+      __clawbenchAppResume?: (info?: { light?: boolean }) => void
     }
     w.__setAppForeground = setForeground
     w.__clawbenchAppResume = notifyAppResume

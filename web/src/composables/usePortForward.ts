@@ -7,7 +7,6 @@ import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isRev
 import type { PortDirection } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
-import { useSessionIdentity } from './useSessionIdentity'
 import { useSettingsConfig } from './useSettingsConfig'
 import { getNative, reconnectTunnel as nativeReconnectTunnel } from '@/utils/clawbenchNative'
 import type { ClawBenchNative } from '@/utils/clawbenchNative'
@@ -287,7 +286,6 @@ function tunnelStatusFromPorts(_hasPorts: boolean): 'ok' | 'degraded' {
  * auto-detection, and registration with Android native layer.
  */
 export function usePortForward() {
-  const { currentSessionId } = useSessionIdentity()
   // Reads `port_forward.transport` from `/api/config` for the web health gate
   // (`tunnelTransportAllowsH2()`): the server config is the only place that
   // says whether an h2 path exists when the SSH listener is off. The native
@@ -1376,7 +1374,7 @@ export function usePortForward() {
   /** Internal helper: actually open the port in sandbox or external browser */
   function doOpen(native: ClawBenchNative | undefined, localPort: number, protocol?: string, hostArg?: string, path?: string) {
     if (native?.openInSandbox) {
-      Promise.resolve(native.openInSandbox(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '', currentSessionId.value || '')).catch(() => {})
+      Promise.resolve(native.openInSandbox(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '')).catch(() => {})
     } else if (native?.openInBrowser) {
       Promise.resolve(native.openInBrowser(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '')).catch(() => {})
     }
