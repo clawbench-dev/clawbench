@@ -348,6 +348,14 @@ type Agent struct {
 	// not require ticking every agent.
 	MCPServers MCPServerPolicy `json:"mcpServers"`
 
+	// KBCollections is this agent's knowledge-base checklist — which
+	// collections it may read and write.
+	//
+	// 存的是知识库编号（不是名字：知识库可以改名）。零值 = 两份名单都空，
+	// 按默认表读作「全勾」（见 CollectionPicked），所以新建的知识库自动对
+	// 所有智能体生效。
+	KBCollections KBCollectionPolicy `json:"kbCollections"`
+
 	// SkillAllow is the set of skills this agent explicitly TICKED (canonical
 	// names). It is the "勾上" half of the per-agent skill checklist; the other
 	// half is SkillUnpicked.

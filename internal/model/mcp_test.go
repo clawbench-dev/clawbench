@@ -403,7 +403,7 @@ func TestMCPPolicyVersion_UnsupportedBackend(t *testing.T) {
 func withBuiltinProvider(t *testing.T, srv MCPServer, ok bool) {
 	t.Helper()
 	orig := builtinServerProvider
-	RegisterBuiltinServer(func() (MCPServer, bool) { return srv, ok })
+	RegisterBuiltinServer(func(agentID string) (MCPServer, bool) { return srv, ok })
 	t.Cleanup(func() { builtinServerProvider = orig })
 }
 

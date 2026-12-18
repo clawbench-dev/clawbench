@@ -132,11 +132,11 @@ func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
 	model.PublishMCPSnapshot(model.MCPConfig{}) // 全局里没有同名服务
 	// ai 包不 import mcpserver，生产里的 provider 由 mcpserver.init() 注册；
 	// 单测二进制里没有它，这里注册一个桩。
-	model.RegisterBuiltinServer(func() (model.MCPServer, bool) {
+	model.RegisterBuiltinServer(func(agentID string) (model.MCPServer, bool) {
 		return model.MCPServer{Name: model.BuiltinMCPServerName, Transport: model.MCPTransportStdio, Command: "clawbench"}, true
 	})
 	t.Cleanup(func() {
-		model.RegisterBuiltinServer(func() (model.MCPServer, bool) { return model.MCPServer{}, false })
+		model.RegisterBuiltinServer(func(agentID string) (model.MCPServer, bool) { return model.MCPServer{}, false })
 	})
 
 	names := func(servers []acp.McpServer) []string {

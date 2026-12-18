@@ -574,6 +574,26 @@ func (s *Store) ListCollectionIDs(projectID int64) ([]int64, error) {
 	return s.listCollectionIDs(projectID)
 }
 
+// AllCollectionIDs returns every collection id in the database, regardless of
+// scope. Used by the per-agent checklist cleanup: a deleted collection must be
+// dropped from every agent's list, not only the ones in the current project.
+func (s *Store) AllCollectionIDs() ([]int64, error) {
+	rows, err := s.db.Query("SELECT id FROM kb_collections")
+	if err != nil {
+		return nil, fmt.Errorf("list all collection ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) listCollectionIDs(projectID int64) ([]int64, error) {
 	var sb strings.Builder
 	sb.WriteString("SELECT id FROM kb_collections WHERE ")

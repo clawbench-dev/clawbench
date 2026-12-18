@@ -78,7 +78,7 @@ func newSkillsHost(t *testing.T) (*skillsHost, *Gateway) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return h, NewGateway(srv.URL, dir)
+	return h, NewGateway(srv.URL, dir, "")
 }
 
 func connectSkills(t *testing.T, gw *Gateway) *mcp.ClientSession {

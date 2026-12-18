@@ -87,7 +87,7 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 	t.Cleanup(srv.Close)
 
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	env.gw = NewGateway(srv.URL, dir)
+	env.gw = NewGateway(srv.URL, dir, "")
 	return env
 }
 
@@ -408,7 +408,7 @@ func TestUpdateMCPServersPatchErrorSaysUnchanged(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "")
 
 	_, res := callConfigTool(t, gw, "update_mcp_servers", map[string]any{
 		"servers": []any{map[string]any{"name": "x", "transport": "stdio", "command": "true"}},
@@ -468,7 +468,7 @@ func TestUpdateMCPServersFailsBeforeWriteOnGetError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "")
 
 	_, res := callConfigTool(t, gw, "update_mcp_servers", map[string]any{
 		"servers": []any{map[string]any{"name": "x", "transport": "stdio", "command": "true"}},

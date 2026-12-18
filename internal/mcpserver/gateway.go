@@ -22,6 +22,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 )
@@ -56,12 +57,16 @@ type Gateway struct {
 	baseURL string
 	dataDir string
 	project string
+	// agentID 是「这个 MCP 子进程是给哪个智能体用的」。空值表示没有身份：
+	// 回调主进程时不发身份头，主进程按「不是任何智能体」处理（只按项目归属
+	// 校验，与浏览器请求同一语义）。
+	agentID string
 	client  *http.Client
 }
 
 // NewGateway 创建回调客户端。project 为空时取 os.Getwd()——智能体启动
 // MCP 进程时把工作目录设成了当前项目。
-func NewGateway(baseURL, dataDir string) *Gateway {
+func NewGateway(baseURL, dataDir, agentID string) *Gateway {
 	project, err := os.Getwd()
 	if err != nil {
 		// 拿不到工作目录只影响项目作用域，不该让整个服务起不来；
@@ -74,6 +79,7 @@ func NewGateway(baseURL, dataDir string) *Gateway {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		dataDir: dataDir,
 		project: project,
+		agentID: agentID,
 		client:  &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
 	}
 }
@@ -276,6 +282,13 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 		return sanitizeErr(err, token)
 	}
 	req.Header.Set("X-ClawBench-MCP-Token", token)
+	// 身份头：主进程按它判断「这个智能体能访问哪些知识库」。
+	//
+	// 空值不发——老配置、第三方服务没写 {{AGENT_ID}} 占位符都属于这种。主
+	// 进程收到不带身份头的请求时只按项目归属校验，与浏览器请求同一语义。
+	if g.agentID != "" {
+		req.Header.Set(middleware.AgentIDHeader, g.agentID)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

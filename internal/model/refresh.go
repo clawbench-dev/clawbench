@@ -733,7 +733,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 		acp_command, auto_approve, disabled, project_id,
 		provider_id, preferred_config_options, mcp_servers, tool_policy,
 		skill_allow, skill_unpicked, skip_project_context, acp_initialized,
-		source_app, source_key, tool_policy_custom
+		source_app, source_key, tool_policy_custom, kb_collections
 		FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -755,7 +755,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
 	var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
-	var skillAllowJSON, skillUnpickedJSON string
+	var skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
 	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
 
@@ -766,7 +766,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
 		&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
-		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom); err != nil {
+		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom, &kbCollectionsJSON); err != nil {
 		return nil, err
 	}
 
@@ -800,6 +800,15 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		var names []string
 		if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
 			agent.SkillUnpicked = NormalizeSkillNames(names)
+		}
+	}
+	// Unreadable knowledge-base checklist keeps the zero value (empty), which
+	// by the default table means "every collection on" — same direction as the
+	// MCP policy above.
+	if kbCollectionsJSON != "" && kbCollectionsJSON != "null" {
+		var policy KBCollectionPolicy
+		if err := json.Unmarshal([]byte(kbCollectionsJSON), &policy); err == nil {
+			agent.KBCollections = policy.Normalized()
 		}
 	}
 	return agent, nil

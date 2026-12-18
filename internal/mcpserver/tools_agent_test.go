@@ -74,7 +74,7 @@ func newAgentSession(t *testing.T, host *agentHost) *mcp.ClientSession {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, host.srv.URL, "tok-agent"))
-	gw := NewGateway(host.srv.URL, dir)
+	gw := NewGateway(host.srv.URL, dir, "")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "clawbench", Version: "test"}, nil)
 	toolsAgent(srv, gw)

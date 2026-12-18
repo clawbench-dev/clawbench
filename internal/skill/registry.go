@@ -33,6 +33,102 @@ func (r *Registry) ScanAll() {
 	r.projectStamps = make(map[string]map[string]dirStamp)
 	r.injectedProject = make(map[string][]Skill)
 	r.mu.Unlock()
+
+	// 扫描结果变了：删掉的技能要从所有智能体的技能清单里摘掉。
+	//
+	// 挂在扫描之后（而不是某个删除入口上）是因为技能没有单一的删除入口：
+	// 删目录、删 Git 仓库、市场卸载是三条不同的路，扫描是它们唯一的共同
+	// 终点。不清理的后果是「同名复活」——删掉的技能名留在清单里，以后重装
+	// 一个同名的技能，旧勾选会套到新技能上。
+	//
+	// 存在判据 = 全局来源 ∪ 各项目技能。项目技能（<项目>/.agents/skills、
+	// 项目目录、项目 Git 仓库）同样会被写进 skill_allow，只按全局来源判会把
+	// 它们当垃圾清掉（每次扫描都会，等于用户的勾选莫名其妙消失）。
+	//
+	// 判据为 nil 时跳过这一轮：注册表还没扫过（或一个技能都没有），此时
+	// 「不存在」分不清真假，清下去会把所有智能体的清单清空。
+	if pruneSkills != nil {
+		if exists := r.skillNameSet(); exists != nil {
+			pruneSkills(exists)
+		}
+	}
+}
+
+// pruneSkills 由装配处（cmd/server）注册：把扫描结果里已经不存在于任何来
+// 源的技能名从所有智能体的技能清单里摘掉。
+//
+// 回调而不是直接调 agentstore：internal/skill 是底层包（model + cfgwrite），
+// 不该反向依赖存储层。与 RegisterAppAgentScope 同一个做法。
+var pruneSkills func(exists func(string) bool)
+
+// RegisterSkillPruner installs the "drop stale skill names from agent
+// checklists" callback. Pass nil to disable.
+func RegisterSkillPruner(fn func(exists func(string) bool)) {
+	pruneSkills = fn
+}
+
+// projectPathsForPrune 由装配处注册：返回每个注册项目的路径，用来把项目
+// 技能也算进「存在」集合。返回 nil 表示拿不到（没注册或查库失败）——那时
+// 清理会跳过，宁可这次不清也不误删。
+var projectPathsForPrune func() []string
+
+// RegisterProjectPathsForPrune installs the project-path lookup used by the
+// skill-checklist cleanup. Pass nil to disable (cleanup then skips).
+func RegisterProjectPathsForPrune(fn func() []string) {
+	projectPathsForPrune = fn
+}
+
+// SkillNameExists 返回「这个技能名现在还存不存在于任何来源」的判据（规范化
+// 后比较），供智能体技能清单的兜底清理使用。
+//
+// 返回 nil 表示现在没法判断（注册表还没扫过）——调用方必须跳过这一轮清理，
+// 绝不能拿空集合去清（那会把所有智能体的技能清单清空，而空清单 = 按来源默
+// 认表，用户显式勾上的技能会全部失效）。
+func (r *Registry) SkillNameExists() func(string) bool {
+	return r.skillNameSet()
+}
+
+// skillNameSet 返回当前扫描到的全部技能名的存在判据（规范化后）。
+//
+// 两个必须成立的前提，否则返回 nil（调用方据此跳过清理）：
+//
+//  1. **注册表已经扫过**。`All()` 不调 `EnsureFresh()`，注册表还没扫过时
+//     `bySource` 是空 map → 对所有名字返回 false → 把所有智能体的技能清单
+//     清空（空清单 = 按来源默认表，用户显式勾上的技能全部失效）。首次
+//     `ScanAll()` 是异步跑的，`GET /api/agents` 可能比它先到。
+//  2. **项目技能也要算进去**。项目技能不在 `All()` 里（它在 `projectSources`
+//     里，而且 `ScanAll` 刚把它清空了），但它们是可勾的候选、会被写进
+//     `skill_allow`。只按全局来源判会把它们每次扫描都误删。
+//
+// 用 All() 而不是 CatalogFor 的候选列表：判据是「这个技能现在还在不在」，
+// 不是「它能不能被这个智能体勾上」——该智能体原生的技能不在候选里但确实
+// 存在（它自己会读），按候选判会把它当垃圾清掉。
+func (r *Registry) skillNameSet() func(string) bool {
+	all := r.All()
+	if len(all) == 0 {
+		// 注册表还没扫过（或者一个技能都没有）。两种情况下都不能清：
+		// 分不清「确实一个都没有」和「还没扫」。
+		slog.Warn("skill: registry is empty, skipping checklist cleanup this round")
+		return nil
+	}
+	names := make(map[string]bool, len(all))
+	for _, s := range all {
+		names[canonicalName(s.Name)] = true
+	}
+	// 项目技能：按每个注册项目扫一遍，把名字并进存在集合。
+	if projectPathsForPrune != nil {
+		for _, p := range projectPathsForPrune() {
+			scan := r.scanProject(p)
+			for _, list := range [][]Skill{scan.dirSkills, scan.repoSkills, scan.userSkills} {
+				for _, s := range list {
+					names[canonicalName(s.Name)] = true
+				}
+			}
+		}
+	}
+	return func(name string) bool {
+		return names[canonicalName(name)]
+	}
 }
 
 // scanSources performs the (slow) filesystem reads and returns the new

@@ -23,7 +23,7 @@ func newTestGateway(t *testing.T, handler http.HandlerFunc) (*Gateway, string) {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, token))
-	return NewGateway(srv.URL, dir), token
+	return NewGateway(srv.URL, dir, ""), token
 }
 
 func TestGatewaySendsTokenAndProjectCookie(t *testing.T) {
@@ -54,7 +54,7 @@ func TestGatewayRereadsTokenPerRequest(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "token-1"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "")
 	require.NoError(t, gw.Get(context.Background(), "/x", nil))
 
 	// 主进程重启换令牌：子进程不重启也要跟上。
@@ -97,7 +97,7 @@ func TestGatewayPostBody(t *testing.T) {
 }
 
 func TestGatewayMissingTokenFile(t *testing.T) {
-	gw := NewGateway("http://127.0.0.1:1", t.TempDir())
+	gw := NewGateway("http://127.0.0.1:1", t.TempDir(), "")
 	err := gw.Get(context.Background(), "/x", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "主进程可能未启动")

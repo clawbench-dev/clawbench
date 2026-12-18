@@ -80,13 +80,17 @@ const BuiltinMCPServerName = "clawbench"
 // builtinServerProvider 由 mcpserver 包在 init() 里注册，返回内置服务的
 // 具体配置（可执行文件路径等）。默认返回 false——model 不能 import
 // mcpserver（会成环），所以用这个回调绕开依赖方向。
-var builtinServerProvider = func() (MCPServer, bool) { return MCPServer{}, false }
+//
+// 入参是智能体 id：内置服务的启动命令里要带上「我是谁」（--agent-id），
+// 子进程回调主进程时才能按这个身份做权限判断。命令是平台生成的，模型改不
+// 了它——这正是身份可以走启动命令、却不能走工具参数的原因。
+var builtinServerProvider = func(agentID string) (MCPServer, bool) { return MCPServer{}, false }
 
 // RegisterBuiltinServer 由 mcpserver 在 init() 里调用，提供内置服务的构造。
 //
 // 必须在 ResolveMCPServers 第一次被调用之前完成——init() 满足这个时序
 // （包初始化先于 main）。未注册时内置服务不会出现，是安全的降级。
-func RegisterBuiltinServer(fn func() (MCPServer, bool)) {
+func RegisterBuiltinServer(fn func(agentID string) (MCPServer, bool)) {
 	if fn != nil {
 		builtinServerProvider = fn
 	}
@@ -429,9 +433,47 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	// 内置服务是虚拟的：不在用户配置里，按勾选状态决定挂不挂。它是 stdio，
 	// 永远满足传输能力门。
 	if ServerPicked(policy, BuiltinMCPServerName) {
-		if s, ok := builtinServerProvider(); ok {
+		if s, ok := builtinServerProvider(agentID); ok {
 			out = append(out, s)
 		}
+	}
+	return withAgentPlaceholder(out, agentID)
+}
+
+// AgentIDPlaceholder 是 MCP 服务参数 / 环境变量里的「智能体 id」占位符。
+//
+// 第三方服务是全局共享的一条定义（不是每个智能体一条），要让它们也知道
+// 「我是谁」，就在参数里写 {{AGENT_ID}}，解析时替换成真实的智能体 id。
+// 不写占位符 = 不带身份 = 不做智能体级限制（只按项目归属校验）——这是有意
+// 的：否则用户现有的服务配完就全挂了。
+//
+// 与 {{APP_DIR}}（internal/handler/apps.go）同一个做法。
+const AgentIDPlaceholder = "{{AGENT_ID}}"
+
+// withAgentPlaceholder 把每条服务参数与环境变量里的 {{AGENT_ID}} 替换成
+// agentID。替换发生在**解析期**，不在存储期：配置里永远存着原文。
+//
+// 返回新切片，不改入参（ResolveMCPServers 的结果可能被调用方缓存或比较）。
+func withAgentPlaceholder(servers []MCPServer, agentID string) []MCPServer {
+	if agentID == "" || len(servers) == 0 {
+		return servers
+	}
+	out := make([]MCPServer, 0, len(servers))
+	for _, s := range servers {
+		cp := s
+		if len(s.Args) > 0 {
+			cp.Args = make([]string, len(s.Args))
+			for i, a := range s.Args {
+				cp.Args[i] = strings.ReplaceAll(a, AgentIDPlaceholder, agentID)
+			}
+		}
+		if len(s.Env) > 0 {
+			cp.Env = make(map[string]string, len(s.Env))
+			for k, v := range s.Env {
+				cp.Env[k] = strings.ReplaceAll(v, AgentIDPlaceholder, agentID)
+			}
+		}
+		out = append(out, cp)
 	}
 	return out
 }
@@ -573,7 +615,7 @@ func versionServers(agent *Agent, policy MCPServerPolicy) []MCPServer {
 	// 它的配置是稳定的（同一可执行文件路径），所以只要 provider 每次返回相同
 	// 内容，版本就不会每轮抖动。
 	if ServerPicked(policy, BuiltinMCPServerName) {
-		if s, ok := builtinServerProvider(); ok {
+		if s, ok := builtinServerProvider(agent.ID); ok {
 			selected = append(selected, s)
 		}
 	}
@@ -666,6 +708,31 @@ func MCPServersSnapshot() []MCPServer {
 		return snap.Servers
 	}
 	return nil
+}
+
+// MCPServerExists 报告一个 MCP 服务名现在还有没有对应的服务定义。
+//
+// 给「删掉服务后从所有智能体的清单里摘掉这个名字」的清理当存在判据用（见
+// agentstore.PruneMCPServers）。三类都算存在：用户配的全局服务、应用带来的
+// 服务、以及那条虚拟的内置服务——它们都是「能勾的东西」。
+//
+// 注意这是「存在」而不是「能勾的候选」：两者不一样，技能那边有一类「该智
+// 能体原生」的技能不在候选列表里但确实存在（它自己会读），按候选判会误删。
+func MCPServerExists(name string) bool {
+	if name == BuiltinMCPServerName {
+		return true
+	}
+	for _, s := range MCPServersSnapshot() {
+		if s.Name == name {
+			return true
+		}
+	}
+	for _, s := range appServerProvider() {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // clone deep-copies the server so a later in-place edit of the source maps

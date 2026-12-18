@@ -2697,6 +2697,19 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: per-agent knowledge-base checklist (collection ids). Default is
+	// an empty checklist, which by the default table reads as "every collection
+	// on" — the same direction as MCP: a row written before the column existed
+	// keeps behaving as it did (it could reach every collection), and a new
+	// collection is automatically reachable without touching any agent row.
+	var hasAgentKBCollections int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='kb_collections'").Scan(&hasAgentKBCollections)
+	if hasAgentKBCollections == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}'`); err != nil {
+			return fmt.Errorf("failed to add kb_collections column to agents: %w", err)
+		}
+	}
+
 	// Migrate: agents materialized from an installed app's manifest. The pair
 	// is the ownership key used by app upgrade/uninstall, so it must survive a
 	// backend switch (the id does too, but the pair is what the sync looks up).

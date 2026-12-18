@@ -87,7 +87,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
 			skill_allow, skill_unpicked, skip_project_context, acp_initialized,
-			source_app, source_key, tool_policy_custom
+			source_app, source_key, tool_policy_custom, kb_collections
 		FROM agents ORDER BY id
 	`)
 	if err != nil {
@@ -98,7 +98,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON string
+		var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
 		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
@@ -111,7 +111,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
 			&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
-			&a.SourceApp, &a.SourceKey, &toolPolicyCustom,
+			&a.SourceApp, &a.SourceKey, &toolPolicyCustom, &kbCollectionsJSON,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
@@ -156,6 +156,15 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			var names []string
 			if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
 				a.SkillUnpicked = model.NormalizeSkillNames(names)
+			}
+		}
+		// Unreadable knowledge-base checklist keeps the zero value (empty),
+		// which by the default table means "every collection on" — the same
+		// default a fresh row gets, and the same direction as the MCP policy.
+		if kbCollectionsJSON != "" && kbCollectionsJSON != jsonNull {
+			var policy model.KBCollectionPolicy
+			if err := json.Unmarshal([]byte(kbCollectionsJSON), &policy); err == nil {
+				a.KBCollections = policy.Normalized()
 			}
 		}
 
@@ -222,8 +231,8 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom, kb_collections)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
@@ -254,6 +263,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			source_app = excluded.source_app,
 			source_key = excluded.source_key,
 			tool_policy_custom = excluded.tool_policy_custom,
+			kb_collections = excluded.kb_collections,
 			updated_at = CURRENT_TIMESTAMP
 	`, agentInsertArgs(agent, cols)...)
 	if err != nil {
@@ -394,6 +404,7 @@ type agentJSONColumns struct {
 	toolPolicy    string
 	skillAllow    string
 	skillUnpicked string
+	kbCollections string
 }
 
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
@@ -445,6 +456,10 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	if err != nil {
 		return agentJSONColumns{}, fmt.Errorf("marshal skill_unpicked: %w", err)
 	}
+	kbCollections, err := json.Marshal(agent.KBCollections.Normalized())
+	if err != nil {
+		return agentJSONColumns{}, fmt.Errorf("marshal kb_collections: %w", err)
+	}
 
 	return agentJSONColumns{
 		models:        string(modelsJSON),
@@ -454,6 +469,7 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 		toolPolicy:    toolPolicy,
 		skillAllow:    string(skillAllow),
 		skillUnpicked: string(skillUnpicked),
+		kbCollections: string(kbCollections),
 	}, nil
 }
 
@@ -468,7 +484,7 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.configOptions,
 		cols.mcpServers, cols.toolPolicy, cols.skillAllow, cols.skillUnpicked, boolToInt(agent.SkipProjectContext),
-		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom),
+		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom), cols.kbCollections,
 	}
 }
 
@@ -701,6 +717,9 @@ type AgentPatch struct {
 	SkillAllow *[]string
 	// SkillUnpicked replaces the names explicitly UNTICKED. See SkillAllow.
 	SkillUnpicked *[]string
+	// KBCollections replaces the agent's knowledge-base checklist (collection
+	// ids). Nil leaves it untouched.
+	KBCollections *model.KBCollectionPolicy
 	// SkipProjectContext turns AGENTS.md / CLAUDE.md injection off (or back on)
 	// for this agent. Built-in backend only — external backends read those
 	// files themselves.
@@ -842,6 +861,13 @@ func agentPolicySetClauses(patch AgentPatch) ([]string, []any, error) {
 			return nil, nil, err
 		}
 		addSet("tool_policy", encoded)
+	}
+	if patch.KBCollections != nil {
+		encoded, err := json.Marshal(patch.KBCollections.Normalized())
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal kb_collections: %w", err)
+		}
+		addSet("kb_collections", string(encoded))
 	}
 	return clauses, args, nil
 }
@@ -1162,6 +1188,13 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		MCPServers:         source.MCPServers,
 		ToolPolicy:         source.ToolPolicy,
 		SkipProjectContext: source.SkipProjectContext,
+		// The knowledge-base checklist describes the same backend+persona, so
+		// the copy keeps it too (deep-copied: a duplicate must not share the
+		// original's slices).
+		KBCollections: model.KBCollectionPolicy{
+			Picked:   append([]int64(nil), source.KBCollections.Picked...),
+			Unpicked: append([]int64(nil), source.KBCollections.Unpicked...),
+		},
 	}
 	copy(clone.ThinkingEffortLevels, source.ThinkingEffortLevels)
 	// Per-model generic config-option defaults (issue #746) ARE copied: the

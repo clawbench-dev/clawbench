@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,6 +92,12 @@ func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	// self-test routes below).
 	if strings.HasSuffix(path, "/skills") {
 		ServeAgentSkills(w, r)
+		return
+	}
+	// The per-agent knowledge-base catalog for the settings panel. Same
+	// shape and same forwarding rule as /skills above.
+	if strings.HasSuffix(path, "/kb-collections") {
+		ServeAgentKBCollections(w, r)
 		return
 	}
 	// Forwarded regardless of method so a wrong one answers 405 instead of
@@ -581,6 +588,13 @@ func backendInstallCmd(backend string) string {
 }
 
 func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
+	// 兜底清理：名单里可能留着已经删掉的 MCP 服务 / 技能 / 知识库。删除时的
+	// 清理（agentstore.PruneXxx）覆盖了走接口的路径，但直接改 config.yaml 删
+	// 服务、手动删技能目录这些不走接口，只有这里能兜住。
+	//
+	// 只在有人读列表时做——开销是几条查询，不值得为它开一个定时任务。
+	pruneStaleChecklists()
+
 	configMutex.RLock()
 	agents := model.GetAgentList()
 	defaultAgent := model.GetDefaultAgentID()
@@ -1392,6 +1406,24 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		ap.MCPServers = &policy
 	}
 
+	// Knowledge-base checklist: which collections this agent may read and
+	// write. Same shape as the MCP checklist above, but the entries are
+	// collection IDS (a collection can be renamed; a name would break the
+	// binding).
+	if v, exists := patch["kb_collections"]; exists {
+		raw, ok := v.(map[string]any)
+		if !ok {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		policy, err := decodeKBChecklist(raw)
+		if err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		ap.KBCollections = &policy
+	}
+
 	// Tool grant (built-in backend only). Decoded from the same raw JSON the
 	// agent's own column uses, so the client sends one shape and the server
 	// stores it verbatim (after normalization).
@@ -1691,6 +1723,13 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		if ap.SkillUnpicked != nil {
 			agent.SkillUnpicked = append([]string(nil), (*ap.SkillUnpicked)...)
+		}
+		if ap.KBCollections != nil {
+			// Same slice-copy reasoning as the MCP policy above.
+			policy := *ap.KBCollections
+			policy.Picked = append([]int64(nil), policy.Picked...)
+			policy.Unpicked = append([]int64(nil), policy.Unpicked...)
+			agent.KBCollections = policy
 		}
 		if ap.ClearProjectID {
 			agent.ProjectID = nil
@@ -2904,6 +2943,51 @@ func stringListField(v any) ([]string, error) {
 			return nil, fmt.Errorf("expected an array of strings")
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// decodeKBChecklist parses the knowledge-base checklist payload of PATCH
+// /api/agents.
+//
+// 形状：{"picked":[1,2],"unpicked":[3]}。两个字段都是整数数组，缺省等于空。
+// 与 MCP 的清单同构，区别只在条目是知识库编号而不是名字。
+func decodeKBChecklist(raw map[string]any) (model.KBCollectionPolicy, error) {
+	for key := range raw {
+		if key != "picked" && key != "unpicked" {
+			return model.KBCollectionPolicy{}, fmt.Errorf("unknown field %q", key)
+		}
+	}
+	policy := model.KBCollectionPolicy{}
+	var err error
+	if policy.Picked, err = int64ListField(raw["picked"]); err != nil {
+		return model.KBCollectionPolicy{}, err
+	}
+	if policy.Unpicked, err = int64ListField(raw["unpicked"]); err != nil {
+		return model.KBCollectionPolicy{}, err
+	}
+	return policy.Normalized(), nil
+}
+
+// int64ListField reads a JSON array of integers, rejecting any other shape.
+// JSON numbers arrive as float64, so a fractional value is refused rather than
+// truncated: "1.5" is not a collection id and silently rounding it would point
+// the binding at a different collection.
+func int64ListField(v any) ([]int64, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected an array of integers")
+	}
+	out := make([]int64, 0, len(list))
+	for _, item := range list {
+		n, ok := item.(float64)
+		if !ok || n != math.Trunc(n) {
+			return nil, fmt.Errorf("expected an array of integers")
+		}
+		out = append(out, int64(n))
 	}
 	return out, nil
 }

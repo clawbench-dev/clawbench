@@ -49,7 +49,7 @@ func newMCPToolsHost(t *testing.T) (*mcpToolsHost, *Gateway) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return h, NewGateway(srv.URL, dir)
+	return h, NewGateway(srv.URL, dir, "")
 }
 
 func (h *mcpToolsHost) payload() map[string]any {

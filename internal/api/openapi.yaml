@@ -9649,14 +9649,16 @@ paths:
         `project_scope`/`provider_id`/`mcp_servers`（勾选清单 `{"picked":["a"],"unpicked":["b"]}`，
         两处都没写的服务按默认表勾上）/
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
-        `skill_unpicked`（显式取消的技能名）。
+        `skill_unpicked`（显式取消的技能名）/
+        `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）。
         名称全局唯一，冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
         `acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
-        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`。
+        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`/
+        `kb_collections`。
         `avatar` 为原始 SVG 字符串或上传图片的 `data:image/...` URI；空串恢复内置图标，
         非空时校验大小、格式与安全性。`avatar_style`/`avatar_seed` 记录生成头像所用的
         DiceBear 风格与种子（上传图片与旧头像为空）；更换 `avatar` 时未同时提供的来源字段
@@ -9697,6 +9699,13 @@ paths:
         （默认）。**只对内置智能体（`backend=builtin`）有意义**：外部 CLI 自己会读
         这些文件。其余后端上也接受该字段（同 `tool_policy`），以便先配置再切换后端。
         改动下一轮生效，无需重启。
+
+        `kb_collections` 是知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`（整数数组，
+        条目是知识库编号而不是名字——库可以改名）。判据与 `mcp_servers` 同构：
+        在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → 勾（所以新建的
+        知识库自动对所有智能体生效）。**它同时是权限**：经 MCP 工具（内置服务的
+        启动命令里带 `--agent-id`）访问知识库时，没勾上的库在接口层被拒；浏览器
+        请求不带身份，不受这份清单限制。
 
         `skill_allow` 是显式勾上的技能名（字符串数组，写入时规范化），`skill_unpicked`
         是显式取消的技能名。勾没勾的判据：在 `skill_allow` 里 → 勾；在 `skill_unpicked`
@@ -10133,6 +10142,41 @@ paths:
                     description: |
                       本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
                       项目技能不会出现在 `others` 里；界面据此提示用户先选项目。
+        "404":
+          description: 智能体不存在（`AgentNotFound`）
+
+  /api/agents/{id}/kb-collections:
+    get:
+      tags: [Agents]
+      summary: 列出该智能体可见的知识库及其勾选状态
+      description: |
+        智能体配置页「知识库」抽屉的数据源。返回当前项目可见的知识库（全局库 +
+        当前项目库，按请求 Cookie 限定），每个带 `selected`——服务端按统一判据
+        （`kb_collections` 的 `picked` / `unpicked` / 默认勾上）算出的勾选状态，
+        前端只负责显示。
+
+        **默认勾上**：两份名单都没写的知识库算勾上，所以新建一个知识库会自动对
+        所有智能体生效。要关掉就在该智能体的清单里取消勾选。
+      operationId: agentKbCollectionsList
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 该智能体可见的知识库清单
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  collections:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentKbCollectionRow"
+                  project_path:
+                    type: string
+                    description: |
+                      本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
+                      项目知识库不会出现在 `collections` 里。
         "404":
           description: 智能体不存在（`AgentNotFound`）
 
@@ -15546,3 +15590,27 @@ components:
         locked:
           type: boolean
           description: 该技能位于智能体自己会加载的目录，勾选不会生效
+    AgentKbCollectionRow:
+      type: object
+      description: |
+        智能体配置页「知识库」抽屉的一行。`selected` 是服务端按统一判据
+        （`kb_collections` 的 `picked` / `unpicked` / 默认勾上）算出的勾选状态。
+      properties:
+        id:
+          type: integer
+          description: 知识库编号（清单里存的就是它）
+        name:
+          type: string
+        scope:
+          type: string
+          enum: [global, project]
+          description: 全局库（任何项目可见）或项目库（只在所属项目可见）
+        description:
+          type: string
+        doc_count:
+          type: integer
+        failed_count:
+          type: integer
+        selected:
+          type: boolean
+          description: 该知识库在这个智能体的清单里是勾上的（服务端算好）

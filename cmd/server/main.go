@@ -28,6 +28,7 @@ import (
 	// Registers every backend sub-package for its init() side effect.
 	// Generated: add a backend by creating its directory, then
 	// go generate ./internal/ai/backends/all
+	"clawbench/internal/agentstore"
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/cfgmigrate"
@@ -877,6 +878,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Parse CLI flags
 	cliPort := 0
 	cliDataDir := ""
+	// cliAgentID 只在 --mcp-server 模式下有意义：它说「这个 MCP 子进程是给
+	// 哪个智能体用的」，由内置服务的启动命令传进来（见
+	// internal/mcpserver/builtin.go 的 builtinServerArgs）。空值 = 不带身份，
+	// 回调主进程时不发身份头，权限按「不是任何智能体」处理（与浏览器同）。
+	cliAgentID := ""
 	// cliHost is "" when --host was not given, which must stay distinguishable
 	// from an explicit empty value: "" means "keep whatever config.yaml says"
 	// (0.0.0.0 by default), not "bind nowhere".
@@ -892,6 +898,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		if arg == "--host" && i+1 < len(os.Args[1:]) {
 			cliHost = os.Args[i+2]
+		}
+		if arg == "--agent-id" && i+1 < len(os.Args[1:]) {
+			cliAgentID = os.Args[i+2]
 		}
 	}
 	// Managed mode: the desktop shell owns this process (it starts it, holds
@@ -928,7 +937,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 主进程抢同一个数据目录（一个数据目录只能跑一个服务）。
 	if hasFlag("--mcp-server") {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-		if err := mcpserver.Run(context.Background(), model.DataDir); err != nil {
+		if err := mcpserver.Run(context.Background(), model.DataDir, cliAgentID); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -1995,6 +2004,31 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		return id, ok && err == nil
 	})
 	skill.StartGitSyncWorker()
+
+	// 技能清单清理：每次扫描之后把「已经不存在于任何来源的技能名」从所有
+	// 智能体的技能清单里摘掉。技能没有单一删除入口（目录 / Git 仓库 / 市场
+	// 三条路），扫描是它们唯一的共同终点。
+	skill.RegisterSkillPruner(func(exists func(string) bool) {
+		if _, err := agentstore.PruneSkillNames(exists); err != nil {
+			slog.Warn("skill: prune agent skill checklists failed", "err", err)
+		}
+	})
+	// 项目技能也算「存在」：它们会被写进 skill_allow，但不在全局技能表里。
+	// 没有这个回调，清理会把用户的项目技能勾选当垃圾删掉。
+	skill.RegisterProjectPathsForPrune(func() []string {
+		items, err := service.ListAllProjects()
+		if err != nil {
+			slog.Warn("skill: list projects for checklist cleanup failed", "err", err)
+			return nil
+		}
+		paths := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.Path != "" {
+				paths = append(paths, it.Path)
+			}
+		}
+		return paths
+	})
 
 	// Protocols is assigned below, once `scheme` is known: it must enable
 	// HTTP/1.1 explicitly (the WebSocket endpoints need http.Hijacker, which

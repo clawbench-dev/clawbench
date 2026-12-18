@@ -52,7 +52,7 @@ func newSecretsHost(t *testing.T) (*secretsHost, *Gateway) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return h, NewGateway(srv.URL, dir)
+	return h, NewGateway(srv.URL, dir, "")
 }
 
 func connectSecrets(t *testing.T, gw *Gateway) *mcp.ClientSession {

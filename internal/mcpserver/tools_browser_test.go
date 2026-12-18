@@ -27,7 +27,7 @@ func newBrowserHost(t *testing.T, imageBase64 string) *Gateway {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return NewGateway(srv.URL, dir)
+	return NewGateway(srv.URL, dir, "")
 }
 
 func connectBrowser(t *testing.T, gw *Gateway) *mcp.ClientSession {
@@ -103,7 +103,7 @@ func recordingBrowserHost(t *testing.T, calls *[]recordingCall) *Gateway {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return NewGateway(srv.URL, dir)
+	return NewGateway(srv.URL, dir, "")
 }
 
 // TestBrowserToolsForwardCommandAndArgs 逐个调用 16 个浏览器工具，确认
@@ -171,7 +171,7 @@ func TestBrowserToolsPropagateGatewayError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	session := connectBrowser(t, NewGateway(srv.URL, dir))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, ""))
 
 	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "browser_navigate",

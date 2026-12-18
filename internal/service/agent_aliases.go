@@ -35,4 +35,9 @@ var (
 	LoadAgentsIntoMemory    = agentstore.LoadAgentsIntoMemory
 	DuplicateAgent          = agentstore.DuplicateAgent
 	CreateCustomACPAgent    = agentstore.CreateCustomACPAgent
+	// 名单清理：删掉一个 MCP 服务 / 技能 / 知识库之后，把它从所有智能体的
+	// 清单里摘掉（否则同名复活会把旧勾选套到新东西上）。
+	PruneKBCollections = agentstore.PruneKBCollections
+	PruneMCPServers    = agentstore.PruneMCPServers
+	PruneSkillNames    = agentstore.PruneSkillNames
 )

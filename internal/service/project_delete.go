@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/dbschema"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/kb"
 	"clawbench/internal/rag"
 	"clawbench/internal/skill"
@@ -136,6 +137,12 @@ func DeleteProjectData(id int64) error {
 	// Knowledge base collections scoped to this project, plus their stored
 	// copies. Best-effort for the same reason as RAG: the rows are already gone.
 	kb.DeleteProjectData(id)
+	// 删项目会连带删掉它名下的知识库，那些库的编号要从所有智能体的清单里
+	// 摘掉——否则以后新建一个库拿到同一个编号时，旧勾选会套到新库上。
+	if _, err := agentstore.PruneKBCollections(kb.CollectionExists); err != nil {
+		slog.Warn("failed to prune knowledge-base checklists for deleted project",
+			slog.Int64("project_id", id), slog.String("err", err.Error()))
+	}
 	// Skill sources scoped to this project (git repositories and user
 	// directories) live in config.yaml and on disk, not in a table, so the row
 	// deletions above do not touch them. Left behind they would be unreachable —

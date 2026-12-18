@@ -10,6 +10,12 @@ import (
 // MCPTokenHeader 是 MCP 子进程回调主进程时携带的令牌头。
 const MCPTokenHeader = "X-ClawBench-MCP-Token" //nolint:gosec // 这是请求头名，不是凭证
 
+// AgentIDHeader 是 MCP 子进程回调主进程时声称的「我是哪个智能体」。
+//
+// 值与内置服务启动命令里的 --agent-id 同源。它**只在令牌校验通过时才算数**
+// （见 MCPAgentID）：单独认这个头等于让浏览器也能冒充任意智能体。
+const AgentIDHeader = "X-ClawBench-Agent-ID"
+
 // mcpToken 是当前生效的 MCP 令牌，由主进程启动时通过 SetMCPToken 写入。
 //
 // 用包级变量而不是注入到每个 handler：令牌只有一个来源（启动时写的令牌文件），
@@ -76,6 +82,25 @@ func ClassifyMCPToken(r *http.Request) MCPAuth {
 		return MCPAuthAttemptedInvalid
 	}
 	return MCPAuthValid
+}
+
+// MCPAgentID 返回这次 MCP 回调声称的智能体身份。
+//
+// 只有令牌校验通过（ClassifyMCPToken == MCPAuthValid）时才认这个头：单独认
+// 它等于让任何能发 HTTP 请求的人冒充任意智能体。令牌校验失败时返回 false，
+// 调用方应按「不知道是谁」处理。
+//
+// 第二个返回值 false 有两种情况，对调用方是同一件事：这不是 MCP 回调（浏览
+// 器），或者子进程没带身份（老配置、第三方服务没写 {{AGENT_ID}} 占位符）。
+func MCPAgentID(r *http.Request) (string, bool) {
+	if ClassifyMCPToken(r) != MCPAuthValid {
+		return "", false
+	}
+	id := r.Header.Get(AgentIDHeader)
+	if id == "" {
+		return "", false
+	}
+	return id, true
 }
 
 // originAllowed 只放行「没有 Origin」与「Origin 指向本机」两种情况。

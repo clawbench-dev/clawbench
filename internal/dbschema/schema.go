@@ -543,6 +543,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
 	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user ticked (canonical)
 	skill_unpicked TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user unticked
+	kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}',  -- per-agent knowledge-base checklist (collection ids)
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
 	source_app TEXT NOT NULL DEFAULT '',  -- installed app id; empty = ordinary agent
 	source_key TEXT NOT NULL DEFAULT '',  -- agent id inside that app's manifest

@@ -329,6 +329,8 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// (skill_unpicked). A name in neither follows the source default.
 		"skill_allow":    true,
 		"skill_unpicked": true,
+		// Per-agent knowledge-base checklist (collection ids).
+		"kb_collections": true,
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,
