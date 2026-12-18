@@ -376,6 +376,79 @@ describe('screenshot picker document', () => {
     expect(fn![0]).toMatch(/ctx\.drawImage\(\s*ink/)
   })
 
+  it('batches repaints to one per frame instead of one per pointer event', () => {
+    // A 120Hz mouse reports several moves inside one frame; each handler used
+    // to repaint immediately, so dragging a region redrew three full-screen
+    // layers per visible frame. The scheduled runs collapse into one.
+    expect(html).toContain('function scheduleFrame(')
+    expect(html).toContain('function scheduleInk(')
+    expect(html).toContain('const pendingPaints = new Set()')
+    expect(html).toContain('for (const run of runs) run()')
+    // A direct call must drop itself from the queue, or the same paint would
+    // run twice in one frame.
+    expect(html).toMatch(/function drawInk\(\) \{\s*pendingPaints\.delete\(drawInk\)/)
+    expect(html).toMatch(/function drawDim\(\) \{\s*pendingPaints\.delete\(drawDim\)/)
+    // The drag path schedules instead of painting inline.
+    const move = /window\.addEventListener\('pointermove'[\s\S]*?\n        \}\)/.exec(html)
+    expect(move, 'missing the pointermove listener').toBeTruthy()
+    expect(move![0]).not.toContain('drawDim()')
+    expect(move![0]).not.toContain('drawInk()')
+    expect(move![0]).toContain('scheduleInk()')
+    // Freehand drawing repaints through the scheduler too.
+    const draw = /function updateDraw\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(draw, 'missing updateDraw').toBeTruthy()
+    expect(draw![0]).toContain('scheduleInk()')
+  })
+
+  it('masks the area outside the region with boxes, not a full-screen canvas', () => {
+    // Repainting a full-screen canvas on every move was the most expensive
+    // part of dragging the region.
+    expect(html).not.toContain('<canvas id="dim">')
+    for (const id of ['dimTop', 'dimBottom', 'dimLeft', 'dimRight']) {
+      expect(html, `missing ${id}`).toContain(`id="${id}"`)
+    }
+    expect(html).toMatch(/\.dimBox \{[^}]*background: rgba\(0, 0, 0, 0\.45\)/)
+    const dim = /function drawDim\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(dim, 'missing drawDim').toBeTruthy()
+    // Four boxes around the hole: the selection stays clear.
+    expect(dim![0]).toContain('dimTop.style.height')
+    expect(dim![0]).toContain('dimRight.style.left')
+    // The ink canvas is still the only canvas to resize.
+    expect(html).toContain('for (const canvas of [ink])')
+  })
+
+  it('samples the eyedropper once per frame and only when the pixel changed', () => {
+    // 81 pixels read back from the GPU plus 81 cell fills, several times per
+    // frame, was the hover cost.
+    expect(html).toContain('function paintPicker(')
+    const pick = /function updatePicker\(e, p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(pick, 'missing updatePicker').toBeTruthy()
+    expect(pick![0]).toContain('scheduleFrame(paintPicker)')
+    expect(pick![0]).not.toContain('getImageData')
+    const paint = /function paintPicker\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(paint, 'missing paintPicker').toBeTruthy()
+    expect(paint![0]).toContain('if (key !== pickSampleKey)')
+    expect(paint![0]).toContain('pickSampleKey = key')
+    // Hiding drops a queued repaint, or the box would come back for one frame.
+    const hide = /function hidePicker\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(hide, 'missing hidePicker').toBeTruthy()
+    expect(hide![0]).toContain('pendingPaints.delete(paintPicker)')
+  })
+
+  it('rejects far-away strokes before walking their segments', () => {
+    // Hit testing runs for every annotation on every pointer move; a long
+    // stroke has hundreds of segments.
+    const hit = /function hitAnnotation\(a, p, ctx\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(hit, 'missing hitAnnotation').toBeTruthy()
+    const stroke = /if \(a\.type === 'pen' \|\| a\.type === 'mosaic'\) \{[\s\S]*?\n          \}/.exec(hit![0])
+    expect(stroke, 'missing the stroke branch').toBeTruthy()
+    expect(stroke![0]).toContain('const box = boundsOf(a, ctx)')
+    expect(stroke![0]).toContain('p.x < box.x - pad')
+    // The bounding box is memoised too, keyed by point count and brush width.
+    expect(html).toContain('const penBoundsCache = new WeakMap()')
+    expect(html).toContain('const sig = `${a.points.length}|${a.width}`')
+  })
+
   it('takes its toolbar icons from the project icon set', () => {
     // The document is loaded outside the bundle, so the shape data is copied
     // from lucide-vue-next rather than hand-drawn; the mosaic tool has no

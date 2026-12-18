@@ -51,12 +51,18 @@
         object-fit: fill;
         -webkit-user-drag: none;
       }
-      #dim,
       #ink {
         position: fixed;
         inset: 0;
         width: 100%;
         height: 100%;
+        pointer-events: none;
+      }
+      /* Four boxes around the selection hole, instead of a full-screen canvas
+         that had to be repainted on every pointer move. */
+      .dimBox {
+        position: fixed;
+        background: rgba(0, 0, 0, 0.45);
         pointer-events: none;
       }
       #stage {
@@ -417,7 +423,10 @@
   </head>
   <body>
     <img id="shot" alt="" draggable="false" />
-    <canvas id="dim"></canvas>
+    <div id="dimTop" class="dimBox"></div>
+    <div id="dimBottom" class="dimBox" hidden></div>
+    <div id="dimLeft" class="dimBox" hidden></div>
+    <div id="dimRight" class="dimBox" hidden></div>
     <canvas id="ink"></canvas>
     <div id="stage"></div>
     <div id="sel">
@@ -518,7 +527,10 @@
       (() => {
         const host = window.ScreenshotHost || null
         const shot = document.getElementById('shot')
-        const dim = document.getElementById('dim')
+        const dimTop = document.getElementById('dimTop')
+        const dimBottom = document.getElementById('dimBottom')
+        const dimLeft = document.getElementById('dimLeft')
+        const dimRight = document.getElementById('dimRight')
         const ink = document.getElementById('ink')
         const stage = document.getElementById('stage')
         const selEl = document.getElementById('sel')
@@ -573,6 +585,41 @@
         /** A small scratch canvas used by the mosaic brush for each stamp. */
         const mosaicPatch = document.createElement('canvas')
         const mosaicPatchCtx = mosaicPatch.getContext('2d')
+
+        /**
+         * Repaints are batched per frame. A pointer can fire several moves in
+         * one frame (120Hz mice, coalesced events) and every handler used to
+         * repaint immediately — dragging a region redrew the dim layer, the ink
+         * layer and the toolbar three times for one visible frame.
+         */
+        const pendingPaints = new Set()
+        let frameQueued = false
+
+        /** Queue a repaint for the next frame; duplicates collapse into one. */
+        function scheduleFrame(fn) {
+          pendingPaints.add(fn)
+          if (frameQueued) return
+          frameQueued = true
+          requestAnimationFrame(() => {
+            frameQueued = false
+            const runs = [...pendingPaints]
+            pendingPaints.clear()
+            for (const run of runs) run()
+          })
+        }
+
+        /** Queue an ink repaint. Callers that must paint NOW call drawInk. */
+        function scheduleInk() {
+          scheduleFrame(drawInk)
+        }
+
+        function scheduleDim() {
+          scheduleFrame(drawDim)
+        }
+
+        function scheduleSelDom() {
+          scheduleFrame(updateSelDom)
+        }
 
         // ── labels ───────────────────────────────────────────────────────────
 
@@ -680,7 +727,7 @@
 
         function resizeCanvases() {
           dpr = window.devicePixelRatio || 1
-          for (const canvas of [dim, ink]) {
+          for (const canvas of [ink]) {
             canvas.width = Math.max(1, Math.round(window.innerWidth * dpr))
             canvas.height = Math.max(1, Math.round(window.innerHeight * dpr))
           }
@@ -688,12 +735,46 @@
 
         /** Darken everything except the selected hole. */
         function drawDim() {
-          const ctx = dim.getContext('2d')
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.45)'
-          ctx.fillRect(0, 0, window.innerWidth, window.innerHeight)
-          if (sel) ctx.clearRect(sel.x, sel.y, sel.w, sel.h)
+          pendingPaints.delete(drawDim)
+          // A DOM mask, not a canvas: the full-screen canvas was repainted on
+          // every pointer move of a drag (two full-screen clears + a fill at
+          // device resolution), which was the most expensive part of moving
+          // the region. Four boxes around the hole cost a style write instead.
+          if (!sel) {
+            dimTop.hidden = false
+            dimTop.style.left = '0px'
+            dimTop.style.top = '0px'
+            dimTop.style.width = '100%'
+            dimTop.style.height = '100%'
+            dimBottom.hidden = true
+            dimLeft.hidden = true
+            dimRight.hidden = true
+            return
+          }
+          const x = Math.max(0, sel.x)
+          const y = Math.max(0, sel.y)
+          const right = Math.min(window.innerWidth, sel.x + sel.w)
+          const bottom = Math.min(window.innerHeight, sel.y + sel.h)
+          dimTop.hidden = false
+          dimTop.style.left = '0px'
+          dimTop.style.top = '0px'
+          dimTop.style.width = '100%'
+          dimTop.style.height = `${y}px`
+          dimBottom.hidden = false
+          dimBottom.style.left = '0px'
+          dimBottom.style.top = `${bottom}px`
+          dimBottom.style.width = '100%'
+          dimBottom.style.height = `${Math.max(0, window.innerHeight - bottom)}px`
+          dimLeft.hidden = x <= 0
+          dimLeft.style.left = '0px'
+          dimLeft.style.top = `${y}px`
+          dimLeft.style.width = `${x}px`
+          dimLeft.style.height = `${Math.max(0, bottom - y)}px`
+          dimRight.hidden = right >= window.innerWidth
+          dimRight.style.left = `${right}px`
+          dimRight.style.top = `${y}px`
+          dimRight.style.width = `${Math.max(0, window.innerWidth - right)}px`
+          dimRight.style.height = `${Math.max(0, bottom - y)}px`
         }
 
         function drawAnnotation(ctx, a) {
@@ -854,6 +935,7 @@
         }
 
         function drawInk() {
+          pendingPaints.delete(drawInk)
           const ctx = ink.getContext('2d')
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
           ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
@@ -866,12 +948,13 @@
           if (current) drawAnnotation(ctx, current)
           ctx.restore()
         }
-
         // ── geometry ─────────────────────────────────────────────────────────
 
         const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
         /** Memoised text bounds, keyed by the annotation object (see boundsOf). */
         let textBoundsCache = new WeakMap()
+        /** Memoised pen/mosaic bounds, same idea (see boundsOf). */
+        const penBoundsCache = new WeakMap()
 
         function point(e) {
           return { x: clamp(e.clientX, 0, window.innerWidth), y: clamp(e.clientY, 0, window.innerHeight) }
@@ -921,6 +1004,7 @@
         // ── selection chrome ─────────────────────────────────────────────────
 
         function updateSelDom() {
+          pendingPaints.delete(updateSelDom)
           const on = !!sel && sel.w >= 1 && sel.h >= 1
           selEl.classList.toggle('on', on)
           if (!on) return
@@ -1089,6 +1173,13 @@
             return bounds
           }
           if (a.type === 'pen' || a.type === 'mosaic') {
+            // Memoised too: a long stroke has hundreds of points, and a hit
+            // test on every pointer move walked all of them. The signature
+            // covers the two things that change its extent (the point count
+            // while drawing, and the brush width from the wheel).
+            const sig = `${a.points.length}|${a.width}`
+            const cached = penBoundsCache.get(a)
+            if (cached && cached.sig === sig) return cached.bounds
             let minX = Infinity
             let minY = Infinity
             let maxX = -Infinity
@@ -1099,14 +1190,17 @@
               maxX = Math.max(maxX, q.x)
               maxY = Math.max(maxY, q.y)
             }
-            if (minX === Infinity) return { x: 0, y: 0, w: 0, h: 0 }
-            const pad = a.width / 2
-            return {
-              x: minX - pad,
-              y: minY - pad,
-              w: Math.max(1, maxX - minX + a.width),
-              h: Math.max(1, maxY - minY + a.width),
-            }
+            const bounds =
+              minX === Infinity
+                ? { x: 0, y: 0, w: 0, h: 0 }
+                : {
+                    x: minX - a.width / 2,
+                    y: minY - a.width / 2,
+                    w: Math.max(1, maxX - minX + a.width),
+                    h: Math.max(1, maxY - minY + a.width),
+                  }
+            penBoundsCache.set(a, { sig, bounds })
+            return bounds
           }
           return {
             x: Math.min(a.x1, a.x2),
@@ -1140,6 +1234,17 @@
           }
           if (a.type === 'pen' || a.type === 'mosaic') {
             const tol = Math.max(6, a.width / 2 + pad)
+            // A cheap bounding-box reject first: a long stroke has hundreds of
+            // segments and this runs for every annotation on every move.
+            const box = boundsOf(a, ctx)
+            if (
+              p.x < box.x - pad ||
+              p.x > box.x + box.w + pad ||
+              p.y < box.y - pad ||
+              p.y > box.y + box.h + pad
+            ) {
+              return false
+            }
             if (a.points.length === 1) {
               return Math.hypot(p.x - a.points[0].x, p.y - a.points[0].y) <= tol
             }
@@ -1169,7 +1274,6 @@
           }
           return null
         }
-
         /** A deep copy of the geometry, so a clamped drag can be re-applied. */
         function geometryOf(a) {
           if (a.type === 'text') return { x: a.x, y: a.y, size: a.size, maxWidth: a.maxWidth }
@@ -1228,8 +1332,8 @@
                   ? bottom - (b.y + b.h)
                   : 0
           if (fixX || fixY) applyOffset(a, origin, dx + fixX, dy + fixY)
-          drawInk()
-          updateElBox()
+          scheduleInk()
+          scheduleFrame(updateElBox)
         }
 
         /** Pick an annotation (dashed box + handles) or clear the pick. */
@@ -1400,8 +1504,8 @@
             a.x2 = mapX(o.x2, true)
             a.y2 = mapY(o.y2, true)
           }
-          drawInk()
-          updateElBox()
+          scheduleInk()
+          scheduleFrame(updateElBox)
         }
 
         /**
@@ -1499,7 +1603,7 @@
             current.x2 = q.x
             current.y2 = q.y
           }
-          drawInk()
+          scheduleInk()
         }
 
         function finishDraw(p) {
@@ -1584,8 +1688,16 @@
 
         /** The sampled colour under the pointer, or null when it cannot be read. */
         let picked = null
+        /** Last sampled pixel; the magnifier is not repainted while it holds. */
+        let pickSampleKey = ''
+        /** Where the pointer was when a magnifier repaint was queued. */
+        let pickPointer = null
 
+        /** Hide the magnifier and drop any repaint still queued for it. */
         function hidePicker() {
+          pendingPaints.delete(paintPicker)
+          pickPointer = null
+          pickSampleKey = ''
           pickEl.hidden = true
           picked = null
         }
@@ -1600,6 +1712,11 @@
          * Show the magnifier at the pointer: a pixelated patch of the ORIGINAL
          * picture (not the dimmed or annotated one — the user wants the colour
          * that was on screen), with the centre pixel outlined.
+         *
+         * Only the decision happens per pointer event; the sampling and the
+         * paint are batched to one per frame (see paintPicker). Sampling reads
+         * 81 pixels back from the GPU and repaints 81 cells, and a mouse can
+         * report several positions in a single frame.
          */
         function updatePicker(e, p) {
           // The eyedropper belongs to the pointer tool only, and only inside
@@ -1619,56 +1736,73 @@
             hidePicker()
             return
           }
+          pickPointer = p
+          scheduleFrame(paintPicker)
+        }
+
+        /** Paint the magnifier for the position the pointer last reported. */
+        function paintPicker() {
+          pendingPaints.delete(paintPicker)
+          const p = pickPointer
+          if (!p || !sel || tool !== 'select' || !inside(p)) {
+            hidePicker()
+            return
+          }
           const sx = clamp(Math.round(p.x * scaleX), 0, pickCanvas.width - 1)
           const sy = clamp(Math.round(p.y * scaleY), 0, pickCanvas.height - 1)
-          const half = (PICK_CELLS - 1) / 2
-          // The patch is clamped at the picture's edges, so the sampled pixel
-          // is not always in the middle of it.
-          const originX = clamp(sx - half, 0, Math.max(0, pickCanvas.width - PICK_CELLS))
-          const originY = clamp(sy - half, 0, Math.max(0, pickCanvas.height - PICK_CELLS))
-          const patch = pickCtx.getImageData(originX, originY, PICK_CELLS, PICK_CELLS)
-          const centreX = sx - originX
-          const centreY = sy - originY
-          const off = (centreY * PICK_CELLS + centreX) * 4
-          const r = patch.data[off]
-          const g = patch.data[off + 1]
-          const b = patch.data[off + 2]
-          picked = { r, g, b }
+          // Same pixel as last frame: move the box, leave the pixels alone.
+          const key = `${sx},${sy}`
+          if (key !== pickSampleKey) {
+            pickSampleKey = key
+            const half = (PICK_CELLS - 1) / 2
+            // The patch is clamped at the picture's edges, so the sampled pixel
+            // is not always in the middle of it.
+            const originX = clamp(sx - half, 0, Math.max(0, pickCanvas.width - PICK_CELLS))
+            const originY = clamp(sy - half, 0, Math.max(0, pickCanvas.height - PICK_CELLS))
+            const patch = pickCtx.getImageData(originX, originY, PICK_CELLS, PICK_CELLS)
+            const centreX = sx - originX
+            const centreY = sy - originY
+            const off = (centreY * PICK_CELLS + centreX) * 4
+            const r = patch.data[off]
+            const g = patch.data[off + 1]
+            const b = patch.data[off + 2]
+            picked = { r, g, b }
 
-          // Paint the patch cell by cell: one patch pixel per cell, no smoothing.
-          // The backing store is PICK_SIZE CSS px times devicePixelRatio, so a
-          // cell is ~20 CSS px wide — large enough to aim at a single pixel.
-          const cell = pickView.width / PICK_CELLS
-          pickViewCtx.clearRect(0, 0, pickView.width, pickView.height)
-          pickViewCtx.imageSmoothingEnabled = false
-          for (let y = 0; y < PICK_CELLS; y++) {
-            for (let x = 0; x < PICK_CELLS; x++) {
-              const i = (y * PICK_CELLS + x) * 4
-              pickViewCtx.fillStyle = `rgb(${patch.data[i]}, ${patch.data[i + 1]}, ${patch.data[i + 2]})`
-              pickViewCtx.fillRect(x * cell, y * cell, cell, cell)
+            // Paint the patch cell by cell: one patch pixel per cell, no smoothing.
+            // The backing store is PICK_SIZE CSS px times devicePixelRatio, so a
+            // cell is ~20 CSS px wide — large enough to aim at a single pixel.
+            const cell = pickView.width / PICK_CELLS
+            pickViewCtx.clearRect(0, 0, pickView.width, pickView.height)
+            pickViewCtx.imageSmoothingEnabled = false
+            for (let y = 0; y < PICK_CELLS; y++) {
+              for (let x = 0; x < PICK_CELLS; x++) {
+                const i = (y * PICK_CELLS + x) * 4
+                pickViewCtx.fillStyle = `rgb(${patch.data[i]}, ${patch.data[i + 1]}, ${patch.data[i + 2]})`
+                pickViewCtx.fillRect(x * cell, y * cell, cell, cell)
+              }
             }
-          }
-          // Faint cell borders: without them neighbouring pixels of similar
-          // colour merge into a smooth wash and the grain disappears.
-          pickViewCtx.lineWidth = 1
-          pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.22)'
-          for (let i = 1; i < PICK_CELLS; i++) {
-            pickViewCtx.beginPath()
-            pickViewCtx.moveTo(i * cell + 0.5, 0)
-            pickViewCtx.lineTo(i * cell + 0.5, pickView.height)
-            pickViewCtx.moveTo(0, i * cell + 0.5)
-            pickViewCtx.lineTo(pickView.width, i * cell + 0.5)
-            pickViewCtx.stroke()
-          }
-          // A hollow marker around the sampled pixel: it must stay readable on
-          // any colour underneath, so it is drawn black then white.
-          pickViewCtx.lineWidth = 1
-          pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.9)'
-          pickViewCtx.strokeRect(centreX * cell - 1, centreY * cell - 1, cell + 2, cell + 2)
-          pickViewCtx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
-          pickViewCtx.strokeRect(centreX * cell, centreY * cell, cell, cell)
+            // Faint cell borders: without them neighbouring pixels of similar
+            // colour merge into a smooth wash and the grain disappears.
+            pickViewCtx.lineWidth = 1
+            pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.22)'
+            for (let i = 1; i < PICK_CELLS; i++) {
+              pickViewCtx.beginPath()
+              pickViewCtx.moveTo(i * cell + 0.5, 0)
+              pickViewCtx.lineTo(i * cell + 0.5, pickView.height)
+              pickViewCtx.moveTo(0, i * cell + 0.5)
+              pickViewCtx.lineTo(pickView.width, i * cell + 0.5)
+              pickViewCtx.stroke()
+            }
+            // A hollow marker around the sampled pixel: it must stay readable on
+            // any colour underneath, so it is drawn black then white.
+            pickViewCtx.lineWidth = 1
+            pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.9)'
+            pickViewCtx.strokeRect(centreX * cell - 1, centreY * cell - 1, cell + 2, cell + 2)
+            pickViewCtx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+            pickViewCtx.strokeRect(centreX * cell, centreY * cell, cell, cell)
 
-          pickValue.textContent = formatColor(r, g, b)
+            pickValue.textContent = formatColor(r, g, b)
+          }
           pickHint.textContent = labels.colorHint || 'Shift 切换格式 · C 复制'
           pickEl.hidden = false
           // Next to the pointer, flipped to the other side near an edge so the
@@ -1765,18 +1899,18 @@
           updateBrushCursor(p, overBar, false)
           if (mode === 'selecting') {
             sel = rectBetween(drag.start, p)
-            updateSelDom()
-            drawDim()
+            scheduleSelDom()
+            scheduleDim()
           } else if (mode === 'moving') {
             sel = moveRect(drag.origin, p.x - drag.start.x, p.y - drag.start.y)
-            updateSelDom()
-            drawDim()
-            drawInk()
+            scheduleSelDom()
+            scheduleDim()
+            scheduleInk()
           } else if (mode === 'resizing') {
             sel = resizeRect(drag.origin, drag.handle, p)
-            updateSelDom()
-            drawDim()
-            drawInk()
+            scheduleSelDom()
+            scheduleDim()
+            scheduleInk()
           } else if (mode === 'drawing') {
             updateDraw(p)
           } else if (mode === 'movingAnnotation') {
