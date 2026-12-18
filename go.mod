@@ -113,3 +113,7 @@ require (
 
 // ACP 协议库改为仓内副本，来源与改动规则见 third_party/acp-go-sdk/FORK.md。
 replace github.com/coder/acp-go-sdk => ./third_party/acp-go-sdk
+
+// anet 的 android 实现用 go:linkname 改标准库 net.zoneCache，GOOS=android 链接失败；
+// 仓内副本去掉这两处 linkname，原因与改动见 third_party/anet/FORK.md。
+replace github.com/wlynxg/anet => ./third_party/anet
