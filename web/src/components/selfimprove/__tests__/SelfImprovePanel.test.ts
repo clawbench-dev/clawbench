@@ -888,10 +888,11 @@ describe('SelfImprovePanel · 审查回归', () => {
 //
 // The panel's cards used to be three stacked bands (subject / meta / a row of
 // two text buttons), which is why the list read as flat strips. The row's
-// actions are now the shared 24dp icon buttons (`.icon-btn`), the destructive
-// one wearing the shared danger variant, and the card's sentence gets a body
-// slot of its own. jsdom has no CSS engine, so the shape is pinned by reading
-// the source.
+// actions are now icon-only pills from the shared `.fbtn` family
+// (`.fbtn-icon`), the destructive one wearing `.fbtn-danger` — the same
+// button language as the share centre's action row — and the card's sentence
+// gets a body slot of its own. jsdom has no CSS engine, so the shape is
+// pinned by reading the source.
 describe('SelfImprovePanel · 视觉契约', () => {
   async function panelSource(): Promise<string> {
     const { readFileSync } = await import('node:fs')
@@ -899,14 +900,15 @@ describe('SelfImprovePanel · 视觉契约', () => {
     return readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
   }
 
-  it('每张卡片上的编辑 / 删除是纯图标按钮，且删除用共享的危险色', async () => {
+  it('每张卡片上的编辑 / 删除是纯图标药丸，且删除用共享的危险色', async () => {
     const src = await panelSource()
     // Both actions appear twice (memory tab + skill tab), and each of them
-    // must be an icon button without visible text. Delete wears the shared
-    // `.is-danger` recipe (red at rest — on a touch screen there is no hover
-    // to reveal it), not a local colour of its own.
-    expect(src.match(/class="icon-btn"\s*[^>]*data-action="edit-(?:memory|skill)"/g) ?? []).toHaveLength(2)
-    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // must be an icon-only button from the shared pill family — the same
+    // `.fbtn .fbtn-icon` the share centre's action row uses (design-guide
+    // §按钮). Delete wears the shared `.fbtn-danger` pill (red at rest — on a
+    // touch screen there is no hover to reveal it), not a local colour.
+    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="edit-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
     // No visible label left on them: the icon is the only thing in the button.
     expect(src).not.toMatch(/Pencil[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.edit'\)/)
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.delete'\)/)
@@ -914,6 +916,9 @@ describe('SelfImprovePanel · 视觉契约', () => {
     // screen readers — the title is the only explanation left.
     expect(src).toMatch(/:title="t\('selfImprove\.memory\.edit'\)"/)
     expect(src).toMatch(/:aria-label="t\('selfImprove\.memory\.delete'\)"/)
+    // No local button shape may come back.
+    expect(src).not.toContain('class="si-litebtn')
+    expect(src).not.toMatch(/^\.icon-btn \{/m)
   })
 
   it('卡片正文有自己的槽位，整句不再被压成一行省略号', async () => {
@@ -932,12 +937,12 @@ describe('SelfImprovePanel · 视觉契约', () => {
     expect(rule).not.toMatch(/border:/)
   })
 
-  it('回收站：恢复与清空也是纯图标按钮，清空用共享危险色', async () => {
+  it('回收站：恢复与清空也是纯图标药丸，清空用共享危险色', async () => {
     const src = await panelSource()
-    // Restore is an icon button with no visible label on both deleted lists.
-    expect(src.match(/class="icon-btn"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
-    // Clearing the whole deleted block is destructive: same shared red recipe.
-    expect(src.match(/class="icon-btn is-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
+    // Restore is an icon-only pill with no visible label on both deleted lists.
+    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // Clearing the whole deleted block is destructive: same shared danger pill.
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
     expect(src).not.toMatch(/RotateCcw[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.restore'\)/)
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.clear'\)/)
   })
@@ -1138,7 +1143,7 @@ describe('SelfImprovePanel · 回收站单条彻底删除', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
-    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
     // 没有可见文字：图标是按钮里唯一的东西（title/aria-label 说明它）。
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.purge'\)/)
     expect(src).toMatch(/:title="t\('selfImprove\.deleted\.purge'\)"/)

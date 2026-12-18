@@ -150,14 +150,14 @@
                     ></textarea>
                     <div class="si-card__actions">
                       <button
-                        class="si-litebtn is-primary"
+                        class="fbtn fbtn-primary"
                         type="button"
                         :disabled="savingMemory || !editDraft.trim() || editDraft.trim() === m.content"
                         data-action="save-memory"
                         @click.stop="saveMemory(m)"
                       >{{ t('common.save') }}</button>
                       <button
-                        class="si-litebtn"
+                        class="fbtn"
                         type="button"
                         data-action="cancel-edit-memory"
                         @click.stop="cancelEditMemory"
@@ -180,7 +180,7 @@
                     </div>
                     <div class="si-card__actions">
                       <button
-                        class="si-litebtn si-litebtn--scope"
+                        class="fbtn"
                         type="button"
                         :disabled="savingMemory"
                         :title="m.scope === 'global' ? t('selfImprove.memory.demoteHint') : t('selfImprove.memory.promoteHint')"
@@ -189,11 +189,11 @@
                         :data-target-scope="m.scope === 'global' ? 'project' : 'global'"
                         @click.stop="toggleMemoryScope(m)"
                       >
-                        <component :is="m.scope === 'global' ? Folder : Globe" :size="13" />
+                        <component :is="m.scope === 'global' ? Folder : Globe" :size="14" />
                         {{ m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote') }}
                       </button>
                       <button
-                        class="icon-btn"
+                        class="fbtn fbtn-icon"
                         type="button"
                         :disabled="savingMemory"
                         :title="t('selfImprove.memory.edit')"
@@ -204,7 +204,7 @@
                         <Pencil :size="14" />
                       </button>
                       <button
-                        class="icon-btn is-danger"
+                        class="fbtn fbtn-icon fbtn-danger"
                         type="button"
                         :disabled="savingMemory"
                         :title="t('selfImprove.memory.delete')"
@@ -243,7 +243,7 @@
               </button>
               <span class="si-memgroup__rule" aria-hidden="true"></span>
               <button
-                class="icon-btn is-danger si-memgroup__clear"
+                class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
                 :title="t('selfImprove.deleted.clear')"
@@ -272,7 +272,7 @@
                 <p v-if="m.deleted_reason" class="si-memory__reason">{{ m.deleted_reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="icon-btn"
+                    class="fbtn fbtn-icon"
                     type="button"
                     :disabled="savingMemory"
                     :title="t('selfImprove.deleted.restore')"
@@ -283,7 +283,7 @@
                     <RotateCcw :size="14" />
                   </button>
                   <button
-                    class="icon-btn is-danger"
+                    class="fbtn fbtn-icon fbtn-danger"
                     type="button"
                     :disabled="savingMemory"
                     :title="t('selfImprove.deleted.purge')"
@@ -373,14 +373,14 @@
                     </label>
                     <div class="si-card__actions">
                       <button
-                        class="si-litebtn is-primary"
+                        class="fbtn fbtn-primary"
                         type="button"
                         :disabled="savingSkill || !skillDescDraft.trim()"
                         data-action="save-skill"
                         @click.stop="saveSkill(s)"
                       >{{ t('common.save') }}</button>
                       <button
-                        class="si-litebtn"
+                        class="fbtn"
                         type="button"
                         data-action="cancel-edit-skill"
                         @click.stop="cancelEditSkill"
@@ -392,7 +392,7 @@
                   <div v-else class="si-card__foot">
                     <div class="si-card__actions">
                       <button
-                        class="icon-btn"
+                        class="fbtn fbtn-icon"
                         type="button"
                         :disabled="savingSkill"
                         :title="t('selfImprove.skill.edit')"
@@ -403,7 +403,7 @@
                         <Pencil :size="14" />
                       </button>
                       <button
-                        class="icon-btn is-danger"
+                        class="fbtn fbtn-icon fbtn-danger"
                         type="button"
                         :disabled="savingSkill"
                         :title="t('selfImprove.skill.delete')"
@@ -441,7 +441,7 @@
               </button>
               <span class="si-memgroup__rule" aria-hidden="true"></span>
               <button
-                class="icon-btn is-danger si-memgroup__clear"
+                class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
                 :title="t('selfImprove.deleted.clear')"
@@ -469,7 +469,7 @@
                 <p v-if="s.reason" class="si-memory__reason">{{ s.reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="icon-btn"
+                    class="fbtn fbtn-icon"
                     type="button"
                     :disabled="savingSkill"
                     :title="t('selfImprove.deleted.restore')"
@@ -480,7 +480,7 @@
                     <RotateCcw :size="14" />
                   </button>
                   <button
-                    class="icon-btn is-danger"
+                    class="fbtn fbtn-icon fbtn-danger"
                     type="button"
                     :disabled="savingSkill"
                     :title="t('selfImprove.deleted.purge')"
@@ -515,7 +515,7 @@
         </span>
         <button
           v-if="running"
-          class="fbtn si-runbar__btn is-stop"
+          class="fbtn fbtn-danger si-runbar__btn"
           type="button"
           :disabled="stopping || !canStopRun"
           :title="canStopRun ? t('selfImprove.run.stop') : t('selfImprove.run.stopOtherProject')"
@@ -573,8 +573,8 @@
             v-for="opt in quickLimits"
             :key="opt"
             type="button"
-            class="si-rundlg__qbtn"
-            :class="{ 'is-active': runLimitDraft === opt }"
+            class="fbtn"
+            :class="{ 'fbtn-primary': runLimitDraft === opt }"
             @click="runLimitDraft = opt"
           >{{ opt === maxLimit ? t('selfImprove.run.dialog.all', { n: opt }) : opt }}</button>
         </div>
@@ -608,6 +608,8 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+// 卡片行里的按钮用共享的 .fbtn 药丸（不只弹窗页脚用），样式表要自己导入。
+import '@/assets/modal-footer-btn.css'
 import LastRunLine from './LastRunLine.vue'
 import WorkProgress from './WorkProgress.vue'
 import { useToast } from '@/composables/useToast'
@@ -1583,7 +1585,7 @@ onBeforeUnmount(stopTicker)
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-top: var(--space-3);
   padding: 0 var(--space-4) var(--space-3);
 }
@@ -1615,74 +1617,20 @@ onBeforeUnmount(stopTicker)
   margin-top: 0;
   margin-left: auto;
   padding: 0;
-  gap: var(--space-1);
+  gap: var(--space-3);
   flex-shrink: 0;
   flex-wrap: nowrap;
 }
 
-/* ── 轻量按钮 ───────────────────────────────────────────────
-   卡片里的操作按钮（采纳/丢掉、编辑/删除、看历史…）用这一档：
-   没有底色、没有描边，只有文字 + 图标，悬停才浮出一层浅底。
-   原来它们和页脚的主操作一样是实心胶囊（.fbtn），一张卡片上摆两个
-   灰块，读起来比卡片正文还重——**同一屏里主次分不开**是问题所在。
-   页脚的主操作（现在处理一遍 / 应用）仍然是 .fbtn，那里该重。 */
-.si-litebtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  height: calc(22 * var(--dp));
-  padding: 0 var(--space-4);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  box-sizing: border-box;
-  user-select: none;
-  transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
-}
-
-.si-litebtn svg {
-  flex-shrink: 0;
-}
-
-.si-litebtn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-/* 主操作也用同一档：只换文字色，不换形状。卡片里「采纳」比「丢掉」重一档
-   就够了——实心色块留在页脚那类真正的主动作上。 */
-.si-litebtn.is-primary {
-  color: var(--accent-color);
-}
-
-.si-litebtn.is-primary:hover {
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  color: var(--accent-color);
-}
-
-/* 卡片上的「升为全局 / 降为项目」：图标 + 文字，和纯图标按钮区分开（它改的
-   是作用域，比编辑/删除更"重"一点，值得一行字）。 */
-.si-litebtn--scope {
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-2);
-  gap: var(--space-1);
-}
-
-.si-litebtn:active {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-}
-
-.si-litebtn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
+/* ── 行内操作按钮 ───────────────────────────────────────────
+   卡片行里的按钮和分享中心的动作行用同一套语言（设计指南 §按钮）：
+   纯图标药丸 .fbtn .fbtn-icon（编辑、删除、恢复、清空），破坏性加
+   .fbtn-danger，行尾的保存/取消是普通 .fbtn 药丸；「升为全局 / 降为项目」
+   保留图标 + 文字（它改的是作用域，比编辑删除重一档），样式同样是 .fbtn。
+   原来那份本地「轻量按钮」（.si-litebtn 无底无边框）已删除——同一屏里
+   不能有两套按钮形状。
+   间距也和分享中心动作行一致（--space-3，6dp）：按钮换成药丸后边框比
+   原来的透明图标按钮更"实"，再用 --space-2/--space-1 会粘成一团。 */
 
 /* ── Badges ──────────────────────────────────────────────── */
 .si-badge {
@@ -1758,17 +1706,6 @@ onBeforeUnmount(stopTicker)
 
 .si-runbar__btn {
   flex-shrink: 0;
-}
-
-/* 「停止」按钮：红色描边，和主操作明显区分——它是个打断动作。 */
-.si-runbar__btn.is-stop {
-  border-color: color-mix(in srgb, var(--color-red) 55%, transparent);
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 10%, transparent);
-}
-
-.si-runbar__btn.is-stop:hover {
-  border-color: var(--color-red);
 }
 
 /* The stopwatch must not make the button jump every second. */
@@ -2073,26 +2010,12 @@ onBeforeUnmount(stopTicker)
 .si-rundlg__quick {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
-.si-rundlg__qbtn {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  transition: border-color var(--duration-base) ease, color var(--duration-base) ease, background var(--duration-base) ease;
-}
-
-.si-rundlg__qbtn:hover,
-.si-rundlg__qbtn.is-active {
-  border-color: var(--accent-color);
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
+/* 快捷数量也是共享药丸：选中项用实心强调色（和 .seg-btn.active 同一套
+   「选中即实心」的约定），未选中的是普通 .fbtn。原来那份本地小方块
+   （.si-rundlg__qbtn）是又一套形状，已删除。 */
 
 .si-rundlg__estimate {
   margin: 0;
