@@ -6977,6 +6977,9 @@ paths:
                     description: |
                       发布端的 TCP 中转临时账号（host/port/username/credential）。
                       内置中转未启用或启动失败时省略，客户端直接走 UDP。
+                      `host` 省略表示「用页面自己的主机名」（未配置 `live.public_host`）；
+                      页面用回环地址打开（或 `public_host` 配成回环）时会填上中转自己通告的地址，
+                      因为 Firefox 拒绝连回环上的 TURN。
         "503":
           description: 并发房间数已达上限
     get:

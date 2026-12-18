@@ -111,7 +111,7 @@ describe('actualTransportFromStats', () => {
         { id: 't1', type: 'transport', selectedCandidatePairId: 'p1' },
         { id: 'p1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c1' },
         { id: 'p2', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c2' },
-        { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', relayProtocol: 'tcp', candidateType: 'relay' },
         { id: 'c2', type: 'local-candidate', protocol: 'udp', candidateType: 'host' },
       ]),
     )
@@ -123,7 +123,7 @@ describe('actualTransportFromStats', () => {
       stats([
         { id: 'p1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c1' },
         { id: 'p2', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c2' },
-        { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', relayProtocol: 'tcp', candidateType: 'relay' },
         { id: 'c2', type: 'local-candidate', protocol: 'udp', candidateType: 'host' },
       ]),
     )
@@ -164,6 +164,20 @@ describe('actualTransportFromStats', () => {
       ]),
     )
     expect(out).toEqual({ protocol: 'udp', relayed: true })
+  })
+
+  it('reports unknown when a relay candidate carries no relayProtocol', () => {
+    // Safari / WebKit does not report relayProtocol ("FIXME: Support
+    // relayProtocol"). Falling back to `protocol` there would answer 'udp' for
+    // every relay candidate — the very wrong answer this function avoids. The
+    // callers substitute the attempt label for 'unknown'.
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', candidateType: 'relay' },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'unknown', relayed: true })
   })
 
   it('reports unknown when there is no candidate pair yet', () => {

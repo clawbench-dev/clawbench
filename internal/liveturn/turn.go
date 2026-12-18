@@ -57,6 +57,10 @@ type Status struct {
 	Port int `json:"port"`
 	// Host is the advertised public host, when configured.
 	Host string `json:"host,omitempty"`
+	// RelayIP is the address the relay puts in its own relayed candidates: the
+	// only address a peer can reach it on. It is what a browser must be told
+	// when it cannot use the address its own page was served from.
+	RelayIP string `json:"relay_ip,omitempty"`
 	// Error explains why a configured relay is not running.
 	Error string `json:"error,omitempty"`
 }
@@ -126,6 +130,7 @@ func (s *Server) Start() Status {
 	}
 
 	relayIP := s.relayIP()
+	base.RelayIP = relayIP.String()
 	relayBind := s.cfg.Host
 	if relayBind == "" || relayBind == "localhost" {
 		relayBind = "0.0.0.0"
