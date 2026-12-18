@@ -102,16 +102,19 @@
           @keydown.enter="navigateFromAddress"
         />
         <!-- AI 只在真的在操作时才露面；平时不显示，更不常驻「AI 待命」。
+             只留一个高亮的小机器人图标（带一点呼吸感），说明文字放进悬停提示——
+             工具条这一行本来就挤，一句话常驻会把地址栏压短。
              没有「暂停 AI」按钮：要中止就在对话里停（命令是一条一条来的，
              停了就不会有下一条）。 -->
         <span
           v-if="busy"
-          class="browser-ai-state browser-ai-state--busy"
-          :title="aiStateLabel"
+          class="browser-ai-state"
+          role="status"
+          :aria-label="aiStateLabel"
+          v-tip="aiStateLabel"
           data-role="browser-ai-state"
         >
-          <Loader2 :size="12" class="browser-ai-spinner" />
-          <span>{{ aiStateLabel }}</span>
+          <Bot :size="14" class="browser-ai-icon" aria-hidden="true" />
         </span>
       </div>
       <!-- 页内查找（Ctrl+F）。条子放在工具条下面，不抢网页的键盘焦点：
@@ -204,7 +207,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Globe, Loader2, Plus, RotateCw, Search, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, Bot, Globe, Loader2, Plus, RotateCw, Search, X } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import {
@@ -243,7 +246,7 @@ import { appLog } from '@/utils/appLog'
  */
 const props = defineProps<{ active?: boolean }>()
 const { t } = useI18n()
-const { busy, lastError } = useBrowserPanel()
+const { busy, lastError, claimed } = useBrowserPanel()
 const { onEvent } = useGlobalEvents()
 
 const address = ref('')
@@ -698,6 +701,44 @@ let uninstallListeners: (() => void) | null = null
 let uninstallAndroidResultHook: (() => void) | null = null
 let unregisterOpenTabClaim: (() => void) | null = null
 
+/**
+ * 重连后重新认领。
+ *
+ * 服务端在客户端 WebSocket 一断就把它的浏览器认领清掉（见
+ * cmd/server/main.go 的 ws.OnClientDisconnected）——认领只在那张页面活着时
+ * 算数。代价是网络抖一下、切个网、手机熄屏再亮之后，认领就没了：如果这里
+ * 不补回去，AI 下一次调浏览器工具时会以为没人开着页签，去「请客户端打开
+ * 页签」——用户正看着的浏览器页签会被无端切一下。
+ *
+ * **只在「我本来还认领着」时才补。** 认领是「后来者接管」的语义：另一台设备
+ * （比如手机）正在操作时，这台设备网络抖一下重连上来就无条件 claim，会把
+ * 对方的认领抢走，对方收到「已被另一台设备接管」，AI 的下一步动作也跑到
+ * 这边来——这正是要避免的事。被接管时服务端会推 `browser_owner_changed`，
+ * 本地 `claimed` 随之变 false，所以它正好就是「我还算不算数」这个判断。
+ */
+function onReconnectClaim(): void {
+  if (!claimed.value) return
+  void claimBrowser()
+}
+
+/**
+ * 页面正在离开时（刷新 / 关页 / 跳走）放弃认领。
+ *
+ * **这一步不能只靠 `onBeforeUnmount`**：Vue 的卸载钩子在页面刷新和关闭时
+ * 根本不跑（整个应用没有 `app.unmount()`），所以刷新时那条「撤销认领」以前
+ * 一次都没发出去——服务端就一直以为还有人开着浏览器页签，跳过「自动把页签
+ * 打开」，把命令推给一个已经不存在的页面，等满 60 秒超时。
+ *
+ * `pagehide` 才是页面真正会收到的那一下；`releaseBrowser` 里的请求带
+ * `keepalive`，所以它能在文档销毁之后仍然送达。
+ *
+ * 服务端还有一道兜底（`ws.OnClientDisconnected`：socket 一断就清认领），
+ * 所以即使这一下没发出去、或者被浏览器拒了，也不会退回到旧症状。
+ */
+function onPageHide(): void {
+  releaseBrowser()
+}
+
 onMounted(() => {
   document.addEventListener('keydown', onPanelKeydown)
   if (nativeBrowser) uninstallAndroidResultHook = installAndroidBrowserResultHook()
@@ -754,6 +795,11 @@ onMounted(() => {
   unregisterOpenTabClaim = onEvent((event) => {
     if (event === 'browser_open_tab') void claimBrowser()
   })
+  // 重连后重新认领：服务端在 socket 断开时会清掉认领（认领只在那张页面
+  // 活着时算数），所以网络抖动之后要把认领补回去，别让 AI 白切一次页签。
+  window.addEventListener('clawbench-reconnect', onReconnectClaim)
+  // 页面真正离开时（刷新 / 关页）也要放掉认领：卸载钩子在这两个场景不跑。
+  window.addEventListener('pagehide', onPageHide)
   openParkedUrl()
   // 网页区一动（转屏、软键盘弹出、侧栏折叠）就重新量一次位置给原生。
   if (nativeBrowser && typeof ResizeObserver !== 'undefined' && viewHostRef.value) {
@@ -803,6 +849,8 @@ function openParkedUrl(): void {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onPanelKeydown)
+  window.removeEventListener('clawbench-reconnect', onReconnectClaim)
+  window.removeEventListener('pagehide', onPageHide)
   for (const [key, fn] of tabListeners) {
     const [tabId, type] = key.split(':')
     webviews.get(tabId)?.removeEventListener(type, fn)
@@ -824,7 +872,9 @@ onBeforeUnmount(() => {
   uninstallListeners = null
   registerWebview(null)
   registerTabBridge(null)
-  void releaseBrowser()
+  // 页签被关掉 / 组件被拆掉时放掉认领。页面刷新与关页走不到这里（Vue 的
+  // 卸载钩子在那两种场景不跑），那一条路由 `pagehide` 监听负责。
+  releaseBrowser()
 })
 
 // 页签从别的 tab 切回来时重新绑定一次（<webview> 可能刚挂载）。
@@ -1088,25 +1138,39 @@ watch(pendingBrowserUrl, (req) => {
   color: var(--text-muted);
 }
 
+/* AI 在操作时的状态标：一个高亮的小机器人，旁边不占文字。
+   位置尺寸对齐旁边的 28dp 工具按钮，图标自己轻轻呼吸（不转圈——转圈是
+   「在加载」，这里说的是「有人在动这一页」）。 */
 .browser-ai-state {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
   flex-shrink: 0;
-  padding: 0 var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.browser-ai-state--busy {
   color: var(--accent-color);
 }
 
-.browser-ai-spinner {
-  animation: browser-ai-spin 1s linear infinite;
+.browser-ai-icon {
+  animation: browser-ai-breathe 1.6s ease-in-out infinite;
 }
 
+@keyframes browser-ai-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: var(--opacity-soft);
+    transform: scale(0.9);
+  }
+}
+
+/* 呼吸是在说「还在动」——冻结它就读作卡住了，所以刻意不做
+   prefers-reduced-motion opt-out（与 BusyBar / 加载环同一条规则）。 */
+
+/* 标签上加载圈用的旋转（`.browser-tab-loading`）。 */
 @keyframes browser-ai-spin {
   from {
     transform: rotate(0deg);

@@ -404,3 +404,112 @@ func TestEventsHandler_AnswersClientPing(t *testing.T) {
 
 	mgr.DisconnectClient("probe-test")
 }
+
+// TestEventsHandler_CallsOnClientDisconnected verifies that a client's page
+// going away is reported, so state the page declared over HTTP (the browser
+// claim) dies with it.
+//
+// Regression test for "AI times out waiting for the browser when the user has
+// not opened the Browser tab": the claim is one POST when the panel mounts, and
+// the undo is fired from the panel's unmount — which a page RELOAD never
+// delivers (the browser cancels in-flight requests as the document goes away).
+// The server then believed a browser tab was open, skipped waking a client, and
+// pushed the command into the void for the full 60s timeout.
+func TestEventsHandler_CallsOnClientDisconnected(t *testing.T) {
+	mgr := newTestManager()
+	origMgr := defaultManager
+	defaultManager = mgr
+	defer func() { defaultManager = origMgr }()
+
+	origHook := OnClientDisconnected
+	defer func() { OnClientDisconnected = origHook }()
+	gone := make(chan string, 16)
+	OnClientDisconnected = func(clientID string) { gone <- clientID }
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/ai/events/ws", EventsHandler)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:]+"/api/ai/events/ws?client_id=bye-client", nil)
+	require.NoError(t, err, "WebSocket connection should succeed")
+	// Wait until the subscription is live, so the close below is a real
+	// disconnect rather than a no-op against a handler that never started.
+	require.Eventually(t, func() bool { return mgr.IsClientConnected("bye-client") },
+		2*time.Second, 20*time.Millisecond)
+
+	_ = conn.Close(websocket.StatusNormalClosure, "page unloaded")
+
+	// OnClientDisconnected 是包级钩子：同包其它用例留下的收尾 goroutine 也可能
+	// 落在这个窗口里，报出别的 client id。等自己的那条，别让无关的 id 判失败。
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case id := <-gone:
+			if id == "bye-client" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("closing the socket must report the client as disconnected")
+		}
+	}
+}
+
+// TestEventsHandler_ReplacedConnectionDoesNotReportDisconnect 连接被同 id 的
+// 新连接替换（页面刷新 / 重连）时**不能**报「断开」。
+//
+// 这是新钩子的关键正确性：新页面刚发完 claim，旧连接的收尾要是也跑一遍
+// 「清掉这台设备的认领」，那条刚发出的认领就被抹掉了。身份守卫
+// （DisconnectClientIfCurrent）是这道闸，钩子只能挂在它之后。
+func TestEventsHandler_ReplacedConnectionDoesNotReportDisconnect(t *testing.T) {
+	mgr := newTestManager()
+	origMgr := defaultManager
+	defaultManager = mgr
+	defer func() { defaultManager = origMgr }()
+
+	origHook := OnClientDisconnected
+	defer func() { OnClientDisconnected = origHook }()
+	reported := make(chan string, 4)
+	OnClientDisconnected = func(clientID string) { reported <- clientID }
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/ai/events/ws", EventsHandler)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	url := "ws" + server.URL[4:] + "/api/ai/events/ws?client_id=swap-client"
+
+	first, _, err := websocket.Dial(ctx, url, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return mgr.IsClientConnected("swap-client") },
+		2*time.Second, 20*time.Millisecond)
+
+	// 同一个 client_id 再连一条：Subscribe 会替换并关掉第一条。
+	second, _, err := websocket.Dial(ctx, url, nil)
+	require.NoError(t, err)
+	defer func() { _ = second.Close(websocket.StatusNormalClosure, "") }()
+	require.Eventually(t, func() bool {
+		mgr.mu.Lock()
+		sub := mgr.subscriptions["swap-client"]
+		mgr.mu.Unlock()
+		if sub == nil {
+			return false
+		}
+		sub.mu.Lock()
+		defer sub.mu.Unlock()
+		return sub.conn != nil
+	}, 2*time.Second, 20*time.Millisecond)
+	_ = first.Close(websocket.StatusNormalClosure, "replaced")
+
+	select {
+	case id := <-reported:
+		t.Fatalf("被替换掉的旧连接不该报断开（会把新页面刚发的认领清掉），却报了 %q", id)
+	case <-time.After(500 * time.Millisecond):
+		// 什么都没报：正确。
+	}
+}

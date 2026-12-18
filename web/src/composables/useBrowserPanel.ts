@@ -193,15 +193,40 @@ export async function claimBrowser(): Promise<void> {
   }
 }
 
-/** 放弃认领（页签关掉 / 页面卸载）。 */
-export async function releaseBrowser(): Promise<void> {
+/**
+ * 放弃认领（页签被关掉 / 组件被拆掉）。
+ *
+ * 请求带 `keepalive`：页面离开时（刷新 / 关页）这条请求仍然要送得出去——
+ * 普通 fetch 会随文档销毁被浏览器取消。页面离开的那一下由面板的 `pagehide`
+ * 监听调用本函数（Vue 的卸载钩子在那两个场景根本不跑）。
+ *
+ * 服务端还有一道兜底：客户端 WebSocket 一断就自动清掉它的认领
+ * （`ws.OnClientDisconnected`，见 cmd/server/main.go）。两条一起用：
+ * socket 先断的情况由服务端清，socket 还没断页面就已经走了的情况由这里清。
+ */
+export function releaseBrowser(): void {
   const id = clientId()
   claimed.value = false
   if (!id) return
   try {
-    await apiPost('/api/browser/release', { client_id: id })
+    void fetch('/api/browser/release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: id }),
+      keepalive: true,
+    })
+      .then((resp) => {
+        // 失败要留个痕迹：服务端有 socket 兜底，但排查时「这条请求到底有没有
+        // 送到」是第一个要问的问题，静默吞掉就少一个线索。
+        if (!resp.ok) appLog.d(TAG, `release answered ${resp.status}`)
+      })
+      .catch((err: unknown) => {
+        // 页面已经在走了，这条请求的成败没人等：服务端的 socket 断开兜底会接手。
+        appLog.d(TAG, 'release failed (ignored)', err)
+      })
   } catch (err) {
-    appLog.d(TAG, 'release failed (ignored)', err)
+    // fetch 本身抛（极少见）：同样交给服务端的兜底。
+    appLog.d(TAG, 'release threw (ignored)', err)
   }
 }
 

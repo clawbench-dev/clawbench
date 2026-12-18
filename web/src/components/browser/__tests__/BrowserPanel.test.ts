@@ -31,7 +31,7 @@ vi.mock('@/composables/useGlobalEvents', () => ({
 }))
 
 import BrowserPanel from '@/components/browser/BrowserPanel.vue'
-import { _resetBrowserPanelForTesting } from '@/composables/useBrowserPanel'
+import { _resetBrowserPanelForTesting, useBrowserPanel } from '@/composables/useBrowserPanel'
 import { _resetBrowserOpenForTest, parkBrowserUrl } from '@/composables/useBrowserOpen'
 
 const i18n = createI18n({
@@ -135,9 +135,20 @@ describe('BrowserPanel', () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
-    apiPost.mockClear()
-    wrapper.unmount()
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/release', { client_id: 'dev-1' })
+    const fetchSpy = vi.fn(async () => ({ json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      wrapper.unmount()
+      // 卸载走的是带 keepalive 的那条 fetch（普通请求会被浏览器随页面取消）。
+      // 刷新 / 关页时卸载钩子不跑，那条路由面板的 pagehide 监听负责。
+      const calls = fetchSpy.mock.calls as unknown as Array<[string, RequestInit]>
+      const release = calls.find((c) => c[0] === '/api/browser/release')
+      expect(release, 'unmount must release the claim').toBeDefined()
+      expect(release![1].keepalive).toBe(true)
+      expect(JSON.parse(String(release![1].body))).toEqual({ client_id: 'dev-1' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows no AI state at all while the AI is not doing anything', async () => {
@@ -146,6 +157,62 @@ describe('BrowserPanel', () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(false)
+  })
+
+  it('marks the working state with an icon only, no words in the toolbar', async () => {
+    // The toolbar row already carries the address bar; a permanent sentence
+    // squeezed it. The label moved into the hover chip (aria-label keeps it
+    // readable for assistive tech).
+    const wrapper = mountPanel()
+    await nextTick()
+    useBrowserPanel().busy.value = true
+    await nextTick()
+    const mark = wrapper.find('[data-role="browser-ai-state"]')
+    expect(mark.exists()).toBe(true)
+    expect(mark.text()).toBe('')
+    expect(mark.attributes('aria-label')).toBe('AI is working')
+    expect(mark.find('svg.browser-ai-icon').exists()).toBe(true)
+    useBrowserPanel().busy.value = false
+  })
+
+  it('re-claims on reconnect only while this device still owns the browser', async () => {
+    // 服务端在 socket 断开时清掉认领，所以重连后要补回去；但认领是「后来者
+    // 接管」，无条件补会把另一台设备正在进行的认领抢走（对方收到「已被接管」）。
+    const wrapper = mountPanel()
+    await nextTick()
+    apiPost.mockClear()
+
+    // 被另一台设备接管：本地 claimed 变 false，重连不该抢回来。
+    useBrowserPanel().claimed.value = false
+    window.dispatchEvent(new Event('clawbench-reconnect'))
+    await nextTick()
+    expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
+
+    // 还认领着（只是网络抖了一下）：重连要把认领补回去。
+    useBrowserPanel().claimed.value = true
+    window.dispatchEvent(new Event('clawbench-reconnect'))
+    await nextTick()
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    wrapper.unmount()
+  })
+
+  it('releases the claim when the page goes away', async () => {
+    // 刷新 / 关页时 Vue 的卸载钩子不跑，只有 pagehide 会到——不处理它，
+    // 服务端就留着一条已经不存在的认领，AI 的命令推给空气、等满超时。
+    const wrapper = mountPanel()
+    await nextTick()
+    const fetchSpy = vi.fn(async () => ({ ok: true, json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      window.dispatchEvent(new Event('pagehide'))
+      const calls = fetchSpy.mock.calls as unknown as Array<[string, RequestInit]>
+      const release = calls.find((c) => c[0] === '/api/browser/release')
+      expect(release, 'pagehide must release the claim').toBeDefined()
+      expect(release![1].keepalive).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    wrapper.unmount()
   })
 
 })

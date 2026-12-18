@@ -65,6 +65,12 @@ flowchart TD
 - **点击/输入走 DOM 事件，不走 `sendInputEvent`**：后者要求 webContents 拿到焦点，AI 一操作就把用户正在打字的输入框焦点抢走。填输入框用**原生 value setter + input/change 事件**——React/Vue 的受控输入只认这个，直接改 `.value` 会被框架改回去。
 - **命令串行**：同一时刻只有一条在飞，后来的排队（两个会话同时点同一个页面，结果谁也说不清是哪一步造成的）。
 - **没人开着页签时自动开**：AI 一调浏览器工具，只要有一台设备连着 WS，服务端就请它把页签打开（`browser_open_tab`）并等它认领（最多 8 秒，`browser.ClaimWait`），然后再发命令。用户不必先去点那个页签。只请一台——请多台会让所有设备的页签都弹出来并互相接管。连一台设备都没有才报 `BrowserNoClient`。
+- **认领的生命周期 = 那张页面的生命周期**（三条一起才成立，缺一条就退化成「AI 命令等满 60 秒超时」）：
+  1. **socket 一断，服务端就清掉那台设备的认领**（`ws.OnClientDisconnected` → `broker.Release`，接线在 `cmd/server/main.go`）。这是主路：认领只是面板挂载时的一条 `POST /api/browser/claim`，而撤销由面板卸载时发——**页面刷新 / 关闭时 Vue 的卸载钩子根本不跑**（整个应用没有 `app.unmount()`），撤销一次都发不出去。服务端于是留着一条已经不存在的认领，跳过「请客户端开页签」，把命令推给空气直到超时（模型原话：`timed out waiting for the browser`）。
+  2. **页面离开时另外发一条带 `keepalive` 的撤销**（面板的 `pagehide` 监听 → `useBrowserPanel.releaseBrowser`）：socket 还没断、页面先走的情况由它清。普通 fetch 会随文档销毁被浏览器取消，所以必须是 `keepalive`。
+  3. **重连后补回认领**（面板监听 `clawbench-reconnect` → `claimBrowser`，**且只在本地 `claimed` 仍为 true 时**）：第 1 条让「网络抖一下」也会掉认领，不补回来 AI 会白切一次浏览器页签；而认领是「后来者接管」的语义，无条件补会把另一台设备正在进行的认领抢走（对方收到 `browser_owner_changed`），所以要先问一句自己还算不算数。
+  4. **命令在飞时页面没了，立刻收场**：`Release` 会把推给那台设备、还没等到结果的命令用 `ErrPageGone` 结束掉（措辞同样写「可能已经执行了」），模型不必等满 30/60 秒才拿到一句「超时」。
+  守卫：`TestEventsHandler_CallsOnClientDisconnected`（`internal/ws/events_test.go`）、`TestMainWiring_ClientDisconnectReleasesBrowserClaim`（`cmd/server/main_wiring_guard_test.go`）、`TestExec_PageGoneWhileCommandInFlight`（`internal/plugin/browser/broker_test.go`）、`browserTabStrip.css.test.ts` 的「the browser claim follows the page that made it」。
 - **命令到达时等网页视图就绪**：刚被叫起来的页签，命令可能比 `<webview>` 的 ref 回调来得早，前端先等它挂上（最多 2 秒）再跑，别把「还没准备好」当执行失败。
 - **截图只编码一次**：客户端交回的 base64 先解码成原始字节再交给 MCP SDK（SDK 会对 `[]byte` 再编一次；编两次的结果网关解不出图，整轮对话 400）。交回的不是合法 base64 时只退回文字并说明图片没发出去，不让一次截图带死整轮。
 - **CDP 按键前先让网页拿到焦点**（从宿主页面调 `webview.focus()`），否则用户在别的输入框打字时按键全被吞掉；视口外的元素先滚进视口再点，滚完还在视口外就报错不猜坐标。

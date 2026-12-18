@@ -108,6 +108,22 @@ func TestMainWiring_TTSProviderBuiltByTheSharedConstructor(t *testing.T) {
 	}
 }
 
+// TestMainWiring_ClientDisconnectReleasesBrowserClaim keeps the browser claim's
+// lifetime tied to the page that made it.
+//
+// The claim is one POST when the Browser tab mounts; the undo is fired from the
+// panel's unmount, which a page RELOAD never delivers (the browser cancels
+// in-flight requests as the document goes away). Without this wiring the server
+// keeps a claim from a page that no longer exists, skips "wake a client and open
+// the tab", and pushes the command into the void until the 60s timeout — the
+// user sees "timed out waiting for the browser" even though nothing was wrong
+// except that they had not opened the tab.
+func TestMainWiring_ClientDisconnectReleasesBrowserClaim(t *testing.T) {
+	code := mainGoSource(t)
+	assert.Contains(t, code, "ws.OnClientDisconnected = plugbrowser.Default().Release",
+		"a client's WebSocket going away must release its browser claim, or the claim outlives the page that made it")
+}
+
 // mainFuncBody returns the text of func main() only, so guards can assert about
 // the startup path without matching the same constructs in helper functions.
 func mainFuncBody(t *testing.T, code string) string {

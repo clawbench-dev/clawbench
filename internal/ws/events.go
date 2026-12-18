@@ -30,6 +30,24 @@ var (
 	// OnPermissionRespond is called when a client responds to a permission request via WS.
 	// Returns an error if the permission was not found.
 	OnPermissionRespond func(sessionID, toolCallID, optionID string, cancelled bool) error
+
+	// OnClientDisconnected is called when a client's live WebSocket goes away
+	// (tab closed, page reloaded, network dropped) — NOT on a reconnect that
+	// merely replaced the connection of a still-running page.
+	//
+	// It exists for state the client declared over HTTP but that only holds
+	// while its page is alive. The browser claim is the motivating case: it is
+	// one POST /api/browser/claim when the Browser tab mounts, and the undo
+	// (POST /api/browser/release) is fired from the panel's unmount — which a
+	// page RELOAD never delivers, because the browser cancels in-flight
+	// requests as the document goes away. The server then keeps a claim from a
+	// page that no longer exists, skips "wake a client and open the tab", and
+	// pushes the command into the void until it times out (60s, reported to the
+	// model as "timed out waiting for the browser").
+	//
+	// Wiring it to the socket makes the claim's lifetime the page's lifetime,
+	// which is what it always meant.
+	OnClientDisconnected func(clientID string)
 )
 
 // EventsHandler handles the /api/ai/events/ws WebSocket endpoint.
@@ -105,6 +123,13 @@ func EventsHandler(w http.ResponseWriter, r *http.Request) {
 		// (or the manager was reset) while this handler was connected.
 		if hub := mgr.StreamHub(); hub != nil {
 			hub.UnsubscribeAll(clientID)
+		}
+		// The page that held this connection is gone, so anything it declared
+		// over HTTP (the browser claim) is gone with it. Runs only here — i.e.
+		// only when THIS connection was still the current one — so a reconnect
+		// from a reloading page does not clear a claim the new page just made.
+		if OnClientDisconnected != nil {
+			OnClientDisconnected(clientID)
 		}
 		// Stop the async writer goroutine for this connection before returning.
 		// Events arriving after this point are buffered for reconnect replay.

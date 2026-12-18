@@ -71,6 +71,12 @@ var (
 	ErrShuttingDown = errors.New("服务端正在退出，操作已取消")
 	// ErrClientGone 客户端交回结果时报告「我这边出错了」。
 	ErrClientGone = errors.New("客户端执行失败")
+	// ErrPageGone 命令推出去之后，那台设备的浏览器页面没了（页面被关掉、
+	// 刷新，或连接断了），命令不会再有结果。
+	//
+	// 措辞与 ErrTimeout 同一条规矩：这一步可能已经做完了，所以不能让模型
+	// 放心重试（同一处被点两遍）。
+	ErrPageGone = errors.New("浏览器页面已经关闭或刷新，这一步可能已经执行了。请先用 browser_snapshot 看一眼当前页面再决定要不要重试")
 )
 
 // Command 是一条推给客户端的命令。
@@ -103,6 +109,14 @@ type pending struct {
 	command  Command
 	decided  chan Result // 缓冲 1：结果与超时只有一个能写进去
 	shutdown bool
+	// pageGone 表示「这条命令推出去之后那台设备的页面没了」（见 Release）。
+	// 与 shutdown 同一种做法：用标记而不是比对错误文本，awaitResult 才能
+	// 直接把 ErrPageGone 交出去（模型据此决定「先看一眼页面」）。
+	pageGone bool
+	// clientID 是这条命令推给了哪台设备。命令正在飞的时候那台设备的页面
+	// 关掉/刷新了，服务端要立刻收场（见 Broker.Release），而不是让模型干等
+	// 到超时——那正是「timed out waiting for the browser」这句的来历。
+	clientID string
 }
 
 // Broker 管着「谁开着浏览器」和「哪些命令在等结果」。
@@ -279,12 +293,36 @@ func (b *Broker) Claim(clientID string) {
 
 // Release 放弃认领。只清掉自己的认领：另一台设备已经接管时，前任的
 // release（页签关掉）不能把新主人的认领一起清掉。
+//
+// 顺带把「正推给这台设备、还没等到结果」的命令立刻收场。认领没了意味着
+// 那台设备的页面不在了，命令不可能再有人执行——不收场的话模型要白等满
+// 30/60 秒才拿到一句「超时」，而那正是这次要修掉的症状（只是触发条件从
+// 「页签没开过」换成了「操作过程中页面被关掉」）。
+//
+// 措辞沿用 ErrTimeout 那条规矩：一次点击可能已经点下去了，所以要说清
+// 「可能已经执行了」并让模型先看一眼页面，不能让它放心重试。
 func (b *Broker) Release(clientID string) {
 	b.mu.Lock()
 	if b.owner == clientID {
 		b.owner = ""
 	}
+	var orphaned []*pending
+	for id, p := range b.pending {
+		if p.clientID != clientID {
+			continue
+		}
+		delete(b.pending, id)
+		orphaned = append(orphaned, p)
+	}
 	b.mu.Unlock()
+	for _, p := range orphaned {
+		p.pageGone = true
+		select {
+		case p.decided <- Result{ID: p.command.ID, OK: false, Error: ErrPageGone.Error()}:
+		default:
+			// 结果已经有人写进去了（同一时刻正好交回结果）：以那条为准。
+		}
+	}
 }
 
 // State 返回当前状态（给 GET /api/browser/state 与测试用）。
@@ -406,6 +444,9 @@ func (b *Broker) Exec(ctx context.Context, name string, args map[string]any) (Re
 	p := &pending{
 		command: Command{ID: id, Name: name, Args: args},
 		decided: make(chan Result, 1),
+		// 现在就写上目标设备：命令在排队或飞行期间那台设备的页面被关掉
+		// （Release）时要能立刻认出这条命令已经没人执行了。
+		clientID: owner,
 	}
 	b.pending[id] = p
 	b.mu.Unlock()
@@ -451,6 +492,9 @@ func (b *Broker) awaitResult(ctx context.Context, id string, p *pending, timeout
 	case res := <-p.decided:
 		if p.shutdown {
 			return Result{}, ErrShuttingDown
+		}
+		if p.pageGone {
+			return Result{}, ErrPageGone
 		}
 		if !res.OK {
 			msg := res.Error

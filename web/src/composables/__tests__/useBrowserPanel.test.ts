@@ -75,10 +75,22 @@ describe('claim / release', () => {
 
   it('release drops the claim and tells the server', async () => {
     await claimBrowser()
-    apiPost.mockReset()
-    await releaseBrowser()
-    expect(useBrowserPanel().claimed.value).toBe(false)
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/release', { client_id: 'dev-1' })
+    const fetchSpy = vi.fn(async () => ({ json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      releaseBrowser()
+      expect(useBrowserPanel().claimed.value).toBe(false)
+      // 刷新 / 关页时普通 fetch 会被浏览器取消，「撤销认领」发不出去，服务端
+      // 就留着一条已经不存在的认领：AI 的命令被推给空气、等到 60 秒超时
+      // （「timed out waiting for the browser」）。所以必须是 keepalive。
+      const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit]
+      expect(url).toBe('/api/browser/release')
+      expect(init.method).toBe('POST')
+      expect(init.keepalive).toBe(true)
+      expect(JSON.parse(String(init.body))).toEqual({ client_id: 'dev-1' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('does nothing when there is no client id (storage unavailable)', async () => {

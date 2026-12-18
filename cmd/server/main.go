@@ -44,6 +44,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 	pluginall "clawbench/internal/plugin/all"
+	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
@@ -1868,6 +1869,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	ws.OnCancelSession = service.CancelSession
 	ws.OnPermissionRespond = service.RespondPermission
+	// A page that goes away (reload, close, network drop) takes its browser
+	// claim with it. Without this the claim outlives the page: the server skips
+	// "wake a client and open the tab" and pushes the command to a page that
+	// no longer exists, so the model waits out the full 60s timeout instead of
+	// the tab simply opening.
+	ws.OnClientDisconnected = plugbrowser.Default().Release
 
 	// Inject DB context state usage fallback into StreamHub (breaks import cycle).
 	// Both UsageStatePersist and ContextStateUsage are type aliases of ai.UsageState,

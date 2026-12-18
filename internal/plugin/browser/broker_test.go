@@ -104,6 +104,67 @@ func TestResolve_UnknownID(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnknownID)
 }
 
+// TestExec_PageGoneWhileCommandInFlight 命令推出去之后那台设备的页面没了
+// （关掉 / 刷新 / 连接断），要立刻给模型一个准确结论，不能让它干等满超时。
+//
+// 这是用户报的那个故障的同一个症状（「timed out waiting for the browser」）
+// 换了个触发条件：不是「页签没开过」，而是「操作过程中页面被关掉」。
+func TestExec_PageGoneWhileCommandInFlight(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	b.Claim("dev-1")
+	// 真机上等 30 秒；这里只关心「有没有提前返回」，所以把上限压小。
+	restoreTimeouts := b.SetTimeoutsForTest(30*time.Second, 30*time.Second)
+	defer restoreTimeouts()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Exec(context.Background(), "click", map[string]any{"ref": "r1"})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+
+	// 页面走了：服务端的 socket 断开钩子会调 Release。
+	b.Release("dev-1")
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrPageGone,
+			"页面没了要立刻收场，而不是让模型等满 30 秒拿到一句「超时」")
+		// 措辞必须写明「可能已经执行了」：一次点击可能已经点下去了，
+		// 写成「没执行」会让模型放心重试，同一处被点两遍。
+		assert.Contains(t, err.Error(), "可能已经执行了")
+	case <-time.After(2 * time.Second):
+		t.Fatal("Release 之后等待中的命令必须立刻返回，不能等满超时")
+	}
+	assert.Zero(t, b.Pending(), "等待表必须清空")
+}
+
+// TestRelease_DoesNotTouchAnotherDevicesCommand 另一台设备的命令不受影响。
+//
+// 只有被推给「断开的那台设备」的命令才该收场；别处正在飞的命令是别人的
+// 页面在执行，清掉它等于把一个正常的操作判成失败。
+func TestRelease_DoesNotTouchAnotherDevicesCommand(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	b.Claim("dev-1")
+
+	done := make(chan error, 1)
+	var res Result
+	go func() {
+		var err error
+		res, err = b.Exec(context.Background(), "click", map[string]any{"ref": "r1"})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+
+	// 另一台设备断开：它既不是主人，也没有在飞命令。
+	b.Release("dev-2")
+
+	require.NoError(t, b.Resolve(Result{ID: sent.at(0).ID, OK: true, Text: "ok"}))
+	require.NoError(t, <-done)
+	assert.Equal(t, "ok", res.Text)
+}
+
 func TestExec_ClientReportsFailure(t *testing.T) {
 	b, sent := newTestBroker(t, true)
 	b.Claim("dev-1")
