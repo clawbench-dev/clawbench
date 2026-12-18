@@ -113,7 +113,7 @@
         left: 50%;
         transform: translateX(-50%);
         padding: 8px 14px;
-        border-radius: 999px;
+        border-radius: 3px;
         background: rgba(0, 0, 0, 0.66);
         color: #fff;
         font-size: 13px;
@@ -127,8 +127,11 @@
         display: none;
         align-items: center;
         gap: 2px;
-        padding: 3px 5px;
-        border-radius: 9px;
+        padding: 3px 4px;
+        /* Square, tight corners on purpose: the bar floats over the picture the
+           user is looking at, and a soft pill reads as a toy next to the
+           straight-edged selection it belongs to. */
+        border-radius: 3px;
         background: var(--bar-bg);
         border: 1px solid var(--bar-border);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
@@ -147,7 +150,7 @@
         min-width: 24px;
         padding: 0 4px;
         border: none;
-        border-radius: 5px;
+        border-radius: 2px;
         background: transparent;
         color: var(--fg);
         font-size: 11px;
@@ -172,10 +175,20 @@
         background: rgba(207, 34, 46, 0.85);
         color: #fff;
       }
+      /* Icons come from the project's icon set (lucide-vue-next): the shape
+         data is copied verbatim from `node_modules/lucide-vue-next/dist/esm/
+         icons`, and the stroke attributes lucide applies by default are set
+         here once instead of being repeated on every <svg>. This document is
+         loaded outside the bundle, so the library cannot be imported. */
       #bar svg {
         width: 14px;
         height: 14px;
         display: block;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       .sep {
         width: 1px;
@@ -188,7 +201,7 @@
         height: 14px;
         min-width: 14px;
         padding: 0;
-        border-radius: 50%;
+        border-radius: 2px;
         border: 2px solid transparent;
         box-sizing: border-box;
       }
@@ -244,11 +257,51 @@
         position: fixed;
         z-index: 8;
         padding: 4px 8px;
-        border-radius: 6px;
+        border-radius: 3px;
         background: rgba(0, 0, 0, 0.78);
         color: #fff;
         font-size: 12px;
         pointer-events: none;
+        white-space: nowrap;
+      }
+      /* The colour picker's preview: a pixelated block of the picture around
+         the pointer plus the colour value under it. It follows the pointer, so
+         it never takes pointer events. */
+      #pik {
+        position: fixed;
+        z-index: 6;
+        padding: 4px;
+        border-radius: 3px;
+        background: rgba(18, 20, 24, 0.92);
+        border: 1px solid var(--bar-border);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        pointer-events: none;
+      }
+      #pik[hidden] {
+        display: none;
+      }
+      #pikCanvas {
+        display: block;
+        width: 180px;
+        height: 180px;
+        image-rendering: pixelated;
+        background: #000;
+      }
+      #pikValue {
+        margin-top: 4px;
+        color: var(--fg);
+        font-size: 11px;
+        line-height: 14px;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      #pikHint {
+        margin-top: 1px;
+        color: rgba(245, 246, 248, 0.6);
+        font-size: 10px;
+        line-height: 13px;
+        text-align: center;
         white-space: nowrap;
       }
       /* A contenteditable div, not an input: it grows with its text up to the
@@ -310,25 +363,28 @@
     <div id="hint"></div>
     <div id="bar">
       <button data-tool="select" class="on" title="选择">
-        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5l9.5 7.6-4.3.6 2.2 4.1-1.8 1-2.2-4.1L3 13.4z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
       </button>
       <button data-tool="rect" title="矩形">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="9"/></svg>
+        <svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>
       </button>
       <button data-tool="ellipse" title="椭圆">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="8" rx="5.5" ry="4.5"/></svg>
+        <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="6"/></svg>
       </button>
       <button data-tool="arrow" title="箭头">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 13L13 3M13 3H7M13 3v6"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
       </button>
       <button data-tool="pen" title="画笔">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 13.5l.8-3.6 7.6-7.6 2.8 2.8-7.6 7.6z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
       </button>
       <button data-tool="text" title="文字">
-        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2h10v2.2h-1.6V3.6H8.9v8.8h1.6V14H5.5v-1.6h1.6V3.6H4.6v.6H3z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></svg>
       </button>
+      <!-- The mosaic tool has no equivalent in the icon set: a checkerboard of
+           filled and empty cells is the one shape everyone reads as
+           "pixelated", and the library's grid icons are outlines only. -->
       <button data-tool="mosaic" title="马赛克">
-        <svg viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="3.4" height="3.4"/><rect x="6.3" y="2" width="3.4" height="3.4"/><rect x="10.6" y="2" width="3.4" height="3.4"/><rect x="4.1" y="6.3" width="3.4" height="3.4"/><rect x="8.4" y="6.3" width="3.4" height="3.4"/><rect x="2" y="10.6" width="3.4" height="3.4"/><rect x="6.3" y="10.6" width="3.4" height="3.4"/><rect x="10.6" y="10.6" width="3.4" height="3.4"/></svg>
+        <svg viewBox="0 0 24 24" class="checker"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 3h6v6H3zM15 3h6v6h-6zM9 9h6v6H9zM3 15h6v6H3zM15 15h6v6h-6z" fill="currentColor" stroke="none"/></svg>
       </button>
       <span class="sep"></span>
       <button class="swatch on" data-color="#ff3b30" style="background:#ff3b30"></button>
@@ -344,24 +400,29 @@
       </span>
       <span class="sep"></span>
       <button data-action="undo" title="撤销">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5L2.5 6.5l3 3"/><path d="M2.5 6.5h6a4 4 0 010 8H6"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
       </button>
       <span class="sep"></span>
       <button class="primary" data-action="copy" title="复制">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7A1.2 1.2 0 009.3 2.5H3.7A1.2 1.2 0 002.5 3.7v5.6a1.2 1.2 0 001.2 1.2h1.8"/></svg>
+        <svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
       </button>
       <button data-action="save" title="保存">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5h8.2L13.5 5.3v8.2h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>
       </button>
       <button data-action="pin" title="贴图">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9.5 2.5l4 4-1.4 1.4-.7-.2-2.8 2.8.2 2.1-1.4 1.4-4-4 1.4-1.4 2.1.2 2.8-2.8-.2-.7z"/><path d="M3 13l3.5-3.5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
       </button>
       <button class="danger" data-action="cancel" title="取消">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
     <div id="brushCursor" hidden></div>
     <div id="widthHud" hidden></div>
+    <div id="pik" hidden>
+      <canvas id="pikCanvas" width="180" height="180"></canvas>
+      <div id="pikValue"></div>
+      <div id="pikHint"></div>
+    </div>
     <div
       id="textInput"
       contenteditable="plaintext-only"
@@ -509,9 +570,9 @@
          * Show a circle the size of the current brush under the pointer while
          * a drawing tool is active. `select` and `text` keep their own cursors.
          */
-        function updateBrushCursor(p, overBar) {
+        function updateBrushCursor(p, overBar, overAnno) {
           const drawing = tool !== 'select' && tool !== 'text'
-          if (!drawing || overBar || document.activeElement === textInput) {
+          if (!drawing || overBar || overAnno || document.activeElement === textInput) {
             brushCursor.hidden = true
             return
           }
@@ -561,9 +622,14 @@
           } else if (a.type === 'arrow') {
             const angle = Math.atan2(a.y2 - a.y1, a.x2 - a.x1)
             const head = Math.max(10, a.width * 4)
+            // The shaft stops INSIDE the head instead of at the tip. A round
+            // cap sits half a line width past the end point, so a shaft drawn
+            // all the way to the tip painted a small disc over it — the point
+            // looked blunt as soon as the picture was zoomed in.
+            const shaft = head * 0.6
             ctx.beginPath()
             ctx.moveTo(a.x1, a.y1)
-            ctx.lineTo(a.x2, a.y2)
+            ctx.lineTo(a.x2 - Math.cos(angle) * shaft, a.y2 - Math.sin(angle) * shaft)
             ctx.stroke()
             ctx.beginPath()
             ctx.moveTo(a.x2, a.y2)
@@ -599,31 +665,39 @@
 
         /**
          * Wrap a text annotation the same way the contenteditable input does:
-         * explicit newlines break, words break at the last space, and a word
-         * wider than the line breaks by character (CJK has no spaces).
+         * explicit newlines break, words break at the last space, and a run
+         * wider than the line breaks by character (CJK has no spaces, so a
+         * whole Chinese sentence arrives as ONE token — the previous version
+         * only broke tokens that came after another token, so the first line
+         * of every paragraph was painted as a single endless row that ran off
+         * the picture).
          */
         function wrapText(ctx, text, maxWidth) {
           const lines = []
+          /** Break a segment wider than the line by characters; returns the rest. */
+          const breakByChar = (segment) => {
+            let rest = segment
+            while (rest && ctx.measureText(rest).width > maxWidth) {
+              let cut = rest.length - 1
+              while (cut > 1 && ctx.measureText(rest.slice(0, cut)).width > maxWidth) cut--
+              lines.push(rest.slice(0, cut))
+              rest = rest.slice(cut)
+            }
+            return rest
+          }
           for (const paragraph of text.split('\n')) {
-            const tokens = paragraph.split(/(\s+)/)
             let line = ''
-            for (const token of tokens) {
+            for (const token of paragraph.split(/(\s+)/)) {
+              if (!token) continue
               const test = line + token
               if (line && ctx.measureText(test).width > maxWidth) {
                 lines.push(line.replace(/\s+$/, ''))
-                line = token.replace(/^\s+/, '')
-                // A single token may still be too wide; break it by characters.
-                while (line && ctx.measureText(line).width > maxWidth) {
-                  let cut = line.length - 1
-                  while (cut > 1 && ctx.measureText(line.slice(0, cut)).width > maxWidth) cut--
-                  lines.push(line.slice(0, cut))
-                  line = line.slice(cut)
-                }
+                line = breakByChar(token.replace(/^\s+/, ''))
               } else {
                 line = test
               }
             }
-            lines.push(line.replace(/\s+$/, ''))
+            lines.push(breakByChar(line.replace(/\s+$/, '')))
           }
           return lines
         }
@@ -780,6 +854,7 @@
           annotations = []
           current = null
           cancelText()
+          hidePicker()
           drawInk()
         }
 
@@ -883,37 +958,155 @@
           }
         }
 
-        /** Topmost text annotation under `p`, or null. */
-        function textAt(p) {
-          const ctx = ink.getContext('2d')
-          const pad = 4
-          for (let i = annotations.length - 1; i >= 0; i--) {
-            const a = annotations[i]
-            if (a.type !== 'text') continue
-            const b = textBounds(a, ctx)
-            if (p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad) {
-              return { index: i, a }
+        /**
+         * Where an annotation sits, in CSS pixels.
+         *
+         * Text mirrors drawAnnotation (same font, same wrap width, same line
+         * height); the others use their own geometry, so a drag grabs exactly
+         * what is painted.
+         */
+        function boundsOf(a, ctx) {
+          if (a.type === 'text') return textBounds(a, ctx)
+          if (a.type === 'pen' || a.type === 'mosaic') {
+            let minX = Infinity
+            let minY = Infinity
+            let maxX = -Infinity
+            let maxY = -Infinity
+            for (const q of a.points) {
+              minX = Math.min(minX, q.x)
+              minY = Math.min(minY, q.y)
+              maxX = Math.max(maxX, q.x)
+              maxY = Math.max(maxY, q.y)
             }
+            if (minX === Infinity) return { x: 0, y: 0, w: 0, h: 0 }
+            const pad = a.width / 2
+            return {
+              x: minX - pad,
+              y: minY - pad,
+              w: Math.max(1, maxX - minX + a.width),
+              h: Math.max(1, maxY - minY + a.width),
+            }
+          }
+          return {
+            x: Math.min(a.x1, a.x2),
+            y: Math.min(a.y1, a.y2),
+            w: Math.abs(a.x2 - a.x1),
+            h: Math.abs(a.y2 - a.y1),
+          }
+        }
+
+        /** Distance from `p` to the segment a–b (the pen/arrow hit test). */
+        function distToSegment(p, a, b) {
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          const len2 = dx * dx + dy * dy
+          if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y)
+          const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0, 1)
+          return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+        }
+
+        /** Whether `p` grabs annotation `a`: on its stroke, or inside its box. */
+        function hitAnnotation(a, p, ctx) {
+          const pad = 4
+          if (a.type === 'text') {
+            const b = textBounds(a, ctx)
+            return (
+              p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad
+            )
+          }
+          if (a.type === 'arrow') {
+            return distToSegment(p, { x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }) <= Math.max(8, a.width + pad)
+          }
+          if (a.type === 'pen' || a.type === 'mosaic') {
+            const tol = Math.max(6, a.width / 2 + pad)
+            if (a.points.length === 1) {
+              return Math.hypot(p.x - a.points[0].x, p.y - a.points[0].y) <= tol
+            }
+            for (let i = 1; i < a.points.length; i++) {
+              if (distToSegment(p, a.points[i - 1], a.points[i]) <= tol) return true
+            }
+            return false
+          }
+          const b = boundsOf(a, ctx)
+          if (a.type === 'rect') {
+            return p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad
+          }
+          // Ellipse: the padded bounding ellipse, so the corners outside it
+          // stay free for whatever sits behind.
+          const rx = b.w / 2 + pad
+          const ry = b.h / 2 + pad
+          const dx = (p.x - (b.x + b.w / 2)) / Math.max(1, rx)
+          const dy = (p.y - (b.y + b.h / 2)) / Math.max(1, ry)
+          return dx * dx + dy * dy <= 1
+        }
+
+        /** Topmost annotation under `p`, or null. Every type can be grabbed. */
+        function annotationAt(p) {
+          const ctx = ink.getContext('2d')
+          for (let i = annotations.length - 1; i >= 0; i--) {
+            if (hitAnnotation(annotations[i], p, ctx)) return { index: i, a: annotations[i] }
           }
           return null
         }
 
-        /** Drag a placed text annotation, keeping it inside the region. */
-        function moveText(p) {
+        /** A deep copy of the geometry, so a clamped drag can be re-applied. */
+        function geometryOf(a) {
+          if (a.type === 'text') return { x: a.x, y: a.y }
+          if (a.type === 'pen' || a.type === 'mosaic') {
+            return { points: a.points.map((q) => ({ x: q.x, y: q.y })) }
+          }
+          return { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2 }
+        }
+
+        /** Put `a` back at `origin` shifted by (dx, dy). */
+        function applyOffset(a, origin, dx, dy) {
+          if (a.type === 'text') {
+            a.x = origin.x + dx
+            a.y = origin.y + dy
+          } else if (a.type === 'pen' || a.type === 'mosaic') {
+            a.points = origin.points.map((q) => ({ x: q.x + dx, y: q.y + dy }))
+          } else {
+            a.x1 = origin.x1 + dx
+            a.y1 = origin.y1 + dy
+            a.x2 = origin.x2 + dx
+            a.y2 = origin.y2 + dy
+          }
+        }
+
+        /** Drag a placed annotation, keeping it inside the region. */
+        function moveAnnotation(p) {
           const a = annotations[drag.index]
           if (!a) return
-          a.x = drag.origin.x + (p.x - drag.start.x)
-          a.y = drag.origin.y + (p.y - drag.start.y)
-          const b = textBounds(a, ink.getContext('2d'))
+          const origin = drag.origin
+          let dx = p.x - drag.start.x
+          let dy = p.y - drag.start.y
+          const ctx = ink.getContext('2d')
+          applyOffset(a, origin, dx, dy)
+          const b = boundsOf(a, ctx)
           const left = sel ? sel.x : 0
           const top = sel ? sel.y : 0
           const right = sel ? sel.x + sel.w : window.innerWidth
           const bottom = sel ? sel.y + sel.h : window.innerHeight
-          // Clamped to the region because the export clips to it: text dragged
-          // outside would simply be missing from the picture. A box wider than
-          // the region stays at its left/top edge.
-          a.x = clamp(a.x, left, Math.max(left, right - b.w))
-          a.y = clamp(a.y, top, Math.max(top, bottom - b.h))
+          // Clamped to the region because the export clips to it: an element
+          // dragged outside would simply be missing from the picture. One
+          // bigger than the region is pinned to its left/top edge instead.
+          const fixX =
+            b.w > right - left
+              ? left - b.x
+              : b.x < left
+                ? left - b.x
+                : b.x + b.w > right
+                  ? right - (b.x + b.w)
+                  : 0
+          const fixY =
+            b.h > bottom - top
+              ? top - b.y
+              : b.y < top
+                ? top - b.y
+                : b.y + b.h > bottom
+                  ? bottom - (b.y + b.h)
+                  : 0
+          if (fixX || fixY) applyOffset(a, origin, dx + fixX, dy + fixY)
           drawInk()
         }
 
@@ -946,18 +1139,20 @@
 
         function startDraw(p) {
           if (!sel) return
+          // Pressing on an element that is already placed moves it, whatever
+          // tool is active; pressing anywhere else draws. Before this, only
+          // text could be dragged and a misplaced shape had to be undone and
+          // drawn again.
+          const hit = annotationAt(p)
+          if (hit) {
+            if (tool === 'text') commitText()
+            mode = 'movingAnnotation'
+            drag = { start: p, origin: geometryOf(hit.a), index: hit.index }
+            stage.style.cursor = 'move'
+            return
+          }
           if (tool === 'text') {
             commitText()
-            // Pressing on text that is already placed moves it; anywhere else
-            // starts a new one. Without this the only way to fix a misplaced
-            // text was to undo it and type it again.
-            const hit = textAt(p)
-            if (hit) {
-              mode = 'textMoving'
-              drag = { start: p, origin: { x: hit.a.x, y: hit.a.y }, index: hit.index }
-              stage.style.cursor = 'move'
-              return
-            }
             openTextInput(insideSel(p))
             return
           }
@@ -998,6 +1193,178 @@
           drawInk()
         }
 
+        // ── colour picker (Snipaste-style eyedropper) ────────────────────────
+
+        /** Formats the Shift key cycles through; the copied text is the shown one. */
+        const COLOR_FORMATS = ['hex', 'rgb', 'hsl']
+        let colorFormat = 0
+        /** The frozen picture in its own pixels, for sampling; built on load. */
+        const pickCanvas = document.createElement('canvas')
+        const pickCtx = pickCanvas.getContext('2d', { willReadFrequently: true })
+        /** Pixels across the magnifier: the centre one is the sampled pixel.
+            Few cells over a large box = the grain the user must see to aim at
+            one pixel; 9 cells at ~20px each reads as Snipaste does. */
+        const PICK_CELLS = 9
+        /** The magnifier's CSS size; the backing store follows devicePixelRatio. */
+        const PICK_SIZE = 180
+        const pickEl = document.getElementById('pik')
+        const pickView = document.getElementById('pikCanvas')
+        const pickValue = document.getElementById('pikValue')
+        const pickHint = document.getElementById('pikHint')
+        const pickViewCtx = pickView.getContext('2d')
+
+        function preparePicker() {
+          pickCanvas.width = shot.naturalWidth
+          pickCanvas.height = shot.naturalHeight
+          pickCtx.clearRect(0, 0, pickCanvas.width, pickCanvas.height)
+          pickCtx.drawImage(shot, 0, 0)
+          sizePickCanvas()
+        }
+
+        /** The magnifier's backing store: PICK_SIZE CSS px at the screen's density. */
+        function sizePickCanvas() {
+          const ratio = Math.max(1, window.devicePixelRatio || 1)
+          pickView.width = Math.round(PICK_SIZE * ratio)
+          pickView.height = Math.round(PICK_SIZE * ratio)
+        }
+
+        function rgbToHsl(r, g, b) {
+          const rn = r / 255
+          const gn = g / 255
+          const bn = b / 255
+          const max = Math.max(rn, gn, bn)
+          const min = Math.min(rn, gn, bn)
+          const l = (max + min) / 2
+          if (max === min) return [0, 0, Math.round(l * 100)]
+          const d = max - min
+          const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+          let h
+          if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6
+          else if (max === gn) h = ((bn - rn) / d + 2) / 6
+          else h = ((rn - gn) / d + 4) / 6
+          return [Math.round(h * 360), Math.round(s * 100), Math.round(l * 100)]
+        }
+
+        function formatColor(r, g, b) {
+          const hex = (v) => v.toString(16).padStart(2, '0').toUpperCase()
+          const format = COLOR_FORMATS[colorFormat]
+          if (format === 'rgb') return `rgb(${r}, ${g}, ${b})`
+          if (format === 'hsl') {
+            const [h, s, l] = rgbToHsl(r, g, b)
+            return `hsl(${h}, ${s}%, ${l}%)`
+          }
+          return `#${hex(r)}${hex(g)}${hex(b)}`
+        }
+
+        /** The sampled colour under the pointer, or null when it cannot be read. */
+        let picked = null
+
+        function hidePicker() {
+          pickEl.hidden = true
+          picked = null
+        }
+
+        /** Repaint just the value line, for a Shift format switch. */
+        function updatePickerText() {
+          if (!picked) return
+          pickValue.textContent = formatColor(picked.r, picked.g, picked.b)
+        }
+
+        /**
+         * Show the magnifier at the pointer: a pixelated patch of the ORIGINAL
+         * picture (not the dimmed or annotated one — the user wants the colour
+         * that was on screen), with the centre pixel outlined.
+         */
+        function updatePicker(e, p) {
+          // Shown wherever the pointer is once a region exists, as Snipaste
+          // does: the colour is read off the frozen screen, not off the ink.
+          if (!sel || drag || document.activeElement === textInput) {
+            hidePicker()
+            return
+          }
+          const target = e.target
+          if (target && target.closest && target.closest('#bar')) {
+            hidePicker()
+            return
+          }
+          if (pickCanvas.width === 0 || pickCanvas.height === 0) {
+            hidePicker()
+            return
+          }
+          const sx = clamp(Math.round(p.x * scaleX), 0, pickCanvas.width - 1)
+          const sy = clamp(Math.round(p.y * scaleY), 0, pickCanvas.height - 1)
+          const half = (PICK_CELLS - 1) / 2
+          // The patch is clamped at the picture's edges, so the sampled pixel
+          // is not always in the middle of it.
+          const originX = clamp(sx - half, 0, Math.max(0, pickCanvas.width - PICK_CELLS))
+          const originY = clamp(sy - half, 0, Math.max(0, pickCanvas.height - PICK_CELLS))
+          const patch = pickCtx.getImageData(originX, originY, PICK_CELLS, PICK_CELLS)
+          const centreX = sx - originX
+          const centreY = sy - originY
+          const off = (centreY * PICK_CELLS + centreX) * 4
+          const r = patch.data[off]
+          const g = patch.data[off + 1]
+          const b = patch.data[off + 2]
+          picked = { r, g, b }
+
+          // Paint the patch cell by cell: one patch pixel per cell, no smoothing.
+          // The backing store is PICK_SIZE CSS px times devicePixelRatio, so a
+          // cell is ~20 CSS px wide — large enough to aim at a single pixel.
+          const cell = pickView.width / PICK_CELLS
+          pickViewCtx.clearRect(0, 0, pickView.width, pickView.height)
+          pickViewCtx.imageSmoothingEnabled = false
+          for (let y = 0; y < PICK_CELLS; y++) {
+            for (let x = 0; x < PICK_CELLS; x++) {
+              const i = (y * PICK_CELLS + x) * 4
+              pickViewCtx.fillStyle = `rgb(${patch.data[i]}, ${patch.data[i + 1]}, ${patch.data[i + 2]})`
+              pickViewCtx.fillRect(x * cell, y * cell, cell, cell)
+            }
+          }
+          // Faint cell borders: without them neighbouring pixels of similar
+          // colour merge into a smooth wash and the grain disappears.
+          pickViewCtx.lineWidth = 1
+          pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.22)'
+          for (let i = 1; i < PICK_CELLS; i++) {
+            pickViewCtx.beginPath()
+            pickViewCtx.moveTo(i * cell + 0.5, 0)
+            pickViewCtx.lineTo(i * cell + 0.5, pickView.height)
+            pickViewCtx.moveTo(0, i * cell + 0.5)
+            pickViewCtx.lineTo(pickView.width, i * cell + 0.5)
+            pickViewCtx.stroke()
+          }
+          // A hollow marker around the sampled pixel: it must stay readable on
+          // any colour underneath, so it is drawn black then white.
+          pickViewCtx.lineWidth = 1
+          pickViewCtx.strokeStyle = 'rgba(0, 0, 0, 0.9)'
+          pickViewCtx.strokeRect(centreX * cell - 1, centreY * cell - 1, cell + 2, cell + 2)
+          pickViewCtx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+          pickViewCtx.strokeRect(centreX * cell, centreY * cell, cell, cell)
+
+          pickValue.textContent = formatColor(r, g, b)
+          pickHint.textContent = labels.colorHint || 'Shift 切换格式 · C 复制'
+          pickEl.hidden = false
+          // Next to the pointer, flipped to the other side near an edge so the
+          // box never covers the pixel being sampled.
+          const w = pickEl.offsetWidth
+          const h = pickEl.offsetHeight
+          const left = p.x + 18 + w <= window.innerWidth - 8 ? p.x + 18 : Math.max(8, p.x - 18 - w)
+          const top = p.y + 18 + h <= window.innerHeight - 8 ? p.y + 18 : Math.max(8, p.y - 18 - h)
+          pickEl.style.left = `${left}px`
+          pickEl.style.top = `${top}px`
+        }
+
+        async function copyPickedColor() {
+          if (!picked) return
+          const text = formatColor(picked.r, picked.g, picked.b)
+          try {
+            if (host.copyText) await host.copyText(text)
+            else if (navigator.clipboard) await navigator.clipboard.writeText(text)
+          } catch {
+            return
+          }
+          showToast(labels.colorCopied || '已复制颜色')
+        }
+
         // ── pointer events ───────────────────────────────────────────────────
 
         stage.addEventListener('pointerdown', (e) => {
@@ -1009,8 +1376,17 @@
           const p = point(e)
           if (sel && inside(p)) {
             if (tool === 'select') {
-              mode = 'moving'
-              drag = { start: p, origin: { ...sel } }
+              // The pointer tool grabs an element when one is under it, and
+              // otherwise moves the whole region.
+              const hit = annotationAt(p)
+              if (hit) {
+                mode = 'movingAnnotation'
+                drag = { start: p, origin: geometryOf(hit.a), index: hit.index }
+                stage.style.cursor = 'move'
+              } else {
+                mode = 'moving'
+                drag = { start: p, origin: { ...sel } }
+              }
             } else {
               startDraw(p)
             }
@@ -1020,6 +1396,7 @@
           // A press outside the selection starts a new one; the previous
           // annotations belong to the previous region.
           clearAnnotations()
+          hidePicker()
           sel = { x: p.x, y: p.y, w: 0, h: 0 }
           mode = 'selecting'
           drag = { start: p }
@@ -1033,17 +1410,18 @@
           const p = point(e)
           const overBar = !!(e.target.closest && e.target.closest('#bar'))
           const drawing = tool !== 'select' && tool !== 'text'
+          updatePicker(e, p)
           if (!drag) {
             // Drawing tools hide the OS crosshair in favour of the brush
-            // circle; select/text keep their own cursor. The text tool shows
-            // "move" over a placed annotation, which is where a drag grabs it.
-            const canMove =
-              !!sel && inside(p) && (tool === 'select' || (tool === 'text' && !!textAt(p)))
-            stage.style.cursor = drawing ? 'none' : canMove ? 'move' : 'crosshair'
-            updateBrushCursor(p, overBar)
+            // circle; select/text keep their own cursor. Any tool shows
+            // "move" over a placed element, which is where a drag grabs it.
+            const overAnno = !!sel && inside(p) && !!annotationAt(p)
+            const canMove = !!sel && inside(p) && (tool === 'select' || overAnno)
+            stage.style.cursor = drawing ? (overAnno ? 'move' : 'none') : canMove ? 'move' : 'crosshair'
+            updateBrushCursor(p, overBar, overAnno)
             return
           }
-          updateBrushCursor(p, overBar)
+          updateBrushCursor(p, overBar, false)
           if (mode === 'selecting') {
             sel = rectBetween(drag.start, p)
             updateSelDom()
@@ -1060,13 +1438,14 @@
             drawInk()
           } else if (mode === 'drawing') {
             updateDraw(p)
-          } else if (mode === 'textMoving') {
-            moveText(p)
+          } else if (mode === 'movingAnnotation') {
+            moveAnnotation(p)
           }
         })
 
         stage.addEventListener('pointerleave', () => {
           brushCursor.hidden = true
+          hidePicker()
         })
 
         window.addEventListener('pointerup', (e) => {
@@ -1290,6 +1669,21 @@
         document.addEventListener('keydown', (e) => {
           if (document.activeElement === textInput) return
           const mod = e.ctrlKey || e.metaKey
+          // Shift cycles the colour format while the eyedropper has a sample.
+          if (e.key === 'Shift' && picked) {
+            e.preventDefault()
+            if (!e.repeat) {
+              colorFormat = (colorFormat + 1) % COLOR_FORMATS.length
+              updatePickerText()
+            }
+            return
+          }
+          // C copies the sampled colour; Ctrl+C still copies the picture.
+          if (!mod && !e.altKey && (e.key === 'c' || e.key === 'C') && picked) {
+            e.preventDefault()
+            void copyPickedColor()
+            return
+          }
           if (e.key === 'Escape') {
             e.preventDefault()
             host && host.cancel()
@@ -1345,6 +1739,7 @@
             scaleY = shot.naturalHeight / Math.max(1, window.innerHeight)
           }
           resizeCanvases()
+          sizePickCanvas()
           drawDim()
           drawInk()
           updateSelDom()
@@ -1367,6 +1762,7 @@
             scaleX = shot.naturalWidth / Math.max(1, window.innerWidth)
             scaleY = shot.naturalHeight / Math.max(1, window.innerHeight)
             resizeCanvases()
+            preparePicker()
             drawDim()
             drawInk()
             host.shown()

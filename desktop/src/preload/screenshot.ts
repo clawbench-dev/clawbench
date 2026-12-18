@@ -35,4 +35,7 @@ contextBridge.exposeInMainWorld('ScreenshotHost', {
     }>,
   pin: (payload: { dataUrl: string; x: number; y: number; w: number; h: number }) =>
     ipcRenderer.invoke('screenshot:pin', payload) as Promise<{ ok: boolean }>,
+  /** Copy a plain-text string (the eyedropper's colour value). */
+  copyText: (text: string) =>
+    ipcRenderer.invoke('screenshot:copy-text', text) as Promise<{ ok: boolean }>,
 })

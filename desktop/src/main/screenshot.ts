@@ -894,6 +894,14 @@ function registerScreenshotIpc(): void {
     return { ok }
   })
 
+  // The eyedropper's colour value. Unlike the picture copy this must NOT close
+  // the picker: the user is still reading colours off the frozen screen.
+  ipcMain.handle('screenshot:copy-text', (e, text: unknown) => {
+    if (!isOverlaySender(e.sender)) return { ok: false }
+    clipboard.writeText(String(text ?? ''))
+    return { ok: true }
+  })
+
   ipcMain.handle('screenshot:save', async (e, dataUrl: unknown) => {
     if (!isOverlaySender(e.sender)) return { ok: false }
     const win = overlay?.win

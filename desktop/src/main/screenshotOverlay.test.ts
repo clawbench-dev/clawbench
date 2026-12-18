@@ -112,14 +112,57 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/#bar button \{[^}]*height: 24px/)
     expect(html).toMatch(/#bar svg \{[^}]*width: 14px/)
     expect(html).toMatch(/\.swatch \{[^}]*width: 14px/)
+    // Square, tight corners: a pill bar reads as a toy next to the
+    // straight-edged selection it belongs to.
+    expect(html).toMatch(/#bar \{[^}]*border-radius: 3px/)
+    expect(html).toMatch(/#bar button \{[^}]*border-radius: 2px/)
   })
 
-  it('lets a placed text annotation be dragged', () => {
-    expect(html).toContain('function textAt(')
-    expect(html).toContain('function moveText(')
-    expect(html).toContain("mode = 'textMoving'")
+  it('lets every placed annotation be dragged, not only text', () => {
+    expect(html).toContain('function annotationAt(')
+    expect(html).toContain('function moveAnnotation(')
+    expect(html).toContain("mode = 'movingAnnotation'")
+    expect(html).toContain('function hitAnnotation(')
+    expect(html).toContain('function boundsOf(')
     // The hit box must use the same font as the painted text.
     expect(html).toContain('function textFont(')
+  })
+
+  it('wraps a committed text annotation by character, like the editor', () => {
+    // A Chinese sentence has no spaces, so it arrives as one token; the first
+    // version only broke tokens that followed another token and painted the
+    // whole paragraph as a single row running off the picture.
+    expect(html).toContain('const breakByChar = (segment)')
+    expect(html).toContain('lines.push(breakByChar(')
+  })
+
+  it('stops the arrow shaft short of the tip so the point stays sharp', () => {
+    expect(html).toContain('const shaft = head * 0.6')
+    expect(html).toMatch(/ctx\.lineTo\(a\.x2 - Math\.cos\(angle\) \* shaft/)
+  })
+
+  it('picks the colour under the pointer with a magnified preview', () => {
+    expect(html).toContain('id="pik"')
+    expect(html).toContain('id="pikCanvas"')
+    expect(html).toContain('function updatePicker(')
+    expect(html).toContain('function formatColor(')
+    expect(html).toContain('function copyPickedColor(')
+    // The sampled pixel comes from the frozen picture, not the dimmed canvas.
+    expect(html).toContain('preparePicker()')
+    expect(html).toContain('imageSmoothingEnabled = false')
+    // Shift switches the format, C copies the value.
+    expect(html).toContain("e.key === 'Shift' && picked")
+    expect(html).toContain("e.key === 'c' || e.key === 'C'")
+  })
+
+  it('takes its toolbar icons from the project icon set', () => {
+    // The document is loaded outside the bundle, so the shape data is copied
+    // from lucide-vue-next rather than hand-drawn; the mosaic tool has no
+    // equivalent and is a filled checkerboard.
+    expect(html).toContain('lucide-vue-next')
+    expect(html).toMatch(/data-tool="select"[\s\S]*?M4\.037 4\.688/)
+    expect(html).toMatch(/data-action="pin"[\s\S]*?M12 17v5/)
+    expect(html).toContain('class="checker"')
   })
 
   it('uses icon-only action buttons', () => {

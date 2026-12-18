@@ -347,6 +347,10 @@ export interface ScreenshotLabels {
   copyFailed: string
   saveFailed: string
   pinFailed: string
+  /** Toast shown after the eyedropper's colour value is copied. */
+  colorCopied: string
+  /** One-line key hint under the eyedropper's value. */
+  colorHint: string
   nothingSelected: string
   permissionTitle: string
   permissionMac: string
@@ -384,6 +388,8 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       copyFailed: '复制失败',
       saveFailed: '保存失败',
       pinFailed: '贴图失败',
+      colorCopied: '已复制颜色',
+      colorHint: 'Shift 切换格式 · C 复制',
       nothingSelected: '请先框选区域',
       permissionTitle: '无法截屏',
       permissionMac: 'ClawBench 需要「屏幕录制」权限才能截屏。请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 ClawBench，然后重试。',
@@ -418,6 +424,8 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     copyFailed: 'Could not copy',
     saveFailed: 'Could not save',
     pinFailed: 'Could not pin',
+    colorCopied: 'Colour copied',
+    colorHint: 'Shift: format · C: copy',
     nothingSelected: 'Select an area first',
     permissionTitle: 'Cannot capture the screen',
     permissionMac: 'ClawBench needs Screen Recording permission to take screenshots. Enable ClawBench under System Settings → Privacy & Security → Screen Recording, then try again.',

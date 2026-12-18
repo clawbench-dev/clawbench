@@ -71,6 +71,7 @@ const state = vi.hoisted(() => ({
   registered: new Map<string, () => void>(),
   failAccelerators: new Set<string>(),
   clipboardWrites: 0,
+  clipboardTexts: [] as string[],
   lastMenuTemplate: undefined as unknown,
   store: {} as Record<string, unknown>,
   saveDialog: { canceled: false, filePath: '/tmp/clawbench-shot.png' },
@@ -183,6 +184,9 @@ vi.mock('electron', () => {
       write: async () => {
         state.clipboardWrites += 1
       },
+      writeText: (text: string) => {
+        state.clipboardTexts.push(text)
+      },
     },
     desktopCapturer: {
       getSources: async () => state.sources,
@@ -258,6 +262,8 @@ vi.mock('./labels', () => ({
     copyFailed: '复制失败',
     saveFailed: '保存失败',
     pinFailed: '贴图失败',
+    colorCopied: '已复制颜色',
+    colorHint: 'Shift 切换格式 · C 复制',
     nothingSelected: '请先框选',
     permissionTitle: '无法截屏',
     permissionMac: 'mac',
@@ -347,6 +353,7 @@ beforeEach(() => {
   state.registered.clear()
   state.failAccelerators.clear()
   state.clipboardWrites = 0
+  state.clipboardTexts = []
   state.store = {}
   state.saveDialog = { canceled: false, filePath: '/tmp/clawbench-shot.png' }
   state.dialog.showSaveDialog = async () => state.saveDialog
@@ -571,6 +578,33 @@ describe('picker actions', () => {
     expect(result).toEqual({ ok: true })
     expect(state.clipboardWrites).toBe(1)
     expect(win.close).toHaveBeenCalled()
+  })
+
+  it('copies the eyedropper colour without closing the picker', async () => {
+    // Reading colours off a frozen screen takes several samples, so this path
+    // must not be the picture-copy path that closes the window.
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+
+    const result = await state.handlers['screenshot:copy-text']!(
+      { sender: win.webContents },
+      '#FF3B30',
+    )
+    expect(result).toEqual({ ok: true })
+    expect(state.clipboardTexts).toEqual(['#FF3B30'])
+    expect(state.clipboardWrites).toBe(0)
+    expect(win.close).not.toHaveBeenCalled()
+  })
+
+  it('refuses the colour-copy channel from any other page', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    await take(api)
+
+    const result = await state.handlers['screenshot:copy-text']!(mainSender(), '#FF3B30')
+    expect(result).toEqual({ ok: false })
+    expect(state.clipboardTexts).toEqual([])
   })
 
   it('hides the picker while the save dialog is open and restores it on cancel', async () => {
