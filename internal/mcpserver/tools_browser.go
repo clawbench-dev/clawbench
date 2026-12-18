@@ -138,10 +138,15 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name: "browser_snapshot",
-		Description: "Read the current page without changing it: url, title, visible text, and a numbered list " +
-			"of the interactive elements (links, buttons, inputs). The numbers (refs) are what browser_click and " +
-			"browser_type take. Every action tool already returns a fresh snapshot, so you only need this to " +
-			"look again after something changed on its own.",
+		Description: "Read the current page without changing it: url, title, then a tree of the page. " +
+			"On desktop the tree is an accessibility tree: nested lines like `- button \"提交\" [ref=r3]`, " +
+			"with roles, names and states ([selected] [checked] [disabled] [expanded] [level=2]), " +
+			"the link target (/url:) and input hints (/placeholder:). The `[ref=rN]` numbers are what " +
+			"browser_click and browser_type take. The whole page is listed, not just what fits the " +
+			"screen (capped at 200 actionable elements + 800 lines + 2000 chars of text; the tree " +
+			"ends with a note when it was cut short). On Android the snapshot is a flat list instead " +
+			"(the WebView cannot expose an accessibility tree). Every action tool already returns a " +
+			"fresh snapshot, so you only need this to look again after something changed on its own.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "snapshot", nil)
 		if err != nil {

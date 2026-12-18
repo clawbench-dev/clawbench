@@ -4,9 +4,11 @@ import { getNative } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 import {
   appendErrorsToSnapshot,
+  buildAriaSnapshotScript,
   buildSnapshotScript,
   clickScript,
   drainErrorsScript,
+  formatAriaSnapshot,
   formatSnapshot,
   highlightScript,
   findScript,
@@ -283,18 +285,35 @@ async function ensureErrorCollector(webview: WebviewElement): Promise<void> {
   }
 }
 
-/** 取一次快照（执行注入脚本），顺带把页面报的错误附在末尾。 */
+/**
+ * 取一次快照（执行注入脚本），顺带把页面报的错误附在末尾。
+ *
+ * 桌面端走无障碍树（`snapshotTree`）：整页元素都看得到、带层级和状态。
+ * 安卓端仍是老那套「自己列 10 类元素」的快照——安卓的 WebView 拿不到
+ * 无障碍树，页面里的脚本也读不到它（那是给读屏软件的，不给页面）。
+ */
 async function snapshot(webview: WebviewElement): Promise<string> {
-  const raw = await webview.executeJavaScript(buildSnapshotScript(200, 2000))
-  const snap = raw as Parameters<typeof formatSnapshot>[0]
-  let text = formatSnapshot(snap)
+  const text = driverBridge()?.browserAction
+    ? await snapshotTree(webview)
+    : formatSnapshot(await webview.executeJavaScript(buildSnapshotScript(200, 2000)) as Parameters<typeof formatSnapshot>[0])
+  return appendPageErrors(webview, text)
+}
+
+/** 桌面端的快照：无障碍树（照 Playwright 的规则生成）。 */
+async function snapshotTree(webview: WebviewElement): Promise<string> {
+  const raw = await webview.executeJavaScript(buildAriaSnapshotScript(200, 2000)) as Parameters<typeof formatAriaSnapshot>[0]
+  return formatAriaSnapshot(raw)
+}
+
+/** 把页面里攒的报错附到快照末尾（读不到就当没有）。 */
+async function appendPageErrors(webview: WebviewElement, text: string): Promise<string> {
   try {
     const drained = await webview.executeJavaScript(drainErrorsScript()) as { errors?: string[] }
-    text = appendErrorsToSnapshot(text, drained?.errors ?? [])
+    return appendErrorsToSnapshot(text, drained?.errors ?? [])
   } catch {
     // 读不到错误列表不影响快照本身。
+    return text
   }
-  return text
 }
 
 /** 一条要交给主进程执行的动作（字段名与 Desktop 的 BrowserAction 对齐）。 */
@@ -589,6 +608,25 @@ async function runCommandDesktop(
   const args = (cmd.args ?? {}) as Record<string, unknown>
   const text = (key: string) => String(args[key] ?? '')
 
+  // 必须兜住：这条路上有一半是「在页面里跑脚本」（快照、错误收集器），
+  // 脚本抛错就变成 reject。handleCommand 只有 try/finally 没有 catch，于是
+  // 异常变成未处理的 rejection、postResult 不跑、模型干等 30 秒拿到一句
+  // 「timed out waiting for the browser」——什么都没告诉他。
+  // （`runCommand` 那条脚本路径本来就有这个 catch，这里对齐。）
+  try {
+    return await runDesktopSwitch(webview, cmd, args, text)
+  } catch (err) {
+    return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** 桌面端的动作分派（外层只负责把异常兜成一句失败结果）。 */
+async function runDesktopSwitch(
+  webview: WebviewElement,
+  cmd: BrowserCommand,
+  args: Record<string, unknown>,
+  text: (key: string) => string,
+): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
   switch (cmd.name) {
     case 'navigate': {
       const url = text('url')

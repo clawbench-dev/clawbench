@@ -56,7 +56,22 @@ flowchart TD
 - **空状态**：当前标签还没打开网页时，网页区正中放一块 `EmptyState`（跟其他页签同一套），而不是一片没有解释的空白；页面一打开就撤掉。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
 - **17 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`，加上 `browser_hover`（悬停展开的菜单）/ `browser_select`（下拉框按值或文字选）/ `browser_find`（按文字找元素，返回一个 ref）/ `browser_wait`（等文字出现、消失、元素出现，或等一段时间）/ `browser_dialog`（回答 alert / confirm / prompt 弹窗）/ `browser_tabs`（列出所有标签：编号、标题、网址、哪个是当前）/ `browser_tab`（按编号切标签，返回那一页的快照）/ `browser_new_tab`（新开标签，可带网址）/ `browser_close_tab`（按编号关标签，返回新当前标签的快照）。标签动作只认当前标签：AI 点了 `target="_blank"` 的链接之后页面在**新标签**里，`browser_click` 的返回会写明「新开了标签 N，当前已切过去」，AI 用 `browser_tabs` 看编号、`browser_tab` 切回去。动作类工具把最新页面快照一起带回来（省一个来回）。**`browser_wait` 不是多余的**：每个动作只等「页面停稳」，异步渲染的页面（点完等接口回来才出表格）停稳时旧页面还在，模型会对着一张旧快照反复重试。`browser_navigate` 给回环地址时服务端自动建端口映射并改写地址，见下文。
-- **快照**：把能交互的元素整理成带编号（ref）的清单，封顶 200 个元素 / 2000 字正文。元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。
+- **快照（桌面端）是无障碍树**（`ariaSnapshotInPage`，照 Playwright 的规则写的）：整页转成一棵带缩进的树，每行是一个角色 + 名字 + 状态，比如 `- button "提交" [ref=r3]`。四条与旧版的差别，就是换它的全部理由：
+  1. **不再靠选择器白名单。** 旧快照只认 10 类元素（`a[href]` / `button` / `input` …），页面上 `div role="tab"` 这类自定义组件根本进不去——实测三个标签页在旧快照里一个都没有。现在遍历整棵 DOM，角色按无障碍规范推（显式 `role` 优先，否则按标签与 input type）。
+  2. **带层级。** 旧快照是一串平铺清单，两个都叫「查看」的按钮长得一模一样；现在能看出「这个按钮在第 2 行、那一行是订单 A-1001」。
+  3. **带状态。** `[selected]` / `[checked]` / `[expanded]` / `[disabled]` / `[level=2]`，外加 `/url:`（链接指向）与 `/placeholder:`（输入框提示）。旧快照只有 value / checked / disabled 三个。
+  4. **不按屏幕过滤。** 旧快照把零尺寸的元素全跳过，屏幕外的按钮因此不在快照里、模型只能靠 `browser_scroll` 去找。现在按「读屏软件会不会忽略」判断（`display:none` / `visibility:hidden` / `aria-hidden`），整页一次遍历。**仍然有封顶**，而且是三份独立的预算：200 个可操作元素（`refBudget`）、800 行输出（`lineBudget`）、2000 字正文（`textBudget`）；另有 8000 次遍历的上限防整页几万个节点。任何一份用尽都在树尾写一行「快照已截断」。
+  - **三份预算必须分开，且「交互元素不占行配额」。** 混成一份时，一个 200 行的表格（每行 `tr` + 3×`td` = 4 行 = 800）就把配额吃光，表格下面那个「翻到下一页」按钮连编号带名字一起消失（实测）；200 段的文章页同理。反过来，被丢掉（配额用尽）的元素也**不能**先把文本预算扣掉——先扣 120 字名字预算再发现整行不输出，5 个长 `aria-label` 按钮就能把后面整段正文的预算吃光。
+  - **编号仍是 `r1`/`r2`**（不是 Playwright 的 `e1`）：动作脚本认的就是 `data-clawbench-ref` 里那个值，换了要连点击/输入一起改。只有模型能对它「做点什么」的元素才发编号（交互角色，或自己可聚焦）；标题与正文不发。**`cursor: pointer` 要同时满足三条才算数**：没有角色、祖先里没有可点区域、里面没有带角色的子元素。`cursor` 是继承属性，容器一设里面每个 `<p>`/`<h2>`/`<span>` 都会中招——实测列表页 50 行 `<div style=cursor:pointer><span>…</span></div>` 的每个 span 都拿编号，200 个编号被吃光、底部「加载更多」按钮点不到。
+  - **`contenteditable` 当 textbox，但只认编辑器自己那一层**：富文本编辑器（评论框、CMS、Notion 类）没有 role 也没有标签可推，不补这一条整块编辑器会被当透明容器穿过去、模型输入不了。**后代不再算 textbox**——真浏览器里 `isContentEditable` 对每个后代都是 true，一个编辑器里 200 个 `<span>` 会变成 200 个 textbox 把编号吃光（实测）。属性只认 `""` / `"true"` / `"plaintext-only"`：`"inherit"` 与 `"yes"` 在浏览器里都不可编辑。
+  - **可点 div 自己的名字要取**（`nameOf(el, 'generic')`）：`<div style="cursor:pointer" aria-label="点我打开详情">` 曾输出成没有名字的 generic——传 `'generic'` 是因为 `NAME_FROM_CONTENT` 里没有它，内容不会被当名字，只有 `aria-label`/`title` 会进来。
+  - **深嵌套要有上限**：透明容器分支必须把 `depth` +1（原样传下去的话 `depth > MAX_DEPTH` 永远碰不到，1800 层 `<div>` 链会递归到栈溢出）；`nameFromContent` 的 `depth` 也要真的往下传（曾是死代码，2500 层嵌套 `<span>` 的按钮名字会抛 `RangeError`）。
+  - **`<input type=submit value="提交">` 的名字取 value**：不读它，页面上每个提交按钮都是无名 button，模型分不清哪个是提交哪个是取消。
+  - **可访问名**按规范算：`aria-labelledby` → `aria-label` → `<label for>` / 包裹的 `<label>` → `alt` → `title` → `placeholder` → 内容。**内容只在角色允许时才用**（照 Playwright 的 `allowsNameFromContent`）——不加这条，`<main>` 会把整棵子树的文字都塞进自己的名字里（实测过）。
+  - **与 Playwright 有意不同的一处**：`aria-hidden="true"` 的整棵子树直接跳过。它的 ai 模式是 `ariaOrVisible`，会把「看得见但 aria-hidden」的元素也列出来（实测：装饰用的假按钮在树里），对模型那是点错的来源。
+  - **重复的文字不列**：名字本来就是从这段文字推出来的，再列一遍纯属浪费上下文（照它的 `textContributesInfo`：去掉与名字重合的那段后不到 10% 才算信息）。连续的文字并成一句（`共 2 条订单。` 不是三行）。
+  - 守卫：`browserScripts.test.ts` 的三组测试——`aria snapshot (desktop)`（基础形状：层级 / 状态 / 不按屏幕过滤 / 名字算法 / 文字去重 / 上限）、「aria snapshot — review 抓出来的坑」（第一轮：勾选状态、元素配额、id 含换行、contenteditable、submit 名字、超长 aria-label、预算重复扣、cursor 继承、隐藏文字泄漏、option 重复、深嵌套不重扫、截断提示、aria-labelledby、img alt、value、listbox）、「aria snapshot — 第三轮 review 的回归」（前两轮的修法互相打架：编辑器的后代不再是 textbox、可点行只给一个编号、201 字标题也要去重、被丢掉的节点不扣文本预算、可点 div 保留自己的 aria-label、200 行表格下面的按钮仍可达、文本预算用尽要提示截断、深嵌套链与深嵌套 span 不爆栈）。
+- **快照（安卓端）仍是旧那套清单**：安卓的 WebView 拿不到无障碍树，页面里的脚本也读不到它（那是给读屏软件的，不给页面）。封顶 200 个元素 / 2000 字正文；元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。两边的 `[ref=rN]` 取值方式是同一份（同一个属性、同一套编号），所以动作脚本两边都能用。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
 - **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
 

@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   REF_ATTR,
+  ariaSnapshotInPage,
+  buildAriaSnapshotScript,
+  formatAriaSnapshot,
   snapshotInPage,
   SNAPSHOT_MAX_ELEMENTS,
   SNAPSHOT_MAX_TEXT,
@@ -437,5 +440,552 @@ describe('snapshot script actually runs in a page', () => {
     const snap = snapshotInPage(200, 2000)
     expect(snap.elements).toEqual([])
     expect(snap.text).toBe('')
+  })
+})
+
+/**
+ * 无障碍树快照（桌面端）。
+ *
+ * 与上面那份老快照的关键差别都钉在这里：元素不再靠白名单、带层级、带状态、
+ * 不按屏幕过滤。这些是这次换快照的全部理由，一条条写死。
+ */
+describe('aria snapshot (desktop)', () => {
+  function giveBoxes(selector = '*'): void {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.getBoundingClientRect = () =>
+        ({
+          width: 100,
+          height: 20,
+          top: 0,
+          left: 0,
+          right: 100,
+          bottom: 20,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect
+    })
+  }
+
+  function snap(maxElements = 200, maxText = 2000) {
+    giveBoxes()
+    return ariaSnapshotInPage(maxElements, maxText)
+  }
+
+  it('embeds the limits in the script it builds', () => {
+    const src = buildAriaSnapshotScript(SNAPSHOT_MAX_ELEMENTS, SNAPSHOT_MAX_TEXT)
+    expect(src).toContain(String(SNAPSHOT_MAX_ELEMENTS))
+    expect(src).toContain(String(SNAPSHOT_MAX_TEXT))
+  })
+
+  it('prints url and title above the tree', () => {
+    document.body.innerHTML = '<button>ok</button>'
+    const out = formatAriaSnapshot({ url: 'https://x.test/p', title: '页面', tree: '- button "ok" [ref=r1]' })
+    expect(out).toContain('url: https://x.test/p')
+    expect(out).toContain('title: 页面')
+    expect(out).toContain('- button "ok" [ref=r1]')
+  })
+
+  it('leaves the title out when the page has none', () => {
+    const out = formatAriaSnapshot({ url: 'https://x.test', title: '', tree: '' })
+    expect(out).toBe('url: https://x.test')
+  })
+
+  it('sees elements the old selector whitelist missed (role=tab)', () => {
+    // 老快照只认 10 类选择器，div role=tab 进不去——实测那三个标签页在旧快照
+    // 里一个都没有，模型根本不知道有它们。
+    document.body.innerHTML = `
+      <div role="tablist" aria-label="订单状态">
+        <div role="tab" aria-selected="true">全部</div>
+        <div role="tab">待发货</div>
+      </div>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('tablist "订单状态"')
+    expect(tree).toContain('tab "全部" [selected]')
+    expect(tree).toContain('tab "待发货"')
+  })
+
+  it('keeps the hierarchy so a button can be told apart by its row', () => {
+    // 平铺清单里两个「查看」按钮长得一模一样；有了层级才看得出谁属于哪一行。
+    document.body.innerHTML = `
+      <table>
+        <tr><td>A-1001</td><td><button>查看</button></td></tr>
+        <tr><td>A-1002</td><td><button>查看</button></td></tr>
+      </table>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('row "A-1001 查看"')
+    expect(tree).toContain('row "A-1002 查看"')
+    // 缩进表示层级：按钮在 cell 里面，比 row 更深。
+    const rowLine = tree.split('\n').find((l) => l.includes('row "A-1001 查看"'))!
+    const btnLine = tree.split('\n').find((l) => l.includes('button "查看"'))!
+    expect(btnLine.indexOf('- ')).toBeGreaterThan(rowLine.indexOf('- '))
+  })
+
+  it('reports state the old snapshot had no way to express', () => {
+    document.body.innerHTML = `
+      <h2>标题</h2>
+      <div role="tab" aria-selected="true">当前</div>
+      <div role="tab" aria-selected="false">别的</div>
+      <button aria-expanded="true">展开的</button>
+      <button disabled>禁用的</button>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('heading "标题" [level=2]')
+    expect(tree).toContain('[selected]')
+    expect(tree).toContain('[expanded]')
+    expect(tree).toContain('[disabled]')
+  })
+
+  it('prints the link target', () => {
+    document.body.innerHTML = '<a href="/docs">文档</a>'
+    expect(snap().tree).toContain('/url: /docs')
+  })
+
+  it('prints the placeholder separately from the name', () => {
+    document.body.innerHTML = '<input placeholder="输入订单号">'
+    const { tree } = snap()
+    expect(tree).toContain('/placeholder: 输入订单号')
+  })
+
+  it('computes the name from a <label> like a screen reader does', () => {
+    // 老快照只会取 aria-label / textContent / placeholder，所以
+    // `<label><input type=checkbox> 只看未付款</label>` 的名字是空的。
+    document.body.innerHTML = `
+      <label for="kw">关键词</label><input id="kw">
+      <label><input type="checkbox"> 只看未付款</label>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('textbox "关键词"')
+    expect(tree).toContain('checkbox "只看未付款"')
+  })
+
+  it('ignores aria-hidden subtrees entirely', () => {
+    // 有意与 Playwright 不同：它的 ai 模式会把「看得见但 aria-hidden」的元素
+    // 也列出来，于是装饰用的假按钮也在树里——对模型那是点错的来源。
+    document.body.innerHTML = `
+      <div aria-hidden="true"><button>装饰用的假按钮</button></div>
+      <button>真的按钮</button>
+    `
+    const { tree } = snap()
+    expect(tree).not.toContain('装饰用的假按钮')
+    expect(tree).toContain('真的按钮')
+  })
+
+  it('skips display:none and visibility:hidden', () => {
+    document.body.innerHTML = `
+      <button style="display:none">看不见</button>
+      <button style="visibility:hidden">也看不见</button>
+      <button>看得见</button>
+    `
+    const { tree } = snap()
+    expect(tree).not.toContain('看不见')
+    expect(tree).toContain('看得见')
+  })
+
+  it('does NOT filter by viewport — off-screen elements are listed', () => {
+    // 老快照按「有没有占地方」过滤，屏幕外的按钮因此不在快照里，模型只能靠
+    // 滚动去找。这里按「读屏软件会不会忽略」判断，整页一次给全。
+    document.body.innerHTML = '<button>屏幕外的</button>'
+    giveBoxes()
+    document.querySelector('button')!.getBoundingClientRect = () =>
+      ({ width: 100, height: 20, top: 5000, left: 0, right: 100, bottom: 5020, x: 0, y: 5000, toJSON: () => ({}) }) as DOMRect
+    const { tree } = ariaSnapshotInPage(200, 2000)
+    expect(tree).toContain('屏幕外的')
+  })
+
+  it('gives refs only to things the model can act on', () => {
+    document.body.innerHTML = `
+      <h1>标题</h1>
+      <button>按钮</button>
+      <p>正文</p>
+    `
+    const { tree, refCount } = snap()
+    expect(refCount).toBe(1)
+    const buttonLine = tree.split('\n').find((l) => l.includes('button'))!
+    expect(buttonLine).toContain('[ref=r1]')
+    // 标题与正文不该拿到编号：模型对它们「做不了什么」。
+    expect(tree.split('\n').find((l) => l.includes('heading'))!).not.toContain('[ref=')
+  })
+
+  it('tags elements with the same attribute the click/type scripts look up', () => {
+    // 编号机制没变：动作脚本认的还是 data-clawbench-ref 里那个值。
+    document.body.innerHTML = '<button>点我</button>'
+    snap()
+    expect(document.querySelector('button')!.getAttribute(REF_ATTR)).toBe('r1')
+  })
+
+  it('clears the previous snapshot\'s refs before tagging', () => {
+    document.body.innerHTML = '<span data-clawbench-ref="r99">旧标记</span><button>b</button>'
+    snap()
+    expect(document.querySelector('[data-clawbench-ref="r99"]')).toBeNull()
+  })
+
+  it('does not repeat the text a node is already named after', () => {
+    // 名字就是从这段文字推出来的，再列一遍纯属浪费上下文。
+    document.body.innerHTML = '<button>提交</button>'
+    const { tree } = snap()
+    expect(tree).toContain('button "提交"')
+    expect(tree).not.toContain('- text: 提交')
+  })
+
+  it('merges a run of text into one line', () => {
+    // `共 <b>2</b> 条订单。` 是一句话，不该被拆成三行。
+    document.body.innerHTML = '<p>共 <b>2</b> 条订单。</p>'
+    const { tree } = snap()
+    expect(tree).toContain('- text: 共 2 条订单。')
+  })
+
+  it('keeps a landmark node\'s name from aria-label only, never from its content', () => {
+    // 上一版最难看的地方：<main> 把整棵子树的文字都塞进自己的名字里。
+    // 读屏软件不这么念——地标节点的名字只能来自 aria-label。
+    document.body.innerHTML = `
+      <main>
+        <h1>订单列表</h1>
+        <button>查询</button>
+      </main>
+    `
+    const { tree } = snap()
+    const mainLine = tree.split('\n').find((l) => l.trim().startsWith('- main'))!
+    expect(mainLine).not.toContain('订单列表')
+    expect(tree).toContain('heading "订单列表"')
+  })
+
+  it('joins block children with spaces in a name (row cells do not run together)', () => {
+    document.body.innerHTML = '<table><tr><td>A-1001</td><td>¥99.00</td></tr></table>'
+    const { tree } = snap()
+    expect(tree).toContain('row "A-1001 ¥99.00"')
+  })
+
+  it('respects the element cap', () => {
+    document.body.innerHTML = Array.from({ length: 10 }, (_, i) => `<button>b${i}</button>`).join('')
+    const { refCount } = snap(3, 2000)
+    expect(refCount).toBeLessThanOrEqual(3)
+  })
+
+  it('caps the text it prints', () => {
+    document.body.innerHTML = '<p>' + 'x'.repeat(500) + '</p>'
+    const { tree } = snap(200, 50)
+    expect(tree.length).toBeLessThan(200)
+  })
+
+  it('handles an empty body without throwing', () => {
+    document.body.innerHTML = ''
+    giveBoxes()
+    const out = ariaSnapshotInPage(200, 2000)
+    expect(out.tree).toBe('')
+    expect(out.refCount).toBe(0)
+  })
+})
+
+/**
+ * Review 抓出来的十个问题，逐条钉住。
+ *
+ * 上面那组测试全绿而这些问题还在，是因为它们一条都没测到——「勾选状态」
+ * 「元素配额」「contenteditable」这些分支从没被断言过。
+ */
+describe('aria snapshot — review 抓出来的坑', () => {
+  function giveBoxes(selector = '*'): void {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.getBoundingClientRect = () =>
+        ({
+          width: 100, height: 20, top: 0, left: 0, right: 100, bottom: 20,
+          x: 0, y: 0, toJSON: () => ({}),
+        }) as DOMRect
+    })
+  }
+  function snap(maxElements = 200, maxText = 2000) {
+    giveBoxes()
+    return ariaSnapshotInPage(maxElements, maxText)
+  }
+
+  it('keeps the checked state of a native checkbox and radio', () => {
+    // B1：`[checked]` 的另一个来源只有 aria-checked，而原生 input 走的是
+    // .checked 属性 —— 之前显式排除了 checkbox/radio，勾上的框输出成没勾。
+    document.body.innerHTML = `
+      <label><input type="checkbox" checked> 同意</label>
+      <input type="checkbox">
+      <input type="radio" checked>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('checkbox "同意" [checked]')
+    expect(tree).toContain('checkbox [ref=')
+    expect(tree).toContain('radio [checked]')
+  })
+
+  it('does not let body text eat the whole element quota', () => {
+    // B2：nodeCount 曾对每个有角色的节点 +1，200 个 <p> 就把配额吃光，
+    // 底部那个按钮拿不到编号、模型点不到任何东西。
+    document.body.innerHTML = Array.from({ length: 200 }, (_, i) => `<p>段落${i}</p>`).join('') +
+      '<button>下一页</button>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBeGreaterThan(0)
+    expect(tree).toContain('下一页')
+    expect(tree).toMatch(/\[ref=r\d+\]/)
+  })
+
+  it('survives an id containing a newline (no selector syntax error)', () => {
+    // M1：以前拼 `label[for="a\nb"]` 是非法选择器，querySelector 直接抛错，
+    // 整张快照失败、模型等到 30 秒超时。
+    document.body.innerHTML = '<input id="a\nb"><button>ok</button>'
+    expect(() => snap()).not.toThrow()
+    expect(snap().tree).toContain('ok')
+  })
+
+  it('treats contenteditable as a textbox', () => {
+    // M2：富文本编辑器没有 role 也没有标签可推，之前被当透明容器穿过去。
+    document.body.innerHTML = '<div contenteditable="true" aria-label="评论框">写点什么</div>'
+    const { tree, refCount } = snap()
+    expect(tree).toContain('textbox "评论框"')
+    expect(refCount).toBe(1)
+  })
+
+  it('uses the value of a submit button as its name', () => {
+    // M3：`<input type=submit value="提交">` 之前是个无名 button。
+    document.body.innerHTML = '<input type="submit" value="提交"><input type="button" value="取消">'
+    const { tree } = snap()
+    expect(tree).toContain('button "提交"')
+    expect(tree).toContain('button "取消"')
+  })
+
+  it('caps an over-long aria-label instead of dumping the whole thing', () => {
+    // M4：名字完全不受 maxText 管 —— 200 个 1000 字的 aria-label 曾输出 20 万字符。
+    document.body.innerHTML = Array.from({ length: 200 }, (_, i) =>
+      `<button aria-label="${'字'.repeat(1000)}">b${i}</button>`).join('')
+    const { tree } = snap()
+    expect(tree.length).toBeLessThan(30000)
+  })
+
+  it('does not spend the text budget twice on a node whose name IS its text', () => {
+    // M5：名字被截到 120 字后，`onlyText` 与它「不相等」被当成新信息再扣一次，
+    // 结果 h2 把 300 字的预算吃光、后面整段正文消失。
+    document.body.innerHTML = `<h2>${'甲'.repeat(200)}</h2><p>${'乙'.repeat(50)}</p>`
+    const { tree } = snap(200, 300)
+    expect(tree).toContain('乙')
+  })
+
+  it('does not give refs to body nodes just because a container sets cursor:pointer', () => {
+    // M6a：cursor 是继承属性，容器一设，里面每个 <p>/<h2>/<li> 都中招。
+    document.body.innerHTML = '<div style="cursor:pointer"><p>段落</p><h2>标题</h2><ul><li>项</li></ul></div>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBe(0)
+    expect(tree).not.toContain('[ref=')
+  })
+
+  it('keeps a role-less clickable div as a control with a ref', () => {
+    // M6b：`<div onclick=...>` 自己就是控件，之前被当透明容器穿过去、拿不到编号。
+    document.body.innerHTML = '<div style="cursor:pointer">点我这一行</div><div tabindex="0">可聚焦 div</div>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBe(2)
+    expect(tree).toContain('[ref=r1]')
+    expect(tree).toContain('[ref=r2]')
+  })
+
+  it('does not leak hidden descendants into a name', () => {
+    // M8：`child.textContent` 会把 display:none / aria-hidden 的后代文字
+    // 也拼进名字（实测一个按钮能把隐藏菜单的几千字全带出来）。
+    document.body.innerHTML = `
+      <button>提交<span style="display:block"><span style="display:none">隐藏</span>确认</span></button>
+    `
+    const { tree } = snap()
+    expect(tree).toContain('button "提交 确认"')
+    expect(tree).not.toContain('隐藏')
+  })
+
+  it('prints [selected] only once on an option', () => {
+    // m1：aria-selected 与 .selected 同时为真时曾打两遍。
+    document.body.innerHTML = '<select><option selected aria-selected="true">选项</option></select>'
+    expect(snap().tree).toContain('option "选项" [selected]')
+    expect(snap().tree).not.toContain('[selected] [selected]')
+  })
+
+  it('does not walk a deep subtree twice (no quadratic getComputedStyle)', () => {
+    // M7：以前 gatherPlainText 递归扫一遍、返回 null 后 visit 再扫一遍，
+    // getComputedStyle 调用数是 0.5n²（实测 800 层 32 万次、287ms）。
+    //
+    // 数调用次数而不是卡耗时：jsdom 的 getComputedStyle 比真实浏览器慢好几倍，
+    // 用毫秒断言会脆皮（同一段代码在 Chromium 里 41ms、在 jsdom 里 2 秒）。
+    //
+    // 深度取 150（在 MAX_DEPTH 200 之内）：取 800 的话递归会先被深度上限截住，
+    // 调用次数天然很小、平方级的 bug 也测不出来（那条断言会变成假绿）。
+    const depth = 150
+    document.body.innerHTML = '<div>'.repeat(depth) + '<button>deep</button>' + '</div>'.repeat(depth)
+    let calls = 0
+    const real = window.getComputedStyle
+    window.getComputedStyle = ((...args: Parameters<typeof real>) => {
+      calls += 1
+      return real.apply(window, args)
+    }) as typeof real
+    try {
+      snap()
+    } finally {
+      window.getComputedStyle = real
+    }
+    // 线性量级：每个节点几倍于 1 次的常数开销（实测 ~2.1×）。平方级会到 1 万次以上。
+    expect(calls).toBeLessThan(depth * 8)
+    // 还要确认这一页真的被遍历了（而不是又被什么上限提前截住）
+    expect(calls).toBeGreaterThan(depth)
+  })
+
+  it('says so when the snapshot was cut short', () => {
+    // m5：截断曾是静默的，模型不知道后面还有东西。
+    document.body.innerHTML = Array.from({ length: 400 }, (_, i) => `<p>段落${i}</p>`).join('')
+    const { tree } = snap(3, 2000)
+    expect(tree).toContain('快照已截断')
+  })
+
+  it('reads a name from aria-labelledby', () => {
+    // m4：这个分支之前一条测试都没有。
+    document.body.innerHTML = '<span id="t">删除订单</span><button aria-labelledby="t">×</button>'
+    expect(snap().tree).toContain('button "删除订单"')
+  })
+
+  it('uses the alt text of an image as its name', () => {
+    document.body.innerHTML = '<img alt="公司标志" src="x.png">'
+    expect(snap().tree).toContain('img "公司标志"')
+  })
+
+  it('prints the value of a filled input', () => {
+    document.body.innerHTML = '<input value="hello">'
+    expect(snap().tree).toContain('value="hello"')
+  })
+
+  it('treats a multi-select as a listbox', () => {
+    document.body.innerHTML = '<select multiple><option>a</option></select>'
+    expect(snap().tree).toContain('listbox')
+  })
+})
+
+/**
+ * 第三轮 review 抓出来的回归（都是前两轮修的东西互相打架打出来的）。
+ *
+ * 每条都在真实 Chromium 里复现过：一个富文本编辑器 200 个 span 变成 200 个
+ * textbox、列表页 50 行 span 把 200 个编号吃光、201 字的标题又把预算吃光……
+ */
+describe('aria snapshot — 第三轮 review 的回归', () => {
+  function giveBoxes(selector = '*'): void {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.getBoundingClientRect = () =>
+        ({
+          width: 100, height: 20, top: 0, left: 0, right: 100, bottom: 20,
+          x: 0, y: 0, toJSON: () => ({}),
+        }) as DOMRect
+    })
+  }
+  function snap(maxElements = 200, maxText = 2000) {
+    giveBoxes()
+    return ariaSnapshotInPage(maxElements, maxText)
+  }
+
+  it('gives a textbox ref to the editor itself, not to every descendant', () => {
+    // 真浏览器里 `isContentEditable` 对**每个后代**都是 true：一个编辑器里
+    // 200 个 span 会变成 200 个 textbox，把编号吃光、页面上真按钮点不到。
+    //
+    // jsdom 没有 `isContentEditable` 这个属性（undefined），所以那条路在单测
+    // 里根本走不到——不把它模拟出来，这条断言是假绿（删掉修复也照样通过）。
+    document.body.innerHTML = `
+      <div contenteditable="true" aria-label="正文">${'<span>词</span>'.repeat(200)}</div>
+      <button>保存</button>
+    `
+    // 模拟真浏览器：可编辑容器本身与它的每个后代都是 isContentEditable=true。
+    const host = document.querySelector('div[contenteditable]') as HTMLElement
+    Object.defineProperty(host, 'isContentEditable', { value: true, configurable: true })
+    host.querySelectorAll('*').forEach((el) => {
+      Object.defineProperty(el, 'isContentEditable', { value: true, configurable: true })
+    })
+
+    const { tree, refCount } = snap()
+    expect(refCount).toBeLessThan(20)
+    expect(tree).toContain('textbox "正文"')
+    expect(tree).toContain('保存')
+  })
+
+  it('does not treat contenteditable="inherit" / "yes" as editable', () => {
+    // 浏览器里这两个值都不可编辑（isContentEditable === false）。
+    document.body.innerHTML = '<div contenteditable="inherit">a</div><div contenteditable="yes">b</div>'
+    expect(snap().tree).not.toContain('textbox')
+  })
+
+  it('gives one ref to a clickable row, not one per span inside it', () => {
+    // 列表页最常见的写法：`<div style="cursor:pointer"><span>A</span><span>¥</span>
+    // <span>查看</span></div>`。cursor 是继承属性，每个 span 都会中招——
+    // 实测 50 行就把 200 个编号吃光，底部「加载更多」按钮拿不到编号。
+    document.body.innerHTML =
+      Array.from({ length: 50 }, (_, i) =>
+        `<div style="cursor:pointer"><span>A${i}</span><span>¥</span><span>查看</span><span>编辑</span></div>`).join('') +
+      '<button>加载更多</button>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBeLessThan(60)
+    expect(tree).toContain('加载更多')
+  })
+
+  it('still withholds a ref from a cursor:pointer CONTAINER wrapping role children', () => {
+    // `<div style="cursor:pointer"><p>段落</p></div>` 是容器不是控件。
+    // （这条是上一轮 M6a 的守卫，第三轮差点被 cursor 祖先判断覆盖掉。）
+    document.body.innerHTML = '<div style="cursor:pointer"><p>段落</p></div>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBe(0)
+    expect(tree).not.toContain('[ref=')
+  })
+
+  it('dedupes text against a name longer than 200 chars too', () => {
+    // 201 字的标题：`parentName.length > 200` 那条长度短路曾把去重整个废掉，
+    // 标题 120 字 + 正文 200 字 = 320 字，把 300 字预算吃光、后面的段落消失。
+    // （200 字的标题正好是对的，卡在阈值下沿一个字。）
+    document.body.innerHTML = `<h2>${'甲'.repeat(201)}</h2><p>${'乙'.repeat(50)}</p>`
+    expect(snap(200, 300).tree).toContain('乙')
+  })
+
+  it('does not spend text budget on a node that got dropped for quota', () => {
+    // 先扣 120 字名字预算、再发现「拿不到编号、整行不输出」= 白扣。
+    // 5 个长 aria-label 按钮就能把后面整段正文的预算吃光。
+    document.body.innerHTML =
+      Array.from({ length: 5 }, () => `<button aria-label="${'字'.repeat(120)}">b</button>`).join('') +
+      `<p>${'丙'.repeat(60)}</p>`
+    expect(snap(2, 250).tree).toContain('丙')
+  })
+
+  it('keeps the aria-label of a clickable div (not just "generic")', () => {
+    // `keepAsControl` 那一支曾把元素自己的名字整个跳过。
+    document.body.innerHTML = '<div style="cursor:pointer" aria-label="点我打开详情">内容</div>'
+    const { tree } = snap()
+    expect(tree).toContain('generic "点我打开详情"')
+  })
+
+  it('reaches the button below a 200-row table', () => {
+    // `nodeBudget` 按节点数算时，200 行表格（每行 tr+3×td = 4 个）正好 800
+    // 把预算吃光，表格下面那个按钮连编号带名字一起消失。
+    document.body.innerHTML =
+      `<table>${Array.from({ length: 200 }, (_, i) => `<tr><td>A${i}</td><td>¥${i}</td><td>看</td></tr>`).join('')}</table>` +
+      '<button>翻到下一页</button>'
+    const { tree, refCount } = snap()
+    expect(refCount).toBe(1)
+    expect(tree).toContain('[ref=r1]')
+    // 文本预算在 200 行之后就没了，所以至少要说清「截断了」。
+    expect(tree).toContain('快照已截断')
+  })
+
+  it('says the snapshot was cut short when the text budget runs out', () => {
+    // 截断曾是静默的：75 行表格就有 13 行没有名字，模型还以为页面本来就这样。
+    document.body.innerHTML =
+      `<table>${Array.from({ length: 75 }, (_, i) => `<tr><td>很长的单元格文字${i}</td><td>¥${i}</td><td>查看</td></tr>`).join('')}</table>`
+    const { tree } = snap(200, 300)
+    expect(tree).toContain('快照已截断')
+  })
+
+  it('stops descending a chain of role-less containers', () => {
+    // 透明容器把 depth 原样传下去的话 `depth > MAX_DEPTH` 永远碰不到 ——
+    // 1800 层 `<div>` 链会一路递归到栈溢出（实测 20 秒后整页崩溃）。
+    const depth = 1800
+    document.body.innerHTML = '<div>'.repeat(depth) + '<button>deep</button>' + '</div>'.repeat(depth)
+    expect(() => snap()).not.toThrow()
+  })
+
+  it('does not blow the stack on deeply nested inline elements inside a button', () => {
+    // `nameFromContent` 的 depth 参数曾是死代码（每次都从 0 重新数），
+    // 2500 层 span 的按钮名字会把调用栈撑爆、整张快照抛错。
+    document.body.innerHTML = '<button>' + '<span>'.repeat(2500) + 'x' + '</span>'.repeat(2500) + '</button>'
+    expect(() => snap()).not.toThrow()
   })
 })

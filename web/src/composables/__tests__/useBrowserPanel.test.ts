@@ -329,6 +329,36 @@ describe('desktop driver branch (CDP)', () => {
     const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean }
     expect(sent.ok).toBe(true)
   })
+
+  it('on desktop the snapshot is the accessibility tree, not the old flat list', async () => {
+    // 判据是 `driverBridge()?.browserAction` 在不在：在就走无障碍树。
+    // 之前没有一条测试钉住这件事——旧测试用的假 webview 返回的还是老快照的
+    // 形状（{url,title,text,elements}），formatAriaSnapshot 拿不到 tree 也能
+    // 通过，所以「桌面端到底走了哪条路」根本没被验证过。
+    installFakeDriver()
+    const webview = fakeWebview({
+      // 新快照脚本的返回值：{ url, title, tree, refCount }
+      executeJavaScript: vi.fn(async () => ({
+        url: 'https://x.test', title: 'X', tree: '- button "提交" [ref=r1]', refCount: 1,
+      })),
+    })
+    registerWebview(webview)
+
+    await handleCommand({ id: 'd10', name: 'snapshot' })
+
+    // 跑的是新脚本（认得出它独有的函数名），不是老的 buildSnapshotScript。
+    // 别用 `data-clawbench-ref` 当判据——**老脚本里也有这个字符串**（它建 ref
+    // 用的也是这个属性），那样两边都通过、等于没验证。
+    const scripts = (webview.executeJavaScript as unknown as { mock: { calls: unknown[][] } }).mock.calls
+    const ranAria = scripts.some((c) => typeof c[0] === 'string' && c[0].includes('ariaSnapshotInPage'))
+    expect(ranAria, 'desktop must run the aria snapshot script').toBe(true)
+    const ranOld = scripts.some((c) => typeof c[0] === 'string' && c[0].includes('snapshotInPage'))
+    expect(ranOld, 'desktop must NOT run the old flat-list script').toBe(false)
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { text: string }
+    expect(sent.text).toContain('- button "提交" [ref=r1]')
+    expect(sent.text).toContain('url: https://x.test')
+    expect(sent.text).not.toContain('elements:')
+  })
 })
 
 describe('a command arriving right after the tab is woken up', () => {
