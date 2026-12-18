@@ -1804,10 +1804,6 @@ describe('knowledge base settings', () => {
   it('exposes every kb.* config key the server accepts', () => {
     const keys = kbSpecs().map(s => s.key)
     for (const key of [
-      'kb.auto_inject',
-      'kb.inject_top_n',
-      'kb.inject_max_chars',
-      'kb.inject_min_similarity',
       'kb.max_file_mb',
       'kb.max_text_mb',
       'kb.poll_interval',
@@ -1832,13 +1828,6 @@ describe('knowledge base settings', () => {
     const status = kbSpecs().find(s => s.key === 'kbStatus')
     expect(status).toBeDefined()
     expect(status!.type).toBe('info')
-  })
-
-  it('disables the injection knobs while auto-inject is off', () => {
-    for (const key of ['kb.inject_top_n', 'kb.inject_max_chars', 'kb.inject_min_similarity']) {
-      expect(kbSpecs().find(s => s.key === key)!.disableUnless)
-        .toEqual({ key: 'kb.auto_inject', value: true })
-    }
   })
 })
 

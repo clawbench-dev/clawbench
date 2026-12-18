@@ -50,12 +50,12 @@ func TestAllFields_IsUnionOfEveryFeature(t *testing.T) {
 func TestValidate_ReturnsFirstErrorInRegistrationOrder(t *testing.T) {
 	// Forge has no validator, KB comes before Mail: both are invalid, KB wins.
 	patch := map[string]any{
-		"kb":   map[string]any{"inject_top_n": float64(0)},
+		"kb":   map[string]any{"max_file_mb": float64(0)},
 		"mail": map[string]any{"sync_interval_minutes": float64(0)},
 	}
 	err := Validate(patch)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kb.inject_top_n")
+	assert.Contains(t, err.Error(), "kb.max_file_mb")
 }
 
 func TestValidate_NoValidatorsFiringIsNil(t *testing.T) {
@@ -146,11 +146,6 @@ func TestValidateKB_Bounds(t *testing.T) {
 		patch   map[string]any
 		wantErr string
 	}{
-		{"top_n too low", map[string]any{"inject_top_n": float64(0)}, "kb.inject_top_n"},
-		{"top_n too high", map[string]any{"inject_top_n": float64(21)}, "kb.inject_top_n"},
-		{"max_chars too low", map[string]any{"inject_max_chars": float64(199)}, "kb.inject_max_chars"},
-		{"similarity negative", map[string]any{"inject_min_similarity": float64(-0.1)}, "kb.inject_min_similarity"},
-		{"similarity above one", map[string]any{"inject_min_similarity": float64(1.1)}, "kb.inject_min_similarity"},
 		{"file_mb too low", map[string]any{"max_file_mb": float64(0)}, "kb.max_file_mb"},
 		{"file_mb too high", map[string]any{"max_file_mb": float64(1025)}, "kb.max_file_mb"},
 		{"text_mb too low", map[string]any{"max_text_mb": float64(0)}, "kb.max_text_mb"},
@@ -169,16 +164,13 @@ func TestValidateKB_Bounds(t *testing.T) {
 
 func TestValidateKB_AcceptsInRangeAndIgnoresOtherTypes(t *testing.T) {
 	require.NoError(t, validateKB(map[string]any{"kb": map[string]any{
-		"inject_top_n":          float64(1),
-		"inject_max_chars":      float64(200),
-		"inject_min_similarity": float64(1),
-		"max_file_mb":           float64(1024),
-		"max_text_mb":           float64(512),
-		"embed_batch_size":      float64(128),
+		"max_file_mb":      float64(1024),
+		"max_text_mb":      float64(512),
+		"embed_batch_size": float64(128),
 	}}))
 	// A string where a number is expected is not a bounds problem (the JSON
 	// decoder already rejected it); the validator must not panic or error.
-	require.NoError(t, validateKB(map[string]any{"kb": map[string]any{"inject_top_n": "many"}}))
+	require.NoError(t, validateKB(map[string]any{"kb": map[string]any{"max_file_mb": "many"}}))
 	require.NoError(t, validateKB(map[string]any{"kb": "nope"}))
 	require.NoError(t, validateKB(map[string]any{}))
 }
@@ -186,21 +178,13 @@ func TestValidateKB_AcceptsInRangeAndIgnoresOtherTypes(t *testing.T) {
 func TestApplyKB_AllFields(t *testing.T) {
 	cfg := model.Config{}
 	applyKB(&cfg, map[string]any{"kb": map[string]any{
-		"enabled":               true,
-		"auto_inject":           true,
-		"inject_top_n":          float64(3),
-		"inject_max_chars":      float64(900),
-		"inject_min_similarity": 0.5,
-		"max_file_mb":           float64(10),
-		"max_text_mb":           float64(5),
-		"poll_interval":         "5s",
-		"embed_batch_size":      float64(8),
+		"enabled":          true,
+		"max_file_mb":      float64(10),
+		"max_text_mb":      float64(5),
+		"poll_interval":    "5s",
+		"embed_batch_size": float64(8),
 	}})
 	assert.True(t, cfg.KB.Enabled)
-	assert.True(t, cfg.KB.AutoInject)
-	assert.Equal(t, 3, cfg.KB.InjectTopN)
-	assert.Equal(t, 900, cfg.KB.InjectMaxChars)
-	assert.InDelta(t, 0.5, cfg.KB.InjectMinSimilarity, 1e-9)
 	assert.Equal(t, 10, cfg.KB.MaxFileMB)
 	assert.Equal(t, 5, cfg.KB.MaxTextMB)
 	assert.Equal(t, "5s", cfg.KB.PollInterval)
@@ -208,11 +192,11 @@ func TestApplyKB_AllFields(t *testing.T) {
 }
 
 func TestApplyKB_IgnoresNonMapAndWrongTypes(t *testing.T) {
-	cfg := model.Config{KB: model.KBConfig{InjectTopN: 4}}
+	cfg := model.Config{KB: model.KBConfig{MaxFileMB: 50}}
 	applyKB(&cfg, map[string]any{"kb": "nope"})
-	assert.Equal(t, 4, cfg.KB.InjectTopN)
-	applyKB(&cfg, map[string]any{"kb": map[string]any{"inject_top_n": "3"}})
-	assert.Equal(t, 4, cfg.KB.InjectTopN)
+	assert.Equal(t, 50, cfg.KB.MaxFileMB)
+	applyKB(&cfg, map[string]any{"kb": map[string]any{"max_file_mb": "3"}})
+	assert.Equal(t, 50, cfg.KB.MaxFileMB)
 }
 
 // ---------- Mail ----------

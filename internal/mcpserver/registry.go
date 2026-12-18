@@ -200,6 +200,13 @@ var toolMetas = map[string]toolMeta{
 	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupSearch, ReadOnly: true},
 	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
 
+	// 知识库写操作：改的是用户的资料，一律危险，执行前弹窗由 internal/confirm 强制。
+	"create_kb_collection":  {Label: "新建知识库", Group: GroupSearch, Dangerous: true},
+	"delete_kb_collection":  {Label: "删除知识库", Group: GroupSearch, Dangerous: true},
+	"add_kb_document":       {Label: "往知识库加文件", Group: GroupSearch, Dangerous: true},
+	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupSearch, Dangerous: true},
+	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupSearch, Dangerous: true},
+
 	// 任务 + Forge
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},
 	"get_task":             {Label: "查看定时任务", Group: GroupTask, ReadOnly: true},

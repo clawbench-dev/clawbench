@@ -1223,7 +1223,6 @@ CREATE VIRTUAL TABLE rag_vec USING vec0(
 | description | TEXT | NOT NULL | `''` | 说明 |
 | scope | TEXT | NOT NULL, CHECK(scope IN ('global','project')) | — | 归属级别 |
 | project_id | INTEGER | NOT NULL | `0` | 项目级归属；全局库为 0 |
-| auto_inject | INTEGER | NOT NULL | `1` | 是否参与聊天自动检索 |
 | created_at | DATETIME | NOT NULL | — | |
 | updated_at | DATETIME | NOT NULL | — | |
 

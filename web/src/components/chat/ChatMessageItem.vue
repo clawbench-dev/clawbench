@@ -114,13 +114,6 @@
       <span class="chat-file-changes-count count-badge count-badge--md">{{ fileChanges.created.length + fileChanges.modified.length }}</span>
     </button>
 
-    <!-- Knowledge-base citations for THIS reply. The chip states how many
-         passages were prepended to the prompt; expanding it shows the exact
-         snippets. Sits INSIDE the bubble and right after the file-changes
-         banner: both are "what this turn touched", so they read as one block at
-         the bottom of the reply instead of floating on the panel background. -->
-    <ChatKBRefs v-if="msg.role === 'assistant' && kbRefs.length > 0" :refs="kbRefs" />
-
     <!-- Injected-into-running-reply marker (user bubbles only). A mid-turn
          injection that MERGED into the running reply (claude/codex: no split
          boundary) lands AFTER the still-streaming assistant reply with nothing
@@ -373,7 +366,6 @@ import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare,
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
-import { parseKBRefs } from '@/utils/kbRefs.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { extractFileChanges } from '@/utils/chatStreamUtils.ts'
@@ -387,7 +379,6 @@ import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
 import { openFilePath } from '@/composables/useFilePathAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import ContentBlocks from './ContentBlocks.vue'
-import ChatKBRefs from './ChatKBRefs.vue'
 import FileAttachmentList from './FileAttachmentList.vue'
 import FileChangesDrawer from './FileChangesDrawer.vue'
 import FileDiffsDrawer from './FileDiffsDrawer.vue'
@@ -627,13 +618,6 @@ const copyableUserText = computed(() => {
   if (props.msg?.role !== 'user') return ''
   return extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || '')
 })
-
-/**
- * Knowledge-base passages this reply was grounded in. The backend stores them
- * in the message metadata, so the citation marker survives a reload. Parsing
- * (and dropping malformed entries) lives in utils/kbRefs.ts.
- */
-const kbRefs = computed(() => parseKBRefs(props.msg?.metadata?.kbRefs))
 
 /**
  * This turn's consumption, rendered inside the bubble.

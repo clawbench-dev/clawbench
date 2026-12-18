@@ -25,7 +25,7 @@ import (
 func TestSearchHybridReportsVectorFailure(t *testing.T) {
 	st := newTestStore(t)
 	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请，再等财务审批。", "")
 
@@ -63,7 +63,7 @@ func TestSearchHybridReportsVectorFailure(t *testing.T) {
 func TestSearchHybridHealthyIsNotMarkedDegraded(t *testing.T) {
 	st := newTestStore(t)
 	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请。", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -89,7 +89,7 @@ func TestSearchHybridHealthyIsNotMarkedDegraded(t *testing.T) {
 func TestSearchVectorWithoutEmbedderIsDegraded(t *testing.T) {
 	st := newTestStore(t)
 	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	seedDoc(t, st, colID, "handbook.md", "报销流程", "")
 

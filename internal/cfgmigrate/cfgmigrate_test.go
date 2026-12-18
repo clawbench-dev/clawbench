@@ -448,6 +448,30 @@ func TestCleanRAGEnabled(t *testing.T) {
 	assert.Equal(t, false, rag["vector_enabled"])
 }
 
+// kb 的四个自动注入键随「聊天自动注入」一起退休：自动注入整套已移除，
+// 知识库检索改由智能体自己调 MCP 工具完成。
+func TestCleanKBInjectKeys(t *testing.T) {
+	raw := map[string]any{
+		"kb": map[string]any{
+			"enabled":               true,
+			"auto_inject":           true,
+			"inject_top_n":          float64(4),
+			"inject_max_chars":      float64(2000),
+			"inject_min_similarity": 0.35,
+			"max_file_mb":           float64(50),
+		},
+	}
+	require.True(t, Clean(raw))
+	kb := raw["kb"].(map[string]any)
+	for _, key := range []string{"auto_inject", "inject_top_n", "inject_max_chars", "inject_min_similarity"} {
+		assert.NotContains(t, kb, key, "%s 应被清洗掉", key)
+	}
+	// 其余 kb 键与其它段不受影响。
+	assert.Equal(t, true, kb["enabled"])
+	assert.EqualValues(t, 50, kb["max_file_mb"])
+	assert.False(t, Clean(raw), "清洗过一次后再跑不应再改")
+}
+
 func TestCleanDeadSections(t *testing.T) {
 	raw := map[string]any{
 		"proxy":        map[string]any{"enabled": true},

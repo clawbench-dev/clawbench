@@ -18,8 +18,8 @@ vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(),
 import { useKnowledgeBase } from '@/composables/useKnowledgeBase'
 
 const collections = [
-  { id: 1, name: 'Global', description: '', scope: 'global', auto_inject: true, doc_count: 0, created_at: '', updated_at: '' },
-  { id: 2, name: 'Project', description: '', scope: 'project', auto_inject: true, doc_count: 0, created_at: '', updated_at: '' },
+  { id: 1, name: 'Global', description: '', scope: 'global', doc_count: 0, created_at: '', updated_at: '' },
+  { id: 2, name: 'Project', description: '', scope: 'project', doc_count: 0, created_at: '', updated_at: '' },
 ]
 
 // A fresh object per call: loadProgress mutates rows in place, and a shared
@@ -135,13 +135,5 @@ describe('useKnowledgeBase', () => {
     await kb.runSearch()
     expect(h.apiPost).not.toHaveBeenCalled()
     expect(kb.searchResult.value).toBeNull()
-  })
-
-  it('toggles auto-inject in place', async () => {
-    const kb = useKnowledgeBase()
-    await kb.loadCollections()
-    h.apiPatch.mockResolvedValueOnce({ ...collections[1], auto_inject: false })
-    await kb.setAutoInject(2, false)
-    expect(kb.collections.value.find((c) => c.id === 2)?.auto_inject).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 # 知识库
 
-知识库把「文件」变成「可检索的知识」：可以建多个知识库，每个库归全局或某个项目；文件复制进数据目录后，后台解析文字、切段、建关键词索引与语义索引；面板里能搜，聊天时也能自动带上相关片段。
+知识库把「文件」变成「可检索的知识」：可以建多个知识库，每个库归全局或某个项目；文件复制进数据目录后，后台解析文字、切段、建关键词索引与语义索引；面板里能搜，**智能体也能经内置 MCP 工具自己来查**（框架不再往对话里自动注入片段）。
 
 它与会话搜索（RAG）是**两套独立的索引**：会话搜索回答「以前聊过什么」，知识库回答「资料里怎么写的」。两者共用切段器、中文分词和嵌入客户端，但表、索引器、检索入口完全分开——聊天搜索的结果里永远不会混进知识库内容。
 
@@ -61,7 +61,7 @@ flowchart TD
 - **库列表**：按名字筛选、按「最近添加 / 名称」排序。集合本身没有置顶概念（曾有的图钉只影响同分组内排序，起不到区分作用，已整体移除）。
 - **原文件状态**：列表与详情在读取时 stat 原文件，给出 `source_stale`（原文件比副本新）与 `source_missing`（原文件不在了）。这两个字段是派生的，不落库。
 - **标签**：`kb_documents.tags` 是逗号分隔的自由文本，详情里编辑、列表显示并可筛选；只改标签，不触发重建索引。
-- **引用统计**：注入知识库片段时按「文档 × 会话」写一行 `kb_document_usage`（同一轮去重），详情显示被引用次数与最近时间。只统计自动检索带进对话的，不统计手动搜索。
+- **引用统计**：搜索命中时按「文档 × 会话」写一行 `kb_document_usage`（同一次搜索内去重），详情显示被引用次数与最近时间。面板手动搜索（回车/按钮）与智能体经 MCP 搜索都算；面板逐字输入的防抖搜索不算（`count_usage:false`）。文档/知识库删除时统计行一并清掉。
 - **删除撤销**：删文件后的提示可点击，从 `source_path` 重新加入。恢复的是原文件的当前内容，不是删除时的副本；原文件不在则明确失败。
 - **筛选与排序**：状态（失败 / 处理中 / 仅关键词）、类型（PDF / Word / Excel / PPT / 文本）、排序（最近添加 / 名称）。超过 100 个文件先渲染一页，「显示更多」增量加载，避免 500 行同时进 DOM。
 - **轮询只取变化字段**：`/api/kb/documents/progress` 返回状态、错误、片段数等，前端按 id 原地合并，只有状态变了的行重新渲染。
@@ -165,7 +165,7 @@ FTS 删除必须用 `INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, chunk_text_
 |---|---|---|
 | GET | `/api/kb/collections` | 全局 + 当前项目的库列表（含 `failed_count` / `pending_count`） |
 | POST | `/api/kb/collections` | 新建（`scope` 决定归属） |
-| PATCH | `/api/kb/collections?id=` | 改名/说明/是否参与自动检索 |
+| PATCH | `/api/kb/collections?id=` | 改名/说明 |
 | DELETE | `/api/kb/collections?id=` | 删库（含文件与副本） |
 | GET | `/api/kb/documents?collection_id=` | 文件列表 |
 | GET | `/api/kb/documents?id=` | 文件详情 + 前 20 个片段 |
@@ -182,6 +182,7 @@ FTS 删除必须用 `INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, chunk_text_
 | POST | `/api/kb/documents/refresh?id=` | 用原文件更新（内容没变返回 `changed:false`；原文件不在返回 409） |
 | GET | `/api/kb/documents/progress?collection_id=` | 轮询状态（只返回会变化的字段） |
 | POST | `/api/kb/search` | 混合/关键词/语义搜索；语义这一路没跑成时 `vector_degraded=true`，`mode` 回落 `fts`，`vector_error` 说明原因 |
+| GET | `/api/agents/{id}/kb-collections` | 该智能体可见的知识库 + 各自勾选状态（智能体配置页「知识库」抽屉的数据源；`selected` 由服务端算） |
 | POST | `/api/kb/reindex` | 按库重建 / 仅重建语义层；无可见库时 `200` + `queued:false`（`detail:"no_collections"`），不会退化成重建全部 |
 | GET | `/api/kb/status` | 库数、文件数、片段数、已嵌入数、磁盘占用；`?scope=project` 只统计全局 + 当前项目的库 |
 

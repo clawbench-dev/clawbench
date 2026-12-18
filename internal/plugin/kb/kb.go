@@ -282,7 +282,6 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 		var body struct {
 			Name        *string `json:"name"`
 			Description *string `json:"description"`
-			AutoInject  *bool   `json:"auto_inject"`
 		}
 		if !httpx.DecodeJSON(w, r, &body) {
 			return
@@ -295,7 +294,7 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 			}
 			body.Name = &name
 		}
-		if err := kb.UpdateCollection(id, body.Name, body.Description, body.AutoInject); err != nil {
+		if err := kb.UpdateCollection(id, body.Name, body.Description); err != nil {
 			writeKBError(w, r, err)
 			return
 		}
@@ -765,6 +764,14 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		CollectionIDs []int64 `json:"collection_ids"`
 		Limit         int     `json:"limit"`
 		Mode          string  `json:"mode"`
+		// SessionID is the conversation this search belongs to. The MCP tool
+		// fills it when it knows one (the built-in agent does); a panel search
+		// leaves it empty and the usage row simply has no conversation.
+		SessionID string `json:"session_id,omitempty"`
+		// CountUsage=false 表示这次搜索不记引用统计。缺省为 true：MCP 工具与
+		// 面板的「回车/按钮」搜索都该算一次；只有面板逐字输入的防抖搜索会
+		// 传 false——打一个词会触发好几次，每次都记会把「被引用」刷上天。
+		CountUsage *bool `json:"count_usage,omitempty"`
 	}
 	if !httpx.DecodeJSON(w, r, &body) {
 		return
@@ -781,7 +788,30 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		writeKBError(w, r, err)
 		return
 	}
+	// 引用统计：面板手动搜一次、智能体经 MCP 搜一次，各算一次命中。
+	// 面板搜索没有对话，会话 id 留空；MCP 调用方带的对话 id 记在 session_id。
+	// 逐字输入的防抖搜索显式传 count_usage=false，不重复计数。
+	if body.CountUsage == nil || *body.CountUsage {
+		kb.RecordDocumentUsage(hitDocumentIDs(res), strings.TrimSpace(body.SessionID))
+	}
 	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// hitDocumentIDs 取本次搜索结果里的文档 id（去重后按首次出现顺序）。
+func hitDocumentIDs(res *kb.SearchResult) []int64 {
+	if res == nil || len(res.Results) == 0 {
+		return nil
+	}
+	seen := make(map[int64]bool, len(res.Results))
+	out := make([]int64, 0, len(res.Results))
+	for _, h := range res.Results {
+		if h.DocumentID <= 0 || seen[h.DocumentID] {
+			continue
+		}
+		seen[h.DocumentID] = true
+		out = append(out, h.DocumentID)
+	}
+	return out
 }
 
 // ServeKBReindex handles POST /api/kb/reindex. Body:

@@ -1755,7 +1755,7 @@ describe('SettingsCategory', () => {
 
     it('知识库 renders the status card plus the kb.* rows, and no master switch', async () => {
       const wrapper = mountCategory('kb')
-      for (const key of ['kb.auto_inject', 'kb.inject_top_n', 'kb.inject_max_chars', 'kb.inject_min_similarity', 'kb.max_file_mb', 'kb.max_text_mb', 'kb.poll_interval', 'kb.embed_batch_size']) {
+      for (const key of ['kb.max_file_mb', 'kb.max_text_mb', 'kb.poll_interval', 'kb.embed_batch_size']) {
         expect(wrapper.find(`[data-settings-key="${key}"]`).exists(), key).toBe(true)
       }
       // The switch itself stays in the feature manager; this page only reports

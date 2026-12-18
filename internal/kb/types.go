@@ -76,7 +76,6 @@ type Collection struct {
 	Scope       string `json:"scope"`
 	ProjectID   int64  `json:"-"`
 	ProjectPath string `json:"project_path,omitempty"`
-	AutoInject  bool   `json:"auto_inject"`
 	DocCount    int    `json:"doc_count"`
 	// FailedCount / PendingCount let the collection rail show which library
 	// needs attention without opening every one of them. PendingCount covers
@@ -217,17 +216,4 @@ type IndexStats struct {
 	Chunks         int   `json:"chunks"`
 	EmbeddedChunks int   `json:"embedded_chunks"`
 	StoredBytes    int64 `json:"stored_bytes"`
-}
-
-// Ref is one injected snippet, kept for logging and the UI chip.
-type Ref struct {
-	// ChunkID is what lets the chat citation open the exact passage. Messages
-	// written before it existed simply have no chunk id and open at the top.
-	ChunkID        int64  `json:"chunk_id"`
-	DocumentID     int64  `json:"document_id"`
-	DocumentTitle  string `json:"document_title"`
-	CollectionID   int64  `json:"collection_id"`
-	CollectionName string `json:"collection_name"`
-	Location       string `json:"location,omitempty"`
-	Text           string `json:"text"`
 }

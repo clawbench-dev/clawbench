@@ -1,4 +1,4 @@
-config_version: 2
+config_version: 3
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file
@@ -89,12 +89,8 @@ helper_model.provider_id
 helper_model.tasks.model
 helper_model.tasks.provider_id
 host
-kb.auto_inject
 kb.embed_batch_size
 kb.enabled
-kb.inject_max_chars
-kb.inject_min_similarity
-kb.inject_top_n
 kb.max_file_mb
 kb.max_text_mb
 kb.poll_interval

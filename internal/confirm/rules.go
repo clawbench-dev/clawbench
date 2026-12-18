@@ -46,6 +46,26 @@ var dangerousRules = []Rule{
 	// —— 发邮件：往外部世界送东西，判断错收不回来 ——
 	{Method: http.MethodPost, Path: "/api/mail/send", Title: "发送邮件"},
 
+	// —— 改知识库：改的是用户的资料 ——
+	//
+	// 知识库接口只有 GET 是纯读。其余都算危险：建库、删库、加文件、删文件、
+	// 移动、重建索引。MCP 写工具走的正是这些路径，不登记就等于「智能体可以
+	// 悄悄删掉你的知识库」。检索（POST /api/kb/search）不弹——它是只读的，
+	// 弹了会把每次提问都变成确认题。
+	{Method: http.MethodPost, Path: "/api/kb/collections", Title: "新建知识库"},
+	{Method: http.MethodPatch, Path: "/api/kb/collections", Title: "修改知识库"},
+	{Method: http.MethodDelete, Path: "/api/kb/collections", Title: "删除知识库"},
+	{Method: http.MethodPost, Path: "/api/kb/documents", Title: "往知识库添加文件"},
+	{Method: http.MethodPatch, Path: "/api/kb/documents", Title: "修改知识库文件"},
+	{Method: http.MethodDelete, Path: "/api/kb/documents", Title: "删除知识库文件"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/upload", Title: "上传文件到知识库"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/import", Title: "导入文件夹到知识库"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/url", Title: "从链接添加知识库文件"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/move", Title: "移动知识库文件"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/reindex", Title: "重建知识库文件索引"},
+	{Method: http.MethodPost, Path: "/api/kb/documents/refresh", Title: "用原文件更新知识库文件"},
+	{Method: http.MethodPost, Path: "/api/kb/reindex", Title: "重建知识库索引"},
+
 	// —— 改配置：PATCH /api/config 能同时改密码、TLS、端口、密钥 ——
 	//
 	// MCP 侧改服务列表现在只发 mcp.servers 一段，但同一条路由也能改别的，

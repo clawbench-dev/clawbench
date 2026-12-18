@@ -316,8 +316,10 @@ func TestSearchKnowledgeBase(t *testing.T) {
 	require.Equal(t, "制度", hit["collection_name"])
 	require.Equal(t, "p.12", hit["location"])
 	require.Equal(t, "年假 15 天", hit["passage"])
-	// 内部 id 和分数不下发。
-	for _, k := range []string{"chunk_id", "document_id", "collection_id", "score"} {
+	// document_id 要留着：模型拿它去 delete_kb_document / 引用统计；
+	// 其余内部字段与分数不下发。
+	require.EqualValues(t, 7, hit["document_id"])
+	for _, k := range []string{"chunk_id", "collection_id", "score"} {
 		require.NotContains(t, hit, k)
 	}
 }
@@ -326,7 +328,7 @@ func TestListKBCollectionsAndDocuments(t *testing.T) {
 	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
 		"/api/kb/collections": func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"collections":[
-				{"id":3,"name":"制度","scope":"project","doc_count":4,"failed_count":1,"auto_inject":true,"pinned":false}]}`))
+				{"id":3,"name":"制度","scope":"project","doc_count":4,"failed_count":1}]}`))
 		},
 		"/api/kb/documents": func(w http.ResponseWriter, r *http.Request) {
 			require.Equal(t, "3", r.URL.Query().Get("collection_id"))

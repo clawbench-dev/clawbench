@@ -238,8 +238,7 @@ func TestServeConfig_GetExposesSubSettings(t *testing.T) {
 			AllowDownload: false, LinkTTLDays: 14, ShowProjectName: false,
 		},
 		KB: model.KBConfig{
-			Enabled: true, AutoInject: false, InjectTopN: 3, InjectMaxChars: 500,
-			InjectMinSimilarity: 0.4, MaxFileMB: 10, MaxTextMB: 5,
+			Enabled: true, MaxFileMB: 10, MaxTextMB: 5,
 			PollInterval: "3s", EmbedBatchSize: 8,
 		},
 		GitHistory: model.GitHistoryConfig{PageSize: 50},
@@ -267,11 +266,9 @@ func TestServeConfig_GetExposesSubSettings(t *testing.T) {
 			ShowProjectName bool `json:"show_project_name"`
 		} `json:"share"`
 		KB struct {
-			Enabled        bool    `json:"enabled"`
-			InjectTopN     int     `json:"inject_top_n"`
-			PollInterval   string  `json:"poll_interval"`
-			EmbedBatchSize int     `json:"embed_batch_size"`
-			MinSimilarity  float64 `json:"inject_min_similarity"`
+			Enabled        bool   `json:"enabled"`
+			PollInterval   string `json:"poll_interval"`
+			EmbedBatchSize int    `json:"embed_batch_size"`
 		} `json:"kb"`
 		GitHistory struct {
 			PageSize int `json:"page_size"`
@@ -286,10 +283,8 @@ func TestServeConfig_GetExposesSubSettings(t *testing.T) {
 	assert.Equal(t, 14, resp.Share.LinkTTLDays)
 	assert.False(t, resp.Share.ShowProjectName)
 	assert.True(t, resp.KB.Enabled)
-	assert.Equal(t, 3, resp.KB.InjectTopN)
 	assert.Equal(t, "3s", resp.KB.PollInterval)
 	assert.Equal(t, 8, resp.KB.EmbedBatchSize)
-	assert.InDelta(t, 0.4, resp.KB.MinSimilarity, 0.0001)
 	assert.Equal(t, 50, resp.GitHistory.PageSize)
 }
 

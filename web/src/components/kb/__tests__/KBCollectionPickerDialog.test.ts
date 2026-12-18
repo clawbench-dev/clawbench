@@ -42,8 +42,8 @@ const i18n = createI18n({
 })
 
 const collections = [
-  { id: 1, name: 'Global', description: '', scope: 'global', auto_inject: true, doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
-  { id: 2, name: 'Project', description: '', scope: 'project', auto_inject: true, doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+  { id: 1, name: 'Global', description: '', scope: 'global', doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+  { id: 2, name: 'Project', description: '', scope: 'project', doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
 ]
 
 const ModalDialogStub = {

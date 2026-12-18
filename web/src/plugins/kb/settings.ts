@@ -21,14 +21,6 @@ export default [
     // reindex action. The item is a placeholder that opens the card and renders
     // no row — the body is declared here, next to the fields.
     { type: 'item', spec: { labelKey: 'settings.items.kbStatusSection', key: 'kbStatus', type: 'info', source: 'server', sectionHeader: 'settings.items.kbStatusSection', cardBody: { load: () => import('@/components/settings/KbSetting.vue') } } },
-    // ── 自动注入 ──
-    // What the agent receives from the knowledge base on every turn.
-    { type: 'item', spec: { labelKey: 'settings.items.kbAutoInject', descriptionKey: 'settings.items.kbAutoInjectDesc', key: 'kb.auto_inject', type: 'switch', source: 'server', sectionHeader: 'settings.items.kbInjectSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.kbInjectTopN', descriptionKey: 'settings.items.kbInjectTopNDesc', key: 'kb.inject_top_n', type: 'number', source: 'server', min: 1, max: 20, disableUnless: { key: 'kb.auto_inject', value: true }, sectionHeader: 'settings.items.kbInjectSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.kbInjectMaxChars', descriptionKey: 'settings.items.kbInjectMaxCharsDesc', key: 'kb.inject_max_chars', type: 'number', source: 'server', min: 200, disableUnless: { key: 'kb.auto_inject', value: true }, sectionHeader: 'settings.items.kbInjectSection' } },
-    // 0–1 slider, shown as a percentage. Vector hits below it are dropped; FTS
-    // hits are not thresholded (a matched term is a match by definition).
-    { type: 'item', spec: { labelKey: 'settings.items.kbInjectMinSimilarity', descriptionKey: 'settings.items.kbInjectMinSimilarityDesc', key: 'kb.inject_min_similarity', type: 'slider', source: 'server', min: 0, max: 1, step: 0.05, displayFormat: 'percent', disableUnless: { key: 'kb.auto_inject', value: true }, sectionHeader: 'settings.items.kbInjectSection' } },
     // ── 索引与限额 ──
     { type: 'item', spec: { labelKey: 'settings.items.kbMaxFileMb', descriptionKey: 'settings.items.kbMaxFileMbDesc', key: 'kb.max_file_mb', type: 'number', source: 'server', min: 1, max: 1024, sectionHeader: 'settings.items.kbIndexSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.kbMaxTextMb', descriptionKey: 'settings.items.kbMaxTextMbDesc', key: 'kb.max_text_mb', type: 'number', source: 'server', min: 1, max: 512, sectionHeader: 'settings.items.kbIndexSection' } },

@@ -30,9 +30,6 @@ func setupKBHandlerTest(t *testing.T) *testEnv {
 	model.DataDir = t.TempDir()
 	model.ConfigInstance.KB = model.KBConfig{
 		Enabled:        true,
-		AutoInject:     false,
-		InjectTopN:     4,
-		InjectMaxChars: 2000,
 		MaxFileMB:      50,
 		MaxTextMB:      20,
 		PollInterval:   "20ms",
@@ -86,7 +83,6 @@ func TestKBHandlersEndToEnd(t *testing.T) {
 	var col kb.Collection
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &col))
 	require.NotZero(t, col.ID)
-	require.True(t, col.AutoInject)
 
 	// List returns it.
 	req = newRequest(t, http.MethodGet, "/api/kb/collections", nil)

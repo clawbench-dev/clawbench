@@ -24,7 +24,9 @@ import (
 // skills/tts/session/webdav/push/port_forward/forge/summarize）。
 // 版本 2：删除早已不在 Config 里的整段（proxy/ssh/frp/notification/log_dir）、
 // summarize 的旧端点键、skills.enabled、appearance 的旧壁纸键、rag.enabled。
-const ConfigVersion = 2
+// 版本 3：删除 kb 的自动注入键（auto_inject / inject_top_n / inject_max_chars /
+// inject_min_similarity）——知识库改由智能体经 MCP 自行检索，框架不再注入。
+const ConfigVersion = 3
 
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
@@ -61,6 +63,7 @@ var cleaners = []func(map[string]any) bool{
 	cleanAppearance,
 	cleanDeadSections,
 	cleanRAGEnabled,
+	cleanKBInjectKeys,
 }
 
 // Clean 把 raw（整份 config.yaml 解析出来的 map）清洗成当前写法，返回是否
@@ -651,6 +654,25 @@ func cleanRAGEnabled(raw map[string]any) bool {
 		return true
 	}
 	return false
+}
+
+// cleanKBInjectKeys 删掉 kb 段的四个自动注入键。
+//
+// 自动注入整套已移除：知识库检索改由智能体自己调 MCP 工具完成，框架不再把
+// 片段拼进 prompt，这四个键没有任何代码读取。
+func cleanKBInjectKeys(raw map[string]any) bool {
+	kb := section(raw, "kb")
+	if kb == nil {
+		return false
+	}
+	changed := false
+	for _, key := range []string{"auto_inject", "inject_top_n", "inject_max_chars", "inject_min_similarity"} {
+		if _, ok := kb[key]; ok {
+			delete(kb, key)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // deadSections 是早已从 Config 里删除、但老 config.yaml 里还留着的整段。

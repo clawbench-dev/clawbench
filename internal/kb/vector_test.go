@@ -17,7 +17,7 @@ func TestVectorIndexLifecycle(t *testing.T) {
 	st := newTestStore(t)
 	setTestGlobals(t, st, model.KBConfig{})
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,
@@ -92,7 +92,7 @@ func TestHybridSearchWithEmbedder(t *testing.T) {
 	globalEmbedder = rag.NewEmbeddingClient(srv.URL, "test-model", "")
 	mu.Unlock()
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "handbook.md", ContentHash: "h", Status: StatusReady,
@@ -126,7 +126,7 @@ func TestEnsureDimensionMismatchResetsVectors(t *testing.T) {
 	st := newTestStore(t)
 	setTestGlobals(t, st, model.KBConfig{})
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,

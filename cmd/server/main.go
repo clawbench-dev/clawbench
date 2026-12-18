@@ -1912,6 +1912,21 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer secretrequest.Default().Close()
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。
+	confirm.SetKBCollectionLookup(func(id int64) (string, bool) {
+		c, err := kb.GetCollection(id)
+		if err != nil || c == nil {
+			return "", false
+		}
+		return c.Name, true
+	})
+	confirm.SetKBDocumentLookup(func(id int64) (string, bool) {
+		d, err := kb.GetDocument(id)
+		if err != nil || d == nil {
+			return "", false
+		}
+		return d.Title, true
+	})
 	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。
 	confirm.SetMCPServerNamesLookup(func() []string {
 		servers := model.MCPServersSnapshot()

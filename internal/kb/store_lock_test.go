@@ -31,7 +31,7 @@ func TestEnsureDimensionMismatchDoesNotDeadlock(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	setTestGlobals(t, st, model.KBConfig{})
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,

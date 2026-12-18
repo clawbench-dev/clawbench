@@ -98,7 +98,6 @@ func (s *Store) initSchema() error {
 			description TEXT NOT NULL DEFAULT '',
 			scope       TEXT NOT NULL CHECK(scope IN ('global', 'project')),
 			project_id  INTEGER NOT NULL DEFAULT 0,
-			auto_inject INTEGER NOT NULL DEFAULT 1,
 			created_at  DATETIME NOT NULL,
 			updated_at  DATETIME NOT NULL
 		);
@@ -173,6 +172,10 @@ func (s *Store) initSchema() error {
 	// Existing installs predate the pinned column. Nothing reads it any more,
 	// so it is dropped rather than left behind as a column nobody maintains.
 	if err := s.dropColumnIfExists("kb_collections", "pinned"); err != nil {
+		return err
+	}
+	// auto_inject 随「聊天自动注入」一起退休：检索不再分参与/不参与。
+	if err := s.dropColumnIfExists("kb_collections", "auto_inject"); err != nil {
 		return err
 	}
 	if err := s.addColumnIfMissing("kb_documents", "tags", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -426,9 +429,9 @@ func (s *Store) CreateCollection(c Collection) (int64, error) {
 	}
 	now := time.Now()
 	res, err := s.db.Exec(
-		`INSERT INTO kb_collections (name, description, scope, project_id, auto_inject, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		c.Name, c.Description, c.Scope, c.ProjectID, boolToInt(c.AutoInject), now, now,
+		`INSERT INTO kb_collections (name, description, scope, project_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		c.Name, c.Description, c.Scope, c.ProjectID, now, now,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert collection: %w", err)
@@ -441,7 +444,7 @@ func (s *Store) CreateCollection(c Collection) (int64, error) {
 func (s *Store) ListCollections(projectID int64) ([]Collection, error) {
 	query := `
 		SELECT c.id, c.name, c.description, c.scope, c.project_id,
-		       COALESCE(p.path, ''), c.auto_inject, c.created_at, c.updated_at,
+		       COALESCE(p.path, ''), c.created_at, c.updated_at,
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id),
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id AND d.status = 'failed'),
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id AND d.status IN ('pending', 'extracting'))
@@ -464,13 +467,11 @@ func (s *Store) ListCollections(projectID int64) ([]Collection, error) {
 	var out []Collection
 	for rows.Next() {
 		var c Collection
-		var autoInject int
 		if err := rows.Scan(&c.ID, &c.Name, &c.Description, &c.Scope, &c.ProjectID,
-			&c.ProjectPath, &autoInject, &c.CreatedAt, &c.UpdatedAt,
+			&c.ProjectPath, &c.CreatedAt, &c.UpdatedAt,
 			&c.DocCount, &c.FailedCount, &c.PendingCount); err != nil {
 			return nil, fmt.Errorf("scan collection: %w", err)
 		}
-		c.AutoInject = autoInject != 0
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -478,11 +479,10 @@ func (s *Store) ListCollections(projectID int64) ([]Collection, error) {
 
 func (s *Store) GetCollection(id int64) (*Collection, error) {
 	var c Collection
-	var autoInject int
 	err := s.db.QueryRow(
 		`
 		SELECT c.id, c.name, c.description, c.scope, c.project_id,
-		       COALESCE(p.path, ''), c.auto_inject, c.created_at, c.updated_at,
+		       COALESCE(p.path, ''), c.created_at, c.updated_at,
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id),
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id AND d.status = 'failed'),
 		       (SELECT COUNT(*) FROM kb_documents d WHERE d.collection_id = c.id AND d.status IN ('pending', 'extracting'))
@@ -490,7 +490,7 @@ func (s *Store) GetCollection(id int64) (*Collection, error) {
 		LEFT JOIN projects p ON p.id = c.project_id
 		WHERE c.id = ?`, id,
 	).Scan(&c.ID, &c.Name, &c.Description, &c.Scope, &c.ProjectID,
-		&c.ProjectPath, &autoInject, &c.CreatedAt, &c.UpdatedAt,
+		&c.ProjectPath, &c.CreatedAt, &c.UpdatedAt,
 		&c.DocCount, &c.FailedCount, &c.PendingCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCollectionNotFound
@@ -498,12 +498,11 @@ func (s *Store) GetCollection(id int64) (*Collection, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get collection: %w", err)
 	}
-	c.AutoInject = autoInject != 0
 	return &c, nil
 }
 
 // UpdateCollection applies only the supplied fields.
-func (s *Store) UpdateCollection(id int64, name, description *string, autoInject *bool) error {
+func (s *Store) UpdateCollection(id int64, name, description *string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	sets := []string{"updated_at = ?"}
@@ -515,10 +514,6 @@ func (s *Store) UpdateCollection(id int64, name, description *string, autoInject
 	if description != nil {
 		sets = append(sets, "description = ?")
 		args = append(args, *description)
-	}
-	if autoInject != nil {
-		sets = append(sets, "auto_inject = ?")
-		args = append(args, boolToInt(*autoInject))
 	}
 	args = append(args, id)
 	res, err := s.db.Exec("UPDATE kb_collections SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
@@ -546,6 +541,14 @@ func (s *Store) DeleteCollection(id int64) error {
 		_ = tx.Rollback()
 		return delErr
 	}
+	// 引用统计的行跟着文档一起删：它没有外键，留着会一直攒（现在每次搜索
+	// 都会写一行，比自动注入时代增长快得多）。
+	if _, delErr := tx.Exec(
+		`DELETE FROM kb_document_usage WHERE document_id IN (SELECT id FROM kb_documents WHERE collection_id = ?)`, id,
+	); delErr != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("delete document usage: %w", delErr)
+	}
 	if _, delErr := tx.Exec(`DELETE FROM kb_documents WHERE collection_id = ?`, id); delErr != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("delete documents: %w", delErr)
@@ -568,21 +571,12 @@ func (s *Store) DeleteCollection(id int64) error {
 
 // ListCollectionIDs returns every collection visible from projectID.
 func (s *Store) ListCollectionIDs(projectID int64) ([]int64, error) {
-	return s.listCollectionIDs(projectID, false)
+	return s.listCollectionIDs(projectID)
 }
 
-// ListInjectCollectionIDs returns the collections that opted into automatic
-// injection, restricted to what is visible from projectID.
-func (s *Store) ListInjectCollectionIDs(projectID int64) ([]int64, error) {
-	return s.listCollectionIDs(projectID, true)
-}
-
-func (s *Store) listCollectionIDs(projectID int64, injectOnly bool) ([]int64, error) {
+func (s *Store) listCollectionIDs(projectID int64) ([]int64, error) {
 	var sb strings.Builder
 	sb.WriteString("SELECT id FROM kb_collections WHERE ")
-	if injectOnly {
-		sb.WriteString("auto_inject = 1 AND ")
-	}
 	sb.WriteString("(project_id = 0")
 	args := []any{}
 	if projectID != 0 {
@@ -783,6 +777,10 @@ func (s *Store) DeleteDocument(id int64) (string, error) {
 	if err := deleteChunksByDocument(tx, id); err != nil {
 		_ = tx.Rollback()
 		return "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM kb_document_usage WHERE document_id = ?`, id); err != nil {
+		_ = tx.Rollback()
+		return "", fmt.Errorf("delete document usage: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM kb_documents WHERE id = ?`, id); err != nil {
 		_ = tx.Rollback()
@@ -1162,10 +1160,11 @@ func (s *Store) DocumentProgress(collectionID int64) ([]DocumentProgress, error)
 	return out, rows.Err()
 }
 
-// RecordDocumentUsage appends one row per cited document (deduped within the
-// turn). Best-effort: a failure here must never fail the chat turn.
-func (s *Store) RecordDocumentUsage(refs []Ref, sessionID string) error {
-	if len(refs) == 0 || strings.TrimSpace(sessionID) == "" {
+// RecordDocumentUsage appends one row per document returned by a search
+// (deduped within the call). Best-effort: a failure here must never fail the
+// search. sessionID may be empty — a panel search has no conversation.
+func (s *Store) RecordDocumentUsage(documentIDs []int64, sessionID string) error {
+	if len(documentIDs) == 0 {
 		return nil
 	}
 	s.writeMu.Lock()
@@ -1175,15 +1174,15 @@ func (s *Store) RecordDocumentUsage(refs []Ref, sessionID string) error {
 		return fmt.Errorf("begin usage record: %w", err)
 	}
 	now := time.Now()
-	seen := make(map[int64]bool, len(refs))
-	for _, r := range refs {
-		if r.DocumentID <= 0 || seen[r.DocumentID] {
+	seen := make(map[int64]bool, len(documentIDs))
+	for _, docID := range documentIDs {
+		if docID <= 0 || seen[docID] {
 			continue
 		}
-		seen[r.DocumentID] = true
+		seen[docID] = true
 		if _, err := tx.Exec(
 			`INSERT INTO kb_document_usage (document_id, session_id, used_at) VALUES (?, ?, ?)`,
-			r.DocumentID, sessionID, now.UnixMilli(),
+			docID, sessionID, now.UnixMilli(),
 		); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("record usage: %w", err)
@@ -1579,13 +1578,6 @@ func placeholders(n int) string {
 		return ""
 	}
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func serializeFloat32(v []float32) []byte {

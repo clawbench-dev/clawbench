@@ -24,8 +24,7 @@ func TestFacades(t *testing.T) {
 	})
 
 	cfg := model.KBConfig{
-		Enabled: true, AutoInject: true, InjectTopN: 4, InjectMaxChars: 2000,
-		MaxFileMB: 50, MaxTextMB: 20, PollInterval: "20ms", EmbedBatchSize: 4,
+		Enabled: true, MaxFileMB: 50, MaxTextMB: 20, PollInterval: "20ms", EmbedBatchSize: 4,
 	}
 	require.NoError(t, Init(cfg, model.RAGConfig{VectorEnabled: false, ChunkSize: 512, ChunkOverlap: 64}))
 	require.True(t, Available())
@@ -45,7 +44,7 @@ func TestFacades(t *testing.T) {
 	require.Equal(t, "制度", got.Name)
 
 	name := "新名字"
-	require.NoError(t, UpdateCollection(col.ID, &name, nil, nil))
+	require.NoError(t, UpdateCollection(col.ID, &name, nil))
 	got, err = GetCollection(col.ID)
 	require.NoError(t, err)
 	require.Equal(t, "新名字", got.Name)

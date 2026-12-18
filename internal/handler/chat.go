@@ -789,13 +789,8 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 
-		// Build the first chat request. Knowledge base snippets are injected
-		// only here (not on the retry/confirm requests below), so a recovered
-		// turn does not carry the same retrieved context twice.
+		// Build the first chat request.
 		var firstOpts []service.ChatRequestOption
-		if !ai.IsACPSlashCommand(req.Message) {
-			firstOpts = append(firstOpts, service.WithKBInjection())
-		}
 		// The current message is already persisted (msgID above), so the
 		// self-hosted backend's replayed history must stop just before it —
 		// otherwise the prompt reaches the model twice.
@@ -1293,9 +1288,6 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 	// invite the two paths to drift again.
 	hasAttachments := len(qMsg.FilePaths) > 0 || len(qMsg.Files) > 0
 	var opts []service.ChatRequestOption
-	if !ai.IsACPSlashCommand(qMsg.Text) {
-		opts = append(opts, service.WithKBInjection())
-	}
 	opts = append(opts, service.WithCurrentMessageID(msgID))
 	if len(qMsg.Files) > 0 {
 		opts = append(opts, service.WithTurnFiles(qMsg.Files))

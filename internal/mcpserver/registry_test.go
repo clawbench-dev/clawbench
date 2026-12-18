@@ -69,12 +69,12 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 60（41 个原有工具 + 17 个 browser_* + 2 个记忆工具；不含已删除的
-	// ping 验证工具，也不含已删除的 list_skills —— 它把每个技能的绝对路径
-	// 发给任意智能体，使每智能体的技能白名单形同虚设，见
-	// TestListSkillsToolIsGone；也不含已删除的 read_user_guide —— 用户手册
-	// 现在是出厂技能，AI 从技能表里读）。
-	require.Len(t, registered, 60)
+	// 业务工具数量固定为 65（41 个原有工具 + 17 个 browser_* + 2 个记忆工具 +
+	// 5 个知识库写工具；不含已删除的 ping 验证工具，也不含已删除的
+	// list_skills —— 它把每个技能的绝对路径发给任意智能体，使每智能体的技能
+	// 白名单形同虚设，见 TestListSkillsToolIsGone；也不含已删除的
+	// read_user_guide —— 用户手册现在是出厂技能，AI 从技能表里读）。
+	require.Len(t, registered, 65)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -96,7 +96,10 @@ func TestCatalogShape(t *testing.T) {
 	require.True(t, isReadOnly("query_usage"))
 	require.True(t, isReadOnly("list_task_executions"))
 	require.True(t, isReadOnly("get_forge_binding"))
-	for _, name := range []string{"delete_task", "delete_agent", "update_mcp_servers", "update_agent_mcp_policy", "update_agent"} {
+	for _, name := range []string{
+		"delete_task", "delete_agent", "update_mcp_servers", "update_agent_mcp_policy", "update_agent",
+		"create_kb_collection", "delete_kb_collection", "add_kb_document", "delete_kb_document", "reindex_kb_collection",
+	} {
 		m := toolMetas[name]
 		require.True(t, m.Dangerous, "%s 应为危险操作", name)
 		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)

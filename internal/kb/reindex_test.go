@@ -21,7 +21,7 @@ import (
 // that as "everything" wiped every other project's index.
 func TestResetDocumentsForReindex_EmptySliceTouchesNothing(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 
@@ -58,7 +58,7 @@ func TestResetDocumentsForReindex_EmptySliceTouchesNothing(t *testing.T) {
 // returns keywords only and mode:"vector" fails on every request.
 func TestReconcileEmbeddingDimension_RebuildsStaleTable(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程：先提交申请", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -90,7 +90,7 @@ func TestReconcileEmbeddingDimension_RebuildsStaleTable(t *testing.T) {
 // the probe must not drop a perfectly good index.
 func TestReconcileEmbeddingDimension_SameWidthKeepsData(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -114,7 +114,7 @@ func TestReconcileEmbeddingDimension_SameWidthKeepsData(t *testing.T) {
 // down nothing can be compared, so nothing may be guessed.
 func TestReconcileEmbeddingDimension_ProbeFailureKeepsIndex(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -160,7 +160,7 @@ func newFakeEmbedServerDim(t *testing.T, dim int) *httptest.Server {
 // notices at query time).
 func TestSaveEmbeddings_RebuildsOnWidthChange(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -194,9 +194,9 @@ func TestSaveEmbeddings_RebuildsOnWidthChange(t *testing.T) {
 // chunks would make the text searchable in the OLD library.
 func TestReplaceChunks_RejectsMovedDocument(t *testing.T) {
 	st := newTestStore(t)
-	source, err := st.CreateCollection(Collection{Name: "old", Scope: ScopeGlobal, AutoInject: true})
+	source, err := st.CreateCollection(Collection{Name: "old", Scope: ScopeGlobal})
 	require.NoError(t, err)
-	target, err := st.CreateCollection(Collection{Name: "new", Scope: ScopeGlobal, AutoInject: true})
+	target, err := st.CreateCollection(Collection{Name: "new", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	docID, err := st.AddDocument(Document{
@@ -231,7 +231,7 @@ func TestReplaceChunks_RejectsMovedDocument(t *testing.T) {
 // not leave orphaned chunks pointing at a row that no longer exists.
 func TestReplaceChunks_RejectsDeletedDocument(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusExtracting,
@@ -256,9 +256,9 @@ func TestReplaceChunks_RejectsDeletedDocument(t *testing.T) {
 // simulates through the store guard it must honor.
 func TestIndexerDiscardsResultForMovedDocument(t *testing.T) {
 	st := newTestStore(t)
-	colA, err := st.CreateCollection(Collection{Name: "A", Scope: ScopeProject, ProjectID: 1, AutoInject: true})
+	colA, err := st.CreateCollection(Collection{Name: "A", Scope: ScopeProject, ProjectID: 1})
 	require.NoError(t, err)
-	colB, err := st.CreateCollection(Collection{Name: "B", Scope: ScopeProject, ProjectID: 2, AutoInject: true})
+	colB, err := st.CreateCollection(Collection{Name: "B", Scope: ScopeProject, ProjectID: 2})
 	require.NoError(t, err)
 
 	dir := t.TempDir()

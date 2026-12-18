@@ -214,22 +214,18 @@ var hotReloadFields = map[string]bool{
 	"rag.search_limit":     true,
 	"rag.search_pool_size": true,
 	// Knowledge base — its own indexer, sharing the RAG embedder settings
-	"kb.enabled":               true,
-	"kb.auto_inject":           true,
-	"kb.inject_top_n":          true,
-	"kb.inject_max_chars":      true,
-	"kb.inject_min_similarity": true,
-	"kb.max_file_mb":           true,
-	"kb.max_text_mb":           true,
-	"kb.poll_interval":         true,
-	"kb.embed_batch_size":      true,
-	"dingtalk.app_key":         true,
-	"dingtalk.app_secret":      true,
-	"dingtalk.agent_id":        true,
-	"dingtalk.users":           true,
-	"feishu.app_id":            true,
-	"feishu.app_secret":        true,
-	"feishu.users":             true,
+	"kb.enabled":          true,
+	"kb.max_file_mb":      true,
+	"kb.max_text_mb":      true,
+	"kb.poll_interval":    true,
+	"kb.embed_batch_size": true,
+	"dingtalk.app_key":    true,
+	"dingtalk.app_secret": true,
+	"dingtalk.agent_id":   true,
+	"dingtalk.users":      true,
+	"feishu.app_id":       true,
+	"feishu.app_secret":   true,
+	"feishu.users":        true,
 	// Webhook is stateless: every send reads the live config, so a saved change
 	// takes effect on the next notification without a restart.
 	"webhook.url":             true,
@@ -982,15 +978,11 @@ type configShare struct {
 // configKB exposes the knowledge-base tuning that the settings page edits.
 // Runtime status (indexing progress, counts) lives on /api/kb/*, not here.
 type configKB struct {
-	Enabled             bool    `json:"enabled"`
-	AutoInject          bool    `json:"auto_inject"`
-	InjectTopN          int     `json:"inject_top_n"`
-	InjectMaxChars      int     `json:"inject_max_chars"`
-	InjectMinSimilarity float64 `json:"inject_min_similarity"`
-	MaxFileMB           int     `json:"max_file_mb"`
-	MaxTextMB           int     `json:"max_text_mb"`
-	PollInterval        string  `json:"poll_interval"`
-	EmbedBatchSize      int     `json:"embed_batch_size"`
+	Enabled        bool   `json:"enabled"`
+	MaxFileMB      int    `json:"max_file_mb"`
+	MaxTextMB      int    `json:"max_text_mb"`
+	PollInterval   string `json:"poll_interval"`
+	EmbedBatchSize int    `json:"embed_batch_size"`
 }
 
 // configWebDAV is the WebDAV share as sent to the client.
@@ -1945,15 +1937,11 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			ShowProjectName: cfg.Share.ShowProjectName,
 		},
 		KB: configKB{
-			Enabled:             cfg.KB.Enabled,
-			AutoInject:          cfg.KB.AutoInject,
-			InjectTopN:          cfg.KB.InjectTopN,
-			InjectMaxChars:      cfg.KB.InjectMaxChars,
-			InjectMinSimilarity: cfg.KB.InjectMinSimilarity,
-			MaxFileMB:           cfg.KB.MaxFileMB,
-			MaxTextMB:           cfg.KB.MaxTextMB,
-			PollInterval:        cfg.KB.PollInterval,
-			EmbedBatchSize:      cfg.KB.EmbedBatchSize,
+			Enabled:        cfg.KB.Enabled,
+			MaxFileMB:      cfg.KB.MaxFileMB,
+			MaxTextMB:      cfg.KB.MaxTextMB,
+			PollInterval:   cfg.KB.PollInterval,
+			EmbedBatchSize: cfg.KB.EmbedBatchSize,
 		},
 		WebDAV: configWebDAV{
 			Enabled:      cfg.WebDAV.Enabled,

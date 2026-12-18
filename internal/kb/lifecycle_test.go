@@ -32,7 +32,7 @@ func setLifecycleDataDir(t *testing.T) string {
 // leaking the previous one.
 func TestInit_CreatesTheStoreAndReplacesThePreviousOne(t *testing.T) {
 	dataDir := setLifecycleDataDir(t)
-	cfg := model.KBConfig{Enabled: true, AutoInject: true, MaxFileMB: 10, MaxTextMB: 2, PollInterval: "1h", EmbedBatchSize: 4}
+	cfg := model.KBConfig{Enabled: true, MaxFileMB: 10, MaxTextMB: 2, PollInterval: "1h", EmbedBatchSize: 4}
 
 	require.NoError(t, Init(cfg, model.RAGConfig{ChunkSize: 256, ChunkOverlap: 32}))
 	first := currentStore()
@@ -80,7 +80,7 @@ func TestInit_ReportsAnUnusableDataDir(t *testing.T) {
 // switching it back ON re-opens everything.
 func TestReconfigure_TogglesTheWholeKnowledgeBase(t *testing.T) {
 	setLifecycleDataDir(t)
-	enabled := model.KBConfig{Enabled: true, AutoInject: true, PollInterval: "1h"}
+	enabled := model.KBConfig{Enabled: true, PollInterval: "1h"}
 	require.NoError(t, Init(enabled, model.RAGConfig{}))
 	require.NotNil(t, currentStore())
 

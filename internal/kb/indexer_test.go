@@ -26,9 +26,6 @@ func TestIndexerEndToEnd(t *testing.T) {
 
 	cfg := model.KBConfig{
 		Enabled:        true,
-		AutoInject:     false,
-		InjectTopN:     4,
-		InjectMaxChars: 2000,
 		MaxFileMB:      50,
 		MaxTextMB:      20,
 		PollInterval:   "20ms",
@@ -84,9 +81,9 @@ func TestIndexerEndToEnd(t *testing.T) {
 // produced must be thrown away instead of landing under the OLD collection.
 func TestIndexerDiscardsResultAfterMove(t *testing.T) {
 	st := newTestStore(t)
-	source, err := st.CreateCollection(Collection{Name: "旧库", Scope: ScopeGlobal, AutoInject: true})
+	source, err := st.CreateCollection(Collection{Name: "旧库", Scope: ScopeGlobal})
 	require.NoError(t, err)
-	target, err := st.CreateCollection(Collection{Name: "新库", Scope: ScopeGlobal, AutoInject: true})
+	target, err := st.CreateCollection(Collection{Name: "新库", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	// Big enough that extraction takes measurable time.
@@ -198,7 +195,7 @@ func TestAddDocumentRejectsDuplicate(t *testing.T) {
 func TestIndexerEmbedsPendingChunks(t *testing.T) {
 	srv := newFakeEmbedServer(t)
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,
@@ -230,7 +227,7 @@ func TestIndexerEmbeddingFailureBacksOff(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,

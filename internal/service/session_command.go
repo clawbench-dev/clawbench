@@ -903,9 +903,6 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 	agentID := ResolveAgentID(cfg.SessionID, cfg.AgentID)
 
 	var opts []ChatRequestOption
-	if !ai.IsACPSlashCommand(cfg.Message) {
-		opts = append(opts, WithKBInjection())
-	}
 	// Bound the replayed history just before this turn's own user row. Launchers
 	// that materialized the row pass its id; the rest (restart resume, reaper)
 	// only know that the newest row IS that message, so the fallback reads it

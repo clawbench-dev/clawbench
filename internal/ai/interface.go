@@ -43,11 +43,6 @@ type ChatRequest struct {
 	// Backend-native forks set it — their happy path resumes the agent's own
 	// fork, and injecting the text as well would duplicate the history.
 	ForkContextOnFreshSession bool
-	// KBRefs are the knowledge-base passages prepended to Prompt. The executor
-	// copies them into the assistant message metadata so the bubble can show
-	// what the reply was grounded in, and let the reader reopen the sources
-	// after a reload. Empty means this turn did not consult the knowledge base.
-	KBRefs []KBRef
 	// Compacted marks the turn that follows a context compaction (auto or a
 	// user-issued /compact). Compaction rewrites the conversation into a summary,
 	// so the injected system prompt may no longer be in context; this forces a
@@ -208,34 +203,16 @@ func (r ChatRequest) ShouldInjectSystemPrompt() bool {
 	return r.AssistantMessageCount > 0 && r.AssistantMessageCount%interval == 0
 }
 
-// KBRef is one knowledge-base passage retrieved for a turn. It rides the
-// assistant message metadata so the chat bubble can show which documents the
-// reply was grounded in and let the reader reopen the exact snippets later.
-type KBRef struct {
-	// ChunkID is optional: messages written before it existed have none, and
-	// their citation opens the document without highlighting a passage.
-	ChunkID        int64  `json:"chunkId,omitempty"`
-	DocumentID     int64  `json:"documentId"`
-	DocumentTitle  string `json:"documentTitle"`
-	CollectionName string `json:"collectionName,omitempty"`
-	Location       string `json:"location,omitempty"`
-	Text           string `json:"text"`
-}
-
 // Metadata contains additional information about the AI response
 type Metadata struct {
 	Mode           string `json:"mode,omitempty"`           // ACP mode (e.g., "code", "ask", "architect")
 	ThinkingEffort string `json:"thinkingEffort,omitempty"` // Thinking effort level (e.g., "low", "medium", "high")
 	Transport      string `json:"transport,omitempty"`      // Backend transport: "acp-stdio" or "in-process" (derived from the agent)
 	Model          string `json:"model,omitempty"`
-	// KBRefs are the knowledge-base passages prepended to this turn's prompt.
-	// Empty means the turn did not consult the knowledge base. Persisted with
-	// the message so the citation marker survives a reload.
-	KBRefs       []KBRef `json:"kbRefs,omitempty"`
-	InputTokens  int     `json:"inputTokens,omitempty"`
-	OutputTokens int     `json:"outputTokens,omitempty"`
-	DurationMs   int     `json:"durationMs,omitempty"` // CLI self-reported duration
-	WallMs       int     `json:"wallMs,omitempty"`     // Backend wall-clock duration (time from ExecuteStream start to finalization)
+	InputTokens    int    `json:"inputTokens,omitempty"`
+	OutputTokens   int    `json:"outputTokens,omitempty"`
+	DurationMs     int    `json:"durationMs,omitempty"` // CLI self-reported duration
+	WallMs         int    `json:"wallMs,omitempty"`     // Backend wall-clock duration (time from ExecuteStream start to finalization)
 	// GenMs is how long the backend actually spent STREAMING the model's output
 	// (content/thinking deltas), with tool execution and other waiting removed.
 	// WallMs answers "how long did the turn take"; this answers "how long was

@@ -183,6 +183,52 @@ func TestDescribeToolSwitchesAndProjectSkills(t *testing.T) {
 	require.Contains(t, got, "example.com")
 }
 
+// 知识库的危险动作弹窗必须说清动的是哪个库、哪份文档——只写
+// 「DELETE /api/kb/documents」用户没法判断该不该点允许。
+func TestDescribeKBObjects(t *testing.T) {
+	origColl, origDoc := kbCollectionLookup, kbDocumentLookup
+	t.Cleanup(func() { kbCollectionLookup, kbDocumentLookup = origColl, origDoc })
+	kbCollectionLookup = func(id int64) (string, bool) {
+		if id == 7 {
+			return "制度", true
+		}
+		return "", false
+	}
+	kbDocumentLookup = func(id int64) (string, bool) {
+		if id == 9 {
+			return "handbook.md", true
+		}
+		return "", false
+	}
+
+	// 删除文档：名字在查询串里。
+	req := httptest.NewRequest(http.MethodDelete, "/api/kb/documents?id=9", http.NoBody)
+	require.Contains(t, Describe(Rule{}, req), "文档「handbook.md」")
+
+	// 查不到名字时退回 id，弹窗照常显示。
+	req = httptest.NewRequest(http.MethodDelete, "/api/kb/documents?id=404", http.NoBody)
+	require.Contains(t, Describe(Rule{}, req), "文档 #404")
+
+	// 删除知识库：库名 + id。
+	req = httptest.NewRequest(http.MethodDelete, "/api/kb/collections?id=7", http.NoBody)
+	require.Contains(t, Describe(Rule{}, req), "知识库「制度」")
+
+	// 往库里加文件：文件名与目标库都要出现。
+	req = httptest.NewRequest(http.MethodPost, "/api/kb/documents",
+		strings.NewReader(`{"collection_id":7,"path":"docs/handbook.md"}`))
+	detail := Describe(Rule{}, req)
+	require.Contains(t, detail, "文件「handbook.md」")
+	require.Contains(t, detail, "知识库「制度」")
+
+	// 新建知识库：名字在请求体里。
+	req = httptest.NewRequest(http.MethodPost, "/api/kb/collections", strings.NewReader(`{"name":"新库"}`))
+	require.Contains(t, Describe(Rule{}, req), "知识库「新库」")
+
+	// 重建索引：目标库。
+	req = httptest.NewRequest(http.MethodPost, "/api/kb/reindex", strings.NewReader(`{"collection_id":7}`))
+	require.Contains(t, Describe(Rule{}, req), "知识库「制度」")
+}
+
 func TestReadAndRestoreBodyTooLarge(t *testing.T) {
 	big := strings.Repeat("a", maxPeekBody+10)
 	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(big))

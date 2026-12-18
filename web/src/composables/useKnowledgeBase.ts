@@ -23,7 +23,6 @@ export interface KBCollection {
   description: string
   scope: KBScope
   project_path?: string
-  auto_inject: boolean
   doc_count: number
   /** Documents whose extraction failed; shown on the collection rail. */
   failed_count: number
@@ -422,14 +421,6 @@ export function useKnowledgeBase() {
     }
   }
 
-  async function setAutoInject(id: number, value: boolean): Promise<void> {
-    const updated = await apiPatch<KBCollection>(`/api/kb/collections?id=${id}`, {
-      auto_inject: value,
-    })
-    const idx = collections.value.findIndex((c) => c.id === id)
-    if (idx >= 0) collections.value[idx] = updated
-  }
-
   /** Rename a collection / change its description (scope stays immutable). */
   async function updateCollection(
     id: number,
@@ -525,8 +516,11 @@ export function useKnowledgeBase() {
   /**
    * `mode` overrides the select for this one request: typing runs a cheap
    * keyword search, pressing Enter runs the chosen (usually hybrid) mode.
+   *
+   * `countUsage=false` 用于逐字输入的防抖搜索：那不是一次「查过资料」，
+   * 打一个词会触发好几次，每次都记会让文档的被引用次数虚高。
    */
-  async function runSearch(mode?: KBSearchMode): Promise<void> {
+  async function runSearch(mode?: KBSearchMode, opts: { countUsage?: boolean } = {}): Promise<void> {
     const q = searchQuery.value.trim()
     if (!q) {
       clearSearch()
@@ -537,11 +531,13 @@ export function useKnowledgeBase() {
     searchError.value = ''
     try {
       const ids = searchScope.value === 'current' && selectedId.value != null ? [selectedId.value] : []
-      const res = await apiPost<KBSearchResult>('/api/kb/search', {
+      const body: Record<string, unknown> = {
         q,
         collection_ids: ids,
         mode: mode ?? searchMode.value,
-      })
+      }
+      if (opts.countUsage === false) body.count_usage = false
+      const res = await apiPost<KBSearchResult>('/api/kb/search', body)
       if (seq !== searchSeq) return
       searchResult.value = res
     } catch (e) {
@@ -631,7 +627,6 @@ export function useKnowledgeBase() {
     createCollection,
     updateCollection,
     deleteCollection,
-    setAutoInject,
     addFile,
     importDirectory,
     previewDirectory,

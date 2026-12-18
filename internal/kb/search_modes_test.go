@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"clawbench/internal/model"
@@ -28,7 +27,7 @@ func failingEmbedServer(t *testing.T) *httptest.Server {
 // chunk text contains query, so both search legs have something to return.
 func seedEmbeddedCollection(t *testing.T, st *Store) int64 {
 	t.Helper()
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请，再等财务审批。", "")
 	pending, err := st.PendingEmbeddingChunks(10)
@@ -97,27 +96,6 @@ func TestSearch_NoVisibleCollectionsIsAnEmptyAnswer(t *testing.T) {
 	require.Empty(t, res.Results)
 	require.Zero(t, res.Total)
 
-	res, err = Search(context.Background(), SearchParams{Query: "报销流程", AutoInjectOnly: true})
-	require.NoError(t, err)
-	require.Empty(t, res.Results)
-}
-
-// AutoInjectOnly restricts the implicit list to collections that opted in: a
-// collection the user added for manual search must not be injected into chat.
-func TestSearch_AutoInjectOnlySkipsCollectionsThatOptedOut(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "manual", Scope: ScopeGlobal, AutoInject: false})
-	require.NoError(t, err)
-	seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请。", "")
-
-	res, err := Search(context.Background(), SearchParams{Query: "报销流程", AutoInjectOnly: true})
-	require.NoError(t, err)
-	require.Empty(t, res.Results, "an opted-out collection must not be auto-injected")
-
-	res, err = Search(context.Background(), SearchParams{Query: "报销流程"})
-	require.NoError(t, err)
-	require.NotEmpty(t, res.Results, "but a manual search still finds it")
 }
 
 // A limit above the cap is clamped instead of being passed to SQLite: the panel
@@ -178,111 +156,3 @@ func TestExplainVectorError(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
-
-// The per-document cap and the character budget are what keep one long file from
-// crowding out the rest of the injected context.
-func TestBuildContext_CapsPerDocumentAndTotal(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
-	require.NoError(t, err)
-
-	// One document with four chunks, plus a second document with one. One
-	// ReplaceChunks call carries all four: the unique index is per document.
-	longID, err := st.AddDocument(Document{
-		CollectionID: colID, Title: "long.md", ContentHash: "long.md", Status: StatusReady,
-	})
-	require.NoError(t, err)
-	chunks := make([]Chunk, 0, 4)
-	for i := range 4 {
-		text := "报销流程 段落" + itoa(i) + " 内容内容内容内容内容内容内容内容内容内容"
-		chunks = append(chunks, Chunk{
-			DocumentID:         longID,
-			CollectionID:       colID,
-			ChunkText:          text,
-			ChunkTextSegmented: rag.SegmentText(text),
-			ChunkIndex:         i,
-			TokenCount:         10,
-		})
-	}
-	require.NoError(t, st.ReplaceChunks(longID, chunks, "", colID))
-	seedDoc(t, st, colID, "other.md", "报销流程 另一个文档", "")
-
-	// Each document contributes at most two chunks.
-	text, refs := BuildContext(context.Background(), "报销流程", 0, model.KBConfig{
-		AutoInject: true, InjectTopN: 5, InjectMaxChars: 10000,
-	})
-	require.NotEmpty(t, text)
-	perDoc := map[int64]int{}
-	for _, r := range refs {
-		perDoc[r.DocumentID]++
-	}
-	for docID, n := range perDoc {
-		require.LessOrEqual(t, n, 2, "document %d contributed %d chunks", docID, n)
-	}
-
-	// A tight character budget truncates the text instead of dropping it all.
-	_, refs = BuildContext(context.Background(), "报销流程", 0, model.KBConfig{
-		AutoInject: true, InjectTopN: 5, InjectMaxChars: 400,
-	})
-	require.NotEmpty(t, refs)
-	total := 0
-	for _, r := range refs {
-		total += len(r.Text)
-	}
-	require.LessOrEqual(t, total, 400, "the character budget must hold")
-}
-
-// A budget too small to hold even the first chunk yields no context at all
-// rather than a single truncated fragment.
-func TestBuildContext_BudgetTooSmallForTheFirstChunk(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
-	require.NoError(t, err)
-	seedDoc(t, st, colID, "handbook.md", strings.Repeat("报销流程", 100), "")
-
-	text, refs := BuildContext(context.Background(), "报销流程", 0, model.KBConfig{
-		AutoInject: true, InjectTopN: 2, InjectMaxChars: 120,
-	})
-	require.Empty(t, text)
-	require.Empty(t, refs)
-}
-
-// Defaults: no topN and no character budget configured still produce a bounded
-// context (4 refs, 2000 characters).
-func TestBuildContext_UsesDefaultsWhenUnset(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
-	require.NoError(t, err)
-	for i := range 6 {
-		seedDoc(t, st, colID, "doc"+itoa(i)+".md", "报销流程 "+strings.Repeat("内容", 50), "")
-	}
-
-	text, refs := BuildContext(context.Background(), "报销流程", 0, model.KBConfig{AutoInject: true})
-	require.NotEmpty(t, text)
-	require.LessOrEqual(t, len(refs), 4, "the default top-N is 4")
-	total := 0
-	for _, r := range refs {
-		total += len(r.Text)
-	}
-	require.LessOrEqual(t, total, 2000, "the default character budget is 2000")
-}
-
-// A project-scoped query only injects that project's collections plus the global
-// ones, so two projects with similar documents do not see each other's context.
-func TestBuildContext_IsScopedToTheProject(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
-	mine, err := st.CreateCollection(Collection{Name: "mine", Scope: ScopeProject, ProjectID: 7, AutoInject: true})
-	require.NoError(t, err)
-	theirs, err := st.CreateCollection(Collection{Name: "theirs", Scope: ScopeProject, ProjectID: 8, AutoInject: true})
-	require.NoError(t, err)
-	seedDoc(t, st, mine, "mine.md", "报销流程 属于项目七", "")
-	seedDoc(t, st, theirs, "theirs.md", "报销流程 属于项目八", "")
-
-	text, _ := BuildContext(context.Background(), "报销流程", 7, model.KBConfig{AutoInject: true, InjectTopN: 4})
-	require.Contains(t, text, "属于项目七")
-	require.NotContains(t, text, "属于项目八")
-}

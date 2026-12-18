@@ -1,15 +1,12 @@
 package service
 
 import (
-	"context"
 	"log/slog"
 	"strings"
 	"time"
 
 	"clawbench/internal/ai"
-	"clawbench/internal/kb"
 	"clawbench/internal/model"
-	"clawbench/internal/store"
 )
 
 // ChatRequestOption refines BuildChatRequest without changing its long
@@ -18,8 +15,6 @@ import (
 type ChatRequestOption func(*chatRequestOptions)
 
 type chatRequestOptions struct {
-	injectKB bool
-	kbQuery  string
 	// currentMessageID is this turn's own user message, already persisted when
 	// the request is built. It bounds the replayed history for self-hosted
 	// backends so the prompt does not appear twice (see buildBuiltinHistory).
@@ -55,23 +50,6 @@ func WithCurrentMessageID(id int64) ChatRequestOption {
 // same paths in the prompt and reads them itself.
 func WithTurnFiles(files []model.FileEntry) ChatRequestOption {
 	return func(o *chatRequestOptions) { o.turnFiles = files }
-}
-
-// WithKBInjection prepends knowledge base snippets retrieved with this turn's
-// message. Callers pass it only for turns that carry a real user question.
-func WithKBInjection() ChatRequestOption {
-	return func(o *chatRequestOptions) { o.injectKB = true }
-}
-
-// WithKBQuery injects knowledge base snippets but retrieves them with an
-// explicit query instead of the full prompt. Group member prompts carry the
-// whole injected timeline; searching that would drown the user's actual
-// question in old turns.
-func WithKBQuery(query string) ChatRequestOption {
-	return func(o *chatRequestOptions) {
-		o.injectKB = true
-		o.kbQuery = query
-	}
 }
 
 // chat_request.go holds the ONE implementation of "turn a user message into an
@@ -276,36 +254,9 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		prompt = BuildCruiseSingleAddendum() + "\n\n" + prompt
 	}
 
-	// Knowledge base context rides the PROMPT for the same reason as the cruise
-	// addendum: a resumed CLI turn does not necessarily re-send the system
-	// prompt, and the prompt is transient (never persisted as the user bubble).
-	//
-	// The search is bounded by kb.BuildContext (1.5s, small top-N); a dead
-	// embedding endpoint or an empty knowledge base returns "" and changes
-	// nothing. Slash commands are exempt for the same reason as cruise: a
-	// prefixed prompt would stop ACP from recognizing the command.
 	var reqOpts chatRequestOptions
 	for _, opt := range opts {
 		opt(&reqOpts)
-	}
-	var kbRefs []ai.KBRef
-	if reqOpts.injectKB && !ai.IsACPSlashCommand(prompt) && kb.Available() {
-		projectID := int64(0)
-		if id, ok, err := store.ProjectIDByPath(projectPath); err == nil && ok {
-			projectID = id
-		}
-		query := prompt
-		if reqOpts.kbQuery != "" {
-			query = reqOpts.kbQuery
-		}
-		if ctxText, refs := kb.BuildContext(context.Background(), query, projectID, model.ConfigInstance.KB); ctxText != "" {
-			prompt = ctxText + "\n\n" + prompt
-			kbRefs = toAIKBRefs(refs)
-			kb.RecordDocumentUsage(refs, sessionID)
-			slog.Info("kb: injected context into turn",
-				slog.String("session_id", sessionID),
-				slog.Int("refs", len(refs)))
-		}
 	}
 
 	prompt = prependCardNotices(prompt, sessionID)
@@ -328,7 +279,6 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		HasConversationHistory:    hasConversationHistory,
 		ForkContext:               forkContext,
 		ForkContextOnFreshSession: forkFallbackOnly,
-		KBRefs:                    kbRefs,
 		Compacted:                 compacted,
 		Files:                     reqOpts.turnFiles,
 	}
@@ -788,25 +738,4 @@ func appendMediaPrompt(systemPrompt string) string {
 		return systemPrompt + "\n\n" + mediaPrompt
 	}
 	return mediaPrompt
-}
-
-// toAIKBRefs converts the retrieval result into the wire/metadata shape. Kept
-// here (rather than having the kb package import ai) so the knowledge base stays
-// a leaf: it must not depend on the chat layer.
-func toAIKBRefs(refs []kb.Ref) []ai.KBRef {
-	if len(refs) == 0 {
-		return nil
-	}
-	out := make([]ai.KBRef, 0, len(refs))
-	for _, r := range refs {
-		out = append(out, ai.KBRef{
-			ChunkID:        r.ChunkID,
-			DocumentID:     r.DocumentID,
-			DocumentTitle:  r.DocumentTitle,
-			CollectionName: r.CollectionName,
-			Location:       r.Location,
-			Text:           r.Text,
-		})
-	}
-	return out
 }

@@ -526,10 +526,10 @@ func inlineMessageContent(msg model.ChatMessage, toolCalls map[toolCallKey]ToolC
 		return msg.Content
 	}
 
-	// Knowledge-base citations are private to the authenticated owner: the
-	// snippets come from a library the anonymous share viewer has no access to.
-	// Strip them so a shared conversation never leaks document text. The marker
-	// itself disappears with them (it renders from this same metadata).
+	// Old messages still carry the knowledge-base citations they were written
+	// with (the automatic injection is gone, but the rows remain). Those
+	// snippets come from a library the anonymous share viewer has no access to,
+	// so they are stripped before the snapshot leaves the authenticated app.
 	stripped := stripShareOnlyMetadata(wrapper)
 
 	blocksRaw, ok := wrapper["blocks"]
@@ -565,6 +565,9 @@ func inlineMessageContent(msg model.ChatMessage, toolCalls map[toolCallKey]ToolC
 // stripShareOnlyMetadata removes fields that must never leave the authenticated
 // app. It reports whether the wrapper changed, so a block-less message can be
 // re-marshaled instead of returned verbatim.
+//
+// kbRefs is only present on messages written before the automatic injection
+// was removed; it is still stripped so those old snapshots do not leak.
 func stripShareOnlyMetadata(wrapper map[string]any) bool {
 	meta, ok := wrapper["metadata"].(map[string]any)
 	if !ok {

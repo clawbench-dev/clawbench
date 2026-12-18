@@ -118,10 +118,6 @@ var allowedCJKFiles = map[string]string{
 	// their own packages too. Localizing it would require a spec-to-locale-key
 	// table for all 21 backends, which is a separate change.
 	"internal/ai/backends/builtin/backend.go": "BackendSpec.Specialty shipped data (rendered like every other backend's)",
-	// Knowledge base retrieval context: the block is prepended to the model's
-	// prompt ([知识库参考] + citation rules). It never reaches a human; the
-	// user-facing notice is a frontend chip.
-	"internal/kb/search.go": "AI-facing knowledge base injection prompt ([知识库参考] block)",
 	// Parsers that must recognize CJK punctuation/numerals in model or CLI
 	// output; the literals are matched, not displayed.
 	"internal/grouprouting/grouprouting.go":      "group routing mention target delimiters (CJK comma and dunhao)",

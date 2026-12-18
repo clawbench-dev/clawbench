@@ -483,6 +483,7 @@ type searchKnowledgeBaseArgs struct {
 }
 
 type kbHit struct {
+	DocumentID     int64  `json:"document_id,omitempty"`
 	DocumentTitle  string `json:"document_title"`
 	CollectionName string `json:"collection_name"`
 	Location       string `json:"location,omitempty"`
@@ -504,10 +505,16 @@ func (e toolEnv) searchKnowledgeBase(ctx context.Context, _ *mcp.CallToolRequest
 	if len(in.CollectionIDs) > 0 {
 		body["collection_ids"] = in.CollectionIDs
 	}
+	// 引用统计：主进程按「搜索结果命中了哪些文档」各记一次。内置智能体会把
+	// 当前对话 id 放进 context（见 callerctx.go）；外部 CLI 不带，就只记次数。
+	if caller := callerFromContext(ctx); caller.sessionID != "" {
+		body["session_id"] = caller.sessionID
+	}
 
 	var raw struct {
 		Mode    string `json:"mode"`
 		Results []struct {
+			DocumentID     int64  `json:"document_id"`
 			DocumentTitle  string `json:"document_title"`
 			CollectionName string `json:"collection_name"`
 			Location       string `json:"location"`
@@ -520,6 +527,7 @@ func (e toolEnv) searchKnowledgeBase(ctx context.Context, _ *mcp.CallToolRequest
 	out := kbSearchResult{Mode: raw.Mode}
 	for _, h := range raw.Results {
 		out.Hits = append(out.Hits, kbHit{
+			DocumentID:     h.DocumentID,
 			DocumentTitle:  h.DocumentTitle,
 			CollectionName: h.CollectionName,
 			Location:       h.Location,

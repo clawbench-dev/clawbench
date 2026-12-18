@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
 
 	"clawbench/internal/model"
@@ -31,6 +33,23 @@ func SetMCPServerNamesLookup(fn func() []string) {
 	mcpServerNamesLookup = fn
 }
 
+// kbCollectionLookup / kbDocumentLookup 由 main 注入，返回知识库与文档的显示名。
+// 与 taskLookup 同理：查不到只是描述不够好，绝不能挡住弹窗。
+var (
+	kbCollectionLookup func(id int64) (string, bool)
+	kbDocumentLookup   func(id int64) (string, bool)
+)
+
+// SetKBCollectionLookup 由 main 在启动时调用，注入知识库名称查询。
+func SetKBCollectionLookup(fn func(id int64) (string, bool)) {
+	kbCollectionLookup = fn
+}
+
+// SetKBDocumentLookup 由 main 在启动时调用，注入文档标题查询。
+func SetKBDocumentLookup(fn func(id int64) (string, bool)) {
+	kbDocumentLookup = fn
+}
+
 // Describe 生成弹窗里「动的是哪个」那段人话。
 //
 // 设计里说得很清楚：弹窗只写「AI 想删除任务」等于没确认，用户只能闭眼点允许。
@@ -54,6 +73,8 @@ func Describe(rule Rule, r *http.Request) string {
 		parts = append(parts, describeMailSend(r)...)
 	case r.URL.Path == "/api/config":
 		parts = append(parts, describeConfig(r)...)
+	case strings.HasPrefix(r.URL.Path, "/api/kb/"):
+		parts = append(parts, describeKB(r)...)
 	}
 	if rule.Describe != nil {
 		if extra := rule.Describe(r); extra != "" {
@@ -61,6 +82,72 @@ func Describe(rule Rule, r *http.Request) string {
 		}
 	}
 	return truncate(strings.Join(nonEmpty(parts), " · "), maxDetailRunes)
+}
+
+// describeKB 生成知识库类危险动作的「动的是哪个」：库名、文档名或路径。
+//
+// 知识库的对象 id 在查询串（?id=）或请求体里，不像任务那样在路径上，所以
+// shortID 取不到，要各自读。查不到名字时退回 id，绝不挡住弹窗。
+func describeKB(r *http.Request) []string {
+	var parts []string
+	var body map[string]any
+	if raw, err := readAndRestoreBody(r); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &body)
+	}
+	// 集合接口：id 在查询串，新建时名字在请求体。
+	if r.URL.Path == "/api/kb/collections" {
+		if id := queryID(r); id > 0 {
+			parts = append(parts, kbCollectionLabel(id))
+		} else if name, _ := body["name"].(string); strings.TrimSpace(name) != "" {
+			parts = append(parts, "知识库「"+strings.TrimSpace(name)+"」")
+		}
+		return parts
+	}
+	// 文档接口：id 在查询串；加文件时给的是路径；跨库移动/重建给的是库 id。
+	if id := queryID(r); id > 0 {
+		parts = append(parts, kbDocumentLabel(id))
+	}
+	if p, _ := body["path"].(string); strings.TrimSpace(p) != "" {
+		parts = append(parts, "文件「"+path.Base(strings.TrimSpace(p))+"」")
+	}
+	if u, _ := body["url"].(string); strings.TrimSpace(u) != "" {
+		parts = append(parts, "链接「"+truncate(strings.TrimSpace(u), 60)+"」")
+	}
+	if cid, ok := body["collection_id"].(float64); ok && cid > 0 {
+		parts = append(parts, kbCollectionLabel(int64(cid)))
+	}
+	return parts
+}
+
+// queryID 取查询串里的 id；不是正整数时返回 0。
+func queryID(r *http.Request) int64 {
+	raw := strings.TrimSpace(r.URL.Query().Get("id"))
+	if raw == "" {
+		return 0
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
+}
+
+func kbCollectionLabel(id int64) string {
+	if kbCollectionLookup != nil {
+		if name, ok := kbCollectionLookup(id); ok && name != "" {
+			return "知识库「" + name + "」"
+		}
+	}
+	return "知识库 #" + strconv.FormatInt(id, 10)
+}
+
+func kbDocumentLabel(id int64) string {
+	if kbDocumentLookup != nil {
+		if title, ok := kbDocumentLookup(id); ok && title != "" {
+			return "文档「" + title + "」"
+		}
+	}
+	return "文档 #" + strconv.FormatInt(id, 10)
 }
 
 // describeTask 查任务名与触发条件；查不到时退回 id。

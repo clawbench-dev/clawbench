@@ -1644,48 +1644,6 @@ func TestDrainAndPersistCancelledMetadata_NoUsageWritesNothing(t *testing.T) {
 	assert.Zero(t, count, "a turn with no usage must not write a metadata row")
 }
 
-// A cancelled turn that carried KB references must keep them: the drain stamps
-// them onto the metadata it persists because Finalize never runs on this path.
-func TestDrainAndPersistCancelledMetadata_StampsKBRefs(t *testing.T) {
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	sid := setupExecutorSession(t, "test-agent")
-	msgID, err := AddChatMessage("/test", "test", sid, "assistant", `{"blocks":[]}`, nil, true, "")
-	require.NoError(t, err)
-
-	refs := []ai.KBRef{{DocumentID: 7, DocumentTitle: "doc-a"}, {DocumentID: 8, DocumentTitle: "doc-b"}}
-	executor := NewSessionExecutor(context.Background(), RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        "/test",
-		BackendName:        "test",
-		SessionID:          sid,
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello", KBRefs: refs},
-		StreamingMessageID: msgID,
-	})
-
-	ch := make(chan ai.StreamEvent, 1)
-	ch <- ai.StreamEvent{Type: "metadata", Meta: &ai.Metadata{InputTokens: 10, StopReason: "cancelled"}}
-	close(ch)
-	executor.drainAndPersistCancelledMetadata(ch)
-
-	require.NotNil(t, executor.responseMetadata)
-	require.Len(t, executor.responseMetadata.KBRefs, 2, "drained metadata must keep the turn's KB refs")
-	assert.Equal(t, "doc-a", executor.responseMetadata.KBRefs[0].DocumentTitle)
-	assert.Equal(t, "doc-b", executor.responseMetadata.KBRefs[1].DocumentTitle)
-
-	// The row was persisted (usage was non-zero).
-	var count int
-	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT COUNT(*) FROM chat_metadata WHERE message_id = ?", msgID,
-	).Scan(&count))
-	assert.Equal(t, 1, count)
-}
-
 // The abandoned-turn drain is only useful if the cancel path actually calls it.
 // Driving abandonTurn end-to-end with a metadata event still sitting in the
 // closed channel pins that wiring behaviorally: if the call site reverted to

@@ -35,6 +35,18 @@ func TestMatch(t *testing.T) {
 		{http.MethodPost, "/api/mail/drafts", false, ""},
 		{http.MethodPost, "/api/file/delete", true, "删除文件"},
 		{http.MethodDelete, "/api/file/delete", false, ""}, // 实际接口是 POST，DELETE 不算
+		// 知识库：写接口弹窗，检索与读不弹。
+		{http.MethodPost, "/api/kb/collections", true, "新建知识库"},
+		{http.MethodPatch, "/api/kb/collections", true, "修改知识库"},
+		{http.MethodDelete, "/api/kb/collections", true, "删除知识库"},
+		{http.MethodPost, "/api/kb/documents", true, "往知识库添加文件"},
+		{http.MethodDelete, "/api/kb/documents", true, "删除知识库文件"},
+		{http.MethodPost, "/api/kb/documents/move", true, "移动知识库文件"},
+		{http.MethodPost, "/api/kb/reindex", true, "重建知识库索引"},
+		{http.MethodGet, "/api/kb/collections", false, ""},
+		{http.MethodGet, "/api/kb/documents", false, ""},
+		{http.MethodPost, "/api/kb/search", false, ""}, // 只读检索，不弹
+		{http.MethodGet, "/api/kb/status", false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

@@ -877,7 +877,6 @@ func CreateCollection(name, description, scope string, projectID int64) (*Collec
 		Description: description,
 		Scope:       scope,
 		ProjectID:   projectID,
-		AutoInject:  true,
 	})
 	if err != nil {
 		return nil, err
@@ -885,12 +884,12 @@ func CreateCollection(name, description, scope string, projectID int64) (*Collec
 	return st.GetCollection(id)
 }
 
-func UpdateCollection(id int64, name, description *string, autoInject *bool) error {
+func UpdateCollection(id int64, name, description *string) error {
 	st := currentStore()
 	if st == nil {
 		return ErrUnavailable
 	}
-	return st.UpdateCollection(id, name, description, autoInject)
+	return st.UpdateCollection(id, name, description)
 }
 
 func CollectionAccessible(id, projectID int64) (bool, error) {
@@ -998,14 +997,15 @@ func SetDocumentTags(id int64, tags string) error {
 	return st.SetDocumentTags(id, tags)
 }
 
-// RecordDocumentUsage records which documents were cited in one chat turn.
-// Best-effort: usage tracking must never fail the turn.
-func RecordDocumentUsage(refs []Ref, sessionID string) {
+// RecordDocumentUsage records that one search returned these documents.
+// Best-effort: usage tracking must never fail the search. sessionID is empty
+// for a panel search (no conversation behind it).
+func RecordDocumentUsage(documentIDs []int64, sessionID string) {
 	st := currentStore()
 	if st == nil {
 		return
 	}
-	_ = st.RecordDocumentUsage(refs, sessionID)
+	_ = st.RecordDocumentUsage(documentIDs, sessionID)
 }
 
 // ListDocumentUsage returns citation counts for one collection.

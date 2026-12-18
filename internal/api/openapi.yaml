@@ -3424,12 +3424,6 @@ paths:
             是纯实时事件（只在团队变化时推送），中途打开或重连的客户端拿不到，团队
             面板就会永远不出现；这里随历史响应补发缓存快照，与 `planState` 同一处理。
 
-            `messages[].metadata.kbRefs`（仅助手消息，未注入知识库时缺席）：本轮
-            拼进 prompt 的知识库片段，供气泡下方的「参考了知识库 · N 段」标记与
-            来源展开使用。每项为 `{documentId, documentTitle, collectionName,
-            location, text}`；`location` 是语言中立标签（`p.12` / `slide 3` /
-            `sheet 报价 · rows 1-50` / `L1-L80` / `¶1-¶6`），由客户端按界面语言
-            格式化。
     post:
       tags: [Chat]
       summary: 发送聊天消息
@@ -11563,7 +11557,7 @@ paths:
     patch:
       tags: [KnowledgeBase]
       summary: 修改知识库
-      description: 只更新请求体里出现的字段；`auto_inject` 控制该库是否参与聊天的自动检索。
+      description: 只更新请求体里出现的字段（名称与说明）。
       operationId: kbCollectionUpdate
       parameters:
         - name: id
@@ -11582,10 +11576,6 @@ paths:
                   type: string
                 description:
                   type: string
-                auto_inject:
-                  type: boolean
-                pinned:
-                  type: boolean
       responses:
         "200":
           description: 修改后的知识库
@@ -12004,6 +11994,10 @@ paths:
         项目可见的全部知识库（全局 + 本项目），不会跨项目。返回的每个片段带
         `location`（页码/工作表/幻灯片/行号）与 `match_positions`（字符偏移，
         用于高亮）。
+
+        每次搜索会为命中的文档各记一次引用统计（`kb_document_usage`）。
+        `session_id` 由 MCP 工具填当前对话 id；面板手动搜索不传，统计只记次数。
+        `count_usage:false` 表示这次不记（面板逐字输入的防抖搜索用），缺省为 true。
       operationId: kbSearch
       requestBody:
         required: true
@@ -12026,6 +12020,13 @@ paths:
                 mode:
                   type: string
                   enum: [hybrid, fts, vector]
+                session_id:
+                  type: string
+                  description: 这次搜索所属的对话 id（可选；MCP 工具会填，面板搜索不传）
+                count_usage:
+                  type: boolean
+                  default: true
+                  description: 是否把这次命中记进引用统计；面板逐字输入的防抖搜索传 false
       responses:
         "200":
           description: 搜索结果
@@ -14748,17 +14749,13 @@ components:
       type: object
       description: |
         一个知识库。`scope` 为 `global`（任何项目可见）或 `project`（仅创建它的
-        项目可见）；`auto_inject` 控制它是否参与聊天时的自动片段检索。
+        项目可见）。
       properties:
         id: { type: integer }
         name: { type: string }
         description: { type: string }
         scope: { type: string, enum: [global, project] }
         project_path: { type: string, description: 项目级知识库所属项目；全局库为空 }
-        auto_inject: { type: boolean }
-        pinned:
-          type: boolean
-          description: 置顶；在同归属分组内排在最前
         doc_count: { type: integer }
         failed_count:
           type: integer
