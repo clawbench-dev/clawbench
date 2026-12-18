@@ -47,7 +47,7 @@
             android:id="@+id/btnAddTab"
             android:layout_width="26dp"
             android:layout_height="26dp"
-            android:src="@drawable/ic_browser_more"
+            android:src="@drawable/ic_browser_add"
             android:background="@drawable/bg_toolbar_btn"
             android:contentDescription="@string/browser_new_tab"
             android:padding="5dp"
