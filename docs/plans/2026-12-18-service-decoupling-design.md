@@ -181,6 +181,8 @@ mail 是内部内聚度最高的一块：8 个生产文件之间互相引用 72 
 
 `internal/handler` 扇出 50，是全场最大的。但批次 1~4 做完它不碰也没问题。要动就从最便宜的地方开始：`handlerStoreAllowlist` 里那 14 条允许直连 store 的文件，每清一条就少一条已知欠债（清完必须从白名单删掉，`TestAllowlistsOnlyShrink` 会强制）。
 
+**已做**：14 条清到 6 条，做法见文末「进展 / 批次 5」。
+
 改 HTTP 接口字段的话要同步 `internal/api/openapi.yaml`；本方案不涉及接口变更。
 
 ## 不搬的部分（明确放弃，别反复试）
@@ -408,6 +410,34 @@ service 侧：`chat.go` 里的函数体改成一行转发（或 `var X = store.X
 
 **验证**：`go build ./...`、`go vet ./internal/... ./cmd/...` 全过；`go test` 通过 `internal/store`（91.3% 覆盖，新文件每个函数都测到了 80% 以上）、`internal/archguard`、`internal/service` 全量（219s）；lint 只剩原有 5 条。
 
+**批次 5** — handler 直连 store 的白名单从 14 条清到 6 条
+
+`internal/service/project_aliases.go`（新）把 store 的项目解析与几组只读查询转发出来，
+handler 改成调 service，8 个文件从白名单里删掉：
+
+| 清掉的文件 | 原来直连的 store 符号 |
+|---|---|
+| `handler/handler.go` | `ProjectIDByPath` |
+| `handler/chat_session.go` | `ProjectIDByPath` |
+| `handler/apps_backend_common.go` | `ProjectIDForPath` |
+| `handler/agent_selftest_deep.go` | `SessionTypeChat` |
+| `handler/rag_api.go` | `MessageIndexCounts` |
+| `handler/message_clusters.go` | `GetClusterCache` / `GetClusterMeta` / `SaveClusterMetaError` |
+| `handler/chat.go` | `NormalizeProjectPath` |
+| `handler/session_move.go` | `NormalizeProjectPath` / `ProjectIDByPath` |
+
+转发层写在新文件里并按 `_aliases.go` 命名——守卫规则 5 豁免这个后缀（它正是
+「把能力搬出去、留住老名字」那类文件），所以**不用往冻结名单里加行**。
+
+剩 6 条不动的理由：`agent.go`（`store.WriteDB()` 传给 `model.RefreshAgents`，是
+写路径）、`agent_install.go`（同上）、`session_resume.go` / `session_sync.go`
+（事务内的 store 读写）、`project.go`（项目注册表本身）、`skills.go`（技能 markdown 行）。
+这六条都是「确实是 store 层的事」，硬抽只会多一层无意义的转发。
+
+**验证**：`go build ./...`、`go vet` 全过；`go test` 通过 `internal/handler` 全量（153s）、
+`internal/service` 全量（225s）、`internal/archguard`；lint 只剩原有 5 条。
+
 ### 未做
 
-批次 5（handler 白名单）待做。
+批次 1~5 全部完成。剩下的是文档里「不搬的部分」列出的几块（session/chat/group、
+forge、session_runtime），以及更早提过的前端 `App.vue` 拆分。

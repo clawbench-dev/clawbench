@@ -17,7 +17,6 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // overviewSession is one row of the cross-project overview response.
@@ -256,7 +255,7 @@ func ServeProjectSessions(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.NewAppError(http.StatusBadRequest, "path is required", nil))
 		return
 	}
-	if _, ok, err := store.ProjectIDByPath(projectPath); err != nil {
+	if _, ok, err := service.ProjectIDByPath(projectPath); err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to resolve project")))
 		return
 	} else if !ok {

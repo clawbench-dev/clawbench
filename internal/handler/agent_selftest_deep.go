@@ -12,7 +12,6 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // Deep-mode constants. The prompt is deliberately trivial: the point is to
@@ -63,7 +62,7 @@ func runDeepSelfTest(ctx context.Context, agent *model.Agent, projectPath string
 	// conversations, and gives the agent a session-scoped connection that can be
 	// closed without disturbing any live one.
 	sessionID, err := service.CreateSession(
-		projectPath, agent.Backend, selfTestDeepSessionTitle, agent.ID, "", "default", store.SessionTypeChat,
+		projectPath, agent.Backend, selfTestDeepSessionTitle, agent.ID, "", "default", service.SessionTypeChat,
 	)
 	if err != nil {
 		return out, fmt.Errorf("create self-test session: %w", err)

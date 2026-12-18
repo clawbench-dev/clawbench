@@ -14,7 +14,6 @@ import (
 	"clawbench/internal/plugins"
 	"clawbench/internal/proxy"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
 
@@ -232,7 +231,7 @@ func agentVisibleInProject(agent *model.Agent, projectPath string) bool {
 	if agent.ProjectID == nil {
 		return true // global
 	}
-	projectID, ok, err := store.ProjectIDByPath(projectPath)
+	projectID, ok, err := service.ProjectIDByPath(projectPath)
 	if err != nil || !ok {
 		return false
 	}
