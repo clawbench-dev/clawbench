@@ -10,7 +10,7 @@ const messages = {
       kbAgentDrawerDesc: '勾选这个智能体能访问哪些知识库',
       kbAgentSearchPlaceholder: '搜索知识库名称…',
       kbAgentNoneMatch: '没有匹配「{query}」的知识库。',
-      kbAgentCount: '已勾选 {selected} / {total} 个知识库',
+      kbAgentCount: '已启用 {selected} / {total} 个知识库',
       kbAgentScopeGlobal: '全局库',
       kbAgentScopeProject: '当前项目库',
       kbAgentDocCount: '{count} 个文件',
