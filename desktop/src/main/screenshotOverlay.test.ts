@@ -153,6 +153,227 @@ describe('screenshot picker document', () => {
     // Shift switches the format, C copies the value.
     expect(html).toContain("e.key === 'Shift' && picked")
     expect(html).toContain("e.key === 'c' || e.key === 'C'")
+    // The eyedropper belongs to the pointer tool and to the region only.
+    expect(html).toContain("tool !== 'select' || !inside(p)")
+    expect(html).toContain("if (next !== 'select') hidePicker()")
+  })
+
+  it('changes a hovered annotation with the wheel, the brush when off one', () => {
+    expect(html).toContain('function adjustAnnotationWeight(')
+    expect(html).toContain('adjustAnnotationWeight(hit.a,')
+    // The brush path is still there for the empty area.
+    expect(html).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
+  })
+
+  it('shows a hover cue on the element under the pointer', () => {
+    expect(html).toContain('id="hoverBox"')
+    expect(html).toContain('function updateHoverBox(')
+    expect(html).toContain('hoverIndex = hit ? hit.index : -1')
+  })
+
+  it('lets a picked shape or text be stretched by its handles, not freehand ink', () => {
+    expect(html).toContain('id="elBox"')
+    expect(html).toContain('function selectAnnotation(')
+    expect(html).toContain('function resizeAnnotation(')
+    expect(html).toContain("mode = 'resizingAnnotation'")
+    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])")
+    // All eight handles must exist: the resize dies silently without them.
+    for (const eh of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(html, `missing element handle ${eh}`).toContain(`data-eh="${eh}"`)
+    }
+    // Pen and mosaic strokes have no box to stretch.
+    expect(html).toContain("elBox.classList.toggle('plain', !RESIZABLE.has(a.type))")
+    // The handles are hidden for those, so nothing looks draggable that is not.
+    expect(html).toMatch(/#elBox\.plain \.ehandle \{[^}]*display: none/)
+    // Both overlay boxes must be click-through, or they would swallow the
+    // press that is meant for the drawing surface underneath.
+    expect(html).toMatch(/#elBox \{[^}]*pointer-events: none/)
+    expect(html).toMatch(/#hoverBox \{[^}]*pointer-events: none/)
+  })
+
+  it('drops the pick when a drawing tool starts and clears stale indices', () => {
+    // The handles sit above the stage, so a leftover pick would swallow the
+    // first press of the new shape.
+    expect(html).toContain("if (next !== 'select') deselectAnnotation()")
+    expect(html).toContain('if (selectedIndex >= annotations.length) selectedIndex = -1')
+    // A lost pointer must end the gesture instead of leaving it live — and
+    // end it properly: a half-drawn shape cleared, a zero-size region dropped.
+    expect(html).toContain("addEventListener('pointercancel'")
+    expect(html).toContain("addEventListener('lostpointercapture'")
+    const end = /function endGesture\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(end, 'missing endGesture').toBeTruthy()
+    expect(end![0]).toContain('current = null')
+    expect(end![0]).toContain('sel = sel && sel.w >= 4 && sel.h >= 4 ? sel : null')
+    expect(end![0]).toContain('placeBar()')
+    // Ending the gesture means the drag is really over: without these the
+    // pointer would keep dragging on the next move.
+    expect(end![0]).toContain('drag = null')
+    expect(end![0]).toContain("mode = 'idle'")
+  })
+
+  it('never loops forever on a character wider than the wrap width', () => {
+    // A single huge glyph in a narrow box left `cut` at 0, pushed an empty
+    // line and looped forever — the whole picker froze.
+    expect(html).toMatch(/let cut = Math\.max\(1,\s*chars\.length - 1\)/)
+  })
+
+  it('keeps the region resize handles above a picked element', () => {
+    // A picked element that fills the region puts its box exactly on the
+    // region's. Two things keep both sets of handles reachable: the region's
+    // sit above (`z-index`), and the element's are inset inside its box.
+    expect(html).toMatch(/#sel\s*\{[^}]*z-index:\s*4/)
+    // Inset, not centred on the border: a centred handle would sit under the
+    // region's own handle and could not be grabbed. All eight must be inset —
+    // one that is not drags the box edge onto the region's handle.
+    const insets = {
+      nw: '5px 0 0 5px',
+      n: '5px 0 0 -5px',
+      ne: '5px 0 0 -14px',
+      e: '-5px 0 0 -14px',
+      se: '-14px 0 0 -14px',
+      s: '-14px 0 0 -5px',
+      sw: '-14px 0 0 5px',
+      w: '-5px 0 0 5px',
+    }
+    for (const [eh, margin] of Object.entries(insets)) {
+      expect(html, `handle ${eh} is not inset`).toMatch(
+        new RegExp(`\\.ehandle\\[data-eh='${eh}'\\] \\{[^}]*margin: ${margin}`),
+      )
+    }
+    // A box too small for eight inset handles (they need ~44px) moves them
+    // OUTSIDE the border: on the border they would sit under the region's own
+    // handle, and inset they would pile on top of each other.
+    expect(html).toContain("elBox.classList.toggle('tiny', boxW < 44 || b.h < 44)")
+    const outsets = {
+      nw: '-13px 0 0 -13px',
+      n: '-13px 0 0 -5px',
+      ne: '-13px 0 0 4px',
+      e: '-5px 0 0 4px',
+      se: '4px 0 0 4px',
+      s: '4px 0 0 -5px',
+      sw: '4px 0 0 -13px',
+      w: '-5px 0 0 -13px',
+    }
+    for (const [eh, margin] of Object.entries(outsets)) {
+      expect(html, `tiny handle ${eh} is not outside the border`).toMatch(
+        new RegExp(`#elBox\\.tiny \\.ehandle\\[data-eh='${eh}'\\] \\{[^}]*margin: ${margin}`),
+      )
+    }
+  })
+
+  it('hides the hover cue as soon as an element is picked', () => {
+    // Without a mouse move after the click the cue stayed on screen next to
+    // the dashed box.
+    const sel = /function selectAnnotation\(index\) \{[\s\S]*?\n        \}/.exec(html)
+    const desel = /function deselectAnnotation\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(sel, 'missing selectAnnotation').toBeTruthy()
+    expect(desel, 'missing deselectAnnotation').toBeTruthy()
+    expect(sel![0]).toContain('updateHoverBox()')
+    expect(desel![0]).toContain('updateHoverBox()')
+  })
+
+  it('ignores a second press while a gesture is in flight', () => {
+    // The capture redirects the press to the stage; the "press outside the
+    // region" branch would then wipe every annotation.
+    const down = /stage\.addEventListener\('pointerdown'[\s\S]*?\n        \}\)/.exec(html)
+    expect(down, 'missing the stage pointerdown listener').toBeTruthy()
+    expect(down![0]).toContain('if (drag) return')
+  })
+
+  it('only changes an element with the wheel under the pointer tool', () => {
+    // With a drawing tool the wheel is the brush size, even when the pointer
+    // happens to rest on something already drawn.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    expect(wheel![0]).toContain("const hit = tool === 'select' && sel && inside(at) ? annotationAt(at) : null")
+  })
+
+  it('sizes a picked text box by its wrap column, so the handle follows the pointer', () => {
+    const box = /function updateElBox\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(box, 'missing updateElBox').toBeTruthy()
+    expect(box![0]).toContain('boxW = Math.max(b.w, Math.min(a.maxWidth || b.w, right0 - b.x))')
+  })
+
+  it('never inverts a resize clamp on an element thinner than the minimum', () => {
+    // A straight horizontal arrow has b.h === 0; `bottom - MIN` is then above
+    // `top0`, and a bare clamp returned the inverted bound — the element
+    // jumped 8px OUT of the region.
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    expect(fn![0]).toContain('clamp(b.y + dy, top0, Math.max(top0, bottom - MIN))')
+    expect(fn![0]).toContain('clamp(b.x + dx, left0, Math.max(left0, right - MIN))')
+    expect(fn![0]).toContain('clamp(b.y + b.h + dy, Math.min(bottom0, top + MIN), bottom0)')
+    expect(fn![0]).toContain('clamp(b.x + b.w + dx, Math.min(right0, left + MIN), right0)')
+  })
+
+  it('refuses a text drag that would overflow the region, unless it already did', () => {
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    // Refusing the whole drag means putting all four fields back.
+    expect(fn![0]).toContain('if (textOverflowsRegion(a) && !originOverflowed)')
+    expect(fn![0]).toContain('a.maxWidth = o.maxWidth')
+    expect(fn![0]).toContain('a.size = o.size')
+    // Whether it overflowed BEFORE the drag is measured from the origin
+    // geometry, not from the live one.
+    expect(fn![0]).toContain('const originOverflowed = textOverflowsRegion({')
+  })
+
+  it('does not undo in the middle of a gesture', () => {
+    // pop() would re-point drag.index at a different element and the rest of
+    // the drag would move THAT one.
+    const fn = /function undo\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing undo').toBeTruthy()
+    expect(fn![0]).toContain('if (drag || annotations.length === 0) return')
+  })
+
+  it('returns from the wheel branch after changing an element', () => {
+    // Without the return the wheel would change the element AND the brush.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    const branch = /if \(hit\) \{[\s\S]*?return\n\s*\}/.exec(wheel![0])
+    expect(branch, 'the wheel branch must return after adjustAnnotationWeight').toBeTruthy()
+    expect(branch![0]).toContain('adjustAnnotationWeight(hit.a,')
+    // The brush path must still be there for the empty area.
+    expect(wheel![0]).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
+  })
+
+  it('refuses to grow a text block past the region bottom', () => {
+    // Silently accepting an overflowing block would clip its last lines out of
+    // the exported picture — and a wheel that does nothing looks broken, so
+    // the size is restored and the caller told the change was refused.
+    const wheel = /function adjustAnnotationWeight\(a, delta\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(wheel, 'missing adjustAnnotationWeight').toBeTruthy()
+    expect(wheel![0]).toContain('const overflowedBefore = textOverflowsRegion(a)')
+    expect(wheel![0]).toContain('if (delta > 0 && !overflowedBefore && textOverflowsRegion(a))')
+    expect(wheel![0]).toContain('a.size = before')
+    // Shrinking is never refused, and an already-overflowing block may grow.
+    expect(wheel![0]).not.toContain('fitTextToRegion')
+  })
+
+  it('never shrinks the font just because the wrap column changed', () => {
+    // A horizontal handle drag only moves the wrap width. Shrinking the font
+    // to make the block fit silently changed the text the user typed.
+    expect(html).not.toContain('fitTextToRegion')
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    expect(fn![0]).not.toContain('Math.floor(a.size')
+  })
+
+  it('measures text overflow from the annotation, not from a throwaway copy', () => {
+    // A `{ ...a }` copy used to be passed to the memoised bounds: it missed
+    // every time and re-wrapped the text on every pointer move.
+    const fn = /function textOverflowsRegion\(a\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing textOverflowsRegion').toBeTruthy()
+    expect(fn![0]).toContain('const box = textBounds(a, ink.getContext(\'2d\'))')
+    expect(fn![0]).toContain('return box.y + box.h > sel.y + sel.h + 0.5')
+  })
+
+  it('never paints the overlay boxes into the exported picture', () => {
+    const fn = /function exportDataUrl\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing exportDataUrl').toBeTruthy()
+    expect(fn![0]).not.toContain('elBox')
+    expect(fn![0]).not.toContain('hoverBox')
+    expect(fn![0]).toMatch(/ctx\.drawImage\(\s*ink/)
   })
 
   it('takes its toolbar icons from the project icon set', () => {
