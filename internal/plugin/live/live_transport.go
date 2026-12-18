@@ -3,11 +3,14 @@ package live
 import (
 	"log/slog"
 	"net"
+	"net/http"
+	"strings"
 	"sync"
 
 	"clawbench/internal/liveshare"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // liveTransportMu serializes starting the relay for a meeting against the
@@ -19,14 +22,17 @@ var liveTransportMu sync.Mutex
 // isLoopbackHost reports whether host names only the local machine, so a
 // relay bound there is unreachable from other participants.
 func isLoopbackHost(host string) bool {
-	h := host
-	if ip := net.ParseIP(host); ip != nil {
+	h := strings.TrimSpace(host)
+	// A Host header may carry the port and IPv6 brackets; strip both so the
+	// literal forms (`[::1]:20000`, `localhost:20000`) are recognized too.
+	if stripped, _, err := net.SplitHostPort(h); err == nil {
+		h = stripped
+	}
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	if ip := net.ParseIP(h); ip != nil {
 		return ip.IsLoopback()
 	}
-	if h == "localhost" {
-		return true
-	}
-	return false
+	return h == "localhost"
 }
 
 // ensureLiveTransport starts the embedded TCP relay for an active meeting.
@@ -98,15 +104,55 @@ func ReconcileLiveTransport() {
 // turnInfoForRoom signs a TCP relay account for this room, or returns nil when
 // the embedded relay is disabled or failed to start. A nil result is not an
 // error: the client then skips the TCP attempt and uses UDP directly.
-func turnInfoForRoom(room *liveshare.Room) *liveshare.TURNInfo {
+//
+// pageHost is the host the participant's page is served from (the request's
+// Host header). When live.public_host is empty the account carries NO host, so
+// the browser builds `turn:<its own hostname>:<port>` itself — which is the
+// right answer for every real deployment. The one exception is a loopback page:
+// Firefox refuses to contact a TURN server on a loopback address (it fails the
+// allocation with error 701 and never opens the TCP connection), so a meeting
+// opened at 127.0.0.1 / localhost would silently lose its TCP attempt. For that
+// case we hand out a LAN address instead, which the relay is already bound to.
+func turnInfoForRoom(room *liveshare.Room, pageHost string) *liveshare.TURNInfo {
 	cred, ok := liveturn.IssueForMeeting(room.Token())
 	if !ok {
 		return nil
 	}
+	host := cred.Host
+	if host == "" && isLoopbackHost(pageHost) {
+		host = relayFallbackHost()
+	}
 	return &liveshare.TURNInfo{
-		Host:       cred.Host,
+		Host:       host,
 		Port:       cred.Port,
 		Username:   cred.Username,
 		Credential: cred.Credential,
 	}
+}
+
+// relayFallbackHost is the address a loopback page is pointed at instead of
+// loopback. Package-level so tests can pin it: a test machine's real interfaces
+// decide what it returns.
+var relayFallbackHost = func() string {
+	if ip := platform.GetOutboundIP(); ip != "" {
+		return ip
+	}
+	for _, ip := range platform.GetLocalIPs() {
+		if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() != nil && !parsed.IsLoopback() {
+			return ip
+		}
+	}
+	return ""
+}
+
+// requestPageHost is the hostname the request was made to, without the port.
+func requestPageHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	h := strings.TrimSpace(r.Host)
+	if stripped, _, err := net.SplitHostPort(h); err == nil {
+		h = stripped
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
 }

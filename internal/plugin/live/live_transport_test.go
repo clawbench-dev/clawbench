@@ -83,7 +83,7 @@ func TestJoinedViewerMessage_CarriesParamsAndTurn(t *testing.T) {
 	viewer, err := room.AddViewer("小明", &captureSink{})
 	require.NoError(t, err)
 
-	msg, err := joinedViewerMessage(room, viewer)
+	msg, err := joinedViewerMessage(room, viewer, "meet.example.com")
 	require.NoError(t, err)
 	assert.Equal(t, liveshare.TransportTCP, msg.Transport)
 	assert.Equal(t, liveshare.PriorityQuality, msg.Priority)
@@ -92,6 +92,107 @@ func TestJoinedViewerMessage_CarriesParamsAndTurn(t *testing.T) {
 	assert.Equal(t, "meet.example.com", msg.Turn.Host)
 	assert.Contains(t, msg.Turn.Username, room.Token())
 	assert.NotEmpty(t, msg.Turn.Credential)
+}
+
+// A meeting opened at 127.0.0.1 / localhost must not be handed a loopback TURN
+// address: Firefox refuses to contact a TURN server on a loopback address (the
+// allocation fails with error 701 and it never opens the TCP connection), so
+// the TCP attempt would silently die and the meeting would fall back to UDP.
+// With no live.public_host configured the account carries no host at all, and
+// the browser fills in its own hostname — the fix is to substitute a LAN
+// address for that one case, and only that one.
+func TestTurnInfoForLoopbackPageUsesLANAddress(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	// PublicHost empty: the deployment has no public_host, so the account
+	// normally carries no host and the page's own hostname is used.
+	st := liveturn.Start(liveturn.Config{
+		Host:       "127.0.0.1",
+		Port:       port,
+		PublicHost: "",
+		ValidToken: func(tok string) bool { return LiveRegistry.Get(tok) != nil },
+	})
+	require.True(t, st.Running, st.Error)
+
+	room, err := LiveRegistry.Create(projPath("/proj/loop"), "Loopback page")
+	require.NoError(t, err)
+
+	prev := relayFallbackHost
+	relayFallbackHost = func() string { return "192.168.1.50" }
+	t.Cleanup(func() { relayFallbackHost = prev })
+
+	for _, page := range []string{"127.0.0.1", "localhost", "::1", "[::1]", "127.0.0.1:20000", "localhost:20000"} {
+		info := turnInfoForRoom(room, page)
+		require.NotNil(t, info, "page %q must still get an account", page)
+		assert.Equal(t, "192.168.1.50", info.Host, "page %q must not be handed a loopback relay address", page)
+		assert.Equal(t, port, info.Port)
+	}
+
+	// A real hostname keeps the existing behaviour: no host, so the browser
+	// uses the hostname the page was served from.
+	for _, page := range []string{"meet.example.com", "192.168.1.50", "10.0.0.7:20000"} {
+		info := turnInfoForRoom(room, page)
+		require.NotNil(t, info)
+		assert.Empty(t, info.Host, "page %q must fall back to its own hostname, not a server-chosen one", page)
+	}
+
+	// The same substitution has to reach the viewer's `joined` frame: it is the
+	// other place a participant receives the account.
+	viewer, err := room.AddViewer("小明", &captureSink{})
+	require.NoError(t, err)
+	msg, err := joinedViewerMessage(room, viewer, "localhost")
+	require.NoError(t, err)
+	require.NotNil(t, msg.Turn)
+	assert.Equal(t, "192.168.1.50", msg.Turn.Host)
+}
+
+// With no usable local address the substitution must not invent one: an empty
+// host leaves the browser on its own hostname, which is at least a valid TURN
+// URL, whereas a made-up address is not.
+func TestTurnInfoForLoopbackPageWithoutLANAddressStaysEmpty(t *testing.T) {
+	resetLiveRegistry(t)
+	t.Cleanup(liveturn.Stop)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	st := liveturn.Start(liveturn.Config{
+		Host:       "127.0.0.1",
+		Port:       port,
+		PublicHost: "",
+		ValidToken: func(tok string) bool { return LiveRegistry.Get(tok) != nil },
+	})
+	require.True(t, st.Running, st.Error)
+
+	room, err := LiveRegistry.Create(projPath("/proj/loop2"), "Loopback page, no LAN")
+	require.NoError(t, err)
+
+	prev := relayFallbackHost
+	relayFallbackHost = func() string { return "" }
+	t.Cleanup(func() { relayFallbackHost = prev })
+
+	info := turnInfoForRoom(room, "127.0.0.1")
+	require.NotNil(t, info)
+	assert.Empty(t, info.Host)
+	assert.Equal(t, port, info.Port)
+}
+
+func TestRequestPageHostStripsPortAndBrackets(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:20000/api/live-share", nil)
+	assert.Equal(t, "127.0.0.1", requestPageHost(req))
+	req.Host = "localhost:20000"
+	assert.Equal(t, "localhost", requestPageHost(req))
+	req.Host = "[::1]:20000"
+	assert.Equal(t, "::1", requestPageHost(req))
+	req.Host = "meet.example.com"
+	assert.Equal(t, "meet.example.com", requestPageHost(req))
+	assert.Equal(t, "", requestPageHost(nil))
 }
 
 func TestViewerTransportFrameIsStoredAndForwarded(t *testing.T) {
@@ -274,7 +375,7 @@ func TestMeetingLifecycle_EndAndCreateRaceKeepsRelay(t *testing.T) {
 	require.NoError(t, err)
 	ensureLiveTransport()
 	assert.True(t, liveturn.CurrentStatus().Running, "relay must be running while rooms exist")
-	assert.NotNil(t, turnInfoForRoom(room), "rooms must receive relay credentials after the race")
+	assert.NotNil(t, turnInfoForRoom(room, "meet.example.com"), "rooms must receive relay credentials after the race")
 
 	// Once everything is gone the relay closes again. 用同一个 projPath() 算
 	// 键：它走 NormalizeProjectPath，Windows 上会把 "/proj/race-b" 变成

@@ -315,7 +315,7 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		ScreenEnabled: room.ScreenEnabled(),
 		Transport:     room.Transport(),
 		Priority:      room.Priority(),
-		Turn:          turnInfoForRoom(room),
+		Turn:          turnInfoForRoom(room, requestPageHost(r)),
 	}
 	if room.UseRelay() {
 		cfg := room.LiveKit()
@@ -962,7 +962,7 @@ func LiveShareSignalWS(w http.ResponseWriter, r *http.Request) {
 		ViewerID: viewer.ID,
 		Name:     viewer.Name,
 	})
-	joined, err := joinedViewerMessage(room, viewer)
+	joined, err := joinedViewerMessage(room, viewer, requestPageHost(r))
 	if err != nil {
 		// Relay token signing failed. Refuse the join rather than sending a
 		// frame that tells the page "you are in" while nothing can reach it.
@@ -1071,7 +1071,7 @@ func detachViewer(room *liveshare.Room, viewer *liveshare.Viewer) {
 // signed. Sending a `joined` frame without its relay info would leave the page
 // waiting for an offer that never comes, which reads as "stuck on connecting"
 // with no explanation.
-func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (liveshare.ViewerMessage, error) {
+func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer, pageHost string) (liveshare.ViewerMessage, error) {
 	msg := liveshare.ViewerMessage{
 		Type:          liveshare.MsgJoined,
 		ViewerID:      viewer.ID,
@@ -1089,7 +1089,7 @@ func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (livesh
 		ControlEnabled: room.ControlEnabled(),
 		Transport:      room.Transport(),
 		Priority:       room.Priority(),
-		Turn:           turnInfoForRoom(room),
+		Turn:           turnInfoForRoom(room, pageHost),
 		// The roster rides the `joined` frame: the new viewer needs its own id
 		// before it can mark "you" in the list, and a second frame would only
 		// be a race to see which arrives first.

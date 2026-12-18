@@ -130,6 +130,42 @@ describe('actualTransportFromStats', () => {
     expect(out).toEqual({ protocol: 'udp', relayed: false })
   })
 
+  it('reads relayProtocol on a relay candidate, not protocol', () => {
+    // A TURN-relayed candidate reports protocol: 'udp' for the server's own hop
+    // to the peer, even when the browser reached the relay over TCP. Reading
+    // `protocol` labelled every TCP-relayed connection "UDP 中转" and, since it
+    // disagreed with a TCP preference, permanently "已降级".
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        {
+          id: 'c1',
+          type: 'local-candidate',
+          protocol: 'udp',
+          relayProtocol: 'tcp',
+          candidateType: 'relay',
+        },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'tcp', relayed: true })
+  })
+
+  it('reports a relay candidate with a UDP relay hop as udp relayed', () => {
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        {
+          id: 'c1',
+          type: 'local-candidate',
+          protocol: 'udp',
+          relayProtocol: 'udp',
+          candidateType: 'relay',
+        },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'udp', relayed: true })
+  })
+
   it('reports unknown when there is no candidate pair yet', () => {
     expect(actualTransportFromStats(stats([]))).toEqual({ protocol: 'unknown', relayed: false })
   })

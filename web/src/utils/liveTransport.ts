@@ -157,9 +157,17 @@ export function actualTransportFromStats(report: StatsReportLike): {
       : undefined)
   const proto = String(local?.protocol ?? '').toLowerCase()
   const type = String(local?.candidateType ?? '').toLowerCase()
+  const relayed = type === 'relay'
+  // For a relay candidate `protocol` is the TURN server's own hop to the peer,
+  // which TURN always runs over UDP — so reading it makes every TCP-relayed
+  // connection look like UDP (and, since it disagrees with a TCP preference,
+  // permanently "degraded"). The browser→relay hop is the one the user chose
+  // and it lives in `relayProtocol`.
+  const relayProto = String(local?.relayProtocol ?? '').toLowerCase()
+  const effective = relayed ? relayProto || proto : proto
   return {
-    protocol: proto === 'tcp' ? 'tcp' : proto === 'udp' ? 'udp' : 'unknown',
-    relayed: type === 'relay',
+    protocol: effective === 'tcp' ? 'tcp' : effective === 'udp' ? 'udp' : 'unknown',
+    relayed,
   }
 }
 

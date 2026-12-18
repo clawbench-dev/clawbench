@@ -153,7 +153,7 @@ muted --talk-mute(false)--> 可发言    （解除硬静音，麦克风仍由观
 - **内置 TCP 中转**：`internal/liveturn` 用纯 Go 的 pion/turn 在 `live.tcp_port`（默认主端口 + 10，写 0 关闭；可在 设置 → 视频会议 → 会议传输 修改，热生效）监听一个 TCP 端口，点对点与 LiveKit 中继共用。**只在会议进行时监听**：创建房间时按当前配置启动（已有会议共享同一个监听），最后一个房间删除或被回收后关闭，平时不占用端口。凭证是会议级临时账号（用户名 = 过期时间 + 会议 token，HMAC 签名），认证时校验过期与会议仍存在。`live.tcp_host` 监听地址、`live.public_host` 浏览器访问地址仍只在 `config.yaml` 配置。端口绑定失败只写日志，不阻塞会议，客户端拿不到中转账号直接走 UDP。
 - **画质 / 延迟优先**：`priority` 参数（`latency` 默认 / `quality`）决定网络不足时牺牲什么——延迟优先保帧率（`degradationPreference: maintain-framerate`），画质优先保分辨率（`maintain-resolution`）。点对点写入 `RTCRtpSendParameters`（含 governor 的每次重应用），LiveKit 在 `publishTrack` 的 `degradationPreference` 传入；观众端成员共享屏幕也按同一策略编码。
 - **协议**：创建请求新增 `transport` / `priority`；创建响应与 `joined` 帧回显并带 `turn`（host/port/username/credential，中转不可用时省略）。观众连接建立后通过 `{type:'transport', transport, relayed, fallback}` 上报实际通道，服务端校验后转发给主播 `viewer-transport`，参会者列表据此显示每个成员的实际通道。
-- **界面**：创建页新增「传输与画面」两组单选（默认值来自本机 `meetingDefaultTransport` / `meetingDefaultPriority`）；主播顶栏与观众页角落的状态标签显示实际通道（TCP 中转 / UDP 直连 / UDP 中转）、画质策略与「已降级」标记；实际通道优先读连接统计的选中候选对（点对点），中继以成功的那次尝试为准，降级标记 = 实际尝试与偏好不一致。设置 → 视频会议 → 会议传输 提供 TCP 中转端口配置项。
+- **界面**：创建页新增「传输与画面」两组单选（默认值来自本机 `meetingDefaultTransport` / `meetingDefaultPriority`）；主播顶栏与观众页角落的状态标签显示实际通道（TCP 中转 / UDP 直连 / UDP 中转）、画质策略与「已降级」标记；实际通道优先读连接统计的选中候选对（点对点；**中转候选读 `relayProtocol` 而不是 `protocol`**——后者是 TURN 服务器自己到对端的那一跳，恒为 UDP，读它会把所有 TCP 中转的连接标成「UDP 中转 · 已降级」），中继以成功的那次尝试为准，降级标记 = 实际尝试与偏好不一致。设置 → 视频会议 → 会议传输 提供 TCP 中转端口配置项。
 
 ### 已知限制
 

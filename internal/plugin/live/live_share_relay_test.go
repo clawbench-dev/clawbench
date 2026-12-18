@@ -279,7 +279,7 @@ func TestLiveShareRelay_IdentityMatchesJoinToken(t *testing.T) {
 	bob, err := room.AddViewer("Bob", &recordingSink{})
 	require.NoError(t, err)
 
-	msg, err := joinedViewerMessage(room, bob)
+	msg, err := joinedViewerMessage(room, bob, "meet.example.com")
 	require.NoError(t, err)
 	require.NotNil(t, msg.Relay)
 
