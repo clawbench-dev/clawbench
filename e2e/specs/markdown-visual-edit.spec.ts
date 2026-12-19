@@ -156,6 +156,29 @@ test.describe('Markdown visual editing', () => {
     await exitVisualEdit(page)
   })
 
+  test('shows only the formatting bar when selecting a link in visual edit mode', async ({ page }) => {
+    const written = await page.request.post('/api/file/write', {
+      data: { path: TEMP_FILE, content: '[Example link](https://example.com)\n' },
+    })
+    expect(written.ok()).toBe(true)
+    await openMarkdown(page, fm, nav, '__e2e_visual_edit.md')
+    await enterVisualEdit(page)
+
+    await page.locator('.md-editor .ProseMirror').focus()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Shift+End')
+
+    const formatBar = page.locator('.md-format-bar')
+    await expect(formatBar).toBeVisible()
+    await expect(page.locator('.quote-question-bar')).not.toBeVisible()
+    const linkButton = formatBar.getByTitle(/^(Link|链接)$/)
+    await expect(linkButton).toBeVisible()
+    await linkButton.click()
+    await expect(page.locator('.dlg-overlay').getByRole('textbox')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await exitVisualEdit(page)
+  })
+
   test('edits and saves a file without losing the markdown', async ({ page }) => {
     await page.request.post('/api/file/write', {
       data: { path: TEMP_FILE, content: '# 临时文件\n\n原始段落。\n' },

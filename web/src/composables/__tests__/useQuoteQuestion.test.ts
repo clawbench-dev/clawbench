@@ -1405,6 +1405,32 @@ describe('useQuoteQuestion', () => {
       wrapper.unmount()
     })
 
+    it('leaves selected links in the visual Markdown editor to its formatting bar', () => {
+      const wrapper = mountWithComposable()
+      const qq = useQuoteQuestion()
+      const preview = createSelectionInContainer('markdown-body', { 'data-file-path': '/readme.md' })
+      vi.advanceTimersByTime(150)
+      expect(qq.visible.value).toBe(true)
+
+      const editor = document.createElement('div')
+      editor.className = 'md-editor-host markdown-body'
+      editor.innerHTML = '<div class="ProseMirror" contenteditable="true"><a href="https://example.com">Link</a></div>'
+      document.body.appendChild(editor)
+      const range = document.createRange()
+      range.selectNodeContents(editor.querySelector('a')!)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      expect(qq.visible.value).toBe(false)
+
+      wrapper.unmount()
+      editor.remove()
+      preview.remove()
+    })
+
     it('shows bar when text is selected inside .raw-content-pre', () => {
       const wrapper = mountWithComposable()
       createSelectionInContainer('raw-content-pre', {
