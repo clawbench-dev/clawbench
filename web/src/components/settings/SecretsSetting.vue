@@ -1,17 +1,17 @@
 <template>
-  <div class="secrets-setting">
+  <!-- 凭证库正文（列表 + 新增/编辑 + 主密钥轮换 + 说明）。
+       它是 安全 › 凭证 抽屉的内容：抽屉外壳负责标题，这里负责全部交互。
+       原先它是自带页面外壳（h2 标题 + 面板底色）的独立分类页。 -->
+  <div class="secrets-body">
     <div class="secrets-head">
-      <div class="secrets-head__text">
-        <h2 class="secrets-head__title">{{ t('settings.secrets.title') }}</h2>
-        <p class="secrets-head__desc">{{ t('settings.secrets.intro') }}</p>
-      </div>
+      <p class="secrets-head__desc">{{ t('settings.secrets.intro') }}</p>
       <button class="fbtn fbtn-primary" type="button" data-secrets-add @click="openAdd">
         <Plus :size="14" />
         {{ t('settings.secrets.add') }}
       </button>
     </div>
 
-    <SettingsCard>
+    <div class="secrets-list">
       <div v-if="loading && !loaded" class="secrets-empty">
         <span class="secrets-empty__desc">{{ t('common.loading') }}</span>
       </div>
@@ -62,10 +62,10 @@
           </div>
         </div>
       </template>
-    </SettingsCard>
+    </div>
 
     <!-- 主密钥轮换：旧主密钥可能泄露时的处置动作。 -->
-    <SettingsCard>
+    <div class="secrets-list">
       <div class="secrets-key-row">
         <div class="secrets-key-row__text">
           <span class="secrets-key-row__label">{{ t('settings.secrets.rotate.label') }}</span>
@@ -82,7 +82,7 @@
           {{ t('settings.secrets.rotate.action') }}
         </button>
       </div>
-    </SettingsCard>
+    </div>
 
     <div class="secrets-info">
       <ShieldCheck :size="16" class="secrets-info__icon" />
@@ -179,12 +179,16 @@ import '@/assets/modal-footer-btn.css'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
-import SettingsCard from './SettingsCard.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+
+const emit = defineEmits<{
+  /** 清单变了（新增、改名、删除）——抽屉里的摘要行要重新取数。 */
+  changed: []
+}>()
 
 interface SecretMeta {
   name: string
@@ -347,6 +351,7 @@ async function saveEditor() {
     }
     editorOpen.value = false
     await load()
+    emit('changed')
     if (editorMode.value === 'add') {
       toast.show(t('settings.secrets.saved', { name }))
     } else {
@@ -377,6 +382,7 @@ async function openDelete(name: string) {
   try {
     await apiDelete(`/api/secrets/${encodeURIComponent(name)}`)
     await load()
+    emit('changed')
     toast.show(t('settings.secrets.deleted', { name }))
   } catch (err) {
     appLog.w('secrets: delete failed', err)
@@ -417,15 +423,23 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.secrets-setting {
+.secrets-body {
   display: flex;
   flex-direction: column;
-  padding: var(--space-4);
-  background: var(--panel-page-bg);
-  min-height: 100%;
+  gap: var(--space-5);
+  /* 抽屉正文自带的留白：bs-body 自己没有内边距（见 BottomSheet），
+     这里对齐 AgentAboutDrawer 的内缩。 */
+  padding: var(--space-6) var(--space-7);
 }
-.secrets-setting > :deep(.settings-card:last-of-type) {
-  margin-bottom: 0;
+
+/* 清单是一块带描边的行列表（抽屉里不用 SettingsCard：卡底和抽屉面板
+   同为 --bg-secondary，会看不出边界）。 */
+.secrets-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
 }
 
 .secrets-head {
@@ -433,16 +447,6 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-6);
-  padding: var(--space-2) var(--space-4) var(--space-5);
-}
-.secrets-head__text {
-  min-width: 0;
-}
-.secrets-head__title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
 }
 .secrets-head__desc {
   margin: 0;

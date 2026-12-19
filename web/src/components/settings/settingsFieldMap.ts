@@ -470,25 +470,24 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.logCapture', descriptionKey: 'settings.items.logCaptureDesc', key: 'logCapture', type: 'switch', source: 'local', sectionHeader: 'settings.items.debugSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.reconfigureServer', descriptionKey: 'settings.items.reconfigureServerDesc', key: 'reconfigureServer', type: 'action', source: 'local', appOnly: true, sectionHeader: 'settings.items.debugSection' } },
   ],
-  // Credential vault: a dedicated page (SecretsSetting.vue), no generic rows.
-  secrets: [],
+  // 安全页是自定义页（SecuritySetting.vue）：每一行都是下钻行，右侧显示当前
+  // 状态，点开是抽屉。这里的条目仍然不画成通用行，但它是搜索索引、重启字段
+  // 标签与设置文档唯一的数据来源，所以字段必须如实列出（包括只在抽屉里改的
+  // 那几项）。
   security: [
-    // HTTPS certificate: its own card, opened by a placeholder item that the
-    // dedicated component fills (TlsCertPanel). The directory row stays below
-    // the panel in the same card, because it is the one thing the panel needs
-    // from the generic form.
-    { type: 'item', spec: { labelKey: 'settings.items.tlsSection', descriptionKey: 'settings.items.tlsPanelDesc', key: 'tlsCert', type: 'info', source: 'server', sectionHeader: 'settings.items.tlsSection', cardBody: { load: () => import('./TlsCertPanel.vue') } } },
-    { type: 'item', spec: { labelKey: 'settings.items.tlsCertDir', descriptionKey: 'settings.items.tlsCertDirDesc', key: 'tls.cert_dir', type: 'text', source: 'server', needsRestart: true, sectionHeader: 'settings.items.tlsSection' } },
+    // 修改密码：本地动作，点开改密弹窗。
     { type: 'item', spec: { labelKey: 'settings.items.changePassword', descriptionKey: 'settings.items.changePasswordDesc', key: 'changePassword', type: 'action', source: 'local', sectionHeader: 'settings.items.securitySection' } },
-    // Desktop-only: the Electron shell remembers accepted self-signed
-    // certificates (origin -> fingerprint), so it needs an explicit undo.
-    // `appOnly` keeps it out of the browser, `hideInAndroidApp` out of Android,
-    // which never persists the answer (it re-asks on every connection).
+    // 企业登录（LDAP/AD 或公司 SSO）：抽屉里是 EnterpriseLoginSetting，
+    // 保存走它自己的端点（响应里密钥会被打码，所以不走通用 config PATCH）。
+    { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
+    // 凭证（加密存储）：抽屉里是 SecretsSetting；值走 /api/secrets，不进配置。
+    { type: 'item', spec: { labelKey: 'settings.items.secretsSection', descriptionKey: 'settings.items.secretsRowDesc', key: 'secrets', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
+    // HTTPS 证书：抽屉里是 TlsCertPanel；目录那一项也在同一个抽屉里改。
+    { type: 'item', spec: { labelKey: 'settings.items.tlsSection', descriptionKey: 'settings.items.tlsPanelDesc', key: 'tlsCert', type: 'info', source: 'server', sectionHeader: 'settings.items.securitySection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.tlsCertDir', descriptionKey: 'settings.items.tlsCertDirDesc', key: 'tls.cert_dir', type: 'text', source: 'server', needsRestart: true, sectionHeader: 'settings.items.securitySection' } },
+    // 桌面壳才有的「已信任的证书」（按证书指纹记忆），清一遍让所有自签名
+    // 服务器下次连接重新确认。
     { type: 'item', spec: { labelKey: 'settings.items.trustedCerts', descriptionKey: 'settings.items.trustedCertsDesc', key: 'trustedCerts', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.securitySection' } },
-    // Enterprise login (LDAP/AD or company SSO). Its own card body; the row
-    // only opens the section. Saved through its own endpoint, not the generic
-    // config PATCH, because the response is masked (secrets never come back).
-    { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.enterpriseLoginSection', cardBody: { load: () => import('./EnterpriseLoginSetting.vue') } } },
   ],
   skills: [
     // Cross-agent skill discovery, split into one card per concern. Each entry

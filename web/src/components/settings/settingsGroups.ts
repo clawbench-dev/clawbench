@@ -94,7 +94,6 @@ export const SETTINGS_GROUPS: readonly SettingsGroupLayout[] = [
       'tools',
       'debug',
       'security',
-      'secrets',
       'about',
     ],
   },

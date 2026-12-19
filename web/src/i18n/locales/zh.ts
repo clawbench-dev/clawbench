@@ -4120,7 +4120,6 @@ export default {
       appcenter: '应用中心',
       usageMeter: '用量监控',
       security: '安全',
-      secrets: '凭证',
       debug: '调试',
       about: '关于',
     },
@@ -6360,6 +6359,13 @@ export default {
       trustedCertsDesc: '清除为自签名服务器记住的证书（按证书指纹记忆）；下次连接会重新确认',
       trustedCertsCleared: '已清除，下次连接会重新确认证书',
       trustedCertsConfirm: '清除所有已信任的自签名证书？每台自签名服务器下次连接时都要重新确认。',
+      // 安全页的摘要行：每个能力收成一行，右侧显示当前状态。
+      enterpriseRowEnabled: '已启用',
+      enterpriseRowDisabled: '未启用',
+      secretsSection: '凭证',
+      secretsRowDesc: 'API key、密码、token：AI 只能看到名称和用途',
+      secretsRowCount: '已存 {count} 条',
+      secretsRowEmpty: '未添加',
       tlsSection: 'HTTPS 证书',
       tlsPanelDesc:
         '开启 HTTPS 后，成员端才能共享屏幕、使用麦克风（浏览器只在安全上下文提供这些能力）。证书会自动覆盖本机所有网卡地址；换网络后重新生成一次即可。',

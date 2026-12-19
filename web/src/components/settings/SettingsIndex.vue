@@ -96,7 +96,6 @@ import {
   MonitorSmartphone,
   Sparkles,
   Wrench,
-  KeyRound,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -157,7 +156,6 @@ const CATEGORY_ICONS: Record<string, Component> = {
   tools: Wrench,
   debug: Bug,
   security: Shield,
-  secrets: KeyRound,
   about: Info,
 }
 

@@ -2,7 +2,6 @@ import { describe, expect, it, vi, beforeEach, afterEach, beforeAll } from 'vite
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { ref, reactive, nextTick, type Component } from 'vue'
-import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
@@ -1081,184 +1080,30 @@ describe('SettingsCategory', () => {
   })
 
   // ─── Security category ──────────────────────────────
+  // 安全页现在是自定义页（SecuritySetting.vue）：一行一个下钻入口，抽屉里才是
+  // 原面板。本文件只钉「分类路由到那一页」这一件事；页内每一行的行为在
+  // SecuritySetting.test.ts。
   describe('security category', () => {
-    it('renders changePassword as action item', () => {
+    it('routes to the security page component', () => {
       const wrapper = mountCategory('security')
-      const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const item = allItems.find(i => i.props().label === '修改密码')
-      expect(item).toBeTruthy()
-      expect(item!.props().type).toBe('action')
+      expect(wrapper.findComponent({ name: 'SecuritySetting' }).exists()).toBe(true)
     })
 
-    it('clears remembered certificates from the desktop-only row', async () => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = true
-      const forget = vi.fn().mockResolvedValue(1)
-      ;(window as any).ClawBenchNative = {
-        isNativeApp: () => true,
-        isDesktopApp: () => true,
-        forgetTrustedCerts: forget,
-      }
-      mockDialogConfirm.mockResolvedValueOnce(true)
-      try {
-        const wrapper = mountCategory('security')
-        const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-          .find(i => i.props().label === '已信任的证书')
-        expect(item, 'the desktop shell must expose the undo row').toBeTruthy()
-        await item!.vm.$emit('click')
-        await flushPromises()
-        // Every self-signed server has to be re-accepted afterwards, so the row
-        // asks first — like every other destructive action on this page.
-        expect(mockDialogConfirm).toHaveBeenCalled()
-        expect(forget).toHaveBeenCalledTimes(1)
-        expect(mockToastShow).toHaveBeenCalled()
-      } finally {
-        delete (window as any).ClawBenchNative
-      }
-    })
+    it('forwards the search filter and the restart event to the page', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'security', searchKeys: ['changePassword'], searchQuery: '密码' },
+        global: { plugins: [i18n], stubs: { ...CARD_BODY_STUBS } },
+      })
+      const page = wrapper.findComponent({ name: 'SecuritySetting' })
+      expect(page.exists()).toBe(true)
+      expect(page.props('searchKeys')).toEqual(['changePassword'])
+      expect(page.props('searchQuery')).toBe('密码')
 
-    it('does not clear remembered certificates when the confirmation is cancelled', async () => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = true
-      const forget = vi.fn().mockResolvedValue(1)
-      ;(window as any).ClawBenchNative = {
-        isNativeApp: () => true,
-        isDesktopApp: () => true,
-        forgetTrustedCerts: forget,
-      }
-      mockDialogConfirm.mockResolvedValueOnce(false)
-      try {
-        const wrapper = mountCategory('security')
-        const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-          .find(i => i.props().label === '已信任的证书')
-        await item!.vm.$emit('click')
-        await flushPromises()
-        expect(forget).not.toHaveBeenCalled()
-      } finally {
-        delete (window as any).ClawBenchNative
-      }
-    })
-
-    it('hides the trusted-certificate row in the browser', () => {
-      // Android never persists the certificate answer (it re-asks every
-      // connection), and the browser has no native bridge at all — the row
-      // would be a no-op button there.
-      const wrapper = mountCategory('security')
-      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-        .find(i => i.props().label === '已信任的证书')
-      expect(item).toBeFalsy()
-    })
-
-    it.each(['harmonyos', 'electron'] as const)('hides the trusted-certificate row when %s has no certificate store', (platform) => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = platform === 'electron'
-      mockIsHarmonyApp.value = platform === 'harmonyos'
-      const bridgeName = platform === 'harmonyos' ? 'ClawBenchHarmony' : 'ClawBenchNative'
-      ;(window as any)[bridgeName] = {
-        isNativeApp: () => true,
-        getHostPlatform: () => platform,
-      }
-      const wrapper = mountCategory('security')
-      try {
-        expect(wrapper.find('[data-settings-key="trustedCerts"]').exists()).toBe(false)
-        expect(wrapper.find('[data-settings-key="changePassword"]').exists()).toBe(true)
-      } finally {
-        wrapper.unmount()
-        delete (window as any)[bridgeName]
-      }
-    })
-
-    it('shows the trusted-certificate row when HarmonyOS supplies a working certificate-store method', () => {
-      mockIsAppMode.value = true
-      mockIsHarmonyApp.value = true
-      ;(window as any).ClawBenchHarmony = {
-        isNativeApp: () => true,
-        getHostPlatform: () => 'harmonyos',
-        forgetTrustedCerts: vi.fn().mockResolvedValue(0),
-      }
-      const wrapper = mountCategory('security')
-      try {
-        expect(wrapper.find('[data-settings-key="trustedCerts"]').exists()).toBe(true)
-      } finally {
-        wrapper.unmount()
-        delete (window as any).ClawBenchHarmony
-      }
-    })
-
-    it('opens password dialog when changePassword action is clicked', async () => {
-      const wrapper = mountCategory('security', { deep: true, attach: true })
-
-      // Directly set the internal showPasswordDialog state
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // PasswordChangeDialog renders inside BottomSheet, which teleports to
-      // <body> — look it up there, not in the component's own subtree.
-      expect(document.body.querySelector('.bs-overlay')).toBeTruthy()
-      expect(document.body.querySelector('.password-dialog__input')).toBeTruthy()
-    })
-
-    it('closes password dialog when dialog emits close', async () => {
-      const wrapper = mountCategory('security', { deep: true, attach: true })
-
-      // Open the dialog directly
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      const overlay = document.body.querySelector('.bs-overlay')
-      expect(overlay).toBeTruthy()
-
-      // Click the cancel button — PasswordChangeDialog handleClose emits close,
-      // SettingsCategory flips showPasswordDialog to false, and BottomSheet
-      // v-show-hides the overlay. Scoped to THIS overlay: `body .fbtn` also
-      // matches pills left behind by earlier `attach: true` mounts, so the
-      // first one in the document was not necessarily this dialog's cancel.
-      const cancelBtn = overlay!.querySelector('.fbtn') as HTMLElement | null
-      if (cancelBtn) {
-        cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-        await nextTick()
-      } else {
-        vm.$.setupState.showPasswordDialog = false
-      }
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      expect(vm.$.setupState.showPasswordDialog).toBe(false)
-    })
-
-    it('shows toast and emits restartNeeded when password changed with needsRestart=true', async () => {
-      const wrapper = mountCategory('security', { attach: true })
-
-      // Open the dialog
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // Simulate successful password change
-      const dialog = wrapper.findComponent(PasswordChangeDialog)
-      if (dialog.exists()) {
-        await dialog.vm.$emit('changed', true)
-      } else {
-        // Directly invoke handlePasswordChanged
-        if (vm.$.setupState.handlePasswordChanged) {
-          vm.$.setupState.handlePasswordChanged(true)
-        }
-      }
-      await wrapper.vm.$nextTick()
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // Dialog should be closed
-      expect(vm.$.setupState.showPasswordDialog).toBe(false)
-      // Toast should show success
-      expect(mockToastShow).toHaveBeenCalled()
-      // restartNeeded should be emitted
-      expect(wrapper.emitted('restartNeeded')).toBeTruthy()
+      page.vm.$emit('restartNeeded', ['tls.cert_dir'])
+      page.vm.$emit('clearSearch')
+      await nextTick()
+      expect(wrapper.emitted('restartNeeded')![0]).toEqual([['tls.cert_dir']])
+      expect(wrapper.emitted('clearSearch')).toBeTruthy()
     })
   })
 
@@ -1297,13 +1142,6 @@ describe('SettingsCategory', () => {
 
   // ─── handleClick ──────────────────────────────
   describe('handleClick', () => {
-    it('opens password dialog when changePassword is clicked', async () => {
-      const wrapper = mountCategory('security')
-      const vm = wrapper.vm as any
-      vm.$.setupState.handleClick({ key: 'changePassword' })
-      expect(vm.$.setupState.showPasswordDialog).toBe(true)
-    })
-
     it('calls ClawBenchNative.showServerDialog when reconfigureServer is clicked', async () => {
       const mockShowServerDialog = vi.fn()
       ;(window as any).ClawBenchNative = { showServerDialog: mockShowServerDialog }
@@ -1318,14 +1156,14 @@ describe('SettingsCategory', () => {
   // ─── handleUpdate edge cases ──────────────────
   describe('handleUpdate edge cases', () => {
     it('skips password update when value is empty', async () => {
-      const wrapper = mountCategory('security')
+      const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
       await vm.$.setupState.handleUpdate({ key: 'password', type: 'password', source: 'server' }, '')
       expect(mockSetServerValue).not.toHaveBeenCalled()
     })
 
     it('allows password update with real value', async () => {
-      const wrapper = mountCategory('security')
+      const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
       await vm.$.setupState.handleUpdate({ key: 'password', type: 'password', source: 'server' }, 'my-real-password')
       expect(mockSetServerValue).toHaveBeenCalled()
