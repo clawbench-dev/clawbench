@@ -41,6 +41,7 @@ func init() {
 		Behavior: &ai.ACPBehavior{
 			ParseToolCall:       ParseACPToolCall,
 			ParseToolCallUpdate: ParseACPToolCallUpdate,
+			NewToolOutputMerger: newToolOutputMerger,
 			// codex-acp shares claude's _meta.quota shape (same bridge stack).
 			ExtractMeta: claude.ExtractMeta,
 		},

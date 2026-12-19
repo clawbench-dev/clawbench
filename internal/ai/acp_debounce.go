@@ -25,8 +25,9 @@ type toolCallDebouncer struct {
 	// emit overrides ch when set (the session's event pump, see acp_pump.go):
 	// a tool update must go through the same ordered destination as the content
 	// around it, otherwise it can overtake the text it belongs between.
-	emit func(StreamEvent)
-	conn *ACPConn
+	emit        func(StreamEvent)
+	conn        *ACPConn
+	mergeOutput ToolOutputMerger
 }
 
 type pendingToolUpdate struct {
@@ -40,9 +41,10 @@ const toolDebounceInterval = 50 * time.Millisecond
 // newToolCallDebouncer creates a debouncer that forwards merged events to ch.
 func newToolCallDebouncer(ch chan<- StreamEvent, conn *ACPConn) *toolCallDebouncer {
 	return &toolCallDebouncer{
-		pending: make(map[string]*pendingToolUpdate),
-		ch:      ch,
-		conn:    conn,
+		pending:     make(map[string]*pendingToolUpdate),
+		mergeOutput: newToolOutputMerger(conn),
+		ch:          ch,
+		conn:        conn,
 	}
 }
 

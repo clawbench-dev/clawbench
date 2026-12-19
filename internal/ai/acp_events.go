@@ -92,6 +92,10 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		conn.ClearCompactionState()
 	}
 
+	if deb != nil && deb.mergeOutput != nil {
+		update = deb.mergeOutput(update)
+	}
+
 	switch {
 	case update.UserMessageChunk != nil:
 		// Mid-turn injection boundary (CodeBuddy `session/steer`).
@@ -279,17 +283,18 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 			MemberName:       toolMember,
 			MemberColor:      frameMemberColor(backendID, conn, toolMeta),
 		})
-		// A tool call is starting — mark it in-flight so the stall watchdog
-		// treats the agent as active while it runs the tool.
+		event := mapACPToolCall(*tc, backendID, conn)
 		if conn != nil {
-			conn.SetToolInFlight(true)
+			// A standalone terminal frame does not start a new in-flight tool.
+			if !event.Tool.Done {
+				conn.SetToolInFlight(true)
+			}
 			conn.RecordTurnOutput()
 		}
 		// Flush any pending debounce batch for this tool ID before the new call.
 		if deb != nil {
 			deb.handleToolCall(*tc)
 		}
-		event := mapACPToolCall(*tc, backendID, conn)
 		send(event)
 
 	case update.ToolCallUpdate != nil:
@@ -1206,7 +1211,15 @@ func mapToolCallName(tcu acp.SessionToolCallUpdate, tool *ToolCall, backendID st
 // mapToolCallOutput extracts human-readable output from RawOutput or Content blocks.
 func mapToolCallOutput(tcu acp.SessionToolCallUpdate, tool *ToolCall) {
 	content, _ := tcu.Content.Value()
-	if rawOutput, ok := tcu.RawOutput.Value(); ok {
+	rawOutput, _ := tcu.RawOutput.Value()
+	setACPToolOutput(tool, rawOutput, content)
+}
+
+func setACPToolOutput(tool *ToolCall, rawOutput any, content []acp.ToolCallContent) {
+	if raw, ok := rawOutput.(json.RawMessage); ok {
+		rawOutput = rawJSONValue(raw)
+	}
+	if rawOutput != nil {
 		tool.Output = truncateToolOutput(extractACPToolOutput(rawOutput))
 	} else if len(content) > 0 {
 		tool.Output = truncateToolOutput(extractACPToolOutputFromContent(content))

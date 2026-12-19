@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, reactive } from 'vue'
 
 // Mock i18n modules before importing the composable
@@ -134,6 +134,7 @@ describe('useToolDetailDrawer', () => {
       await drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
 
       expect(drawer.toolDetailData.value.done).toBe(true)
+      drawer.closeOverlay()
 
       fetchSpy.mockRestore()
     })
@@ -166,7 +167,86 @@ describe('useToolDetailDrawer', () => {
 
       expect(d.toolDetailData.value.done).toBe(true)
 
+      d.closeOverlay()
       fetchSpy.mockRestore()
+    })
+  })
+
+  describe('final output from the batched tool-call table', () => {
+    function mockToolFetch() {
+      const detail = vi.fn<typeof fetch>()
+      vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+        String(url).startsWith('/api/ai/chat/tool-call?') ? detail(url, init) : Promise.resolve(new Response(null, { status: 204 })))
+      return detail
+    }
+
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it.each(['Bash', 'Read', 'Grep'])('refreshes a stale 200 after %s completed', async (name) => {
+      const fetchSpy = mockToolFetch()
+        .mockResolvedValueOnce(Response.json({ input: { path: 'a.ts' }, output: 'first', done: false, status: 'running' }))
+        .mockResolvedValueOnce(Response.json({ input: { path: 'a.ts' }, output: 'first\nlast', done: true, status: 'success' }))
+      drawer.handleShowToolDetail({ name, tool_id: 'call-a', msgId: 1, done: true, status: 'success' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(drawer.toolDetailData.value.status).toBe('success')
+      await vi.advanceTimersByTimeAsync(800)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(drawer.toolDetailData.value.outputHtml).toContain('last')
+    })
+
+    it('obtains the result even when completion arrived during the first fetch', async () => {
+      const live = reactive({ id: 'call-a', name: 'Read', done: false })
+      const d = useToolDetailDrawer({ chatRender: createMockChatRender(), tabId: 'chat', findLiveBlock: () => live })
+      let release!: (r: Response) => void
+      const fetchSpy = mockToolFetch()
+        .mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
+        .mockResolvedValueOnce(Response.json({ input: { path: 'a.ts' }, output: 'contents', done: true }))
+      d.handleShowToolDetail({ ...live, tool_id: live.id, msgId: 1, blockIdx: 0 })
+      live.done = true
+      await d.fetchToolCallDetail(live.id, 1, live)
+      release(Response.json({ input: { path: 'a.ts' }, output: '', done: false }))
+      await vi.advanceTimersByTimeAsync(800)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(d.toolDetailData.value.outputHtml).toContain('contents')
+    })
+
+    it('does not retry finished commands with genuinely empty output', async () => {
+      const fetchSpy = mockToolFetch().mockResolvedValueOnce(Response.json({ input: {}, output: '', done: true }))
+      drawer.handleShowToolDetail({ name: 'Bash', tool_id: 'call-a', msgId: 1, done: true })
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([404, 200])('stops retrying a perpetually stale %i row', async (status) => {
+      const fetchSpy = mockToolFetch().mockImplementation(async () =>
+        status === 404 ? new Response(null, { status }) : Response.json({ input: {}, output: 'partial', done: false }))
+      drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-a', msgId: 1, done: true })
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(fetchSpy).toHaveBeenCalledTimes(4)
+      expect(drawer.toolDetailData.value.inputHtml).not.toContain('tool-call-loading')
+      if (status === 200) expect(drawer.toolDetailData.value.outputHtml).toContain('partial')
+      else expect(drawer.toolDetailData.value.inputHtml).toContain('tool-call-retry-btn')
+    })
+
+    it('drops old retries and late responses when the user switches tools', async () => {
+      let release!: (r: Response) => void
+      const fetchSpy = mockToolFetch()
+        .mockResolvedValueOnce(new Response('', { status: 404 }))
+        .mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
+        .mockResolvedValueOnce(Response.json({ input: {}, output: 'current', done: true }))
+      drawer.handleShowToolDetail({ name: 'Bash', tool_id: 'call-a', msgId: 1, done: true })
+      await vi.advanceTimersByTimeAsync(0)
+      drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-b', msgId: 1, done: true })
+      drawer.handleShowToolDetail({ name: 'Grep', tool_id: 'call-c', msgId: 1, done: true })
+      await vi.advanceTimersByTimeAsync(0)
+      release({ ok: true, json: async () => ({ input: {}, output: 'old', done: true }) } as Response)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetchSpy).toHaveBeenCalledTimes(3)
+      expect(drawer.toolDetailData.value.outputHtml).toContain('current')
     })
   })
 

@@ -574,6 +574,10 @@ function deriveQuoteData(sel: Selection, container: HTMLElement): QuoteData | nu
  * the quote is still valid, just anonymous.
  */
 function quotableContainer(sel: Selection): HTMLElement | null {
+  // The visual Markdown editor shares .markdown-body with the preview for
+  // typography, but owns its selection UI (formatting and link editing).
+  if (closestElement(sel.anchorNode, '.md-editor-host') || closestElement(sel.focusNode, '.md-editor-host')) return null
+
   // `.transcript` and `.live-chat` are the meeting's own content: the minutes
   // and the chat are text the user may want to quote, and the meeting body
   // carries the token that makes the quote addressable.

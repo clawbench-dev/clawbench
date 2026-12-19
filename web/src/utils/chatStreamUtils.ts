@@ -733,19 +733,18 @@ export function finalizeStreamingForDrain(
 /**
  * Determine whether a failed tool call detail fetch should be retried.
  *
- * During streaming, tool call data may not yet be persisted to the DB (404),
- * or the msgId may point to a stale message. Instead of showing an error
- * immediately, we retry up to maxRetries times with a short delay.
+ * During streaming the DB may still lack the row (404), or have a running
+ * snapshot after the live tool has finished. Both can catch up on the next flush.
  *
  * Pure function — no Vue reactivity dependencies.
  */
 export function shouldRetryToolFetch(
-  httpStatus: number,
+  result: number | 'stale',
   retryCount: number,
   overlayOpen: boolean,
   maxRetries: number = 3,
 ): boolean {
-  return httpStatus === 404 && retryCount < maxRetries && overlayOpen
+  return (result === 404 || result === 'stale') && retryCount < maxRetries && overlayOpen
 }
 
 /**

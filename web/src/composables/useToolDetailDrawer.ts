@@ -93,6 +93,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
   let _fetchInFlight = false
   // If user clicks retry while a fetch is in flight, flag to re-fetch after current one completes
   let _retryRequested = false
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
    * `done` only ever moves FORWARD (running → finished); a tool never starts
@@ -148,6 +149,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     const { formatToolInput, toolCallSummary } = chatRender
 
     // Reset fetch-in-flight guard for new tool detail
+    clearTimeout(retryTimer)
     _fetchInFlight = false
     _retryRequested = false
 
@@ -209,7 +211,21 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
 
   async function fetchToolCallDetail(toolId: string | number, msgId: string | number, block: ToolBlock, _retryCount = 0) {
     if (_fetchInFlight) return
+    clearTimeout(retryTimer)
     _fetchInFlight = true
+    // Every opening gets its own detail object. An old fetch or retry must not
+    // paint its output into the next drawer or release that drawer's fetch guard.
+    const detail = toolDetailData.value
+    function retryAfterFlush(result: number | 'stale') {
+      if (!shouldRetryToolFetch(result, _retryCount, drawer.isOpen.value)) return false
+      retryTimer = setTimeout(() => {
+        if (!drawer.isOpen.value || toolDetailData.value !== detail) return
+        const liveBlock = activeToolOverlay.value && findLiveBlock?.(activeToolOverlay.value)
+        const effectiveMsgId = resolveEffectiveMsgId(liveBlock as ContentBlock | undefined, activeToolOverlay.value?.msgId, msgId)
+        fetchToolCallDetail(toolId, effectiveMsgId, liveBlock || block, _retryCount + 1)
+      }, 800)
+      return true
+    }
     if (!toolDetailData.value.inputHtml) {
       toolDetailData.value.inputHtml = '<div class="tool-call-loading"><span class="li-spinner"></span></div>'
     }
@@ -239,27 +255,19 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
       const sid = sessionId?.()
       if (sid) url += `&session_id=${encodeURIComponent(sid)}`
       const resp = await fetch(url)
+      if (toolDetailData.value !== detail) return
       if (!resp.ok) {
-        // Retry on 404 (tool call may not yet be persisted during streaming)
-        if (shouldRetryToolFetch(resp.status, _retryCount, drawer.isOpen.value)) {
-          _fetchInFlight = false
-          setTimeout(() => {
-            if (!drawer.isOpen.value) return
-            let liveBlock: ToolBlock | null = null
-            if (findLiveBlock && activeToolOverlay.value) {
-              liveBlock = findLiveBlock(activeToolOverlay.value)
-            }
-            const effectiveMsgId = resolveEffectiveMsgId(liveBlock as ContentBlock | undefined, activeToolOverlay.value?.msgId, msgId)
-            fetchToolCallDetail(toolId, effectiveMsgId, liveBlock || block, _retryCount + 1)
-          }, 800)
-          return
-        }
-        if (resp.status !== 404) {
-          toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
+        if (!retryAfterFlush(resp.status) && (resp.status !== 404 || detail.inputHtml.includes('tool-call-loading'))) {
+          detail.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
         }
         return
       }
       const data = await resp.json()
+      if (toolDetailData.value !== detail) return
+      // tool_result omits output and can precede the 500 ms database flush,
+      // even while this request is in flight. A 200 may only contain a prefix.
+      const stale = detail.done && data.done === false
+      if (stale) retryAfterFlush('stale')
       const { formatToolInput } = chatRender
       // Parsed once: the output renderer needs the same input (ViewImage loads
       // its preview from `image_path`).
@@ -283,17 +291,18 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
       // `done` may only be raised (see markDone) — this response can be older
       // than the live block it is being merged into.
       if (data.done !== undefined) markDone(data.done)
-      applyStatus(data.status)
+      if (!stale) applyStatus(data.status)
       if (data.duration_ms !== undefined && data.duration_ms !== null && data.duration_ms > 0) {
         toolDetailData.value.duration = data.duration_ms
       }
     } catch (e) {
+      if (toolDetailData.value !== detail) return
       appLog.w(TAG, 'Failed to fetch tool call detail:', e)
       toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsLoadFailed'))
     } finally {
-      _fetchInFlight = false
+      if (toolDetailData.value === detail) _fetchInFlight = false
       // If user clicked retry while a fetch was in flight, re-fetch immediately
-      if (_retryRequested) {
+      if (toolDetailData.value === detail && _retryRequested) {
         _retryRequested = false
         if (drawer.isOpen.value && toolDetailData.value._fetchIds) {
           const { toolId, msgId } = toolDetailData.value._fetchIds
@@ -318,6 +327,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
 
   function closeOverlay() {
     drawer.close()
+    clearTimeout(retryTimer)
     _fetchInFlight = false
     _retryRequested = false
   }
