@@ -349,7 +349,18 @@
       <div v-else class="browser-history-list">
         <div v-for="row in sheetRows" :key="row.url" class="browser-history-row">
           <span v-if="row.time" class="browser-history-time">{{ row.time }}</span>
-          <span class="browser-history-fav">{{ letterOf(row.title || row.url) }}</span>
+          <!-- 站点图标：有就画图标（加载失败 / 没有才退回首字母）。 -->
+          <span class="browser-history-fav">
+            <img
+              v-if="row.favicon && !failedFavicons[row.url]"
+              class="browser-history-fav-img"
+              :src="row.favicon"
+              alt=""
+              aria-hidden="true"
+              @error="onRowFaviconError(row.url)"
+            />
+            <template v-else>{{ letterOf(row.title || row.url) }}</template>
+          </span>
           <button class="browser-history-main" type="button" data-action="sheet-open" @click="openSheetRow(row)">
             <span class="browser-history-title">{{ row.title || row.url }}</span>
             <span class="browser-history-url">{{ row.url }}</span>
@@ -442,6 +453,8 @@ import {
   removeRecentlyClosed,
   removeVisit,
   saveSavedTabs,
+  setBookmarkFavicon,
+  setHistoryFavicon,
   suggestFor,
   toggleBookmark,
   useBrowserChrome,
@@ -501,6 +514,12 @@ const clearDataOpen = ref(false)
 /** 标签条上的「搜索标签页」。 */
 const tabSearchOpen = ref(false)
 const tabFilter = ref('')
+/** 列表行里那些加载失败的站点图标（地址打不开的）：退回首字母，别留个碎图。 */
+const failedFavicons = ref<Record<string, boolean>>({})
+
+function onRowFaviconError(url: string): void {
+  failedFavicons.value = { ...failedFavicons.value, [url]: true }
+}
 
 const TAG = 'BrowserPanel'
 
@@ -598,6 +617,8 @@ interface SheetRow {
   url: string
   title: string
   time: string
+  /** 站点图标（空 = 用首字母占位）。 */
+  favicon: string
 }
 
 const sheetRows = computed<SheetRow[]>(() => {
@@ -606,13 +627,24 @@ const sheetRows = computed<SheetRow[]>(() => {
       url: e.url,
       title: e.title,
       time: formatHistoryTime(e.visitedAt),
+      favicon: e.favicon || '',
     }))
   }
   if (sheetKind.value === 'bookmarks') {
-    return bookmarks.value.map((b) => ({ url: b.url, title: b.title, time: '' }))
+    return bookmarks.value.map((b) => ({
+      url: b.url,
+      title: b.title,
+      time: '',
+      favicon: b.favicon || '',
+    }))
   }
   if (sheetKind.value === 'closed') {
-    return closedTabs.value.map((c) => ({ url: c.url, title: c.title, time: '' }))
+    return closedTabs.value.map((c) => ({
+      url: c.url,
+      title: c.title,
+      time: '',
+      favicon: c.favicon || '',
+    }))
   }
   return []
 })
@@ -672,7 +704,13 @@ function ensureAndroidView(tabId: string): AndroidBrowserTabView {
     if (!current) return
     if (state.url && state.url !== 'about:blank') current.url = state.url
     if (state.title) current.title = state.title
-    if (state.favicon !== undefined) current.favicon = state.favicon
+    if (state.favicon !== undefined) {
+      current.favicon = state.favicon
+      if (state.favicon) {
+        setHistoryFavicon(current.url, state.favicon)
+        setBookmarkFavicon(current.url, state.favicon)
+      }
+    }
     current.loading = state.loading
     if (state.findCount !== undefined) {
       if (state.findCount === '') findCount.value = ''
@@ -740,7 +778,7 @@ function closeTab(tabId: string): void {
   if (idx === -1) return
   // 记住它：「最近打开的标签页」里还能把它重新打开（空白标签没有网址，会被忽略）。
   const closing = tabs.value[idx]
-  pushRecentlyClosed(closing.url, closing.title)
+  pushRecentlyClosed(closing.url, closing.title, Date.now(), closing.favicon)
   detachTabWebview(tabId)
   const av = androidViews.get(tabId)
   if (av) {
@@ -790,8 +828,10 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     const resolved = url || el.getURL?.() || ''
     if (resolved && resolved !== 'about:blank') current.url = resolved
     current.title = el.getTitle?.() || current.title
-    // 记进历史（同一网址只留最近一次）。
-    if (resolved && resolved !== 'about:blank') recordVisit(resolved, current.title)
+    // 记进历史（同一网址只留最近一次；带上站点图标，列表里才不是首字母）。
+    if (resolved && resolved !== 'about:blank') {
+      recordVisit(resolved, current.title, Date.now(), current.favicon)
+    }
     if (tabId === activeTabId.value) {
       if (resolved && resolved !== 'about:blank') address.value = resolved
       canGoBack.value = !!el.canGoBack?.()
@@ -809,7 +849,11 @@ function bindTabWebview(tabId: string, el: WebviewElement): void {
     if (!current) return
     const list = (ev as unknown as { favicons?: string[] }).favicons
     const icon = Array.isArray(list) ? list[0] : ''
-    if (icon) current.favicon = icon
+    if (!icon) return
+    current.favicon = icon
+    // 图标比页面标题晚到：补进历史 / 书签里，打开着的列表下次就看得到图标。
+    setHistoryFavicon(current.url, icon)
+    setBookmarkFavicon(current.url, icon)
   }
   const onStart = () => {
     const current = tabs.value.find((t) => t.id === tabId)
@@ -1135,7 +1179,7 @@ function openFindFromMenu(): void {
 function toggleStar(): void {
   const tab = activeTab()
   if (!tab || !tab.url) return
-  const added = toggleBookmark(tab.url, tab.title)
+  const added = toggleBookmark(tab.url, tab.title, Date.now(), tab.favicon)
   toast.show(added ? t('browser.bookmarkAdded') : t('browser.bookmarkRemoved'), {
     icon: 'star', type: 'success', duration: 1500,
   })
@@ -2090,6 +2134,13 @@ watch(tabs, () => saveTabs(), { deep: true })
   color: var(--text-muted);
   background: var(--bg-tertiary);
   border-radius: calc(7 * var(--dp));
+}
+
+/* 列表行里的站点图标：跟首字母同一个方块，留一点内边距不贴边。 */
+.browser-history-fav-img {
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  object-fit: contain;
 }
 
 .browser-history-main {

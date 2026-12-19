@@ -86,6 +86,49 @@ public class BrowserHistoryTest {
     }
 
     @Test
+    public void favicon_roundTripsAndLateIconsCanBeFilledIn() {
+        String icon = "data:image/png;base64,AAAA";
+        BrowserHistory h = new BrowserHistory();
+        h.record("https://a.test/", "A", 1, icon);
+        // 行格式：④站点图标（第 4 段），老的三段行照样读得出。
+        assertTrue(h.serialize().contains("\t" + icon));
+        BrowserHistory back = BrowserHistory.parse(h.serialize());
+        assertEquals(icon, back.all().get(0).favicon);
+
+        // 图标晚到（记录时还没有）：补上去，常用站点也跟着带图标。
+        BrowserHistory late = new BrowserHistory();
+        late.record("https://b.test/", "B", 1);
+        assertEquals("", late.all().get(0).favicon);
+        assertTrue(late.setFavicon("https://b.test/", icon));
+        assertEquals(icon, late.all().get(0).favicon);
+        assertEquals(icon, late.topSites().get(0).favicon);
+        // 同一条再补一次 = 没改（别每次都写偏好）。
+        assertFalse(late.setFavicon("https://b.test/", icon));
+    }
+
+    @Test
+    public void record_keepsTheExistingFaviconWhenTheNewVisitHasNone() {
+        String icon = "data:image/png;base64,AAAA";
+        BrowserHistory h = new BrowserHistory();
+        h.record("https://a.test/", "A", 1, icon);
+        h.record("https://a.test/", "A2", 2);
+        assertEquals(icon, h.all().get(0).favicon);
+    }
+
+    @Test
+    public void favicon_dropsJunkAndOverlongValuesInsteadOfStoringThem() {
+        BrowserHistory h = new BrowserHistory();
+        h.record("https://a.test/", "A", 1, "https://evil.test/icon.png");
+        assertEquals("", h.all().get(0).favicon);
+        StringBuilder huge = new StringBuilder("data:image/png;base64,");
+        for (int i = 0; i < BrowserFavicon.MAX_LENGTH; i++) huge.append('A');
+        h.record("https://b.test/", "B", 1, huge.toString());
+        assertEquals("", h.all().get(0).favicon);
+        h.record("https://c.test/", "C", 1, "data:image/png;base64,\tA");
+        assertEquals("", h.all().get(0).favicon);
+    }
+
+    @Test
     public void topSites_rankByVisitsNotRecency() {
         BrowserHistory h = new BrowserHistory();
         h.record("https://often.test/1", "Often 1", 1);

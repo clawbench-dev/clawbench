@@ -9,13 +9,14 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.view.ContextMenu;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -200,7 +201,9 @@ public class BrowserActivity extends AppCompatActivity {
     private LinearLayout newTabSites;
     private EditText newTabSearch;
     private View newTabContinue;
+    private View continueFavBox;
     private TextView continueFav;
+    private ImageView continueFavIcon;
     private TextView continueTitle;
     private TextView continueUrl;
 
@@ -209,9 +212,17 @@ public class BrowserActivity extends AppCompatActivity {
     private EditText overlayInput;
     private View overlayPageCard;
     private LinearLayout overlaySites;
+    private View overlayPageFavBox;
     private TextView overlayPageFav;
+    private ImageView overlayPageFavIcon;
     private TextView overlayPageTitle;
     private TextView overlayPageUrl;
+
+    /**
+     * 站点图标（data URL → 位图）的解码缓存：同一个站点的图标会被标签切换器、
+     * 列表抽屉、常用站点反复用到，每次现解码没必要。
+     */
+    private final LruCache<String, Bitmap> faviconCache = new LruCache<>(64);
 
     /** 标签切换器浮层（带缩略图的卡片网格 + 搜索标签页）。 */
     private View tabSwitcher;
@@ -596,14 +607,18 @@ public class BrowserActivity extends AppCompatActivity {
         newTabSites = findViewById(R.id.newTabSites);
         newTabSearch = findViewById(R.id.newTabSearch);
         newTabContinue = findViewById(R.id.newTabContinue);
+        continueFavBox = findViewById(R.id.continueFavBox);
         continueFav = findViewById(R.id.continueFav);
+        continueFavIcon = findViewById(R.id.continueFavIcon);
         continueTitle = findViewById(R.id.continueTitle);
         continueUrl = findViewById(R.id.continueUrl);
         addressOverlay = findViewById(R.id.addressOverlay);
         overlayInput = findViewById(R.id.overlayInput);
         overlayPageCard = findViewById(R.id.overlayPageCard);
         overlaySites = findViewById(R.id.overlaySites);
+        overlayPageFavBox = findViewById(R.id.overlayPageFavBox);
         overlayPageFav = findViewById(R.id.overlayPageFav);
+        overlayPageFavIcon = findViewById(R.id.overlayPageFavIcon);
         overlayPageTitle = findViewById(R.id.overlayPageTitle);
         overlayPageUrl = findViewById(R.id.overlayPageUrl);
         tabSwitcher = findViewById(R.id.tabSwitcher);
@@ -636,6 +651,7 @@ public class BrowserActivity extends AppCompatActivity {
         intentTheme = getIntent().getStringExtra(EXTRA_THEME);
 
         setupTopBar();
+        setupAddressOverlay();
         setupFindBar();
         setupSwipeRefresh();
         setupEdgeSwipe();
@@ -806,7 +822,8 @@ public class BrowserActivity extends AppCompatActivity {
                 if (t.url == null || t.url.isEmpty()) continue;
                 // 当前标签用每条自己的标记（不写数组下标：下标在恢复时跳过某个
                 // 不合法网址之后会对不上号，当前标签就标错了）。
-                entries.add(new BrowserTabs.Entry(t.url, t.title, t.id.equals(activeTabId)));
+                entries.add(new BrowserTabs.Entry(t.url, t.title, t.id.equals(activeTabId),
+                        t.favicon));
             }
             prefs().edit()
                     .putString(KEY_SAVED_TABS, BrowserTabs.serialize(entries, MAX_TABS))
@@ -830,6 +847,7 @@ public class BrowserActivity extends AppCompatActivity {
             for (BrowserTabs.Entry e : saved) {
                 Tab tab = openTabInBackground(e.title);
                 tab.url = e.url;
+                tab.favicon = e.favicon;
                 if (e.active) activeId = tab.id;
                 loadRestored(tab, e.url);
             }
@@ -913,7 +931,7 @@ public class BrowserActivity extends AppCompatActivity {
         Tab tab = tabs.remove(tabId);
         if (tab == null) return;
         // 记住它：菜单里「最近打开的标签页」能把它重新打开。
-        pushRecentlyClosed(tab.url, tab.title);
+        pushRecentlyClosed(tab.url, tab.title, tab.favicon);
         destroyTabView(tab);
         if (tabs.isEmpty()) {
             activeTabId = "";
@@ -932,7 +950,7 @@ public class BrowserActivity extends AppCompatActivity {
         List<Tab> all = new ArrayList<>(tabs.values());
         tabs.clear();
         for (Tab t : all) {
-            pushRecentlyClosed(t.url, t.title);
+            pushRecentlyClosed(t.url, t.title, t.favicon);
             destroyTabView(t);
         }
         activeTabId = "";
@@ -1052,6 +1070,10 @@ public class BrowserActivity extends AppCompatActivity {
             urlBar.setVisibility(blank ? View.GONE : View.VISIBLE);
         }
         if (btnNewTab != null) btnNewTab.setVisibility(blank ? View.GONE : View.VISIBLE);
+        // 新标签页上地址栏与「+」都收起来了：靠一个弹性占位把标签数和菜单顶到
+        // 最右，不然剩下的按钮会全挤在左边（截图里就是这样）。
+        View spacer = findViewById(R.id.toolbarSpacer);
+        if (spacer != null) spacer.setVisibility(blank ? View.VISIBLE : View.GONE);
 
         boolean canBack = tab.view != null && tab.view.canGoBack();
         boolean canForward = tab.view != null && tab.view.canGoForward();
@@ -1127,6 +1149,73 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     /**
+     * 搜索页上那几个按钮的点击：返回 / 分享 / 复制链接 / 编辑网址。
+     *
+     * 以前这四个只设了 tint、**一个都没绑点击**——看起来是按钮，点了没反应。
+     * 现在绑在这里（单元测试钉住每个 id 后面都跟着 setOnClickListener）。
+     */
+    private void setupAddressOverlay() {
+        View back = findViewById(R.id.btnOverlayBack);
+        if (back != null) back.setOnClickListener(v -> hideAddressOverlay());
+
+        View share = findViewById(R.id.btnOverlayShare);
+        if (share != null) share.setOnClickListener(v -> shareCurrentPage());
+
+        View copy = findViewById(R.id.btnOverlayCopy);
+        if (copy != null) copy.setOnClickListener(v -> copyCurrentPageLink());
+
+        View edit = findViewById(R.id.btnOverlayEdit);
+        if (edit != null) edit.setOnClickListener(v -> editCurrentPageUrl());
+    }
+
+    /** 搜索页 / 当前页卡片对应的那一页的网址（还没打开网页时为空串）。 */
+    private String overlayPageUrl() {
+        Tab tab = activeTab();
+        return tab == null || tab.url == null ? "" : tab.url;
+    }
+
+    /** 分享当前页：拉起系统分享面板，把网址当成文本发出去。 */
+    private void shareCurrentPage() {
+        String url = overlayPageUrl();
+        if (url.isEmpty() && overlayInput != null) {
+            url = overlayInput.getText().toString().trim();
+        }
+        if (url.isEmpty()) return;
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, url);
+            startActivity(Intent.createChooser(send, getString(R.string.browser_share)));
+        } catch (Exception e) {
+            AppLog.w(TAG, "shareCurrentPage failed", e);
+        }
+    }
+
+    /** 复制当前页的链接，给一句「已复制」。 */
+    private void copyCurrentPageLink() {
+        String url = overlayPageUrl();
+        if (url.isEmpty()) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.browser_link_copy), url));
+            Toast.makeText(this, R.string.browser_link_copied, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            AppLog.w(TAG, "copyCurrentPageLink failed", e);
+        }
+    }
+
+    /** 编辑当前页的网址：放进输入框、全选、弹键盘（接着打字就是改它）。 */
+    private void editCurrentPageUrl() {
+        String url = overlayPageUrl();
+        if (url.isEmpty() || overlayInput == null) return;
+        overlayInput.setText(url);
+        overlayInput.setSelection(0, overlayInput.getText().length());
+        overlayInput.requestFocus();
+        showSoftKeyboard(overlayInput);
+    }
+
+    /**
      * 搜索页里「输入为空」时的那两块：当前页卡片 + 常用站点。
      * 输入非空时改成联想列表（见 updateSuggestions）。
      */
@@ -1149,9 +1238,12 @@ public class BrowserActivity extends AppCompatActivity {
         overlayPageCard.setVisibility(has ? View.VISIBLE : View.GONE);
         if (!has) return;
         ThemePalette p = currentPalette();
-        overlayPageFav.setText(letterOf(tab.title.isEmpty() ? tab.url : tab.title));
-        overlayPageFav.setBackground(roundBox(p.bgTertiary, 8));
+        if (overlayPageFavBox != null) {
+            overlayPageFavBox.setBackground(roundBox(p.bgTertiary, 8));
+        }
         overlayPageFav.setTextColor(p.textSecondary);
+        showFaviconSlot(overlayPageFavIcon, overlayPageFav, tab.favicon,
+                tab.title.isEmpty() ? tab.url : tab.title);
         overlayPageTitle.setText(tab.title.isEmpty() ? tab.url : tab.title);
         overlayPageTitle.setTextColor(p.textPrimary);
         overlayPageUrl.setText(shortHost(tab.url));
@@ -1166,7 +1258,7 @@ public class BrowserActivity extends AppCompatActivity {
         overlaySites.removeAllViews();
         overlaySites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
         for (BrowserHistory.Site s : top4) {
-            overlaySites.addView(buildSiteItem(s, dp(44)));
+            overlaySites.addView(buildSiteItem(s, dp(36)));
         }
     }
 
@@ -1415,7 +1507,7 @@ public class BrowserActivity extends AppCompatActivity {
                 int idx = i + j;
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
                 if (idx < list.size()) {
                     row.addView(buildTabCard(list.get(idx), p), lp);
                 } else if (idx == list.size() && !searching) {
@@ -1431,7 +1523,7 @@ public class BrowserActivity extends AppCompatActivity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
             row.addView(buildNewTabCard(p), lp);
             row.addView(new View(this), lp);
             tabCardGrid.addView(row);
@@ -1444,14 +1536,15 @@ public class BrowserActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBackground(active, p));
-        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setPadding(dp(6), dp(6), dp(6), dp(6));
 
-        // 缩略图（16:10 左右的一块）；还没抓到 / 空白标签时用一块底板 + 首字母。
+        // 缩略图；还没抓到 / 空白标签时：有站点图标就画图标，没有用首字母。
         FrameLayout thumbWrap = new FrameLayout(this);
         LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(86));
         thumbWrap.setLayoutParams(thumbLp);
         thumbWrap.setBackground(roundBox(p.bgTertiary, 8));
+        Bitmap siteIcon = decodeFavicon(tab.favicon);
         if (tab.thumbnail != null) {
             ImageView thumb = new ImageView(this);
             thumb.setImageBitmap(tab.thumbnail);
@@ -1459,10 +1552,16 @@ public class BrowserActivity extends AppCompatActivity {
             thumb.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             thumbWrap.addView(thumb);
+        } else if (siteIcon != null) {
+            ImageView mark = new ImageView(this);
+            mark.setImageBitmap(siteIcon);
+            mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER);
+            thumbWrap.addView(mark, mlp);
         } else {
             TextView mark = new TextView(this);
             mark.setText(tabTopicLetter(tab));
-            mark.setTextSize(22);
+            mark.setTextSize(18);
             mark.setTextColor(p.textHint);
             mark.setGravity(Gravity.CENTER);
             mark.setLayoutParams(new FrameLayout.LayoutParams(
@@ -1476,14 +1575,24 @@ public class BrowserActivity extends AppCompatActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        headLp.topMargin = dp(8);
+        headLp.topMargin = dp(6);
         head.setLayoutParams(headLp);
+
+        // 有缩略图的卡片：标题前补一个小站点图标（没有缩略图时上面那块里已经画了）。
+        if (tab.thumbnail != null && siteIcon != null) {
+            ImageView icon = new ImageView(this);
+            icon.setImageBitmap(siteIcon);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(14), dp(14));
+            ilp.setMarginEnd(dp(4));
+            head.addView(icon, ilp);
+        }
 
         TextView title = new TextView(this);
         title.setText(tabTitle(tab));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setTextSize(12);
+        title.setTextSize(11);
         title.setTextColor(active ? p.textPrimary : p.textSecondary);
         title.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1491,10 +1600,10 @@ public class BrowserActivity extends AppCompatActivity {
 
         TextView close = new TextView(this);
         close.setText("×");
-        close.setTextSize(14);
+        close.setTextSize(13);
         close.setTextColor(p.textHint);
         close.setGravity(Gravity.CENTER);
-        close.setLayoutParams(new LinearLayout.LayoutParams(dp(20), dp(20)));
+        close.setLayoutParams(new LinearLayout.LayoutParams(dp(18), dp(18)));
         close.setContentDescription(getString(R.string.browser_tab_close));
         close.setOnClickListener(v -> {
             closeTab(tab.id);
@@ -1518,24 +1627,24 @@ public class BrowserActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setMinimumHeight(dp(150));
+        card.setMinimumHeight(dp(120));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(10));
+        bg.setCornerRadius(dp(8));
         bg.setColor(p.bgSecondary);
         bg.setStroke(dp(1), p.accent);
         card.setBackground(bg);
 
         TextView plus = new TextView(this);
         plus.setText("＋");
-        plus.setTextSize(22);
+        plus.setTextSize(18);
         plus.setTextColor(p.accent);
         plus.setGravity(Gravity.CENTER);
         card.addView(plus);
 
         TextView label = new TextView(this);
         label.setText(R.string.browser_new_tab_action);
-        label.setTextSize(12);
+        label.setTextSize(11);
         label.setTextColor(p.textPrimary);
         label.setGravity(Gravity.CENTER);
         card.addView(label);
@@ -1551,7 +1660,7 @@ public class BrowserActivity extends AppCompatActivity {
     private GradientDrawable cardBackground(boolean active, ThemePalette p) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(10));
+        d.setCornerRadius(dp(8));
         d.setColor(p.bgSecondary);
         d.setStroke(dp(active ? 2 : 1), active ? p.accent : p.bgTertiary);
         return d;
@@ -1574,7 +1683,8 @@ public class BrowserActivity extends AppCompatActivity {
             return;
         }
         if (bookmarks == null) bookmarks = new BrowserBookmarks();
-        boolean added = bookmarks.toggle(tab.url, tab.title, System.currentTimeMillis());
+        boolean added = bookmarks.toggle(tab.url, tab.title, System.currentTimeMillis(),
+                tab.favicon);
         persistBookmarks();
         updateStarIcon();
         Toast.makeText(this, added ? R.string.browser_bookmark_added
@@ -1591,11 +1701,11 @@ public class BrowserActivity extends AppCompatActivity {
         }
     }
 
-    /** 最近关掉的标签：关标签时记一条（最新的在前，封顶 20 条）。 */
-    private void pushRecentlyClosed(String url, String title) {
+    /** 最近关掉的标签：关标签时记一条（最新的在前，封顶 20 条，带站点图标）。 */
+    private void pushRecentlyClosed(String url, String title, String favicon) {
         if (url == null || url.isEmpty() || !EmbeddedBrowser.isAllowedUrl(url)) return;
         recentlyClosed.removeIf(e -> e.url.equals(url));
-        recentlyClosed.add(0, new BrowserTabs.Entry(url, title, false));
+        recentlyClosed.add(0, new BrowserTabs.Entry(url, title, false, favicon));
         while (recentlyClosed.size() > RECENT_CLOSED_MAX) {
             recentlyClosed.remove(recentlyClosed.size() - 1);
         }
@@ -1623,19 +1733,20 @@ public class BrowserActivity extends AppCompatActivity {
         if (sheetMode == SHEET_HISTORY) {
             if (sheetTitle != null) sheetTitle.setText(R.string.browser_history);
             for (BrowserHistory.Entry e : history.all()) {
-                rows.add(new SheetRow(e.url, e.title, formatHistoryTime(e.visitedAt), false, true));
+                rows.add(new SheetRow(e.url, e.title, formatHistoryTime(e.visitedAt), false, true,
+                        e.favicon));
             }
             if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_history_empty);
         } else if (sheetMode == SHEET_BOOKMARKS) {
             if (sheetTitle != null) sheetTitle.setText(R.string.browser_bookmarks);
             for (BrowserBookmarks.Entry e : bookmarks.all()) {
-                rows.add(new SheetRow(e.url, e.title, "", true, false));
+                rows.add(new SheetRow(e.url, e.title, "", true, false, e.favicon));
             }
             if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_bookmarks_empty);
         } else {
             if (sheetTitle != null) sheetTitle.setText(R.string.browser_recent_closed);
             for (BrowserTabs.Entry e : recentlyClosed) {
-                rows.add(new SheetRow(e.url, e.title, "", false, false));
+                rows.add(new SheetRow(e.url, e.title, "", false, false, e.favicon));
             }
             if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_recent_closed_empty);
         }
@@ -1672,39 +1783,33 @@ public class BrowserActivity extends AppCompatActivity {
                 LinearLayout root = new LinearLayout(BrowserActivity.this);
                 root.setOrientation(LinearLayout.HORIZONTAL);
                 root.setGravity(Gravity.CENTER_VERTICAL);
-                root.setPadding(dp(8), dp(9), dp(8), dp(9));
+                root.setPadding(dp(8), dp(6), dp(8), dp(6));
 
                 if (row.time != null && !row.time.isEmpty()) {
                     TextView time = new TextView(BrowserActivity.this);
                     time.setText(row.time);
                     time.setTextSize(11);
                     time.setTextColor(p.textHint);
-                    time.setLayoutParams(new LinearLayout.LayoutParams(dp(52),
+                    time.setLayoutParams(new LinearLayout.LayoutParams(dp(44),
                             ViewGroup.LayoutParams.WRAP_CONTENT));
                     root.addView(time);
                 }
 
-                TextView fav = new TextView(BrowserActivity.this);
-                fav.setText(letterOf(row.title.isEmpty() ? row.url : row.title));
-                fav.setTextSize(11);
-                fav.setTextColor(p.textHint);
-                fav.setGravity(Gravity.CENTER);
-                fav.setBackground(roundBox(p.bgTertiary, 7));
-                fav.setLayoutParams(new LinearLayout.LayoutParams(dp(24), dp(24)));
-                root.addView(fav);
+                root.addView(buildFaviconSlot(row.favicon,
+                        row.title.isEmpty() ? row.url : row.title, dp(22), 6, 10));
 
                 LinearLayout main = new LinearLayout(BrowserActivity.this);
                 main.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                mlp.setMarginStart(dp(10));
+                mlp.setMarginStart(dp(8));
                 main.setLayoutParams(mlp);
 
                 TextView title = new TextView(BrowserActivity.this);
                 title.setText(row.title.isEmpty() ? row.url : row.title);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
-                title.setTextSize(13);
+                title.setTextSize(12);
                 title.setTextColor(p.textPrimary);
                 main.addView(title);
 
@@ -1720,10 +1825,10 @@ public class BrowserActivity extends AppCompatActivity {
                 if (row.removable) {
                     TextView del = new TextView(BrowserActivity.this);
                     del.setText("×");
-                    del.setTextSize(14);
+                    del.setTextSize(13);
                     del.setTextColor(p.textHint);
                     del.setGravity(Gravity.CENTER);
-                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
                     del.setOnClickListener(v -> {
                         if (sheetMode == SHEET_HISTORY) {
                             history.remove(row.url);
@@ -1775,8 +1880,12 @@ public class BrowserActivity extends AppCompatActivity {
         final boolean removable;
         /** 这一行点了是「打开网址」还是「重新打开这个标签」（后者从最近关闭里移走）。 */
         final boolean reopenTab;
+        /** 站点图标（data URL；空 = 用首字母占位）。 */
+        final String favicon;
 
-        SheetRow(String url, String title, String time, boolean removable, boolean reopenTab) {
+        SheetRow(String url, String title, String time, boolean removable, boolean reopenTab,
+                 String favicon) {
+            this.favicon = favicon == null ? "" : favicon;
             this.url = url == null ? "" : url;
             this.title = title == null ? "" : title;
             this.time = time == null ? "" : time;
@@ -1827,7 +1936,7 @@ public class BrowserActivity extends AppCompatActivity {
             newTabSites.removeAllViews();
             newTabSites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
             for (BrowserHistory.Site s : top4) {
-                newTabSites.addView(buildSiteItem(s, dp(48)));
+                newTabSites.addView(buildSiteItem(s, dp(40)));
             }
         }
 
@@ -1838,9 +1947,12 @@ public class BrowserActivity extends AppCompatActivity {
             newTabContinue.setVisibility(has ? View.VISIBLE : View.GONE);
             if (has) {
                 BrowserHistory.Entry e = recent.get(0);
-                continueFav.setText(letterOf(e.title.isEmpty() ? e.url : e.title));
-                continueFav.setBackground(roundBox(p.bgSecondary, 10));
+                if (continueFavBox != null) {
+                    continueFavBox.setBackground(roundBox(p.bgSecondary, 10));
+                }
                 continueFav.setTextColor(p.textPrimary);
+                showFaviconSlot(continueFavIcon, continueFav, e.favicon,
+                        e.title.isEmpty() ? e.url : e.title);
                 continueTitle.setText(e.title.isEmpty() ? e.url : e.title);
                 continueTitle.setTextColor(p.textPrimary);
                 continueUrl.setText(shortHost(e.url));
@@ -1851,7 +1963,7 @@ public class BrowserActivity extends AppCompatActivity {
         }
     }
 
-    /** 一个常用站点（圆形字块 + 下面一行名字）——新标签页与搜索页共用。 */
+    /** 一个常用站点（图标位 + 下面一行名字）——新标签页与搜索页共用。 */
     private View buildSiteItem(BrowserHistory.Site s, int boxPx) {
         ThemePalette p = currentPalette();
         LinearLayout item = new LinearLayout(this);
@@ -1860,15 +1972,9 @@ public class BrowserActivity extends AppCompatActivity {
         item.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView box = new TextView(this);
-        box.setText(letterOf(s.title.isEmpty() ? s.url : s.title));
-        box.setTextSize(15);
-        box.setTypeface(Typeface.DEFAULT_BOLD);
-        box.setTextColor(p.textSecondary);
-        box.setGravity(Gravity.CENTER);
-        box.setBackground(roundBox(p.bgTertiary, 999));
-        box.setLayoutParams(new LinearLayout.LayoutParams(boxPx, boxPx));
-        item.addView(box);
+        View slot = buildFaviconSlot(s.favicon, s.title.isEmpty() ? s.url : s.title,
+                boxPx, 999, 13);
+        item.addView(slot);
 
         TextView name = new TextView(this);
         name.setText(s.title.isEmpty() ? s.url : s.title);
@@ -1890,6 +1996,78 @@ public class BrowserActivity extends AppCompatActivity {
         if (s == null || s.isEmpty()) return "?";
         String t = s.trim();
         return t.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * 把网页图标（data URL）解成位图；没有 / 解不出返回 null（调用方退回字母占位）。
+     */
+    private Bitmap decodeFavicon(String favicon) {
+        if (favicon == null || favicon.isEmpty()) return null;
+        Bitmap cached = faviconCache.get(favicon);
+        if (cached != null) return cached;
+        if (!favicon.startsWith("data:image/")) return null;
+        int comma = favicon.indexOf(',');
+        if (comma < 0) return null;
+        try {
+            byte[] bytes = android.util.Base64.decode(favicon.substring(comma + 1),
+                    android.util.Base64.DEFAULT);
+            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp != null) faviconCache.put(favicon, bmp);
+            return bmp;
+        } catch (Exception e) {
+            AppLog.d(TAG, "decodeFavicon failed", e);
+            return null;
+        }
+    }
+
+    /**
+     * 图标位（列表行 / 常用站点 / 标签卡片共用）：有网页图标就画图标，没有就用
+     * 首字母——同一个底块、同一个大小，两种占位不会让行高跳。
+     */
+    private View buildFaviconSlot(String favicon, String fallbackText, int sizePx,
+                                  int radiusDp, float letterSp) {
+        ThemePalette p = currentPalette();
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(roundBox(p.bgTertiary, radiusDp));
+        box.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
+        Bitmap bmp = decodeFavicon(favicon);
+        if (bmp != null) {
+            ImageView icon = new ImageView(this);
+            icon.setImageBitmap(bmp);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int pad = Math.max(dp(2), Math.round(sizePx * 0.16f));
+            icon.setPadding(pad, pad, pad, pad);
+            box.addView(icon, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            TextView letter = new TextView(this);
+            letter.setText(letterOf(fallbackText));
+            letter.setTextSize(letterSp);
+            letter.setTextColor(p.textSecondary);
+            letter.setGravity(Gravity.CENTER);
+            box.addView(letter, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        return box;
+    }
+
+    /**
+     * 把图标填进布局里那个静态图标位（「继续使用此标签页」卡片、搜索页的当前页
+     * 卡片）：有图标就显示图标，没有就显示首字母。
+     */
+    private void showFaviconSlot(ImageView icon, TextView letter, String favicon,
+                                 String fallbackText) {
+        if (icon == null || letter == null) return;
+        Bitmap bmp = decodeFavicon(favicon);
+        if (bmp != null) {
+            icon.setImageBitmap(bmp);
+            icon.setVisibility(View.VISIBLE);
+            letter.setVisibility(View.GONE);
+        } else {
+            letter.setText(letterOf(fallbackText));
+            letter.setVisibility(View.VISIBLE);
+            icon.setVisibility(View.GONE);
+        }
     }
 
     /** 网址的 host[:port]（地址栏与新标签页上那行小字）。 */
@@ -1990,13 +2168,13 @@ public class BrowserActivity extends AppCompatActivity {
                 LinearLayout row = new LinearLayout(BrowserActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(16), dp(10), dp(16), dp(10));
+                row.setPadding(dp(12), dp(8), dp(12), dp(8));
 
                 TextView title = new TextView(BrowserActivity.this);
                 title.setText(s.search ? getString(R.string.browser_suggest_search, s.title) : s.title);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
-                title.setTextSize(13);
+                title.setTextSize(12);
                 title.setTextColor(p.textPrimary);
                 title.setLayoutParams(new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -2211,9 +2389,9 @@ public class BrowserActivity extends AppCompatActivity {
             String title = view.getTitle();
             if (title != null) tab.title = title;
             if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
-            // 记进历史（同一网址只留最近一次）。
+            // 记进历史（同一网址只留最近一次；带上站点图标，列表里才不是首字母）。
             if (url != null && EmbeddedBrowser.isAllowedUrl(url) && history != null) {
-                history.record(url, tab.title, System.currentTimeMillis());
+                history.record(url, tab.title, System.currentTimeMillis(), tab.favicon);
                 persistHistory();
             }
             if (tab.id.equals(activeTabId)) applyStateToChrome();
@@ -2332,6 +2510,18 @@ public class BrowserActivity extends AppCompatActivity {
                         out.toByteArray(), android.util.Base64.NO_WRAP);
             } catch (Exception e) {
                 AppLog.w(TAG, "onReceivedIcon failed", e);
+                return;
+            }
+            // 图标比页面加载完晚到一点：补进历史 / 书签里（标签切换器、列表抽屉、
+            // 常用站点都从那里读图标），并把已经开着的那些浮层重画一遍。
+            if (history != null && history.setFavicon(tab.url, tab.favicon)) persistHistory();
+            if (bookmarks != null && bookmarks.setFavicon(tab.url, tab.favicon)) persistBookmarks();
+            if (tab.id.equals(activeTabId) && isAddressOverlayVisible()) renderOverlayPageCard();
+            if (tabSwitcher != null && tabSwitcher.getVisibility() == View.VISIBLE) {
+                renderTabSwitcher();
+            }
+            if (newTabPage != null && newTabPage.getVisibility() == View.VISIBLE) {
+                renderNewTabPage();
             }
         }
 
@@ -2880,9 +3070,9 @@ public class BrowserActivity extends AppCompatActivity {
         }
         if (newTabPage != null) {
             View logo = findViewById(R.id.newTabLogo);
-            if (logo instanceof TextView) {
-                ((TextView) logo).setTextColor(p.accent);
-                logo.setBackground(roundBox(p.bgTertiary, 14));
+            if (logo instanceof ImageView) {
+                ((ImageView) logo).setImageTintList(ColorStateList.valueOf(p.accent));
+                logo.setBackground(roundBox(p.bgTertiary, 10));
             }
             View continueCard = findViewById(R.id.newTabContinueCard);
             if (continueCard != null) continueCard.setBackground(roundBox(p.bgSecondary, 10));
@@ -2938,9 +3128,9 @@ public class BrowserActivity extends AppCompatActivity {
     private android.graphics.drawable.Drawable tabCountBackground(ThemePalette p) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(8));
+        d.setCornerRadius(dp(6));
         d.setColor(Color.TRANSPARENT);
-        d.setStroke(dp(2), p.textSecondary);
+        d.setStroke(dp(1), p.textSecondary);
         return d;
     }
 

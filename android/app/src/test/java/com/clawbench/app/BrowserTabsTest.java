@@ -44,6 +44,17 @@ public class BrowserTabsTest {
     }
 
     @Test
+    public void roundTripKeepsFaviconToo() {
+        String icon = "data:image/png;base64,AAAA";
+        String raw = BrowserTabs.serialize(List.of(
+                new BrowserTabs.Entry("https://a.test/", "A", true, icon),
+                new BrowserTabs.Entry("https://b.test/", "B", false)), 8);
+        List<BrowserTabs.Entry> back = BrowserTabs.parse(raw, 8);
+        assertEquals(icon, back.get(0).favicon);
+        assertEquals("", back.get(1).favicon);
+    }
+
+    @Test
     public void dropsBlankAndNonHttpTabs() {
         String raw = BrowserTabs.serialize(List.of(
                 e("about:blank", "", false),

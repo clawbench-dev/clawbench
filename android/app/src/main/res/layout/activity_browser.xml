@@ -31,22 +31,22 @@
         <LinearLayout
             android:id="@+id/browserToolbar"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="44dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
             android:background="@color/browser_toolbar_bg">
 
             <!-- 首页：回新标签页 -->
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnHome"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:src="@drawable/ic_browser_home"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_home"
-                android:padding="8dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
@@ -54,40 +54,49 @@
             <TextView
                 android:id="@+id/urlBar"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="30dp"
                 android:layout_weight="1"
-                android:layout_marginStart="2dp"
-                android:layout_marginEnd="2dp"
+                android:layout_marginStart="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="@drawable/bg_url_bar"
                 android:gravity="center_vertical"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:singleLine="true"
                 android:ellipsize="end"
                 android:textColor="@color/browser_url_text"
                 android:textColorHint="@color/browser_url_hint_color"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <!-- 「+」新建标签（新标签页上隐藏：那一页自己会开新标签） -->
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnNewTab"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:src="@drawable/ic_browser_add"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_new_tab"
-                android:padding="9dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
+
+            <!-- 弹性占位：新标签页上地址栏与「+」都收起来了，靠它把标签数和菜单
+                 顶到最右（不留它，剩下的按钮会全挤在左边）。 -->
+            <View
+                android:id="@+id/toolbarSpacer"
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1"
+                android:visibility="gone" />
 
             <!-- AI 正在操作时出现的机器人（平时藏着） -->
             <ImageView
                 android:id="@+id/aiBadge"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:src="@drawable/ic_browser_ai"
                 android:contentDescription="@string/browser_ai_working"
-                android:padding="6dp"
+                android:padding="5dp"
                 android:scaleType="fitCenter"
                 android:visibility="gone"
                 app:tint="@color/browser_accent_blue" />
@@ -95,21 +104,21 @@
             <!-- 标签数（点开标签切换器） -->
             <TextView
                 android:id="@+id/btnTabs"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_marginStart="1dp"
                 android:gravity="center"
                 android:background="@drawable/bg_tab_count"
                 android:textColor="@color/browser_icon_tint"
-                android:textSize="12sp"
+                android:textSize="10sp"
                 android:textStyle="bold"
                 android:contentDescription="@string/browser_tabs" />
 
             <!-- 更多（右上角弹出菜单）；加载中换成「停止」 -->
             <FrameLayout
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="2dp">
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="1dp">
 
                 <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/btnMore"
@@ -118,7 +127,7 @@
                     android:src="@drawable/ic_browser_more"
                     android:background="@drawable/bg_toolbar_btn"
                     android:contentDescription="@string/browser_more"
-                    android:padding="9dp"
+                    android:padding="7dp"
                     android:scaleType="fitCenter"
                     app:tint="@color/browser_icon_tint" />
 
@@ -129,7 +138,7 @@
                     android:src="@drawable/ic_browser_close"
                     android:background="@drawable/bg_toolbar_btn"
                     android:contentDescription="@string/browser_stop"
-                    android:padding="9dp"
+                    android:padding="7dp"
                     android:scaleType="fitCenter"
                     android:visibility="gone"
                     app:tint="@color/browser_icon_tint" />
@@ -150,69 +159,69 @@
         <LinearLayout
             android:id="@+id/findBar"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="36dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="6dp"
             android:background="@color/browser_toolbar_bg"
             android:visibility="gone">
 
             <EditText
                 android:id="@+id/findInput"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
+                android:layout_height="26dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_url_bar"
                 android:hint="@string/browser_find_hint"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:singleLine="true"
                 android:textColor="@color/browser_url_text"
                 android:textColorHint="@color/browser_url_hint_color"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/findResultCount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:textColor="@color/browser_url_hint_color"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:visibility="gone" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnFindPrev"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:src="@drawable/ic_browser_find_up"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_find_prev"
-                android:padding="8dp"
+                android:padding="6dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnFindNext"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:src="@drawable/ic_browser_find_down"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_find_next"
-                android:padding="8dp"
+                android:padding="6dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnFindClose"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:src="@drawable/ic_browser_close"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_find_close"
-                android:padding="8dp"
+                android:padding="6dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
         </LinearLayout>
@@ -247,47 +256,49 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:paddingTop="56dp"
-                    android:paddingBottom="16dp">
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="28dp"
+                    android:paddingBottom="12dp">
 
-                    <TextView
+                    <!-- 浏览器大图标（lucide 的 globe，与 Web 端浏览器页签同一个图标）。
+                         以前这里是个写死的 "C"——那是 Chrome 的商标记号，我们不要。 -->
+                    <ImageView
                         android:id="@+id/newTabLogo"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:layout_gravity="center_horizontal"
-                        android:layout_marginBottom="20dp"
+                        android:layout_marginBottom="14dp"
                         android:background="@drawable/bg_newtab_logo"
-                        android:gravity="center"
-                        android:text="C"
-                        android:textColor="@color/browser_url_text"
-                        android:textSize="26sp"
-                        android:textStyle="bold" />
+                        android:contentDescription="@string/browser_new_tab"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_browser_globe"
+                        app:tint="@color/browser_accent_blue" />
 
                     <EditText
                         android:id="@+id/newTabSearch"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="36dp"
                         android:background="@drawable/bg_url_bar"
                         android:hint="@string/browser_search_hint"
                         android:imeOptions="actionGo"
                         android:inputType="textUri"
                         android:drawableStart="@drawable/ic_browser_find"
-                        android:drawablePadding="8dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:drawablePadding="6dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:singleLine="true"
                         android:textColor="@color/browser_url_text"
                         android:textColorHint="@color/browser_url_hint_color"
-                        android:textSize="14sp" />
+                        android:textSize="13sp" />
 
                     <!-- 常用站点（按访问次数排） -->
                     <LinearLayout
                         android:id="@+id/newTabSites"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
+                        android:layout_marginTop="14dp"
                         android:orientation="horizontal"
                         android:visibility="gone" />
 
@@ -296,7 +307,7 @@
                         android:id="@+id/newTabContinue"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="22dp"
+                        android:layout_marginTop="14dp"
                         android:orientation="vertical"
                         android:visibility="gone">
 
@@ -312,38 +323,53 @@
                                 android:layout_weight="1"
                                 android:text="@string/browser_newtab_continue"
                                 android:textColor="@color/browser_url_text"
-                                android:textSize="13sp"
+                                android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/btnContinueMore"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:paddingStart="8dp"
-                                android:paddingEnd="4dp"
+                                android:paddingStart="6dp"
+                                android:paddingEnd="2dp"
                                 android:text="@string/browser_newtab_continue_more"
                                 android:textColor="@color/browser_accent_blue"
-                                android:textSize="12sp" />
+                                android:textSize="11sp" />
                         </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/newTabContinueCard"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
-                            android:padding="10dp"
+                            android:padding="8dp"
                             android:background="@drawable/bg_newtab_logo">
 
-                            <TextView
-                                android:id="@+id/continueFav"
-                                android:layout_width="44dp"
-                                android:layout_height="44dp"
-                                android:gravity="center"
-                                android:textColor="@color/browser_url_text"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
+                            <!-- 图标位：有网页图标就画图标，没有就用首字母（同一个方块底） -->
+                            <FrameLayout
+                                android:id="@+id/continueFavBox"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp">
+
+                                <TextView
+                                    android:id="@+id/continueFav"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:gravity="center"
+                                    android:textColor="@color/browser_url_text"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/continueFavIcon"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:padding="5dp"
+                                    android:scaleType="fitCenter"
+                                    android:visibility="gone" />
+                            </FrameLayout>
 
                             <LinearLayout
                                 android:layout_width="0dp"
@@ -359,7 +385,7 @@
                                     android:singleLine="true"
                                     android:ellipsize="end"
                                     android:textColor="@color/browser_url_text"
-                                    android:textSize="14sp" />
+                                    android:textSize="13sp" />
 
                                 <TextView
                                     android:id="@+id/continueUrl"
@@ -369,7 +395,7 @@
                                     android:singleLine="true"
                                     android:ellipsize="end"
                                     android:textColor="@color/browser_url_hint_color"
-                                    android:textSize="12sp" />
+                                    android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
@@ -387,38 +413,38 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="44dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="10dp">
+                    android:paddingStart="2dp"
+                    android:paddingEnd="6dp">
 
                     <androidx.appcompat.widget.AppCompatImageButton
                         android:id="@+id/btnOverlayBack"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
                         android:src="@drawable/ic_browser_back"
                         android:background="@drawable/bg_toolbar_btn"
                         android:contentDescription="@string/browser_page_back"
-                        android:padding="9dp"
+                        android:padding="7dp"
                         android:scaleType="fitCenter"
                         app:tint="@color/browser_icon_tint" />
 
                     <EditText
                         android:id="@+id/overlayInput"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="32dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_url_bar"
                         android:hint="@string/browser_search_hint"
                         android:imeOptions="actionGo"
                         android:inputType="textUri"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:singleLine="true"
                         android:textColor="@color/browser_url_text"
                         android:textColorHint="@color/browser_url_hint_color"
-                        android:textSize="15sp" />
+                        android:textSize="13sp" />
                 </LinearLayout>
 
                 <!-- 当前页卡片（输入为空时显示） -->
@@ -427,9 +453,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:paddingTop="8dp">
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="6dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -437,20 +463,35 @@
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
-                        <TextView
-                            android:id="@+id/overlayPageFav"
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:gravity="center"
-                            android:textColor="@color/browser_url_text"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                        <!-- 图标位：有网页图标就画图标，没有就用首字母 -->
+                        <FrameLayout
+                            android:id="@+id/overlayPageFavBox"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp">
+
+                            <TextView
+                                android:id="@+id/overlayPageFav"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:gravity="center"
+                                android:textColor="@color/browser_url_text"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/overlayPageFavIcon"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:padding="4dp"
+                                android:scaleType="fitCenter"
+                                android:visibility="gone" />
+                        </FrameLayout>
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:layout_marginStart="10dp"
+                            android:layout_marginStart="8dp"
                             android:orientation="vertical">
 
                             <TextView
@@ -460,7 +501,7 @@
                                 android:singleLine="true"
                                 android:ellipsize="end"
                                 android:textColor="@color/browser_url_text"
-                                android:textSize="14sp" />
+                                android:textSize="13sp" />
 
                             <TextView
                                 android:id="@+id/overlayPageUrl"
@@ -470,40 +511,41 @@
                                 android:singleLine="true"
                                 android:ellipsize="end"
                                 android:textColor="@color/browser_url_hint_color"
-                                android:textSize="12sp" />
+                                android:textSize="11sp" />
                         </LinearLayout>
 
                         <!-- 分享 / 复制 / 编辑 -->
                         <androidx.appcompat.widget.AppCompatImageButton
                             android:id="@+id/btnOverlayShare"
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
                             android:src="@drawable/ic_browser_share"
                             android:background="@drawable/bg_toolbar_btn"
                             android:contentDescription="@string/browser_share"
-                            android:padding="8dp"
+                            android:padding="6dp"
                             android:scaleType="fitCenter"
                             app:tint="@color/browser_icon_tint" />
 
                         <androidx.appcompat.widget.AppCompatImageButton
                             android:id="@+id/btnOverlayCopy"
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
                             android:src="@drawable/ic_copy"
                             android:background="@drawable/bg_toolbar_btn"
                             android:contentDescription="@string/browser_link_copy"
-                            android:padding="8dp"
+                            android:padding="6dp"
                             android:scaleType="fitCenter"
                             app:tint="@color/browser_icon_tint" />
 
+                        <!-- 编辑网址（铅笔）：把当前页网址放进输入框并全选 -->
                         <androidx.appcompat.widget.AppCompatImageButton
                             android:id="@+id/btnOverlayEdit"
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
-                            android:src="@drawable/ic_browser_forward"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:src="@drawable/ic_browser_edit"
                             android:background="@drawable/bg_toolbar_btn"
                             android:contentDescription="@string/browser_edit"
-                            android:padding="8dp"
+                            android:padding="6dp"
                             android:scaleType="fitCenter"
                             app:tint="@color/browser_icon_tint" />
                     </LinearLayout>
@@ -515,9 +557,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:paddingTop="18dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="12dp"
                     android:visibility="gone" />
 
                 <!-- 联想（输入时显示；历史命中 + 一条搜索） -->
@@ -528,7 +570,7 @@
                     android:layout_weight="1"
                     android:divider="@null"
                     android:dividerHeight="0dp"
-                    android:paddingTop="8dp"
+                    android:paddingTop="6dp"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -548,30 +590,30 @@
                     android:layout_height="wrap_content"
                     android:text="@string/browser_load_failed"
                     android:textColor="@color/browser_url_text"
-                    android:textSize="15sp" />
+                    android:textSize="14sp" />
 
                 <TextView
                     android:id="@+id/loadErrorUrl"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:maxLines="1"
                     android:ellipsize="end"
                     android:textColor="@color/browser_url_hint_color"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <TextView
                     android:id="@+id/btnRetry"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginTop="16dp"
+                    android:layout_height="28dp"
+                    android:layout_marginTop="12dp"
                     android:gravity="center"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
                     android:background="@drawable/bg_url_bar"
                     android:text="@string/browser_retry"
                     android:textColor="@color/browser_url_text"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- 隧道等待提示（打开端口时等隧道，失败点一下重试） -->
@@ -585,18 +627,18 @@
                 android:visibility="gone">
 
                 <ProgressBar
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:indeterminate="true" />
 
                 <TextView
                     android:id="@+id/tunnelWaitingText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/browser_tunnel_waiting"
                     android:textColor="@color/browser_url_hint_color"
-                    android:textSize="14sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>
@@ -612,11 +654,11 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="42dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:layout_width="0dp"
@@ -624,63 +666,63 @@
                 android:layout_weight="1"
                 android:text="@string/browser_tabs"
                 android:textColor="@color/browser_url_text"
-                android:textSize="15sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/btnCloseAllTabs"
                 android:layout_width="wrap_content"
-                android:layout_height="30dp"
+                android:layout_height="26dp"
                 android:gravity="center"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:background="@drawable/bg_toolbar_btn"
                 android:text="@string/browser_close_all_tabs"
                 android:textColor="@color/browser_url_hint_color"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/btnTabsClose"
                 android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="26dp"
+                android:layout_marginStart="4dp"
                 android:gravity="center"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:background="@drawable/bg_toolbar_btn"
                 android:text="@string/browser_done"
                 android:textColor="@color/browser_url_text"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- 搜索标签页 -->
         <EditText
             android:id="@+id/tabSearch"
             android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:layout_marginStart="14dp"
-            android:layout_marginEnd="14dp"
-            android:layout_marginBottom="8dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="6dp"
             android:background="@drawable/bg_url_bar"
             android:hint="@string/browser_tab_search_hint"
             android:inputType="text"
             android:imeOptions="actionDone"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:singleLine="true"
             android:textColor="@color/browser_url_text"
             android:textColorHint="@color/browser_url_hint_color"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/tabSearchEmpty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:padding="24dp"
+            android:padding="18dp"
             android:gravity="center"
             android:text="@string/browser_tab_search_empty"
             android:textColor="@color/browser_url_hint_color"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:visibility="gone" />
 
         <ScrollView
@@ -694,10 +736,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
                 android:paddingTop="2dp"
-                android:paddingBottom="12dp" />
+                android:paddingBottom="8dp" />
         </ScrollView>
     </LinearLayout>
 
@@ -712,15 +754,15 @@
     <!-- ── 浮层：菜单（右上角弹出，顶部一排圆形快捷按钮 + 分组菜单） ── -->
     <LinearLayout
         android:id="@+id/menuPopup"
-        android:layout_width="256dp"
+        android:layout_width="228dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_marginTop="52dp"
-        android:layout_marginEnd="8dp"
+        android:layout_marginTop="44dp"
+        android:layout_marginEnd="6dp"
         android:orientation="vertical"
         android:background="@drawable/bg_menu_popup"
-        android:paddingTop="10dp"
-        android:paddingBottom="6dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp"
         android:visibility="gone">
 
         <!-- 快捷操作：后退 / 前进 / 收藏（星标）/ 刷新 -->
@@ -729,52 +771,52 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center"
-            android:paddingBottom="8dp">
+            android:paddingBottom="6dp">
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnQuickBack"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
                 android:src="@drawable/ic_browser_back"
                 android:background="@drawable/bg_circle_btn"
                 android:contentDescription="@string/browser_page_back"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnQuickForward"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
                 android:src="@drawable/ic_browser_forward"
                 android:background="@drawable/bg_circle_btn"
                 android:contentDescription="@string/browser_forward"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnQuickStar"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="6dp"
                 android:src="@drawable/ic_browser_star"
                 android:background="@drawable/bg_circle_btn"
                 android:contentDescription="@string/browser_bookmark_add"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnQuickReload"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:src="@drawable/ic_browser_refresh"
                 android:background="@drawable/bg_circle_btn"
                 android:contentDescription="@string/browser_refresh"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
         </LinearLayout>
@@ -782,142 +824,142 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginStart="10dp"
-            android:layout_marginEnd="10dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
             android:background="@color/browser_divider" />
 
         <TextView
             android:id="@+id/miNewTab"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_add"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_new_tab"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miHistory"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_history"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_history"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miBookmarks"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_star"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_bookmarks"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miRecentClosed"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:drawableStart="@drawable/ic_browser_tab"
-            android:drawablePadding="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:drawableStart="@drawable/ic_browser_history"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_recent_closed"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miFind"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_find"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_find_in_page"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miClear"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_clear"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_clear_data"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miDesktop"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_desktop"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_desktop_mode"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/miLog"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_log"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_console_log"
             android:textColor="@color/browser_url_text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginStart="10dp"
-            android:layout_marginEnd="10dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
             android:background="@color/browser_divider" />
 
         <TextView
             android:id="@+id/miClose"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:drawableStart="@drawable/ic_browser_close"
-            android:drawablePadding="10dp"
+            android:drawablePadding="8dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_close"
             android:textColor="@color/browser_log_error"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!-- ── 浮层：列表抽屉（历史记录 / 书签 / 最近打开的标签页 共用） ── -->
@@ -925,7 +967,7 @@
         android:id="@+id/listSheet"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginTop="140dp"
+        android:layout_marginTop="112dp"
         android:layout_gravity="bottom"
         android:orientation="vertical"
         android:background="@drawable/bg_sheet"
@@ -935,17 +977,17 @@
             android:layout_width="34dp"
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="2dp"
             android:background="@color/browser_divider" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="36dp"
+            android:layout_height="32dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="10dp">
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:id="@+id/sheetTitle"
@@ -953,30 +995,30 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:textColor="@color/browser_url_text"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/btnSheetClear"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="24dp"
                 android:gravity="center"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:background="@drawable/bg_toolbar_btn"
                 android:textColor="@color/browser_url_hint_color"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:visibility="gone" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnSheetClose"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:layout_marginStart="4dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="2dp"
                 android:src="@drawable/ic_browser_close"
                 android:background="@drawable/bg_toolbar_btn"
                 android:contentDescription="@string/browser_close"
-                android:padding="6dp"
+                android:padding="5dp"
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
         </LinearLayout>
@@ -985,10 +1027,10 @@
             android:id="@+id/sheetEmpty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:padding="24dp"
+            android:padding="18dp"
             android:gravity="center"
             android:textColor="@color/browser_url_hint_color"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:visibility="gone" />
 
         <ListView
@@ -998,9 +1040,9 @@
             android:layout_weight="1"
             android:divider="@null"
             android:dividerHeight="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="10dp" />
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="8dp" />
     </LinearLayout>
 
 </FrameLayout>

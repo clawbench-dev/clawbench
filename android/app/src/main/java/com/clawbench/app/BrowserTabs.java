@@ -25,11 +25,18 @@ final class BrowserTabs {
         final String url;
         final String title;
         final boolean active;
+        /** 站点图标（data URL；空 = 还没有，用首字母占位）。会话恢复 / 最近关闭都存它。 */
+        final String favicon;
 
         Entry(String url, String title, boolean active) {
+            this(url, title, active, "");
+        }
+
+        Entry(String url, String title, boolean active, String favicon) {
             this.url = url == null ? "" : url;
             this.title = title == null ? "" : title;
             this.active = active;
+            this.favicon = BrowserFavicon.clean(favicon);
         }
     }
 
@@ -44,6 +51,7 @@ final class BrowserTabs {
                     o.put("url", e.url);
                     o.put("title", e.title);
                     o.put("active", e.active);
+                    if (!e.favicon.isEmpty()) o.put("favicon", e.favicon);
                     arr.put(o);
                 } catch (Exception ignored) {
                     // 字段都是基本类型，不该发生。
@@ -65,7 +73,8 @@ final class BrowserTabs {
                 if (o == null) continue;
                 String url = o.optString("url", "");
                 if (url.isEmpty() || !EmbeddedBrowser.isAllowedUrl(url)) continue;
-                out.add(new Entry(url, o.optString("title", ""), o.optBoolean("active", false)));
+                out.add(new Entry(url, o.optString("title", ""), o.optBoolean("active", false),
+                        o.optString("favicon", "")));
             }
         } catch (Exception e) {
             AppLog.w("ClawBench-Browser", "BrowserTabs.parse failed", e);

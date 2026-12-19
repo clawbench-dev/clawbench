@@ -350,4 +350,173 @@ public class BrowserActivityChromeMobileTest {
         assertTrue("菜单里有「最近打开的标签页」", src.contains("R.id.miRecentClosed"));
         assertTrue("有封顶", src.contains("RECENT_CLOSED_MAX"));
     }
+
+    // ── 站点图标要出现在标签 / 书签 / 历史里（不是只有首字母） ─────────────
+
+    @Test
+    public void pageIconsAreShownWhereTheUserSeesPages() throws Exception {
+        String src = activitySource();
+        String xml = layoutSource();
+        // 图标是先收成 data URL、再解回位图画；拿不到才退回首字母。
+        assertTrue(src.contains("decodeFavicon("));
+        assertTrue("列表行 / 常用站点共用的图标位", src.contains("buildFaviconSlot("));
+        assertTrue("静态图标位（继续使用卡片、当前页卡片）", src.contains("showFaviconSlot("));
+        // 布局里那两处图标位要有 ImageView（只靠 TextView 只能画首字母）。
+        assertTrue(xml.contains("android:id=\"@+id/continueFavIcon\""));
+        assertTrue(xml.contains("android:id=\"@+id/overlayPageFavIcon\""));
+        // 列表抽屉的行带图标；历史/书签/最近关闭都从各自的记录里取。
+        assertTrue(src.contains("e.favicon"));
+        // 图标比页面晚到一点：收到之后补进历史 / 书签，并重画已开着的浮层。
+        assertTrue(src.contains("history.setFavicon("));
+        assertTrue(src.contains("bookmarks.setFavicon("));
+        assertTrue("记历史时带上图标", src.contains("history.record(url, tab.title, System.currentTimeMillis(), tab.favicon)"));
+        assertTrue("收藏时带上图标", src.contains("bookmarks.toggle(tab.url, tab.title, System.currentTimeMillis(),"));
+        assertTrue("会话恢复也要把图标带回来", src.contains("tab.favicon = e.favicon"));
+        assertTrue("标签切换器卡片用站点图标", src.contains("decodeFavicon(tab.favicon)"));
+    }
+
+    // ── 图标来自主项目同一个库（lucide），不是安卓自己手绘的 ──────────────
+
+    @Test
+    public void browserChromeIconsComeFromLucide() throws Exception {
+        String[] icons = {
+                "ic_browser_add", "ic_browser_ai", "ic_browser_back", "ic_browser_clear",
+                "ic_browser_close", "ic_browser_desktop", "ic_browser_find",
+                "ic_browser_find_down", "ic_browser_find_up", "ic_browser_forward",
+                "ic_browser_history", "ic_browser_home", "ic_browser_log", "ic_browser_more",
+                "ic_browser_refresh", "ic_browser_share", "ic_browser_edit", "ic_browser_star",
+                "ic_browser_star_filled", "ic_browser_globe", "ic_copy", "ic_select_all",
+        };
+        for (String name : icons) {
+            String xml = read("app/src/main/res/drawable/" + name + ".xml");
+            assertTrue(name + " 要标明图形来自 lucide（与 Web 前端同一套图标）",
+                    xml.contains("lucide"));
+            assertTrue(name + " 是 lucide 那种描边图标（stroke 2）",
+                    xml.contains("android:strokeWidth=\"2\""));
+            if (!"ic_browser_star_filled".equals(name)) {
+                // 实心那颗星（已收藏）是唯一填色的，其余都是空心的描边图标。
+                assertTrue(name + " 是空心的描边图标",
+                        xml.contains("android:fillColor=\"#00000000\""));
+            }
+        }
+    }
+
+    // ── 控件收紧（参照主应用那一套尺寸，不再是原来那套偏大的） ──────────
+
+    @Test
+    public void theChromeIsCompactLikeTheMainApp() throws Exception {
+        String xml = layoutSource();
+        assertTrue("工具条这一行不能比 44dp 还高（原来是 52dp）",
+                topLevelDp(xml, "browserToolbar", "layout_height") <= 44);
+        assertTrue("工具条上的按钮不能比 32dp 还大（原来是 38dp）",
+                topLevelDp(xml, "btnHome", "layout_width") <= 32);
+        assertTrue("地址栏不能比 30dp 还高（原来是 36dp）",
+                topLevelDp(xml, "urlBar", "layout_height") <= 30);
+        assertTrue("右上角菜单的宽度不能比 228dp 还宽（原来是 256dp）",
+                topLevelDp(xml, "menuPopup", "layout_width") <= 228);
+        assertTrue("菜单里每一项不能比 34dp 还高（原来是 42dp）",
+                topLevelDp(xml, "miHistory", "layout_height") <= 34);
+    }
+
+    /** 读某个控件开标签上的一个 dp 尺寸（拿不到返回一个很大的数，让断言红）。 */
+    private static int topLevelDp(String xml, String id, String attr) {
+        int at = xml.indexOf("android:id=\"@+id/" + id + "\"");
+        if (at < 0) return Integer.MAX_VALUE;
+        int start = xml.lastIndexOf('<', at);
+        int end = xml.indexOf('>', at);
+        if (start < 0 || end < 0) return Integer.MAX_VALUE;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("android:" + attr + "=\"(\\d+)dp\"").matcher(xml.substring(start, end));
+        return m.find() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
+    }
+
+    // ── 工具条右对齐 / 新标签页那个大图标 ─────────────────────────────────
+
+    @Test
+    public void theTabCountAndMenuSitOnTheRightEvenWithoutTheAddressBar() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        // 新标签页上地址栏与「+」都收起来了，得有一个弹性占位把剩下两个按钮顶到最右
+        // （没有它，截图里三个图标全挤在左边）。
+        int spacer = xml.indexOf("android:id=\"@+id/toolbarSpacer\"");
+        int tabs = xml.indexOf("android:id=\"@+id/btnTabs\"");
+        int more = xml.indexOf("android:id=\"@+id/btnMore\"");
+        assertTrue("要有弹性占位", spacer > 0);
+        assertTrue("占位在标签数前面", spacer < tabs);
+        assertTrue("标签数在菜单前面", tabs < more);
+        int start = xml.lastIndexOf('<', spacer);
+        int end = xml.indexOf('>', spacer);
+        String tag = xml.substring(start, end);
+        assertTrue("占位要吃掉剩下的宽度", tag.contains("android:layout_weight=\"1\""));
+        // 只有新标签页（地址栏收起）时才需要它。
+        assertTrue(src.contains("R.id.toolbarSpacer"));
+    }
+
+    @Test
+    public void theNewTabMarkIsABrowserIconNotTheLetterC() throws Exception {
+        String xml = layoutSource();
+        int at = xml.indexOf("android:id=\"@+id/newTabLogo\"");
+        assertTrue(at > 0);
+        int start = xml.lastIndexOf('<', at);
+        String tag = xml.substring(start, xml.indexOf('>', at));
+        assertTrue("新标签页顶上那个是图标（ImageView）", tag.startsWith("<ImageView"));
+        assertTrue("用浏览器图标（lucide globe），不再是写死的字母 C",
+                tag.contains("@drawable/ic_browser_globe"));
+        assertFalse("不再有那个「C」", tag.contains("android:text=\"C\""));
+        assertTrue(activitySource().contains("R.id.newTabLogo"));
+    }
+
+    // ── 搜索页的按钮要真的点得动 ─────────────────────────────────────────
+
+    /** 取一个方法的方法体（从签名开始到配对的大括号为止）。 */
+    private static String methodBody(String src, String signature) {
+        int at = src.indexOf(signature);
+        if (at < 0) return "";
+        int brace = src.indexOf('{', at);
+        int depth = 0;
+        for (int i = brace; i < src.length(); i++) {
+            char c = src.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return src.substring(at, i + 1);
+            }
+        }
+        return "";
+    }
+
+    @Test
+    public void everySearchPageButtonHasAClickHandler() throws Exception {
+        // 这四个按钮曾经只设了 tint、一个都没绑点击：看起来是按钮，点了没反应。
+        String body = methodBody(activitySource(), "private void setupAddressOverlay()");
+        assertTrue("要有绑点击的那一段", !body.isEmpty());
+        for (String id : new String[]{
+                "btnOverlayBack", "btnOverlayShare", "btnOverlayCopy", "btnOverlayEdit"}) {
+            int at = body.indexOf("R.id." + id);
+            assertTrue(id + " 要在 setupAddressOverlay 里出现", at >= 0);
+            assertTrue(id + " 后面要跟着 setOnClickListener",
+                    body.indexOf("setOnClickListener", at) > at);
+        }
+        // 三个动作各自在做该做的事。
+        String src = activitySource();
+        assertTrue("分享走系统分享面板", src.contains("Intent.ACTION_SEND"));
+        assertTrue("复制写进剪贴板", src.contains("setPrimaryClip("));
+        assertTrue("编辑把网址放进输入框并全选", src.contains("setSelection(0, overlayInput.getText().length())"));
+    }
+
+    @Test
+    public void theSearchPageCardIconsAreShareAndPencilNotUploadAndArrow() throws Exception {
+        // 分享那颗以前抄的是 lucide 的 share——形状是向上的箭头，看着像「上传」。
+        String share = read("app/src/main/res/drawable/ic_browser_share.xml");
+        assertTrue("分享图标是 lucide share-2（三个圆点连着）", share.contains("share-2"));
+        // 编辑那颗以前借的是「前进」的箭头，跟它要干的事（改网址）没关系。
+        String edit = read("app/src/main/res/drawable/ic_browser_edit.xml");
+        assertTrue("编辑图标是 lucide pencil", edit.contains("pencil"));
+        String xml = layoutSource();
+        int at = xml.indexOf("android:id=\"@+id/btnOverlayEdit\"");
+        assertTrue(at > 0);
+        int start = xml.lastIndexOf('<', at);
+        assertTrue("编辑按钮用铅笔图标，不再是前进箭头",
+                xml.substring(start, xml.indexOf('>', at)).contains("@drawable/ic_browser_edit"));
+    }
 }

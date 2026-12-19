@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lucide 图标 pencil：图形数据抄自项目的 lucide-vue-next（与 Web 前端同一套
+     图标），两端形状保持一致——不再自己手绘。搜索页当前页卡片上的「编辑网址」用它
+     （以前借的是「前进」的箭头，跟要干的事没关系）。
+     描边风格照 lucide 默认（stroke-width 2、圆头圆角），颜色由 ImageView 的 tint 决定。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 21.174 6.812 a 1 1 0 0 0 -3.986 -3.987 L 3.842 16.174 a 2 2 0 0 0 -.5 .83 l -1.321 4.352 a .5 .5 0 0 0 .623 .622 l 4.353 -1.32 a 2 2 0 0 0 .83 -.497 z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="m 15 5 4 4" />
+</vector>

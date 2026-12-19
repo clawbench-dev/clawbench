@@ -1,11 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Delete/clear data icon for browser toolbar -->
+<!-- lucide 图标 trash-2：图形数据抄自项目的 lucide-vue-next
+     （Web 前端用的是同一套图标），两端形状保持一致——不再自己手绘。
+     描边风格照 lucide 默认（stroke-width 2、圆头圆角），颜色由 ImageView 的 tint 决定。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#8b949e"
-        android:pathData="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 10 11 v 6" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 14 11 v 6" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 19 6 v 14 a 2 2 0 0 1 -2 2 H 7 a 2 2 0 0 1 -2 -2 V 6" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 3 6 h 18" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 8 6 V 4 a 2 2 0 0 1 2 -2 h 4 a 2 2 0 0 1 2 2 v 2" />
 </vector>

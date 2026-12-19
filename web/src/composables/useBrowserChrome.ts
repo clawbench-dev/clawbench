@@ -28,6 +28,14 @@ export interface HistoryEntry {
   url: string
   title: string
   visitedAt: number
+  /**
+   * 站点图标（http(s) 地址或 data URL；空 = 还没有）。
+   *
+   * 列表里没有图标就退回首字母——用户明明打开过这个站，列表却只画一个首字母，
+   * 看起来像图标没加载出来。牌子是「有没有」，不是「必填」：老数据 / 拿不到图标
+   * 的站点照样存一条空串。
+   */
+  favicon: string
 }
 
 /** 新标签页上的一个常用站点。 */
@@ -35,6 +43,7 @@ export interface TopSite {
   url: string
   title: string
   visits: number
+  favicon: string
 }
 
 /** 地址栏下拉里的一条联想。 */
@@ -57,6 +66,8 @@ export interface BookmarkEntry {
   url: string
   title: string
   addedAt: number
+  /** 站点图标（空 = 用首字母占位）。 */
+  favicon: string
 }
 
 /** 一个最近关掉的标签。 */
@@ -64,6 +75,8 @@ export interface ClosedTabEntry {
   url: string
   title: string
   closedAt: number
+  /** 站点图标（空 = 用首字母占位）。 */
+  favicon: string
 }
 
 export const HISTORY_MAX = 300
@@ -73,6 +86,8 @@ export const RECENT_MAX = 6
 export const SAVED_TABS_MAX = 8
 export const BOOKMARKS_MAX = 200
 export const CLOSED_MAX = 20
+/** 一条图标最多留多少字符（存进 localStorage，超大的值会把存储撑爆）。 */
+export const FAVICON_MAX = 8192
 
 /** 只认 http/https：其它协议不进历史、也不恢复。 */
 export function isRecordableUrl(url: string): boolean {
@@ -84,16 +99,36 @@ export function isRecordableUrl(url: string): boolean {
   }
 }
 
-/** 往一份历史里记一条，返回新数组（最新在前、同网址只留最近一次）。 */
+/**
+ * 清洗一条图标值：只认 http(s) 地址或 data:image/（网页给的那两种），
+ * 不合规 / 太长就丢掉——调用方据此退回字母占位。
+ */
+export function cleanFavicon(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const s = value.trim()
+  if (!s || s.length > FAVICON_MAX) return ''
+  if (s.startsWith('data:image/')) return s.indexOf(',') > 0 ? s : ''
+  if (s.startsWith('https://') || s.startsWith('http://')) return s
+  return ''
+}
+
+/**
+ * 往一份历史里记一条，返回新数组（最新在前、同网址只留最近一次）。
+ *
+ * 新的一次没带图标时沿用这条记录原来那个：页面刚加载完还没收到图标时记下的
+ * 历史，不该把已有的图标擦掉。
+ */
 export function recordInto(
   entries: HistoryEntry[],
   url: string,
   title: string,
   visitedAt: number,
+  favicon = '',
 ): HistoryEntry[] {
   if (!isRecordableUrl(url)) return entries
   const rest = entries.filter((e) => e.url !== url)
-  const next = [{ url, title: title || '', visitedAt }, ...rest]
+  const kept = cleanFavicon(favicon) || entries.find((e) => e.url === url)?.favicon || ''
+  const next = [{ url, title: title || '', visitedAt, favicon: kept }, ...rest]
   return next.length > HISTORY_MAX ? next.slice(0, HISTORY_MAX) : next
 }
 
@@ -115,7 +150,12 @@ export function topSitesOf(entries: HistoryEntry[], limit = TOP_SITES_MAX): TopS
   }
   const sites: TopSite[] = []
   for (const [host, entry] of first) {
-    sites.push({ url: entry.url, title: entry.title || entry.url, visits: counts.get(host) ?? 1 })
+    sites.push({
+      url: entry.url,
+      title: entry.title || entry.url,
+      visits: counts.get(host) ?? 1,
+      favicon: entry.favicon || '',
+    })
   }
   sites.sort((a, b) => b.visits - a.visits)
   return sites.slice(0, limit)
@@ -155,13 +195,14 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
     const out: HistoryEntry[] = []
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue
-      const e = item as { url?: unknown; title?: unknown; visitedAt?: unknown }
+      const e = item as { url?: unknown; title?: unknown; visitedAt?: unknown; favicon?: unknown }
       const url = typeof e.url === 'string' ? e.url : ''
       if (!isRecordableUrl(url)) continue
       out.push({
         url,
         title: typeof e.title === 'string' ? e.title : '',
         visitedAt: typeof e.visitedAt === 'number' ? e.visitedAt : 0,
+        favicon: cleanFavicon(e.favicon),
       })
       if (out.length >= HISTORY_MAX) break
     }
@@ -277,13 +318,14 @@ export function parseBookmarks(raw: string | null): BookmarkEntry[] {
     const out: BookmarkEntry[] = []
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue
-      const e = item as { url?: unknown; title?: unknown; addedAt?: unknown }
+      const e = item as { url?: unknown; title?: unknown; addedAt?: unknown; favicon?: unknown }
       const url = typeof e.url === 'string' ? e.url : ''
       if (!isRecordableUrl(url)) continue
       out.push({
         url,
         title: typeof e.title === 'string' ? e.title : '',
         addedAt: typeof e.addedAt === 'number' ? e.addedAt : 0,
+        favicon: cleanFavicon(e.favicon),
       })
       if (out.length >= BOOKMARKS_MAX) break
     }
@@ -302,13 +344,14 @@ export function parseClosedTabs(raw: string | null): ClosedTabEntry[] {
     const out: ClosedTabEntry[] = []
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue
-      const e = item as { url?: unknown; title?: unknown; closedAt?: unknown }
+      const e = item as { url?: unknown; title?: unknown; closedAt?: unknown; favicon?: unknown }
       const url = typeof e.url === 'string' ? e.url : ''
       if (!isRecordableUrl(url)) continue
       out.push({
         url,
         title: typeof e.title === 'string' ? e.title : '',
         closedAt: typeof e.closedAt === 'number' ? e.closedAt : 0,
+        favicon: cleanFavicon(e.favicon),
       })
       if (out.length >= CLOSED_MAX) break
     }
@@ -371,13 +414,35 @@ export function loadHistory(): void {
   }
 }
 
-/** 记一条访问（同网址只留最近一次）。 */
-export function recordVisit(url: string, title: string, visitedAt = Date.now()): void {
+/** 记一条访问（同网址只留最近一次；favicon 非空时一起记下）。 */
+export function recordVisit(
+  url: string,
+  title: string,
+  visitedAt = Date.now(),
+  favicon = '',
+): void {
   loadHistory()
-  const next = recordInto(history.value, url, title, visitedAt)
+  const next = recordInto(history.value, url, title, visitedAt, favicon)
   if (next === history.value) return
   history.value = next
   persist()
+}
+
+/**
+ * 补上某条历史的站点图标（图标往往比页面标题晚到一点）。
+ * 没这条历史 / 图标为空 / 没变化就什么都不做。
+ */
+export function setHistoryFavicon(url: string, favicon: string): void {
+  loadHistory()
+  const icon = cleanFavicon(favicon)
+  if (!url || !icon) return
+  let changed = false
+  history.value = history.value.map((e) => {
+    if (e.url !== url || e.favicon === icon) return e
+    changed = true
+    return { ...e, favicon: icon }
+  })
+  if (changed) persist()
 }
 
 /** 删一条历史。 */
@@ -427,17 +492,40 @@ export function isBookmarked(url: string | undefined): boolean {
  * 收藏 / 取消收藏（点星标就是这一下）。
  * @returns true = 这次是「加进书签」，false = 这次是「取消收藏」
  */
-export function toggleBookmark(url: string, title: string, addedAt = Date.now()): boolean {
+export function toggleBookmark(
+  url: string,
+  title: string,
+  addedAt = Date.now(),
+  favicon = '',
+): boolean {
   loadBookmarks()
   if (!isRecordableUrl(url)) return false
   if (isBookmarked(url)) {
     removeBookmark(url)
     return false
   }
-  bookmarks.value = [{ url, title: title || '', addedAt }, ...bookmarks.value]
-    .slice(0, BOOKMARKS_MAX)
+  bookmarks.value = [
+    { url, title: title || '', addedAt, favicon: cleanFavicon(favicon) },
+    ...bookmarks.value,
+  ].slice(0, BOOKMARKS_MAX)
   persistBookmarks()
   return true
+}
+
+/**
+ * 补上某个书签的站点图标（收藏时图标可能还没到，之后收到了再补）。
+ */
+export function setBookmarkFavicon(url: string, favicon: string): void {
+  loadBookmarks()
+  const icon = cleanFavicon(favicon)
+  if (!url || !icon) return
+  let changed = false
+  bookmarks.value = bookmarks.value.map((b) => {
+    if (b.url !== url || b.favicon === icon) return b
+    changed = true
+    return { ...b, favicon: icon }
+  })
+  if (changed) persistBookmarks()
 }
 
 /** 删一个书签。 */
@@ -477,12 +565,19 @@ export function loadClosedTabs(): void {
   }
 }
 
-/** 关掉一个标签时记一条（同网址只留最近一次，封顶 CLOSED_MAX 条）。 */
-export function pushRecentlyClosed(url: string, title: string, closedAt = Date.now()): void {
+/** 关掉一个标签时记一条（同网址只留最近一次，封顶 CLOSED_MAX 条，带站点图标）。 */
+export function pushRecentlyClosed(
+  url: string,
+  title: string,
+  closedAt = Date.now(),
+  favicon = '',
+): void {
   loadClosedTabs()
   if (!isRecordableUrl(url)) return
   const rest = closedTabs.value.filter((e) => e.url !== url)
-  closedTabs.value = [{ url, title: title || '', closedAt }, ...rest].slice(0, CLOSED_MAX)
+  const kept = cleanFavicon(favicon) || closedTabs.value.find((e) => e.url === url)?.favicon || ''
+  closedTabs.value = [{ url, title: title || '', closedAt, favicon: kept }, ...rest]
+    .slice(0, CLOSED_MAX)
   persistClosed()
 }
 

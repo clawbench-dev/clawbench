@@ -67,6 +67,25 @@ public class BrowserBookmarksTest {
     }
 
     @Test
+    public void faviconIsStoredWithTheBookmarkAndCanBeFilledInLater() {
+        String icon = "data:image/png;base64,AAAA";
+        BrowserBookmarks b = new BrowserBookmarks();
+        // 收藏时图标已经有了：存进去、读回来还在。
+        assertTrue(b.toggle("https://a.test/", "A", 1, icon));
+        BrowserBookmarks back = BrowserBookmarks.parse(b.serialize());
+        assertEquals(icon, back.all().get(0).favicon);
+
+        // 收藏时还没图标（或老数据没有这个字段）：之后图标到了补上。
+        BrowserBookmarks late = new BrowserBookmarks();
+        late.add("https://b.test/", "B", 2);
+        assertEquals("", late.all().get(0).favicon);
+        assertTrue(late.setFavicon("https://b.test/", icon));
+        assertEquals(icon, BrowserBookmarks.parse(late.serialize()).all().get(0).favicon);
+        assertFalse("同一条再补一次 = 没改", late.setFavicon("https://b.test/", icon));
+        assertFalse("不在书签里的网址不新建条目", late.setFavicon("https://nope.test/", icon));
+    }
+
+    @Test
     public void garbageIsIgnoredInsteadOfThrowing() {
         assertTrue(BrowserBookmarks.parse("not json").all().isEmpty());
         assertTrue(BrowserBookmarks.parse("{\"a\":1}").all().isEmpty());

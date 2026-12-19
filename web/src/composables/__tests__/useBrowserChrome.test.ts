@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 
 import {
   _resetBrowserChromeForTest,
+  cleanFavicon,
   clearBookmarks,
   clearBrowserData,
   clearHistory,
@@ -31,6 +32,8 @@ import {
   removeRecentlyClosed,
   removeVisit,
   serializeSavedTabs,
+  setBookmarkFavicon,
+  setHistoryFavicon,
   shortHost,
   suggestFor,
   toggleBookmark,
@@ -45,7 +48,7 @@ beforeEach(() => {
 })
 
 function entry(url: string, title = '', visitedAt = 1000): HistoryEntry {
-  return { url, title, visitedAt }
+  return { url, title, visitedAt, favicon: '' }
 }
 
 describe('isRecordableUrl', () => {
@@ -395,5 +398,75 @@ describe('recently closed tabs', () => {
     ]))
     loadClosedTabs()
     expect(useBrowserChrome().closedTabs.value).toHaveLength(1)
+  })
+})
+
+// ── 站点图标（favicon）：历史 / 书签 / 最近关闭都要存得住 ──────────────────
+
+describe('site icons (favicons)', () => {
+  const ICON = 'https://a.test/favicon.ico'
+  const DATA_ICON = 'data:image/png;base64,AAAA'
+
+  it('accepts http(s) and data:image values, and throws away everything else', () => {
+    expect(cleanFavicon(ICON)).toBe(ICON)
+    expect(cleanFavicon(DATA_ICON)).toBe(DATA_ICON)
+    expect(cleanFavicon('javascript:alert(1)')).toBe('')
+    expect(cleanFavicon('file:///etc/passwd')).toBe('')
+    expect(cleanFavicon('data:text/html,hi')).toBe('')
+    expect(cleanFavicon('')).toBe('')
+    expect(cleanFavicon(null)).toBe('')
+    expect(cleanFavicon('https://a.test/' + 'x'.repeat(9000))).toBe('')
+  })
+
+  it('records the icon with the visit and reads it back', () => {
+    recordVisit('https://a.test/', 'A', 1, ICON)
+    expect(useBrowserChrome().history.value[0].favicon).toBe(ICON)
+    const back = parseHistory(localStorage.getItem('clawbench_browser_history'))
+    expect(back[0].favicon).toBe(ICON)
+  })
+
+  it('keeps the old icon when a later visit carries none', () => {
+    recordVisit('https://a.test/', 'A', 1, ICON)
+    // 页面加载完还没收到图标时又记了一次历史：不能把已有图标擦掉。
+    recordVisit('https://a.test/', 'A2', 2)
+    expect(useBrowserChrome().history.value[0].favicon).toBe(ICON)
+  })
+
+  it('fills the icon in for a history row and hands it to top sites', () => {
+    recordVisit('https://a.test/', 'A', 1)
+    expect(useBrowserChrome().history.value[0].favicon).toBe('')
+    setHistoryFavicon('https://a.test/', ICON)
+    expect(useBrowserChrome().history.value[0].favicon).toBe(ICON)
+    expect(topSitesOf(useBrowserChrome().history.value)[0].favicon).toBe(ICON)
+    // 不在历史里的网址不新建条目。
+    setHistoryFavicon('https://nope.test/', ICON)
+    expect(useBrowserChrome().history.value).toHaveLength(1)
+  })
+
+  it('stores the icon with a bookmark, and can fill it in later', () => {
+    toggleBookmark('https://a.test/', 'A', 1, ICON)
+    expect(useBrowserChrome().bookmarks.value[0].favicon).toBe(ICON)
+    expect(parseBookmarks(localStorage.getItem('clawbench_browser_bookmarks'))[0].favicon).toBe(ICON)
+
+    toggleBookmark('https://b.test/', 'B', 2)
+    expect(useBrowserChrome().bookmarks.value.find((b) => b.url === 'https://b.test/')?.favicon).toBe('')
+    setBookmarkFavicon('https://b.test/', DATA_ICON)
+    expect(useBrowserChrome().bookmarks.value.find((b) => b.url === 'https://b.test/')?.favicon).toBe(DATA_ICON)
+    setBookmarkFavicon('https://nope.test/', ICON)
+    expect(useBrowserChrome().bookmarks.value).toHaveLength(2)
+  })
+
+  it('stores the icon with a recently-closed tab and parses it back', () => {
+    pushRecentlyClosed('https://a.test/', 'A', 1, ICON)
+    expect(useBrowserChrome().closedTabs.value[0].favicon).toBe(ICON)
+    expect(parseClosedTabs(localStorage.getItem('clawbench_browser_closed'))[0].favicon).toBe(ICON)
+  })
+
+  it('drops junk stored icons instead of putting them into the page', () => {
+    localStorage.setItem('clawbench_browser_history', JSON.stringify([
+      { url: 'https://a.test/', title: 'A', visitedAt: 1, favicon: 'javascript:alert(1)' },
+    ]))
+    loadHistory()
+    expect(useBrowserChrome().history.value[0].favicon).toBe('')
   })
 })

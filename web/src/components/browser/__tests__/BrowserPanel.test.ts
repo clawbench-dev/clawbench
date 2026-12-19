@@ -1060,3 +1060,74 @@ describe('the retry button on a failed page', () => {
     expect(wrapper.find('[data-role="browser-load-error"]').exists()).toBe(false)
   })
 })
+
+describe('site icons in the list sheet', () => {
+  it('shows the page icon on a history row instead of a letter', async () => {
+    recordVisit('https://icon.test/', 'Icon', 1, 'https://icon.test/favicon.ico')
+    const wrapper = await mountPanelWithPage()
+    await openSheetViaMenu(wrapper, 'history')
+    const img = wrapper.find('.browser-history-row .browser-history-fav-img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe('https://icon.test/favicon.ico')
+  })
+
+  it('shows the page icon on a bookmark row too', async () => {
+    toggleBookmark('https://marked.test/', 'Marked', 1, 'https://marked.test/favicon.ico')
+    const wrapper = await mountPanelWithPage()
+    await openSheetViaMenu(wrapper, 'bookmarks')
+    expect(wrapper.find('.browser-history-fav-img').attributes('src'))
+      .toBe('https://marked.test/favicon.ico')
+  })
+
+  it('falls back to the letter when the row has no icon', async () => {
+    recordVisit('https://noicon.test/', 'NoIcon', 1)
+    const wrapper = await mountPanelWithPage()
+    await openSheetViaMenu(wrapper, 'history')
+    expect(wrapper.find('.browser-history-fav-img').exists()).toBe(false)
+    expect(wrapper.find('.browser-history-fav').text()).toBe('N')
+  })
+
+  it('falls back to the letter when the icon fails to load', async () => {
+    recordVisit('https://broken-icon.test/', 'Broken', 1, 'https://broken-icon.test/x.ico')
+    const wrapper = await mountPanelWithPage()
+    await openSheetViaMenu(wrapper, 'history')
+    await wrapper.find('.browser-history-fav-img').trigger('error')
+    await nextTick()
+    expect(wrapper.find('.browser-history-fav-img').exists()).toBe(false)
+    expect(wrapper.find('.browser-history-fav').text()).toBe('B')
+  })
+
+  it('remembers the page icon on the history and bookmark rows once the page sends it', async () => {
+    const wrapper = await mountPanelWithPage('https://fav.test/')
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    const nav = new Event('did-navigate')
+    ;(nav as unknown as { url: string }).url = 'https://fav.test/'
+    view.dispatchEvent(nav)
+    await nextTick()
+    // 收藏当前页（这时还没收到站点图标）。
+    await wrapper.find('[data-action="toggle-star"]').trigger('click')
+    await nextTick()
+    expect(useBrowserChrome().history.value.find((e) => e.url === 'https://fav.test/')?.favicon).toBe('')
+    // 图标到了：历史与书签两条记录都补上。
+    const ev = new Event('page-favicon-updated')
+    ;(ev as unknown as { favicons: string[] }).favicons = ['https://fav.test/favicon.ico']
+    view.dispatchEvent(ev)
+    await nextTick()
+    expect(useBrowserChrome().history.value.find((e) => e.url === 'https://fav.test/')?.favicon)
+      .toBe('https://fav.test/favicon.ico')
+    expect(useBrowserChrome().bookmarks.value.find((b) => b.url === 'https://fav.test/')?.favicon)
+      .toBe('https://fav.test/favicon.ico')
+  })
+
+  it('keeps the icon when a later navigation to the same page has none yet', async () => {
+    recordVisit('https://again.test/', 'Again', 1, 'https://again.test/favicon.ico')
+    const wrapper = await mountPanelWithPage('https://again.test/')
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    const nav = new Event('did-navigate')
+    ;(nav as unknown as { url: string }).url = 'https://again.test/'
+    view.dispatchEvent(nav)
+    await nextTick()
+    expect(useBrowserChrome().history.value.find((e) => e.url === 'https://again.test/')?.favicon)
+      .toBe('https://again.test/favicon.ico')
+  })
+})
