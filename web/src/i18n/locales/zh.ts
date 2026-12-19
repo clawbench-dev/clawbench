@@ -3359,6 +3359,7 @@ export default {
     findCount: '第 {active} 个，共 {total} 个',
     findNoResult: '没有找到',
     findUnsupported: '安卓上暂不支持页内查找',
+    menu: '菜单',
     more: '更多',
     home: '首页',
     openAddress: '打开搜索页',

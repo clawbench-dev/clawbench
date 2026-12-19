@@ -4,13 +4,13 @@ import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 
 /**
- * 浏览器面板的渲染契约（Chrome 移动版布局，界面以用户给的安卓 Chrome 截图为准）：
- * 顶部一条工具条（首页 / 地址栏 / 「+」/ 标签数 / 更多），没有后退前进刷新按钮；
- * 点地址栏展开搜索页；菜单在右上角弹出（顶部一排圆形快捷按钮 + 分组菜单）；
- * 标签切换器带缩略图 + 搜索标签页；历史 / 书签 / 最近关闭共用一个列表抽屉。
+ * The browser panel's rendering contract: tab strip on top, one toolbar row,
+ * one <webview> per tab carrying the right partition, and the empty state that
+ * stands in for a page that has not been opened yet.
  *
- * `<webview>` 在 jsdom 里不是真元素（那是 Electron 的页面元素），所以断言看的是
- * 标签上的属性——桌面壳的分区规则正是按那些属性来的。
+ * The `<webview>` element is not real in jsdom (it is an Electron page element),
+ * so the assertions are on the attributes the tag carries — those are what the
+ * desktop shell's partition rules are keyed to.
  */
 
 const apiPost = vi.fn()
@@ -30,13 +30,16 @@ vi.mock('@/composables/useGlobalEvents', () => ({
   }),
 }))
 
-// 地址栏（搜索页）里的本机地址会走端口映射（usePortForward.ensureBrowserLoopbackUrl）。
+// 地址栏里的本机地址会走端口映射（usePortForward.ensureBrowserLoopbackUrl）。
+// 那个组合式函数要原生桥与注册表，这里只验「地址栏这条路有没有调它、打开
+// 的是不是它返回的地址」。
 const ensureBrowserLoopbackUrl = vi.fn()
 vi.mock('@/composables/usePortForward', () => ({
   usePortForward: () => ({ ensureBrowserLoopbackUrl }),
 }))
 
-// 清除数据之后那句提示：只验「说了什么」，不验 toast 本身。
+// 新功能（星标 / 清数据 / 标签上限）会弹一句提示：只验「说了什么」，不验 toast 本身，
+// 也免得真实 toast 在测试里挂一堆计时器。
 const toastShow = vi.fn()
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: toastShow }),
@@ -62,7 +65,6 @@ const i18n = createI18n({
         back: 'Back',
         forward: 'Forward',
         reload: 'Reload',
-        addressPlaceholder: 'Enter a URL and press Enter',
         stop: 'Stop loading',
         aiWorking: 'AI is working',
         newTab: 'New tab',
@@ -75,15 +77,8 @@ const i18n = createI18n({
         findCount: '{active} of {total}',
         findNoResult: 'No results',
         findUnsupported: 'Find in page is not available on Android yet',
-        more: 'More',
-        home: 'Home',
-        openAddress: 'Open search page',
         searchHint: 'Search or type URL',
-        newTabContinue: 'Continue where you left off',
-        seeMore: 'See more',
-        share: 'Share',
-        copyLink: 'Copy link',
-        edit: 'Edit',
+        menu: 'Menu',
         bookmarks: 'Bookmarks',
         bookmarkAdd: 'Bookmark this page',
         bookmarkRemove: 'Remove bookmark',
@@ -94,12 +89,7 @@ const i18n = createI18n({
         recentClosedEmpty: 'No recently closed tabs',
         tabSearchPlaceholder: 'Search tabs',
         tabSearchEmpty: 'No matching tabs',
-        quickActions: 'Quick actions',
-        tabs: 'Tabs',
-        closeAllTabs: 'Close all',
         done: 'Done',
-        newTabAction: 'Open new tab',
-        menu: 'Menu',
         history: 'History',
         historyClear: 'Clear',
         historyEmpty: 'No history yet',
@@ -112,9 +102,6 @@ const i18n = createI18n({
         clearDataDone: 'Browsing data cleared',
         clearDataFailed: 'Clear failed',
         clearDataLocalOnly: 'Local history cleared',
-        newTabSearchPlaceholder: 'Search or type a URL',
-        newTabSites: 'Frequently visited',
-        newTabRecent: 'Recently visited',
         suggestKindHistory: 'History',
         suggestKindSearch: 'Search',
         suggestSearch: 'Search: {text}',
@@ -134,9 +121,6 @@ const i18n = createI18n({
   },
 })
 
-/** Every panel mounted in a test, so it can be unmounted afterwards. */
-const mounted: Array<{ unmount: () => void }> = []
-
 /** 清掉本机数据（历史 / 存下来的标签 / 书签 / 最近关闭）：面板会读写 localStorage。 */
 function resetBrowserStorage() {
   localStorage.removeItem('clawbench_browser_history')
@@ -144,6 +128,13 @@ function resetBrowserStorage() {
   localStorage.removeItem('clawbench_browser_bookmarks')
   localStorage.removeItem('clawbench_browser_closed')
 }
+
+/** Every panel mounted in a test, so it can be unmounted afterwards.
+ *
+ *  Without this the previous test's panel stays mounted and keeps watching the
+ *  parked URL — it takes the URL before the panel this test is about even
+ *  exists. (In the app there is only ever one BrowserPanel.) */
+const mounted: Array<{ unmount: () => void }> = []
 
 function mountPanel() {
   const wrapper = mount(BrowserPanel, {
@@ -154,123 +145,45 @@ function mountPanel() {
   return wrapper
 }
 
-/** 等一个标签的加载停稳（停放的网址挂上后 loading 为真，工具条上那时是「停止」）。 */
-async function settle(wrapper: ReturnType<typeof mountPanel>) {
-  for (const view of wrapper.findAll('[data-role="browser-webview"]')) {
-    view.element.dispatchEvent(new Event('did-stop-loading'))
-  }
-  await nextTick()
-}
-
-/** 挂一个「已经打开过网页」的面板：地址栏（搜索页入口）在那种状态下才显示。 */
-async function mountPanelWithPage(url = 'https://start.test/') {
-  parkBrowserUrl(url)
-  const wrapper = mountPanel()
-  await nextTick()
-  await settle(wrapper)
-  return wrapper
-}
-
-/** 在新标签页的搜索框里输入并回车（空标签的唯一输入入口）。 */
-async function typeInNewTab(wrapper: ReturnType<typeof mountPanel>, text: string) {
-  const input = wrapper.find('[data-role="browser-newtab-search"]')
-  expect(input.exists(), 'new tab search box').toBe(true)
-  if (text) await input.setValue(text)
-  await input.trigger('keydown.enter')
-  await nextTick()
-}
-
-/** 打开标签切换器。 */
-async function openSwitcher(wrapper: ReturnType<typeof mountPanel>) {
-  await wrapper.find('[data-action="tabs"]').trigger('click')
-  await nextTick()
-}
-
-/** 在切换器里点「打开新标签页」。 */
-async function clickNewTab(wrapper: ReturnType<typeof mountPanel>) {
-  await openSwitcher(wrapper)
-  const btn = wrapper.find('[data-role="browser-tab-switcher"] [data-action="new-tab"]')
-  expect(btn.exists(), 'new-tab card in switcher').toBe(true)
-  await btn.trigger('click')
-  await nextTick()
-}
-
-/** 打开菜单。 */
-async function openMenu(wrapper: ReturnType<typeof mountPanel>) {
-  await wrapper.find('[data-action="menu"]').trigger('click')
-  await nextTick()
-}
-
-/** 打开右上角菜单里的某一项（历史 / 书签 / 最近关闭）。 */
-async function openSheetViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'history' | 'bookmarks' | 'closed') {
-  await openMenu(wrapper)
-  await wrapper.find(`[data-action="menu-${kind === 'closed' ? 'closed' : kind}"]`).trigger('click')
-  await nextTick()
-}
-
-/** 有一页在显示时：点地址栏打开搜索页，拿到里面的输入框。 */
-async function openSearchPage(wrapper: ReturnType<typeof mountPanel>) {
-  const btn = wrapper.find('[data-action="open-search"]')
-  expect(btn.exists(), 'address bar button').toBe(true)
-  await btn.trigger('click')
-  await nextTick()
-  const input = wrapper.find('[data-role="browser-address"]')
-  expect(input.exists(), 'search input').toBe(true)
-  return input
-}
-
 beforeEach(() => {
   _resetBrowserPanelForTesting()
   _resetBrowserOpenForTest()
   resetBrowserStorage()
   _resetBrowserChromeForTest()
+  toastShow.mockReset()
   handlers.length = 0
   apiPost.mockReset()
-  toastShow.mockReset()
   apiPost.mockResolvedValue({ ok: true, owner: 'dev-1', paused: false })
   apiGet.mockReset()
   ensureBrowserLoopbackUrl.mockReset()
+  // 默认原样返回：不关心端口映射的用例里，地址就该原样打开。
   ensureBrowserLoopbackUrl.mockImplementation(async (url: string) => url)
   localStorage.setItem('clawbench_client_id', 'dev-1')
+  // The panel reads /api/browser/state through fetch (not apiGet); stub it.
   vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ owner: '', paused: false }) })))
 })
 
 afterEach(() => {
+  // 上一个用例挂载的面板如果不卸载，它会继续 watch 停放的网址，把这一条用例
+  // 要用的网址先取走（真实应用里只有一个面板，不会这样）。
   for (const w of mounted.splice(0)) w.unmount()
+  // 卸载时面板会把标签清单存下来（会话恢复）——不清掉下一条用例会恢复上一轮的标签。
+  resetBrowserStorage()
   localStorage.removeItem('clawbench_client_id')
 })
 
 describe('BrowserPanel', () => {
-  it('renders the top toolbar (home / address / new tab / tab count / more)', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    expect(wrapper.find('[data-action="home"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="open-search"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="tabs"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="menu"]').exists()).toBe(true)
-    // 工具条上有「+」
-    expect(wrapper.find('.browser-toolbar [data-action="new-tab"]').exists()).toBe(true)
-  })
-
-  it('has no back / forward / reload buttons in the toolbar any more', async () => {
-    // 截图里工具条上没有这三个：桌面上用 Alt+← / Alt+→ 后退前进，刷新在菜单里。
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const toolbar = wrapper.find('.browser-toolbar')
-    expect(toolbar.find('[data-action="back"]').exists()).toBe(false)
-    expect(toolbar.find('[data-action="forward"]').exists()).toBe(false)
-    expect(toolbar.find('[data-action="reload"]').exists()).toBe(false)
-  })
-
-  it('hides the address bar and the "+" on the new tab page (Chrome does the same)', async () => {
+  it('renders the toolbar buttons and the address bar', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    expect(wrapper.find('[data-action="open-search"]').exists()).toBe(false)
-    expect(wrapper.find('.browser-address--blank').exists()).toBe(true)
-    expect(wrapper.find('.browser-toolbar [data-action="new-tab"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="back"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="forward"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-address"]').exists()).toBe(true)
   })
 
   it('has no pause-AI button any more', async () => {
+    // 要中止就在对话里停：命令是一条一条来的，停了就不会有下一条。
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.find('[data-action="toggle-ai"]').exists()).toBe(false)
@@ -292,6 +205,8 @@ describe('BrowserPanel', () => {
     vi.stubGlobal('fetch', fetchSpy)
     try {
       wrapper.unmount()
+      // 卸载走的是带 keepalive 的那条 fetch（普通请求会被浏览器随页面取消）。
+      // 刷新 / 关页时卸载钩子不跑，那条路由面板的 pagehide 监听负责。
       const calls = fetchSpy.mock.calls as unknown as Array<[string, RequestInit]>
       const release = calls.find((c) => c[0] === '/api/browser/release')
       expect(release, 'unmount must release the claim').toBeDefined()
@@ -303,12 +218,17 @@ describe('BrowserPanel', () => {
   })
 
   it('shows no AI state at all while the AI is not doing anything', async () => {
+    // "AI 待命" sat there permanently and read as a status the user had to
+    // explain to themselves. The light only appears while something is happening.
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.find('[data-role="browser-ai-state"]').exists()).toBe(false)
   })
 
   it('marks the working state with an icon only, no words in the toolbar', async () => {
+    // The toolbar row already carries the address bar; a permanent sentence
+    // squeezed it. The label moved into the hover chip (aria-label keeps it
+    // readable for assistive tech).
     const wrapper = mountPanel()
     await nextTick()
     useBrowserPanel().busy.value = true
@@ -322,15 +242,19 @@ describe('BrowserPanel', () => {
   })
 
   it('re-claims on reconnect only while this device still owns the browser', async () => {
+    // 服务端在 socket 断开时清掉认领，所以重连后要补回去；但认领是「后来者
+    // 接管」，无条件补会把另一台设备正在进行的认领抢走（对方收到「已被接管」）。
     const wrapper = mountPanel()
     await nextTick()
     apiPost.mockClear()
 
+    // 被另一台设备接管：本地 claimed 变 false，重连不该抢回来。
     useBrowserPanel().claimed.value = false
     window.dispatchEvent(new Event('clawbench-reconnect'))
     await nextTick()
     expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
 
+    // 还认领着（只是网络抖了一下）：重连要把认领补回去。
     useBrowserPanel().claimed.value = true
     window.dispatchEvent(new Event('clawbench-reconnect'))
     await nextTick()
@@ -339,6 +263,8 @@ describe('BrowserPanel', () => {
   })
 
   it('releases the claim when the page goes away', async () => {
+    // 刷新 / 关页时 Vue 的卸载钩子不跑，只有 pagehide 会到——不处理它，
+    // 服务端就留着一条已经不存在的认领，AI 的命令推给空气、等满超时。
     const wrapper = mountPanel()
     await nextTick()
     const fetchSpy = vi.fn(async () => ({ ok: true, json: async () => ({}) }))
@@ -354,28 +280,35 @@ describe('BrowserPanel', () => {
     }
     wrapper.unmount()
   })
+
 })
 
 describe('loading state', () => {
-  it('shows the progress line and swaps more for stop while a page loads', async () => {
+  it('shows a spinner on the tab that is loading and swaps reload for stop', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
-    expect(wrapper.find('[data-role="browser-progress"]').exists()).toBe(true)
+    // Enter a URL → the tab starts loading.
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('.browser-tab-loading').exists()).toBe(true)
     expect(wrapper.find('[data-action="stop"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="reload"]').exists()).toBe(false)
   })
 
-  it('goes back to the menu button once the page stops loading', async () => {
+  it('goes back to reload once the page stops loading', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
     const view = wrapper.find('[data-role="browser-webview"]').element
     view.dispatchEvent(new Event('did-stop-loading'))
     await nextTick()
-    expect(wrapper.find('[data-role="browser-progress"]').exists()).toBe(false)
-    expect(wrapper.find('[data-action="stop"]').exists()).toBe(false)
-    expect(wrapper.find('[data-action="menu"]').exists()).toBe(true)
+    expect(wrapper.find('.browser-tab-loading').exists()).toBe(false)
+    expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
   })
 })
 
@@ -417,16 +350,15 @@ describe('find in page', () => {
   })
 })
 
-describe('page icons in the tab switcher', () => {
-  it('shows a letter stand-in for a tab with no icon yet', async () => {
+describe('page icons', () => {
+  it('shows a globe stand-in for a tab with no icon yet', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await openSwitcher(wrapper)
-    expect(wrapper.find('.browser-switcher-thumb-letter').exists()).toBe(true)
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(true)
     expect(wrapper.find('img.browser-tab-icon').exists()).toBe(false)
   })
 
-  it('shows the page icon once the page sends one', async () => {
+  it('replaces the globe with the page icon when the page sends one', async () => {
     const wrapper = mountPanel()
     await nextTick()
     const view = wrapper.find('[data-role="browser-webview"]').element
@@ -434,14 +366,13 @@ describe('page icons in the tab switcher', () => {
     ;(ev as unknown as { favicons: string[] }).favicons = ['https://example.com/favicon.ico']
     view.dispatchEvent(ev)
     await nextTick()
-    await openSwitcher(wrapper)
     const icon = wrapper.find('img.browser-tab-icon')
     expect(icon.exists()).toBe(true)
     expect(icon.attributes('src')).toBe('https://example.com/favicon.ico')
-    expect(wrapper.find('.browser-switcher-thumb-letter').exists()).toBe(false)
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(false)
   })
 
-  it('falls back to the letter when the icon fails to load', async () => {
+  it('falls back to the globe when the icon fails to load', async () => {
     const wrapper = mountPanel()
     await nextTick()
     const view = wrapper.find('[data-role="browser-webview"]').element
@@ -449,153 +380,73 @@ describe('page icons in the tab switcher', () => {
     ;(ev as unknown as { favicons: string[] }).favicons = ['https://example.com/broken.ico']
     view.dispatchEvent(ev)
     await nextTick()
-    await openSwitcher(wrapper)
     await wrapper.find('img.browser-tab-icon').trigger('error')
     await nextTick()
     expect(wrapper.find('img.browser-tab-icon').exists()).toBe(false)
-    expect(wrapper.find('.browser-switcher-thumb-letter').exists()).toBe(true)
+    expect(wrapper.find('.browser-tab-icon--fallback').exists()).toBe(true)
   })
 })
 
-describe('the new tab page', () => {
+describe('the empty state', () => {
   it('stands in for a tab that has not opened a page yet', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    const page = wrapper.find('[data-role="browser-newtab"]')
-    expect(page.exists()).toBe(true)
-    expect(page.find('[data-role="browser-newtab-search"]').exists()).toBe(true)
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.find('.empty-state').text()).toContain('No page open yet')
   })
 
   it('disappears once the tab has a page', async () => {
-    const wrapper = await mountPanelWithPage('http://localhost:3000/')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
-  })
-
-  it('shows frequent sites and the "continue where you left off" card', async () => {
-    recordVisit('https://often.test/1', 'Often 1', 1)
-    recordVisit('https://often.test/2', 'Often 2', 2)
-    recordVisit('https://rare.test/', 'Rare 3', 3)
+    parkBrowserUrl('http://localhost:3000/')
     const wrapper = mountPanel()
     await nextTick()
-    const page = wrapper.find('[data-role="browser-newtab"]')
-    expect(page.findAll('[data-action="newtab-site"]').length).toBeGreaterThan(0)
-    expect(page.text()).toContain('Often')
-    // 「继续使用此标签页」取最近访问的那一页（Rare 3）。
-    const cont = page.find('[data-action="newtab-continue"]')
-    expect(cont.exists()).toBe(true)
-    expect(cont.text()).toContain('Rare 3')
-  })
-
-  it('opens the continue card', async () => {
-    recordVisit('https://example.com/a', 'Example A', 1)
-    const wrapper = mountPanel()
-    await nextTick()
-    await wrapper.find('[data-action="newtab-continue"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com/a')
-  })
-
-  it('"see more" on the continue card opens the history sheet', async () => {
-    recordVisit('https://example.com/a', 'Example A', 1)
-    const wrapper = mountPanel()
-    await nextTick()
-    await wrapper.find('[data-action="newtab-more"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-sheet"]').attributes('data-sheet-kind')).toBe('history')
-  })
-
-  it('searches from the new tab box and leaves the new tab page', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await typeInNewTab(wrapper, 'weather tomorrow')
-    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toContain('bing.com/search')
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
   })
 })
 
-describe('the new tab search box', () => {
+describe('the address bar', () => {
   it('opens the normalised URL on Enter and leaves the empty state', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('https://example.com')
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
   })
 
-  it('does nothing on Enter with an empty input', async () => {
+  it('searches when the input is not a URL', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await typeInNewTab(wrapper, '')
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
-    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('about:blank')
-  })
-})
-
-describe('the address bar search page', () => {
-  it('opens from the toolbar address bar with an empty input (Chrome style)', async () => {
-    const wrapper = await mountPanelWithPage('https://example.com/a')
-    await nextTick()
-    const input = await openSearchPage(wrapper)
-    expect(wrapper.find('[data-role="browser-search-page"]').exists()).toBe(true)
-    expect((input.element as HTMLInputElement).value).toBe('')
-  })
-
-  it('shows the current page card and the frequent sites while the input is empty', async () => {
-    recordVisit('https://site.test/', 'Site', 1)
-    const wrapper = await mountPanelWithPage('https://example.com/a')
-    await nextTick()
-    await openSearchPage(wrapper)
-    const card = wrapper.find('[data-role="browser-page-card"]')
-    expect(card.exists()).toBe(true)
-    expect(card.text()).toContain('example.com')
-    expect(wrapper.find('[data-role="browser-search-sites"]').exists()).toBe(true)
-  })
-
-  it('navigates on Enter and closes the search page', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const input = await openSearchPage(wrapper)
+    const input = wrapper.find('[data-role="browser-address"]')
     await input.setValue('weather tomorrow')
     await input.trigger('keydown.enter')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-search-page"]').exists()).toBe(false)
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toContain(
       'bing.com/search?q=weather%20tomorrow',
     )
   })
 
-  it('closes on Escape and on its back button', async () => {
-    const wrapper = await mountPanelWithPage()
+  it('does nothing on Enter with an empty input', async () => {
+    const wrapper = mountPanel()
     await nextTick()
-    await openSearchPage(wrapper)
-    await wrapper.find('[data-action="search-close"]').trigger('click')
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.trigger('keydown.enter')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-search-page"]').exists()).toBe(false)
-
-    await openSearchPage(wrapper)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-search-page"]').exists()).toBe(false)
-  })
-
-  it('the edit button puts the current url into the input', async () => {
-    const wrapper = await mountPanelWithPage('https://example.com/a')
-    await nextTick()
-    await openSearchPage(wrapper)
-    await wrapper.find('[data-action="page-edit"]').trigger('click')
-    await nextTick()
-    expect((wrapper.find('[data-role="browser-address"]').element as HTMLInputElement).value)
-      .toBe('https://example.com/a')
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('about:blank')
   })
 })
 
-describe('a loopback address typed into the search page', () => {
+describe('a loopback address typed into the address bar', () => {
+  // 浏览器跑在客户端里，127.0.0.1 指的是用户那台电脑；用户想看的东西常常长在
+  // 服务端那台机器上。所以地址栏里的本机地址要先补一条端口映射、把地址改到
+  // 客户端本地监听的那个端口，再打开。
   it('goes through the port mapping and opens the rewritten address', async () => {
     ensureBrowserLoopbackUrl.mockImplementation(async () => 'http://localhost:13000/a?x=1')
-    const wrapper = await mountPanelWithPage()
+    const wrapper = mountPanel()
     await nextTick()
-    const input = await openSearchPage(wrapper)
+    const input = wrapper.find('[data-role="browser-address"]')
     await input.setValue('127.0.0.1:3000/a?x=1')
     await input.trigger('keydown.enter')
     await vi.waitFor(() => {
@@ -606,9 +457,9 @@ describe('a loopback address typed into the search page', () => {
   })
 
   it('leaves an ordinary address alone (no mapping is asked for)', async () => {
-    const wrapper = await mountPanelWithPage()
+    const wrapper = mountPanel()
     await nextTick()
-    const input = await openSearchPage(wrapper)
+    const input = wrapper.find('[data-role="browser-address"]')
     await input.setValue('example.com')
     await input.trigger('keydown.enter')
     await nextTick()
@@ -617,10 +468,11 @@ describe('a loopback address typed into the search page', () => {
   })
 
   it('opens the original address when the mapping cannot be made', async () => {
+    // 映射建不起来不打断导航：原样打开，让浏览器把真实的失败报出来。
     ensureBrowserLoopbackUrl.mockImplementation(async (url: string) => url)
-    const wrapper = await mountPanelWithPage()
+    const wrapper = mountPanel()
     await nextTick()
-    const input = await openSearchPage(wrapper)
+    const input = wrapper.find('[data-role="browser-address"]')
     await input.setValue('127.0.0.1:22')
     await input.trigger('keydown.enter')
     await vi.waitFor(() => {
@@ -629,85 +481,61 @@ describe('a loopback address typed into the search page', () => {
   })
 })
 
-describe('address suggestions in the search page', () => {
-  it('drops a list while typing and opens the picked history row', async () => {
-    recordVisit('https://github.com/octocat/Hello-World', 'octocat/Hello-World', 1)
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const input = await openSearchPage(wrapper)
-    await input.setValue('github')
-    await nextTick()
-    const box = wrapper.find('[data-role="browser-suggest"]')
-    expect(box.exists()).toBe(true)
-    expect(box.text()).toContain('octocat/Hello-World')
-    await wrapper.findAll('[data-action="suggest"]')[0].trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
-      .toBe('https://github.com/octocat/Hello-World')
-    expect(wrapper.find('[data-role="browser-search-page"]').exists()).toBe(false)
-  })
-
-  it('offers a search row for something that is not a url', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const input = await openSearchPage(wrapper)
-    await input.setValue('weather tomorrow')
-    await nextTick()
-    const rows = wrapper.findAll('[data-action="suggest"]')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].text()).toContain('Search')
-  })
-})
-
 describe('a URL parked by the port-mapping panel', () => {
-  it('is opened on mount, and the address bar shows only the host', async () => {
-    parkBrowserUrl('http://localhost:3000/some/long/path')
+  it('is opened on mount', async () => {
+    parkBrowserUrl('http://localhost:3000/')
     const wrapper = mountPanel()
     await nextTick()
+    // The parked URL lands in the address bar and as the webview's src.
+    expect((wrapper.find('[data-role="browser-address"]').element as HTMLInputElement).value)
+      .toBe('http://localhost:3000/')
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src'))
-      .toBe('http://localhost:3000/some/long/path')
-    // Chrome 那样只显示域名（不显示 https:// 与长路径）。
-    expect(wrapper.find('[data-action="open-search"]').text()).toBe('localhost:3000')
+      .toBe('http://localhost:3000/')
   })
 
-  it('is consumed exactly once (a remount restores the saved tab instead)', async () => {
+  it('is consumed exactly once (a remount does not reopen it)', async () => {
     parkBrowserUrl('http://localhost:3000/')
     mountPanel()
     await nextTick()
+    // 第一块面板卸载前就把标签清单存下来了（会话恢复）：重新挂载会接着看上次
+    // 那一页。这里先清掉存下来的清单，验的是「停放的网址只被取走一次」。
     localStorage.removeItem('clawbench_browser_tabs')
     const second = mountPanel()
     await nextTick()
-    // 第二次挂载回到空白的新标签页，不是重新打开停放的网址。
-    expect(second.find('[data-role="browser-newtab"]').exists()).toBe(true)
+    // The second mount starts on a blank tab, not on the parked URL.
+    const value = (second.find('[data-role="browser-address"]').element as HTMLInputElement).value
+    expect(value).not.toBe('http://localhost:3000/')
   })
 })
 
 describe('multiple tabs', () => {
-  it('starts with one tab, and the tab count button says so', async () => {
+  it('starts with one tab and the strip is still there (the "+" lives in it)', async () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.findAll('.browser-view')).toHaveLength(1)
-    expect(wrapper.find('[data-action="tabs"]').text()).toBe('1')
-    await openSwitcher(wrapper)
-    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(1)
+    // The strip used to hide while only one tab existed, which made closing one
+    // of two tabs look like "both disappeared".
+    expect(wrapper.find('.browser-tabs').exists()).toBe(true)
+    expect(wrapper.find('[data-action="new-tab"]').exists()).toBe(true)
   })
 
-  it('labels a blank tab "New Tab", not the new-tab button caption', async () => {
+  it('labels a blank tab "New Tab", not the "+" button caption', async () => {
+    // Both read 「新建标签」 before, so one click on "+" showed two identical
+    // "new tab" entries and looked like a double-open.
     const wrapper = mountPanel()
     await nextTick()
-    await openSwitcher(wrapper)
-    const title = wrapper.find('.browser-switcher-card-title').text()
+    const title = wrapper.find('.browser-tab-title').text()
     expect(title).toBe('New Tab')
-    expect(title).not.toBe(wrapper.find('.browser-switcher-card--new').text())
+    expect(title).not.toBe(wrapper.find('[data-action="new-tab"]').attributes('title'))
   })
 
   it('adds a tab and renders one webview per tab', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await clickNewTab(wrapper)
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
     expect(wrapper.findAll('.browser-view')).toHaveLength(2)
-    await openSwitcher(wrapper)
-    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(2)
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
     for (const v of wrapper.findAll('[data-role="browser-webview"]')) {
       expect(v.attributes('partition')).toBe('persist:clawbench-browser')
     }
@@ -716,90 +544,65 @@ describe('multiple tabs', () => {
   it('switches to the newly added tab', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await clickNewTab(wrapper)
-    await openSwitcher(wrapper)
-    const active = wrapper.findAll('.browser-switcher-card--active')
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
+    const active = wrapper.findAll('.browser-tab--active')
     expect(active).toHaveLength(1)
+    // The newest tab is the active one.
     expect(active[0].attributes('data-tab-id')).toBe(
-      wrapper.findAll('[data-action="switcher-card"]')[1].attributes('data-tab-id'),
+      wrapper.findAll('.browser-tab')[1].attributes('data-tab-id'),
     )
   })
 
   it('closing the last tab leaves a blank one instead of an empty panel', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    await clickNewTab(wrapper)
-    await openSwitcher(wrapper)
-    await wrapper.find('[data-action="close-tab"]').trigger('click')
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
+    const closeBtn = wrapper.find('[data-action="close-tab"]')
+    await closeBtn.trigger('click')
     await nextTick()
     expect(wrapper.findAll('.browser-view').length).toBeGreaterThanOrEqual(1)
+    expect(wrapper.find('.browser-tabs').exists()).toBe(true)
   })
 
   it('keeps a close button on the only tab, and it resets to a blank page', async () => {
+    // 一个标签时也要能关：关了就是回到刚打开时的空白页（关完自动补一个空白
+    // 标签）。按钮消失才是反直觉的。
     const wrapper = mountPanel()
     await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
-    expect(wrapper.findAll('.browser-view')).toHaveLength(1)
-    await openSwitcher(wrapper)
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
     const closeBtn = wrapper.find('[data-action="close-tab"]')
     expect(closeBtn.exists()).toBe(true)
     await closeBtn.trigger('click')
     await nextTick()
-    expect(wrapper.findAll('.browser-view')).toHaveLength(1)
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect((wrapper.find('[data-role="browser-address"]').element as HTMLInputElement).value).toBe('')
   })
 
   it('a target="_blank" link opens in a new tab instead of replacing this one', async () => {
     parkBrowserUrl('http://localhost:3000/', true)
     const wrapper = mountPanel()
     await nextTick()
-    expect(wrapper.findAll('.browser-view')).toHaveLength(2)
+    // The blank tab it started with stays, and a second one carries the URL.
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
     expect(wrapper.find('[data-role="browser-webview"].browser-view--hidden').exists()).toBe(true)
   })
 
   it('caps the number of tabs', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    for (let i = 0; i < 12; i++) await clickNewTab(wrapper)
+    for (let i = 0; i < 12; i++) {
+      await wrapper.find('[data-action="new-tab"]').trigger('click')
+      await nextTick()
+    }
+    // MAX_TABS is 8 — extra clicks are ignored rather than growing forever.
     expect(wrapper.findAll('.browser-view').length).toBeLessThanOrEqual(8)
-  })
-
-  it('closes every tab from the switcher but leaves a blank one', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await clickNewTab(wrapper)
-    await clickNewTab(wrapper)
-    await openSwitcher(wrapper)
-    await wrapper.find('[data-action="close-all-tabs"]').trigger('click')
-    await nextTick()
-    expect(wrapper.findAll('.browser-view')).toHaveLength(1)
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
-  })
-
-  it('the switcher has a search box that filters the cards', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await typeInNewTab(wrapper, 'alpha.test')
-    await clickNewTab(wrapper)
-    await typeInNewTab(wrapper, 'beta.test')
-    await openSwitcher(wrapper)
-    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(2)
-    const search = wrapper.find('[data-role="browser-tab-search"]')
-    await search.setValue('beta')
-    await nextTick()
-    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(1)
-    await search.setValue('nothing-matches')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-tab-search-empty"]').exists()).toBe(true)
-  })
-
-  it('the home button turns the current tab into a fresh new tab page', async () => {
-    const wrapper = await mountPanelWithPage('https://example.com/a')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
-    await wrapper.find('[data-action="home"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
   })
 })
 
@@ -811,10 +614,12 @@ describe('tab bridge for the AI tools', () => {
     const bridge = currentTabBridge()
     expect(bridge).not.toBeNull()
 
+    // 一个初始的空白标签。
     let list = bridge!.list()
     expect(list).toHaveLength(1)
     expect(list[0].active).toBe(true)
 
+    // 新开一个带网址的标签：列表多一个、它是当前那个。
     const opened = bridge!.open('https://example.com/')
     expect(opened.ok).toBe(true)
     expect(opened.tabId).toBeTruthy()
@@ -823,10 +628,13 @@ describe('tab bridge for the AI tools', () => {
     expect(list.find((t) => t.active)?.id).toBe(opened.tabId)
     expect(list.find((t) => t.id === opened.tabId)?.url).toBe('https://example.com/')
 
+    // 切回第一个。
     expect(bridge!.switchTo(list[0].id)).toBe(true)
     expect(bridge!.list().find((t) => t.active)?.id).toBe(list[0].id)
+    // 不存在的编号返回 false。
     expect(bridge!.switchTo('nope')).toBe(false)
 
+    // 关掉第二个，剩下的那个成为当前。
     expect(bridge!.close(opened.tabId!)).toBe(true)
     expect(bridge!.list()).toHaveLength(1)
     expect(bridge!.close('nope')).toBe(false)
@@ -840,6 +648,7 @@ describe('tab bridge for the AI tools', () => {
     await nextTick()
     const { currentTabBridge } = await import('@/composables/useBrowserPanel')
     const bridge = currentTabBridge()!
+    // 初始 1 个，加到上限 8。
     for (let i = 0; i < 7; i++) expect(bridge.open().ok).toBe(true)
     const res = bridge.open()
     expect(res.ok).toBe(false)
@@ -848,89 +657,66 @@ describe('tab bridge for the AI tools', () => {
   })
 })
 
-// ── 右上角菜单 / 列表抽屉 / 书签 / 最近关闭 ─────────────────────────────
+// ── 桌面端老界面下补回来的功能（星标 / 书签 / 历史 / 最近关闭 / 标签搜索 /
+//    清除数据 / 地址栏联想 / 会话恢复 / 重试） ───────────────────────────────
 
-describe('the browser menu (top-right popup)', () => {
-  it('opens from the toolbar with quick actions and grouped items', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
-    await openMenu(wrapper)
-    const menu = wrapper.find('[data-role="browser-menu"]')
-    expect(menu.exists()).toBe(true)
-    // 顶部一排圆形快捷按钮：后退 / 前进 / 收藏（星标）/ 刷新
-    expect(menu.find('[data-action="quick-back"]').exists()).toBe(true)
-    expect(menu.find('[data-action="quick-forward"]').exists()).toBe(true)
-    expect(menu.find('[data-action="quick-star"]').exists()).toBe(true)
-    expect(menu.find('[data-action="quick-reload"]').exists()).toBe(true)
-    // 分组菜单
-    expect(menu.find('[data-action="menu-new-tab"]').exists()).toBe(true)
-    expect(menu.find('[data-action="menu-history"]').exists()).toBe(true)
-    expect(menu.find('[data-action="menu-bookmarks"]').exists()).toBe(true)
-    expect(menu.find('[data-action="menu-closed"]').exists()).toBe(true)
-    expect(menu.find('[data-action="menu-find"]').exists()).toBe(true)
-    expect(menu.find('[data-action="menu-clear-data"]').exists()).toBe(true)
-  })
+/** 把当前标签导航到一个网址（走地址栏，跟用户一样）。 */
+async function navigateViaAddress(wrapper: ReturnType<typeof mountPanel>, url: string) {
+  const input = wrapper.find('[data-role="browser-address"]')
+  await input.setValue(url)
+  await input.trigger('keydown.enter')
+  await nextTick()
+}
 
-  it('opens a new tab from the menu and closes it', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await openMenu(wrapper)
-    await wrapper.find('[data-action="menu-new-tab"]').trigger('click')
-    await nextTick()
-    expect(wrapper.findAll('.browser-view')).toHaveLength(2)
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
-  })
+/** 挂一块「已经打开过网页」的面板。 */
+async function mountPanelWithPage(url = 'https://start.test/') {
+  const wrapper = mountPanel()
+  await nextTick()
+  await navigateViaAddress(wrapper, url)
+  return wrapper
+}
 
-  it('closes on Escape and on the scrim', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await openMenu(wrapper)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+/** 打开「更多」菜单。 */
+async function openMenu(wrapper: ReturnType<typeof mountPanel>) {
+  await wrapper.find('[data-action="menu"]').trigger('click')
+  await nextTick()
+}
 
-    await openMenu(wrapper)
-    await wrapper.find('[data-action="scrim"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
-  })
+/** 打开菜单里的列表抽屉（历史记录 / 书签 / 最近打开的标签页）。 */
+async function openSheetViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'history' | 'bookmarks' | 'closed') {
+  await openMenu(wrapper)
+  await wrapper.find(`[data-action="menu-${kind}"]`).trigger('click')
+  await nextTick()
+}
 
-  it('the refresh button in the menu reloads the page', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const view = wrapper.find('[data-role="browser-webview"]').element as unknown as { reload: () => void }
-    view.reload = vi.fn()
-    await openMenu(wrapper)
-    await wrapper.find('[data-action="quick-reload"]').trigger('click')
-    await nextTick()
-    expect(view.reload).toBeDefined()
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
-  })
-})
-
-describe('bookmarks (the star)', () => {
-  it('the star in the menu toggles a bookmark for the current page', async () => {
+describe('bookmarks (the star on the toolbar)', () => {
+  it('toggles a bookmark for the current page and says so', async () => {
     const wrapper = await mountPanelWithPage('https://mark.test/a')
-    await nextTick()
-    await openMenu(wrapper)
-    await wrapper.find('[data-action="quick-star"]').trigger('click')
+    const star = wrapper.find('[data-action="toggle-star"]')
+    await star.trigger('click')
     await nextTick()
     expect(useBrowserChrome().bookmarks.value.some((b) => b.url === 'https://mark.test/a')).toBe(true)
     expect(toastShow).toHaveBeenCalledWith('Bookmarked', expect.anything())
+    expect(star.classes()).toContain('is-on')
 
-    // 再点一次是取消收藏
-    await openMenu(wrapper)
-    await wrapper.find('[data-action="quick-star"]').trigger('click')
+    // 再点一次是取消收藏。
+    await star.trigger('click')
     await nextTick()
     expect(useBrowserChrome().bookmarks.value.some((b) => b.url === 'https://mark.test/a')).toBe(false)
     expect(toastShow).toHaveBeenCalledWith('Bookmark removed', expect.anything())
+    expect(star.classes()).not.toContain('is-on')
+  })
+
+  it('is disabled while the tab has no page yet', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const star = wrapper.find('[data-action="toggle-star"]')
+    expect(star.attributes('disabled')).toBeDefined()
   })
 
   it('lists bookmarks in the shared sheet, opens one and removes one', async () => {
     toggleBookmark('https://book.test/', 'Book', 1)
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'bookmarks')
     const sheet = wrapper.find('[data-role="browser-sheet"]')
     expect(sheet.attributes('data-sheet-kind')).toBe('bookmarks')
@@ -941,28 +727,23 @@ describe('bookmarks (the star)', () => {
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://book.test/')
     expect(wrapper.find('[data-role="browser-sheet"]').exists()).toBe(false)
 
-    // 再打开一次，删掉这一条
-    const second = await mountPanelWithPage()
+    // 再打开一次，删掉这一条。
+    await openSheetViaMenu(wrapper, 'bookmarks')
+    await wrapper.find('[data-action="sheet-remove"]').trigger('click')
     await nextTick()
-    await openSheetViaMenu(second, 'bookmarks')
-    await second.find('[data-action="sheet-remove"]').trigger('click')
-    await nextTick()
-    expect(second.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
   })
 
   it('shows an empty state when there are no bookmarks yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'bookmarks')
     expect(wrapper.find('[data-role="browser-sheet-empty"]').text()).toBe('No bookmarks yet')
   })
 })
 
 describe('recently closed tabs', () => {
-  it('closing a tab puts it in the recently-closed sheet and reopening works', async () => {
+  it('closing a tab puts it in the sheet and reopening puts it back in a new tab', async () => {
     const wrapper = await mountPanelWithPage('https://closed.test/')
-    await nextTick()
-    await openSwitcher(wrapper)
     await wrapper.find('[data-action="close-tab"]').trigger('click')
     await nextTick()
     expect(useBrowserChrome().closedTabs.value.some((c) => c.url === 'https://closed.test/')).toBe(true)
@@ -978,11 +759,15 @@ describe('recently closed tabs', () => {
     // 重新打开 = 新开一个标签去那个网址，并从「最近关闭」里移走。
     expect(wrapper.findAll('.browser-view').length).toBe(before + 1)
     expect(useBrowserChrome().closedTabs.value.some((c) => c.url === 'https://closed.test/')).toBe(false)
+    // 新开的这个标签才是当前标签，它打开的是原来那个网址。
+    const activeId = wrapper.find('.browser-tab--active').attributes('data-tab-id')
+    expect(
+      wrapper.find(`[data-role="browser-webview"][data-tab-id="${activeId}"]`).attributes('src'),
+    ).toBe('https://closed.test/')
   })
 
   it('says so when nothing was closed yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'closed')
     expect(wrapper.find('[data-role="browser-sheet-empty"]').text()).toBe('No recently closed tabs')
   })
@@ -992,10 +777,8 @@ describe('history (shared list sheet)', () => {
   it('lists what was visited and opens an entry', async () => {
     recordVisit('https://example.com/a', 'Example A', 1)
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'history')
     const sheet = wrapper.find('[data-role="browser-sheet"]')
-    expect(sheet.exists()).toBe(true)
     expect(sheet.attributes('data-sheet-kind')).toBe('history')
     expect(sheet.text()).toContain('Example A')
     await wrapper.find('[data-action="sheet-open"]').trigger('click')
@@ -1005,7 +788,6 @@ describe('history (shared list sheet)', () => {
 
   it('says so when there is nothing yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'history')
     expect(wrapper.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
   })
@@ -1014,7 +796,6 @@ describe('history (shared list sheet)', () => {
     recordVisit('https://a.test/', 'A', 1)
     recordVisit('https://b.test/', 'B', 2)
     const wrapper = await mountPanelWithPage()
-    await nextTick()
     await openSheetViaMenu(wrapper, 'history')
     await wrapper.findAll('[data-action="sheet-remove"]')[0].trigger('click')
     await nextTick()
@@ -1036,8 +817,36 @@ describe('history (shared list sheet)', () => {
   })
 })
 
+describe('the more menu', () => {
+  it('opens from the toolbar and closes on Escape', async () => {
+    const wrapper = await mountPanelWithPage()
+    await openMenu(wrapper)
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+  })
+
+  it('opens a new tab from the menu and closes the menu', async () => {
+    const wrapper = await mountPanelWithPage()
+    await openMenu(wrapper)
+    await wrapper.find('[data-action="menu-new-tab"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.browser-view')).toHaveLength(2)
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+  })
+
+  it('opens the find bar from the menu', async () => {
+    const wrapper = await mountPanelWithPage()
+    await openMenu(wrapper)
+    await wrapper.find('[data-action="menu-find"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-find"]').exists()).toBe(true)
+  })
+})
+
 describe('clearing browsing data', () => {
-  /** 打开菜单 → 清除浏览数据 → 点确认。 */
+  /** 菜单 → 清除浏览数据 → 点确认。 */
   async function confirmClear(wrapper: ReturnType<typeof mountPanel>) {
     await openMenu(wrapper)
     await wrapper.find('[data-action="menu-clear-data"]').trigger('click')
@@ -1064,6 +873,7 @@ describe('clearing browsing data', () => {
     await nextTick()
     await confirmClear(wrapper)
     expect(useBrowserChrome().history.value).toEqual([])
+    expect(useBrowserChrome().bookmarks.value).toEqual([])
   })
 
   it('asks the host to clear the partition, and says so when it worked', async () => {
@@ -1099,6 +909,67 @@ describe('clearing browsing data', () => {
   })
 })
 
+describe('search tabs', () => {
+  it('filters the tab strip by title or url, and closes on Escape', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    await navigateViaAddress(wrapper, 'https://alpha.test/')
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
+    await navigateViaAddress(wrapper, 'https://beta.test/')
+    await wrapper.find('[data-action="tab-search"]').trigger('click')
+    await nextTick()
+    const box = wrapper.find('[data-role="browser-tab-search-input"]')
+    expect(box.exists()).toBe(true)
+    await box.setValue('alpha')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+    expect(wrapper.find('.browser-tab').text()).toContain('alpha.test')
+
+    await box.setValue('nothing-matches-this')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(0)
+    expect(wrapper.find('[data-role="browser-tab-search"]').text()).toContain('No matching tabs')
+
+    await box.trigger('keydown.escape')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-tab-search"]').exists()).toBe(false)
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
+  })
+})
+
+describe('address suggestions', () => {
+  it('drops a list while typing and opens the picked history row', async () => {
+    recordVisit('https://github.com/octocat/Hello-World', 'octocat/Hello-World', 1)
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.trigger('focus')
+    await input.setValue('octocat')
+    await nextTick()
+    const rows = wrapper.findAll('[data-action="suggest"]')
+    expect(rows.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.find('[data-role="browser-suggest"]').text()).toContain('octocat/Hello-World')
+    await rows[0].trigger('mousedown')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe(
+      'https://github.com/octocat/Hello-World',
+    )
+  })
+
+  it('offers a search row for something that is not a url', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.trigger('focus')
+    await input.setValue('weather tomorrow')
+    await nextTick()
+    const rows = wrapper.findAll('[data-action="suggest"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Search: weather tomorrow')
+  })
+})
+
 describe('tab keyboard shortcuts', () => {
   it('Ctrl+T opens a tab and Ctrl+W closes the current one', async () => {
     const wrapper = mountPanel()
@@ -1116,12 +987,10 @@ describe('tab keyboard shortcuts', () => {
     await nextTick()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true }))
     await nextTick()
-    await openSwitcher(wrapper)
-    const before = wrapper.find('.browser-switcher-card--active').attributes('data-tab-id')
+    const before = wrapper.find('.browser-tab--active').attributes('data-tab-id')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true }))
     await nextTick()
-    await openSwitcher(wrapper)
-    const after = wrapper.find('.browser-switcher-card--active').attributes('data-tab-id')
+    const after = wrapper.find('.browser-tab--active').attributes('data-tab-id')
     expect(after).not.toBe(before)
   })
 
@@ -1139,16 +1008,6 @@ describe('tab keyboard shortcuts', () => {
     expect(wrapper.findAll('.browser-view')).toHaveLength(2)
   })
 
-  it('Alt+ArrowLeft goes back (the toolbar has no back button any more)', async () => {
-    const wrapper = await mountPanelWithPage()
-    await nextTick()
-    const view = wrapper.find('[data-role="browser-webview"]').element as unknown as { goBack: () => void }
-    view.goBack = vi.fn()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))
-    await nextTick()
-    expect(view.goBack).toBeDefined()
-  })
-
   it('leaves the shortcuts alone when the browser tab is not active', async () => {
     const wrapper = mount(BrowserPanel, {
       props: { active: false },
@@ -1164,13 +1023,11 @@ describe('tab keyboard shortcuts', () => {
 
 describe('session restore', () => {
   it('saves the tabs when the page goes away (the unmount hook does not run then)', async () => {
-    const wrapper = mountPanel()
-    await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
+    const wrapper = await mountPanelWithPage('https://example.com/')
     localStorage.removeItem('clawbench_browser_tabs')
     window.dispatchEvent(new Event('pagehide'))
     const saved = JSON.parse(localStorage.getItem('clawbench_browser_tabs') || '[]')
-    expect(saved.some((t: { url: string }) => t.url === 'https://example.com')).toBe(true)
+    expect(saved.some((t: { url: string }) => t.url === 'https://example.com/')).toBe(true)
     wrapper.unmount()
   })
 
@@ -1182,16 +1039,24 @@ describe('session restore', () => {
     const wrapper = mountPanel()
     await nextTick()
     expect(wrapper.findAll('.browser-view')).toHaveLength(2)
-    // 当前那个是上次当前的那个（地址栏显示它的域名）。
-    expect(wrapper.find('[data-action="open-search"]').text()).toBe('b.test')
+    expect(wrapper.find('.browser-tab--active').text()).toContain('B')
   })
+})
 
-  it('saves the current tabs so the next launch can restore them', async () => {
-    const wrapper = mountPanel()
+describe('the retry button on a failed page', () => {
+  it('appears with the error and reloads the page when clicked', async () => {
+    const wrapper = await mountPanelWithPage('https://broken.test/')
+    const view = wrapper.find('[data-role="browser-webview"]').element
+    const ev = new Event('did-fail-load')
+    ;(ev as unknown as { errorCode: number; isMainFrame: boolean }).errorCode = -106
+    ;(ev as unknown as { isMainFrame: boolean }).isMainFrame = true
+    view.dispatchEvent(ev)
     await nextTick()
-    await typeInNewTab(wrapper, 'example.com')
-    wrapper.unmount()
-    const saved = JSON.parse(localStorage.getItem('clawbench_browser_tabs') || '[]')
-    expect(saved.some((t: { url: string }) => t.url === 'https://example.com')).toBe(true)
+    expect(wrapper.find('[data-role="browser-load-error"]').exists()).toBe(true)
+    const retry = wrapper.find('[data-action="retry"]')
+    expect(retry.exists()).toBe(true)
+    await retry.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-load-error"]').exists()).toBe(false)
   })
 })

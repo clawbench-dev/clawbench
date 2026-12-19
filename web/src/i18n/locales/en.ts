@@ -3349,6 +3349,7 @@ export default {
     findCount: '{active} of {total}',
     findNoResult: 'No results',
     findUnsupported: 'Find in page is not available on Android yet',
+    menu: 'Menu',
     more: 'More',
     home: 'Home',
     openAddress: 'Open search page',
