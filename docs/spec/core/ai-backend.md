@@ -213,7 +213,7 @@ sequenceDiagram
 | **能力位** | `BackendPlugin.Spec`（`BackendSpec`） | 「是 / 否」的事实，不需要代码，只影响网关行为或界面 | `MCPUnsupported` / `MCPRejectsSSE` / `MCPAttachesAsync` / `ListSessionsOmitsEmptyTitle` / `ACPLoadSession` / `LoginCmd` 等 |
 | **行为钩子** | `BackendPlugin.Behavior`（`ACPBehavior`） | 需要**读这一帧再算**，函数式，nil 即回落通用实现 | 见下表 |
 
-#### `ACPBehavior` 钩子集合（16 个，全部可选）
+#### `ACPBehavior` 钩子集合（全部可选）
 
 各字段的 nil 语义是「用公共层的通用实现」，所以一个只说标准 ACP 的后端（cursor、dsh、grok）一个都不用填，照样能跑。
 
@@ -221,6 +221,7 @@ sequenceDiagram
 |---|---|---|
 | `ParseToolCall` / `ParseToolCallUpdate` | 私有工具帧形状 → `ToolCall` | claude 家族（qoder/qodercn 复用同一函数值）、codebuddy、opencode 家族、pi、openclaw |
 | `ExtractMeta` | 私有 `_meta` 里的 token / 缓存 / credit / trace | codebuddy、claude、codex |
+| `NewToolOutputMerger` | 按回合和调用 ID 在防抖前合并命令、读文件、搜索等工具的输出。历史同步使用独立实例。终态只带退出码时保留分段正文，有完整结果时优先采用完整结果。每次调用沿用 50 KiB 显示上限 | codex |
 | `RefusalDetail` | `stopReason=refusal` 时真正的原因藏在 `_meta` 里（`-32603` 只是占位） | codebuddy |
 | `ParentToolCallID` | 子智能体的父工具调用 id | claude 家族 |
 | `AttributeFrame` | **一次答完**成员名 / 颜色 / 父工具调用 id；成员帧只有成员名、没有父链接，靠名字 join | codebuddy（Agent Teams） |

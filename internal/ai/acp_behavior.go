@@ -26,6 +26,10 @@ type ACPBehavior struct {
 	// ParseToolCallUpdate maps a tool_call_update frame to a ToolCall.
 	ParseToolCallUpdate func(tcu acp.SessionToolCallUpdate) *ToolCall
 
+	// NewToolOutputMerger creates a per-turn normalizer for adapters that
+	// stream output separately from the terminal tool frame.
+	NewToolOutputMerger func() ToolOutputMerger
+
 	// ExtractMeta reads the backend's private _meta usage/quota/trace payload.
 	ExtractMeta func(meta map[string]any) *MetaExtraction
 
@@ -139,6 +143,19 @@ type ACPBehavior struct {
 // LookupACPBehaviorFn resolves a backend's behavior hooks. Wired by
 // internal/ai/backends to backends.LookupACPBehavior to avoid an import cycle.
 var LookupACPBehaviorFn func(backendID string) *ACPBehavior
+
+// ToolOutputMerger runs in notification order, before debouncing. A replay
+// uses its own instance so it cannot consume a live call's output.
+type ToolOutputMerger func(acp.SessionUpdate) acp.SessionUpdate
+
+func newToolOutputMerger(conn *ACPConn) ToolOutputMerger {
+	if conn != nil {
+		if b := acpBehavior(conn.BackendID()); b != nil && b.NewToolOutputMerger != nil {
+			return b.NewToolOutputMerger()
+		}
+	}
+	return nil
+}
 
 // acpBehavior returns the backend's hooks, or nil when it declares none.
 func acpBehavior(backendID string) *ACPBehavior {

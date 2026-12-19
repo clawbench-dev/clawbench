@@ -92,6 +92,10 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		conn.ClearCompactionState()
 	}
 
+	if deb != nil && deb.mergeOutput != nil {
+		update = deb.mergeOutput(update)
+	}
+
 	switch {
 	case update.UserMessageChunk != nil:
 		// Mid-turn injection boundary (CodeBuddy `session/steer`).
