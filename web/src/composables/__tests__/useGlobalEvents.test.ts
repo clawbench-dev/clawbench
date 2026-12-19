@@ -49,10 +49,14 @@ vi.mock('@/i18n', () => ({
 // terminal events the user already saw in the foreground.
 const mockUpdateLastSeenEventId = vi.fn()
 const mockDismissEventNotification = vi.fn()
+// 安卓壳新增的「整个 App 还在前台吗」——默认没有这个方法（老壳 / 桌面壳），
+// 需要它的用例自己改这个函数。
+const mockIsAppInForeground = vi.fn<() => boolean | undefined>(() => undefined)
 vi.mock('@/utils/clawbenchNative', () => ({
     getNative: () => ({
         updateLastSeenEventId: (...args: unknown[]) => mockUpdateLastSeenEventId(...args),
         dismissEventNotification: (...args: unknown[]) => mockDismissEventNotification(...args),
+        isAppInForeground: () => mockIsAppInForeground(),
     }),
 }))
 
@@ -182,6 +186,8 @@ describe('useGlobalEvents', () => {
         mockPlayImmediateNotificationSound.mockReset()
         mockUpdateLastSeenEventId.mockReset()
         mockDismissEventNotification.mockReset()
+        mockIsAppInForeground.mockReset()
+        mockIsAppInForeground.mockReturnValue(undefined)
         mockToastShow.mockReset()
         _resetMeetingVisibilityForTest()
         appModeState.value = false  // Default to browser mode
@@ -626,6 +632,26 @@ describe('useGlobalEvents', () => {
             document.dispatchEvent(new Event('visibilitychange'))
 
             expect(ws.readyState).toBe(MockWebSocket.CLOSED)
+        })
+
+        it('keeps the socket when the app is still in front (Android browser page covers the WebView)', () => {
+            // 安卓上浏览器是独立的一页（BrowserActivity）：打开它会让主界面走
+            // onPause、visibilitychange 变 hidden，但整个 App 还在前台。照旧规则
+            // 断连的代价：服务端清掉浏览器认领，AI 的 browser_* 命令再没人接。
+            appModeState.value = true
+            desktopAppState.value = false
+            mockIsAppInForeground.mockReturnValue(true)
+            events.init()
+            const ws = connectAndGetWs()
+
+            Object.defineProperty(document, 'visibilityState', {
+                value: 'hidden',
+                writable: true,
+                configurable: true,
+            })
+            document.dispatchEvent(new Event('visibilitychange'))
+
+            expect(ws.readyState).toBe(MockWebSocket.OPEN)
         })
 
         it('should reconnect on foreground after background', () => {

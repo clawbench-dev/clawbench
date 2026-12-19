@@ -1346,6 +1346,17 @@ export function useGlobalEvents() {
             resyncForeground()
         } else {
             if (isAppMode.value && !isDesktopApp.value) {
+                // 安卓上浏览器是**独立的一页**（BrowserActivity）：打开它会让主
+                // 界面走 onPause，visibilitychange 跟着变 hidden，但那不是进后台
+                // ——网页只是被另一页盖住，事件一条没丢。照旧规则断连的代价很
+                // 实在：服务端把浏览器认领清掉（认领的生命周期就是这条连接），
+                // AI 的 browser_* 命令再没人接，等 8 秒后报「没有在线的客户端」。
+                // 所以断之前先问原生壳一句「整个 App 还在前台吗」。
+                if (appStillInFront()) {
+                    appLog.i('GlobalEvents', `visibilitychange → ${document.visibilityState},`
+                        + ' but the app is still in front (browser page) — keeping the socket')
+                    return
+                }
                 // App mode: disconnect WebSocket on background.
                 // Disable reconnect to prevent the onclose handler from
                 // scheduling reconnects while backgrounded (the OS will
@@ -1365,6 +1376,20 @@ export function useGlobalEvents() {
             }
             // Browser mode (and the Electron shell): keep WS alive so
             // background/minimized notifications still arrive.
+        }
+    }
+
+    /**
+     * 整个 App 还在前台吗（主界面被浏览器页面盖住也算在前台）。
+     *
+     * 只有安卓壳有这个能力（`isAppInForeground`）；老壳、桌面壳、纯浏览器一律
+     * 按「不是」处理，走原来的规则。
+     */
+    function appStillInFront(): boolean {
+        try {
+            return getNative()?.isAppInForeground?.() === true
+        } catch {
+            return false
         }
     }
 

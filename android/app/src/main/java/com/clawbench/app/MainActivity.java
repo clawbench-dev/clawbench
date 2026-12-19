@@ -3061,6 +3061,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         isForeground = true;
         AppLog.i(TAG, "MainActivity: onResume — isForeground=true, webViewConnected="
                 + webViewConnected);
+        // 主界面回到前台：上一次「正在打开浏览器页」的标记已经用不上了（正常路径
+        // 上由那一页的 onResume 清，这里兜住「那次 startActivity 没成」的情况）。
+        BrowserActivity.clearLaunching();
         resumeWebView();
         if (embeddedBrowser != null) embeddedBrowser.resume();
         notifyFrontendAppForeground(true);
@@ -4145,6 +4148,20 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             return true;
         }
 
+        /**
+         * 整个 App 是不是还在前台（主界面被浏览器页面盖住也算在前台）。
+         *
+         * 前端「进后台就断 WebSocket」那条规则按它判断：安卓上浏览器是**独立
+         * 的一页**（{@link BrowserActivity}），打开它会让主界面走 onPause，但那
+         * 不等于用户离开了 ClawBench——网页只是被另一页盖住，事件一条没丢。照
+         * 旧规则断连会让服务端把浏览器认领清掉（认领的生命周期就是这条连接），
+         * AI 的 browser_* 命令就没人接了（服务端等 8 秒后报「没有在线的客户端」）。
+         */
+        @JavascriptInterface
+        public boolean isAppInForeground() {
+            return isForeground || BrowserActivity.isInForeground();
+        }
+
         // ── Screen sharing (桌面共享) ────────────────────────────────────────
         //
         // The WebView has no getDisplayMedia, so the page drives the native
@@ -4890,6 +4907,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 // 主题随 Intent 带过去：保证打开那一刻就是 Web 现在的主题（偏好是
                 // 异步落盘的，刚写进去的值不保证读得到）。
                 intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
+                // 接下来这一下 onPause 是被浏览器页盖住，不是进后台：先打个招呼，
+                // 前端就不会把 WebSocket 断掉（断了服务端清掉浏览器认领）。
+                BrowserActivity.markLaunching();
                 activity.startActivity(intent);
             });
         }
@@ -4911,6 +4931,8 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             activity.runOnUiThread(() -> {
                 Intent intent = new Intent(activity, BrowserActivity.class);
                 intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
+                // 同上：这一下 onPause 不是进后台，别让前端断 WebSocket。
+                BrowserActivity.markLaunching();
                 activity.startActivity(intent);
             });
         }

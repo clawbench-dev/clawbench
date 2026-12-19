@@ -16,6 +16,7 @@ import {
   _resetBrowserPanelForTesting,
   claimBrowser,
   handleCommand,
+  installAndroidBrowserChannel,
   installBrowserListeners,
   registerWebview,
   releaseBrowser,
@@ -215,6 +216,43 @@ describe('installBrowserListeners', () => {
     handler!('session_update', { session_id: 's1' })
     await new Promise((r) => setTimeout(r, 0))
     expect(apiPost).not.toHaveBeenCalled()
+    uninstall()
+  })
+})
+
+describe('installAndroidBrowserChannel', () => {
+  /**
+   * 安卓上没有浏览器面板，认领由这条通道装（见 App.vue 的 initializeApp）。
+   * 服务端在客户端 WebSocket 一断就清掉认领——所以断线重连之后必须补回来，
+   * 否则 AI 的 browser_* 命令永远推不过来（服务端会去「请客户端开页签」，
+   * 而客户端已经没有认领者，等 8 秒报「没有在线的客户端」）。
+   */
+  it('re-claims after a reconnect when this device still holds the claim', async () => {
+    const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
+    // 安装时会异步 refreshState + claim 一次：等它跑完，再清掉调用记录。
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+    apiPost.mockClear()
+
+    window.dispatchEvent(new Event('clawbench-reconnect'))
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    uninstall()
+  })
+
+  it('does not steal the claim on reconnect when this device does not hold it', async () => {
+    // 认领是「后来者接管」的语义：无条件补会把另一台设备正在进行的认领抢走。
+    useBrowserPanel().claimed.value = false
+    const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
+    await new Promise((r) => setTimeout(r, 0))
+    useBrowserPanel().claimed.value = false
+    apiPost.mockClear()
+
+    window.dispatchEvent(new Event('clawbench-reconnect'))
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
     uninstall()
   })
 })

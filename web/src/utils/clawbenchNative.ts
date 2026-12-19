@@ -122,6 +122,17 @@ export interface ClawBenchNative {
   // Sync (preload / JS-interface local values)
   isNativeApp(): boolean
   /**
+   * 安卓：整个 App 是不是还在前台（主界面被浏览器页面盖住也算在前台）。
+   *
+   * 前端「进后台就断 WebSocket」那条规则按它判断：安卓上浏览器是独立的一页
+   * （BrowserActivity），打开它会让主界面走 onPause，但那不是用户离开了
+   * ClawBench——网页只是被另一页盖住。照旧规则断连会让服务端清掉浏览器认领，
+   * AI 的 browser_* 命令就没人接了。
+   *
+   * 可选：老壳没有它，按「主界面 onPause 就是进后台」的老规则处理。
+   */
+  isAppInForeground?(): boolean
+  /**
    * True only in the Electron desktop shell (Android returns false/undefined).
    * Both hosts report isNativeApp() === true, so this is what distinguishes
    * "window minimized" (desktop, keeps running) from "app backgrounded"

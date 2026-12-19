@@ -215,6 +215,71 @@ public class WebViewLifecycleTest {
     }
 
     // =====================================================
+    // 整个 App 还在前台吗：被浏览器页面盖住不算进后台
+    // =====================================================
+
+    /**
+     * 安卓上浏览器是独立的一页（BrowserActivity）。打开它会让主界面走
+     * onPause，前端「进后台就断 WebSocket」那条规则随即把连接断掉——服务端
+     * 于是清掉浏览器认领，AI 的 browser_* 命令再没人接（服务端等 8 秒后报
+     * 「没有在线的客户端」）。所以主界面被浏览器页盖住时必须仍然报「在前台」。
+     */
+    @Test
+    public void mainActivity_isAppInForeground_trueWhileBrowserPageIsInFront() throws Exception {
+        setField(mainActivity, "isForeground", false);
+        setStaticField(BrowserActivity.class, "foreground", true);
+        try {
+            assertTrue(bridgeIsAppInForeground());
+        } finally {
+            setStaticField(BrowserActivity.class, "foreground", false);
+        }
+    }
+
+    @Test
+    public void mainActivity_isAppInForeground_trueWhenMainActivityItselfIsInFront() throws Exception {
+        setField(mainActivity, "isForeground", true);
+        setStaticField(BrowserActivity.class, "foreground", false);
+        try {
+            assertTrue(bridgeIsAppInForeground());
+        } finally {
+            setField(mainActivity, "isForeground", false);
+        }
+    }
+
+    /**
+     * 刚调 startActivity、浏览器页的 onResume 还没跑那一小段：主界面已经走了
+     * onPause，但这一下是被盖住不是进后台——`markLaunching` 打的那个招呼得顶住。
+     */
+    @Test
+    public void mainActivity_isAppInForeground_trueRightAfterLaunchingBrowserPage() throws Exception {
+        setField(mainActivity, "isForeground", false);
+        setStaticField(BrowserActivity.class, "foreground", false);
+        setStaticField(BrowserActivity.class, "launching", true);
+        try {
+            assertTrue(bridgeIsAppInForeground());
+        } finally {
+            setStaticField(BrowserActivity.class, "launching", false);
+        }
+    }
+
+    /** 真退到后台（浏览器页也没在前台）：必须还是 false，原来的断连规则不能丢。 */
+    @Test
+    public void mainActivity_isAppInForeground_falseInRealBackground() throws Exception {
+        setField(mainActivity, "isForeground", false);
+        setStaticField(BrowserActivity.class, "foreground", false);
+        setStaticField(BrowserActivity.class, "launching", false);
+
+        assertTrue("真进后台时不能让前端以为还在前台", !bridgeIsAppInForeground());
+    }
+
+    /** 桥入口（WebAppInterface）那一侧报的就是 isAppInForeground 的答案。 */
+    private boolean bridgeIsAppInForeground() throws Exception {
+        MainActivity.WebAppInterface bridge = allocate(MainActivity.WebAppInterface.class);
+        setField(bridge, "activity", mainActivity);
+        return bridge.isAppInForeground();
+    }
+
+    // =====================================================
     // MainActivity foreground / resume JS bridge tests
     // =====================================================
 
@@ -584,6 +649,12 @@ public class WebViewLifecycleTest {
         if (field == null) throw new NoSuchFieldException(fieldName);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    /** 写静态字段（浏览器页面的 foreground / launching 那两个）。 */
+    private static void setStaticField(Class<?> clazz, String fieldName, Object value) throws Exception {
+        Field field = getField(clazz, fieldName);
+        field.set(null, value);
     }
 
     private static Object invokeMethodWithArg(Object target, String methodName,

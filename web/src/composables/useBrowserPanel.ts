@@ -1031,10 +1031,23 @@ export function installAndroidBrowserChannel(
       appLog.w(TAG, 'openBrowserPage from browser_open_tab failed', err)
     }
   })
+  // 重连后补回认领：服务端在客户端 WebSocket 一断就清掉它的认领（认领只在那条
+  // 连接活着时算数）。桌面端由浏览器面板补（BrowserPanel 的 clawbench-reconnect），
+  // 安卓上没有面板——这里就是它那条路。少了这一句，断一次之后 AI 的 browser_*
+  // 命令永远推不过来，直到重启 App。
+  //
+  // 与桌面面板同一条规矩：**只在自己本来还认领时才补**。认领是「后来者接管」的
+  // 语义，无条件补会把另一台设备正在进行的认领抢走（对方收到 browser_owner_changed）。
+  const onReconnectClaim = (): void => {
+    if (!claimed.value) return
+    void claimBrowser()
+  }
+  window.addEventListener('clawbench-reconnect', onReconnectClaim)
   void refreshState().then(() => {
     if (!claimed.value) void claimBrowser()
   })
   return () => {
+    window.removeEventListener('clawbench-reconnect', onReconnectClaim)
     unregisterOpenTab()
     uninstall()
   }
