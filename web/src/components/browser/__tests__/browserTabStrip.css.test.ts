@@ -213,3 +213,21 @@ describe('the browser claim follows the page that made it', () => {
     expect(panel).toMatch(/function onReconnectClaim\(\): void \{\s*if \(!claimed\.value\) return\s*void claimBrowser\(\)/)
   })
 })
+
+describe('desktop browser popups are the shared modal, not a bottom sheet', () => {
+  // 底部滑出的抽屉是移动端那套（安卓端 BrowserActivity 自己的）。桌面面板里的
+  // 列表一律走共享的居中模态框（ModalDialog），别再自己画一个贴底边的抽屉。
+  it('renders the history / bookmarks / closed list through ModalDialog', () => {
+    expect(panel).toContain("import ModalDialog from '@/components/common/ModalDialog.vue'")
+    expect(panel).toContain('<ModalDialog')
+    expect(panel).not.toContain('browser-sheet')
+    // 贴底边的自绘面板（bottom: 0 + 顶部圆角）就是这个含义，样式里不该再有。
+    expect(styleBlock(panel)).not.toMatch(/\.browser-sheet\b/)
+  })
+
+  it('asks before clearing browsing data through the shared confirm dialog', () => {
+    expect(panel).toMatch(/import \{ useDialog \} from '@\/composables\/useDialog'/)
+    expect(panel).toContain('dialog.confirm(')
+    expect(panel).not.toContain('browser-confirm')
+  })
+})

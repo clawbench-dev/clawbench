@@ -243,13 +243,13 @@
         <button class="browser-menu-item" type="button" data-action="menu-new-tab" @click="newTabFromMenu">
           <Plus :size="14" /><span>{{ t('browser.newTab') }}</span>
         </button>
-        <button class="browser-menu-item" type="button" data-action="menu-history" @click="openSheet('history')">
+        <button class="browser-menu-item" type="button" data-action="menu-history" @click="openList('history')">
           <History :size="14" /><span>{{ t('browser.history') }}</span>
         </button>
-        <button class="browser-menu-item" type="button" data-action="menu-bookmarks" @click="openSheet('bookmarks')">
+        <button class="browser-menu-item" type="button" data-action="menu-bookmarks" @click="openList('bookmarks')">
           <Star :size="14" /><span>{{ t('browser.bookmarks') }}</span>
         </button>
-        <button class="browser-menu-item" type="button" data-action="menu-closed" @click="openSheet('closed')">
+        <button class="browser-menu-item" type="button" data-action="menu-closed" @click="openList('closed')">
           <History :size="14" /><span>{{ t('browser.recentClosed') }}</span>
         </button>
         <button class="browser-menu-item" type="button" data-action="menu-find" @click="openFindFromMenu">
@@ -323,79 +323,60 @@
       </div>
     </div>
 
-    <!-- 浮层：点别处收起菜单 / 列表抽屉（盖在网页上，不拦键盘） -->
-    <div v-if="menuOpen || sheetKind" class="browser-scrim" data-action="scrim" @click="closeSheets"></div>
+    <!-- 更多菜单的遮罩：点别处收起菜单（盖在网页上，不拦键盘） -->
+    <div v-if="menuOpen" class="browser-scrim" data-action="scrim" @click="closeMenu"></div>
 
-    <!-- 列表抽屉：历史记录 / 书签 / 最近打开的标签页共用一套（标题 + 清空 + 每行一个 ×） -->
-    <div v-if="sheetKind" class="browser-sheet" data-role="browser-sheet" :data-sheet-kind="sheetKind">
-      <div class="browser-sheet-head">
-        <span class="browser-sheet-title">{{ sheetTitle }}</span>
+    <!-- 历史记录 / 书签 / 最近打开的标签页共用一个列表弹窗（标题 + 清空 + 每行一个 ×）。
+         桌面端用全站那个居中的模态框——底部滑出的抽屉是移动端那一套，这里不画。 -->
+    <ModalDialog :open="listKind !== ''" :title="listTitle" @close="closeList">
+      <template #header>
+        <component :is="listIcon" :size="16" class="modal-header-icon" />
+        <span class="modal-title">{{ listTitle }}</span>
         <button
-          v-if="sheetRows.length > 0"
-          class="browser-sheet-act"
+          v-if="listRows.length > 0"
+          class="browser-list-clear"
           type="button"
-          data-action="sheet-clear"
-          @click="clearSheet"
+          data-action="list-clear"
+          @click="clearList"
         >
           {{ t('browser.historyClear') }}
         </button>
-        <button class="browser-sheet-close" type="button" :title="t('browser.done')" data-action="sheet-close" @click="closeSheets">
-          <X :size="14" />
-        </button>
-      </div>
-      <div v-if="sheetRows.length === 0" class="browser-history-empty" data-role="browser-sheet-empty">
-        {{ sheetEmpty }}
-      </div>
-      <div v-else class="browser-history-list">
-        <div v-for="row in sheetRows" :key="row.url" class="browser-history-row">
-          <span v-if="row.time" class="browser-history-time">{{ row.time }}</span>
-          <!-- 站点图标：有就画图标（加载失败 / 没有才退回首字母）。 -->
-          <span class="browser-history-fav">
-            <img
-              v-if="row.favicon && !failedFavicons[row.url]"
-              class="browser-history-fav-img"
-              :src="row.favicon"
-              alt=""
-              aria-hidden="true"
-              @error="onRowFaviconError(row.url)"
-            />
-            <template v-else>{{ letterOf(row.title || row.url) }}</template>
-          </span>
-          <button class="browser-history-main" type="button" data-action="sheet-open" @click="openSheetRow(row)">
-            <span class="browser-history-title">{{ row.title || row.url }}</span>
-            <span class="browser-history-url">{{ row.url }}</span>
-          </button>
-          <button
-            class="browser-history-remove"
-            type="button"
-            :title="t('browser.historyRemove')"
-            data-action="sheet-remove"
-            @click="removeSheetRow(row)"
-          >×</button>
+      </template>
+      <!-- .modal-body 自己不带内边距（见 modal-card.css），这里必须补上。 -->
+      <div class="browser-list-body">
+        <div v-if="listRows.length === 0" class="browser-history-empty" data-role="browser-list-empty">
+          {{ listEmpty }}
+        </div>
+        <div v-else class="browser-history-list" data-role="browser-list" :data-list-kind="listKind">
+          <div v-for="row in listRows" :key="row.url" class="browser-history-row">
+            <span v-if="row.time" class="browser-history-time">{{ row.time }}</span>
+            <!-- 站点图标：有就画图标（加载失败 / 没有才退回首字母）。 -->
+            <span class="browser-history-fav">
+              <img
+                v-if="row.favicon && !failedFavicons[row.url]"
+                class="browser-history-fav-img"
+                :src="row.favicon"
+                alt=""
+                aria-hidden="true"
+                @error="onRowFaviconError(row.url)"
+              />
+              <template v-else>{{ letterOf(row.title || row.url) }}</template>
+            </span>
+            <button class="browser-history-main" type="button" data-action="list-open" @click="openListRow(row)">
+              <span class="browser-history-title">{{ row.title || row.url }}</span>
+              <span class="browser-history-url">{{ row.url }}</span>
+            </button>
+            <button
+              class="browser-history-remove"
+              type="button"
+              :title="t('browser.historyRemove')"
+              data-action="list-remove"
+              @click="removeListRow(row)"
+            >×</button>
+          </div>
         </div>
       </div>
-    </div>
-
-    <!-- 清除浏览数据的确认（与安卓端同一个措辞） -->
-    <div v-if="clearDataOpen" class="browser-confirm-scrim" data-role="browser-clear-confirm">
-      <div class="browser-confirm">
-        <div class="browser-confirm-title">{{ t('browser.clearDataConfirmTitle') }}</div>
-        <div class="browser-confirm-message">{{ t('browser.clearDataConfirmMessage') }}</div>
-        <div class="browser-confirm-actions">
-          <button class="browser-confirm-btn" type="button" data-action="clear-cancel" @click="clearDataOpen = false">
-            {{ t('browser.clearDataConfirmCancel') }}
-          </button>
-          <button
-            class="browser-confirm-btn browser-confirm-btn--primary"
-            type="button"
-            data-action="clear-confirm"
-            @click="confirmClearData"
-          >
-            {{ t('browser.clearDataConfirmOk') }}
-          </button>
-        </div>
-      </div>
-    </div>
+    </ModalDialog>
   </div>
 </template>
 
@@ -418,7 +399,9 @@ import {
   X,
 } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
+import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import {
   claimBrowser,
@@ -479,7 +462,7 @@ import { appLog } from '@/utils/appLog'
  *
  * 桌面端是「标签条 + 工具条」的老样子（标签在上面、地址栏跟着当前标签）。
  * 这一版补上的功能都从工具条与「更多」菜单进去：星标收藏本页、历史记录 /
- * 书签 / 最近打开的标签页（共用一个列表抽屉）、标签条上的搜索标签页、地址栏
+ * 书签 / 最近打开的标签页（共用一个列表弹窗）、标签条上的搜索标签页、地址栏
  * 联想、清除浏览数据（要确认）；再往下是会话恢复（标签清单存本机）。
  */
 const props = defineProps<{ active?: boolean }>()
@@ -487,6 +470,7 @@ const { t } = useI18n()
 const { busy, lastError, claimed } = useBrowserPanel()
 const { onEvent } = useGlobalEvents()
 const toast = useToast()
+const dialog = useDialog()
 const { history, bookmarks, closedTabs } = useBrowserChrome()
 
 const address = ref('')
@@ -506,11 +490,12 @@ const addressFocused = ref(false)
 
 /** 更多菜单（右上角 ⋮ 掉下来的那张卡片）。 */
 const menuOpen = ref(false)
-/** 列表抽屉现在显示哪一种（'' = 没开）。 */
-const sheetKind = ref<'' | 'history' | 'bookmarks' | 'closed'>('')
-/** 清除浏览数据的确认框。 */
-const clearDataOpen = ref(false)
+/** 列表弹窗现在显示哪一种（'' = 没开）。 */
+const listKind = ref<'' | 'history' | 'bookmarks' | 'closed'>('')
+/** 清浏览数据的确认框现在开着（Escape 归它，面板别再顺手关底下的浮层）。 */
+const confirmOpen = ref(false)
 /** 标签条上的「搜索标签页」。 */
+
 const tabSearchOpen = ref(false)
 const tabFilter = ref('')
 /** 列表行里那些加载失败的站点图标（地址打不开的）：退回首字母，别留个碎图。 */
@@ -611,8 +596,8 @@ const addressSuggestions = computed<AddressSuggestion[]>(() =>
   suggestFor(history.value, address.value, (q) => SEARCH_BASE_URL + encodeURIComponent(q)),
 )
 
-/** 列表抽屉里那几行（历史 / 书签 / 最近关闭共用一套行）。 */
-interface SheetRow {
+/** 列表弹窗里那几行（历史 / 书签 / 最近关闭共用一套行）。 */
+interface ListRow {
   url: string
   title: string
   time: string
@@ -620,8 +605,8 @@ interface SheetRow {
   favicon: string
 }
 
-const sheetRows = computed<SheetRow[]>(() => {
-  if (sheetKind.value === 'history') {
+const listRows = computed<ListRow[]>(() => {
+  if (listKind.value === 'history') {
     return history.value.map((e) => ({
       url: e.url,
       title: e.title,
@@ -629,7 +614,7 @@ const sheetRows = computed<SheetRow[]>(() => {
       favicon: e.favicon || '',
     }))
   }
-  if (sheetKind.value === 'bookmarks') {
+  if (listKind.value === 'bookmarks') {
     return bookmarks.value.map((b) => ({
       url: b.url,
       title: b.title,
@@ -637,7 +622,7 @@ const sheetRows = computed<SheetRow[]>(() => {
       favicon: b.favicon || '',
     }))
   }
-  if (sheetKind.value === 'closed') {
+  if (listKind.value === 'closed') {
     return closedTabs.value.map((c) => ({
       url: c.url,
       title: c.title,
@@ -648,16 +633,19 @@ const sheetRows = computed<SheetRow[]>(() => {
   return []
 })
 
-const sheetTitle = computed(() => {
-  if (sheetKind.value === 'history') return t('browser.history')
-  if (sheetKind.value === 'bookmarks') return t('browser.bookmarks')
-  if (sheetKind.value === 'closed') return t('browser.recentClosed')
+const listTitle = computed(() => {
+  if (listKind.value === 'history') return t('browser.history')
+  if (listKind.value === 'bookmarks') return t('browser.bookmarks')
+  if (listKind.value === 'closed') return t('browser.recentClosed')
   return ''
 })
 
-const sheetEmpty = computed(() => {
-  if (sheetKind.value === 'history') return t('browser.historyEmpty')
-  if (sheetKind.value === 'bookmarks') return t('browser.bookmarksEmpty')
+/** 弹窗标题前的图标（与菜单里那几项同一个图标）。 */
+const listIcon = computed(() => (listKind.value === 'bookmarks' ? Star : History))
+
+const listEmpty = computed(() => {
+  if (listKind.value === 'history') return t('browser.historyEmpty')
+  if (listKind.value === 'bookmarks') return t('browser.bookmarksEmpty')
   return t('browser.recentClosedEmpty')
 })
 
@@ -1059,19 +1047,17 @@ function onPanelKeydown(e: KeyboardEvent): void {
     return
   }
   if (e.key === 'Escape') {
-    if (clearDataOpen.value) {
-      e.preventDefault()
-      clearDataOpen.value = false
-      return
-    }
+    // 清浏览数据的确认框 / 列表弹窗开着时，Escape 归它们各自那一层
+    // （全站的确认框 / ModalDialog 自己的 escapeStack），这里不再多关一层。
+    if (confirmOpen.value || listKind.value) return
     if (findOpen.value) {
       e.preventDefault()
       closeFind()
       return
     }
-    if (menuOpen.value || sheetKind.value) {
+    if (menuOpen.value) {
       e.preventDefault()
-      closeSheets()
+      closeMenu()
       return
     }
     if (tabSearchOpen.value) {
@@ -1125,31 +1111,33 @@ function pickSuggestion(s: AddressSuggestion): void {
   navigateFromAddress()
 }
 
-// ── 更多菜单 / 列表抽屉 / 星标 ────────────────────────────────────────────
+// ── 更多菜单 / 列表弹窗 / 星标 ────────────────────────────────────────────
 
 function toggleMenu(): void {
-  sheetKind.value = ''
   menuOpen.value = !menuOpen.value
 }
 
-/** 打开列表抽屉（历史记录 / 书签 / 最近打开的标签页 共用）。 */
-function openSheet(kind: 'history' | 'bookmarks' | 'closed'): void {
+function closeMenu(): void {
   menuOpen.value = false
-  sheetKind.value = kind
 }
 
-function closeSheets(): void {
+/** 打开列表弹窗（历史记录 / 书签 / 最近打开的标签页 共用）。 */
+function openList(kind: 'history' | 'bookmarks' | 'closed'): void {
   menuOpen.value = false
-  sheetKind.value = ''
+  listKind.value = kind
+}
+
+function closeList(): void {
+  listKind.value = ''
 }
 
 function newTabFromMenu(): void {
-  closeSheets()
+  closeMenu()
   newTab()
 }
 
 function openFindFromMenu(): void {
-  closeSheets()
+  closeMenu()
   openFind()
 }
 
@@ -1163,10 +1151,10 @@ function toggleStar(): void {
   })
 }
 
-/** 列表抽屉里点一行：历史 / 书签在当前标签打开；最近关闭的重新开一个标签。 */
-function openSheetRow(row: SheetRow): void {
-  const kind = sheetKind.value
-  closeSheets()
+/** 列表弹窗里点一行：历史 / 书签在当前标签打开；最近关闭的重新开一个标签。 */
+function openListRow(row: ListRow): void {
+  const kind = listKind.value
+  closeList()
   if (kind === 'closed') {
     removeRecentlyClosed(row.url)
     if (tabs.value.length >= MAX_TABS) {
@@ -1181,29 +1169,42 @@ function openSheetRow(row: SheetRow): void {
   navigateFromAddress()
 }
 
-/** 列表抽屉里点「×」：删掉那一行（历史 / 书签 / 最近关闭各自删自己的）。 */
-function removeSheetRow(row: SheetRow): void {
-  if (sheetKind.value === 'history') removeVisit(row.url)
-  else if (sheetKind.value === 'bookmarks') removeBookmark(row.url)
+/** 列表弹窗里点「×」：删掉那一行（历史 / 书签 / 最近关闭各自删自己的）。 */
+function removeListRow(row: ListRow): void {
+  if (listKind.value === 'history') removeVisit(row.url)
+  else if (listKind.value === 'bookmarks') removeBookmark(row.url)
   else removeRecentlyClosed(row.url)
 }
 
-/** 列表抽屉里的「清空」。 */
-function clearSheet(): void {
-  if (sheetKind.value === 'history') clearHistoryStore()
-  else if (sheetKind.value === 'bookmarks') clearBookmarksStore()
+/** 列表弹窗里的「清空」。 */
+function clearList(): void {
+  if (listKind.value === 'history') clearHistoryStore()
+  else if (listKind.value === 'bookmarks') clearBookmarksStore()
   else clearRecentlyClosedStore()
 }
 
-/** 清浏览数据前问一句（与安卓端同一个流程）。 */
-function askClearData(): void {
-  closeSheets()
-  clearDataOpen.value = true
+/**
+ * 清除浏览数据：先问一句（全站那一个确认框 `useDialog().confirm()`，不自己画），
+ * 确认了才清。
+ */
+async function askClearData(): Promise<void> {
+  closeMenu()
+  confirmOpen.value = true
+  try {
+    const ok = await dialog.confirm(t('browser.clearDataConfirmMessage'), {
+      title: t('browser.clearDataConfirmTitle'),
+      confirmText: t('browser.clearDataConfirmOk'),
+      cancelText: t('browser.clearDataConfirmCancel'),
+      dangerous: true,
+    })
+    if (ok) await confirmClearData()
+  } finally {
+    confirmOpen.value = false
+  }
 }
 
 /** 真的清：清浏览器分区的 Cookie/存储/缓存（主进程）+ 本机历史与存下来的标签。 */
 async function confirmClearData(): Promise<void> {
-  clearDataOpen.value = false
   // 走 getNative()（与别处同一个入口：它会先看鸿蒙桥再回落到 ClawBenchNative），
   // 测试里也是注入一个假桥进来验这一条。
   const native = getNative() as unknown as { browserClearData?: () => Promise<boolean> } | undefined
@@ -2011,7 +2012,7 @@ watch(tabs, () => saveTabs(), { deep: true })
   }
 }
 
-/* ── 遮罩（点别处收起菜单 / 抽屉） ───────────────────────────────────── */
+/* ── 遮罩（点别处收起更多菜单） ──────────────────────────────────────── */
 .browser-scrim {
   position: absolute;
   inset: 0;
@@ -2019,38 +2020,12 @@ watch(tabs, () => saveTabs(), { deep: true })
   background: rgba(0, 0, 0, 0.4);
 }
 
-/* ── 列表抽屉（历史记录 / 书签 / 最近打开的标签页 共用） ─────────────── */
-.browser-sheet {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 25;
-  max-height: 70%;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: var(--space-3);
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  box-shadow: var(--shadow-lg);
-}
-
-.browser-sheet-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-}
-
-.browser-sheet-title {
-  flex: 1 1 auto;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.browser-sheet-act {
+/* ── 列表弹窗（历史记录 / 书签 / 最近打开的标签页 共用，壳是 ModalDialog） ──
+   外壳与卡片（遮罩、圆角、标题栏、关闭按钮）都来自全站共用的 modal-card.css，
+   这里只排列表内容：标题栏右侧的「清空」与正文里的每一行。 */
+.browser-list-clear {
+  /* 标题栏里靠右排（关闭按钮是绝对定位、给右侧留了位置，这里不会撞上）。 */
+  margin-left: auto;
   padding: var(--space-1) var(--space-3);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
@@ -2059,25 +2034,14 @@ watch(tabs, () => saveTabs(), { deep: true })
   cursor: pointer;
 }
 
-.browser-sheet-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  cursor: pointer;
+/* 正文内边距：.modal-body 自己不带（见 modal-card.css），调用方必须补。 */
+.browser-list-body {
+  padding: var(--space-4) var(--space-5);
 }
 
 .browser-history-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 var(--space-2) var(--space-2);
+  display: flex;
+  flex-direction: column;
 }
 
 .browser-history-row {
@@ -2168,61 +2132,5 @@ watch(tabs, () => saveTabs(), { deep: true })
   text-align: center;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-}
-
-/* ── 清除数据的确认 ─────────────────────────────────────────────────── */
-.browser-confirm-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.browser-confirm {
-  width: 100%;
-  max-width: calc(320 * var(--dp));
-  padding: var(--space-5);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-}
-
-.browser-confirm-title {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-
-.browser-confirm-message {
-  margin-top: var(--space-3);
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  color: var(--text-secondary);
-}
-
-.browser-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-5);
-}
-
-.browser-confirm-btn {
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.browser-confirm-btn--primary {
-  color: var(--accent-color);
-  font-weight: var(--font-weight-medium);
 }
 </style>

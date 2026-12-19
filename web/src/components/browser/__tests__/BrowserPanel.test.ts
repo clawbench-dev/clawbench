@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 
@@ -35,6 +35,22 @@ vi.mock('@/composables/useGlobalEvents', () => ({
 const toastShow = vi.fn()
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: toastShow }),
+}))
+
+// 列表弹窗的壳是公共的 ModalDialog（Teleport 到 body）：换成原地渲染的替身，
+// 断言才能在 wrapper 里找到里面的行。
+vi.mock('@/components/common/ModalDialog.vue', () => ({
+  default: {
+    name: 'ModalDialog',
+    props: ['open', 'title', 'size', 'zIndex'],
+    template: '<div v-if="open" class="modal-stub"><slot name="header" /><slot /></div>',
+  },
+}))
+
+// 清浏览数据的确认走全站的 useDialog().confirm()：只验怎么问的、按答案怎么走。
+const dialogConfirm = vi.fn()
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: (...a: unknown[]) => dialogConfirm(...a) }),
 }))
 
 import BrowserPanel from '@/components/browser/BrowserPanel.vue'
@@ -143,6 +159,8 @@ beforeEach(() => {
   resetBrowserStorage()
   _resetBrowserChromeForTest()
   toastShow.mockReset()
+  dialogConfirm.mockReset()
+  dialogConfirm.mockResolvedValue(true)
   handlers.length = 0
   apiPost.mockReset()
   apiPost.mockResolvedValue({ ok: true, owner: 'dev-1', paused: false })
@@ -654,8 +672,8 @@ async function openMenu(wrapper: ReturnType<typeof mountPanel>) {
   await nextTick()
 }
 
-/** 打开菜单里的列表抽屉（历史记录 / 书签 / 最近打开的标签页）。 */
-async function openSheetViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'history' | 'bookmarks' | 'closed') {
+/** 打开菜单里的列表弹窗（历史记录 / 书签 / 最近打开的标签页）。 */
+async function openListViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'history' | 'bookmarks' | 'closed') {
   await openMenu(wrapper)
   await wrapper.find(`[data-action="menu-${kind}"]`).trigger('click')
   await nextTick()
@@ -686,47 +704,47 @@ describe('bookmarks (the star on the toolbar)', () => {
     expect(star.attributes('disabled')).toBeDefined()
   })
 
-  it('lists bookmarks in the shared sheet, opens one and removes one', async () => {
+  it('lists bookmarks in the shared list dialog, opens one and removes one', async () => {
     toggleBookmark('https://book.test/', 'Book', 1)
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'bookmarks')
-    const sheet = wrapper.find('[data-role="browser-sheet"]')
-    expect(sheet.attributes('data-sheet-kind')).toBe('bookmarks')
-    expect(sheet.text()).toContain('Book')
+    await openListViaMenu(wrapper, 'bookmarks')
+    const list = wrapper.find('[data-role="browser-list"]')
+    expect(list.attributes('data-list-kind')).toBe('bookmarks')
+    expect(list.text()).toContain('Book')
 
-    await wrapper.find('[data-action="sheet-open"]').trigger('click')
+    await wrapper.find('[data-action="list-open"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://book.test/')
-    expect(wrapper.find('[data-role="browser-sheet"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-list"]').exists()).toBe(false)
 
     // 再打开一次，删掉这一条。
-    await openSheetViaMenu(wrapper, 'bookmarks')
-    await wrapper.find('[data-action="sheet-remove"]').trigger('click')
+    await openListViaMenu(wrapper, 'bookmarks')
+    await wrapper.find('[data-action="list-remove"]').trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-list-empty"]').exists()).toBe(true)
   })
 
   it('shows an empty state when there are no bookmarks yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'bookmarks')
-    expect(wrapper.find('[data-role="browser-sheet-empty"]').text()).toBe('No bookmarks yet')
+    await openListViaMenu(wrapper, 'bookmarks')
+    expect(wrapper.find('[data-role="browser-list-empty"]').text()).toBe('No bookmarks yet')
   })
 })
 
 describe('recently closed tabs', () => {
-  it('closing a tab puts it in the sheet and reopening puts it back in a new tab', async () => {
+  it('closing a tab puts it in the list and reopening puts it back in a new tab', async () => {
     const wrapper = await mountPanelWithPage('https://closed.test/')
     await wrapper.find('[data-action="close-tab"]').trigger('click')
     await nextTick()
     expect(useBrowserChrome().closedTabs.value.some((c) => c.url === 'https://closed.test/')).toBe(true)
 
-    await openSheetViaMenu(wrapper, 'closed')
-    const sheet = wrapper.find('[data-role="browser-sheet"]')
-    expect(sheet.attributes('data-sheet-kind')).toBe('closed')
-    expect(sheet.text()).toContain('closed.test')
+    await openListViaMenu(wrapper, 'closed')
+    const list = wrapper.find('[data-role="browser-list"]')
+    expect(list.attributes('data-list-kind')).toBe('closed')
+    expect(list.text()).toContain('closed.test')
 
     const before = wrapper.findAll('.browser-view').length
-    await wrapper.find('[data-action="sheet-open"]').trigger('click')
+    await wrapper.find('[data-action="list-open"]').trigger('click')
     await nextTick()
     // 重新打开 = 新开一个标签去那个网址，并从「最近关闭」里移走。
     expect(wrapper.findAll('.browser-view').length).toBe(before + 1)
@@ -740,41 +758,41 @@ describe('recently closed tabs', () => {
 
   it('says so when nothing was closed yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'closed')
-    expect(wrapper.find('[data-role="browser-sheet-empty"]').text()).toBe('No recently closed tabs')
+    await openListViaMenu(wrapper, 'closed')
+    expect(wrapper.find('[data-role="browser-list-empty"]').text()).toBe('No recently closed tabs')
   })
 })
 
-describe('history (shared list sheet)', () => {
+describe('history (shared list dialog)', () => {
   it('lists what was visited and opens an entry', async () => {
     recordVisit('https://example.com/a', 'Example A', 1)
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
-    const sheet = wrapper.find('[data-role="browser-sheet"]')
-    expect(sheet.attributes('data-sheet-kind')).toBe('history')
-    expect(sheet.text()).toContain('Example A')
-    await wrapper.find('[data-action="sheet-open"]').trigger('click')
+    await openListViaMenu(wrapper, 'history')
+    const list = wrapper.find('[data-role="browser-list"]')
+    expect(list.attributes('data-list-kind')).toBe('history')
+    expect(list.text()).toContain('Example A')
+    await wrapper.find('[data-action="list-open"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com/a')
   })
 
   it('says so when there is nothing yet', async () => {
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
-    expect(wrapper.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
+    await openListViaMenu(wrapper, 'history')
+    expect(wrapper.find('[data-role="browser-list-empty"]').exists()).toBe(true)
   })
 
   it('removes a single entry and clears the rest', async () => {
     recordVisit('https://a.test/', 'A', 1)
     recordVisit('https://b.test/', 'B', 2)
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
-    await wrapper.findAll('[data-action="sheet-remove"]')[0].trigger('click')
+    await openListViaMenu(wrapper, 'history')
+    await wrapper.findAll('[data-action="list-remove"]')[0].trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-sheet"]').text()).not.toContain('B')
-    await wrapper.find('[data-action="sheet-clear"]').trigger('click')
+    expect(wrapper.find('[data-role="browser-list"]').text()).not.toContain('B')
+    await wrapper.find('[data-action="list-clear"]').trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-role="browser-sheet-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-list-empty"]').exists()).toBe(true)
   })
 
   it('records a visit when the page navigates', async () => {
@@ -786,6 +804,25 @@ describe('history (shared list sheet)', () => {
     view.dispatchEvent(ev)
     await nextTick()
     expect(useBrowserChrome().history.value.some((e) => e.url === 'https://visited.test/page')).toBe(true)
+  })
+})
+
+describe('the list dialog', () => {
+  it('opens inside the shared ModalDialog, not a self-drawn bottom sheet', async () => {
+    toggleBookmark('https://m.test/', 'M', 1)
+    const wrapper = await mountPanelWithPage()
+    await openListViaMenu(wrapper, 'bookmarks')
+    const dialog = wrapper.findComponent({ name: 'ModalDialog' })
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props('open')).toBe(true)
+    expect(dialog.props('title')).toBe('Bookmarks')
+    expect(wrapper.find('.modal-stub [data-role="browser-list"]').exists()).toBe(true)
+    // 标题栏里那个「清空」跟着弹窗走。
+    expect(wrapper.find('[data-action="list-clear"]').exists()).toBe(true)
+
+    dialog.vm.$emit('close')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-list"]').exists()).toBe(false)
   })
 })
 
@@ -818,25 +855,33 @@ describe('the more menu', () => {
 })
 
 describe('clearing browsing data', () => {
-  /** 菜单 → 清除浏览数据 → 点确认。 */
+  /** 菜单 → 清除浏览数据 → 全站确认框答「确定」。 */
   async function confirmClear(wrapper: ReturnType<typeof mountPanel>) {
+    dialogConfirm.mockResolvedValue(true)
     await openMenu(wrapper)
     await wrapper.find('[data-action="menu-clear-data"]').trigger('click')
-    await nextTick()
-    await wrapper.find('[data-action="clear-confirm"]').trigger('click')
-    await nextTick()
+    await flushPromises()
   }
 
-  it('asks before clearing data, and does nothing when cancelled', async () => {
+  it('asks through the shared confirm dialog, and does nothing when cancelled', async () => {
+    recordVisit('https://a.test/', 'A', 1)
+    dialogConfirm.mockResolvedValue(false)
     const wrapper = mountPanel()
     await nextTick()
     await openMenu(wrapper)
     await wrapper.find('[data-action="menu-clear-data"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-clear-confirm"]').exists()).toBe(true)
-    await wrapper.find('[data-action="clear-cancel"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-role="browser-clear-confirm"]').exists()).toBe(false)
+    await flushPromises()
+    // 全站那一个确认框（useDialog().confirm），不是自己画的弹层。
+    expect(dialogConfirm).toHaveBeenCalledWith(
+      'This clears cookies and history.',
+      expect.objectContaining({
+        title: 'Clear browsing data',
+        confirmText: 'Clear',
+        cancelText: 'Cancel',
+        dangerous: true,
+      }),
+    )
+    expect(useBrowserChrome().history.value.some((e) => e.url === 'https://a.test/')).toBe(true)
   })
 
   it('clears the local history when the confirm is accepted', async () => {
@@ -1033,11 +1078,11 @@ describe('the retry button on a failed page', () => {
   })
 })
 
-describe('site icons in the list sheet', () => {
+describe('site icons in the list dialog', () => {
   it('shows the page icon on a history row instead of a letter', async () => {
     recordVisit('https://icon.test/', 'Icon', 1, 'https://icon.test/favicon.ico')
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
+    await openListViaMenu(wrapper, 'history')
     const img = wrapper.find('.browser-history-row .browser-history-fav-img')
     expect(img.exists()).toBe(true)
     expect(img.attributes('src')).toBe('https://icon.test/favicon.ico')
@@ -1046,7 +1091,7 @@ describe('site icons in the list sheet', () => {
   it('shows the page icon on a bookmark row too', async () => {
     toggleBookmark('https://marked.test/', 'Marked', 1, 'https://marked.test/favicon.ico')
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'bookmarks')
+    await openListViaMenu(wrapper, 'bookmarks')
     expect(wrapper.find('.browser-history-fav-img').attributes('src'))
       .toBe('https://marked.test/favicon.ico')
   })
@@ -1054,7 +1099,7 @@ describe('site icons in the list sheet', () => {
   it('falls back to the letter when the row has no icon', async () => {
     recordVisit('https://noicon.test/', 'NoIcon', 1)
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
+    await openListViaMenu(wrapper, 'history')
     expect(wrapper.find('.browser-history-fav-img').exists()).toBe(false)
     expect(wrapper.find('.browser-history-fav').text()).toBe('N')
   })
@@ -1062,7 +1107,7 @@ describe('site icons in the list sheet', () => {
   it('falls back to the letter when the icon fails to load', async () => {
     recordVisit('https://broken-icon.test/', 'Broken', 1, 'https://broken-icon.test/x.ico')
     const wrapper = await mountPanelWithPage()
-    await openSheetViaMenu(wrapper, 'history')
+    await openListViaMenu(wrapper, 'history')
     await wrapper.find('.browser-history-fav-img').trigger('error')
     await nextTick()
     expect(wrapper.find('.browser-history-fav-img').exists()).toBe(false)
