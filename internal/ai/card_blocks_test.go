@@ -14,9 +14,14 @@ func cardTestSpec() cardkit.Spec {
 		Title:       "定时任务",
 		Fallback:    "已创建定时任务 #{{id}}",
 		Attributes:  []cardkit.Attr{{Name: "id", Required: true, Type: cardkit.AttrNumber}},
-		Prompt:      "emit the tag",
+		Prompt:      "emit the card block",
 		PromptScope: "command:cb-task",
 	}
+}
+
+// cardFence wraps a JSON payload in the fence the model writes.
+func cardFence(payload string) string {
+	return "```cb-card\n" + payload + "\n```"
 }
 
 func withCardSpecs(t *testing.T) {
@@ -29,7 +34,7 @@ func withCardSpecs(t *testing.T) {
 
 func TestConvertCardBlocksSplitsAroundTag(t *testing.T) {
 	withCardSpecs(t)
-	blocks := []model.ContentBlock{{Type: "text", Text: `建好了。 <scheduled-task id="42" /> 之后会按时跑。`}}
+	blocks := []model.ContentBlock{{Type: "text", Text: "建好了。\n" + cardFence(`{"card":"scheduled-task","data":{"id":42}}`) + "\n之后会按时跑。"}}
 	got := ConvertCardBlocks(blocks, "card-1")
 
 	if len(got) != 3 {
@@ -57,7 +62,7 @@ func TestConvertCardBlocksSplitsAroundTag(t *testing.T) {
 
 func TestConvertCardBlocksTagOnly(t *testing.T) {
 	withCardSpecs(t)
-	got := ConvertCardBlocks([]model.ContentBlock{{Type: "text", Text: ` <scheduled-task id="7" /> `}}, "card-1")
+	got := ConvertCardBlocks([]model.ContentBlock{{Type: "text", Text: " " + cardFence(`{"card":"scheduled-task","data":{"id":7}}`) + " "}}, "card-1")
 	if len(got) != 1 || got[0].Type != "card" {
 		t.Fatalf("got %+v", got)
 	}
@@ -65,7 +70,7 @@ func TestConvertCardBlocksTagOnly(t *testing.T) {
 
 func TestConvertCardBlocksKeepsUnparsedTag(t *testing.T) {
 	withCardSpecs(t)
-	in := []model.ContentBlock{{Type: "text", Text: `前 <scheduled-task /> 后`}}
+	in := []model.ContentBlock{{Type: "text", Text: "前\n" + cardFence(`{"card":"scheduled-task","data":{}}`) + "\n后"}}
 	got := ConvertCardBlocks(in, "card-1")
 	if len(got) != 1 || got[0].Type != "text" {
 		t.Fatalf("got %+v", got)
@@ -77,16 +82,19 @@ func TestConvertCardBlocksKeepsUnparsedTag(t *testing.T) {
 
 func TestConvertCardBlocksIgnoresFence(t *testing.T) {
 	withCardSpecs(t)
-	in := []model.ContentBlock{{Type: "text", Text: "```\n<scheduled-task id=\"1\" />\n```"}}
+	in := []model.ContentBlock{{Type: "text", Text: "````markdown\n```cb-card\n{\"card\":\"scheduled-task\",\"data\":{\"id\":1}}\n```\n````"}}
 	got := ConvertCardBlocks(in, "card-1")
 	if len(got) != 1 || got[0].Type != "text" {
-		t.Fatalf("a fenced example became a card: %+v", got)
+		t.Fatalf("a card fence shown inside another fence became a card: %+v", got)
 	}
 }
 
+// An undeclared card tag stays text. There is no empty-registry case any more:
+// the platform's own cards are always registered.
 func TestConvertCardBlocksWithoutRegistryIsNoop(t *testing.T) {
 	cardkit.ResetForTest()
-	in := []model.ContentBlock{{Type: "text", Text: `<scheduled-task id="1" />`}}
+	t.Cleanup(cardkit.ResetForTest)
+	in := []model.ContentBlock{{Type: "text", Text: cardFence(`{"card":"not-declared","data":{"id":1}}`)}}
 	got := ConvertCardBlocks(in, "card-1")
 	if len(got) != 1 || got[0].Type != "text" {
 		t.Fatalf("got %+v", got)
@@ -95,7 +103,7 @@ func TestConvertCardBlocksWithoutRegistryIsNoop(t *testing.T) {
 
 func TestConvertCardBlocksDoesNotMutateInput(t *testing.T) {
 	withCardSpecs(t)
-	text := `a <scheduled-task id="1" /> b`
+	text := "a\n" + cardFence(`{"card":"scheduled-task","data":{"id":1}}`) + "\nb"
 	in := []model.ContentBlock{{Type: "text", Text: text}}
 	_ = ConvertCardBlocks(in, "card-1")
 	if in[0].Text != text {
@@ -107,7 +115,9 @@ func TestConvertCardBlocksHandlesTwoTags(t *testing.T) {
 	withCardSpecs(t)
 	got := ConvertCardBlocks([]model.ContentBlock{{
 		Type: "text",
-		Text: `<scheduled-task id="1" /> 和 <scheduled-task id="2" />`,
+		Text: cardFence(`{"card":"scheduled-task","data":{"id":1}}`) +
+			"\n和\n" +
+			cardFence(`{"card":"scheduled-task","data":{"id":2}}`),
 	}}, "card-1")
 	if len(got) != 3 {
 		t.Fatalf("got %d blocks, want card/text/card: %+v", len(got), got)
@@ -121,11 +131,21 @@ func TestConvertCardBlocksSkipsSubagentContent(t *testing.T) {
 	withCardSpecs(t)
 	in := []model.ContentBlock{{
 		Type:             "text",
-		Text:             `<scheduled-task id="1" />`,
+		Text:             cardFence(`{"card":"scheduled-task","data":{"id":1}}`),
 		ParentToolCallID: "agent-1",
 	}}
 	got := ConvertCardBlocks(in, "card-1")
 	if len(got) != 1 || got[0].Type != "text" {
-		t.Fatalf("a sub-agent tag became a card: %+v", got)
+		t.Fatalf("a sub-agent card block became a card: %+v", got)
+	}
+}
+
+// The old tag form is not a card any more: it stays in the text as prose.
+func TestConvertCardBlocksIgnoresOldTagForm(t *testing.T) {
+	withCardSpecs(t)
+	in := []model.ContentBlock{{Type: "text", Text: `建好了。 <scheduled-task id="42" /> 之后会按时跑。`}}
+	got := ConvertCardBlocks(in, "card-1")
+	if len(got) != 1 || got[0].Type != "text" || got[0].Text != in[0].Text {
+		t.Fatalf("an old tag became a card: %+v", got)
 	}
 }

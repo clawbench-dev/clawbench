@@ -9,10 +9,11 @@
 | 应用页面 | `index.html` 与主界面同页运行，通过 `window.clawbench.request` 调自己的后端 |
 | 应用智能体 | 清单里的 `agents` 定义一个「待办管家」；页面用 `app.self` 拿它的名字，点「聊一聊」经 `openChat` 打开它的聊天 |
 | 智能体绑定 | 管家只拿这个应用的 MCP（`todo`）和技能（`todo-tasks`），别的智能体拿不到 |
-| 聊天卡片 | 清单里的 `cards` 声明两张：`<todo id="..." />` 和 `<todo-stats total="..." done="..." />`，都由 `card.js` 渲染 |
+| 聊天卡片 | 清单里的 `cards` 声明两张，模型各写一个 `cb-card` 围栏块：`{"card":"todo","data":{"id":…}}` 和 `{"card":"todo-stats","data":{"total":…,"done":…}}`，都由 `card.js` 渲染 |
 | 卡片读数据 | `readPath` 指向 `/api/todos/{{id}}`，平台代理到本应用后端 |
 | 卡片互动 | 完成 / 重新打开会改后端，并给模型留一条回执 |
 | 打开应用 | 卡片上的「打开待办」切到左栏应用页 |
+| 工具渲染 | 清单里的 `toolRenderers` 给两条 MCP 工具声明了聊天渲染：`list_todos` 内联摊开成一个清单（`tool-list.js`），`create_todo` 是一行胶囊、点开看新建结果（`tool-create.js`）。两条都可以在应用详情页的「工具渲染」一节单独关掉 |
 | 平台能力 | 页面上的「发通知」「放到聊天框」经后端令牌调 `_notify` / `_chat/inject` |
 | AI 总结 | 页面和卡片上的「AI 总结」经 `_ask` 调通用辅助模型（需要先在设置里配通用辅助模型） |
 | 文件导入 | 「从项目文件导入」经 `_read` 读项目里的 Markdown，把 `- [ ]` / `- [x]` 变成待办；「浏览」经 `file.list` 列出项目根目录 |
@@ -36,8 +37,8 @@
 帮我加一条待办：买牛奶
 ```
 
-管家会通过这个应用带的 MCP 工具（`create_todo`）建待办，并输出 `<todo id="..." />`，
-聊天里出现卡片。卡片上可以直接完成或打开应用页。
+管家会通过这个应用带的 MCP 工具（`create_todo`）建待办，并输出一个 `cb-card` 围栏块
+（`{"card":"todo","data":{"id":…}}`），聊天里出现卡片。卡片上可以直接完成或打开应用页。
 
 > 待办的 MCP 和技能只绑在「待办管家」身上（清单里 `agents[].mcp` / `agents[].skills`）。
 > 这是有意的：同一个平台上的别的智能体拿不到这个应用的工具。`/cb-todo` 这条内置
@@ -45,10 +46,12 @@
 
 ## 文件
 
-- `manifest.json`：左栏名称、启动命令、能力白名单、MCP、智能体、两张卡片
+- `manifest.json`：左栏名称、启动命令、能力白名单、MCP、智能体、两张卡片、两条工具渲染
 - `main.go`：后端，只用标准库，数据写在 `APP_WORKSPACE`
 - `index.html`：应用页面
 - `card.js`：聊天卡片模块（待办卡 + 进度卡）
+- `tool-list.js`：`list_todos` 的聊天渲染（内联摊开的清单）
+- `tool-create.js`：`create_todo` 的聊天渲染（胶囊点开后的新建结果）
 - `mcp/main.go`：应用带的 MCP 服务（增删查改待办）
 - `skills/todo-tasks/`：管家用的技能
 - `avatars/butler.svg`：管家头像

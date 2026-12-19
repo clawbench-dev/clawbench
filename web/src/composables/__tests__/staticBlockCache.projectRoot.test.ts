@@ -91,8 +91,6 @@ vi.mock('@/utils/streamPerf.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/streamPerf.ts')>()
   return {
     ...actual,
-    extractScheduledTaskIds: () => [],
-    stripScheduledTaskTags: (s: string) => s,
     detectAskQuestion: () => ({ found: false, items: [], matches: [], reasons: [] }),
     stripAskQuestionTag: (s: string) => s,
     taskChanged: () => false,

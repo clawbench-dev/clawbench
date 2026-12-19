@@ -338,7 +338,7 @@ describe('permission option buttons form one integrated group', () => {
   }
 
   it('the renderer opts the permission card into the group', () => {
-    const src = readWebFile('src/utils/renderToolDetail.ts')
+    const src = readWebFile('src/chatRenderers/permission/index.ts')
     // The group only applies when the renderer emits the extra class.
     expect(src).toContain('permission-options permission-btn-group')
   })

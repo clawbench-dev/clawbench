@@ -62,6 +62,14 @@
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-badge">{{ t('settings.items.mcpFromAppBadge') }}</span>
+          <!-- 只读徽标：这个服务的工具已有应用提供的聊天渲染。
+               渲染属于应用，不在这—页改（开关在应用详情页）。 -->
+          <span
+            v-if="hasAppRenderer(srv.name)"
+            class="mcp-badge mcp-badge--render"
+            data-mcp-renderer-badge
+            :title="t('settings.items.mcpAppRendererHint')"
+          >{{ t('settings.items.mcpAppRendererBadge') }}</span>
           <span class="mcp-transport">{{ srv.transport }}</span>
         </div>
         <div class="mcp-summary">
@@ -221,7 +229,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
@@ -230,6 +238,7 @@ import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
+import { loadRenderers, renderersEpoch, renderersLoaded, serverHasAppRenderer } from '@/utils/renderers'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
@@ -299,6 +308,28 @@ const matchesName = (name: string) => !needle.value || name.toLowerCase().includ
 
 const filteredServers = computed(() => servers.value.filter((s) => matchesName(s.name)))
 const filteredAppServers = computed(() => appServers.value.filter((s) => matchesName(s.name)))
+
+/**
+ * 哪些服务的工具已经有应用提供的渲染（只读徽标）。
+ *
+ * 渲染清单（`/api/apps/_renderers`）随装/卸应用变化，是运行时数据，所以这里
+ * 也需要一个 tick 让读缓存的判断变成可追踪的。只读：渲染属于应用，开关在
+ * 应用详情页。
+ */
+const renderersTick = ref(0)
+function refreshRenderers(): void {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+  })
+}
+onMounted(() => {
+  if (!renderersLoaded()) refreshRenderers()
+})
+watch(renderersEpoch, refreshRenderers)
+function hasAppRenderer(server: string): boolean {
+  void renderersTick.value
+  return serverHasAppRenderer(server)
+}
 
 const draft = reactive({
   name: '',
@@ -722,6 +753,11 @@ onMounted(() => {
   background: color-mix(in srgb, var(--accent-color) 15%, transparent);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-2);
+}
+/* 「工具渲染」徽标：同样的调子，但它是只读提示——别让人以为能点。 */
+.mcp-badge--render {
+  cursor: default;
+  font-size: var(--font-size-2xs, 11px);
 }
 /* 内置服务的工具启用比例条。 */
 .mcp-progress {

@@ -38,7 +38,7 @@ func TestServeAppPrefix_DispatchesEveryPlatformRoute(t *testing.T) {
 	// 自己的测试是直接调函数的，发现不了。
 	for _, route := range appPlatformRoutes {
 		method := http.MethodPost
-		if route.Path == "/api/apps/_cards" {
+		if route.Path == "/api/apps/_renderers" {
 			method = http.MethodGet
 		}
 		w := httptest.NewRecorder()

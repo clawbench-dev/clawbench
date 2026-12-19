@@ -7,6 +7,8 @@ import {
   FileText, Compass, CheckCircle2, FolderSync, Monitor,
   Users, MessageSquare, Send, Save, Camera, Wrench,
   ShieldAlert, GitBranch,
+  // Card shell icons (a declared card picks one of these by name)
+  Box, Clock,
   // `Image` shadows the DOM constructor inside this module — alias it.
   Image as ImageIcon,
   // Fallback
@@ -67,6 +69,17 @@ export const TOOL_ICONS: Record<string, { icon: typeof Wrench; category: string 
 }
 
 export const FALLBACK_TOOL_ICON = { icon: WrenchFallback, category: 'fallback' }
+
+/**
+ * The header icon of a declared card, by its `icon` name.
+ *
+ * A card names an icon instead of carrying one; a name the platform does not
+ * know falls back to the generic card glyph rather than to an empty slot. The
+ * one source for both hosts (the inline card and the detail drawer's header).
+ */
+export function cardIconFor(iconName?: string) {
+  return iconName === 'clock' ? Clock : Box
+}
 
 /**
  * Known Agent sub-type names that should use the Agent icon/category.

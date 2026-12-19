@@ -1,535 +1,67 @@
 // Custom rendering for tool_use block details in chat messages.
 // All backends normalize tool names and input field names in their parsers,
 // so we can assume canonical field names here: file_path, command, old_string, etc.
+//
+// The 40+ per-tool renderers used to live in this file. They are now declared by
+// `web/src/chatRenderers/<family>/index.ts` (contract: utils/renderModuleTypes.ts,
+// registry + directory discovery: utils/renderModule.ts) and only DISPATCHED
+// here, so every module/component/test that imports from this file keeps working
+// unchanged. What stays: the tool_use renderer table itself, the JSON fallback,
+// the annotation pass, and the ask-card / permission-card DOM state machines
+// (they are shared by the chat list, the detail drawer and the diff drawer, and
+// belong to no single tool).
 
 import { highlightCode } from './globals.ts'
-import { escapeHtml } from './html.ts'
-import { detectLang, highlightLine } from './diff.ts'
-import { buildThumbUrl, isThumbExtension, THUMB_DEFAULT_WIDTH } from '@/utils/chatRenderUtils.ts'
-import { resolveFilePath, fileOpenButtonHtml } from '@/composables/useFilePathAnnotation.ts'
-import { localhostOpenButtonHtml, parseLocalhostUrl } from '@/composables/useLocalhostAnnotation.ts'
-import { useAppMode } from '@/composables/useAppMode.ts'
-import { isMacDesktopUA } from '@/composables/usePlatformDetect.ts'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'renderToolDetail'
 import { gt } from '@/composables/useLocale'
-import { store } from '@/stores/app.ts'
-import { renderMarkdown } from '@/composables/useMarkdownRenderer.ts'
-import { EXTERNAL_LINK_CLASS, LOCALHOST_LINK_ATTR, isExternalHref } from '@/utils/externalLinkNode.ts'
 import { verifyFilePaths } from '@/composables/useFilePathAnnotation.ts'
 import { verifyCommitHashes } from '@/composables/useCommitHashAnnotation.ts'
 import { isShareMode } from '@/share/shareMode'
 import { getSessionId } from '@/composables/useSessionIdentity.ts'
-import { teamMemberColorVar } from './teamMemberColor.ts'
-import { localizedToolName } from './toolNames.ts'
 import { COPY_ICON_SVG, copyWithFlash } from '@/utils/copyButton.ts'
 import { getAskState, patchAskState } from '@/utils/askQuestionState.ts'
 import { useToast } from '@/composables/useToast'
 import { annotateToolHtml } from '@/utils/annotateToolHtml.ts'
-import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
+import type { ToolBlockCtx, ToolOutputCtx } from '@/utils/renderModuleTypes.ts'
+import { bareToolNameOfBinding, isAutoExpandTool, renderDecls } from '@/utils/renderModule.ts'
+import {
+  WRAP_ICON_SVG,
+  PERMISSION_OK_ICON_SVG,
+  PERMISSION_DENY_ICON_SVG,
+  type ToolInput,
+  classifyAskQuestionsInput,
+  renderJsonFallback,
+  renderCodeOutput,
+  collectInputAnnotations,
+  collectOutputAnnotations,
+  clearInputAnnotations,
+  clearOutputAnnotations,
+  drainInputAnnotations,
+  drainOutputAnnotations,
+} from '@/utils/toolRenderKit.ts'
+
+export type { ToolBlockCtx, ToolOutputCtx }
 
 // ────────────────────────────────────────────────────────────
 // Shared SVG icons for tool content headers
 // ────────────────────────────────────────────────────────────
 // COPY_ICON_SVG comes from utils/copyButton.ts — the single source shared with
 // components/common/CopyButton.vue and the code/table block headers.
-
-const WRAP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-3"/><path d="M18 15l-3 3 3 3"/><path d="M3 18h7"/></svg>'
-
-// Settled-permission result glyphs. The approval/permission surface is unified
-// on the shield glyph, so these are the REAL lucide ShieldCheck / ShieldX icons
-// (the shield body with a check / cross), inlined here because this module
-// builds an HTML string and cannot render a component. Paths copied verbatim
-// from node_modules/lucide-vue-next/dist/esm/icons/shield-check.js and
-// shield-x.js — do NOT hand-draw replacements, or the two surfaces drift apart.
-const PERMISSION_OK_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>'
-const PERMISSION_DENY_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/></svg>'
+//
+// The wrap / permission / mode-switch glyphs are inlined where the HTML string
+// is built, so they live in utils/toolRenderKit.ts (the leaf module the render
+// declarations share) and are re-exported here.
 
 // Exported for reuse by ToolDetailDrawer.vue (avoid duplicating SVG constants)
 export { COPY_ICON_SVG, WRAP_ICON_SVG, PERMISSION_OK_ICON_SVG, PERMISSION_DENY_ICON_SVG }
 
-// Mode-switch body glyph. The approval/permission surface is unified on the
-// shield, so the old 🔄 emoji (whose size/colour came from the font) is replaced
-// by the same lucide ShieldAlert the rest of the permission UI uses. Path copied
-// verbatim from node_modules/lucide-vue-next/dist/esm/icons/shield-alert.js.
-const MODE_SWITCH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>'
-
-// ────────────────────────────────────────────────────────────
-// Type helpers for tool input
-// ────────────────────────────────────────────────────────────
-
-/** Type for tool input JSON objects — values are unknown at rest, use str()/num()/bool() to narrow. */
-type ToolInput = Record<string, unknown>
-
-/** Extract a string from unknown tool input value, defaulting to '' */
-function str(val: unknown, def = ''): string {
-  return typeof val === 'string' ? val : def
-}
-
-/** Extract a number from unknown tool input value, defaulting to undefined */
-function num(val: unknown): number | undefined {
-  return typeof val === 'number' ? val : undefined
-}
-
-/**
- * Read the file path out of a tool input object, accepting both field names.
- *
- * Two conventions exist in the wild and both reach this renderer:
- *   - `file_path` — Claude / CodeBuddy / most ACP agents, and the shape every
- *     renderer here was originally written against;
- *   - `path` — the built-in agent's own tools (read/write/edit/glob/grep).
- *
- * Reading only `file_path` made every built-in-agent call render a header with
- * no path at all, and made the Read preview look up a language for an empty
- * string, so the whole detail view came up blank even though the data was
- * present. Accepting both keeps one renderer for both shapes.
- */
-function inputPath(input: ToolInput): string {
-  return str(input.file_path) || str(input.path)
-}
-
-/**
- * Coerce a 1-based line number from tool input: accepts numbers and numeric
- * strings (some CLIs serialize JSON numbers as strings). Returns undefined for
- * non-numeric, fractional, negative, or zero values — matching the codebase's
- * convention that 0 means "no line" (fileOpenButtonHtml/extractLineInfo).
- */
-function lineNum(val: unknown): number | undefined {
-  const n = typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' ? Number(val) : NaN
-  return Number.isInteger(n) && n >= 1 ? n : undefined
-}
-
-// ────────────────────────────────────────────────────────────
-// Tool renderer functions
-// ────────────────────────────────────────────────────────────
-
-/**
- * Build a content header bar with copy + wrap toggle buttons.
- * Follows the same pattern as code-block/table-block headers in useCodeBlockHeader.
- * @param contentSelector CSS selector for the scrollable content element (to find text for copy)
- */
-function toolContentHeaderHtml(contentSelector: string): string {
-  let html = '<div class="tool-content-header">'
-  html += '<span class="tool-content-header-actions">'
-  html += `<button class="tool-content-copy-btn" data-action="copy" data-content-selector="${contentSelector}" type="button" title="${escapeHtml(gt('common.copy'))}" aria-label="${escapeHtml(gt('common.copy'))}">${COPY_ICON_SVG}</button>`
-  html += `<button class="tool-content-wrap-btn is-wrapped" data-action="wrap" data-content-selector="${contentSelector}" type="button" title="${escapeHtml(gt('toolDetailBlock.wrapOn'))}" aria-label="${escapeHtml(gt('toolDetailBlock.wrapOn'))}">${WRAP_ICON_SVG}</button>`
-  html += '</span>'
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Edit tool input as a diff view.
- * Shows old_string lines in red, new_string lines in green.
- * No line numbers, no +/- prefix — color-only distinction.
- * File path is clickable to open the file.
- * Includes content header with copy + wrap toggle.
- */
-function renderEditDiff(input: ToolInput): string {
-  const filePath = inputPath(input)
-  const oldStr = str(input.old_string)
-  const newStr = str(input.new_string)
-  const replaceAll = input.replace_all
-
-  // Resolve file path for click-to-open
-  const projectRoot = store.state.projectRoot || ''
-  const homeDir = store.state.homeDir || ''
-  const resolvedPath = resolveFilePath(filePath, projectRoot, homeDir)
-  const displayPath = resolvedPath || filePath.replace(/^\.\//, '')
-
-  // Detect language for syntax highlighting
-  const lang = detectLang(filePath)
-
-  // Build header
-  let header = `<div class="tool-file-header" ${ANNOTATION_SKIP_ATTR}>`
-  header += `<span class="tool-file-path">${escapeHtml(displayPath)}</span>`
-  if (resolvedPath) {
-    header += fileOpenButtonHtml(resolvedPath)
-  }
-  if (replaceAll) {
-    header += '<span class="edit-diff-replace-all" title="' + escapeHtml(gt('tool.edit.replaceAllTitle')) + '">' + escapeHtml(gt('tool.edit.replaceAll')) + '</span>'
-  }
-  header += '</div>'
-
-  // Build diff body (scroll wrapper + inner content). Diff lines are file
-  // content, not references — annotating them would chip the code itself.
-  let body = `<div class="edit-diff-scroll" ${ANNOTATION_SKIP_ATTR}><div class="edit-diff-body">`
-
-  // Old lines (red)
-  if (oldStr) {
-    const oldLines = oldStr.split('\n')
-    for (const line of oldLines) {
-      body += `<div class="edit-diff-del">${highlightLine(line, lang)}</div>`
-    }
-  }
-
-  // New lines (green)
-  if (newStr) {
-    const newLines = newStr.split('\n')
-    for (const line of newLines) {
-      body += `<div class="edit-diff-add">${highlightLine(line, lang)}</div>`
-    }
-  }
-
-  body += '</div></div>'
-
-  return `<div class="edit-diff-view tool-content-wrap word-wrap">${header}${toolContentHeaderHtml('.edit-diff-scroll')}${body}</div>`
-}
-
-/**
- * Render Bash tool input as a terminal-style view.
- * Shows description (if any) and command with $ prefix.
- */
-function renderBashTerminal(input: ToolInput): string {
-  const command = str(input.command)
-  const description = str(input.description)
-  const workdir = str(input.workdir) || str(input.dir_path)
-  const timeout = num(input.timeout)
-  const runInBackground = input.run_in_background || input.is_background
-
-  let html = '<div class="bash-terminal-view tool-content-wrap word-wrap">'
-
-  if (description) {
-    html += `<div class="bash-terminal-desc">${escapeHtml(description)}</div>`
-  }
-
-  // Reuse the tool content header (copy + wrap toggle) shared with Edit/Read/Write/JSON views
-  html += toolContentHeaderHtml('.bash-command')
-
-  html += '<div class="bash-terminal-body">'
-  html += '<span class="bash-prompt">$</span>'
-
-  // Highlight command as bash, wrapped so copy targets only the command (not the $ prompt)
-  if (command) {
-    html += '<span class="bash-command">'
-    try {
-      html += highlightCode(command, 'bash')
-    } catch {
-      html += escapeHtml(command)
-    }
-    html += '</span>'
-  }
-
-  html += '</div>'
-
-  // Tags row: workdir, timeout, background
-  const tags: string[] = []
-  if (workdir) tags.push(escapeHtml(workdir))
-  if (timeout) tags.push(`timeout ${timeout}ms`)
-  if (runInBackground) tags.push('background')
-  if (tags.length > 0) {
-    html += '<div class="bash-tags-row">'
-    for (const tag of tags) {
-      html += `<span class="grep-mode-tag">${tag}</span>`
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-
-  return html
-}
-
-/**
- * Build a clickable file path header used by Read/Write/Edit views.
- * Optionally appends a `:start-end` line range suffix and passes it to the open
- * button so clicking jumps to that location (annotation-style path:80-100).
- */
-function filePathHeader(input: ToolInput, extraBadge = '', lineStart?: number, lineEnd?: number): string {
-  const filePath = inputPath(input)
-  const projectRoot = store.state.projectRoot || ''
-  const homeDir = store.state.homeDir || ''
-  const resolvedPath = resolveFilePath(filePath, projectRoot, homeDir)
-  const displayPath = resolvedPath || filePath.replace(/^\.\//, '')
-  const lineSuffix = lineStart ? `:${lineStart}${lineEnd ? `-${lineEnd}` : ''}` : ''
-
-  let html = `<div class="tool-file-header" ${ANNOTATION_SKIP_ATTR}>`
-  html += `<span class="tool-file-path">${escapeHtml(displayPath + lineSuffix)}</span>`
-  if (resolvedPath) {
-    html += fileOpenButtonHtml(resolvedPath, lineStart, lineEnd)
-  }
-  if (extraBadge) html += extraBadge
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Read tool input as a file preview view.
- * Shows clickable file path + syntax-highlighted content preview.
- * Includes content header with copy + wrap toggle when content is present.
- */
-function renderReadPreview(input: ToolInput, ctx?: ToolBlockCtx): string {
-  const filePath = inputPath(input)
-  const lang = detectLang(filePath)
-  // Content comes from one of two places depending on the backend's contract:
-  //   - `input.content` — Claude/CodeBuddy put the file body in the tool input
-  //     (the read result IS the input);
-  //   - `ctx.output` — the built-in agent returns the body as the tool's
-  //     OUTPUT, with only the path in the input.
-  //
-  // Reading only the first left every built-in-agent read showing an empty
-  // preview: the header said the right file, and the body was blank.
-  const content = str(input.content) || str(ctx?.output)
-  const hasContent = !!content
-
-  const offset = lineNum(input.offset)
-  const limit = lineNum(input.limit)
-  const lineStart = offset
-  const lineEnd = offset && limit ? offset + limit : undefined
-
-  let html = '<div class="file-preview-view'
-  if (hasContent) html += ' tool-content-wrap word-wrap'
-  html += '">'
-  html += filePathHeader(input, '', lineStart, lineEnd)
-
-  // Content header (copy + wrap toggle) — only when there is content to copy
-  if (hasContent) {
-    html += toolContentHeaderHtml('.file-preview-body')
-  }
-
-  // Content preview body. This is the file's own SOURCE, not a reference to
-  // it: annotating inside it would turn the code being read into chips.
-  html += `<div class="file-preview-body" ${ANNOTATION_SKIP_ATTR}>`
-  if (content) {
-    const lines = content.split('\n')
-    for (const line of lines) {
-      html += `<div class="file-preview-line">${highlightLine(line, lang)}</div>`
-    }
-  }
-  html += '</div></div>'
-
-  return html
-}
-
-/**
- * Render Write tool input as a file write view.
- * Shows clickable file path + syntax-highlighted content to write.
- * Includes content header with copy + wrap toggle.
- */
-function renderWritePreview(input: ToolInput): string {
-  const filePath = inputPath(input)
-  const lang = detectLang(filePath)
-
-  let html = '<div class="file-write-view tool-content-wrap word-wrap">'
-  html += filePathHeader(input, `<span class="file-write-badge">${gt('tool.write.badge')}</span>`)
-  html += toolContentHeaderHtml('.file-write-body')
-
-  // Same reasoning as the Read preview: this is file content, not references.
-  html += `<div class="file-write-body" ${ANNOTATION_SKIP_ATTR}>`
-  const content = str(input.content)
-  if (content) {
-    const lines = content.split('\n')
-    for (const line of lines) {
-      html += `<div class="file-write-line">${highlightLine(line, lang)}</div>`
-    }
-  }
-  html += '</div></div>'
-
-  return html
-}
-
-/**
- * Served URL for a local image, mirroring the markdown pipeline's rules
- * (chatRenderUtils.resolveMediaSrc): a project-relative path uses the
- * `/api/fs/raw/<rel>` form, an absolute one the `?target=` form, which the same
- * endpoint resolves against the allowed roots — so screenshots outside the
- * project (`/tmp/...`) still load.
- */
-function localImageSrc(path: string): string {
-  const normalized = path.replace(/\\/g, '/')
-  if (/^(?:[a-zA-Z]:)?\//.test(normalized)) {
-    return `/api/fs/raw/?target=${encodeURIComponent(normalized)}`
-  }
-  return `/api/fs/raw/${encodeImagePath(normalized)}`
-}
-
-/** Segment-encode a path so it survives both a URL path and a query value. */
-function encodeImagePath(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/')
-}
-
-/**
- * Preview URL for the drawer. Raster formats go through the thumbnail endpoint
- * exactly like inline markdown images — a full-size phone screenshot is
- * megabytes, and the drawer only ever shows it a few hundred dp wide. Other
- * formats (svg/gif/webp) have no thumbnail path and keep the original.
- */
-function imagePreviewSrc(path: string): string {
-  if (isThumbExtension(path)) return buildThumbUrl(encodeImagePath(path.replace(/\\/g, '/')), THUMB_DEFAULT_WIDTH)
-  return localImageSrc(path)
-}
-
-/** ViewImage input keys that carry the image path, in priority order. */
-const VIEW_IMAGE_PATH_KEYS = ['image_path', 'file_path', 'path', 'imagePath']
-
-function viewImagePath(input: ToolInput): string {
-  for (const key of VIEW_IMAGE_PATH_KEYS) {
-    const value = str(input[key])
-    if (value) return value
-  }
-  return ''
-}
-
-/**
- * Render the ViewImage (CodeBuddy) tool call: the file it was asked to look at
- * and the question it was asked about that file.
- *
- * The RESULT is not text at all — CodeBuddy returns the image as an
- * `[{type:"image_url",…}]` content block, which is why the picture lives in the
- * OUTPUT section (see renderViewImageOutput) while this view only describes what
- * was requested.
- */
-function renderViewImage(input: ToolInput): string {
-  const imagePath = viewImagePath(input)
-  const query = str(input.query) || str(input.prompt)
-
-  if (!imagePath && !query) return renderJsonFallback(input)
-
-  const projectRoot = store.state.projectRoot || ''
-  const homeDir = store.state.homeDir || ''
-  const resolvedPath = imagePath ? resolveFilePath(imagePath, projectRoot, homeDir) : null
-  const displayPath = resolvedPath || imagePath.replace(/^\.\//, '')
-
-  let html = '<div class="image-view-view">'
-
-  if (imagePath) {
-    // Same header as Read/Write: path + open button (the file viewer is where
-    // the image can be zoomed).
-    html += `<div class="tool-file-header" ${ANNOTATION_SKIP_ATTR}>`
-    html += `<span class="tool-file-path">${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) html += fileOpenButtonHtml(resolvedPath)
-    html += '</div>'
-  }
-
-  if (query) {
-    html += '<div class="image-view-query">'
-    html += `<span class="image-view-label">${escapeHtml(gt('tool.viewImage.query'))}</span>`
-    html += `<div class="image-view-query-text">${escapeHtml(query)}</div>`
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Whether a tool output is an image content-block payload — either the JSON
- * array/object CodeBuddy returns or a bare data URL.
- *
- * The test must survive TRUNCATION: the payload is capped at 50 KB, so
- * `JSON.parse` fails on every real call and the closing brackets never arrive.
- */
-function isImagePayload(text: string): boolean {
-  if (/^data:image\//i.test(text)) return true
-  if (!/^[[{]/.test(text)) return false
-  return /"type"\s*:\s*"image(?:_url)?"/.test(text) || /"url"\s*:\s*"data:image\//i.test(text)
-}
-
-/**
- * The image as a complete data URL, or '' when the payload was clipped (the
- * normal case) or is not an image at all.
- *
- * `JSON.parse` is the completeness test: a truncated payload cannot parse, so a
- * successful parse means the whole base64 arrived (only images under the 50 KB
- * cap fit). A BARE data URL is deliberately not accepted — nothing about the
- * string says whether it was clipped, and a half-length base64 renders as a
- * broken image.
- */
-function completeImageDataUrl(text: string): string {
-  const trimmed = text.trim()
-  if (!/^[[{]/.test(trimmed)) return ''
-  try {
-    const parsed = JSON.parse(trimmed)
-    const blocks = Array.isArray(parsed) ? parsed : [parsed]
-    for (const block of blocks) {
-      if (!block || typeof block !== 'object') continue
-      const b = block as ToolInput
-      const url = str((b.image_url as ToolInput | undefined)?.url) || str(b.url)
-      if (/^data:image\//i.test(url)) return url
-    }
-  } catch {
-    // Clipped payload — no complete data URL.
-  }
-  return ''
-}
-
-/**
- * Render the ViewImage result — the picture itself, which is what the tool
- * actually returns.
- *
- * The payload is clipped at the backend's 50 KB output cap, so every real
- * screenshot arrives cut mid-base64 and cannot be decoded. The preview therefore
- * comes from the input's `image_path` (the same file the tool read); the data
- * URL is only used when it happens to be complete. Printing the clipped base64
- * — what the JSON fallback used to do — buries the answer under 50 KB of noise.
- *
- * Non-image output (an argument-validation error, "file not found") is the only
- * part the user can act on, so it is rendered as-is.
- */
-function renderViewImageOutput(output: string, ctx?: ToolOutputCtx): string {
-  const trimmed = output.trim()
-  if (!trimmed) return ''
-  if (!isImagePayload(trimmed)) return renderStatusOutput(trimmed)
-
-  const imagePath = viewImagePath((ctx?.input || {}) as ToolInput)
-  const projectRoot = store.state.projectRoot || ''
-  const homeDir = store.state.homeDir || ''
-  const resolvedPath = imagePath ? resolveFilePath(imagePath, projectRoot, homeDir) : null
-
-  // A plain <img>, deliberately NOT the markdown `.lightbox-img` marker: the
-  // lightbox only reacts to a click in touch mode (on desktop it needs its own
-  // view button), while here a click routes through the tool action handler to
-  // the file viewer on every platform.
-  if (imagePath) {
-    return '<div class="image-view-preview">'
-      + `<img class="image-view-img" src="${escapeHtml(imagePreviewSrc(resolvedPath || imagePath))}"`
-      + ` data-file-path="${escapeHtml(resolvedPath || imagePath)}" alt="" loading="lazy">`
-      + '</div>'
-  }
-
-  const dataUrl = completeImageDataUrl(trimmed)
-  if (dataUrl) {
-    return `<div class="image-view-preview"><img class="image-view-img" src="${escapeHtml(dataUrl)}" alt=""></div>`
-  }
-  return ''
-}
-
-/**
- * Classification of an AskUserQuestion tool input.
- *  - 'valid':     carries at least one renderable question (question text or
- *                 non-empty options), so the card is genuinely answerable.
- *  - 'malformed': carries input content but no renderable question — the model
- *                 emitted e.g. a leftover <clawbench-ask-question> XML fragment or a
- *                 junk questions array. Such a call can never be answered.
- *  - 'empty':     no input / no questions at all (slim block awaiting lazy
- *                 load, or a skeleton block whose input has not been written).
- */
-export type AskQuestionInputKind = 'valid' | 'malformed' | 'empty'
-
-export function classifyAskQuestionsInput(input: unknown): AskQuestionInputKind {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'empty'
-  const questions = (input as ToolInput).questions
-  if (Array.isArray(questions)) {
-    if (questions.length === 0) return 'empty'
-    // Schema-valid container — but entries can still be junk ({}, no question
-    // text and no options). Only genuinely renderable entries count; a non-empty
-    // array where none is renderable is a malformed (unanswerable) question.
-    const renderable = questions.some(q => {
-      if (!q || typeof q !== 'object') return false
-      const hasQuestion = typeof (q as ToolInput).question === 'string' && String((q as ToolInput).question).trim() !== ''
-      const opts = (q as ToolInput).options
-      const hasOptions = Array.isArray(opts) && opts.length > 0
-      return hasQuestion || hasOptions
-    })
-    return renderable ? 'valid' : 'malformed'
-  }
-  // No usable questions array. If the input carries other raw content (e.g. an
-  // ask XML fragment) or a wrongly-typed questions field it is schema-violating;
-  // otherwise it is simply empty.
-  const hasQuestionsProp = Object.prototype.hasOwnProperty.call(input, 'questions')
-  return hasQuestionsProp || Object.keys(input).length > 0 ? 'malformed' : 'empty'
-}
+// The ask-question input classifier and its result kind are needed by the
+// AskUserQuestion declaration too, so the implementation lives in the kit and is
+// re-exported here under the same names.
+export type { AskQuestionInputKind } from '@/utils/toolRenderKit.ts'
+export { classifyAskQuestionsInput }
 
 /**
  * True when a tool input carries at least one renderable AskUserQuestion question.
@@ -538,1151 +70,6 @@ export function classifyAskQuestionsInput(input: unknown): AskQuestionInputKind 
  */
 export function hasRenderableAskQuestions(input: unknown): boolean {
   return classifyAskQuestionsInput(input) === 'valid'
-}
-
-/**
- * The shortcut hint shown in the free space left of the Submit button:
- * "Submit (Ctrl+Enter)" — the ACTION and the keys, not just the keys.
- *
- * The keys alone ("Ctrl+Enter") left the reader to infer what they do; the
- * action word is what makes the hint self-explanatory.
- *
- * Spelled out in words rather than as chord glyphs (⌃↵ / ⌘↵): the glyphs are
- * abstract — ⌃ and ⌘ are unlabeled shapes, and "↵" reads as "return line" as
- * easily as "submit". The words match the labels the shortcut help dialog
- * already uses, so the two surfaces agree.
- *
- * Both halves are localized (`tool.askUser.submitHint` renders as
- * "Submit ({key})" in English and as the equivalent Chinese sentence in zh),
- * so the hint follows the UI language like every other string on the card —
- * a hardcoded English "Submit" would sit next to a localized button label.
- *
- * Read from the shared platform axis rather than re-deriving "is this a Mac"
- * here: a local copy of that judgement is exactly what drifted when four
- * `isAndroidApp` copies existed. A plain string read (not a reactive one) is
- * enough — this renderer produces HTML strings and never re-runs on a platform
- * change mid-session.
- */
-function askSubmitChord(): string {
-  return isMacDesktopUA ? 'Cmd+Enter' : 'Ctrl+Enter'
-}
-
-/** The full hint text: action word + keys, localized. */
-function askSubmitHint(): string {
-  return gt('tool.askUser.submitHint', { key: askSubmitChord() })
-}
-
-/**
- * Whether a question can accept a free-text note of its own.
- *
- * An ordinary card sends the note as part of a chat message, so every question
- * gets a box. A LIVE elicitation has to put the note into the agent's
- * JSON-schema form instead: only a question with an "other" companion field
- * (`customKey`) or a free-text question (no options) has somewhere to put it.
- * A multiple-choice field without one would reject the text as an invalid
- * option, so it gets no box at all (see submitElicitation for the same rule).
- */
-function noteDeliverableFor(q: Record<string, unknown>, live: boolean): boolean {
-  if (!live) return true
-  if (!str(q.key)) return false
-  const options = Array.isArray(q.options) ? q.options : []
-  return !!str(q.customKey) || options.length === 0
-}
-
-/**
- * Render AskUserQuestion tool input as an interactive question card.
- * Shows question header, question text, and selectable option buttons.
- * Clicking an option is handled by the AskUserQuestion action handler
- * registered at the bottom of this file.
- */
-function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): string {
-  const kind = classifyAskQuestionsInput(input)
-  if (kind === 'malformed') {
-    // Malformed-data notice — can never be answered.
-    return `<div class="ask-question-view ask-invalid"><div class="ask-question-empty">${escapeHtml(gt('tool.askUser.invalidFormat'))}</div></div>`
-  }
-  if (kind === 'empty') {
-    // Neutral empty placeholder — no input yet / no questions to show.
-    return `<div class="ask-question-view"><div class="ask-question-empty">${escapeHtml(gt('tool.askUser.noQuestions'))}</div></div>`
-  }
-  const questions = input.questions as Array<Record<string, unknown>>
-
-  // Identity for the answer-state store. A card without it is still fully
-  // usable — it just cannot survive a re-render (the historical behaviour).
-  const askKeyAttr = blockCtx?.askKey ? ` data-ask-key="${escapeHtml(blockCtx.askKey)}"` : ''
-
-  // Live elicitation (ACP `elicitation/create`): the agent is BLOCKED until
-  // this card is answered, so submitting must post the selection back instead
-  // of sending a chat message (see submitElicitation). The id is the card's
-  // handle on that pending request.
-  const elicitationId = str(input.elicitationId)
-  const elicitationAttr = elicitationId ? ` data-elicitation-id="${escapeHtml(elicitationId)}"` : ''
-  // The pending request disappears in three ways: the user answered (success),
-  // nobody answered within the 30-minute backstop (error), or the turn ended
-  // first (interrupted). Only the answered one is a finished record; the other
-  // two mean "未作答", and the card must stay clickable so a late answer can
-  // still be submitted — as an ordinary chat message, since the RPC is gone
-  // (see submitAskView).
-  const elicitationDone = !!elicitationId && !!blockCtx?.done
-  const answered = elicitationDone && blockCtx?.status === 'success'
-  // Still blocking the agent: Submit must travel back as the RPC result.
-  const live = !!elicitationId && !elicitationDone
-  const liveAttr = live ? ' data-elicitation-live="1"' : ''
-  const readOnly = answered
-  const readOnlyAttr = readOnly ? ' data-readonly="1"' : ''
-
-  // `tabindex="-1"` makes the card programmatically focusable (not tab-reachable,
-  // so it does not add a stop to keyboard navigation). This is what lets the
-  // Ctrl/Cmd+Enter shortcut work after a MOUSE selection: the options are
-  // <div>s, so clicking one leaves focus on <body>, and a keydown fired there
-  // never reaches the card container the shortcut is bound to. See focusAskView.
-  let html = `<div class="ask-question-view"${askKeyAttr}${elicitationAttr}${liveAttr}${readOnlyAttr} tabindex="-1">`
-
-  for (let qi = 0; qi < questions.length; qi++) {
-    const q = questions[qi]
-    const header = str(q.header)
-    const question = str(q.question)
-    const multiSelect = !!q.multiSelect
-    const options = Array.isArray(q.options) ? q.options : []
-    // `key` / `customKey` exist only on elicitation questions: the agent wants
-    // answers keyed by JSON-schema property name, and the "type your own
-    // answer" companion field has its own property.
-    const fieldKey = str(q.key)
-    const customKey = str(q.customKey)
-
-    html += `<div class="ask-question-item" data-multi="${multiSelect}" data-qi="${qi}"`
-    if (fieldKey) html += ` data-key="${escapeHtml(fieldKey)}"`
-    if (customKey) html += ` data-custom-key="${escapeHtml(customKey)}"`
-    html += '>'
-
-    if (header) {
-      html += `<div class="ask-question-header">${escapeHtml(header)}</div>`
-    }
-    if (question) {
-      html += `<div class="ask-question-text">${escapeHtml(question)}</div>`
-    }
-
-    if (options.length > 0) {
-      // Option labels are the VALUE the user is choosing, not references: a
-      // chip inside one would swallow the click that selects the option (the
-      // card handler routes every click in an option to selection).
-      html += `<div class="ask-question-options" ${ANNOTATION_SKIP_ATTR}>`
-      for (let oi = 0; oi < options.length; oi++) {
-        const opt = options[oi]
-        const label = typeof opt === 'string' ? opt : (opt.label || '')
-        const desc = typeof opt === 'object' ? (opt.description || '') : ''
-        // `value` is what the agent expects back (JSON-schema `const`); the
-        // label is only what the user reads. They coincide for every backend
-        // seen so far, but they are separate fields on the wire.
-        const value = typeof opt === 'object' ? (str((opt as Record<string, unknown>).value) || label) : label
-        html += `<div class="ask-question-option" data-qi="${qi}" data-oi="${oi}" data-label="${escapeHtml(label)}" data-value="${escapeHtml(value)}">`
-        // The indicator is an EMPTY box drawn entirely in CSS (see
-        // .ask-option-indicator in web/css/components.css) — never a glyph. A
-        // glyph's size depends on the font, so no ◯/● (or ☐/☑) pair can be kept
-        // size-matched across fonts; a fixed box is identical everywhere. State
-        // is carried by the option's `.selected` class alone, so the markup for
-        // the two states is byte-identical.
-        const indicatorVariant = multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'
-        html += `<span class="ask-option-indicator ${indicatorVariant}"></span>`
-        html += '<div class="ask-option-content">'
-        html += `<span class="ask-option-label">${escapeHtml(label)}</span>`
-        if (desc) {
-          html += `<span class="ask-option-desc">${escapeHtml(desc)}</span>`
-        }
-        html += '</div>'
-        html += '</div>'
-      }
-      html += '</div>'
-    }
-
-    // Every question carries its own note box, directly under that question, so
-    // a multi-question card never has to guess which question a note belongs to.
-    // A live elicitation only offers it where the agent's form can accept it
-    // (see noteDeliverableFor).
-    if (!readOnly && noteDeliverableFor(q, live)) {
-      html += '<div class="ask-question-supplementary">'
-      html += `<label class="ask-supplementary-label">${escapeHtml(gt('tool.askUser.supplementary'))}</label>`
-      // A textarea (not an input) so the note can run to several lines — a long
-      // answer is unreadable in a single-line field. `rows="1"` + the auto-grow
-      // in fitAskSupplementaryInput give the one-line look until the text wraps;
-      // Enter inserts a newline (submission stays on the button), which is the
-      // expectation a multiline box sets up. `data-qi` ties the box to its
-      // question so the answer state and the submitted message can attribute it.
-      html += `<textarea class="ask-supplementary-input" data-qi="${qi}" rows="1" placeholder="${escapeHtml(gt('tool.askUser.supplementaryPlaceholder'))}"></textarea>`
-      html += '</div>'
-    }
-
-    html += '</div>'
-  }
-
-  // A read-only elicitation card (already answered) shows the questions as a
-  // record: no note field and no buttons, since the pending request is gone.
-  if (!readOnly) {
-    html += '<div class="ask-question-actions">'
-    // The chord hint sits in the empty space to the LEFT of the buttons (the row
-    // is right-aligned, so `margin-right: auto` parks it against the far edge).
-    // It is deliberately not inside the Submit button: it describes a keyboard
-    // gesture for the whole card, not a second label on one button. Hidden on
-    // touch-primary pointers by CSS (no physical keyboard there), which keeps
-    // this a pure string renderer — no reactive platform read.
-    html += `<kbd class="ask-submit-kbd">${escapeHtml(askSubmitHint())}</kbd>`
-    // "Recommend" asks the AI for a suggestion by sending a chat message. That
-    // is meaningless while the agent is blocked on this very request (the
-    // message would queue behind the turn it is supposed to unblock), so a live
-    // elicitation card offers only Submit. Once the request is gone (timed out /
-    // turn ended) a chat message is exactly what Submit does anyway.
-    if (!live) {
-      html += `<button class="ask-question-recommend">${gt('tool.askUser.recommend')}</button>`
-    }
-    html += `<button class="ask-question-submit" disabled>${gt('tool.askUser.submit')}</button>`
-    html += '</div>'
-  }
-  html += '</div>'
-
-  return html
-}
-
-/**
- * Render Grep tool input as a search view.
- * Shows search pattern (highlighted) + search path + output_mode tag.
- */
-function renderGrepSearch(input: ToolInput): string {
-  const pattern = str(input.pattern)
-  const path = str(input.path)
-  const outputMode = str(input.output_mode)
-  const globFilter = str(input.glob) || str(input.include_pattern) || str(input.include)
-  const caseInsensitive = input['-i'] || input.ignoreCase || input.case_sensitive === false
-  const contextLines = str(input.context)
-  const afterLines = str(input['-A']) || str(input.after)
-  const beforeLines = str(input['-B']) || str(input.before)
-
-  let html = '<div class="grep-search-view">'
-
-  // Pattern line
-  html += '<div class="grep-pattern-row">'
-  html += `<span class="grep-label">${escapeHtml(gt('tool.grep.pattern'))}</span>`
-  try {
-    html += `<span class="grep-pattern-text">${highlightCode(pattern, 'bash')}</span>`
-  } catch {
-    html += `<span class="grep-pattern-text">${escapeHtml(pattern)}</span>`
-  }
-  html += '</div>'
-
-  // Path line
-  if (path) {
-    const projectRoot = store.state.projectRoot || ''
-    const homeDir = store.state.homeDir || ''
-    const resolvedPath = resolveFilePath(path, projectRoot, homeDir)
-    const displayPath = resolvedPath || path.replace(/^\.\//, '')
-    html += `<div class="grep-path-row" ${ANNOTATION_SKIP_ATTR}>`
-    html += `<span class="grep-label">${escapeHtml(gt('tool.grep.path'))}</span>`
-    html += `<span class="grep-path-text">${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) {
-      html += fileOpenButtonHtml(resolvedPath)
-    }
-    html += '</div>'
-  }
-
-  // Tags row: output mode, case-insensitive, glob filter
-  const tags: string[] = []
-  if (outputMode) tags.push(escapeHtml(outputMode))
-  if (caseInsensitive) tags.push('-i')
-  if (globFilter) tags.push(escapeHtml(globFilter))
-  if (contextLines) tags.push(`-C ${contextLines}`)
-  if (afterLines && !contextLines) tags.push(`-A ${afterLines}`)
-  if (beforeLines && !contextLines) tags.push(`-B ${beforeLines}`)
-  if (tags.length > 0) {
-    html += '<div class="grep-tags-row">'
-    for (const tag of tags) {
-      html += `<span class="grep-mode-tag">${tag}</span>`
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Glob tool input as a file pattern view.
- * Shows glob pattern + search directory.
- */
-function renderGlobPattern(input: ToolInput): string {
-  const pattern = str(input.pattern)
-  const path = str(input.path)
-  const caseSensitive = input.case_sensitive
-
-  let html = '<div class="glob-pattern-view">'
-
-  // Pattern line
-  html += '<div class="glob-pattern-row">'
-  html += `<span class="glob-label">${escapeHtml(gt('tool.glob.pattern'))}</span>`
-  html += `<span class="glob-pattern-text">${escapeHtml(pattern)}</span>`
-  html += '</div>'
-
-  // Path line
-  if (path) {
-    const projectRoot = store.state.projectRoot || ''
-    const homeDir = store.state.homeDir || ''
-    const resolvedPath = resolveFilePath(path, projectRoot, homeDir)
-    const displayPath = resolvedPath || path.replace(/^\.\//, '')
-    html += `<div class="glob-path-row" ${ANNOTATION_SKIP_ATTR}>`
-    html += `<span class="glob-label">${escapeHtml(gt('tool.glob.path'))}</span>`
-    html += `<span class="glob-path-text">${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) {
-      html += fileOpenButtonHtml(resolvedPath)
-    }
-    html += '</div>'
-  }
-
-  // Case-sensitive tag
-  if (caseSensitive === true || caseSensitive === false) {
-    html += '<div class="glob-tags-row">'
-    html += `<span class="grep-mode-tag">${caseSensitive ? 'case-sensitive' : 'case-insensitive'}</span>`
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render WebSearch tool input as a search query view.
- * Shows the search query text.
- */
-function renderWebSearch(input: ToolInput): string {
-  const query = str(input.query)
-  const allowedDomains = Array.isArray(input.allowed_domains) ? input.allowed_domains as string[] : undefined
-  const blockedDomains = Array.isArray(input.blocked_domains) ? input.blocked_domains as string[] : undefined
-  const topic = str(input.topic)
-
-  let html = '<div class="web-search-view">'
-  html += '<div class="web-search-query">'
-  html += '<span class="web-search-icon">🔍</span>'
-  html += `<span class="web-search-text">${escapeHtml(query)}</span>`
-  html += '</div>'
-
-  // Tags row: topic, allowed/blocked domains
-  const tags: string[] = []
-  if (topic) tags.push(escapeHtml(topic))
-  if (allowedDomains && allowedDomains.length > 0) tags.push(`${allowedDomains.length} allowed`)
-  if (blockedDomains && blockedDomains.length > 0) tags.push(`${blockedDomains.length} blocked`)
-  if (tags.length > 0) {
-    html += '<div class="web-search-tags-row">'
-    for (const tag of tags) {
-      html += `<span class="grep-mode-tag">${tag}</span>`
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render WebFetch tool input as a URL fetch view.
- * Shows the URL (clickable) and optional prompt.
- */
-function renderWebFetch(input: ToolInput): string {
-  const url = str(input.url) || str(input.prompt)
-  const format = str(input.format)
-  const timeout = num(input.timeout)
-
-  let html = '<div class="web-fetch-view">'
-
-  // URL line
-  if (url) {
-    html += '<div class="web-fetch-url-row">'
-    html += `<span class="web-fetch-label">${escapeHtml(gt('tool.webFetch.url'))}</span>`
-    // Determine if it looks like a URL
-    const isUrl = /^https?:\/\//i.test(url)
-    if (isUrl && isExternalHref(url)) {
-      // Same contract as markdown links: selectable text so Android's long-press
-      // shows the system menu, with the tap handled by externalLinkClick. Keeping
-      // an <a> here was one of the "some URLs are still links" cases.
-      html += `<span class="web-fetch-link ${EXTERNAL_LINK_CLASS}" data-href="${escapeHtml(url)}" role="link" tabindex="0">${escapeHtml(url)}</span>`
-    } else if (isUrl) {
-      html += `<a class="web-fetch-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`
-    } else {
-      html += `<span class="web-fetch-text">${escapeHtml(url)}</span>`
-    }
-    html += '</div>'
-  }
-
-  // Prompt (if present and different from url)
-  const prompt = input.prompt && input.url ? str(input.prompt) : ''
-  if (prompt) {
-    html += `<div class="web-fetch-prompt">${escapeHtml(prompt)}</div>`
-  }
-
-  // Tags: format, timeout
-  const tags: string[] = []
-  if (format) tags.push(escapeHtml(format))
-  if (timeout) tags.push(`timeout ${timeout}ms`)
-  if (tags.length > 0) {
-    html += '<div class="web-fetch-tags-row">'
-    for (const tag of tags) {
-      html += `<span class="grep-mode-tag">${tag}</span>`
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Agent tool input as a sub-agent call view.
- * Shows agent type badge + description + full markdown-rendered prompt.
- */
-function renderAgentCall(input: ToolInput): string {
-  // Codex sub-agent lifecycle control frames (Start/Complete/Interact/Interrupt
-  // subagent) carry { activityKind, agentPath, agentThreadId } instead of the
-  // claude-style { subagent_type, description, prompt }. Without this branch the
-  // detail view renders empty — only the title pill (name + summary) was shown.
-  const activity = str(input.activityKind)
-  if (activity) {
-    return renderCodexAgentActivity(input, activity)
-  }
-
-  const description = str(input.description)
-  const prompt = str(input.prompt)
-  // OpenCode 2.x names the sub-agent in `agent` (v1/Claude use `subagent_type`).
-  const subagentType = str(input.subagent_type) || str(input.mode) || str(input.agent)
-
-  let html = '<div class="agent-call-view">'
-
-  // Type badge + description
-  html += '<div class="agent-call-header">'
-  if (subagentType) {
-    html += `<span class="agent-type-badge">${escapeHtml(subagentType)}</span>`
-  }
-  if (description) {
-    html += `<span class="agent-call-desc">${escapeHtml(description)}</span>`
-  }
-  html += '</div>'
-
-  // Prompt (full content, markdown rendered)
-  if (prompt) {
-    const { html: rendered, detectedPaths, detectedSHAs } = renderMarkdown(prompt, {
-      sanitize: true,
-      wrapTables: false,
-    })
-    _pendingInputPaths.push(...detectedPaths)
-    _pendingInputSHAs.push(...detectedSHAs)
-    html += `<div class="agent-call-prompt">${rendered}</div>`
-  }
-
-  html += '</div>'
-  return html
-}
-
-/** Human-readable label for a codex sub-agent lifecycle activity kind. */
-const CODEX_AGENT_ACTIVITY_LABELS: Record<string, string> = {
-  started: 'started',
-  interacted: 'interacted',
-  interrupted: 'interrupted',
-  completed: 'completed',
-}
-
-/**
- * Render a codex sub-agent lifecycle control frame (Start/Complete/Interact/
- * Interrupt subagent). These are ACP control frames, not ordinary delegation
- * calls: they carry { activityKind, agentPath, agentThreadId } and the sub-agent
- * runs in a separate thread whose content is not on the parent wire.
- */
-function renderCodexAgentActivity(input: ToolInput, activity: string): string {
-  const label = CODEX_AGENT_ACTIVITY_LABELS[activity] || activity
-  const path = str(input.agentPath)
-  const threadId = str(input.agentThreadId)
-  const basename = path.split('/').filter(Boolean).pop() || path
-
-  let html = '<div class="agent-call-view codex-agent-activity">'
-  html += '<div class="agent-call-header">'
-  html += `<span class="agent-type-badge codex-activity-badge">${escapeHtml(label)}</span>`
-  if (basename) {
-    html += `<span class="agent-call-desc">${escapeHtml(basename)}</span>`
-  }
-  html += '</div>'
-
-  // The agent path is an opaque sub-agent identifier, not a file on disk, and
-  // the thread id is a UUID — its hex segments look like abbreviated SHAs to
-  // the commit annotator, which split one UUID into two pending chips.
-  if (path) {
-    html += `<div class="codex-agent-path" ${ANNOTATION_SKIP_ATTR}><span class="codex-agent-path-label">agent</span><code>${escapeHtml(path)}</code></div>`
-  }
-  if (threadId) {
-    html += `<div class="codex-agent-thread" ${ANNOTATION_SKIP_ATTR}><span class="codex-agent-path-label">thread</span><code>${escapeHtml(threadId)}</code></div>`
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render a codex collaboration `wait` tool input.
- * The parent thread blocks until a child agent's mailbox has activity
- * (or timeout); the tool itself carries no child reference.
- */
-function renderWaitCall(input: ToolInput): string {
-  const sender = str(input.senderThreadId)
-  const status = str(input.status)
-  const agentStates = input.agentsStates
-  const hasAgents = typeof agentStates === 'object' && agentStates !== null && Object.keys(agentStates as Record<string, unknown>).length > 0
-
-  let html = '<div class="wait-call-view">'
-  html += '<div class="wait-call-header">'
-  html += '<span class="wait-call-label">wait</span>'
-  if (status) {
-    html += `<span class="wait-call-status">${escapeHtml(status)}</span>`
-  }
-  html += '</div>'
-  if (hasAgents) {
-    html += '<div class="wait-call-agents">waiting for sub-agent</div>'
-  }
-  // Same as the codex lifecycle frames: a thread id is a UUID, and its hex
-  // segments would otherwise be split into abbreviated-commit chips.
-  if (sender) {
-    html += `<div class="wait-call-sender" ${ANNOTATION_SKIP_ATTR}><span class="codex-agent-path-label">thread</span><code>${escapeHtml(sender)}</code></div>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Skill tool input as a skill call view.
- * Shows skill name + optional arguments (full content).
- */
-function renderSkillCall(input: ToolInput): string {
-  const skill = str(input.skill) || str(input.command)
-  const args = input.args || input.arguments || ''
-
-  let html = '<div class="skill-call-view">'
-
-  // Skill name
-  html += '<div class="skill-call-header">'
-  html += '<span class="skill-call-icon">✨</span>'
-  html += `<span class="skill-call-name">${escapeHtml(skill)}</span>`
-  html += '</div>'
-
-  // Arguments (if present, full content)
-  if (args) {
-    const argStr = typeof args === 'string' ? args : JSON.stringify(args, null, 2)
-    html += `<div class="skill-call-args">${escapeHtml(argStr)}</div>`
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render PermissionApproval tool input as an interactive permission card.
- * Shows tool name + description, permission options as buttons.
- * Clicking an option calls POST /api/ai/permission/respond.
- */
-function renderPermissionApproval(input: ToolInput, blockCtx?: ToolBlockCtx): string {
-  const options = Array.isArray(input.options) ? input.options as Array<Record<string, unknown>> : []
-  const toolName = str(input.toolName)
-  const toolInput = str(input.toolInput)
-  const isAutoApproved = input.autoApproved === true
-  const isDone = blockCtx?.done
-  // Require explicit output to consider this genuinely responded.
-  // done=true without output can happen when cleanup/timeout marks the block done
-  // without a real user response — that's a "pending" state, not "approved".
-  const hasRealResult = isDone && blockCtx?.output
-  const isApproved = hasRealResult && blockCtx?.status !== 'error'
-
-  let html = '<div class="permission-approval-view'
-
-  // Only mark as responded when we have a real result from user action
-  if (hasRealResult) {
-    html += ' permission-responded'
-  }
-  if (isAutoApproved) {
-    html += ' permission-auto-approved'
-  }
-
-  html += '">'
-
-  // Agent Team attribution: when a team member asks for permission, the card
-  // names it (with its colour) so concurrent members' approvals are
-  // distinguishable. Absent for ordinary single-agent approvals.
-  const teamMember = input.teamMember as { name?: unknown; color?: unknown } | undefined
-  const memberName = teamMember ? str(teamMember.name) : ''
-  if (memberName) {
-    const color = str(teamMember?.color)
-    const dot = color ? teamMemberColorVar(color) : 'var(--text-muted, #6c757d)'
-    html += `<div class="permission-team-member"><span class="permission-team-member__dot" style="background:${dot}"></span>${escapeHtml(memberName)}</div>`
-  }
-
-  // Tool that is requesting permission. The card title ("Permission Request")
-  // lives on the surrounding card header strip, not here — this body focuses
-  // on WHICH tool and WHAT it wants to do.
-  if (toolName) {
-    html += `<div class="permission-tool-name">${escapeHtml(localizedToolName(toolName))}</div>`
-  }
-
-  // Requested action details. Each label sits on its own line above the content
-  // so long/multi-line commands no longer force the left tag to stretch the
-  // whole card height.
-  if (toolInput) {
-    try {
-      const parsed = JSON.parse(toolInput) as Record<string, unknown>
-      const filePath = str(parsed.file_path) || str(parsed.path)
-      const command = str(parsed.command)
-      if (filePath) {
-        html += `<div class="permission-tool-detail"><span class="permission-detail-label">${escapeHtml(gt('tool.permission.file'))}</span><code>${escapeHtml(filePath)}</code></div>`
-      }
-      if (command) {
-        html += `<div class="permission-tool-detail"><span class="permission-detail-label">${escapeHtml(gt('tool.permission.command'))}</span><code>${escapeHtml(command)}</code></div>`
-      }
-    } catch {
-      // Not JSON, show as-is
-      html += `<div class="permission-tool-detail"><code>${escapeHtml(toolInput.substring(0, 200))}</code></div>`
-    }
-  }
-
-  // Option buttons / result. Buttons reuse the shared footer pill language
-  // (.fbtn + fbtn-success / fbtn-danger); the .permission-btn class is kept so
-  // the click-action handler still matches and guards against double responses.
-  if (hasRealResult) {
-    // Already responded — show result badge instead of buttons. The glyph is
-    // what carries approved-vs-denied for a reader who cannot use hue (the two
-    // tints are close, and the palette is theme-dependent).
-    if (isApproved) {
-      html += `<div class="permission-result permission-result-approved">${PERMISSION_OK_ICON_SVG}${escapeHtml(gt('tool.permission.approved'))}</div>`
-    } else {
-      html += `<div class="permission-result permission-result-denied">${PERMISSION_DENY_ICON_SVG}${escapeHtml(gt('tool.permission.denied'))}</div>`
-    }
-  } else if (isAutoApproved) {
-    // Auto-approved but SSE result not yet arrived. Deliberately identical to
-    // the approved badge (same tint, same glyph): the outcome the user sees is
-    // "this was allowed", and a distinct look for the auto case read as a
-    // different result rather than the same one.
-    html += `<div class="permission-result permission-result-auto-approved">${PERMISSION_OK_ICON_SVG}${escapeHtml(gt('tool.permission.autoApproved'))}</div>`
-  } else if (options.length > 0) {
-    // Integrated button group: one bordered container, equal-width cells and
-    // 1px dividers — instead of N separate pills with gaps between them.
-    html += '<div class="permission-options permission-btn-group">'
-    for (let i = 0; i < options.length; i++) {
-      const opt = options[i]
-      const label = str(opt.name)
-      const kind = str(opt.kind)
-      const optionId = str(opt.optionId)
-      let btnClass = 'permission-btn fbtn'
-      if (kind === 'allow_once' || kind === 'allow_always') {
-        btnClass += ' permission-btn-allow fbtn-success'
-      } else {
-        btnClass += ' permission-btn-reject fbtn-danger'
-      }
-      html += `<button class="${btnClass}" data-option-id="${escapeHtml(String(optionId))}" data-kind="${escapeHtml(kind)}">${escapeHtml(label)}</button>`
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render LS tool input as a directory listing view.
- * Shows the directory path (clickable).
- */
-function renderLSView(input: ToolInput): string {
-  const path = str(input.path) || str(input.dir_path)
-
-  let html = '<div class="ls-dir-view">'
-  // The header already renders the directory as its own open-button pair.
-  html += `<div class="ls-dir-header" ${ANNOTATION_SKIP_ATTR}>`
-  html += `<span class="ls-dir-icon">📂</span>`
-
-  if (path) {
-    const projectRoot = store.state.projectRoot || ''
-    const homeDir = store.state.homeDir || ''
-    const resolvedPath = resolveFilePath(path, projectRoot, homeDir)
-    const displayPath = resolvedPath || path.replace(/^\.\//, '')
-    html += `<span class="ls-dir-path">${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) {
-      html += fileOpenButtonHtml(resolvedPath)
-    }
-  } else {
-    html += `<span class="ls-dir-path">${escapeHtml(gt('tool.ls.currentDir'))}</span>`
-  }
-
-  html += '</div></div>'
-  return html
-}
-
-/**
- * Render TodoWrite tool input as a structured task list.
- * Shows todo items with their status.
- */
-function renderTodoWrite(input: ToolInput): string {
-  const todos = Array.isArray(input.todos) ? input.todos as Array<Record<string, unknown>> : []
-
-  let html = '<div class="todo-write-view">'
-
-  if (todos.length > 0) {
-    html += '<div class="todo-write-list">'
-    for (const todo of todos) {
-      const content = str(todo.content)
-      const status = str(todo.status)
-      const isActive = status === 'in_progress'
-      const isDone = status === 'completed'
-      let icon = '○'
-      let cls = 'todo-pending'
-      if (isDone) { icon = '✓'; cls = 'todo-done' }
-      else if (isActive) { icon = '►'; cls = 'todo-active' }
-      html += `<div class="todo-item ${cls}">`
-      html += `<span class="todo-icon">${icon}</span>`
-      html += `<span class="todo-content">${escapeHtml(content)}</span>`
-      html += '</div>'
-    }
-    html += '</div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render TodoRead tool input as a task read view.
- */
-function renderTodoRead(_input: ToolInput): string {
-  let html = '<div class="todo-read-view">'
-  html += `<span class="todo-read-icon">📋</span>`
-  html += `<span class="todo-read-label">${escapeHtml(gt('tool.todoRead.label'))}</span>`
-  html += '</div>'
-  return html
-}
-
-/**
- * Render a Task management tool input with a key-value summary.
- * Used for TaskCreate, TaskUpdate, TaskList, TaskGet, TaskStop, TaskOutput.
- */
-function renderTaskTool(input: ToolInput): string {
-  let html = '<div class="task-tool-view">'
-
-  // Show the most relevant fields based on what's present
-  const fields: { key: string; label: string; format?: 'code' | 'text' }[] = [
-    { key: 'subject', label: gt('tool.task.subject') },
-    { key: 'description', label: gt('tool.task.description') },
-    { key: 'taskId', label: 'ID', format: 'code' },
-    { key: 'task_id', label: 'ID', format: 'code' },
-    { key: 'name', label: gt('tool.task.name') },
-    { key: 'cron', label: gt('tool.task.cron'), format: 'code' },
-    { key: 'prompt', label: gt('tool.task.prompt') },
-    { key: 'agent', label: gt('tool.task.agent') },
-    { key: 'agent_id', label: gt('tool.task.agent') },
-    { key: 'status', label: gt('tool.task.status') },
-    { key: 'owner', label: gt('tool.task.owner') },
-    { key: 'activeForm', label: gt('tool.task.activeForm') },
-  ]
-
-  let hasContent = false
-  for (const f of fields) {
-    const val = input[f.key]
-    if (val !== undefined && val !== null && val !== '') {
-      hasContent = true
-      const display = typeof val === 'string' ? val : JSON.stringify(val)
-      const truncated = display.length > 200 ? display.substring(0, 200) + '…' : display
-      html += '<div class="task-tool-field">'
-      html += `<span class="task-field-label">${escapeHtml(f.label)}</span>`
-      if (f.format === 'code') {
-        html += `<code class="task-field-value">${escapeHtml(truncated)}</code>`
-      } else {
-        html += `<span class="task-field-value">${escapeHtml(truncated)}</span>`
-      }
-      html += '</div>'
-    }
-  }
-
-  if (!hasContent) {
-    html += `<div class="task-tool-empty">${escapeHtml(gt('tool.task.noDetails'))}</div>`
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render mode switch tools (EnterPlanMode/ExitPlanMode) as a simple badge view.
- */
-function renderModeSwitch(input: ToolInput): string {
-  let html = '<div class="mode-switch-view">'
-  html += `<span class="mode-switch-icon">${MODE_SWITCH_ICON_SVG}</span>`
-  const mode = str(input.mode) || str(input.mode_id)
-  if (mode) {
-    html += `<span class="mode-switch-mode">${escapeHtml(mode)}</span>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render worktree switch tools (EnterWorktree/LeaveWorktree) as a path view.
- */
-function renderWorktreeSwitch(input: ToolInput): string {
-  const path = str(input.path) || str(input.worktree_path)
-  let html = '<div class="worktree-switch-view">'
-  html += `<span class="worktree-switch-icon">🌳</span>`
-  if (path) {
-    const projectRoot = store.state.projectRoot || ''
-    const homeDir = store.state.homeDir || ''
-    const resolvedPath = resolveFilePath(path, projectRoot, homeDir)
-    const displayPath = resolvedPath || path.replace(/^\.\//, '')
-    html += `<span class="worktree-switch-path">${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) {
-      html += fileOpenButtonHtml(resolvedPath)
-    }
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render SendMessage tool input as a message card.
- */
-function renderSendMessage(input: ToolInput): string {
-  const recipient = str(input.recipient)
-  const content = str(input.content) || str(input.message)
-
-  let html = '<div class="send-message-view">'
-  html += '<div class="send-message-header">'
-  html += '<span class="send-message-icon">💬</span>'
-  if (recipient) {
-    html += `<span class="send-message-recipient">${escapeHtml(gt('tool.sendMessage.to'))} ${escapeHtml(recipient)}</span>`
-  }
-  html += '</div>'
-  if (content) {
-    const truncated = content.length > 300 ? content.substring(0, 300) + '…' : content
-    html += `<div class="send-message-content">${escapeHtml(truncated)}</div>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render ComputerUse tool input as a computer action view.
- */
-function renderComputerUse(input: ToolInput): string {
-  const action = str(input.action)
-  const description = str(input.description) || str(input.text)
-
-  let html = '<div class="computer-use-view">'
-  html += '<div class="computer-use-header">'
-  html += '<span class="computer-use-icon">🖥️</span>'
-  if (action) {
-    html += `<span class="computer-use-action">${escapeHtml(action)}</span>`
-  }
-  html += '</div>'
-  if (description) {
-    const truncated = description.length > 200 ? description.substring(0, 200) + '…' : description
-    html += `<div class="computer-use-desc">${escapeHtml(truncated)}</div>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render team management tools (TeamCreate/TeamDelete) as a simple card.
- */
-function renderTeamTool(input: ToolInput): string {
-  const name = str(input.name) || str(input.team_name)
-
-  let html = '<div class="team-tool-view">'
-  html += '<span class="team-tool-icon">👥</span>'
-  if (name) {
-    html += `<span class="team-tool-name">${escapeHtml(name)}</span>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render chat reply tools (WeChatReply/WeComReply) as a message card.
- */
-function renderChatReply(input: ToolInput): string {
-  const message = str(input.message) || str(input.content)
-  const recipient = str(input.recipient) || str(input.user)
-
-  let html = '<div class="chat-reply-view">'
-  html += '<div class="chat-reply-header">'
-  html += '<span class="chat-reply-icon">💬</span>'
-  if (recipient) {
-    html += `<span class="chat-reply-recipient">${escapeHtml(recipient)}</span>`
-  }
-  html += '</div>'
-  if (message) {
-    const truncated = message.length > 300 ? message.substring(0, 300) + '…' : message
-    html += `<div class="chat-reply-message">${escapeHtml(truncated)}</div>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render save_memory tool input as a key-value card.
- */
-function renderSaveMemory(input: ToolInput): string {
-  const key = str(input.key) || str(input.name)
-  const value = str(input.value) || str(input.content)
-
-  let html = '<div class="save-memory-view">'
-  html += '<span class="save-memory-icon">💾</span>'
-  if (key) {
-    html += `<span class="save-memory-key">${escapeHtml(key)}</span>`
-  }
-  if (value) {
-    const truncated = value.length > 200 ? value.substring(0, 200) + '…' : value
-    html += `<div class="save-memory-value">${escapeHtml(truncated)}</div>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render DeepThink tool input with agent-call layout.
- * Shows subagent_type badge + description + markdown-rendered prompt.
- * Falls back to topic/query for backward compatibility with older messages.
- */
-function renderDeepThink(input: ToolInput): string {
-  const description = str(input.description) || str(input.topic)
-  const prompt = str(input.prompt) || str(input.query)
-  const subagentType = str(input.subagent_type) || str(input.mode)
-
-  let html = '<div class="deep-think-view">'
-
-  if (!description && !prompt) {
-    html += '<div class="deep-think-thinking">🧠 Thinking...</div>'
-  } else {
-    html += '<div class="agent-call-header">'
-    if (subagentType) {
-      html += `<span class="agent-type-badge">${escapeHtml(subagentType)}</span>`
-    }
-    if (description) {
-      html += `<span class="agent-call-desc">${escapeHtml(description)}</span>`
-    }
-    html += '</div>'
-
-    if (prompt) {
-      const { html: rendered, detectedPaths, detectedSHAs } = renderMarkdown(prompt, { sanitize: true, wrapTables: false })
-      _pendingInputPaths.push(...detectedPaths)
-      _pendingInputSHAs.push(...detectedSHAs)
-      html += `<div class="agent-call-prompt">${rendered}</div>`
-    }
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render DeepThink tool output — strips <task>/<task_result> XML wrappers
- * and renders the markdown content from the sub-agent.
- */
-function renderDeepThinkOutput(output: string): string {
-  const result = output
-    .replace(/^<task_result[^>]*>\n?/, '')
-    .replace(/\n?<\/task_result>$/, '')
-    .replace(/^<task[^>]*>\n?/, '')
-    .replace(/\n?<\/task>$/, '')
-    .trim()
-  const { html, detectedPaths, detectedSHAs } = renderMarkdown(result, { sanitize: true, wrapTables: false })
-  _pendingOutputPaths.push(...detectedPaths)
-  _pendingOutputSHAs.push(...detectedSHAs)
-  return `<div class="agent-call-prompt">${html}</div>`
-}
-
-/**
- * Render StructuredOutput tool input as a schema preview.
- */
-function renderStructuredOutput(input: ToolInput): string {
-  const prompt = str(input.prompt) || str(input.instruction)
-
-  let html = '<div class="structured-output-view">'
-  html += '<span class="structured-output-icon">📋</span>'
-  if (prompt) {
-    const truncated = prompt.length > 200 ? prompt.substring(0, 200) + '…' : prompt
-    html += `<span class="structured-output-prompt">${escapeHtml(truncated)}</span>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render SkillManage tool input as a skill management card.
- */
-function renderSkillManage(input: ToolInput): string {
-  const action = str(input.action) || str(input.operation)
-  const skill = str(input.skill) || str(input.name)
-
-  let html = '<div class="skill-manage-view">'
-  html += '<span class="skill-manage-icon">⚡</span>'
-  if (action) {
-    html += `<span class="skill-manage-action">${escapeHtml(action)}</span>`
-  }
-  if (skill) {
-    html += `<span class="skill-manage-name">${escapeHtml(skill)}</span>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Monitor tool input as a monitor view.
- */
-function renderMonitor(input: ToolInput): string {
-  const command = str(input.command)
-  const target = str(input.target)
-
-  let html = '<div class="monitor-view">'
-  html += '<span class="monitor-icon">📡</span>'
-  if (target) {
-    html += `<span class="monitor-target">${escapeHtml(target)}</span>`
-  }
-  if (command) {
-    html += '<div class="monitor-command-body">'
-    html += '<span class="bash-prompt">$</span>'
-    try {
-      html += highlightCode(command, 'bash')
-    } catch {
-      html += escapeHtml(command)
-    }
-    html += '</div>'
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render ImageGen tool input as an image generation card.
- */
-function renderImageGen(input: ToolInput): string {
-  const prompt = str(input.prompt) || str(input.description)
-  const size = str(input.size)
-
-  let html = '<div class="image-gen-view">'
-  html += '<span class="image-gen-icon">🎨</span>'
-  if (prompt) {
-    const truncated = prompt.length > 200 ? prompt.substring(0, 200) + '…' : prompt
-    html += `<span class="image-gen-prompt">${escapeHtml(truncated)}</span>`
-  }
-  if (size) {
-    html += `<span class="image-gen-size">${escapeHtml(size)}</span>`
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render LSP tool input as a language service card.
- */
-function renderLSP(input: ToolInput): string {
-  const method = str(input.method)
-  const filePath = str(input.file_path) || str(input.path)
-
-  let html = '<div class="lsp-view">'
-  html += '<span class="lsp-icon">🔮</span>'
-  if (method) {
-    html += `<span class="lsp-method">${escapeHtml(method)}</span>`
-  }
-  if (filePath) {
-    const projectRoot = store.state.projectRoot || ''
-    const homeDir = store.state.homeDir || ''
-    const resolvedPath = resolveFilePath(filePath, projectRoot, homeDir)
-    const displayPath = resolvedPath || filePath.replace(/^\.\//, '')
-    html += `<span class="lsp-file-path" ${ANNOTATION_SKIP_ATTR}>${escapeHtml(displayPath)}</span>`
-    if (resolvedPath) {
-      html += fileOpenButtonHtml(resolvedPath)
-    }
-  }
-  html += '</div>'
-  return html
-}
-
-/**
- * Render Git tool input as a git command card.
- */
-function renderGit(input: ToolInput): string {
-  const command = str(input.command) || str(input.subcommand)
-  const args = input.args || input.arguments || ''
-
-  let html = '<div class="git-tool-view">'
-  html += '<span class="git-tool-icon">🔀</span>'
-  html += '<div class="git-tool-body">'
-  html += '<span class="bash-prompt">$</span>'
-  const fullCmd = `git ${command} ${typeof args === 'string' ? args : JSON.stringify(args)}`.trim()
-  try {
-    html += highlightCode(fullCmd, 'bash')
-  } catch {
-    html += escapeHtml(fullCmd)
-  }
-  html += '</div></div>'
-  return html
-}
-
-/**
- * Render NotebookEdit tool input — same as Edit with cell context.
- * Includes content header with copy + wrap toggle.
- */
-function renderNotebookEdit(input: ToolInput): string {
-  // NotebookEdit has same diff structure as Edit plus cell info
-  const filePath = str(input.file_path)
-  const cellIndex = input.cell_index ?? input.cellIndex ?? ''
-  const newStr = str(input.new_source) || str(input.new_string)
-
-  const projectRoot = store.state.projectRoot || ''
-  const homeDir = store.state.homeDir || ''
-  const resolvedPath = resolveFilePath(filePath, projectRoot, homeDir)
-  const displayPath = resolvedPath || filePath.replace(/^\.\//, '')
-  const lang = detectLang(filePath)
-
-  let html = '<div class="edit-diff-view tool-content-wrap word-wrap">'
-  html += `<div class="tool-file-header" ${ANNOTATION_SKIP_ATTR}>`
-  html += `<span class="tool-file-path">${escapeHtml(displayPath)}</span>`
-  if (resolvedPath) {
-    html += fileOpenButtonHtml(resolvedPath)
-  }
-  if (cellIndex !== '' && cellIndex !== undefined) {
-    html += `<span class="edit-diff-replace-all">Cell ${escapeHtml(String(cellIndex))}</span>`
-  }
-  html += '</div>'
-
-  if (newStr) {
-    html += toolContentHeaderHtml('.edit-diff-scroll')
-    html += '<div class="edit-diff-scroll"><div class="edit-diff-body">'
-    const lines = newStr.split('\n')
-    for (const line of lines) {
-      html += `<div class="edit-diff-add">${highlightLine(line, lang)}</div>`
-    }
-    html += '</div></div>'
-  }
-
-  html += '</div>'
-  return html
-}
-
-/**
- * Render input as JSON (the fallback for unregistered tools).
- * Includes content header with copy + wrap toggle.
- */
-function renderJsonFallback(input: unknown): string {
-  if (!input || (typeof input === 'object' && !Array.isArray(input) && Object.keys(input as Record<string, unknown>).length === 0)) {
-    try {
-      const highlighted = highlightCode('{}', 'json')
-      return `<div class="tool-json-body tool-content-wrap word-wrap">${toolContentHeaderHtml('.tool-json-body code')}<code>${highlighted}</code></div>`
-    } catch {
-      return '<div class="tool-json-body tool-content-wrap word-wrap"><code>{}</code></div>'
-    }
-  }
-  try {
-    const json = JSON.stringify(input, null, 2)
-    const highlighted = highlightCode(json, 'json')
-    return `<div class="tool-json-body tool-content-wrap word-wrap">${toolContentHeaderHtml('.tool-json-body code')}<code>${highlighted}</code></div>`
-  } catch {
-    return `<div class="tool-json-body tool-content-wrap word-wrap">${toolContentHeaderHtml('.tool-json-body code')}<code>${escapeHtml(JSON.stringify(input, null, 2))}</code></div>`
-  }
 }
 
 // ────────────────────────────────────────────────────────────
@@ -1695,22 +82,11 @@ function renderJsonFallback(input: unknown): string {
 //
 // All lookups are case-insensitive. New tools register once;
 // no changes needed in generic components (ContentBlocks, ChatPanel).
-
-/** Extra block-level context passed to tool renderers that need it (e.g. PermissionApproval). */
-export interface ToolBlockCtx {
-  done?: boolean
-  status?: string
-  output?: string
-  /**
-   * Stable identity of the ask card this input belongs to, written into the
-   * rendered markup as `data-ask-key`. The card body is rendered through
-   * `v-html`, so without a key there is no way to associate a freshly-rebuilt
-   * card with the answer state the user already entered (see
-   * askQuestionState.ts). Callers that render an AskUserQuestion card must
-   * supply it; other tools ignore it.
-   */
-  askKey?: string
-}
+//
+// The built-in tools are registered further down, straight from the render
+// declarations in web/src/chatRenderers/* (see 「Built-in render declarations」),
+// so a family module is the only place a built-in tool's rendering is written.
+// The auto-expand set lives in utils/renderModule.ts next to the declarations.
 
 export type ToolRenderer = (input: ToolInput, blockCtx?: ToolBlockCtx) => string
 
@@ -1725,16 +101,18 @@ export type ToolActionHandler = (
   emit: (type: string, payload?: unknown, detail?: unknown) => void
 ) => boolean
 
-const TOOL_RENDERERS: Record<string, ToolRenderer> = {}
-const TOOL_ACTION_HANDLERS: Record<string, ToolActionHandler> = {}
-const TOOL_AUTO_EXPAND: Set<string> = new Set()
+// Maps, not plain objects: the tool name comes from the agent, and with an
+// object lookup `TOOL_RENDERERS['constructor']` resolves to `Object` and was then
+// called as a renderer. Same trap as utils/toolNames.ts:100-108.
+const TOOL_RENDERERS: Map<string, ToolRenderer> = new Map()
+const TOOL_ACTION_HANDLERS: Map<string, ToolActionHandler> = new Map()
 
 /**
  * Register a renderer for a tool type.
  * Tool names are matched case-insensitively.
  */
 export function registerToolRenderer(toolName: string, renderer: ToolRenderer) {
-  TOOL_RENDERERS[toolName.toLowerCase()] = renderer
+  TOOL_RENDERERS.set(toolName.toLowerCase(), renderer)
 }
 
 /**
@@ -1742,7 +120,7 @@ export function registerToolRenderer(toolName: string, renderer: ToolRenderer) {
  * Tool names are matched case-insensitively.
  */
 export function registerToolActionHandler(toolName: string, handler: ToolActionHandler) {
-  TOOL_ACTION_HANDLERS[toolName.toLowerCase()] = handler
+  TOOL_ACTION_HANDLERS.set(toolName.toLowerCase(), handler)
 }
 
 /**
@@ -1750,7 +128,7 @@ export function registerToolActionHandler(toolName: string, handler: ToolActionH
  * Returns true if a handler consumed the event, false otherwise.
  */
 export function handleToolAction(toolName: string, event: Event, emit: (type: string, payload?: unknown) => void): boolean {
-  const handler = TOOL_ACTION_HANDLERS[toolName.toLowerCase()]
+  const handler = TOOL_ACTION_HANDLERS.get(toolName.toLowerCase())
   if (!handler) return false
   return handler(event, emit)
 }
@@ -1799,7 +177,7 @@ export function handleToolContentHeaderClick(event: MouseEvent): boolean {
  * (bypass the normal click-to-expand toggle).
  */
 export function shouldAutoExpandTool(toolName: string): boolean {
-  return TOOL_AUTO_EXPAND.has(toolName.toLowerCase())
+  return isAutoExpandTool(toolName)
 }
 
 /**
@@ -1808,10 +186,9 @@ export function shouldAutoExpandTool(toolName: string): boolean {
  */
 export function formatToolInput(input: unknown, toolName?: string, blockCtx?: ToolBlockCtx): string {
   // Clear pending input annotations from any previous render
-  _pendingInputPaths = []
-  _pendingInputSHAs = []
+  clearInputAnnotations()
   let html: string
-  const renderer = toolName ? TOOL_RENDERERS[toolName.toLowerCase()] : undefined
+  const renderer = toolName ? TOOL_RENDERERS.get(toolName.toLowerCase()) : undefined
   if (renderer && input && typeof input === 'object') {
     html = renderer(input as ToolInput, blockCtx)
   } else {
@@ -1820,89 +197,18 @@ export function formatToolInput(input: unknown, toolName?: string, blockCtx?: To
   return annotateAndCollect(html, 'input')
 }
 
-// ── Tool result output formatting ──
-
-/**
- * Annotate localhost URLs in already-escaped text (e.g. tool output inside <pre>).
- * Unlike annotateLocalhostUrls() which operates on full HTML with block protection,
- * this works on plain escaped text — matching bare URLs and wrapping them
- * with <a> tags + open buttons.
- * Only runs in App mode (same gate as the main annotation composable).
- */
-function annotateLocalhostInEscapedText(text: string): string {
-  const { isAppMode } = useAppMode()
-  if (!isAppMode.value) return text
-
-  // Match localhost URLs in escapeHtml'd text.
-  // URL characters (letters, digits, :/.-?) are not changed by escapeHtml,
-  // but & becomes &amp; in query strings, and = stays as-is.
-  // Path group matches anything that isn't whitespace, quotes, or closing brackets.
-  const re = /https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)([/?#][^\s"'>)\]]*)?/gi
-  return text.replace(re, (url) => {
-    // Un-escape the URL for data attributes (escapeHtml turned & into &amp;, etc.)
-    const rawUrl = url.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-    const parsed = parseLocalhostUrl(rawUrl)
-    if (!parsed) return url
-    const { port, protocol, path } = parsed
-    // Same text treatment as every other external link, plus the tunnel open
-    // button (which is what actually reaches the forwarded port in App mode).
-    const linkHtml = `<span class="${EXTERNAL_LINK_CLASS}" ${LOCALHOST_LINK_ATTR} data-href="${escapeHtml(rawUrl)}" role="link" tabindex="0">${url}</span>`
-    return `${linkHtml}${localhostOpenButtonHtml(port, protocol, rawUrl, path)}`
-  })
-}
-
 // ── Tool output renderer registry ──
 
-/**
- * Extra context for output renderers.
- *
- * `input` exists because some results only make sense next to their request:
- * ViewImage's result is a (clipped) image payload whose preview has to be
- * loaded from the input's `image_path`. Callers that have the tool input must
- * pass it; renderers that don't need it ignore the argument.
- */
-export interface ToolOutputCtx {
-  input?: ToolInput
-}
-
 type ToolOutputRenderer = (output: string, ctx?: ToolOutputCtx) => string
-const TOOL_OUTPUT_RENDERERS: Record<string, ToolOutputRenderer> = {}
+const TOOL_OUTPUT_RENDERERS: Map<string, ToolOutputRenderer> = new Map()
 
 /**
  * Register an output renderer for a tool type.
  * Tool names are matched case-insensitively.
  */
 function registerToolOutputRenderer(toolName: string, renderer: ToolOutputRenderer) {
-  TOOL_OUTPUT_RENDERERS[toolName.toLowerCase()] = renderer
+  TOOL_OUTPUT_RENDERERS.set(toolName.toLowerCase(), renderer)
 }
-
-/**
- * Render tool output as terminal-style output (Bash, Git, PowerShell, etc.).
- * Escapes HTML, annotates localhost URLs, wraps in terminal-styled <pre>.
- */
-function renderTerminalOutput(output: string): string {
-  const escaped = escapeHtml(output)
-  const annotated = annotateLocalhostInEscapedText(escaped)
-  return `<div class="tool-output-content"><pre>${annotated}</pre></div>`
-}
-
-/**
- * Render tool output as syntax-highlighted code (Read output is file contents).
- * Detects language from the tool input's file_path when available.
- */
-function renderCodeOutput(output: string): string {
-  const escaped = escapeHtml(output)
-  const annotated = annotateLocalhostInEscapedText(escaped)
-  return `<div class="tool-output-content"><pre>${annotated}</pre></div>`
-}
-
-// Accumulated detected paths/SHAs from tool Markdown rendering.
-// Separate accumulators for input and output to avoid cross-contamination
-// when formatToolInput and formatToolOutput are called in sequence.
-let _pendingInputPaths: string[] = []
-let _pendingInputSHAs: string[] = []
-let _pendingOutputPaths: string[] = []
-let _pendingOutputSHAs: string[] = []
 
 /**
  * Run the shared annotation pass over a renderer's HTML and accumulate what it
@@ -1918,11 +224,9 @@ function annotateAndCollect(html: string, scope: 'input' | 'output'): string {
   if (!html) return html
   const { html: annotated, detectedPaths, detectedSHAs } = annotateToolHtml(html)
   if (scope === 'input') {
-    _pendingInputPaths.push(...detectedPaths)
-    _pendingInputSHAs.push(...detectedSHAs)
+    collectInputAnnotations(detectedPaths, detectedSHAs)
   } else {
-    _pendingOutputPaths.push(...detectedPaths)
-    _pendingOutputSHAs.push(...detectedSHAs)
+    collectOutputAnnotations(detectedPaths, detectedSHAs)
   }
   return annotated
 }
@@ -1934,16 +238,8 @@ function annotateAndCollect(html: string, scope: 'input' | 'output'): string {
  * @param containerEl the specific DOM element to scope verification to
  */
 export function verifyToolOutputAnnotations(scope: 'input' | 'output', containerEl: HTMLElement): void {
-  const paths = scope === 'input' ? _pendingInputPaths : _pendingOutputPaths
-  const shas = scope === 'input' ? _pendingInputSHAs : _pendingOutputSHAs
   // Drain accumulators
-  if (scope === 'input') {
-    _pendingInputPaths = []
-    _pendingInputSHAs = []
-  } else {
-    _pendingOutputPaths = []
-    _pendingOutputSHAs = []
-  }
+  const { paths, shas } = scope === 'input' ? drainInputAnnotations() : drainOutputAnnotations()
   const uniquePaths = [...new Set(paths)]
   const uniqueSHAs = [...new Set(shas)]
   if (uniquePaths.length === 0 && uniqueSHAs.length === 0) return
@@ -1954,32 +250,6 @@ export function verifyToolOutputAnnotations(scope: 'input' | 'output', container
       if (uniqueSHAs.length > 0) verifyCommitHashes(uniqueSHAs, containerEl)
     })
   })
-}
-
-/**
- * Render tool output as Markdown (for Agent, SendMessage, Skill, etc.).
- * Uses .agent-call-prompt class to reuse the same Markdown styling as tool input.
- */
-function renderMarkdownOutput(output: string): string {
-  const { html, detectedPaths, detectedSHAs } = renderMarkdown(output, { sanitize: true, wrapTables: false })
-  _pendingOutputPaths.push(...detectedPaths)
-  _pendingOutputSHAs.push(...detectedSHAs)
-  return `<div class="agent-call-prompt">${html}</div>`
-}
-
-/**
- * Render a simple success/error status message.
- * For tools that just return "ok" or short status strings.
- */
-function renderStatusOutput(output: string): string {
-  const trimmed = output.trim()
-  // Short status messages get a badge treatment
-  if (trimmed.length <= 50) {
-    const escaped = escapeHtml(trimmed)
-    return `<div class="tool-output-status-msg"><span class="tool-output-ok-badge">${escaped}</span></div>`
-  }
-  // Longer output falls back to preformatted text
-  return renderCodeOutput(output)
 }
 
 /**
@@ -2030,138 +300,34 @@ function renderSmartOutput(output: string): string {
 export function formatToolOutput(output: string, toolName?: string, { annotate = true, input }: { annotate?: boolean; input?: ToolInput } = {}): string {
   if (!output) return ''
   // Clear pending output annotations from any previous render
-  _pendingOutputPaths = []
-  _pendingOutputSHAs = []
+  clearOutputAnnotations()
   // Check for a registered output renderer
-  const renderer = toolName ? TOOL_OUTPUT_RENDERERS[toolName.toLowerCase()] : undefined
+  const renderer = toolName ? TOOL_OUTPUT_RENDERERS.get(toolName.toLowerCase()) : undefined
   // Fallback: smart output (detect JSON vs plain text)
   const html = renderer ? renderer(output, { input }) : renderSmartOutput(output)
   return annotate ? annotateAndCollect(html, 'output') : html
 }
 
-// ── Tool output registrations ──
-
-// Terminal-style output (command output)
-registerToolOutputRenderer('bash', renderTerminalOutput)
-registerToolOutputRenderer('git', renderTerminalOutput)
-registerToolOutputRenderer('powershell', renderTerminalOutput)
-
-// Code/file content output
-registerToolOutputRenderer('read', renderCodeOutput)
-
-// Status-style output (success/error messages)
-registerToolOutputRenderer('write', renderStatusOutput)
-registerToolOutputRenderer('edit', renderStatusOutput)
-registerToolOutputRenderer('multiedit', renderStatusOutput)
-registerToolOutputRenderer('notebookedit', renderStatusOutput)
-
-// Formatted list output
-registerToolOutputRenderer('grep', renderCodeOutput)
-registerToolOutputRenderer('glob', renderCodeOutput)
-registerToolOutputRenderer('ls', renderCodeOutput)
-
-// Web output
-registerToolOutputRenderer('websearch', renderCodeOutput)
-registerToolOutputRenderer('webfetch', renderCodeOutput)
-
-// Agent/communication output — Markdown rendered
-registerToolOutputRenderer('agent', renderMarkdownOutput)
-registerToolOutputRenderer('sendmessage', renderMarkdownOutput)
-
-// Search/indexing tools
-registerToolOutputRenderer('lsp', renderCodeOutput)
-registerToolOutputRenderer('monitor', renderCodeOutput)
-
-// Skill/task output — Markdown rendered
-registerToolOutputRenderer('skill', renderMarkdownOutput)
-registerToolOutputRenderer('skillmanage', renderMarkdownOutput)
-registerToolOutputRenderer('todowrite', renderStatusOutput)
-registerToolOutputRenderer('todoread', renderCodeOutput)
-registerToolOutputRenderer('deepthink', renderDeepThinkOutput)
-
-// ViewImage's output is the image payload itself (see renderViewImageOutput)
-registerToolOutputRenderer('viewimage', renderViewImageOutput)
-
-// ── Tool registrations ──
-
-// Core file/code tools
-registerToolRenderer('Edit', renderEditDiff)
-registerToolRenderer('Bash', renderBashTerminal)
-registerToolRenderer('Read', renderReadPreview)
-registerToolRenderer('Write', renderWritePreview)
-registerToolRenderer('NotebookEdit', renderNotebookEdit)
-registerToolRenderer('MultiEdit', renderEditDiff)       // same diff view as Edit
-
-// Search tools
-registerToolRenderer('Grep', renderGrepSearch)
-registerToolRenderer('Glob', renderGlobPattern)
-registerToolRenderer('LS', renderLSView)
-
-// Web tools
-registerToolRenderer('WebSearch', renderWebSearch)
-registerToolRenderer('WebFetch', renderWebFetch)
-
-// Agent/communication tools
-registerToolRenderer('Agent', renderAgentCall)
-registerToolRenderer('wait', renderWaitCall)         // codex collaboration wait (parent blocks on child mailbox)
-registerToolRenderer('SendMessage', renderSendMessage)
-registerToolRenderer('ComputerUse', renderComputerUse)
-registerToolRenderer('TeamCreate', renderTeamTool)
-registerToolRenderer('TeamDelete', renderTeamTool)
-
-// Skill/task tools
-registerToolRenderer('Skill', renderSkillCall)
-registerToolRenderer('SkillManage', renderSkillManage)
-registerToolRenderer('TodoWrite', renderTodoWrite)
-registerToolRenderer('TodoRead', renderTodoRead)
-registerToolRenderer('Task', renderAgentCall)       // ACP generic Task → same as Agent
-registerToolRenderer('TaskCreate', renderTaskTool)
-registerToolRenderer('TaskUpdate', renderTaskTool)
-registerToolRenderer('TaskList', renderTaskTool)
-registerToolRenderer('TaskGet', renderTaskTool)
-registerToolRenderer('TaskStop', renderTaskTool)
-registerToolRenderer('TaskOutput', renderTaskTool)
-
-// Mode/worktree tools
-registerToolRenderer('EnterPlanMode', renderModeSwitch)
-registerToolRenderer('ExitPlanMode', renderModeSwitch)
-registerToolRenderer('EnterWorktree', renderWorktreeSwitch)
-registerToolRenderer('LeaveWorktree', renderWorktreeSwitch)
-
-// Chat reply tools
-registerToolRenderer('WeChatReply', renderChatReply)
-registerToolRenderer('WeComReply', renderChatReply)
-
-// Specialized tools
-registerToolRenderer('AskUserQuestion', renderAskUserQuestion)
-registerToolRenderer('PermissionApproval', renderPermissionApproval)
-registerToolRenderer('save_memory', renderSaveMemory)
-registerToolRenderer('DeepThink', renderDeepThink)
-registerToolRenderer('StructuredOutput', renderStructuredOutput)
-registerToolRenderer('ImageGen', renderImageGen)
-registerToolRenderer('Monitor', renderMonitor)
-registerToolRenderer('LSP', renderLSP)
-registerToolRenderer('Git', renderGit)
-registerToolRenderer('ViewImage', renderViewImage)
-
-// Terminal alias
-registerToolRenderer('PowerShell', renderBashTerminal)
-
-TOOL_AUTO_EXPAND.add('askuserquestion')
-TOOL_AUTO_EXPAND.add('permissionapproval')
-
-// ── ViewImage action handler ──
-
-// Clicking the preview opens the same file the header's open button does, so
-// the image can be zoomed in the file viewer. The path rides on the <img>
-// because the drawer body is rebuilt from an HTML string (no component refs).
-registerToolActionHandler('ViewImage', (event, emit) => {
-  const img = (event.target as HTMLElement).closest('.image-view-img') as HTMLElement | null
-  if (!img) return false
-  const filePath = img.getAttribute('data-file-path')
-  if (filePath) emit('file-open', { path: filePath })
-  return true
-})
+// ── Built-in render declarations → the registries above ──
+//
+// `renderDecls()` is everything discovered in web/src/chatRenderers/* — one
+// directory per tool family, picked up by the glob in utils/renderModule.ts.
+// Each declaration names its bindings and the code that draws them; this loop is
+// the ONLY place that turns that into the per-tool tables above, so a new
+// built-in tool needs no line here.
+//
+// A declaration covers one render function, not one family: a family whose tools
+// have different shapes (Read shows file contents, Write shows a status badge)
+// declares one entry per shape, each with its own bindings and output renderer.
+for (const decl of renderDecls()) {
+  for (const binding of decl.bindings) {
+    const toolName = bareToolNameOfBinding(binding)
+    if (!toolName) continue
+    if (decl.renderInput) registerToolRenderer(toolName, decl.renderInput)
+    if (decl.renderOutput) registerToolOutputRenderer(toolName, decl.renderOutput)
+    if (decl.onAction) registerToolActionHandler(toolName, decl.onAction)
+  }
+}
 
 // ── AskUserQuestion action handler ──
 

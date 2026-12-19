@@ -154,6 +154,29 @@ func TestListTodos(t *testing.T) {
 	}
 }
 
+// card_prompt 是一段 cb-card 围栏块（平台认这个形状），数字由工具算好，
+// 不让模型自己数。JSON 用 json.Marshal 拼，所以引号与转义总是合法的。
+func TestListTodosCardPromptIsCardBlock(t *testing.T) {
+	s, _ := newTestServer(t, "")
+	resp := call(t, s, "list_todos", `{}`)
+	if isErrorResult(resp) {
+		t.Fatalf("unexpected error: %s", resultText(t, resp))
+	}
+	var out struct {
+		CardPrompt string `json:"card_prompt"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, resp)), &out); err != nil {
+		t.Fatalf("result is not JSON: %v", err)
+	}
+	want := "```cb-card\n{\"card\":\"todo-stats\",\"data\":{\"done\":0,\"total\":1}}\n```"
+	if !strings.Contains(out.CardPrompt, want) {
+		t.Fatalf("card_prompt = %q, want it to contain %q", out.CardPrompt, want)
+	}
+	if strings.Contains(out.CardPrompt, "<todo-stats") {
+		t.Fatalf("card_prompt still teaches the old tag: %q", out.CardPrompt)
+	}
+}
+
 func TestCreateTodoIncludesCardPrompt(t *testing.T) {
 	s, _ := newTestServer(t, "CARD-HINT")
 	resp := call(t, s, "create_todo", `{"title":"写周报"}`)

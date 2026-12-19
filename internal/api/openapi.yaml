@@ -883,17 +883,25 @@ paths:
         "503":
           description: 应用托管未启用
 
-  /api/apps/_cards:
+  /api/apps/_renderers:
     get:
       tags: [Apps]
-      summary: 列出当前安装的卡片类型
+      summary: 列出卡片与工具渲染的统一清单
       description: >
-        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、模块入口、
-        数据来源。前端渲染卡片块之前用它把标签映射到应用。
-      operationId: appsCards
+        卡片与工具渲染清单的唯一入口，响应形状 `{"renderers": [...]}`。
+        卡片条目沿用 `card` 声明的全部字段（`tag` / `app` / `title` /
+        `fallback` / `attributes` / `dataSource` / `readPath` / `kind` /
+        `icon` / `entry` / `idField` / `capabilities` / `demo` / `version`）
+        并多一个 `binding`（`card:<tag>`）；平台自带的卡片（`app: "builtin"`，
+        目前是 `scheduled-task`）也在其中，它不属于任何已安装应用。
+        工具条目来自已装应用的 `toolRenderers[]`：`binding`（`tool:<server>/<tool>`
+        或 `tool:<server>/*`）、`app`、`presentation`（`inline` 或 `expand`）、
+        `entry` 与 `version`（模块文件修改时间）。前端按 `binding` 索引，
+        据此选模块与呈现方式。
+      operationId: appsRenderers
       responses:
         "200":
-          description: 卡片类型列表
+          description: 渲染清单（`renderers` 数组）
         "503":
           description: 应用托管未启用
 
@@ -1488,6 +1496,13 @@ paths:
         restartOnFailure、version、author）、能力白名单、MCP 服务、**全部**
         卡片声明（应用可以声明多张）、自带智能体摘要与工具权限、应用目录与日志
         路径、从 skills/ 目录扫到的技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
+        卡片声明里额外带两个非清单字段：`version`（卡片模块文件的修改时间，
+        预览用它给模块 URL 换缓存）与 `example`（模型该写的那段 `cb-card`
+        围栏块示例，由 cardkit 生成，详情页照它展示）。
+        `toolRenderers` 是清单里的工具渲染声明原样带出，每条四个字段：
+        `server` / `tools` / `entry` / `presentation`（不补缺省值——
+        `entry` 空着是 `tool.js`、`presentation` 空着是 `expand`）；没声明
+        这个应用就不带这个字段。
       operationId: appsDetail
       parameters:
         - name: id

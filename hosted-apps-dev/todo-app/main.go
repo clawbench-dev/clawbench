@@ -3,7 +3,8 @@
 // 它同时演示四件事：
 //   - 带后台：自己是一个 HTTP 服务，平台分配 APP_PORT、托管起停；
 //   - 左栏入口：manifest 里 hidden=false，点左栏就打开这个页面；
-//   - 聊天卡片：manifest.card 声明 <todo id="..." />，card.js 在聊天里渲染；
+//   - 聊天卡片：manifest.cards 声明卡片，模型在回复里写一个 cb-card 围栏
+//     JSON 块，card.js 在聊天里渲染；
 //   - 互动：页面和卡片都能改同一条待办，卡片还能打开应用页。
 //
 // 后端只用标准库，不依赖 SDK：把目录拷到 {data-dir}/apps/todo-app 后，

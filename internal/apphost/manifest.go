@@ -30,7 +30,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -149,6 +148,16 @@ type Manifest struct {
 	// 已删除，带上它会被当成未知字段拒绝）。
 	Cards []Card `json:"cards,omitempty"`
 
+	// ToolRenderers 是这个应用给**自己的 MCP 工具**声明的聊天渲染，可以声明
+	// 多条。一条绑定绑定一个渲染模块，模块只画正文；外壳（图标、名字、状态、
+	// 耗时、折叠）由平台画。
+	//
+	// 与 cards[] 分两段而不是并成一段：卡片那套 tag / attributes / prompt 与
+	// 工具那套 server / tools 没有交集，硬并会让一半字段变成「这条你填不了」。
+	// 两段进的是同一个注册表、走同一条解析（binding 分别是 card:<tag> 与
+	// tool:<server>/<tool>）。
+	ToolRenderers []ToolRenderer `json:"toolRenderers,omitempty"`
+
 	// Outbound 声明这个应用能访问的外部服务，键是服务名。
 	//
 	// 应用运行时只能报名字，报不出新地址——这是 net.fetch 能力的全部边界。
@@ -232,6 +241,80 @@ type AppAgentTools struct {
 	Exec  bool `json:"exec,omitempty"`
 }
 
+// 呈现方式（presentation）：同一个渲染模块可以画成两种外形，选哪一种写在
+// 声明里（清单条目 / 内置表条目），模块本身不知道自己是哪种。
+//
+// 默认值按绑定类型给：卡片缺省 inline，工具缺省 expand。
+const (
+	// PresentationInline 是标题条 + 正文，直接跟在消息流里。
+	PresentationInline = "inline"
+	// PresentationExpand 是一行胶囊，点开后在抽屉里看正文。
+	PresentationExpand = "expand"
+)
+
+func validPresentation(p string) bool {
+	return p == "" || p == PresentationInline || p == PresentationExpand
+}
+
+// normalizePresentation 把没写的呈现方式补成该绑定类型的缺省值。
+func normalizePresentation(p, def string) string {
+	if p == "" {
+		return def
+	}
+	return p
+}
+
+// ToolRenderer 是这个应用给某个 MCP 服务下的工具声明的渲染。
+//
+// 清单说「绑到谁、怎么呈现」，模块说「正文长什么样」：模块里没有匹配字段，
+// 改匹配条件不用改 JS。
+type ToolRenderer struct {
+	// Server 是 mcp[] 里的服务名，必填。
+	Server string `json:"server"`
+	// Tools 是要绑定的工具名。留空或 ["*"] 表示这个服务下的所有工具；
+	// 同一个 server 下 "*" 与点名不能并存。
+	Tools []string `json:"tools,omitempty"`
+	// Entry 是渲染模块，相对应用目录，默认 "tool.js"。
+	Entry string `json:"entry,omitempty"`
+	// Presentation 是呈现方式："inline" 或 "expand"，缺省 "expand"。
+	Presentation string `json:"presentation,omitempty"`
+}
+
+// EntryFile 返回渲染模块的路径，默认 tool.js。
+func (t ToolRenderer) EntryFile() string {
+	if t.Entry == "" {
+		return "tool.js"
+	}
+	return t.Entry
+}
+
+// toolNames 把 Tools 归一成绑定要展开的工具名列表：留空或 ["*"] 都是整个
+// 服务（["*"]）。
+func (t ToolRenderer) toolNames() []string {
+	if len(t.Tools) == 0 {
+		return []string{"*"}
+	}
+	for _, tool := range t.Tools {
+		if tool == "*" {
+			return []string{"*"}
+		}
+	}
+	out := make([]string, 0, len(t.Tools))
+	out = append(out, t.Tools...)
+	return out
+}
+
+// Bindings 把这条声明展开成它声明的绑定：整个服务是 tool:<server>/*，
+// 点名工具各写一条 tool:<server>/<tool>。
+func (t ToolRenderer) Bindings() []string {
+	names := t.toolNames()
+	out := make([]string, 0, len(names))
+	for _, tool := range names {
+		out = append(out, ToolBinding(t.Server, tool))
+	}
+	return out
+}
+
 type Card struct {
 	// Tag 是模型要输出的标签名，如 "scheduled-task"。
 	Tag string `json:"tag"`
@@ -252,6 +335,10 @@ type Card struct {
 	Icon string `json:"icon,omitempty"`
 	// Entry 是卡片模块，相对应用目录，默认 "card.js"。
 	Entry string `json:"entry,omitempty"`
+	// Presentation 是这张卡片的呈现方式："inline"（缺省，标题条 + 正文）或
+	// "expand"（一行胶囊，点开才看正文）。与工具的缺省相反：卡片本来就是
+	// 内联在消息里的。
+	Presentation string `json:"presentation,omitempty"`
 	// IDField 是 details 里表示记录 id 的字段，默认 "id"。
 	IDField string `json:"idField,omitempty"`
 	// ReadPath 是带后台应用按 id 取卡片数据的相对路径模板，如
@@ -268,12 +355,14 @@ type Card struct {
 
 // CardDemo 是一张卡片的预览样例。
 //
-// Attributes 是样例标签携带的属性（也就是聊天里模型会写的那些值）；
+// Attributes 是样例卡片携带的数据（也就是聊天里模型会写的 data），值是
+// JSON 值而不是字符串：声明成 number 的属性就写 3，预览模块拿到的
+// ctx.data 与聊天里那份一模一样，不用再按类型猜回去。
 // Data 是 readCard() 在预览里返回的数据。带 readPath/dataSource 的卡片
 // 必须给 Data，否则模块拿不到记录，只能显示自己的失败态。
 type CardDemo struct {
-	Attributes map[string]string `json:"attributes,omitempty"`
-	Data       json.RawMessage   `json:"data,omitempty"`
+	Attributes map[string]json.RawMessage `json:"attributes,omitempty"`
+	Data       json.RawMessage            `json:"data,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。
@@ -341,6 +430,12 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
+	if len(m.ToolRenderers) > 0 {
+		if err := m.validateToolRenderers(); err != nil {
+			return err
+		}
+	}
+
 	if err := m.validateOutbound(); err != nil {
 		return err
 	}
@@ -349,7 +444,113 @@ func (m *Manifest) Validate() error {
 		return err
 	}
 
-	return m.validateMCP()
+	if err := m.validateMCP(); err != nil {
+		return err
+	}
+
+	// 「谁能声明什么」只问 canDeclare 这一个函数。放在最后：它要看 mcp[]
+	// 里的服务名，先让 validateMCP 把形状校验完。
+	return m.checkDeclarations()
+}
+
+// checkDeclarations 用 canDeclare 复核清单里声明的每一条绑定。
+//
+// 清单校验与注册表入口（registry.go 的 Reload）各调一次：两个入口必须问
+// 同一个函数，不能一边放行一边拒绝。
+func (m *Manifest) checkDeclarations() error {
+	source := m.declSource()
+	for i, c := range m.Cards {
+		if err := canDeclare(source, CardBinding(c.Tag)); err != nil {
+			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
+		}
+	}
+	for i, tr := range m.ToolRenderers {
+		for _, binding := range tr.Bindings() {
+			if err := canDeclare(source, binding); err != nil {
+				return fmt.Errorf("toolRenderers[%d] (%s): %w", i, toolRendererLabel(tr), err)
+			}
+		}
+	}
+	return nil
+}
+
+// validateToolRenderers 校验工具渲染声明。
+//
+// 这里的每一条都是「装的时候报错比聊天气泡空着好」：清单是人手写的，写错了
+// 却静默忽略，作者会以为自己的渲染模块没加载到。
+func (m *Manifest) validateToolRenderers() error {
+	// claimed 记下每个 server 上已经被哪一条声明占用：键是工具名，"*" 表示
+	// 整个服务。同一个 (server, tool) 两条声明都命中时，用哪一条取决于遍历
+	// 顺序（map 随机），现象是「有时生效有时不生效」。
+	claimed := make(map[string]map[string]int, len(m.ToolRenderers))
+	for i := range m.ToolRenderers {
+		tr := &m.ToolRenderers[i]
+		tr.Server = strings.TrimSpace(tr.Server)
+		if tr.Server == "" {
+			return fmt.Errorf("toolRenderers[%d]: server is required", i)
+		}
+		field := fmt.Sprintf("toolRenderers[%d] (%s)", i, toolRendererLabel(*tr))
+		if err := validateModuleEntry(field, tr.Entry, "tool.js"); err != nil {
+			return err
+		}
+		if !validPresentation(tr.Presentation) {
+			return fmt.Errorf("%s: presentation %q is invalid (use %q or %q)", field, tr.Presentation, PresentationInline, PresentationExpand)
+		}
+
+		wildcard := len(tr.Tools) == 0
+		for j, tool := range tr.Tools {
+			if strings.TrimSpace(tool) == "" {
+				return fmt.Errorf("%s: tools[%d] must not be empty", field, j)
+			}
+			if tool == "*" {
+				if len(tr.Tools) > 1 {
+					return fmt.Errorf("%s: tools must be [\"*\"] on its own or named tools, not both", field)
+				}
+				wildcard = true
+			}
+		}
+
+		if claimed[tr.Server] == nil {
+			claimed[tr.Server] = make(map[string]int, len(tr.Tools))
+		}
+		serverClaimed := claimed[tr.Server]
+
+		if wildcard {
+			if prev, ok := serverClaimed["*"]; ok {
+				return fmt.Errorf("%s: server %q is already declared as a whole by toolRenderers[%d]", field, tr.Server, prev)
+			}
+			// 点名先出现、通配后出现：整个 server 已被这一条通配合法地占了。
+			for tool, prev := range serverClaimed {
+				return fmt.Errorf("%s: server %q already has tool %q declared by toolRenderers[%d]; * cannot be combined with named tools", field, tr.Server, tool, prev)
+			}
+			serverClaimed["*"] = i
+			continue
+		}
+
+		if prev, ok := serverClaimed["*"]; ok {
+			return fmt.Errorf("%s: server %q is already covered by the wildcard in toolRenderers[%d]", field, tr.Server, prev)
+		}
+		for _, tool := range tr.Tools {
+			if prev, ok := serverClaimed[tool]; ok {
+				if prev == i {
+					return fmt.Errorf("%s: tool %q is listed twice", field, tool)
+				}
+				return fmt.Errorf("%s: tool %s/%s is already declared by toolRenderers[%d]", field, tr.Server, tool, prev)
+			}
+			serverClaimed[tool] = i
+		}
+	}
+	return nil
+}
+
+// toolRendererLabel 是报错里定位「第几条、绑的是谁」的简写：acme/deploy 或
+// acme/*。
+func toolRendererLabel(t ToolRenderer) string {
+	tools := "*"
+	if len(t.Tools) > 0 {
+		tools = strings.Join(t.Tools, ",")
+	}
+	return t.Server + "/" + tools
 }
 
 // normalizeMetadata validates and trims the free-text fields (name, version,
@@ -830,6 +1031,12 @@ func validateHTTPURL(field, raw string) error {
 func (m *Manifest) validateCards() error {
 	for i := range m.Cards {
 		c := &m.Cards[i]
+		// 模块路径不许跳出应用目录：清单字段以前没做这项校验（install.go 的
+		// safeArchiveName 只管压缩包条目名），一个 "../other/card.js" 就能让
+		// 这张卡加载别的目录里的脚本。工具的 entry 走同一个检查。
+		if err := validateModuleEntry(fmt.Sprintf("cards[%d] (%s)", i, c.Tag), c.Entry, "card.js"); err != nil {
+			return err
+		}
 		spec := m.cardSpecOf(*c)
 		// 报错要能定位到是哪一张：一个应用可以声明好几张，只说"卡片不合法"
 		// 等于让作者自己挨个试。
@@ -879,6 +1086,9 @@ func (m *Manifest) validateCards() error {
 //
 // 样例是给详情页直接渲染的，写错了不会有人当场发现：页面只是显示一个空卡片，
 // 作者会以为"卡片模块没加载"。在安装时校验，错误就能指到哪张卡、哪个属性。
+//
+// 样例属性现在是 JSON 值（与聊天里那份 data 同形），所以校验必须按声明的类型
+// 看实际类型：声明 number 却写了 "3" 是错的，跟聊天里同一条规则。
 func validateCardDemo(c Card) error {
 	if c.Demo == nil {
 		return nil
@@ -892,11 +1102,8 @@ func validateCardDemo(c Card) error {
 		if !ok {
 			return fmt.Errorf("demo.attributes.%s is not a declared attribute", name)
 		}
-		if attr.Type == "number" {
-			n, err := strconv.Atoi(value)
-			if err != nil || n <= 0 {
-				return fmt.Errorf("demo.attributes.%s must be a positive integer", name)
-			}
+		if err := validateDemoValue(name, attr.Type, value); err != nil {
+			return err
 		}
 	}
 	for _, a := range c.Attributes {
@@ -906,6 +1113,43 @@ func validateCardDemo(c Card) error {
 		if _, ok := c.Demo.Attributes[a.Name]; !ok {
 			return fmt.Errorf("demo.attributes.%s is required", a.Name)
 		}
+	}
+	return nil
+}
+
+// validateDemoValue checks one preview value against the attribute's declared
+// type. The two types are the ones cardkit validates in a chat payload: a
+// number is a positive integer, a string is a JSON string.
+func validateDemoValue(name, typ string, value json.RawMessage) error {
+	if typ == "number" {
+		var n int64
+		// Decoding into int64 rejects every other JSON type: a string "3", a
+		// fraction 1.5 and null all fail here.
+		if err := json.Unmarshal(value, &n); err != nil || n <= 0 {
+			return fmt.Errorf("demo.attributes.%s must be a positive integer", name)
+		}
+		return nil
+	}
+	var s *string
+	// Decoding into *string rejects every other JSON type, null included.
+	if err := json.Unmarshal(value, &s); err != nil || s == nil {
+		return fmt.Errorf("demo.attributes.%s must be a string", name)
+	}
+	return nil
+}
+
+// validateModuleEntry 检查一条清单里的渲染模块路径：必须留在应用目录里
+// （不许绝对路径、不许 .. 跳出），且是一个 .js 模块。留空即用缺省文件名。
+func validateModuleEntry(field, entry, def string) error {
+	p := entry
+	if p == "" {
+		p = def
+	}
+	if !safeAppRelPath(p) {
+		return fmt.Errorf("%s: entry %q must be a relative path inside the app", field, entry)
+	}
+	if !strings.HasSuffix(p, ".js") {
+		return fmt.Errorf("%s: entry %q must be a .js module", field, entry)
 	}
 	return nil
 }
@@ -963,16 +1207,18 @@ func (m *Manifest) cardSpecOf(c Card) cardkit.Spec {
 		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
 	}
 	return cardkit.Spec{
-		Tag:          c.Tag,
-		App:          m.ID,
-		Title:        c.Title,
-		Fallback:     c.Fallback,
-		Attributes:   attrs,
-		DataSource:   c.DataSource,
-		ReadPath:     c.ReadPath,
-		Kind:         string(m.Kind),
-		Icon:         c.Icon,
-		Entry:        c.Entry,
+		Tag:        c.Tag,
+		App:        m.ID,
+		Title:      c.Title,
+		Fallback:   c.Fallback,
+		Attributes: attrs,
+		DataSource: c.DataSource,
+		ReadPath:   c.ReadPath,
+		Kind:       string(m.Kind),
+		Icon:       c.Icon,
+		Entry:      c.Entry,
+		// 卡片的呈现方式缺省是 inline（与工具的缺省 expand 相反）。
+		Presentation: normalizePresentation(c.Presentation, PresentationInline),
 		Prompt:       c.Prompt,
 		PromptScope:  c.PromptScope,
 		Capabilities: m.Capabilities,

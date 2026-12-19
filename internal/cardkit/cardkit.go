@@ -1,21 +1,35 @@
-// Package cardkit is the single implementation of "a tag the model writes
+// Package cardkit is the single implementation of "a block the model writes
 // becomes a card in the chat".
 //
 // A card is declared by data, not by code: an app manifest carries a Spec
 // (tag name, attributes, fallback text, prompt fragment). This package turns
-// those specs into a registry, finds the tags in assistant text, and validates
-// their payloads. It deliberately knows nothing about HTTP, storage or Vue, so
-// every layer can depend on it without an import cycle.
+// those specs into a registry, finds the card blocks in assistant text, and
+// validates their payloads. It deliberately knows nothing about HTTP, storage
+// or Vue, so every layer can depend on it without an import cycle.
+//
+// # The card block
+//
+// A card is one fenced code block whose language is FenceLanguage, holding
+// exactly one JSON object:
+//
+//	```cb-card
+//	{"card":"todo","data":{"id":3}}
+//	```
+//
+// `card` names a declared tag, `data` carries the payload (optional, default
+// {}). The fence reading rules are copied from deepseek-harness's action-card
+// scanner; see fence.go.
 //
 // # Failure is visible, never silent
 //
-// A tag that cannot be validated is NOT stripped and does NOT become a card.
+// A block that cannot be validated is NOT stripped and does NOT become a card.
 // The caller keeps the raw span in the text so the content survives; the
 // alternative (dropping it) has already cost this project a question that
 // disappeared from a conversation.
 package cardkit
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -43,7 +57,7 @@ type Attr struct {
 
 // Spec is one card type, derived from an app manifest.
 type Spec struct {
-	// Tag is the tag name the model writes, e.g. "scheduled-task".
+	// Tag is the card name the model writes in a card block, e.g. "scheduled-task".
 	Tag string `json:"tag"`
 	// App is the app id whose page renders this card.
 	App string `json:"app"`
@@ -56,6 +70,11 @@ type Spec struct {
 	Attributes []Attr `json:"attributes,omitempty"`
 	// Entry is the module path relative to the app directory, default "card.js".
 	Entry string `json:"entry,omitempty"`
+	// Presentation is how the card appears in the message stream: "inline"
+	// (title bar + body, the default for cards) or "expand" (a capsule that
+	// opens the body in the drawer). The manifest normalizes the empty value
+	// to "inline" before a Spec reaches the registry.
+	Presentation string `json:"presentation,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
 	// ReadPath is the hosted app's own read endpoint, with {{id}} as the
@@ -91,6 +110,52 @@ var (
 	specs = map[string]Spec{}
 )
 
+// BuiltinApp is the App value of the platform's own cards. They belong to no
+// installed app: the spec is written here, not in a manifest, and the frontend
+// draws them from its own built-in module.
+const BuiltinApp = "builtin"
+
+// builtinSpecs are the cards the platform itself declares.
+//
+// They live in a table of their own on purpose: Set replaces the app table
+// with whatever apps are installed right now (apphost passes nil when the apps
+// directory does not exist, and ResetForTest clears it between tests), and a
+// refresh of the apps must never be able to drop a card the platform owns. The
+// app table wins on a tag collision, because canDeclare decides who may claim
+// a platform card tag and that rule lives outside this package.
+var builtinSpecs = buildBuiltinSpecs()
+
+// buildBuiltinSpecs assembles the platform card declarations. The prompt of
+// each one is generated from its own spec through FormatExample, so the shape
+// it teaches can never drift from the shape Extract reads.
+//
+// A built-in spec passes the same Validate() every app declaration passes:
+// App carries the BuiltinApp sentinel instead of an app id. Keeping one rule
+// set for both is worth more than a second code path for two fields that only
+// matter for provenance, and a test pins that these specs validate.
+func buildBuiltinSpecs() map[string]Spec {
+	scheduledTask := Spec{
+		Tag:      "scheduled-task",
+		App:      BuiltinApp,
+		Title:    "定时任务",
+		Fallback: "已创建定时任务 #{{id}}",
+		Attributes: []Attr{
+			{Name: "id", Required: true, Type: AttrNumber},
+		},
+		// The task reader in handler/apps_renderers.go answers card.read for this
+		// tag; the card only carries the id and the platform fetches details.
+		DataSource:  "task",
+		Icon:        "clock",
+		PromptScope: "command:cb-task",
+		// The task card is inline in the message stream, as it has always been.
+		Presentation: "inline",
+	}
+	scheduledTask.Prompt = "输出定时任务卡片块（把 id 换成实际的任务 id）：\n" + FormatExample(scheduledTask)
+	return map[string]Spec{
+		scheduledTask.Tag: scheduledTask,
+	}
+}
+
 // tagPattern is deliberately narrow: a tag name ends up in prompt text, in a
 // regex and in a URL query. Lowercase letters, digits and hyphens are all it
 // needs.
@@ -98,7 +163,9 @@ var tagPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 var attrNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
 
-// Set replaces the registry with list.
+// Set replaces the registry of app-declared cards with list. The built-in
+// cards are not part of that table and are untouched: Set(nil) forgets every
+// installed app's cards, not the platform's own.
 //
 // Duplicate tags are an error: two apps claiming the same tag would make the
 // rendered card depend on scan order, which is exactly the kind of silent
@@ -140,31 +207,61 @@ func validScope(scope string) bool {
 	return ok && tagPattern.MatchString(name)
 }
 
-// ResetForTest clears the registry. Production never calls it: the registry is
-// assembled once at startup from the installed apps.
+// ResetForTest clears the app-declared registry. Production never calls it:
+// the registry is assembled once at startup from the installed apps. The
+// built-in cards stay, because they belong to the platform rather than to any
+// test fixture.
 func ResetForTest() {
 	mu.Lock()
 	specs = map[string]Spec{}
 	mu.Unlock()
 }
 
-// Get returns the spec for a tag.
+// Get returns the spec for a tag: an app's declaration first, then the
+// platform's own.
 func Get(tag string) (Spec, bool) {
 	mu.RLock()
-	defer mu.RUnlock()
 	s, ok := specs[tag]
+	mu.RUnlock()
+	if ok {
+		return s, true
+	}
+	s, ok = builtinSpecs[tag]
 	return s, ok
 }
 
-// All returns every spec, sorted by tag so the list endpoint and the prompt
-// are stable across runs.
+// All returns every spec — installed apps' first, then the built-in ones that
+// no app overrode — sorted by tag so the list endpoint and the prompt are
+// stable across runs.
 func All() []Spec {
 	mu.RLock()
-	out := make([]Spec, 0, len(specs))
+	out := make([]Spec, 0, len(specs)+len(builtinSpecs))
+	seen := make(map[string]bool, len(specs))
 	for _, s := range specs {
 		out = append(out, s)
+		seen[s.Tag] = true
 	}
 	mu.RUnlock()
+	for _, s := range builtinSpecs {
+		if !seen[s.Tag] {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	return out
+}
+
+// BuiltinAll returns the platform's own card specs, sorted by tag, regardless
+// of which apps are installed.
+//
+// All() is not enough for the declaration rule: an app declaring the same tag
+// shadows the built-in spec there, and the built-in declarations must never
+// disappear just because someone claimed the tag.
+func BuiltinAll() []Spec {
+	out := make([]Spec, 0, len(builtinSpecs))
+	for _, s := range builtinSpecs {
+		out = append(out, s)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
 	return out
 }
@@ -200,6 +297,11 @@ func (s Spec) validate() error {
 	}
 	if s.Kind != "" && s.Kind != "hosted" && s.Kind != "frontend" {
 		return fmt.Errorf("card %q: kind %q is invalid", s.Tag, s.Kind)
+	}
+	switch s.Presentation {
+	case "", "inline", "expand":
+	default:
+		return fmt.Errorf("card %q: presentation %q is invalid (use \"inline\" or \"expand\")", s.Tag, s.Presentation)
 	}
 	return nil
 }
@@ -266,7 +368,8 @@ func (s Spec) IDFieldName() string {
 	return s.IDField
 }
 
-// Match is one card tag found in a text block.
+// Match is one card block found in a text block: the whole fence, from its
+// opening line to its closing line.
 //
 // Parsed == false means the span was found but its payload is unusable. The
 // caller MUST keep Raw in the visible text in that case.
@@ -287,47 +390,30 @@ type Match struct {
 	Text string
 }
 
-// Reason codes for an unusable tag.
+// Reason codes for an unusable block.
 const (
 	ReasonBadAttribute = "bad_attribute"
 	ReasonMissingAttr  = "missing_attribute"
 )
 
-// tagRE matches a self-closing tag with double-quoted attributes.
+// Extract finds every card block in text: a FenceLanguage fence whose content
+// is one JSON object naming a declared card and a payload its attributes
+// accept.
 //
-// Only self-closing tags are cards. A paired tag (<x>...</x>) would need a
-// second parser and a nesting rule, and no card needs a body: the payload is
-// attributes, and anything that reads like prose belongs in the reply text.
-var tagRE = regexp.MustCompile(`<([a-z][a-z0-9-]*)((?:\s+[a-zA-Z][a-zA-Z0-9-]*="[^"<>]*")*)\s*/>`)
-
-var attrRE = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9-]*)="([^"<>]*)"`)
-
-// Extract finds every declared card tag in text.
-//
-// Spans inside fenced code blocks are ignored: a model explaining the tag
-// format must not create a card out of its own example.
+// A block whose content is not an object, whose card is not declared, or whose
+// payload fails validation still comes back, with Parsed == false and a
+// Reason: the caller keeps Raw in the text, so the model's own words survive
+// instead of vanishing. See the package comment.
 func Extract(text string) []Match {
-	if text == "" || !strings.Contains(text, "<") {
+	if text == "" || !mayHoldCard(text) {
 		return nil
 	}
-	fences := fencedRanges(text)
 	var out []Match
-	for _, loc := range tagRE.FindAllStringSubmatchIndex(text, -1) {
-		start, end := loc[0], loc[1]
-		if inRanges(start, fences) {
-			continue
-		}
-		tag := text[loc[2]:loc[3]]
-		spec, ok := Get(tag)
-		if !ok {
-			continue
-		}
-		m := Match{Start: start, End: end, Raw: text[start:end], Tag: tag, Spec: spec}
-		rawAttrs := ""
-		if loc[4] >= 0 {
-			rawAttrs = text[loc[4]:loc[5]]
-		}
-		attrs, reason := validateAttrs(spec, rawAttrs)
+	for _, f := range cardFences(text) {
+		m := Match{Start: f.Start, End: f.End, Raw: text[f.Start:f.End]}
+		tag, spec, attrs, reason := readCard(f.Content)
+		m.Tag = tag
+		m.Spec = spec
 		if reason != "" {
 			m.Reason = reason
 			out = append(out, m)
@@ -341,26 +427,80 @@ func Extract(text string) []Match {
 	return out
 }
 
-func validateAttrs(spec Spec, raw string) (map[string]any, string) {
-	given := make(map[string]string)
-	for _, a := range attrRE.FindAllStringSubmatch(raw, -1) {
-		given[a[1]] = a[2]
+// mayHoldCard is the cheap pre-filter: a card block needs a fence opener and
+// the card language word somewhere in the text. The real work is the scan
+// inside Extract.
+func mayHoldCard(text string) bool {
+	if !strings.Contains(text, "```") && !strings.Contains(text, "~~~") {
+		return false
 	}
+	return strings.Contains(strings.ToLower(text), FenceLanguage)
+}
+
+// readCard turns the content of one card fence into a validated payload. On
+// failure it still reports the tag it could read, so a caller can say which
+// card went wrong.
+func readCard(content string) (tag string, spec Spec, attrs map[string]any, reason string) {
+	trimmed := strings.TrimSpace(content)
+	// The content must be exactly one JSON object. json.Unmarshal rejects
+	// anything after it; the leading brace rejects null, arrays and scalars,
+	// which json.Unmarshal would otherwise decode or ignore.
+	if trimmed == "" || trimmed[0] != '{' {
+		return "", Spec{}, nil, ReasonBadAttribute
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+		return "", Spec{}, nil, ReasonBadAttribute
+	}
+	// The block has exactly two fields. An unknown one is a model writing the
+	// shape of some other project's card (title, details) — its payload would
+	// be dropped anyway, so say so by refusing the block.
+	for k := range obj {
+		if k != "card" && k != "data" {
+			return "", Spec{}, nil, ReasonBadAttribute
+		}
+	}
+	rawCard, ok := obj["card"]
+	if !ok {
+		return "", Spec{}, nil, ReasonBadAttribute
+	}
+	if err := json.Unmarshal(rawCard, &tag); err != nil || strings.TrimSpace(tag) == "" {
+		return "", Spec{}, nil, ReasonBadAttribute
+	}
+	spec, declared := Get(tag)
+	if !declared {
+		return tag, Spec{}, nil, ReasonBadAttribute
+	}
+	data := map[string]json.RawMessage{}
+	if rawData, ok := obj["data"]; ok {
+		// data is optional and defaults to {} when absent; when present it has
+		// to be an object, so null is refused along with every other type.
+		if err := json.Unmarshal(rawData, &data); err != nil || data == nil {
+			return tag, spec, nil, ReasonBadAttribute
+		}
+	}
+	attrs, reason = validateData(spec, data)
+	return tag, spec, attrs, reason
+}
+
+// validateData checks a card payload against the spec's declared attributes
+// and returns the values the card block carries.
+func validateData(spec Spec, data map[string]json.RawMessage) (map[string]any, string) {
 	declared := make(map[string]Attr, len(spec.Attributes))
 	for _, a := range spec.Attributes {
 		declared[a.Name] = a
 	}
-	// Unknown attributes are rejected rather than ignored: a typo in the
-	// model's payload (id vs taskId) would otherwise produce an empty card.
-	for name := range given {
+	// Unknown keys are rejected rather than ignored: a typo in the model's
+	// payload (id vs taskId) would otherwise produce an empty card.
+	for name := range data {
 		if _, ok := declared[name]; !ok {
 			return nil, ReasonBadAttribute
 		}
 	}
-	out := make(map[string]any, len(given))
+	out := make(map[string]any, len(data))
 	for _, a := range spec.Attributes {
-		raw, ok := given[a.Name]
-		if !ok || strings.TrimSpace(raw) == "" {
+		raw, ok := data[a.Name]
+		if !ok || isBlank(raw) {
 			if a.Required {
 				return nil, ReasonMissingAttr
 			}
@@ -368,16 +508,74 @@ func validateAttrs(spec Spec, raw string) (map[string]any, string) {
 		}
 		switch a.Type {
 		case AttrNumber:
-			n, err := strconv.ParseInt(raw, 10, 64)
+			n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 			if err != nil || n <= 0 {
 				return nil, ReasonBadAttribute
 			}
 			out[a.Name] = n
 		default:
-			out[a.Name] = raw
+			var s string
+			if err := json.Unmarshal(raw, &s); err != nil {
+				return nil, ReasonBadAttribute
+			}
+			out[a.Name] = s
 		}
 	}
 	return out, ""
+}
+
+// isBlank reports whether a JSON value carries no content: absent, null, or an
+// empty (whitespace-only) string. A blank value counts as missing, so a
+// required attribute written as "" gets the same answer as one left out.
+func isBlank(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return true
+	}
+	if s[0] == '"' {
+		var v string
+		return json.Unmarshal(raw, &v) == nil && strings.TrimSpace(v) == ""
+	}
+	return false
+}
+
+// FormatExample renders the canonical example of a card block for spec: a
+// fence whose data fills in every declared attribute, numbers with 1 and
+// strings with {{name}} for the model to replace.
+//
+// The prompt fragments and the app detail page both use it, so the shape a
+// reader is shown is always one Extract accepts.
+func FormatExample(spec Spec) string {
+	var b strings.Builder
+	b.WriteString(`{"card":`)
+	b.WriteString(jsonString(spec.Tag))
+	if len(spec.Attributes) == 0 {
+		b.WriteString(`,"data":{}}`)
+	} else {
+		b.WriteString(`,"data":{`)
+		for i, a := range spec.Attributes {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(jsonString(a.Name))
+			b.WriteByte(':')
+			if a.Type == AttrNumber {
+				// A number cannot carry a {{name}} placeholder: the example has
+				// to stay valid JSON.
+				b.WriteString("1")
+			} else {
+				b.WriteString(jsonString("{{" + a.Name + "}}"))
+			}
+		}
+		b.WriteString("}}")
+	}
+	return "```" + FenceLanguage + "\n" + b.String() + "\n```"
+}
+
+// jsonString quotes s as a JSON string. Marshalling a string cannot fail.
+func jsonString(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
 }
 
 func renderFallback(spec Spec, attrs map[string]any) string {
@@ -436,38 +634,4 @@ func Strip(text string, matches []Match) string {
 		}
 	}
 	return b.String()
-}
-
-// fencedRanges returns [start,end) spans of fenced code blocks.
-func fencedRanges(text string) [][2]int {
-	var out [][2]int
-	offset := 0
-	open := -1
-	for _, line := range strings.SplitAfter(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			if open < 0 {
-				open = offset
-			} else {
-				out = append(out, [2]int{open, offset + len(line)})
-				open = -1
-			}
-		}
-		offset += len(line)
-	}
-	// An unterminated fence runs to the end: a model that opened a code block
-	// and never closed it is still showing code, not issuing a card.
-	if open >= 0 {
-		out = append(out, [2]int{open, len(text)})
-	}
-	return out
-}
-
-func inRanges(pos int, ranges [][2]int) bool {
-	for _, r := range ranges {
-		if pos >= r[0] && pos < r[1] {
-			return true
-		}
-	}
-	return false
 }

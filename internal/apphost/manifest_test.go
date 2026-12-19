@@ -179,7 +179,7 @@ func validCardManifest() *Manifest {
 			Title:       "定时任务",
 			Fallback:    "已创建定时任务 #{{id}}",
 			Attributes:  []CardAttribute{{Name: "id", Required: true, Type: "number"}},
-			Prompt:      `After creating a task emit <scheduled-task id="task-id" />`,
+			Prompt:      "After creating a task emit:\n```cb-card\n{\"card\":\"scheduled-task\",\"data\":{\"id\":1}}\n```",
 			PromptScope: "command:cb-task",
 			DataSource:  "task",
 		}},
@@ -210,6 +210,12 @@ func TestManifestValidateCard(t *testing.T) {
 		{"属性类型必须合法", func(m *Manifest) { m.Cards[0].Attributes[0].Type = "bool" }, "unknown type"},
 		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Cards = nil; m.Hidden = true }, "hidden requires"},
 		{"卡片模块必须是 js", func(m *Manifest) { m.Cards[0].Entry = "card.html" }, ".js module"},
+		// 模块路径原本没有任何越界检查（install.go 的 safeArchiveName 只管
+		// 压缩包条目名）——这是新增的校验，与 toolRenderers 的 entry 同一套。
+		{"卡片模块不许绝对路径", func(m *Manifest) { m.Cards[0].Entry = "/tmp/card.js" }, "relative path inside the app"},
+		{"卡片模块不许跳出应用目录", func(m *Manifest) { m.Cards[0].Entry = "../other/card.js" }, "relative path inside the app"},
+		{"卡片模块不许反斜杠", func(m *Manifest) { m.Cards[0].Entry = `lib\card.js` }, "relative path inside the app"},
+		{"卡片呈现方式必须合法", func(m *Manifest) { m.Cards[0].Presentation = "drawer" }, "presentation"},
 		{"readPath 必须带 id 占位", func(m *Manifest) { m.Cards[0].ReadPath = "/api/todos" }, "{{id}}"},
 	}
 	for _, c := range cases {
@@ -241,6 +247,14 @@ func TestManifestCardSpec(t *testing.T) {
 	}
 	if len(spec.Attributes) != 1 || spec.Attributes[0].Type != "number" || !spec.Attributes[0].Required {
 		t.Fatalf("attributes = %+v", spec.Attributes)
+	}
+	// 卡片的呈现方式缺省是 inline（工具的缺省 expand 在 ToolRenderers 里）。
+	if spec.Presentation != "inline" {
+		t.Fatalf("default card presentation = %q, want inline", spec.Presentation)
+	}
+	m.Cards[0].Presentation = "expand"
+	if got, _ := m.CardSpec(); got.Presentation != "expand" {
+		t.Fatalf("explicit card presentation = %q, want expand", got.Presentation)
 	}
 
 	plain := &Manifest{ID: "x", Name: "X", Kind: KindFrontend}
@@ -440,7 +454,7 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 		}
 	}
 
-	if err := base(&CardDemo{Attributes: map[string]string{"id": "1", "note": "示例"}}).Validate(); err != nil {
+	if err := base(&CardDemo{Attributes: demoAttrs(`{"id":1,"note":"示例"}`)}).Validate(); err != nil {
 		t.Fatalf("合法的预览样例被拒绝: %v", err)
 	}
 
@@ -449,9 +463,12 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 		demo *CardDemo
 		want string
 	}{
-		{"缺少必填属性", &CardDemo{Attributes: map[string]string{"note": "x"}}, "id is required"},
-		{"多写了没声明的属性", &CardDemo{Attributes: map[string]string{"id": "1", "extra": "x"}}, "not a declared attribute"},
-		{"数字属性不是正整数", &CardDemo{Attributes: map[string]string{"id": "zero"}}, "positive integer"},
+		{"缺少必填属性", &CardDemo{Attributes: demoAttrs(`{"note":"x"}`)}, "id is required"},
+		{"多写了没声明的属性", &CardDemo{Attributes: demoAttrs(`{"id":1,"extra":"x"}`)}, "not a declared attribute"},
+		{"数字属性不是正整数", &CardDemo{Attributes: demoAttrs(`{"id":0}`)}, "positive integer"},
+		{"数字属性被写成字符串", &CardDemo{Attributes: demoAttrs(`{"id":"3"}`)}, "positive integer"},
+		{"数字属性被写成小数", &CardDemo{Attributes: demoAttrs(`{"id":1.5}`)}, "positive integer"},
+		{"字符串属性被写成数字", &CardDemo{Attributes: demoAttrs(`{"id":1,"note":5}`)}, "must be a string"},
 	}
 	for _, tc := range cases {
 		err := base(tc.demo).Validate()
@@ -461,12 +478,22 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 	}
 }
 
+// demoAttrs builds the preview payload the way a manifest writes it: JSON
+// values, so a number attribute stays a number.
+func demoAttrs(raw string) map[string]json.RawMessage {
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // demo 是清单里的新字段，必须能通过 DisallowUnknownFields 的解析。
 func TestManifestDecodesCardDemo(t *testing.T) {
 	raw := `{"id":"demo","name":"预览","kind":"frontend","cards":[{
 		"tag":"demo-card","title":"预览卡","prompt":"p","promptScope":"always",
 		"attributes":[{"name":"id","required":true,"type":"number"}],
-		"demo":{"attributes":{"id":"1"},"data":{"id":1,"title":"样例"}}
+		"demo":{"attributes":{"id":1},"data":{"id":1,"title":"样例"}}
 	}]}`
 	var m Manifest
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -477,7 +504,7 @@ func TestManifestDecodesCardDemo(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatalf("校验失败: %v", err)
 	}
-	if m.Cards[0].Demo == nil || m.Cards[0].Demo.Attributes["id"] != "1" {
+	if m.Cards[0].Demo == nil || string(m.Cards[0].Demo.Attributes["id"]) != "1" {
 		t.Fatalf("demo 没有解出来: %+v", m.Cards[0].Demo)
 	}
 	if !strings.Contains(string(m.Cards[0].Demo.Data), `"title":"样例"`) {

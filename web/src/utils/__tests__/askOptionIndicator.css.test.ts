@@ -30,7 +30,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  *      point of the fix.
  */
 describe('ask-option indicator is CSS-drawn, not a glyph', () => {
-  const RENDERER = 'src/utils/renderToolDetail.ts'
+  const RENDERER = 'src/chatRenderers/question/index.ts'
   const GLOBAL_CSS = 'css/components.css'
   const CONTENT_BLOCKS = 'src/components/chat/ContentBlocks.vue'
   const DRAWER = 'src/components/chat/ToolDetailDrawer.vue'

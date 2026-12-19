@@ -7,6 +7,8 @@ import { apiGet } from '@/utils/api'
 import { store } from '@/stores/app.ts'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { updateAskSubmitState, handleToolAction, restoreAskStatesInContainer, handleAskSupplementaryInput } from '@/utils/renderToolDetail.ts'
+import { registerRenderDecls, resolveToolDecl } from '@/utils/renderModule'
+import { invalidateRenderers } from '@/utils/renderers'
 
 // ── Mocks ──
 
@@ -44,6 +46,9 @@ vi.mock('@/utils/icons', () => ({
     return map[name] || { icon: 'WrenchIcon', category: 'fallback' }
   },
   toolDisplayName: (name: string) => name,
+  // A declared card names its icon; the pill and the inline card both resolve it
+  // through this helper.
+  cardIconFor: () => ({ template: '<span class="card-icon-stub" />' }),
 }))
 
 // `renderMarkdownHtml` is used by the thinking renderer, which discards
@@ -127,25 +132,6 @@ vi.mock('@/utils/contentBlocks.ts', async (importOriginal) => ({
   },
   blockKey: (msgId: any, bi: number) => `${msgId}:${bi}`,
   blockTaskKey: (msgId: any, bi: number) => `${msgId}-${bi}`,
-  // Faithful enough to exercise the scheduled-task branch ordering: keys are
-  // `${msgId}-${bi}-${tagIdx}` (see the real buildTaskKeyIndex).
-  buildTaskKeyIndex: (msgId: any, blockTasks: Record<string, unknown>) => {
-    if (!msgId) return {}
-    const index: Record<string, string[]> = {}
-    const prefix = `${msgId}-`
-    for (const k of Object.keys(blockTasks || {})) {
-      if (!k.startsWith(prefix)) continue
-      const rest = k.slice(prefix.length)
-      const dashIdx = rest.indexOf('-')
-      if (dashIdx === -1) continue
-      const bi = rest.slice(0, dashIdx)
-      ;(index[bi] || (index[bi] = [])).push(k)
-    }
-    for (const bi of Object.keys(index)) index[bi].sort()
-    return index
-  },
-  hasScheduledTasks: (taskKeyIndex: Record<string, string[]>, bi: string | number) => !!(taskKeyIndex[bi]?.length),
-  scheduledTaskKeys: (taskKeyIndex: Record<string, string[]>, bi: string | number) => taskKeyIndex[bi] || [],
   // extractSlashCommand / extractSkillCommand come from the real module via the
   // importOriginal spread above — no hand-written stub, so the badge tests
   // exercise the actual parsers.
@@ -1877,37 +1863,6 @@ describe('ContentBlocks — multiple ask cards merged into one', () => {
     expect(pendingCard).toBeTruthy()
     expect(pendingCard!.find('.tool-check').exists()).toBe(false)
   })
-
-  it('does not drop every question when the anchor text block also carries a scheduled-task tag', () => {
-    // A text block with BOTH <scheduled-task> and <ask-question> renders as a
-    // scheduled-task card (that branch precedes the ask branch), so it cannot host
-    // the merged card. The anchor must fall through to the AskUserQuestion tool
-    // block instead of suppressing it — otherwise every question disappears.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'text', text: 'see <scheduled-task id="7"/> and <ask-question><item><question>TextQ</question><option><label>T</label></option></item></ask-question>' },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-tool', done: true, input: { questions: [{ question: 'ToolQ', options: [{ label: 'M' }] }] } },
-      ],
-      blockAskQuestions: {
-        'msg-1-0': { questions: [{ question: 'TextQ', options: [{ label: 'T' }] }] },
-      },
-      blockTasks: { 'msg-1-0-0': { taskId: '7' } },
-      formatToolInput: echoFormat,
-    })
-    // The text block is claimed by the scheduled-task branch (proving the
-    // scenario is real), so the merged card must render on the tool block.
-    expect(wrapper.find('.scheduled-task-card').exists()).toBe(true)
-    const mergedViews = wrapper.findAll('.ask-question-view').filter(v => v.findAll('.ask-question-item').length > 0)
-    expect(mergedViews).toHaveLength(1)
-    expect(mergedViews[0].findAll('.ask-question-item')).toHaveLength(2)
-    expect(wrapper.html()).toContain('TextQ')
-    expect(wrapper.html()).toContain('ToolQ')
-  })
-
-
-
-
-
 
   it('does not merge a top-level ask card with a sub-agent ask card (group boundary)', () => {
     // A sub-agent's question renders nested under its Agent group; the main
@@ -4378,5 +4333,186 @@ describe('compact tool calls', () => {
     // Only the plain Read call is foldable, and a one-step run is left alone.
     expect(wrapper.find('[data-tool-group]').exists()).toBe(false)
     expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+  })
+})
+
+// ── 卡片块：内置的定时任务卡 ──
+//
+// 任务卡不再是「文本里的标签 + 前端正则」，而是后端切出来的 `card` 块
+// （`name: "scheduled-task"`, `input: {id}`），由 CardHost 交给内置挂载
+// （web/src/utils/builtinCards.ts，正文仍是 TaskChatCard.vue）。
+describe('ContentBlocks — 内置任务卡的 card 块', () => {
+  const task = {
+    id: 42,
+    name: '每天备份',
+    cronExpr: '0 9 * * *',
+    status: 'active',
+    runCount: 1,
+    runningCount: 0,
+    repeatMode: 'unlimited',
+    maxRuns: 0,
+    agentId: 'agent-1',
+  }
+
+  beforeEach(() => {
+    // CardHost 拉取卡片清单；这里只要它能落地就行（内置卡不需要清单）。
+    vi.mocked(apiGet).mockResolvedValue({ renderers: [] })
+  })
+
+  it('把 scheduled-task 的 card 块画成 TaskChatCard，点击发出 task-card-click', async () => {
+    const wrapper = mountBlocks({
+      blocks: [
+        { type: 'card', id: 'card-1', name: 'scheduled-task', input: { id: 42 }, text: '已创建定时任务 #42' },
+      ],
+      // 键是 ${msgId}-${块号}-0（一块一卡）。
+      blockTasks: { 'msg-1-0-0': { taskId: 42, task, loading: false, deleted: false } },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const card = wrapper.find('.scheduled-task-card')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('每天备份')
+
+    await card.trigger('click')
+    expect(wrapper.emitted('task-card-click')?.[0]).toEqual([42])
+  })
+
+  it('数据还没到时画的是加载态，到了以后补上任务', async () => {
+    const wrapper = mountBlocks({
+      blocks: [
+        { type: 'card', id: 'card-1', name: 'scheduled-task', input: { id: 42 }, text: '已创建定时任务 #42' },
+      ],
+      blockTasks: { 'msg-1-0-0': { taskId: 42, task: null, loading: true, deleted: false } },
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.scheduled-task-card').exists()).toBe(true)
+
+    // blockTasks 是父级批量取数后填进来的：数据到了要重挂一次。
+    await wrapper.setProps({
+      blockTasks: { 'msg-1-0-0': { taskId: 42, task, loading: false, deleted: false } },
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.scheduled-task-card').text()).toContain('每天备份')
+  })
+
+  it('老消息里的 <scheduled-task> 标签不再变成卡片（也不是任何卡片块）', async () => {
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'text', text: '任务已创建 <scheduled-task id="42" />' }],
+      // 即使这一块还有任务数据，也不能再凭文本画出一张卡。
+      blockTasks: { 'msg-1-0-0': { taskId: 42, task, loading: false, deleted: false } },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.scheduled-task-card').exists()).toBe(false)
+    // 老消息不做任何兼容：连 CardHost 都不该出现（没有 card 块）。
+    expect(wrapper.find('.card-host').exists()).toBe(false)
+    expect(wrapper.text()).toContain('任务已创建')
+  })
+})
+
+// ── 呈现方式（presentation）由声明决定 ──
+//
+// 「内联还是胶囊」写在声明里，不写在模块里，也不写在按名字的清单里：
+//   tool:* 缺省 expand（一行胶囊 → 抽屉），card:* 缺省 inline（标题条 + 正文）。
+// 设计文档：「呈现方式（presentation）：由声明决定，不由模块决定」。
+describe('ContentBlocks — 呈现方式由声明决定', () => {
+  it('声明写 inline 的工具走内联卡（AskUserQuestion）', () => {
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'ask-1', input: { questions: [{ question: 'Q' }] } }],
+    })
+    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+    expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
+  })
+
+  it('把那条声明的 presentation 换成 expand，它就不再走内联卡分支', () => {
+    const original = resolveToolDecl('AskUserQuestion')
+    expect(original?.presentation).toBe('inline')
+    // 同一个绑定、同一个渲染函数，只把呈现方式换成 expand：外形就换了。
+    registerRenderDecls([{ ...original!, presentation: 'expand' }])
+    try {
+      const wrapper = mountBlocks({
+        blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'ask-2', input: {} }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+      expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+      expect(wrapper.find('.chat-tool-call').exists()).toBe(true)
+    } finally {
+      registerRenderDecls([original!])
+    }
+  })
+})
+
+describe('ContentBlocks — 声明成 expand 的卡片是一行胶囊', () => {
+  beforeEach(() => {
+    vi.mocked(apiGet).mockResolvedValue({
+      renderers: [
+        {
+          binding: 'card:todo',
+          tag: 'todo',
+          app: 'todo-app',
+          kind: 'hosted',
+          title: '待办',
+          icon: 'clock',
+          entry: 'card.js',
+          presentation: 'expand',
+        },
+      ],
+    })
+    // 清单是模块级缓存：上一个用例可能已经缓存过一份空表。
+    invalidateRenderers()
+  })
+
+  it('消息流里只有一行胶囊（图标 + 名字 + 摘要 + 状态），没有内联卡', async () => {
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'card', id: 'card-1', name: 'todo', input: { id: 3 }, text: '已创建待办 #3' }],
+    })
+    await flushPromises()
+    await flushPromises()
+
+    const pill = wrapper.find('.chat-tool-call')
+    expect(pill.exists()).toBe(true)
+    expect(pill.attributes('data-card-tag')).toBe('todo')
+    expect(pill.find('.tool-icon').exists()).toBe(true)
+    expect(pill.find('.tool-name').text()).toBe('待办')
+    expect(pill.find('.tool-summary').text()).toBe('已创建待办 #3')
+    // 状态由平台画：胶囊右侧的勾。
+    expect(pill.find('.tool-check').exists()).toBe(true)
+    // 正文不在消息流里：内联宿主根本不挂（模块要等点开抽屉才加载）。
+    expect(wrapper.find('.card-host').exists()).toBe(false)
+  })
+
+  it('点胶囊把整张卡片交给抽屉（正文在那里挂模块）', async () => {
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'card', id: 'card-1', name: 'todo', input: { id: 3 }, text: '已创建待办 #3' }],
+      sessionId: 'sess-1',
+    })
+    await flushPromises()
+    await flushPromises()
+
+    await wrapper.find('.chat-tool-call').trigger('click')
+
+    const detail = wrapper.emitted('show-tool-detail')![0][0] as any
+    expect(detail.name).toBe('todo')
+    expect(detail.display_name).toBe('待办')
+    expect(detail.summary).toBe('已创建待办 #3')
+    // 抽屉要的东西全在 card 里：卡片块本身 + 会话 id + 图标。
+    expect(detail.card.block).toMatchObject({ type: 'card', name: 'todo', input: { id: 3 } })
+    expect(detail.card.sessionId).toBe('sess-1')
+    expect(detail.card.icon).toBe('clock')
+  })
+
+  it('分享页（readOnly）保持老样子：不挂模块、只剩兜底文本，也不给胶囊', async () => {
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'card', id: 'card-1', name: 'todo', input: { id: 3 }, text: '已创建待办 #3' }],
+      readOnly: true,
+    })
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
+    expect(wrapper.find('.card-host-plain').text()).toBe('已创建待办 #3')
   })
 })

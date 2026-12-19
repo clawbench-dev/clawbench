@@ -1714,6 +1714,11 @@ export default {
     cards: {
       dismiss: 'Dismiss',
       loading: 'Loading card…',
+      // Where a declared renderer came from: app-declared renderers badge the
+      // pill / inline card and print a source line above the drawer body;
+      // the platform's own renderers show neither.
+      fromApp: 'From app {app}',
+      rendererSource: 'This rendering is provided by {app}',
     },
     contentBlocks: {
       stopped: 'Speech stopped',
@@ -4052,11 +4057,16 @@ export default {
       mcp: 'Bundled MCP servers',
       mcpHint: 'Installing this app adds these servers to the platform MCP list; removing it takes them away.',
       cards: 'Chat cards',
-      cardsHint: 'When the model emits any of these tags in chat, this app renders it as a card. One app may declare several.',
+      cardsHint: 'When the model emits one of these cb-card blocks in chat, this app renders it as a card. One app may declare several.',
       cardDemoBadge: 'Preview',
       cardDemoSampleValue: 'Sample',
       cardDemoMissing: 'This app did not provide preview data; the module renders its default state.',
       cardDemoLoading: 'Loading preview…',
+      toolRenderers: 'Tool rendering',
+      toolRenderersHint: 'Chat rendering this app declared for the tools of its own MCP servers. Switching one off only affects this device: the tool falls back to the platform\'s default rendering.',
+      presentationInline: 'Inline',
+      presentationExpand: 'Pill',
+      rendererSwitch: 'Use this renderer',
       skills: 'Bundled skills',
       skillsHint: 'Installing this app hands the model these skills. They live in the app folder\'s skills/ directory — they are scanned, not declared in the manifest.',
       skillNameMismatch: 'Name differs from its folder — cannot be used as a slash command',
@@ -5785,6 +5795,10 @@ export default {
       mcpBuiltInSummary: '{enabled}/{total} tools enabled',
       mcpFromAppBadge: 'From app',
       mcpFromAppSummary: 'Provided by “{app}” · removed with the app; a server you configured yourself wins on a name clash',
+      // Read-only badge: the tools of this server already have an app-provided
+      // renderer. The switches live on the app detail page, not here.
+      mcpAppRendererBadge: 'Tool rendering',
+      mcpAppRendererHint: 'The tools of this server have an app-provided chat renderer. Switch it on or off in App Center → app detail.',
       mcpToolsConfigure: 'Configure tools',
       // ── Market layer (shared by MCP / skills / apps) ──
       marketOpen: 'Add from market',

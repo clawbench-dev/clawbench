@@ -1,0 +1,156 @@
+// misc family — the tools that do not belong to a bigger family:
+// Monitor, TodoWrite, TodoRead, StructuredOutput, WeChatReply, WeComReply.
+//
+// Moved verbatim out of utils/renderToolDetail.ts; the emitted HTML is pinned
+// byte for byte by utils/__tests__/renderGolden.test.ts.
+
+import type { RenderDecl } from '@/utils/renderModuleTypes.ts'
+import type { ToolInput } from '@/utils/toolRenderKit.ts'
+import { highlightCode } from '@/utils/globals.ts'
+import { escapeHtml } from '@/utils/html.ts'
+import { gt } from '@/composables/useLocale'
+import {
+  str,
+  renderCodeOutput,
+  renderStatusOutput,
+} from '@/utils/toolRenderKit.ts'
+
+/**
+ * Render chat reply tools (WeChatReply/WeComReply) as a message card.
+ */
+function renderChatReply(input: ToolInput): string {
+  const message = str(input.message) || str(input.content)
+  const recipient = str(input.recipient) || str(input.user)
+
+  let html = '<div class="chat-reply-view">'
+  html += '<div class="chat-reply-header">'
+  html += '<span class="chat-reply-icon">💬</span>'
+  if (recipient) {
+    html += `<span class="chat-reply-recipient">${escapeHtml(recipient)}</span>`
+  }
+  html += '</div>'
+  if (message) {
+    const truncated = message.length > 300 ? message.substring(0, 300) + '…' : message
+    html += `<div class="chat-reply-message">${escapeHtml(truncated)}</div>`
+  }
+  html += '</div>'
+  return html
+}
+
+/**
+ * Render StructuredOutput tool input as a schema preview.
+ */
+function renderStructuredOutput(input: ToolInput): string {
+  const prompt = str(input.prompt) || str(input.instruction)
+
+  let html = '<div class="structured-output-view">'
+  html += '<span class="structured-output-icon">📋</span>'
+  if (prompt) {
+    const truncated = prompt.length > 200 ? prompt.substring(0, 200) + '…' : prompt
+    html += `<span class="structured-output-prompt">${escapeHtml(truncated)}</span>`
+  }
+  html += '</div>'
+  return html
+}
+
+/**
+ * Render Monitor tool input as a monitor view.
+ */
+function renderMonitor(input: ToolInput): string {
+  const command = str(input.command)
+  const target = str(input.target)
+
+  let html = '<div class="monitor-view">'
+  html += '<span class="monitor-icon">📡</span>'
+  if (target) {
+    html += `<span class="monitor-target">${escapeHtml(target)}</span>`
+  }
+  if (command) {
+    html += '<div class="monitor-command-body">'
+    html += '<span class="bash-prompt">$</span>'
+    try {
+      html += highlightCode(command, 'bash')
+    } catch {
+      html += escapeHtml(command)
+    }
+    html += '</div>'
+  }
+  html += '</div>'
+  return html
+}
+
+/**
+ * Render TodoWrite tool input as a structured task list.
+ * Shows todo items with their status.
+ */
+function renderTodoWrite(input: ToolInput): string {
+  const todos = Array.isArray(input.todos) ? input.todos as Array<Record<string, unknown>> : []
+
+  let html = '<div class="todo-write-view">'
+
+  if (todos.length > 0) {
+    html += '<div class="todo-write-list">'
+    for (const todo of todos) {
+      const content = str(todo.content)
+      const status = str(todo.status)
+      const isActive = status === 'in_progress'
+      const isDone = status === 'completed'
+      let icon = '○'
+      let cls = 'todo-pending'
+      if (isDone) { icon = '✓'; cls = 'todo-done' }
+      else if (isActive) { icon = '►'; cls = 'todo-active' }
+      html += `<div class="todo-item ${cls}">`
+      html += `<span class="todo-icon">${icon}</span>`
+      html += `<span class="todo-content">${escapeHtml(content)}</span>`
+      html += '</div>'
+    }
+    html += '</div>'
+  }
+
+  html += '</div>'
+  return html
+}
+
+/**
+ * Render TodoRead tool input as a task read view.
+ */
+function renderTodoRead(_input: ToolInput): string {
+  let html = '<div class="todo-read-view">'
+  html += `<span class="todo-read-icon">📋</span>`
+  html += `<span class="todo-read-label">${escapeHtml(gt('tool.todoRead.label'))}</span>`
+  html += '</div>'
+  return html
+}
+
+const decls: RenderDecl[] = [
+  {
+    bindings: ['tool:Monitor'],
+    presentation: 'expand',
+    renderInput: renderMonitor,
+    renderOutput: renderCodeOutput,
+  },
+  {
+    bindings: ['tool:TodoWrite'],
+    presentation: 'expand',
+    renderInput: renderTodoWrite,
+    renderOutput: renderStatusOutput,
+  },
+  {
+    bindings: ['tool:TodoRead'],
+    presentation: 'expand',
+    renderInput: renderTodoRead,
+    renderOutput: renderCodeOutput,
+  },
+  {
+    bindings: ['tool:StructuredOutput'],
+    presentation: 'expand',
+    renderInput: renderStructuredOutput,
+  },
+  {
+    bindings: ['tool:WeChatReply', 'tool:WeComReply'],
+    presentation: 'expand',
+    renderInput: renderChatReply,
+  },
+]
+
+export default decls

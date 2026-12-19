@@ -1732,6 +1732,10 @@ export default {
     cards: {
       dismiss: '忽略',
       loading: '卡片加载中…',
+      // 工具渲染的来源可见：应用声明的渲染在胶囊 / 内联卡标题条上标出处，
+      // 抽屉正文上方写一行「此渲染由应用 X 提供」；内置渲染是平台自带的，不加。
+      fromApp: '来自应用 {app}',
+      rendererSource: '此渲染由应用 {app} 提供',
     },
     contentBlocks: {
       scheduledTaskCreated: '任务已创建',
@@ -4057,11 +4061,16 @@ export default {
       mcp: '自带的连接器',
       mcpHint: '装上这个应用，这些连接器就出现在平台的连接器列表里；删掉应用它们一起消失。',
       cards: '聊天卡片',
-      cardsHint: '模型在聊天里输出下面任一标签时，由本应用渲染成一张卡片。一个应用可以声明多张。',
+      cardsHint: '模型在聊天里输出下面这段 cb-card 卡片块时，由本应用渲染成一张卡片。一个应用可以声明多张。',
       cardDemoBadge: '示例',
       cardDemoSampleValue: '示例',
       cardDemoMissing: '应用没有提供预览数据，下面是模块的默认渲染。',
       cardDemoLoading: '正在加载预览…',
+      toolRenderers: '工具渲染',
+      toolRenderersHint: '本应用给自己 MCP 服务的工具声明了聊天渲染。关掉某一条只影响这台设备的显示：关掉后那条工具退回平台的默认渲染。',
+      presentationInline: '内联',
+      presentationExpand: '胶囊',
+      rendererSwitch: '启用这条渲染',
       skills: '自带的技能',
       skillsHint: '装好这个应用，下面这些技能就交给模型了。它们放在应用目录的 skills/ 里，不是清单声明的。',
       skillNameMismatch: '名字和目录不一致，不能当斜杠命令用',
@@ -5801,6 +5810,9 @@ export default {
       mcpBuiltInSummary: '已启用 {enabled}/{total} 个工具',
       mcpFromAppBadge: '来自应用',
       mcpFromAppSummary: '由「{app}」提供 · 卸载应用后自动移除；同名时以你自己配置的那条为准',
+      // 只读徽标：这个服务下的工具已有应用提供的渲染（开关在应用详情页，不在这一页改）。
+      mcpAppRendererBadge: '工具渲染',
+      mcpAppRendererHint: '这个服务的工具已有应用提供的聊天渲染。要开关请到应用中心 → 应用详情页。',
       mcpToolsConfigure: '配置工具',
       // ── 市场层（MCP / 技能 / 应用共用） ──
       marketOpen: '从市场添加',

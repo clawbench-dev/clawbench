@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -17,11 +18,18 @@ func TestPostProcessBlocks_CardIDIsTraceableToMessage(t *testing.T) {
 	setCardSpecsForTest(t)
 
 	const sessionID = "sess-card-id"
-	content := `{"blocks":[{"type":"text","text":"<scheduled-task id=\"42\" />"}]}`
+	// 卡片内容是一个 cb-card 围栏块（见 internal/cardkit）。
+	cardBlock := "```cb-card\n{\"card\":\"scheduled-task\",\"data\":{\"id\":42}}\n```"
+	content, err := json.Marshal(map[string]any{
+		"blocks": []model.ContentBlock{{Type: "text", Text: cardBlock}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var msgID int64
 	if _, err := store.WriteExec(
 		`INSERT INTO chat_history (project_id, role, content, backend, session_id) VALUES (0, 'assistant', ?, 'acp-mock', ?)`,
-		content, sessionID,
+		string(content), sessionID,
 	); err != nil {
 		t.Fatalf("seed message: %v", err)
 	}
@@ -32,7 +40,7 @@ func TestPostProcessBlocks_CardIDIsTraceableToMessage(t *testing.T) {
 	}
 
 	e := NewSessionExecutor(t.Context(), RunConfig{SessionID: sessionID, StreamingMessageID: msgID})
-	got := e.postProcessBlocks([]model.ContentBlock{{Type: "text", Text: `<scheduled-task id="42" />`}}, true)
+	got := e.postProcessBlocks([]model.ContentBlock{{Type: "text", Text: cardBlock}}, true)
 	if len(got) != 1 || got[0].Type != "card" {
 		t.Fatalf("blocks = %+v", got)
 	}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { isValidAskContent, detectAskQuestion, stripAskQuestionTag, extractScheduledTaskIds, stripScheduledTaskTags, taskChanged, StaticBlockCache } from '../streamPerf'
+import { isValidAskContent, detectAskQuestion, stripAskQuestionTag, taskChanged, StaticBlockCache } from '../streamPerf'
 
 // The <clawbench-ask-question> payload is native Markdown: an optional bold
 // title line, the question text, then a bullet list of options
@@ -188,68 +188,6 @@ describe('stripAskQuestionTag', () => {
     expect(stripped).toContain('<item>')
     expect(stripped).toContain('<question>Q?</question>')
     expect(stripped).not.toContain('<clawbench-ask-question')
-  })
-})
-
-describe('extractScheduledTaskIds', () => {
-  it('extracts a single ID', () => {
-    expect(extractScheduledTaskIds('<scheduled-task id="42" />')).toEqual(['42'])
-  })
-
-  it('extracts multiple IDs', () => {
-    const text = '<scheduled-task id="1" /> and <scheduled-task id="99" />'
-    expect(extractScheduledTaskIds(text)).toEqual(['1', '99'])
-  })
-
-  it('returns empty array when no tags present', () => {
-    expect(extractScheduledTaskIds('no tags here')).toEqual([])
-  })
-
-  it('does not match non-integer IDs', () => {
-    expect(extractScheduledTaskIds('<scheduled-task id="abc" />')).toEqual([])
-    expect(extractScheduledTaskIds('<scheduled-task id="3.14" />')).toEqual([])
-  })
-
-  it('extracts IDs from tags at different positions', () => {
-    const text = 'start <scheduled-task id="7" /> middle <scheduled-task id="13" /> end'
-    expect(extractScheduledTaskIds(text)).toEqual(['7', '13'])
-  })
-
-  it('resets lastIndex so repeated calls work correctly', () => {
-    const text = '<scheduled-task id="5" />'
-    // First call
-    expect(extractScheduledTaskIds(text)).toEqual(['5'])
-    // If lastIndex is not reset, second call on same regex would return []
-    expect(extractScheduledTaskIds(text)).toEqual(['5'])
-  })
-})
-
-describe('stripScheduledTaskTags', () => {
-  it('removes a single tag', () => {
-    expect(stripScheduledTaskTags('before <scheduled-task id="1" /> after')).toBe('before  after')
-  })
-
-  it('removes multiple tags', () => {
-    expect(stripScheduledTaskTags('<scheduled-task id="1" />mid<scheduled-task id="2" />')).toBe('mid')
-  })
-
-  it('preserves content between and around tags', () => {
-    const text = 'A <scheduled-task id="10" /> B <scheduled-task id="20" /> C'
-    expect(stripScheduledTaskTags(text)).toBe('A  B  C')
-  })
-
-  it('returns trimmed text unchanged when no tags present', () => {
-    expect(stripScheduledTaskTags('hello world')).toBe('hello world')
-  })
-
-  it('trims the result', () => {
-    expect(stripScheduledTaskTags('  <scheduled-task id="1" />  ')).toBe('')
-  })
-
-  it('resets lastIndex so repeated calls work correctly', () => {
-    const text = '<scheduled-task id="5" />hello'
-    expect(stripScheduledTaskTags(text)).toBe('hello')
-    expect(stripScheduledTaskTags(text)).toBe('hello')
   })
 })
 

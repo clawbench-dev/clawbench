@@ -149,7 +149,7 @@ describe('ask-submit hint placement and form', () => {
 
   it('never spells the shortcut with chord glyphs', () => {
     // ⌃ ⌘ ↵ are unlabeled shapes; the words match the shortcut help dialog.
-    const src = readWebFile('src/utils/renderToolDetail.ts')
+    const src = readWebFile('src/utils/toolRenderKit.ts')
     const start = src.indexOf('function askSubmitChord(')
     expect(start, 'askSubmitChord must exist').toBeGreaterThan(-1)
     const end = src.indexOf('\n}\n', start)
@@ -165,7 +165,7 @@ describe('ask-submit hint placement and form', () => {
     // Keys alone ("Ctrl+Enter") leave the reader to infer the action. The
     // action word must come from i18n — a hardcoded English "Submit" would sit
     // next to a Chinese 提交 button.
-    const src = readWebFile('src/utils/renderToolDetail.ts')
+    const src = readWebFile('src/utils/toolRenderKit.ts')
     const start = src.indexOf('function askSubmitHint(')
     expect(start, 'askSubmitHint must exist').toBeGreaterThan(-1)
     const end = src.indexOf('\n}\n', start)

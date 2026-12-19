@@ -91,7 +91,7 @@ func TestReservedCapabilitiesExposeNothing(t *testing.T) {
 // TestCardReadIsNotBackendCallable 记下一条曾经踩过的坑。
 //
 // card.read 曾经同时"表里说 Backend=false"和"SDK 里有 ReadCard"，而那个方法
-// 打的 /api/apps/_cards 只有 GET——照着写的人只会拿到 405。
+// 打的 /api/apps/_renderers 只有 GET——照着写的人只会拿到 405。
 //
 // SDK 不再封装能力之后，"SDK 里有没有方法"这一面已经没有了，但**能力表这一面
 // 仍然要成立**：后端调不到的能力，不该标成 Backend。
@@ -101,7 +101,7 @@ func TestCardReadIsNotBackendCallable(t *testing.T) {
 		t.Fatalf("%q missing from the table", CapabilityCardRead)
 	}
 	if spec.Backend {
-		t.Fatalf("%q must not be Backend: its endpoint /api/apps/_cards is GET-only and takes no token", CapabilityCardRead)
+		t.Fatalf("%q must not be Backend: its endpoint /api/apps/_renderers is GET-only and takes no token", CapabilityCardRead)
 	}
 }
 

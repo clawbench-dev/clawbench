@@ -303,21 +303,41 @@
           ></div>
         </div>
       </div>
-      <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
-      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+      <!-- Card block: a card the model wrote as a `cb-card` fence, rendered by
+           the app that declared it — or by the platform's own built-in card.
+           Either the inline host (title bar + body) or, when the declaration
+           asks for `expand`, one pill whose body opens in the detail drawer —
+           the same two shapes a tool call has. -->
+      <template v-else-if="block.type === 'card'">
+        <div v-if="isExpandCard(block)" class="chat-tool-call chat-run-head" :data-category="getToolIcon(block.name).category" :data-card-tag="block.name" :data-session-id="sessionId" @click.stop="openCardDetail(block, bi)">
+          <component :is="cardPillIcon(block)" :size="12" class="tool-icon" />
+          <span class="tool-name">{{ cardPillTitle(block) }}</span>
+          <span v-if="cardPillSummary(block)" class="tool-summary">{{ cardPillSummary(block) }}</span>
+          <CheckCircle2 :size="14" color="#22c55e" class="tool-check" />
+        </div>
+        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+      </template>
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->
         <template v-if="isSuppressedAskCard(bi)"></template>
-        <!-- AskUserQuestion / PermissionApproval: unified interactive card
-             (status strip + body in one box). A permission request that has
-             already been answered (approved or denied) drops to the normal pill
-             below — it needs no buttons and should read like any other tool
-             call. -->
-        <div v-else-if="shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
+        <!-- Inline-declared tools: unified interactive card (status strip + body
+             in one box). Either a built-in declaration (AskUserQuestion /
+             PermissionApproval — drawn as HTML) or an app's `toolRenderers[]`
+             entry that asked for `inline` (its body is the app's module). A
+             permission request that has already been answered (approved or
+             denied) drops to the normal pill below — it needs no buttons and
+             should read like any other tool call.
+
+             `inline` is the DECLARATION's presentation, not a name list: the
+             single resolution entry in utils/renderers.ts is the only place
+             that says how a tool appears (design: 「呈现方式」「解析与优先级」). -->
+        <div v-else-if="isInlinePresentationTool(block.name) && !isPermissionResolved(block)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ unifiedCardTitle(block.name, block.input, block.display_name) }}</span>
+            <!-- 来源可见（设计：界面第 2 条）：应用声明的渲染标明出处，内置的不加。 -->
+            <span v-if="appToolRender(block)" class="tool-render-source-badge">{{ t('chat.cards.fromApp', { app: appToolRender(block)!.app }) }}</span>
             <span v-if="cardSummary(block)" class="tool-summary">{{ cardSummary(block) }}</span>
             <!-- Pending spinner: only meaningful when the tool is actually answerable.
                  Malformed AskUserQuestion input (no valid questions) can never be answered,
@@ -333,6 +353,14 @@
                  the anchor hosts it — a malformed/slim ask block keeps its own body
                  (invalid-format notice / lazy input) instead of duplicating it. -->
             <div v-if="isMergedAskAnchor(bi)" v-html="formatToolInput({ questions: mergedAskQuestions }, 'AskUserQuestion', { askKey: mergedAskKey(bi) })"></div>
+            <!-- An app's module draws the body; the shell above is the platform's. -->
+            <ToolRenderHost
+              v-else-if="appToolRender(block)"
+              :render="appToolRender(block)!"
+              :item="toolRenderItem(block)"
+              :fallback-html="formatToolInput(block.input, block.name, { done: block.done, status: block.status, output: block.output, askKey: askKeyForBlock(bi, block) })"
+              @open-app="$emit('open-app', $event)"
+            />
             <div v-else v-html="formatToolInput(block.input, block.name, { done: block.done, status: block.status, output: block.output, askKey: askKeyForBlock(bi, block) })"></div>
           </div>
         </div>
@@ -347,6 +375,8 @@
             <Users v-if="isAgentCardWithMembers(block)" :size="12" class="tool-icon" />
             <component v-else :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ isAgentCardWithMembers(block) ? agentPillTitle(block) : toolDisplayName(block.name, block.input, block.display_name) }}</span>
+            <!-- 来源可见：这一行的正文由某个应用的模块画，标明出处（内置的不加）。 -->
+            <span v-if="appToolRender(block)" class="tool-render-source-badge">{{ t('chat.cards.fromApp', { app: appToolRender(block)!.app }) }}</span>
             <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
             <!-- Answered permission: an explicit allowed / rejected badge, so the
                  two read differently at a glance and without relying on hue. -->
@@ -493,21 +523,11 @@
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
-      <!-- Task card(s) — simplified: click navigates to Tasks tab -->
-      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi)">
-        <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
-        <TaskChatCard
-          v-for="(sKey, sIdx) in scheduledTaskKeys(bi)"
-          :key="sIdx"
-          :task="blockTasks[sKey].task"
-          :loading="!!blockTasks[sKey].loading"
-          :deleted="!!blockTasks[sKey].deleted"
-          :get-agent-backend="getAgentBackend"
-          :get-agent-name="getAgentName"
-          :get-agent-avatar="getAgentAvatar"
-          @select="$emit('task-card-click', blockTasks[sKey].taskId)"
-        />
-      </template>
+      <!-- Task cards used to be a text branch here (a regex over the block text).
+           They are `card` blocks now, rendered by CardHost above. Old
+           `<scheduled-task id="42" />` tags left in stored messages get no
+           special treatment: they stay plain text (and the sanitizer strips the
+           unknown tag), see the plan's 「老消息：一律不管」. -->
       <!-- Ask question card (from <clawbench-ask-question> tag in text) — must come before generic text block.
            The card renders whenever the block's own text parses into questions,
            so it does not depend on the blockAskQuestions side table (which
@@ -573,18 +593,19 @@
 import { ref, shallowRef, watch, onUnmounted, computed, onMounted, onUpdated, reactive, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import i18n from '@/i18n'
-import { handleToolAction, shouldAutoExpandTool, updateAskSubmitState, classifyAskQuestionsInput, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
+import { handleToolAction, updateAskSubmitState, classifyAskQuestionsInput, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
 import { askCardKey } from '@/utils/askQuestionState.ts'
 import { detectAskQuestion } from '@/utils/streamPerf.ts'
 import { askItemsToInputMap } from '@/utils/askQuestion.ts'
-import { getToolIcon, toolDisplayName } from '@/utils/icons'
+import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
+import { loadRenderers, renderersEpoch, renderersLoaded, resolveCardDecl, resolveToolRender } from '@/utils/renderers'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
 import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
-import TaskChatCard from '@/components/chat/TaskChatCard.vue'
+import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -616,9 +637,6 @@ import {
   extractAskQuestions,
   blockKey,
   blockTaskKey as blockTaskKeyUtil,
-  buildTaskKeyIndex,
-  hasScheduledTasks as hasScheduledTasksUtil,
-  scheduledTaskKeys as scheduledTaskKeysUtil,
   extractSlashCommand,
   extractSkillCommand,
 } from '@/utils/contentBlocks.ts'
@@ -700,9 +718,17 @@ const cacheScope = computed(() =>
 // In slim format, input is absent from DB-loaded content — fetch from API automatically.
 const fetchedAutoExpandBlocks = new Set<string>()
 onMounted(() => {
+  // The card declarations say how a card appears; without them an `expand`
+  // card cannot even be recognised as one (its host is not mounted in the
+  // pill case, so nothing else would fetch the list).
+  if (!renderersLoaded()) loadRendererDecls()
   for (let i = 0; i < props.blocks.length; i++) {
     const block = props.blocks[i]
-    if (block.type === 'tool_use' && shouldAutoExpandTool(block.name || '')) {
+    // Any tool declared `inline` needs its input to render: a built-in card
+    // (AskUserQuestion / PermissionApproval) draws it as HTML, an app's module
+    // draws it from `ctx.item.data`. Both are the same question — ask the
+    // resolution, not a list of names.
+    if (block.type === 'tool_use' && isInlinePresentationTool(block.name || '')) {
       const hasInput = block.input && Object.keys(block.input).length > 0
       if (!hasInput && block.id && props.msgId) {
         const cacheKey = `${block.id}:${props.msgId}`
@@ -713,6 +739,9 @@ onMounted(() => {
     }
   }
 })
+// Installing or removing an app changes the declarations: reload them so a card
+// that just became `expand` (or lost its module) re-renders in place.
+watch(renderersEpoch, () => loadRendererDecls())
 async function fetchToolCallInputForAutoExpand(block: any, msgId: string | number) {
   // Session-share mode inlines tool input/output into the snapshot, so consult
   // the provider before reaching for the authenticated detail endpoint.
@@ -763,8 +792,70 @@ function isResetableReason(reason: string | undefined): boolean {
 }
 function askQuestionSummary(input: any) { return askQuestionSummaryUtil(input) }
 
-function shouldAutoExpand(block: any) {
-  return shouldAutoExpandTool(block.name || '')
+// A card's declaration decides how it appears (`inline` body vs. `expand` pill)
+// and what its shell says (icon, title). That list is runtime data — installing
+// or removing an app changes it — so reading the cache is not reactive on its
+// own; this tick is bumped when the list arrives or is reloaded.
+const renderersTick = ref(0)
+function loadRendererDecls(): void {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+  })
+}
+
+/** The card declaration in force for this block (an app's, else the platform's). */
+function cardDeclFor(block: any) {
+  void renderersTick.value
+  return resolveCardDecl(String(block?.name || ''))
+}
+
+/**
+ * Whether this card is declared to appear as a pill whose body opens in the
+ * detail drawer. A share page mounts no modules and has no session to act
+ * against, so there the stored fallback text stays — exactly as before.
+ */
+function isExpandCard(block: any): boolean {
+  if (props.readOnly) return false
+  return cardDeclFor(block)?.presentation === 'expand'
+}
+
+function cardPillTitle(block: any): string {
+  return cardDeclFor(block)?.title || String(block?.name || '')
+}
+
+function cardPillIcon(block: any) {
+  return cardIconFor(cardDeclFor(block)?.icon)
+}
+
+/** The card's one line: the text every card block already carries. */
+function cardPillSummary(block: any): string {
+  return String(block?.summary || block?.text || '')
+}
+
+/**
+ * Open the drawer for a card declared `expand`. The drawer's body mounts the
+ * card module (CardHost in body-only mode) and its header draws the shell, so
+ * nothing but the block and the chat helpers it may need travels with it.
+ */
+function openCardDetail(block: any, bi: number): void {
+  emit('show-tool-detail', {
+    name: block.name,
+    summary: cardPillSummary(block),
+    display_name: cardDeclFor(block)?.title || '',
+    done: true,
+    status: '',
+    msgId: props.msgId,
+    blockIdx: absIdx(bi),
+    card: {
+      block,
+      sessionId: props.sessionId,
+      taskEntry: cardTaskEntry(bi),
+      icon: cardDeclFor(block)?.icon || '',
+      getAgentBackend: props.getAgentBackend,
+      getAgentName: props.getAgentName,
+      getAgentAvatar: props.getAgentAvatar,
+    },
+  })
 }
 
 /** True when the tool is AskUserQuestion (case-insensitive). */
@@ -835,13 +926,63 @@ function permissionResultLabel(block: any): string {
   return ''
 }
 
-/** Auto-expand interactive tools rendered as ONE unified inline card:
- *  header strip + body inside a single bordered box. AskUserQuestion and
- *  PermissionApproval share this visual language. */
-function isUnifiedCardTool(name: string) {
-  return isAskQuestion(name) || isPermissionApproval(name)
+/**
+ * The resolution in force for a tool call: an app's declared renderer, a
+ * built-in declaration, or null. ONE entry point (design: 「解析与优先级」) —
+ * the inline/expand decision, the body, the drawer and the source badge all
+ * read it instead of comparing tool names themselves.
+ *
+ * Reading the cache is not reactive on its own (the list arrives
+ * asynchronously and changes when an app is installed or a renderer switched
+ * off), so this ticks on `renderersTick` to make the reads tracked.
+ */
+function toolRenderFor(name: string) {
+  void renderersTick.value
+  return resolveToolRender(name)
 }
 
+/**
+ * Whether a tool call's declaration asks for an INLINE body (title bar + body
+ * right in the message stream) instead of a pill that opens the drawer.
+ *
+ * Asked of the resolution, never of a list of names: the declaration is the
+ * only place that says how something appears (design: 「呈现方式」). A `tool:`
+ * binding defaults to `expand`, so only a declaration that says `inline` lands
+ * here — today AskUserQuestion and PermissionApproval, plus any app that
+ * declared `presentation: "inline"` for one of its own MCP tools.
+ */
+function isInlinePresentationTool(name: string): boolean {
+  return toolRenderFor(name)?.presentation === 'inline'
+}
+
+/**
+ * The app-declared module that draws this tool call's body, or null.
+ *
+ * Null for a built-in declaration (its body stays the `formatToolInput` HTML
+ * path, byte for byte) and for a share page, which mounts no modules: the
+ * block keeps whatever the platform can draw on its own.
+ */
+function appToolRender(block: any) {
+  if (props.readOnly) return null
+  const resolved = toolRenderFor(String(block?.name || ''))
+  return resolved && resolved.source !== 'builtin' ? resolved : null
+}
+
+/** The tool call as a render module sees it (`ctx.item`). */
+function toolRenderItem(block: any) {
+  return {
+    kind: 'tool' as const,
+    name: String(block?.name || ''),
+    title: unifiedCardTitle(block?.name, block?.input, block?.display_name),
+    summary: cardSummary(block),
+    data: (block?.input || {}) as Record<string, unknown>,
+    output: block?.output != null ? String(block.output) : '',
+    status: block?.status || '',
+    done: !!block?.done,
+    durationMs: Number(block?.duration_ms || 0),
+    toolCallId: String(block?.id ?? ''),
+  }
+}
 /** Card strip label. AskUserQuestion shows its own tool label; the permission
  *  card strip announces the request ("Permission Request") while the body
  *  details the requesting tool + target command/file. */
@@ -922,12 +1063,13 @@ function showAskPending(block: any) {
   return true
 }
 
-/** Handle tool call bar click: open overlay for regular tools, toggle inline for AskUserQuestion. */
+/** Handle tool call bar click: open overlay for regular tools, toggle inline for an inline-declared one. */
 function handleToolClick(block: any, blockKeyStr: string, blockIdx: number) {
-  // AskUserQuestion stays inline — toggle expand state. An answered permission
-  // pill is a normal tool pill now, so clicking it opens the detail drawer
-  // instead (a pending request keeps the card and its no-op toggle).
-  if (shouldAutoExpand(block) && !isPermissionResolved(block)) {
+  // An inline-declared tool stays in the stream — toggle expand state. An
+  // answered permission pill is a normal tool pill now, so clicking it opens
+  // the detail drawer instead (a pending request keeps the card and its no-op
+  // toggle).
+  if (isInlinePresentationTool(block?.name || '') && !isPermissionResolved(block)) {
     emit('toggle-tool', blockKeyStr)
     return
   }
@@ -1086,6 +1228,18 @@ function blockTaskKey(bi: number) {
   return blockTaskKeyUtil(props.msgId, absIdx(bi))
 }
 
+/**
+ * The task data behind a `card` block (`name: "scheduled-task"`).
+ *
+ * `useChatRender.extractScheduledTasks` batch-fetches every task card block and
+ * stores it under `${msgId}-${blockIdx}-0` — the trailing index is kept from
+ * the days when one text block could carry several tags; a card block holds
+ * exactly one card, so it is always 0.
+ */
+function cardTaskEntry(bi: number): Record<string, any> | null {
+  return props.blockTasks[`${blockTaskKey(bi)}-0`] || null
+}
+
 // Quick check if block text contains the tag — used in v-else-if condition
 // to enter the clawbench-ask-question branch (which triggers renderTextBlock to fill blockAskQuestions).
 // The actual card UI is gated by the parsed questions being non-empty, so false
@@ -1206,13 +1360,12 @@ function askQuestionsOfBlock(bi: number, block: any): Array<Record<string, unkno
 }
 
 /** True when this block's ask card is actually rendered by the template branch
- *  chain. A text block carrying BOTH a <scheduled-task> and a <clawbench-ask-question>
- *  tag hits the scheduled-task branch first, so its ask card never renders — it
- *  must not host the merged card. AskUserQuestion tool blocks always render. */
-function rendersAskCard(bi: number, block: any): boolean {
+ *  chain. A text block always renders its own ask card now: the branch that used
+ *  to claim a whole text block for a task card is gone (task cards are `card`
+ *  blocks rendered by CardHost). AskUserQuestion tool blocks always render. */
+function rendersAskCard(_bi: number, block: any): boolean {
   if (block?.type === 'tool_use') return isAskQuestion(block.name || '')
-  if (block?.type === 'text') return !hasScheduledTasks(bi)
-  return false
+  return block?.type === 'text'
 }
 
 /** Local indices of blocks contributing renderable questions in THIS flat
@@ -1291,19 +1444,6 @@ function askCardPending(bi: number, block: any): boolean {
     })
   }
   return showAskPending(block)
-}
-
-// Pre-computed index: block index → sorted array of task keys.
-const taskKeyIndex = computed(() => buildTaskKeyIndex(props.msgId, props.blockTasks))
-
-// Check if a block has any tasks
-function hasScheduledTasks(bi: number) {
-  return hasScheduledTasksUtil(taskKeyIndex.value, bi)
-}
-
-// Return all task keys for a block, sorted by tag index
-function scheduledTaskKeys(bi: number) {
-  return scheduledTaskKeysUtil(taskKeyIndex.value, bi)
 }
 
 /**
@@ -1845,7 +1985,7 @@ function isFoldableTool(block: any, bi: number): boolean {
   if (isChildBlock(block)) return false
   if (memberGroupNameOf(block)) return false
   if (isSuppressedAskCard(bi)) return false
-  if (shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)) return false
+  if (isInlinePresentationTool(block.name) && !isPermissionResolved(block)) return false
   if (hasSubagentGroup(block)) return false
   if (getToolIcon(block.name).category === 'agent') return false
   return true
@@ -3474,6 +3614,21 @@ onUnmounted(() => {
   color: var(--color-red);
   background: color-mix(in srgb, var(--color-red) 14%, transparent);
   border-color: color-mix(in srgb, var(--color-red) 32%, transparent);
+}
+
+/* ── 渲染来源徽标 ──
+   和 MCP 设置页的「来自应用」同一个视觉：accent 淡底 + 小字，不抢名字与摘要。
+   只在渲染由应用带来时出现（内置的渲染是平台自带的，不加）。 */
+.content-blocks .tool-render-source-badge {
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-2xs, 11px);
+  font-weight: normal;
+  line-height: var(--line-height-normal);
+  white-space: nowrap;
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
 }
 
 /* Compact tool calls: the row that replaces a whole run of tool pills. It

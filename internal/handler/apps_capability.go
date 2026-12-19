@@ -119,7 +119,7 @@ func capabilityName(raw string) (apphost.CapabilitySpec, bool) {
 type appPlatformRoute struct {
 	// Path 是完整路径，如 /api/apps/_ask。
 	Path string
-	// Capability 是能力表里的名字；空表示不是能力位（目前只有 _cards）。
+	// Capability 是能力表里的名字；空表示不是能力位（目前是 _renderers、_install）。
 	Capability string
 	// Handler 是入口函数。
 	Handler http.HandlerFunc
@@ -127,7 +127,7 @@ type appPlatformRoute struct {
 	// 两种进门方式都接受。false 时按普通登录路由注册。
 	TokenAuth bool
 	// Exact 表示要在 handler.go 里注册成精确路径。false 的条目只由前缀分派
-	// 处理（_cards 保持原来的入口方式，不新增一条精确路由）。
+	// 处理（_renderers 保持原来的入口方式，不新增一条精确路由）。
 	Exact bool
 }
 
@@ -148,14 +148,14 @@ var appPlatformRoutes = []appPlatformRoute{
 	{Path: "/api/apps/_upload", Capability: apphost.CapabilityFileUpload, Handler: ServeAppUpload, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_task", Capability: apphost.CapabilityTaskWrite, Handler: ServeAppTaskCreate, TokenAuth: true, Exact: true},
 	{Path: "/api/apps/_fetch", Capability: apphost.CapabilityNetFetch, Handler: ServeAppFetch, TokenAuth: true, Exact: true},
-	// _cards 不是能力位：它是卡片模块向平台要卡片类型清单的只读入口，走登录态，
+	// _renderers 不是能力位：它是卡片 / 工具渲染清单的只读入口，走登录态，
 	// 不接应用令牌。保持只由前缀分派，不新增精确路由。
-	{Path: "/api/apps/_cards", Handler: ServeAppCards},
+	{Path: "/api/apps/_renderers", Handler: ServeAppRenderers},
 	// 安装入口同样不是能力位，方向也相反：它是登录用户给平台装东西，不是应用
 	// 调平台。所以不接应用令牌——一条令牌能装应用，等于应用能给自己提权。
 	//
-	// 与 _cards 同一个理由不设 Exact：这张表的精确注册是给能力位用的，非能力的
-	// 平台路由只由前缀分派处理（整条 /api/apps/ 子树本来就套了登录鉴权）。
+	// 与 _renderers 同一个理由不设 Exact：这张表的精确注册是给能力位用的，
+	// 非能力的平台路由只由前缀分派处理（整条 /api/apps/ 子树本来就套了登录鉴权）。
 	{Path: "/api/apps/_install", Handler: ServeAppInstall},
 }
 

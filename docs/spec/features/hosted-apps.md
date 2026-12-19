@@ -73,9 +73,9 @@ sequenceDiagram
 
 - `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`description`
 - 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`（默认开，写 `false` 才关；应用详情页也能开关）
-- 两种形态共用：`capabilities`（能力白名单）、`entry`（入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `cards`）、`cards`（一个应用可声明多张）
+- 两种形态共用：`capabilities`（能力白名单）、`entry`（入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `cards`）、`cards`（一个应用可声明多张，每张可写 `presentation`）、`toolRenderers`（给自己的 MCP 工具声明聊天渲染，见「工具渲染」）
 
-校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 可省略（由有没有 `command` 推导，显式写了就必须一致）、没有进程却写了 `healthPath`、`hidden` 了却没声明 `cards`、`cards` 里标签重名、同时写 `card` 和 `cards` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
+校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 可省略（由有没有 `command` 推导，显式写了就必须一致）、没有进程却写了 `healthPath`、`hidden` 了却没声明 `cards`、`cards` 里标签重名、同时写 `card` 和 `cards` 都按错处理；`toolRenderers` 里 `server` 必填且必须出现在这个应用自己的 `mcp[]` 里、同一个 `server` 下 `*` 与点名不能并存、同一个 `(server, tool)` 不许两条声明同时命中、`tools` 元素不能为空串、`entry` 不许绝对路径也不许 `..` 跳出应用目录（卡片的 `entry` 走同一个检查）；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
 
 **安装就是把这一个目录放进 `{data-dir}/apps/`**，删除就是在管理面板里点删除（先停进程再删目录，反过来会留下占着端口、平台又再也找不到的孤儿）。管理面板做"看、启停、在左栏显示/收起、删除、看坏在哪"。**上传安装包**（2026-12-07 起）也是这条规则的另一种输入方式：界面把压缩包解开、规整成一个目录再放进 `apps/`，不是「注册」一个新东西——压缩包里是单个目录还是散着放文件、顶层多套了一层外层目录，都在解包时归一，装完的形态与手动放目录完全一样。用户面对 zip 要的是"装上"，让他自己去解压、找到应用目录、再拷进平台的数据目录不合理；覆盖同名应用等于升级，顺序固定为**先停旧进程再换目录**（反过来会留下占着端口、平台再也找不到的孤儿）；解压先在以点开头的临时目录里做，因为列表会跳过点开头的目录，装到一半不会先以「坏应用」的样子出现在用户眼前。上限拦三类事故：压缩包炸弹（解开远大于上传体积）、一个包里塞几万个文件、一次误操作把整个家目录打进去——真正的体积是解开之后才出现的，只限上传大小拦不住。
 
@@ -99,7 +99,7 @@ sequenceDiagram
 
 带后台的应用凭作用域令牌直接调平台接口（`/api/apps/_self`、`_read`、`_list`、`_ask`、`_notify`、`_share`、`_script`、`_upload`、`_chat/inject`、`_task`）；纯前端走 `/invoke` 代发，唯一例外是 `file.upload`——它走 `/api/apps/<id>/_upload` 的 multipart 表单。同一个动作两条路，结果按同一套错误码作答。
 
-`/api/apps/_cards` 不在这份名单里：它是卡片模块向平台要卡片类型清单的只读入口（浏览器登录态、GET），不是能力位，也不吃作用域令牌——应用后端拿令牌打它只会 401。
+`/api/apps/_renderers` 不在这份名单里：它是**卡片与工具渲染清单的唯一入口**（浏览器登录态、GET），不是能力位，也不吃作用域令牌——应用后端拿令牌打它只会 401。
 
 **明确不开放**：终端（等于把机器交出去）、SSH 隧道（会暴露内网拓扑）、邮件（手里握着多个账号的凭据）、群聊编排（状态机复杂，容易牵连全局状态）。将来若要开，应当是能力位式的（比如只给只读的 `/api/ssh/info`），而不是整个路由前缀。
 
@@ -236,7 +236,7 @@ event: error   data: {"error":"...","status":504}
 
 聊天里的卡片由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。**带后台和纯前端应用都可以声明卡片**：带后台用 `readPath` 走自己的后端，纯前端用 `dataSource` 走平台代读（目前平台只代读任务）。
 
-**定时任务的卡片不走这套。** 它是平台内置的（前端 `TaskChatCard.vue` + 后端 `internal/service/chat.go` 的读取路径），跟任务功能一起编译，不依赖任何应用装没装。理由：`/cb-task` 是平台自己的命令，它的完成标记不能因为用户删了一个应用就失灵。`todo-app` 样例是这套声明机制唯一的活样本。
+**定时任务的卡片不走这套。** 它是平台内置的（前端 `TaskChatCard.vue` + 后端 `internal/service/chat.go` 的读取路径），跟任务功能一起编译，不依赖任何应用装没装。理由：`/cb-task` 是平台自己的命令，它的完成标记不能因为用户删了一个应用就失灵。`todo-app` 样例是这套声明机制唯一的活样本，同时也被写成**工具渲染**（`toolRenderers`）的活样本。
 
 ### 清单
 
@@ -251,11 +251,20 @@ event: error   data: {"error":"...","status":504}
     "fallback": "待办 #{{id}}",
     "attributes": [{ "name": "id", "required": true, "type": "number" }],
     "readPath": "/api/todos/{{id}}",
-    "prompt": "创建待办后输出：<todo id=\"编号\" />",
+    "prompt": "创建待办后输出：\n```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```",
     "promptScope": "command:cb-todo"
   }
 ]
 ```
+
+模型写的是一段 **`cb-card` 围栏块**，内容恰好一个 JSON 对象 `{"card":"<tag>","data":{…}}`
+（`card` 是清单里的 `tag`，`data` 是卡片数据，缺省 `{}`）。围栏规则照
+`deepseek-harness` 的 `fence.ts`：独占行首（前面最多 3 个空格或一个列表项标记）、
+引用块里与缩进 4 空格以上的不算、另一种围栏里面的不算、没关闭就算到文末、
+内容必须原样解析成一个对象。`data` 里多写 / 漏写 / 类型不对、或 `card` 没声明，
+**都不变成卡片**，围栏原文留在文本里（`internal/cardkit` 的 `Extract` 是唯一判定点）。
+老消息里残留的旧标签写法（`&lt;todo id="3" /&gt;`、`&lt;scheduled-task id="42" /&gt;`）
+**一律不认**：`cardkit` 只认 `cb-card` 围栏，前端也不再有任何标签解析（见「旧消息」）。
 
 同一份清单里 `tag` 必须唯一，重名是安装期错误。卡片清单只能用 `"cards": [...]`
 声明——旧的单张写法 `"card": {...}` 已删除（清单解析带 DisallowUnknownFields，
@@ -274,17 +283,18 @@ event: error   data: {"error":"...","status":504}
     "title": "我的卡片",
     "fallback": "已创建 {{title}}",
     "attributes": [{ "name": "title", "required": true, "type": "string" }],
-    "prompt": "需要时输出：<my-card title=\"标题\" />",
+    "prompt": "需要时输出：\n```cb-card\n{\"card\":\"my-card\",\"data\":{\"title\":\"{{title}}\"}}\n```",
     "promptScope": "always"
   }
 ]
 ```
 
-- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。**所有应用的页面和卡片都由 `/ui/` 提供**（2026-12-10 起页面统一由平台发，有没有后端都一样）；应用进程只提供 `/api/...` 接口。
+- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`；路径必须留在应用目录内（不许绝对路径、不许 `..` 跳出），安装时校验。**所有应用的页面和卡片都由 `/ui/` 提供**（2026-12-10 起页面统一由平台发，有没有后端都一样）；应用进程只提供 `/api/...` 接口。
+- `presentation` 决定这张卡片在消息流里的外形：`inline`（缺省，标题条 + 正文）或 `expand`（一行胶囊，点开才在抽屉里看正文）。见「工具渲染」里的「呈现方式」。
 - `icon` 是卡片头部的小图标，目前支持 `"clock"`；不写或写不认识的值都用通用卡片图标。
-- `attributes` 是白名单：多写、漏写、类型不对，标签都**不会**变成卡片，原文保留。
+- `attributes` 是 `data` 的字段白名单：多写、漏写、类型不对，那个块都**不会**变成卡片，原文保留。**`data` 是 JSON 值**——声明成 `number` 的字段写数字（`{"id":3}`），类型只有 `string` 与 `number`（正整数）。
 - `dataSource` 非空表示卡片只带 id，由平台按来源代读，必须同时声明 `card.read` 能力；只给纯前端应用用。
-- `demo` 是详情页预览样例：`attributes` 作为 `ctx.data`，`data` 作为 `readCard()` 的返回值。写了就必须覆盖所有 `required` 属性、不能多写属性名；带 `readPath` / `dataSource` 的卡片建议写 `data`，否则预览只能停在模块的失败态。详情页把每张卡片用 demo 只读渲染一遍（挂载节点 `inert`，不请求后端）。
+- `demo` 是详情页预览样例：`attributes` 作为 `ctx.data`（**也是 JSON 值**，原样使用，不再按声明的 `type` 把字符串猜回数字），`data` 作为 `readCard()` 的返回值。写了就必须覆盖所有 `required` 字段、不能多写字段名；带 `readPath` / `dataSource` 的卡片建议写 `data`，否则预览只能停在模块的失败态。详情页把每张卡片用 demo 只读渲染一遍（挂载节点 `inert`，不请求后端），并显示 `cardkit.FormatExample(spec)` 生成的围栏示例（详情接口的 `example` 字段）。
 
 ### 待办样例（活样本）
 
@@ -324,14 +334,14 @@ export function mount(el, ctx) {
 | `host.onDataChange(fn)` | 订阅「数据可能变了」（AI 一轮结束、应用页面或别的卡片改过数据） |
 | `host.onTheme(fn)` | 主题变化时通知；注册时先回调一次 |
 
-模块可以返回清理函数；宿主在折叠、切换语言、卸载组件时调用它。
+模块可以返回清理函数；宿主在切换语言、卸载组件（以及 `expand` 卡片关掉抽屉）时调用它。
 
 ### 一条消息的生命周期
 
 1. 提示词从清单取（`todo-app` 的 MCP 工具建完待办后，会把清单里那段提示交给模型）。
-2. 模型输出 `<todo id="42" />`。
-3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
-4. 前端 `CardHost` 默认展开并加载 `card.js`，把模块挂到聊天里；折叠时只保留标题条。
+2. 模型输出一个 `cb-card` 围栏块：```` ```cb-card {"card":"todo","data":{"id":42}} ``` ````。
+3. **回合结束时**（不是流式）`internal/cardkit` 扫围栏并校验 `data`，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文围栏删掉。
+4. 前端 `CardHost` 加载 `card.js` 并挂载模块——**卡片没有收起状态**：标题条 + 正文总是摊开，也没有折叠按钮。
 5. 模块通过 `host.readCard()` 取数、`host.open()` 请求跳转。
 6. 应用没装/被删/模块加载失败：显示块里存的 `text`，不白屏、不露原始标签。
 
@@ -339,11 +349,13 @@ export function mount(el, ctx) {
 
 模块是用户自己写、自己装的代码，按“可信插件”对待：它和平台同页运行，能读页面、能调接口。模型给的数据仍然是不可信的，模块必须当数据用、不能当代码执行。
 
+外部模块只能绑声明过的卡片标签与自己的 MCP 工具（`canDeclare` 那道声明期检查）：改不了平台自带工具的渲染，也改不了别的应用的卡片。
+
 代价是一张坏卡可能拖慢整个页面（死循环、大量 DOM）。宿主对加载和挂载做了 try/catch，失败降级成文字；异步里抛出的错无法完全兜住，这是同页方案必须接受的。
 
 ### 用户动作与回执
 
-卡片右上角只有“收起”，没有“关闭/忽略”：卡片是回复的一部分，关掉会让内容直接消失。`POST /api/cards/act` 仍保留 `dismiss` 给旧客户端，但新界面不再发它；模块可以主动记 `complete` / `reopen`，让模型知道用户完成了什么。
+卡片既没有“收起”也没有“关闭/忽略”：卡片是回复的一部分，关掉会让内容直接消失。
 
 下一次模型请求会带上一段回执，告诉模型用户做了什么：
 
@@ -357,7 +369,7 @@ Use these receipts instead of the earlier card when describing progress.
 
 ### 版本与刷新
 
-`/api/apps/_cards` 返回的 `version` 是模块文件的修改时间。前端把它拼到模块 URL 上，改了 `card.js` 不会继续跑旧代码。应用清单刷新时前端会丢弃卡片清单缓存并重新加载。
+`/api/apps/_renderers` 返回的 `version` 是模块文件的修改时间（卡片与工具模块同一条规则）。前端把它拼到模块 URL 上，改了 `card.js` / 工具渲染模块不会继续跑旧代码。应用清单刷新时前端会丢弃渲染清单缓存并重新加载。
 
 ### 管理入口
 
@@ -369,15 +381,85 @@ Use these receipts instead of the earlier card when describing progress.
 
 ### 性能
 
-卡片默认折叠：一条历史消息里几十张卡，在用户点开之前**一个模块都不会加载**。这是这套方案能用的前提。
+**卡片没有收起状态**：渲染时就挂载模块。一条历史消息里几十张卡就是几十个模块同时挂着——所以模块别在顶层做重活，状态也别记在模块顶层（语言/主题/数据变都会重挂）。
 
 ### 旧消息
 
-新消息在落库时已经转成卡片块，旧消息里保留原始标签。**不做读取时转换**：标签留在正文里，由前端按各自的方式渲染。定时任务的标签现在由内置组件渲染（而不是卡片块），所以老对话里的 `<scheduled-task>` 反而回到了完整的内置卡片。
+**一律不管，不做任何兼容**：不迁移、不反解析、前端也不留旧标签的解析分支。
+`chat_history` 里已经落库的老消息中的旧标签（`&lt;scheduled-task id="42" /&gt;`、
+`&lt;todo id="3" /&gt;`）保持原样，渲染时走 markdown → 消毒层，未知标签被剥掉，只剩周围的
+文字——模型那句「任务已创建」还在，卡片图没有了，要看详情去任务页点。
+
+这是有意接受的代价，依据是 AGENTS.md 那条「未发布的功能直接改、不做向后兼容」。所以
+**没有** `internal/db` 迁移、没有 `dataMigrations` 条目、`cardkit` 只有一个判定点
+（`cb-card` 围栏）。被取消的回合里围栏留在正文，显示成普通代码块——与后端「取消的回合
+不出卡片」那条既有规则一致。前端对 `cb-card` **不做任何特殊处理**（不隐藏围栏），
+所以流式期间、取消的回合、子智能体的文本块都不会静默丢内容。
 
 ### 明确不在范围内
 
 提问卡（有已答状态、去重、三条回传通道）和权限确认卡（安全决策必须由宿主画）不迁入这套体系。
+
+## 工具渲染（`toolRenderers`）
+
+应用给自己的 **MCP 工具**声明聊天里的渲染方式。它与卡片是同一套模块契约（同一个 `mount(el, ctx)`、同一套 `capabilities` / `host` 桥，`ctx.item` 是工具的统一形状），区别只在绑定与呈现方式。
+
+### 清单
+
+```json
+"mcp": [{ "name": "acme", "transport": "http", "url": "https://acme.internal/mcp" }],
+"toolRenderers": [
+  { "server": "acme", "tools": ["deploy"], "entry": "deploy-tool.js", "presentation": "expand" },
+  { "server": "acme", "tools": ["status"], "entry": "status-tool.js", "presentation": "inline" }
+]
+```
+
+- `server` 必填，且必须出现在这个应用自己的 `mcp[]` 里；
+- `tools` 留空或 `["*"]` 表示这个服务下的所有工具；同一个 `server` 下 `*` 与点名不能并存；同一个 `(server, tool)` 不许两条声明同时命中；
+- `entry` 是相对应用目录的 `.js` 模块，缺省 `tool.js`；不许绝对路径、不许 `..` 跳出应用目录（卡片的 `entry` 走同一个检查）；
+- `presentation` 是 `inline` 或 `expand`，缺省 `expand`（与卡片缺省 `inline` 相反）。
+
+### 绑定与谁能声明
+
+绑定写法是 `tool:<server>/<tool>`，通配是 `tool:<server>/*`（`tools` 留空或 `["*"]` 时）。清单说「绑到谁、怎么呈现」，模块说「正文长什么样」——模块里没有匹配字段。
+
+「谁能声明什么」只有一道声明期检查 `canDeclare(source, binding)`（`internal/apphost`，清单校验与注册表入口各调一次），规则两条：`card:<tag>` 的 `tag` 必须是这个来源自己声明的（应用的 `cards[]` / 内置表）；`tool:<server>/<tool>` 的 `server` 必须在这个应用的 `mcp[]` 里。**应用今天不能绑内置工具**（`tool:Bash`、`tool:Edit`…），但这是一条**策略，不是语法限制**：`tool:Bash` 是合法绑定，解析器、注册表与宿主都照常认它；被拒只是因为它不在任何应用的 `mcp[]` 里。将来放开（让用户允许某个应用覆盖内置工具渲染）只改这一个函数并加一个用户开关，绑定写法、注册表与宿主一行都不用动。
+
+### 呈现方式：平台画外壳，模块画正文
+
+| 呈现方式 | 消息流里看到什么 | 正文在哪 |
+|---|---|---|
+| `inline` | 标题条 + 正文，直接跟在消息流里 | 标题条下面，总是摊开（没有收起状态） |
+| `expand`（工具缺省） | 一行胶囊（图标 + 名字 + 摘要 + 状态 + 耗时） | 点开后在抽屉里 |
+
+图标、显示名、摘要、状态、耗时、来源徽标都由**平台**画；模块只画正文。模块抛错 / 加载失败 / 没导出 `mount`，外壳还在，正文退回平台兜底（工具的 JSON）。`inline` 的正文总是摊开（卡片与内联工具都没有收起状态），`expand` 的正文在抽屉里、关掉抽屉即卸载。
+
+渲染模块沿用卡片那同一套 `capabilities` / `host` 桥，**不新增任何能力位**（能力表一行不变）。`readCard` 与 `act` 这两个动词在工具上没有意义，调用直接报错（工具调用背后没有卡片记录，卡片动作也记在卡片块的 id 上）。
+
+### 来源可见
+
+应用声明的渲染带出处，内置的不带（`web/src/utils/renderers.ts` 的 `resolveToolRender` 返回 `source`，组件按 `source !== 'builtin'` 判断）：
+
+- 消息流里那条胶囊 / 内联卡的标题条上，工具名字后面跟一枚「来自应用 X」徽标（`chat.cards.fromApp`，`ContentBlocks.vue` 的 `tool-render-source-badge`）；
+- `expand` 的正文在抽屉里，抽屉正文最上面先有一行「此渲染由应用 X 提供」（`chat.cards.rendererSource`，`ToolDetailDrawer.vue` 的 `data-tool-render-source`）；
+- 内置渲染（`Bash`、`Edit`、`AskUserQuestion`… 与内置卡片 `card:scheduled-task`）是平台自带的，两处都不加。
+
+### 本地开关（关掉一条渲染）
+
+每条声明的渲染都能单独关：**应用中心 → 该应用详情页 →「工具渲染」一节**，一条一行，开关按绑定记（解析出的 `tool:<server>/<tool>` 或 `tool:<server>/*`，也就是那条 `toolRenderers[]`）。
+
+- **纯界面偏好**：存在本机 `localConfig.disabledRenderers`（`useSettingsConfig.ts`，localStorage），**不进 `config.yaml`**，也不写回应用清单——换台设备就是另一份；
+- 关掉 = `resolveToolRender` 解析时跳过这一条，那条工具退回下一级（应用点名的其它声明 → 内置表 → 平台默认渲染）；`setRendererDisabled` 顺手递增 `renderersEpoch`，已经画出来的宿主会立刻重解析，不用刷新页面；
+- 关掉的那条**仍在详情页的列表里**（能再打开）；卸载应用后这些行随清单一起消失。
+
+### 界面上的两处
+
+- **应用详情页**（`AppDetailSetting.vue`）：「工具渲染」一节列出 `server / 工具名`、呈现方式（内联 / 胶囊）、模块文件名与那条开关；「聊天卡片」一节里每张卡也显示自己的呈现方式。这些行是只读展示 + 一个开关，**不改清单**。
+- **MCP 设置页**（`MCPSetting.vue`）：应用带的那个 MCP 服务行上多一枚只读徽标（`serverHasAppRenderer`，这个服务下的工具已有应用提供的聊天渲染）。**那一页不改渲染**——渲染属于应用，不属于服务；要开关去应用详情页。
+
+`todo-app` 样例已带两条：`list_todos` 用 `inline`（`tool-list.js`，清单摊在消息里）、`create_todo` 用 `expand`（`tool-create.js`，胶囊点开看新建结果）。
+
+调试看 `/api/apps/_renderers`：工具条目带 `binding`（`tool:<server>/<tool>` 或 `tool:<server>/*`）、`app`、`presentation`、`entry` 与 `version`（模块文件修改时间）。
 
 ## 应用带的 MCP 与技能（2026-12-10）
 

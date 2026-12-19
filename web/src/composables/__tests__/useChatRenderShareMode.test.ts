@@ -5,11 +5,14 @@ import { ref } from 'vue'
 //
 // This file exists to pin ONE behavior: the public share page must not fire the
 // auth-protected /api/tasks request. The share page renders through the same
-// chat pipeline as the app, so a shared conversation containing a
-// <scheduled-task> tag used to make renderTextBlock call fetchBatchTaskData →
-// apiGet('/api/tasks') with no cookie: a 401 per tag, and the card sat as a
-// permanent loading skeleton. useChatRender had no isShareMode guard even though
-// the file-path / commit / worktree checks all have one.
+// chat pipeline as the app, so a shared conversation containing a task card
+// used to make the render pipeline call fetchBatchTaskData → apiGet('/api/tasks')
+// with no cookie: a 401 per card, and the card sat as a permanent loading
+// skeleton. useChatRender had no isShareMode guard even though the file-path /
+// commit / worktree checks all have one.
+//
+// The trigger is the scheduled-task CARD block now (the id used to be scraped
+// out of the block text by a tag regex); the guard itself is unchanged.
 
 const fetchBatchData = vi.fn()
 vi.mock('@/utils/taskBlockStore', () => ({
@@ -37,9 +40,6 @@ vi.mock('@/stores/app', () => ({ store: { state: { tasks: [] } } }))
 vi.mock('@/utils/api', () => ({ apiGet: vi.fn() }))
 vi.mock('@/utils/renderToolDetail', () => ({ formatToolInput: vi.fn() }))
 vi.mock('@/utils/streamPerf', () => ({
-  // One scheduled-task tag, so renderTextBlock enters the fetch branch.
-  extractScheduledTaskIds: vi.fn(() => ['7']),
-  stripScheduledTaskTags: vi.fn((t: string) => t),
   detectAskQuestion: vi.fn(() => ({ found: false, matches: [], items: [], reasons: [] })),
   stripAskQuestionTag: vi.fn((t: string) => t),
   taskChanged: vi.fn(() => false),
@@ -71,34 +71,46 @@ function createRender() {
   })
 }
 
+/** One settled assistant message holding a scheduled-task card block. */
+const messagesWithTaskCard = () => [
+  {
+    id: 7,
+    role: 'assistant',
+    blocks: [
+      { type: 'card', id: 'card-1', name: 'scheduled-task', input: { id: 7 }, text: '已创建定时任务 #7' },
+    ],
+  },
+]
+
 describe('useChatRender — share mode must not fetch task data', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     shareMode = false
   })
 
-  it('fetches task data normally outside share mode', () => {
+  it('fetches task data normally outside share mode', async () => {
     const render = createRender()
-    render.renderTextBlock('see <scheduled-task>7</scheduled-task>', 'm1', 0)
+    render.extractScheduledTasks(messagesWithTaskCard())
+    await Promise.resolve()
 
     expect(fetchBatchData).toHaveBeenCalledTimes(1)
+    expect(fetchBatchData).toHaveBeenCalledWith([{ key: '7-0-0', taskId: 7 }])
   })
 
-  it('does NOT fetch task data on the public share page', () => {
+  it('does NOT fetch task data on the public share page', async () => {
     shareMode = true
     const render = createRender()
-    render.renderTextBlock('see <scheduled-task>7</scheduled-task>', 'm1', 0)
+    render.extractScheduledTasks(messagesWithTaskCard())
+    await Promise.resolve()
 
     expect(fetchBatchData).not.toHaveBeenCalled()
   })
 
-  it('still strips the scheduled-task tag on the share page so no raw tag renders', () => {
+  it('renders the text block normally on the share page (no task data needed)', () => {
     shareMode = true
     const render = createRender()
-    const html = render.renderTextBlock('see <scheduled-task>7</scheduled-task>', 'm1', 0)
+    const html = render.renderTextBlock('see the task card', 'm1', 0)
 
-    // The tag must not survive into the reader's view (the strip helper is
-    // mocked to identity here, so this asserts the branch ran, not the strip).
     expect(html).toBeTruthy()
   })
 })

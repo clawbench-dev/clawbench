@@ -25,6 +25,21 @@ interface ToolBlock {
   done?: boolean
   tool_id?: string | number
   duration_ms?: number
+  /**
+   * A card block whose declaration says `expand`: the drawer's body is the card
+   * module, mounted by `CardHost` inside the drawer, and this block carries
+   * what the host needs (the block itself plus the chat helpers a built-in card
+   * reads). The shell — icon, name, summary, status — is the drawer's header.
+   */
+  card?: {
+    block: Record<string, unknown>
+    sessionId?: string
+    taskEntry?: Record<string, unknown> | null
+    icon?: string
+    getAgentBackend?: (agentId: string) => string
+    getAgentName?: (agentId: string) => string
+    getAgentAvatar?: (agentId: string) => string
+  } | null
 }
 
 interface ChatRenderRef {
@@ -63,10 +78,19 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     summary: '' as string,
     inputHtml: '' as string,
     outputHtml: '' as string,
+    // The tool call as a render module sees it (`ctx.item`): the input object
+    // and the raw result text, which the string path only has as HTML. An app
+    // module draws from these; both may arrive late (the detail fetch).
+    input: {} as Record<string, unknown>,
+    output: '' as string,
+    toolCallId: '' as string,
     status: '' as string,
     done: true as boolean,
     duration: 0 as number,
     displayNameOverride: '' as string,
+    // Set when the body is a card module rather than rendered HTML (a card
+    // declared `expand`). The drawer mounts the module instead of showing HTML.
+    card: null as ToolBlock['card'],
     _fetchIds: null as { toolId: string | number; msgId: string | number } | null,
   })
 
@@ -163,18 +187,30 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
 
     const hasInput = block.input && Object.keys(block.input).length > 0
     const hasOutput = !!block.output
+    // A card's body is its module, not HTML: no input/output rendering, no
+    // detail fetch. Its title comes from the declaration (which the chat side
+    // resolved for the pill), and it is always a finished, successful row.
+    const card = block.card || null
 
     drawer.open()
     toolDetailData.value = {
       name: block.name || '',
-      subagentType: block.display_name || (block.input as Record<string, unknown>)?.subagent_type as string || (block.input as Record<string, unknown>)?.agent as string || '',
-      summary: block.summary || toolCallSummary(block),
-      inputHtml: hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output, askKey: askKeyForToolBlock(block) }) : '',
-      outputHtml: hasOutput ? formatToolOutput(block.output as string, block.name || '', { annotate: !!block.done, input: block.input }) : '',
+      subagentType: card
+        ? ''
+        : block.display_name || (block.input as Record<string, unknown>)?.subagent_type as string || (block.input as Record<string, unknown>)?.agent as string || '',
+      summary: block.summary || (card ? '' : toolCallSummary(block)),
+      inputHtml: card ? '' : (hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output, askKey: askKeyForToolBlock(block) }) : ''),
+      outputHtml: card ? '' : (hasOutput ? formatToolOutput(block.output as string, block.name || '', { annotate: !!block.done, input: block.input }) : ''),
       status: block.status || '',
       done: !!block.done,
       duration: block.duration_ms || 0,
-      displayNameOverride: block.name === 'DeepThink' && !block.display_name ? t('chat.message.deepThinking') : '',
+      displayNameOverride: card
+        ? block.display_name || ''
+        : (block.name === 'DeepThink' && !block.display_name ? t('chat.message.deepThinking') : ''),
+      input: (block.input || {}) as Record<string, unknown>,
+      output: block.output != null ? String(block.output) : '',
+      toolCallId: String(block.id ?? block.tool_id ?? ''),
+      card,
       _fetchIds: null,
     }
 
@@ -182,7 +218,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     _verifyAnnotations()
 
     // Fetch tool call detail from API if input/output are missing
-    if ((!hasInput || !hasOutput) && block.tool_id && block.msgId) {
+    if (!card && (!hasInput || !hasOutput) && block.tool_id && block.msgId) {
       const toolId = block.tool_id
       const msgId = block.msgId
       toolDetailData.value._fetchIds = { toolId, msgId }
@@ -220,11 +256,13 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
       if (shared) {
         const { formatToolInput } = chatRender
         if (shared.input) {
+          toolDetailData.value.input = shared.input as Record<string, unknown>
           toolDetailData.value.inputHtml = formatToolInput(shared.input as Record<string, unknown>, block.name || '', { done: shared.done ?? block.done, status: shared.status ?? block.status, output: shared.output || '', askKey: askKeyForToolBlock(block) })
         } else {
           toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
         }
         if (shared.output) {
+          toolDetailData.value.output = String(shared.output)
           // Share snapshots carry a finished tool, so annotate unconditionally.
           toolDetailData.value.outputHtml = formatToolOutput(shared.output, block.name || '', { input: shared.input as Record<string, unknown> | undefined })
         }
@@ -267,11 +305,13 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
         ? (typeof data.input === 'string' ? JSON.parse(data.input) : data.input)
         : undefined
       if (fetchedInput) {
+        toolDetailData.value.input = fetchedInput
         toolDetailData.value.inputHtml = formatToolInput(fetchedInput, block.name || data.name || '', { done: block.done, status: block.status, output: data.output || '', askKey: askKeyForToolBlock(block || data) })
       } else {
         toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
       }
       if (data.output) {
+        toolDetailData.value.output = String(data.output)
         // This fetch also runs while the tool is still streaming (the drawer's
         // 3 s poll), so annotation follows the same done-gate as the live path.
         const finished = data.done !== undefined ? !!data.done : !!block.done

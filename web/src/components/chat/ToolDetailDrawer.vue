@@ -18,9 +18,45 @@
       </div>
     </template>
     <div class="tool-detail-body" ref="bodyRef" @click="handleBodyClick" @input="handleBodyInput" @keydown="handleBodyKeydown" @mousedown="onTableMouseDown" @touchstart.passive="onTableTouchStart">
-      <div v-html="toolInputHtml"></div>
-      <!-- Tool output section -->
-      <div v-if="toolOutputHtml" class="tool-output-section tool-content-wrap word-wrap">
+      <!-- 来源可见：正文由某个应用的模块画时，先说明是谁的渲染。
+           内置工具的渲染是平台自带的，不显示这一行。 -->
+      <div v-if="show && appRender" class="tool-render-source" data-tool-render-source>
+        {{ $t('chat.cards.rendererSource', { app: appRender.app }) }}
+      </div>
+      <!-- A card declared `expand`: the body is the card module, mounted here
+           through the same host the chat uses (CardHost in body-only mode), so
+           the theme / locale remount, the capability bridge and the fallback
+           behave exactly as they do inline. The shell — icon, name, summary,
+           duration, status — is the header above, drawn by the platform. -->
+      <CardHost
+        v-if="show && activeCard"
+        :key="cardKey"
+        :block="activeCard.block"
+        :session-id="activeCard.sessionId"
+        :task-entry="activeCard.taskEntry"
+        :get-agent-backend="activeCard.getAgentBackend"
+        :get-agent-name="activeCard.getAgentName"
+        :get-agent-avatar="activeCard.getAgentAvatar"
+        body-only
+        @task-card-click="$emit('task-card-click', $event)"
+        @open-app="$emit('open-app', $event)"
+      />
+      <!-- A tool whose renderer an APP declared (`toolRenderers[]`): the body is
+           that app's module. Built-in tools keep the string-renderer path below,
+           untouched. -->
+      <ToolRenderHost
+        v-else-if="show && appRender"
+        :key="appRender.binding"
+        :render="appRender"
+        :item="toolRenderItem"
+        :fallback-html="toolInputHtml"
+        @open-app="$emit('open-app', $event)"
+      />
+      <div v-else v-html="toolInputHtml"></div>
+      <!-- Tool output section. An app module draws the whole body (it gets the
+           output in `ctx.item.output`), so the platform's output section would
+           just duplicate it. -->
+      <div v-if="toolOutputHtml && !appRender" class="tool-output-section tool-content-wrap word-wrap">
         <div class="tool-output-header">
           <span class="tool-output-label">output</span>
           <span v-if="toolStatus === 'error'" class="tool-output-status tool-output-error">error</span>
@@ -48,13 +84,17 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUpdated, nextTick, inject } from 'vue'
+import { computed, ref, onMounted, onUpdated, nextTick, inject, watch } from 'vue'
 import { CheckCircle2, CircleSlash, XCircle } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import TableRowModal from '@/components/common/TableRowModal.vue'
-import { getToolIcon, toolDisplayName } from '@/utils/icons'
+import CardHost from '@/components/chat/CardHost.vue'
+import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
+import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
 import { formatDuration } from '@/utils/format.ts'
+import { loadRenderers, renderersEpoch, renderersLoaded, resolveToolRender } from '@/utils/renderers'
+import { isShareMode } from '@/share/shareMode'
 import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICON_SVG, updateAskSubmitState, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { store } from '@/stores/app.ts'
@@ -73,12 +113,31 @@ const props = defineProps({
   toolDone: { type: Boolean, default: true },
   toolDuration: { type: Number, default: 0 },
   displayNameOverride: { type: String, default: '' },
+  // Set when the body is a card module rather than rendered HTML: a card block
+  // whose declaration says `expand` opens here (see useToolDetailDrawer).
+  activeCard: { type: Object, default: null },
+  // What an app-declared tool renderer needs to build `ctx.item`: the input
+  // object and the raw output text (the drawer only holds the rendered HTML).
+  toolInput: { type: Object, default: () => ({}) },
+  toolOutput: { type: String, default: '' },
+  toolCallId: { type: String, default: '' },
 })
 
-const emit = defineEmits(['close', 'file-open', 'send-message'])
+const emit = defineEmits(['close', 'file-open', 'send-message', 'task-card-click', 'open-app'])
 
 const category = computed(() => getToolIcon(props.toolName).category)
-const headerIcon = computed(() => getToolIcon(props.toolName).icon)
+// A card's icon is named in its declaration (`clock` / the generic card glyph),
+// not looked up by tool name — the same source the inline card uses.
+const headerIcon = computed(() =>
+  props.activeCard ? cardIconFor(props.activeCard.icon) : getToolIcon(props.toolName).icon,
+)
+// Opening a DIFFERENT card while the drawer stays open must mount the new
+// module: the host keeps an already-mounted body (it only mounts on fold/unfold),
+// so the identity of the card has to reach it as a key.
+const cardKey = computed(() => {
+  const block = props.activeCard?.block
+  return String(block?.id ?? block?.name ?? '')
+})
 const displayName = computed(() => {
   if (props.displayNameOverride) return props.displayNameOverride
   if (props.toolSubagentType) {
@@ -90,6 +149,51 @@ const displayName = computed(() => {
   // (toolDisplayName applies the same agent-family rule as the card strip.)
   return toolDisplayName(props.toolName)
 })
+
+// ── App-declared tool renderers ──
+// The declaration list is runtime data (it arrives asynchronously and changes
+// when an app is installed or a renderer switched off), so the reads below are
+// tracked through this tick and re-evaluated when it moves.
+const renderersTick = ref(0)
+function reloadRendererDecls() {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+  })
+}
+onMounted(() => {
+  if (!renderersLoaded()) reloadRendererDecls()
+})
+watch(renderersEpoch, reloadRendererDecls)
+
+/**
+ * The module that draws this tool's body, or null.
+ *
+ * Null for a built-in declaration — those keep the HTML path
+ * (`formatToolInput` / `formatToolOutput`), unchanged — and on a share page,
+ * which mounts no modules, exactly like the card host does.
+ */
+const appRender = computed(() => {
+  void renderersTick.value
+  if (isShareMode()) return null
+  const resolved = resolveToolRender(props.toolName)
+  return resolved && resolved.source !== 'builtin' ? resolved : null
+})
+
+/** The tool call as the module sees it (`ctx.item`). */
+const toolRenderItem = computed(() => ({
+  kind: 'tool',
+  name: props.toolName,
+  title: displayName.value,
+  summary: props.toolSummary,
+  data: props.toolInput || {},
+  // Lazy: the drawer fetches the result after opening, so this starts empty and
+  // the host remounts the module once it lands.
+  output: props.toolOutput,
+  status: props.toolStatus,
+  done: props.toolDone,
+  durationMs: props.toolDuration,
+  toolCallId: props.toolCallId,
+}))
 
 const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
 const { tableRowModal, closeTableRowModal, tableRowPrev, tableRowNext, handleTableRowClick, onTableMouseDown, onTableTouchStart } = useTableRowExpand()
@@ -269,6 +373,19 @@ onUpdated(restoreAskStates)
   line-height: var(--line-height-normal);
   flex: 1;
   cursor: default;
+}
+
+/* 来源行：正文（含结果）由某个应用的模块画时，正文上方一行出处。
+   与 MCP 设置页「来自应用」同一档调子：muted 小字，不抢内容。 */
+.tool-render-source {
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Tint the bottom sheet header with tool accent color */

@@ -94,6 +94,12 @@ func (r *Registry) Reload() error {
 			broken[id] = fmt.Errorf("%s: id %q does not match directory name %q", ManifestFileName, m.ID, id)
 			continue
 		}
+		// 声明期检查在注册表入口再走一次（清单校验里也调过一次）：两边问的
+		// 是同一个 canDeclare。越权的声明整份清单判坏，不挂进注册表。
+		if err := m.checkDeclarations(); err != nil {
+			broken[id] = err
+			continue
+		}
 		apps[id] = m
 	}
 
@@ -142,6 +148,57 @@ func (r *Registry) CardSpecs() []cardkit.Spec {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	return out
+}
+
+// ToolRendererEntry 是一条已装应用声明的工具渲染，已展开成单个绑定。
+type ToolRendererEntry struct {
+	// App 是声明它的应用 id。
+	App string
+	// Kind 是应用形态（hosted / frontend）。
+	Kind Kind
+	// Server 是清单 mcp[] 里的服务名。
+	Server string
+	// Tool 是工具名；"*" 表示该服务下的所有工具。
+	Tool string
+	// Entry 是相对应用目录的模块路径（缺省 tool.js 已填上）。
+	Entry string
+	// Presentation 已补缺省值 expand（与卡片缺省 inline 相反）。
+	Presentation string
+	// Version 是模块文件的修改时间；文件不存在时留空——与卡片一样，缺一个
+	// 模块文件不把整个应用判坏，前端退回兜底渲染。
+	Version string
+}
+
+// ToolRenderers 返回已装应用声明的全部工具渲染：一条清单声明按 tools 展开
+// 成单个绑定（通配是一条 <server>/*），按 binding 排序，保证每次响应稳定。
+func (r *Registry) ToolRenderers() []ToolRendererEntry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]ToolRendererEntry, 0)
+	for _, m := range r.apps {
+		for _, tr := range m.ToolRenderers {
+			entry := tr.EntryFile()
+			version := ""
+			if info, err := os.Stat(filepath.Join(r.Dir(m.ID), entry)); err == nil {
+				version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
+			}
+			for _, tool := range tr.toolNames() {
+				out = append(out, ToolRendererEntry{
+					App:          m.ID,
+					Kind:         m.Kind,
+					Server:       tr.Server,
+					Tool:         tool,
+					Entry:        entry,
+					Presentation: normalizePresentation(tr.Presentation, PresentationExpand),
+					Version:      version,
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return ToolBinding(out[i].Server, out[i].Tool) < ToolBinding(out[j].Server, out[j].Tool)
+	})
 	return out
 }
 

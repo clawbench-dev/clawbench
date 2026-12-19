@@ -3,16 +3,18 @@
  *
  * Core design: During streaming, renderTextBlock only does pure markdown
  * rendering (marked + DOMPurify + table-wrap). All structured detection
- * (KaTeX, Mermaid, scheduled-task, ask-question, file path annotation)
- * is deferred to after streaming ends.
+ * (KaTeX, Mermaid, ask-question, file path annotation) is deferred to after
+ * streaming ends.
  *
  * This module provides the pure functions used in the post-streaming
  * full pipeline:
  *
- * - scheduled-task regex (module-level, reused across calls)
  * - ask-question detection (delegates to the canonical askQuestion module)
  * - task semantic comparison (for blockTasks watcher)
  * - static block cache (for non-streaming re-renders)
+ *
+ * Scheduled tasks used to have a tag regex here; the card format replaced it
+ * and the tag is no longer recognised anywhere (design: 「老消息：一律不管」).
  *
  * The ask-question functions are thin adapters over `@/utils/askQuestion.ts`,
  * which is the single implementation shared with the Go backend
@@ -31,38 +33,6 @@ import {
   type AskItem,
   type AskMatch,
 } from '@/utils/askQuestion.ts'
-
-// ────────────────────────────────────────────────────────────
-// Module-level scheduled-task regex
-// ────────────────────────────────────────────────────────────
-
-/** Regex to match <scheduled-task id="..." /> tags with integer IDs. */
-const SCHEDULED_TASK_RE = /<scheduled-task\s+id="(\d+)"\s*\/>/gi
-
-/**
- * Extract task IDs from text.
- * Resets the module-level regex lastIndex before use (required due to 'g' flag).
- * Only called post-streaming.
- */
-export function extractScheduledTaskIds(text: string): string[] {
-  const ids: string[] = []
-  SCHEDULED_TASK_RE.lastIndex = 0
-  let match
-  while ((match = SCHEDULED_TASK_RE.exec(text)) !== null) {
-    ids.push(match[1])
-  }
-  return ids
-}
-
-/**
- * Strip <scheduled-task .../> tags from text.
- * Resets the module-level regex lastIndex before use.
- * Only called post-streaming.
- */
-export function stripScheduledTaskTags(text: string): string {
-  SCHEDULED_TASK_RE.lastIndex = 0
-  return text.replace(SCHEDULED_TASK_RE, '').trim()
-}
 
 // ────────────────────────────────────────────────────────────
 // ask-question detection (delegates to @/utils/askQuestion.ts)

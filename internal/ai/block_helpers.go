@@ -204,16 +204,17 @@ func ConvertAskQuestionBlocks(blocks []model.ContentBlock) []model.ContentBlock 
 	return blocks
 }
 
-// ConvertCardBlocks turns declared card tags in text blocks into card blocks.
+// ConvertCardBlocks turns declared card blocks in text blocks into card blocks.
 //
-// A card is declared by an installed app (see internal/cardkit). The tag's
+// A card is declared by an installed app (see internal/cardkit): a fenced code
+// block whose language is cb-card and whose content is one JSON object. The
 // payload becomes the block's Input, the spec's fallback becomes Text, and the
 // surrounding prose is split into its own text blocks so the card appears where
 // the model put it instead of always at the end of the message.
 //
-// An unparseable tag is left verbatim in the text: its raw markup is the only
-// copy of what the model meant, and silently deleting it is the failure mode
-// this project already paid for once.
+// An unparseable block is left verbatim in the text: its raw content is the
+// only copy of what the model meant, and silently deleting it is the failure
+// mode this project already paid for once.
 func ConvertCardBlocks(blocks []model.ContentBlock, idPrefix string) []model.ContentBlock {
 	if len(cardkit.All()) == 0 {
 		return blocks
@@ -230,9 +231,9 @@ func ConvertCardBlocks(blocks []model.ContentBlock, idPrefix string) []model.Con
 	changed := false
 
 	for _, b := range blocks {
-		// Content produced by a sub-agent is not the main answer: a tag there
-		// must not create a card the user never asked for.
-		if b.Type != "text" || b.ParentToolCallID != "" || !strings.Contains(b.Text, "<") {
+		// Content produced by a sub-agent is not the main answer: a card block
+		// there must not create a card the user never asked for.
+		if b.Type != "text" || b.ParentToolCallID != "" || !mayHoldCardBlock(b.Text) {
 			out = append(out, b)
 			continue
 		}
@@ -277,4 +278,13 @@ func hasParsedCard(matches []cardkit.Match) bool {
 		}
 	}
 	return false
+}
+
+// mayHoldCardBlock is the cheap pre-filter before cardkit.Extract scans the
+// whole reply: a card block needs a fence opener and the card language word.
+func mayHoldCardBlock(text string) bool {
+	if !strings.Contains(text, "```") && !strings.Contains(text, "~~~") {
+		return false
+	}
+	return strings.Contains(strings.ToLower(text), cardkit.FenceLanguage)
 }

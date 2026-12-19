@@ -362,9 +362,15 @@
     :toolDone="toolDetailOverlay.done"
     :toolDuration="toolDetailOverlay.duration"
     :displayNameOverride="toolDetailOverlay.displayNameOverride"
+    :toolInput="toolDetailOverlay.input"
+    :toolOutput="toolDetailOverlay.output"
+    :toolCallId="toolDetailOverlay.toolCallId"
+    :activeCard="toolDetailOverlay.card"
     @close="closeToolDetailOverlay()"
     @file-open="handleFileOpenInOverlay"
     @send-message="handleToolSendMessage"
+    @task-card-click="(taskId) => $emit('task-card-click', taskId)"
+    @open-app="(appId) => $emit('open-app', appId)"
     @click="handleOverlayRetryClick"
   />
 

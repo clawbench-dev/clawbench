@@ -205,6 +205,7 @@ cp -r scaffold ~/.clawbench/apps/my-app
 | `icon` | 想在左栏显示自己的图标（`svg/png/jpg/webp/gif`，≤64KB） |
 | `outbound` | 要调外部服务（见规矩 4） |
 | `cards` | 要在聊天里显示卡片（见第七节） |
+| `toolRenderers` | 要给自己 MCP 工具的聊天渲染换个样子（见第七节） |
 | `hidden` | 不进左栏（卡片专用应用用） |
 | `command` / `workingDir` / `env` / `healthPath` | 要一个自己的进程 |
 
@@ -258,14 +259,21 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
 
 - 卡片模块是一个 `.js` 文件，导出 `mount(el, ctx)`，返回清理函数；
 - 它和聊天**同页运行**，所以**第三节那几条规矩同样适用**（样式别外泄、别挂 window）；
-- 卡片默认折叠：一条历史消息里几十张卡，用户点开之前一个模块都不会加载。**这是这套
-  方案能用的前提**，别在模块顶层做重活；
+- 卡片是**总是展开**的（内容才是重点，连收起状态都没有）：渲染时就挂载模块，没有折叠按钮。
+  所以别在模块顶层做重活，也别把状态记在模块顶层（换语言 / 换主题 / 数据变了都会重挂）；
 - 卡片模块的 `mount(el, ctx)` 收到一个 `ctx`，里面有两套东西：
   - `ctx.capabilities.*` —— 调平台能力（和页面里的 `clawbench.*` 是一回事，只是换了包装）；
-  - `ctx.host.*` —— **只有卡片才有**：`readCard()` 按 id 取数据、`open()` 请求跳转、
-    `onTheme()` 订阅主题。页面里没有 `host`，用的是 `window.clawbench`。
+  - `ctx.host.*` —— **页面里没有这一套**（只有聊天里的模块才有）：`readCard()` 按 id 取数据、`open()` 请求跳转、
+    `onTheme()` 订阅主题。页面里用的是 `window.clawbench`；
+- **你自带的 MCP 工具也用同一套模块画正文**：清单里写一段 `toolRenderers`
+  （`server` / `tools` / `entry` / `presentation`），**`server` 只能是你自己 `mcp[]`
+  里的名字**；
+- 同一种内容有两种呈现方式，写在清单里：`expand` 是一行胶囊、点开在抽屉里看正文，
+  `inline` 是标题条 + 正文直接跟在消息里。**工具的缺省是 `expand`，卡片的缺省是 `inline`**。
+  平台画外壳（图标、名字、摘要、状态、耗时），模块只画正文；`inline` 总是摊开、没有收起状态；
+- 渲染模块用的是同一套 `capabilities` / `host`，**没有新能力可声明**。
 
-细节见 [`docs/cards.md`](docs/cards.md)。
+细节见 [`docs/cards.md`](docs/cards.md)，工具渲染见 [`docs/tool-renderers.md`](docs/tool-renderers.md)。
 
 ---
 

@@ -183,50 +183,6 @@ export function blockTaskKey(msgId: string | number, bi: number): string {
   return `${msgId}-${bi}`
 }
 
-/**
- * Build an index: block index → sorted array of task keys.
- * This pre-computes the mapping to avoid O(n) scan per block per render.
- */
-export function buildTaskKeyIndex(
-  msgId: string | number | undefined,
-  blockTasks: Record<string, unknown>
-): Record<string, string[]> {
-  if (!msgId) return {}
-  const index: Record<string, string[]> = {}
-  const prefix = `${msgId}-`
-  for (const k of Object.keys(blockTasks)) {
-    if (!k.startsWith(prefix)) continue
-    const rest = k.slice(prefix.length)
-    const dashIdx = rest.indexOf('-')
-    if (dashIdx === -1) continue
-    const bi = rest.slice(0, dashIdx)
-    ;(index[bi] || (index[bi] = [])).push(k)
-  }
-  // Sort each group by key (tag index is already part of the key string)
-  for (const bi of Object.keys(index)) index[bi].sort()
-  return index
-}
-
-/**
- * Check if a block has any tasks based on the pre-computed index.
- */
-export function hasScheduledTasks(
-  taskKeyIndex: Record<string, string[]>,
-  bi: string | number
-): boolean {
-  return !!(taskKeyIndex[bi]?.length)
-}
-
-/**
- * Return all task keys for a block, sorted by tag index.
- */
-export function scheduledTaskKeys(
-  taskKeyIndex: Record<string, string[]>,
-  bi: string | number
-): string[] {
-  return taskKeyIndex[bi] || []
-}
-
 // ────────────────────────────────────────────────────────────
 // Slash command badge detection (agent + ClawBench built-in commands)
 // ────────────────────────────────────────────────────────────

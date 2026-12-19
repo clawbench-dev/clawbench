@@ -450,7 +450,7 @@ const legacyKeys: Record<string, {
 }
 
 /** Read initial value from prefixed key (falls back to legacy key, then default) */
-function readLocalValue(settingsKey: string, defaultValue: string | boolean | number | null): string | boolean | number | null {
+function readLocalValue(settingsKey: string, defaultValue: LocalValue): LocalValue {
   // Try our own prefixed key first (canonical location after migration)
   try {
     const saved = localStorage.getItem(LOCAL_PREFIX + settingsKey)
@@ -551,7 +551,10 @@ export function getUIScale(): number {
  */
 export { toFixedCSS, getZoomedViewport } from '@/utils/viewportCoords'
 
-const localDefaults: Record<string, string | boolean | number | null> = {
+/** A local (per-device) preference value. Arrays exist for list-shaped ones. */
+type LocalValue = string | boolean | number | null | string[]
+
+const localDefaults: Record<string, LocalValue> = {
   theme: 'auto',
   terminalTheme: 'auto',
   locale: 'zh',
@@ -601,6 +604,16 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // On by default: a long turn otherwise becomes a wall of full-width pills.
   // Per device: it is purely how this screen draws a transcript.
   compactToolCalls: true,
+  // Renderers the reader switched off (设计：每条渲染一个开关). Holds the
+  // resolved bindings — `tool:acme/deploy`, `tool:acme/*` — and the store is
+  // what the resolver consults, so switching one off falls back to the next
+  // level (app → built-in → JSON). Empty = every declaration in force.
+  //
+  // Per device and never in config.yaml: which renderers a reader wants is how
+  // this screen draws a transcript, not how the server behaves. The switches
+  // live on the app detail page (`AppDetailSetting.vue`), not in the settings
+  // panel, so this key has no row in settingsFieldMap.
+  disabledRenderers: [],
   // Mobile / touch devices: whether pressing Enter on the keyboard submits the
   // message directly (设置 → 聊天 → 消息). Off by default so Enter inserts a
   // newline and users tap the send button (or press Ctrl/Cmd+Enter on an
@@ -739,7 +752,7 @@ const localDefaults: Record<string, string | boolean | number | null> = {
 }
 
 // Build reactive local config from legacy localStorage + defaults
-const localConfig = reactive<Record<string, string | boolean | number | null>>({})
+const localConfig = reactive<Record<string, LocalValue>>({})
 for (const key of Object.keys(localDefaults)) {
   localConfig[key] = readLocalValue(key, localDefaults[key])
 }
@@ -790,7 +803,7 @@ async function adoptScreenshotHotkeyFromNative(): Promise<
 /** Set a local config value, persisting to both prefixed and legacy localStorage keys. */
 export function setLocalConfig(
   key: string,
-  value: string | boolean | number | null,
+  value: LocalValue,
   opts: { sideEffect?: boolean } = {},
 ) {
   localConfig[key] = value

@@ -10,9 +10,6 @@ import {
   extractAskQuestions,
   blockKey,
   blockTaskKey,
-  buildTaskKeyIndex,
-  hasScheduledTasks,
-  scheduledTaskKeys,
   extractSlashCommand,
   extractSkillCommand,
 } from '@/utils/contentBlocks.ts'
@@ -392,68 +389,6 @@ describe('blockTaskKey', () => {
   })
   it('handles numeric msgId', () => {
     expect(blockTaskKey(42, 0)).toBe('42-0')
-  })
-})
-
-// ── buildTaskKeyIndex ──
-describe('buildTaskKeyIndex', () => {
-  it('returns empty object when msgId is undefined', () => {
-    expect(buildTaskKeyIndex(undefined, {})).toEqual({})
-  })
-  it('returns empty object when no matching keys', () => {
-    expect(buildTaskKeyIndex('abc', { 'xyz-0-0': {} })).toEqual({})
-  })
-  it('groups keys by block index', () => {
-    const blockTasks = {
-      'abc-0-0': { task: 'task1' },
-      'abc-0-1': { task: 'task2' },
-      'abc-2-0': { task: 'task3' },
-    }
-    const index = buildTaskKeyIndex('abc', blockTasks)
-    expect(index['0']).toEqual(['abc-0-0', 'abc-0-1'])
-    expect(index['2']).toEqual(['abc-2-0'])
-    expect(index['1']).toBeUndefined()
-  })
-  it('skips keys without second dash', () => {
-    const blockTasks = {
-      'abc-0': { task: 'skip' },
-      'abc-1-0': { task: 'keep' },
-    }
-    const index = buildTaskKeyIndex('abc', blockTasks)
-    expect(index['0']).toBeUndefined()
-    expect(index['1']).toEqual(['abc-1-0'])
-  })
-  it('sorts keys within each group', () => {
-    const blockTasks = {
-      'abc-0-2': {},
-      'abc-0-0': {},
-      'abc-0-1': {},
-    }
-    const index = buildTaskKeyIndex('abc', blockTasks)
-    expect(index['0']).toEqual(['abc-0-0', 'abc-0-1', 'abc-0-2'])
-  })
-})
-
-// ── hasScheduledTasks ──
-describe('hasScheduledTasks', () => {
-  it('returns false when no tasks for block', () => {
-    expect(hasScheduledTasks({}, 0)).toBe(false)
-  })
-  it('returns true when tasks exist for block', () => {
-    expect(hasScheduledTasks({ '0': ['abc-0-0'] }, '0')).toBe(true)
-  })
-  it('returns false when empty array', () => {
-    expect(hasScheduledTasks({ '0': [] }, '0')).toBe(false)
-  })
-})
-
-// ── scheduledTaskKeys ──
-describe('scheduledTaskKeys', () => {
-  it('returns empty array when no tasks for block', () => {
-    expect(scheduledTaskKeys({}, 0)).toEqual([])
-  })
-  it('returns task keys for block', () => {
-    expect(scheduledTaskKeys({ '1': ['abc-1-0', 'abc-1-1'] }, '1')).toEqual(['abc-1-0', 'abc-1-1'])
   })
 })
 

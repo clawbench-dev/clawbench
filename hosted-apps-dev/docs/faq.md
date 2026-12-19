@@ -116,3 +116,12 @@ APP_PORT=30001 APP_WORKSPACE=/tmp/ws go run main.go
 
 页面、卡片、应用后端能用哪些能力不完全一样：例如分享链接与跑脚本只有带后台
 应用能用，读文件的代发与读卡片只有页面/卡片能用。具体以能力表的列为准。
+
+## 我的 MCP 工具在聊天里还是一坨 JSON
+
+因为那个工具还没有渲染模块，走的是平台的兜底（原始 JSON）。要让它在聊天里长成你想要的样子，要两样东西：
+
+1. 清单里一段 `toolRenderers`：写清哪个 `server`（必须是你自己 `mcp[]` 里的名字）、哪些工具、模块文件是谁、怎么呈现（`expand` 胶囊或 `inline` 内联）；
+2. 一个导出 `mount(el, ctx)` 的 JS 模块（默认 `tool.js`），把正文画进 `el`。
+
+写法见 [给 MCP 工具自定义渲染](tool-renderers.md)，模块契约与 `ctx.capabilities` / `ctx.host` 见 [给聊天加一张卡片](cards.md)。装完在 `GET /api/apps/_renderers` 里应该能看到你那条（带 `binding` 与 `presentation`）。
