@@ -36,6 +36,28 @@ func setup(t *testing.T) *sql.DB {
 	return db
 }
 
+// keyFileFor returns where the master key lives for a data directory:
+// {dataDir}/secret.key, inside the data directory.
+func keyFileFor(dataDir string) string {
+	return filepath.Join(dataDir, "secret.key")
+}
+
+// externalKeyFileFor is the sibling "<dataDir>-keys/secret.key" location a
+// build briefly used; only tests that simulate that on-disk state need it.
+func externalKeyFileFor(dataDir string) string {
+	return filepath.Join(dataDir+"-keys", "secret.key")
+}
+
+// readKeySetFile parses the key file at path (the same parser production uses).
+func readKeySetFile(t *testing.T, path string) keySet {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	ks, err := parseKeySet(data)
+	require.NoError(t, err)
+	return ks
+}
+
 func TestPutAndListReturnsMetadataOnly(t *testing.T) {
 	db := setup(t)
 	require.NoError(t, Put("OPENAI_API_KEY", "调用 OpenAI 接口", "sk-secret-value-123"))
@@ -170,7 +192,7 @@ func TestTamperedCiphertextFailsToDecrypt(t *testing.T) {
 func TestWrongKeyFailsToDecrypt(t *testing.T) {
 	setup(t)
 	require.NoError(t, Put("API_KEY", "x", "value-123456"))
-	keyFile := filepath.Join(model.DataDir, "secret.key")
+	keyFile := keyFileFor(model.DataDir)
 	other := make([]byte, 32)
 	for i := range other {
 		other[i] = byte(i + 1)
@@ -180,10 +202,10 @@ func TestWrongKeyFailsToDecrypt(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestKeyFileCreatedWithRestrictedPermissions(t *testing.T) {
+func TestKeyIsCreatedWithRestrictedPermissions(t *testing.T) {
 	setup(t)
 	require.NoError(t, Put("API_KEY", "x", "value-123456"))
-	keyFile := filepath.Join(model.DataDir, "secret.key")
+	keyFile := keyFileFor(model.DataDir)
 	info, err := os.Stat(keyFile)
 	require.NoError(t, err)
 	if runtime.GOOS != "windows" {
@@ -192,7 +214,7 @@ func TestKeyFileCreatedWithRestrictedPermissions(t *testing.T) {
 	}
 	data, err := os.ReadFile(keyFile)
 	require.NoError(t, err)
-	assert.Len(t, data, 32)
+	assert.NotEmpty(t, data)
 
 	// Subsequent writes reuse the same key rather than regenerating it.
 	require.NoError(t, Put("OTHER_KEY", "y", "other-value-789"))
@@ -204,6 +226,78 @@ func TestKeyFileCreatedWithRestrictedPermissions(t *testing.T) {
 	assert.Equal(t, "value-123456", vals["API_KEY"])
 }
 
+func TestKeyIsInsideDataDir(t *testing.T) {
+	setup(t)
+	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+
+	_, err := os.Stat(keyFileFor(model.DataDir))
+	require.NoError(t, err, "the key lives in the data directory")
+	_, err = os.Stat(externalKeyFileFor(model.DataDir))
+	assert.True(t, os.IsNotExist(err), "nothing is written to a sibling directory")
+}
+
+// A key left in the sibling "<dataDir>-keys" directory (by the build that kept
+// it outside) is adopted into the data directory with the same key material:
+// nothing is regenerated, so stored credentials keep decrypting.
+func TestExternalKeyIsAdoptedBackIntoDataDir(t *testing.T) {
+	setup(t)
+	external := externalKeyFileFor(model.DataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
+	externalKey := make([]byte, 32)
+	for i := range externalKey {
+		externalKey[i] = byte(0x40 + i)
+	}
+	require.NoError(t, os.WriteFile(external, externalKey, 0o600))
+
+	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+
+	// The same key now lives inside the data directory ...
+	ks := readKeySetFile(t, keyFileFor(model.DataDir))
+	active, err := ks.active()
+	require.NoError(t, err)
+	assert.Equal(t, externalKey, active)
+	// ... and the outside copy and its directory are gone.
+	_, err = os.Stat(external)
+	assert.True(t, os.IsNotExist(err), "the external key file must be removed")
+	_, err = os.Stat(filepath.Dir(external))
+	assert.True(t, os.IsNotExist(err), "the empty external key directory must be removed")
+	vals, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["API_KEY"])
+}
+
+func TestEmptyExternalKeyIsReplaced(t *testing.T) {
+	setup(t)
+	external := externalKeyFileFor(model.DataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
+	require.NoError(t, os.WriteFile(external, nil, 0o600))
+
+	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+
+	_, err := os.Stat(filepath.Dir(external))
+	assert.True(t, os.IsNotExist(err), "the empty external file is not kept")
+	_, err = os.Stat(keyFileFor(model.DataDir))
+	require.NoError(t, err)
+	vals, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["API_KEY"])
+}
+
+func TestInvalidExternalKeyIsKeptAndRejected(t *testing.T) {
+	setup(t)
+	external := externalKeyFileFor(model.DataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
+	require.NoError(t, os.WriteFile(external, []byte("short"), 0o600))
+
+	err := Put("API_KEY", "x", "value-123456")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "32 bytes")
+	// The unreadable file is left where it is: deleting it would destroy the
+	// only copy of a key someone might still need.
+	_, statErr := os.Stat(external)
+	assert.NoError(t, statErr)
+}
+
 func TestNoDataDir(t *testing.T) {
 	setup(t)
 	model.DataDir = ""
@@ -213,7 +307,7 @@ func TestNoDataDir(t *testing.T) {
 
 func TestInvalidKeyFileRejected(t *testing.T) {
 	setup(t)
-	require.NoError(t, os.WriteFile(filepath.Join(model.DataDir, "secret.key"), []byte("short"), 0o600))
+	require.NoError(t, os.WriteFile(keyFileFor(model.DataDir), []byte("short"), 0o600))
 	err := Put("API_KEY", "x", "value-123456")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "32 bytes")
@@ -314,13 +408,38 @@ func TestUpdateMissingOldOntoExistingReportsNotFound(t *testing.T) {
 
 func TestEmptyKeyFileIsRecreated(t *testing.T) {
 	setup(t)
-	keyFile := filepath.Join(model.DataDir, "secret.key")
+	keyFile := keyFileFor(model.DataDir)
 	require.NoError(t, os.WriteFile(keyFile, nil, 0o600))
 	require.NoError(t, Put("API_KEY", "x", "value-123456"))
 	info, err := os.Stat(keyFile)
 	require.NoError(t, err)
-	assert.Equal(t, int64(32), info.Size())
+	assert.Greater(t, info.Size(), int64(0))
 	vals, err := ResolveAll()
 	require.NoError(t, err)
 	assert.Equal(t, "value-123456", vals["API_KEY"])
+}
+
+func TestLooseKeyFilePermissionsAreTightened(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits")
+	}
+	setup(t)
+	keyFile := keyFileFor(model.DataDir)
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i + 1)
+	}
+	require.NoError(t, os.WriteFile(keyFile, raw, 0o644))
+
+	_, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), mustMode(t, keyFile),
+		"a key file other accounts can read is tightened on load")
+}
+
+func mustMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	return info.Mode().Perm()
 }

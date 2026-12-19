@@ -1446,7 +1446,7 @@ func PersistCookieToken(token string) {
 	if DataDir == "" {
 		return
 	}
-	_ = os.MkdirAll(DataDir, 0o755) // best-effort: if this fails, WriteFile will also fail
+	_ = os.MkdirAll(DataDir, 0o700) // best-effort: if this fails, WriteFile will also fail
 	path := filepath.Join(DataDir, "cookie-token")
 	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
 		// Non-fatal: cookie will simply not survive restart; user re-logs in.

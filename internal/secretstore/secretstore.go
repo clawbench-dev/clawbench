@@ -12,12 +12,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
-	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
 
@@ -149,6 +146,10 @@ func Put(name, description, value string) error {
 	if err := ValidateValue(value); err != nil {
 		return err
 	}
+	// The lock spans encrypt + write: the active key must not be retired
+	// between sealing the value and storing its ciphertext.
+	keyMu.RLock()
+	defer keyMu.RUnlock()
 	enc, err := encrypt(value)
 	if err != nil {
 		return err
@@ -174,6 +175,8 @@ func Create(name, description, value string) error {
 	if err := ValidateValue(value); err != nil {
 		return err
 	}
+	keyMu.RLock()
+	defer keyMu.RUnlock()
 	enc, err := encrypt(value)
 	if err != nil {
 		return err
@@ -209,6 +212,8 @@ func Update(oldName, newName, description, newValue string) error {
 		return err
 	}
 	enc := ""
+	keyMu.RLock()
+	defer keyMu.RUnlock()
 	if newValue != "" {
 		if err := ValidateValue(newValue); err != nil {
 			return err
@@ -316,6 +321,8 @@ func SetValue(name, value string) error {
 	if err := ValidateValue(value); err != nil {
 		return err
 	}
+	keyMu.RLock()
+	defer keyMu.RUnlock()
 	enc, err := encrypt(value)
 	if err != nil {
 		return err
@@ -351,7 +358,9 @@ func Resolve(names []string) (map[string]string, error) {
 	if len(names) == 0 {
 		return map[string]string{}, nil
 	}
-	key, err := loadOrCreateKey()
+	keyMu.RLock()
+	defer keyMu.RUnlock()
+	ks, err := loadKeySet()
 	if err != nil {
 		return nil, err
 	}
@@ -369,13 +378,15 @@ func Resolve(names []string) (map[string]string, error) {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanValues(rows, key)
+	return scanValues(rows, ks)
 }
 
 // ResolveAll returns every credential's decrypted value keyed by name. See
 // Resolve for the intended audience.
 func ResolveAll() (map[string]string, error) {
-	key, err := loadOrCreateKey()
+	keyMu.RLock()
+	defer keyMu.RUnlock()
+	ks, err := loadKeySet()
 	if err != nil {
 		return nil, err
 	}
@@ -384,17 +395,17 @@ func ResolveAll() (map[string]string, error) {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanValues(rows, key)
+	return scanValues(rows, ks)
 }
 
-func scanValues(rows *sql.Rows, key []byte) (map[string]string, error) {
+func scanValues(rows *sql.Rows, ks keySet) (map[string]string, error) {
 	out := make(map[string]string)
 	for rows.Next() {
 		var name, enc string
 		if err := rows.Scan(&name, &enc); err != nil {
 			return nil, err
 		}
-		val, err := decryptWithKey(enc, key)
+		val, err := decryptKeySet(enc, ks)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt secret %q: %w", name, err)
 		}
@@ -406,8 +417,15 @@ func scanValues(rows *sql.Rows, key []byte) (map[string]string, error) {
 	return out, nil
 }
 
+// encrypt seals plain with the active master key. Callers must hold keyMu
+// (read lock) across this call AND the write that stores its result: the
+// rotation may not retire the active key between the two.
 func encrypt(plain string) (string, error) {
-	key, err := loadOrCreateKey()
+	ks, err := loadKeySet()
+	if err != nil {
+		return "", err
+	}
+	key, err := ks.active()
 	if err != nil {
 		return "", err
 	}
@@ -453,68 +471,4 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
-}
-
-// keyPath returns the master key file location inside the data directory.
-func keyPath() (string, error) {
-	if model.DataDir == "" {
-		return "", ErrNoDataDir
-	}
-	return filepath.Join(model.DataDir, "secret.key"), nil
-}
-
-// loadOrCreateKey reads the 32-byte master key from {DataDir}/secret.key,
-// generating it on first use. The file is created with 0600 permissions; if
-// another process creates it concurrently, the existing file wins.
-func loadOrCreateKey() ([]byte, error) {
-	path, err := keyPath()
-	if err != nil {
-		return nil, err
-	}
-	if data, readErr := os.ReadFile(path); readErr == nil {
-		if len(data) == 0 {
-			// A crash between O_CREATE|O_EXCL and the write leaves an empty
-			// file. Treat it as incomplete and recreate instead of bricking
-			// every credential operation until someone deletes the file.
-			if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
-				return nil, rmErr
-			}
-		} else {
-			return validateKey(data)
-		}
-	} else if !os.IsNotExist(readErr) {
-		return nil, readErr
-	}
-
-	key := make([]byte, 32)
-	if _, randErr := rand.Read(key); randErr != nil {
-		return nil, randErr
-	}
-	f, openErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if openErr != nil {
-		if os.IsExist(openErr) {
-			data, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil, rerr
-			}
-			return validateKey(data)
-		}
-		return nil, openErr
-	}
-	if _, writeErr := f.Write(key); writeErr != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return nil, writeErr
-	}
-	if closeErr := f.Close(); closeErr != nil {
-		return nil, closeErr
-	}
-	return key, nil
-}
-
-func validateKey(data []byte) ([]byte, error) {
-	if len(data) != 32 {
-		return nil, fmt.Errorf("secret.key must be 32 bytes, got %d", len(data))
-	}
-	return data, nil
 }

@@ -45,6 +45,7 @@ import (
 	"clawbench/internal/metricspusher"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/permguard"
 	"clawbench/internal/platform"
 	pluginall "clawbench/internal/plugin/all"
 	plugbrowser "clawbench/internal/plugin/browser"
@@ -1299,6 +1300,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		slog.Warn("failed to write server.pid", slog.String("err", pidErr.Error()))
 	} else {
 		defer cleanupPID()
+	}
+
+	// 数据目录权限收紧：凭证库、config.yaml（模型 API key、密码哈希）、cookie
+	// 令牌、SSH 主机密钥都在这个目录里。早期写入路径在默认 umask（0002）下留下
+	// 了 0755/0644 的文件，任何同机账号都能读。这里统一收到仅本人可读写，并且
+	// 只要发现过宽的权限就打一条告警——宽松本身就是要让人知道的事。
+	if changes := permguard.Harden(model.DataDir); len(changes) > 0 {
+		tightened := make([]string, 0, len(changes))
+		for _, c := range changes {
+			tightened = append(tightened, fmt.Sprintf("%s (%s -> %s)", c.Path, c.From, c.To))
+		}
+		slog.Warn("data directory permissions were wider than owner-only and have been tightened",
+			slog.String("data_dir", model.DataDir),
+			slog.Any("tightened", tightened))
 	}
 
 	// Initialize SQLite database (runFromServer=true: clean up orphaned streaming messages)

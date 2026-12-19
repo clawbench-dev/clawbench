@@ -125,6 +125,16 @@ paths:
         "409":
           description: 名称已存在
 
+  /api/secrets/rotate-key:
+    post:
+      tags: [Secrets]
+      summary: 轮换凭证主密钥
+      description: 生成新的主密钥，把全部凭证用新密钥重新加密，并让旧密钥从密钥文件里退场。旧密钥可能泄露时使用；已存的名称、用途与值都不变。
+      operationId: secretsRotateKey
+      responses:
+        "200":
+          description: 已轮换，rotated 为重新加密的凭证条数
+
   /api/secrets/request/respond:
     post:
       tags: [Secrets]

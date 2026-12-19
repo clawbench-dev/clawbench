@@ -659,8 +659,8 @@ var ChatHistoryRoleCheckMigrationCols = []string{
 }
 
 // SecretsDDL creates the credential vault table. Values are stored encrypted
-// (AES-256-GCM, key in {DataDir}/secret.key); the UI only ever reads name and
-// description.
+// (AES-256-GCM, key in {DataDir}/secret.key, mode 0600); the UI only ever reads
+// name and description.
 const SecretsDDL = `
 CREATE TABLE IF NOT EXISTS secrets (
 	name        TEXT PRIMARY KEY,

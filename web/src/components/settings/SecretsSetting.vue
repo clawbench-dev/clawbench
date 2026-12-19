@@ -64,6 +64,26 @@
       </template>
     </SettingsCard>
 
+    <!-- 主密钥轮换：旧主密钥可能泄露时的处置动作。 -->
+    <SettingsCard>
+      <div class="secrets-key-row">
+        <div class="secrets-key-row__text">
+          <span class="secrets-key-row__label">{{ t('settings.secrets.rotate.label') }}</span>
+          <span class="secrets-key-row__desc">{{ t('settings.secrets.rotate.desc') }}</span>
+        </div>
+        <button
+          class="fbtn"
+          type="button"
+          :disabled="rotating"
+          data-secrets-rotate-key
+          @click="rotateKey"
+        >
+          <RefreshCw :size="14" />
+          {{ t('settings.secrets.rotate.action') }}
+        </button>
+      </div>
+    </SettingsCard>
+
     <div class="secrets-info">
       <ShieldCheck :size="16" class="secrets-info__icon" />
       <div>
@@ -158,7 +178,7 @@
 import '@/assets/modal-footer-btn.css'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useToast } from '@/composables/useToast'
@@ -202,6 +222,7 @@ const showValue = ref(false)
 const saving = ref(false)
 
 const deleting = ref(false)
+const rotating = ref(false)
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -365,6 +386,31 @@ async function openDelete(name: string) {
   }
 }
 
+/**
+ * 轮换主密钥：换一把新密钥并把全部凭证重新加密，旧密钥文件里不再留旧钥匙。
+ * 是个不可撤销的动作，先弹确认框再调用后端，值本身全程不经过界面。
+ */
+async function rotateKey() {
+  if (rotating.value) return
+  const ok = await dialog.confirm(t('settings.secrets.rotate.confirm'), {
+    title: t('settings.secrets.rotate.title'),
+    confirmText: t('settings.secrets.rotate.action'),
+    cancelText: t('settings.secrets.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
+  rotating.value = true
+  try {
+    const resp = await apiPost<{ rotated: number }>('/api/secrets/rotate-key', {})
+    toast.show(t('settings.secrets.rotate.done', { count: resp.rotated ?? 0 }))
+  } catch (err) {
+    appLog.w('secrets: rotate key failed', err)
+    toast.show(t('settings.secrets.rotate.failed', { error: errText(err) }), { type: 'error', duration: 4000 })
+  } finally {
+    rotating.value = false
+  }
+}
+
 onMounted(() => {
   void load()
 })
@@ -502,6 +548,33 @@ onMounted(() => {
   font-size: var(--font-size-sm);
   max-width: calc(300 * var(--dp));
   line-height: var(--line-height-normal);
+}
+
+.secrets-key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-7);
+}
+.secrets-key-row__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.secrets-key-row__label {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+.secrets-key-row__desc {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: var(--line-height-normal);
+}
+.secrets-key-row .fbtn {
+  flex-shrink: 0;
 }
 
 .secrets-info {

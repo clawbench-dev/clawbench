@@ -1109,7 +1109,7 @@ UNIQUE：`(type, key_id)`
 
 ### secrets（凭证库）
 
-用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
+用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600，数据目录启动时收紧为 0700）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|

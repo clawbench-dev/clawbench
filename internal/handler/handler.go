@@ -576,6 +576,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// 凭证管理（值只写不读，列表只返回名称与用途）。
 	register("/api/secrets", ServeSecrets)
 	register("/api/secrets/", ServeSecretSubRoutes)
+	// 轮换主密钥：换一把新密钥并把全部凭证重新加密，旧密钥文件里不再留旧钥匙。
+	register("/api/secrets/rotate-key", ServeSecretRotate)
 	// 缺凭证时向用户索要：界面填完直接把值写进凭证库，只把结果交回等待方。
 	register("/api/secrets/request/respond", ServeSecretRequestRespond)
 	// 内置 MCP 服务的凭证工具桥接（仅接受 MCP 令牌，值不出主进程）。

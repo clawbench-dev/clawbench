@@ -52,6 +52,25 @@ func ServeSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ServeSecretRotate handles POST /api/secrets/rotate-key: generate a new master
+// key, re-encrypt every stored credential under it, and retire the old key. The
+// values never leave the store; the response only says how many credentials
+// were re-encrypted.
+func ServeSecretRotate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	rotated, err := secretstore.Rotate()
+	if err != nil {
+		slog.Error("credential key rotation failed", slog.String("error", err.Error()))
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	slog.Info("credential master key rotated", slog.Int("credentials", rotated))
+	writeJSON(w, http.StatusOK, map[string]any{"rotated": rotated})
+}
+
 // ServeSecretSubRoutes handles PUT (edit/rename/reset value) and DELETE on
 // /api/secrets/{name}. The path carries the CURRENT name; a rename in the body
 // moves the row.
