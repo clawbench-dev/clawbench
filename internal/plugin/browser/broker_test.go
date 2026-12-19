@@ -425,3 +425,44 @@ func TestEnsureOwner_IsANoOpWithLiveOwner(t *testing.T) {
 	b.Claim("dev-1")
 	assert.NoError(t, b.EnsureOwner(context.Background()))
 }
+
+// 安卓后台通知连接（native-bg-*）不认识 browser_open_tab / browser_command。
+// 把它当在线客户端去请它开页签，等于把请求发给空气：用户那边什么都不发生，
+// 服务端白等满 ClaimWait 之后报「没有在线的客户端」。
+func TestEnsureOwner_SkipsAndroidBackgroundNotificationClient(t *testing.T) {
+	b, sent := newTestBroker(t, true)
+	var asked []string
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"native-bg-4e16b045", "dev-1"} },
+		func(id string) { asked = append(asked, id) },
+		200*time.Millisecond,
+	)
+	defer restore()
+
+	done := make(chan error)
+	go func() {
+		_, err := b.Exec(context.Background(), "click", nil)
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return len(asked) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "dev-1", asked[0], "只能请真能跑浏览器的那台设备")
+	b.Claim(asked[0])
+	require.Eventually(t, func() bool { return sent.len() == 1 }, time.Second, 5*time.Millisecond)
+	require.NoError(t, b.Resolve(Result{ID: sent.at(0).ID, OK: true, Text: "ok"}))
+	require.NoError(t, <-done)
+}
+
+// 只剩安卓后台连接时，按「没有在线的客户端」报——别白等满 8 秒。
+func TestEnsureOwner_OnlyAndroidBackgroundClientReportsNoClient(t *testing.T) {
+	b, _ := newTestBroker(t, true)
+	restore := b.SetOpenTabForTest(
+		func() []string { return []string{"native-bg-4e16b045"} },
+		func(string) {},
+		200*time.Millisecond,
+	)
+	defer restore()
+
+	_, err := b.Exec(context.Background(), "click", nil)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNoOwner)
+}

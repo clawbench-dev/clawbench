@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,6 +203,26 @@ func defaultIsOnline(clientID string) bool {
 	return mgr.IsClientConnected(clientID)
 }
 
+// backgroundClientPrefix 是安卓后台通知连接（BackgroundService 的原生 WS，
+// client_id 形如 native-bg-4e16b045）的前缀。
+//
+// 那条连接只收会话 / 任务通知，不认识 browser_open_tab 与 browser_command。
+// 把它当「在线客户端」去请它开浏览器页签，等于把请求发给空气：用户那边什么
+// 都不发生，服务端白等满 ClaimWait 之后报「没有在线的客户端」。
+const backgroundClientPrefix = "native-bg-"
+
+// browserCapableClients 从在线客户端里挑出能接浏览器事件的那几台。
+func browserCapableClients(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if strings.HasPrefix(id, backgroundClientPrefix) {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 func defaultOnlineClients() []string {
 	mgr := ws.GetManager()
 	if mgr == nil {
@@ -363,7 +384,7 @@ func (b *Broker) ensureOwner(ctx context.Context) error {
 	if b.HasLiveOwner() {
 		return nil
 	}
-	clients := b.onlineClients()
+	clients := browserCapableClients(b.onlineClients())
 	if len(clients) == 0 {
 		return ErrNoOwner
 	}
